@@ -611,7 +611,7 @@ fn retained_node_handle_is_rejected_after_removal() -> Result<()> {
         runtime
             .step_with_context(c, &CallOptions::new(), |scope| {
                 let handle = scope.create_userdata(tree.a)?;
-                let values = MultiValue::from_values(vec![ScopedValue::Userdata(handle)]);
+                let values = MultiValue::one(ScopedValue::Userdata(handle));
                 let mut args = HostArgCursor::new(scope, values);
                 let error = read_node_id(scope, &mut args, "id")
                     .expect_err("removed node handle should be rejected");
@@ -805,6 +805,25 @@ fn script_context_stack_pops_after_runtime_error() -> Result<()> {
             })
         ));
         assert!(c.script.context_stack.is_empty());
+        Ok(())
+    })
+}
+
+#[test]
+fn script_check_positions_refer_to_the_callers_source() -> Result<()> {
+    run_ttree(|c, _, _| {
+        for (source, line) in [
+            ("--!strict\nreturn unknownValue", 2),
+            ("return unknownValue", 1),
+        ] {
+            let result = c.script.host.check_script("position.luau", source)?;
+            let diagnostic = result.diagnostics().first().expect("unknown global");
+            assert_eq!(
+                (diagnostic.line, diagnostic.column),
+                (line, 8),
+                "{source:?}"
+            );
+        }
         Ok(())
     })
 }

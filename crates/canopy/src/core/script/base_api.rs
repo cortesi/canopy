@@ -26,8 +26,8 @@ use super::{
     command_info_to_arg, commands, defs, dispatch_command, dispatch_explicit, display_type, error,
     fixtures_to_arg, host_return, host_unit, host_value, inputmap, key, key_explanation_to_arg,
     luau_global_owner_name, menu_bindings_to_arg, mouse, node_handle_type, node_id_from_value,
-    node_info_to_arg, node_list_to_arg, notices_to_arg, owned_truthy, ret_arg, ret_none, ret_one,
-    route_trace_to_arg, screen_capture, screen_text, screen_text_for_rect, script_callback_label,
+    node_info_to_arg, node_list_to_arg, notices_to_arg, owned_truthy, ret_arg, route_trace_to_arg,
+    screen_capture, screen_text, screen_text_for_rect, script_callback_label,
     script_journal_to_arg, snapshot_to_arg, userdata_clone, validate_node_handle, values_to_args,
     with_current_canopy,
 };
@@ -1232,7 +1232,7 @@ fn host_log<'s>(
     args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let mut args = HostArgCursor::new(scope, args);
-    let message = args.raw().unwrap_or(ScopedValue::Nil).display(scope);
+    let message = args.raw_or_nil().display(scope);
     tracing::info!("{message}");
     host_unit(scope, |canopy, _| {
         canopy.script.host.push_log(message);
@@ -1247,10 +1247,10 @@ fn host_assert<'s>(
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let mut args = HostArgCursor::new(scope, args);
     let condition = !matches!(
-        args.raw().unwrap_or(ScopedValue::Nil),
+        args.raw_or_nil(),
         ScopedValue::Nil | ScopedValue::Boolean(false)
     );
-    let message = match args.raw().unwrap_or(ScopedValue::Nil) {
+    let message = match args.raw_or_nil() {
         ScopedValue::Nil => "assertion failed".to_string(),
         value => String::from_lua(value, scope)?,
     };
@@ -1262,7 +1262,7 @@ fn host_assert<'s>(
         Ok(())
     })?;
     if condition {
-        Ok(ret_none())
+        Ok(MultiValue::new())
     } else {
         Err(RuntimeError::runtime(message))
     }
@@ -1364,7 +1364,7 @@ fn host_set_focus<'s>(
         let mut ctx = CoreContext::new(&mut canopy.core, root_id);
         ctx.set_focus(node_id).map(ChangeOutcome::changed)
     })?;
-    Ok(ret_one(ScopedValue::Boolean(focused)))
+    Ok(MultiValue::one(ScopedValue::Boolean(focused)))
 }
 
 /// `canopy.move_focus`: move focus in a direction.
@@ -1630,7 +1630,9 @@ fn host_mode<'s>(
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let mode = with_current_canopy(scope, |canopy, _| Ok(canopy.mode().to_string()))?;
-    Ok(ret_one(ScopedValue::String(scope.create_string(&mode)?)))
+    Ok(MultiValue::one(ScopedValue::String(
+        scope.create_string(&mode)?,
+    )))
 }
 
 /// `canopy.input_count`: return how many input events turns have dispatched.
@@ -1639,7 +1641,7 @@ fn host_input_count<'s>(
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let count = with_current_canopy(scope, |canopy, _| Ok(canopy.input_count()))?;
-    Ok(ret_one(ScopedValue::Number(count as f64)))
+    Ok(MultiValue::one(ScopedValue::Number(count as f64)))
 }
 
 /// `canopy.terminal_apc`: queue an APC string to follow this turn's frame.
@@ -1650,7 +1652,7 @@ fn host_terminal_apc<'s>(
     let mut args = HostArgCursor::new(scope, args);
     let payload = args.required::<String>("payload")?;
     let queued = with_current_canopy(scope, |canopy, _| canopy.queue_terminal_apc(&payload))?;
-    Ok(ret_one(ScopedValue::Boolean(queued)))
+    Ok(MultiValue::one(ScopedValue::Boolean(queued)))
 }
 
 /// `canopy.enter_mode`: make a mode the newest active mode.
@@ -1699,7 +1701,7 @@ fn host_menu<'s>(
     if mode.is_empty() {
         return Err(RuntimeError::runtime("a menu must name its mode"));
     }
-    Ok(ret_one(ScopedValue::Userdata(
+    Ok(MultiValue::one(ScopedValue::Userdata(
         scope.create_userdata(ScriptMenu(mode))?,
     )))
 }
@@ -2037,7 +2039,7 @@ fn host_unbind<'s>(
     let id = args.required::<ScopedValue<'_>>("id")?;
     let id = binding_id_from_arg(super::scoped_to_arg_value(scope, id).ok().as_ref())?;
     let removed = with_current_canopy(scope, |canopy, _| canopy.unbind(id))?;
-    Ok(ret_one(ScopedValue::Boolean(removed)))
+    Ok(MultiValue::one(ScopedValue::Boolean(removed)))
 }
 
 /// `canopy.unbind_key`: remove key bindings matching a spec and options.
@@ -2152,7 +2154,9 @@ fn host_screen_text<'s>(
             })?
         }
     };
-    Ok(ret_one(ScopedValue::String(scope.create_string(&text)?)))
+    Ok(MultiValue::one(ScopedValue::String(
+        scope.create_string(&text)?,
+    )))
 }
 
 /// `canopy.notices`: return the retained notices, oldest first.
@@ -2244,7 +2248,9 @@ fn host_diagnostic_dump<'s>(
         let target = requested.unwrap_or(node_id);
         Ok(canopy.diagnostic_dump(target))
     })?;
-    Ok(ret_one(ScopedValue::String(scope.create_string(&dump)?)))
+    Ok(MultiValue::one(ScopedValue::String(
+        scope.create_string(&dump)?,
+    )))
 }
 
 /// `canopy.available_bindings`: return effective key bindings.
@@ -2321,7 +2327,9 @@ fn host_api<'s>(
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let api = with_current_canopy(scope, |canopy, _| canopy.script_api().map(str::to_string))?;
-    Ok(ret_one(ScopedValue::String(scope.create_string(&api)?)))
+    Ok(MultiValue::one(ScopedValue::String(
+        scope.create_string(&api)?,
+    )))
 }
 
 /// `canopy.on_start`: register a callback to run after the first render.
@@ -2429,7 +2437,9 @@ pub(super) fn build_command_module(commands: &CommandSet) -> Result<Arc<dyn Nati
                     (spec.check)(&args)
                         .map_err(|err| RuntimeError::from(error::Error::from(err)))?;
                     let call = ScriptCommandCall(spec.call_with(args));
-                    Ok(ret_one(ScopedValue::Userdata(scope.create_userdata(call)?)))
+                    Ok(MultiValue::one(ScopedValue::Userdata(
+                        scope.create_userdata(call)?,
+                    )))
                 },
             );
         }
@@ -2508,7 +2518,7 @@ pub(super) fn build_owner_modules(
                 .doc("Register this widget's default bindings."),
                 move |scope: &Scope<'_>, _args: MultiValue<'_>| {
                     run_default_bindings_in_scope(scope, &owner)?;
-                    Ok(ret_none())
+                    Ok(MultiValue::new())
                 },
             );
         }

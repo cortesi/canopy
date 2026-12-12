@@ -559,37 +559,19 @@ mod tests {
         assert_eq!(overview.structured_content.unwrap()["mode"], "overview");
 
         let listed = server
-            .script_api(
-                &context(),
-                ScriptApiQuery {
-                    list: true,
-                    filter: None,
-                },
-            )
+            .script_api(&context(), ScriptApiQuery::list())
             .await
             .expect("list");
         assert!(listed.text().unwrap().contains("echo_node.ping"));
 
         let detail = server
-            .script_api(
-                &context(),
-                ScriptApiQuery {
-                    list: false,
-                    filter: Some("echo_node.ping".to_owned()),
-                },
-            )
+            .script_api(&context(), ScriptApiQuery::detail("echo_node.ping"))
             .await
             .expect("detail");
         assert_eq!(detail.structured_content.unwrap()["mode"], "detail");
 
         let missing = server
-            .script_api(
-                &context(),
-                ScriptApiQuery {
-                    list: false,
-                    filter: Some("missing-path".to_owned()),
-                },
-            )
+            .script_api(&context(), ScriptApiQuery::detail("missing-path"))
             .await
             .expect("missing result");
         assert!(missing.is_error());

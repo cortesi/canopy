@@ -69,17 +69,7 @@ pub(super) fn host_unit<'s, R>(
     f: impl FnOnce(&mut Canopy, NodeId) -> Result<R>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     with_current_canopy(scope, f)?;
-    Ok(ret_none())
-}
-
-/// Build an empty host-call return.
-pub(super) fn ret_none<'s>() -> MultiValue<'s> {
-    MultiValue::new()
-}
-
-/// Build a single-value host-call return.
-pub(super) fn ret_one(value: ScopedValue<'_>) -> MultiValue<'_> {
-    MultiValue::from_values(vec![value])
+    Ok(MultiValue::new())
 }
 
 /// Build a single-value host-call return from a command argument value.
@@ -87,7 +77,7 @@ pub(super) fn ret_arg<'s>(
     scope: &Scope<'s>,
     value: &ArgValue,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
-    Ok(ret_one(arg_value_to_scoped(scope, value)?))
+    Ok(MultiValue::one(arg_value_to_scoped(scope, value)?))
 }
 
 /// Build a single async host return value.

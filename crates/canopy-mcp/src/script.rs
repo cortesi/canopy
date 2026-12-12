@@ -16,8 +16,7 @@ use canopy::{
 };
 use ruau_script_api::{
     ScriptApiAvailability, ScriptApiCatalog, ScriptApiEntry, ScriptApiError, ScriptApiGuide,
-    ScriptApiLoad, ScriptApiQuery, ScriptApiResolution, ScriptApiResponse, ScriptApiSource,
-    ScriptApiTask,
+    ScriptApiLoad, ScriptApiQuery, ScriptApiResponse, ScriptApiSource, ScriptApiTask,
 };
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
@@ -569,10 +568,7 @@ pub fn query_script_api(
     api: String,
     query: &ScriptApiQuery,
 ) -> result::Result<ScriptApiResponse, ScriptApiError> {
-    match script_api_catalog(api)?.query(query)? {
-        ScriptApiResolution::Response(response) => Ok(response),
-        ScriptApiResolution::SourceRequired(_) => unreachable!("Canopy declarations are ready"),
-    }
+    script_api_catalog(api)?.query_ready(query)
 }
 
 /// Return command availability records.

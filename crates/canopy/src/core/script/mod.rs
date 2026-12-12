@@ -23,7 +23,7 @@ use ruau::{
     },
     source::{ModuleId, Source, SourceProvider},
     surface::{CheckOptions, PrepareGraphError, PrepareOptions, PreparedGraph, Surface, VmConfig},
-    typecheck::{DiagnosticRecord, ModuleDiagnosticRecord, Severity},
+    typecheck::{DiagnosticView, ModuleDiagnosticView, Severity},
     vm::{
         Ambient, CallOptions, Cancel, Limits, RuntimeCapabilities, Scope, SinkQuota, StashedClosure,
     },
@@ -545,12 +545,6 @@ fn strict_source(source: &str) -> String {
     }
 }
 
-/// Build one named strict source for checking, compilation, loading, and
-/// tracebacks.
-fn named_source(module_id: impl Into<ModuleId>, source: &str) -> Source {
-    Source::text(module_id, strict_source(source))
-}
-
 /// Replace source text while retaining module identity and diagnostic metadata.
 fn source_with_text(source: &Source, text: String) -> Source {
     Source::text(source.id().clone(), text).with_metadata(source.metadata().clone())
@@ -587,17 +581,16 @@ fn compile_chunk(source: &str) -> Result<BytecodeChunk> {
         .map_err(|err| compile_error_to_canopy(&err))
 }
 
-/// Convert one owned Ruau diagnostic record to Canopy's stable script shape.
-pub(crate) fn diagnostic_record_to_script(
+/// Convert one Ruau diagnostic to Canopy's stable script shape.
+pub(crate) fn diagnostic_to_script(
     source: Option<String>,
-    diagnostic: DiagnosticRecord,
+    diagnostic: DiagnosticView<'_>,
 ) -> ScriptCheckDiagnostic {
-    let (line, column) = if diagnostic.primary_location.is_missing() {
-        (0, 0)
-    } else {
-        let begin = diagnostic.primary_location.begin;
-        (begin.line as usize + 1, begin.column as usize + 1)
-    };
+    let (line, column) = diagnostic
+        .primary_location
+        .begin
+        .line_column()
+        .unwrap_or_default();
     ScriptCheckDiagnostic {
         source,
         severity: match diagnostic.severity {
@@ -610,12 +603,15 @@ pub(crate) fn diagnostic_record_to_script(
     }
 }
 
-/// Convert one module-qualified record through the shared Canopy adapter.
-fn module_diagnostic_to_script(diagnostic: ModuleDiagnosticRecord) -> ScriptCheckDiagnostic {
-    diagnostic_record_to_script(Some(diagnostic.display_name), diagnostic.diagnostic)
+/// Convert one module-qualified diagnostic through the shared Canopy adapter.
+fn module_diagnostic_to_script(diagnostic: ModuleDiagnosticView<'_>) -> ScriptCheckDiagnostic {
+    diagnostic_to_script(
+        Some(diagnostic.display_name.to_owned()),
+        diagnostic.diagnostic,
+    )
 }
 
-/// Check a named source and convert its owned diagnostics through the Canopy
+/// Check a named source and convert its diagnostics through the Canopy
 /// adapter.
 fn check_source_with_surface(surface: &Surface, source: &Source) -> ScriptCheckResult {
     let source_name = source.display_name().to_string();
@@ -623,8 +619,8 @@ fn check_source_with_surface(surface: &Surface, source: &Source) -> ScriptCheckR
     ScriptCheckResult {
         diagnostics: checked
             .diagnostics()
-            .records()
-            .map(|diagnostic| diagnostic_record_to_script(Some(source_name.clone()), diagnostic))
+            .views()
+            .map(|diagnostic| diagnostic_to_script(Some(source_name.clone()), diagnostic))
             .collect(),
     }
 }
@@ -713,7 +709,9 @@ impl LuauHost {
     /// Type-check a named Luau source against the finalized canopy API.
     pub fn check_script(&self, source_name: &str, source: &str) -> Result<ScriptCheckResult> {
         let surfaces = self.staged_surfaces("type-check scripts")?;
-        let source = named_source(ModuleId::new(source_name), source);
+        // The surface already enforces strict mode. A synthetic directive
+        // would move diagnostics down one line in the caller's source.
+        let source = Source::text(ModuleId::new(source_name), source);
         Ok(check_source_with_surface(&surfaces.script, &source))
     }
 
@@ -977,7 +975,7 @@ impl LuauHost {
                 source.display_name()
             ))
         })?;
-        self.typecheck_startup_source(&strict_named_source(source)?)?;
+        self.typecheck_startup_source(source)?;
         let runtime_source = source_with_text(source, startup_runtime_source(original));
         let runtime_source = strict_named_source(&runtime_source)?;
         let prepared = self

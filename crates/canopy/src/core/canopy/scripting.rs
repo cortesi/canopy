@@ -644,9 +644,9 @@ impl Canopy {
             let result = script::ScriptCheckResult::from_diagnostics(
                 check
                     .diagnostics()
-                    .records()
+                    .views()
                     .map(|diagnostic| {
-                        script::diagnostic_record_to_script(
+                        script::diagnostic_to_script(
                             Some(pair.implementation_path.display().to_string()),
                             diagnostic,
                         )

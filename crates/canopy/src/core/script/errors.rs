@@ -32,7 +32,7 @@ pub(super) fn prepare_graph_diagnostics(error: &PrepareGraphError) -> Vec<Script
         .diagnostics()
         .map(|diagnostics| {
             diagnostics
-                .records()
+                .views()
                 .map(module_diagnostic_to_script)
                 .collect()
         })
