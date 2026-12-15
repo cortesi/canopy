@@ -99,8 +99,6 @@ fn unsupported_key_message(key: &UnsupportedTableKey) -> String {
 /// Read a sequence key after `TableLayout` has established a dense layout.
 fn scoped_sequence_index(key: ScopedValue<'_>, path: &ValuePath) -> StdResult<usize, String> {
     match key {
-        ScopedValue::Integer(index) => usize::try_from(index)
-            .map_err(|_| path.error(format!("table index is out of range: {index}"))),
         ScopedValue::Number(index) => Ok(index as usize),
         other => Err(path.error(format!(
             "expected sequence index, got {}",
@@ -141,7 +139,6 @@ fn scoped_to_arg_value_at<'s>(
     match value {
         ScopedValue::Nil => Ok(ArgValue::Null),
         ScopedValue::Boolean(value) => Ok(ArgValue::Bool(value)),
-        ScopedValue::Integer(value) => Ok(ArgValue::Int(value)),
         ScopedValue::Number(value) => number_to_arg_value(value, path),
         ScopedValue::String(text) => scope
             .string_bytes(text)
@@ -309,7 +306,6 @@ fn marshaled_to_arg_value_at(
     match value {
         ValueSnapshot::Nil => Ok(ArgValue::Null),
         ValueSnapshot::Boolean(value) => Ok(ArgValue::Bool(*value)),
-        ValueSnapshot::Integer(value) => Ok(ArgValue::Int(*value)),
         ValueSnapshot::Number(value) => number_to_arg_value(*value, path),
         ValueSnapshot::String(bytes) => Ok(ArgValue::String(
             String::from_utf8(bytes.clone())
@@ -346,8 +342,6 @@ fn marshaled_table_to_arg_value(
 /// Read a sequence index from a classified marshaled key.
 fn marshaled_sequence_index(key: &ValueSnapshot, path: &ValuePath) -> StdResult<usize, String> {
     match key {
-        ValueSnapshot::Integer(index) => usize::try_from(*index)
-            .map_err(|_| path.error(format!("table index is out of range: {index}"))),
         ValueSnapshot::Number(index) => Ok(*index as usize),
         other => Err(path.error(format!(
             "expected sequence index, got {}",

@@ -241,10 +241,6 @@ fn marshaled_scalar_policy_is_explicit() {
         Ok(ArgValue::Bool(true))
     );
     assert_eq!(
-        marshaled_to_arg_value(&ValueSnapshot::Integer(7)),
-        Ok(ArgValue::Int(7))
-    );
-    assert_eq!(
         marshaled_to_arg_value(&ValueSnapshot::Number(7.0)),
         Ok(ArgValue::Int(7))
     );
@@ -276,11 +272,11 @@ fn marshaled_table_policy_uses_shared_layouts_and_paths() {
     assert_eq!(
         marshaled_to_arg_value(&ValueSnapshot::Table(vec![
             pair(
-                ValueSnapshot::Integer(2),
+                ValueSnapshot::Number(2.0),
                 ValueSnapshot::String(b"b".to_vec())
             ),
             pair(
-                ValueSnapshot::Integer(1),
+                ValueSnapshot::Number(1.0),
                 ValueSnapshot::String(b"a".to_vec())
             ),
         ])),
@@ -308,7 +304,7 @@ fn marshaled_table_policy_uses_shared_layouts_and_paths() {
     let nested = ValueSnapshot::Table(vec![pair(
         ValueSnapshot::String(b"actions".to_vec()),
         ValueSnapshot::Table(vec![pair(
-            ValueSnapshot::Integer(1),
+            ValueSnapshot::Number(1.0),
             ValueSnapshot::Table(vec![pair(
                 ValueSnapshot::String(b"target".to_vec()),
                 ValueSnapshot::Opaque("userdata"),
@@ -323,14 +319,14 @@ fn marshaled_table_policy_uses_shared_layouts_and_paths() {
     let invalid = [
         (
             ValueSnapshot::Table(vec![
-                pair(ValueSnapshot::Integer(1), ValueSnapshot::Nil),
-                pair(ValueSnapshot::Integer(3), ValueSnapshot::Nil),
+                pair(ValueSnapshot::Number(1.0), ValueSnapshot::Nil),
+                pair(ValueSnapshot::Number(3.0), ValueSnapshot::Nil),
             ]),
             "result: sparse table missing index 2",
         ),
         (
             ValueSnapshot::Table(vec![
-                pair(ValueSnapshot::Integer(1), ValueSnapshot::Nil),
+                pair(ValueSnapshot::Number(1.0), ValueSnapshot::Nil),
                 pair(ValueSnapshot::String(b"name".to_vec()), ValueSnapshot::Nil),
             ]),
             "result: mixed integer and string table keys are not supported",

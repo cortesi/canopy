@@ -874,7 +874,7 @@ fn host_set_motion<'s>(
         &["enabled", "max_fps", "idle_ms", "blink_ms"],
     )?;
     let number = |name: &str, value: ScopedValue<'s>| match value {
-        ScopedValue::Integer(_) | ScopedValue::Number(_) => {
+        ScopedValue::Number(_) => {
             let number = f64::from_lua(value, scope)?;
             if number.is_finite() && number >= 0.0 {
                 Ok(number)
@@ -1877,7 +1877,7 @@ fn split_keymap<'s>(
                 }
                 options.set(scope, name.as_str(), value)?;
             }
-            ScopedValue::Integer(_) | ScopedValue::Number(_) => {
+            ScopedValue::Number(_) => {
                 let index = i64::from_lua(key, scope)
                     .map_err(|_| RuntimeError::runtime("keymap entries must be a dense array"))?;
                 let entry = match value {
@@ -2200,9 +2200,7 @@ fn host_notify<'s>(
                 })?;
             } else {
                 let seconds = match value {
-                    ScopedValue::Integer(_) | ScopedValue::Number(_) => {
-                        f64::from_lua(value, scope)?
-                    }
+                    ScopedValue::Number(_) => f64::from_lua(value, scope)?,
                     other => {
                         return Err(RuntimeError::runtime(format!(
                             "{OWNER} field `duration` must be a number, got {}",
