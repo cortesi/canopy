@@ -570,6 +570,12 @@ where
         self.refresh(context)
     }
 
+    /// Return the selected item's row, counting group headings.
+    fn selected_row(&self) -> Option<usize> {
+        let selected = self.cursor.index()?;
+        self.rows.iter().position(|row| *row == Row::Item(selected))
+    }
+
     /// Return how many items `delta` pages of `height` rows pass from the
     /// selected item, signed as `delta` is.
     ///
@@ -577,11 +583,7 @@ where
     /// items among its rows. Each page passes at least one item, so a page
     /// of one row still moves past a heading.
     fn page_items(&self, delta: i32, height: u32) -> i32 {
-        let Some(row) = self
-            .cursor
-            .index()
-            .and_then(|selected| self.rows.iter().position(|row| *row == Row::Item(selected)))
-        else {
+        let Some(row) = self.selected_row() else {
             return 0;
         };
         let span = (height.max(1) as usize).saturating_mul(delta.unsigned_abs() as usize);
@@ -605,7 +607,7 @@ where
     #[command]
     pub fn start_filter(&mut self, context: &mut dyn Context) -> Result<()> {
         self.filter = mem::replace(&mut self.filter, PickerFilter::Off).edit();
-        self.republish(context)
+        self.refresh(context)
     }
 
     /// Show only the items that match `text`. The filter splits `text` at
@@ -624,10 +626,9 @@ where
     pub fn clear_filter(&mut self, context: &mut dyn Context) -> Result<()> {
         let words = !self.filter.words().is_empty();
         self.filter = PickerFilter::Off;
-        if !words {
-            return self.republish(context);
+        if words {
+            self.apply_filter();
         }
-        self.apply_filter();
         self.refresh(context)
     }
 
@@ -787,32 +788,8 @@ where
 
     /// Redraw the title and the field, re-measure, and reveal the selection.
     fn refresh(&self, context: &mut dyn Context) -> Result<()> {
-        self.reveal(context);
+        context.reveal_anchor(RevealAlign::Nearest);
         self.republish(context)
-    }
-
-    /// Scroll the selected item into view, with the heading above it when
-    /// it opens a group.
-    fn reveal(&self, context: &mut dyn Context) {
-        let Some(selected) = self.cursor.index() else {
-            return;
-        };
-        let Some(row) = self.rows.iter().position(|row| *row == Row::Item(selected)) else {
-            return;
-        };
-        let top = match row.checked_sub(1).map(|above| self.rows[above]) {
-            Some(Row::Heading(_)) => row - 1,
-            _ => row,
-        };
-        let (Ok(y), Ok(h)) = (u32::try_from(top), u32::try_from(row - top + 1)) else {
-            return;
-        };
-        // Nearest keeps a long list still while the selection moves within the
-        // rows already on screen.
-        context.reveal_area(
-            Rect::new(context.view().scroll.x, y, 1, h),
-            RevealAlign::Nearest,
-        );
     }
 
     /// Write the current state into the frame's title and the filter field.
@@ -879,7 +856,7 @@ where
                     // A blank query matches as no filter does, so the shown
                     // items stay as they are.
                     self.filter = mem::replace(&mut self.filter, PickerFilter::Off).give();
-                    self.republish(context)?;
+                    self.refresh(context)?;
                     return Ok(EventOutcome::Handle);
                 }
                 Some(FilterCommand::Clear) => {
@@ -1079,6 +1056,18 @@ where
         // Rows are trimmed to the view rather than scrolled sideways, so only
         // the row count can exceed it.
         Size::new(view.w, self.row_count().max(view.h))
+    }
+
+    fn reveal_anchor(&self, content: Size) -> Option<Rect> {
+        // The filter can take a row in this turn. Include the heading only
+        // when the final view can show it and the selected item together.
+        let row = self.selected_row()?;
+        let y = u32::try_from(row).ok()?;
+        if content.h > 1 && row > 0 && matches!(self.rows[row - 1], Row::Heading(_)) {
+            Some(Rect::new(0, y - 1, 1, 2))
+        } else {
+            Some(Rect::new(0, y, 1, 1))
+        }
     }
 
     fn render(&mut self, render: &mut Render, context: &dyn ViewContext) -> Result<()> {
@@ -2128,6 +2117,18 @@ mod tests {
     }
 
     #[test]
+    fn opening_the_filter_keeps_the_bottom_selection_visible() -> Result<()> {
+        let mut harness = picker(&["one", "two", "three", "four", "five"], 40, 8)?;
+        on_list(&mut harness, PickerList::select_last)?;
+        assert!(harness.tbuf().contains_text("five"));
+
+        on_list(&mut harness, PickerList::start_filter)?;
+        assert_eq!(from_list(&mut harness, PickerList::selected_name), "five");
+        assert!(harness.tbuf().contains_text("five"));
+        Ok(())
+    }
+
+    #[test]
     fn the_filter_field_stays_on_screen_under_a_very_large_list() -> Result<()> {
         // Far more items than rows, so the list scrolls on every axis it can.
         let items: Vec<String> = (0..5000)
@@ -2605,6 +2606,25 @@ mod tests {
         assert_eq!(grouped_selection(&mut harness)?, "~/one/a");
         on_grouped(&mut harness, |list, context| list.page(context, 9))?;
         assert_eq!(grouped_selection(&mut harness)?, "~/four/h");
+        Ok(())
+    }
+
+    #[test]
+    fn a_single_row_shows_the_selected_item_before_its_heading() -> Result<()> {
+        let mut harness = grouped(&[("First", "alpha"), ("Second", "beta")], 6)?;
+        assert!(harness.tbuf().contains_text("First"));
+        assert!(harness.tbuf().contains_text("alpha"));
+
+        for key in [KeyCode::Esc, KeyCode::Enter] {
+            on_grouped(&mut harness, PickerList::start_filter)?;
+            assert!(harness.tbuf().contains_text("alpha"));
+            harness.key(key)?;
+            harness.render()?;
+            assert!(harness.tbuf().contains_text("First"), "{key:?}");
+        }
+        on_grouped(&mut harness, PickerList::start_filter)?;
+        on_grouped(&mut harness, PickerList::select_last)?;
+        assert!(harness.tbuf().contains_text("beta"));
         Ok(())
     }
 
