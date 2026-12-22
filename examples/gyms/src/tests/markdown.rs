@@ -49,7 +49,7 @@ fn controlled_stream_keeps_epoch_and_focus_while_source_and_rendered_publish() -
     assert!(
         h.tbuf().contains_text("| Phase |"),
         "{metrics}\n{}",
-        h.tbuf().lines().join("\n")
+        h.screen()
     );
     assert_eq!(reader(&mut h, |md, _| Ok(md.epoch()))?, epoch);
     reader(&mut h, |md, ctx| md.set_view_type(ctx, ViewType::Source))?;
@@ -190,7 +190,7 @@ fn menu_keys_reach_the_gym_from_both_views() -> Result<()> {
             assert!(
                 h.tbuf().contains_text(status),
                 "{view:?} {keys}\n{}",
-                h.tbuf().lines().join("\n")
+                h.screen()
             );
         }
     }
@@ -217,7 +217,7 @@ fn help_opens_from_the_table_inspector() -> Result<()> {
     assert!(
         h.tbuf().contains_text("Keyboard shortcuts"),
         "{}",
-        h.tbuf().lines().join("\n")
+        h.screen()
     );
     Ok(())
 }

@@ -1,8 +1,8 @@
 //! Utilities for working with TermBufs in tests.
 use crate::{
     core::termbuf::TermBuf,
-    geom::Point,
-    style::{Paint, PartialStyle},
+    geom::{Point, Rect},
+    style::{Paint, PartialStyle, ResolvedStyle},
 };
 
 /// A helper macro to create buffers for the termbuf match assertions.
@@ -84,9 +84,26 @@ impl<'a> BufTest<'a> {
         }
     }
 
-    /// Does the buffer contain the supplied substring?
-    pub fn contains_text(&self, txt: &str) -> bool {
-        self.lines().iter().any(|l| l.contains(txt))
+    /// Return the cells of the first `text` on the screen, by rows from the
+    /// top left: one row high, and as wide as the text draws.
+    ///
+    /// `None` when no one row holds the text, or it is empty. A match is whole
+    /// graphemes, so a base without its combining mark does not match.
+    pub fn locate(&self, text: &str) -> Option<Rect> {
+        self.buf.find_text(text, self.buf.rect())
+    }
+
+    /// Return the style of the first cell of the first `text`, or `None` when
+    /// [`Self::locate`] does not find it.
+    pub fn style_of(&self, text: &str) -> Option<ResolvedStyle> {
+        let at = self.locate(text)?.tl;
+        self.buf.get(at).map(|cell| cell.style)
+    }
+
+    /// Return whether one row of the screen holds `text`, as
+    /// [`Self::locate`] finds it.
+    pub fn contains_text(&self, text: &str) -> bool {
+        self.locate(text).is_some()
     }
 
     /// Does the buffer contain the supplied substring with the given style?
@@ -135,7 +152,9 @@ impl<'a> BufTest<'a> {
         false
     }
 
-    /// Return the contents of the buffer as lines of text.
+    /// Return the contents of the buffer as lines of text, one character for
+    /// each cell, with `X` for a NULL cell and for the second cell of a wide
+    /// character.
     pub fn lines(&self) -> Vec<String> {
         (0..self.buf.size().h).map(|y| self.row_string(y)).collect()
     }
@@ -146,7 +165,7 @@ mod tests {
     use super::*;
     use crate::{
         geom::{Line, Size},
-        style::{Attr, AttrSet, Color, PartialStyle, ResolvedStyle},
+        style::{Attr, AttrSet, Color},
     };
 
     #[test]
@@ -200,6 +219,29 @@ mod tests {
         let lines = bt.lines();
         assert_eq!(lines.len(), 2);
         assert!(lines[0].starts_with("helloworld"));
+    }
+
+    #[test]
+    fn contains_text_reads_wide_characters_and_refuses_an_empty_text() {
+        let mut buf = TermBuf::new(Size::new(6, 1), ' ', test_style()).unwrap();
+        buf.text(&test_style(), Line::new(0, 0, 6), "a界b").unwrap();
+        let bt = BufTest::new(&buf);
+        assert!(bt.contains_text("a界b"));
+        assert!(!bt.contains_text(""));
+        assert_eq!(bt.lines(), ["a界Xb  "]);
+    }
+
+    #[test]
+    fn style_of_reads_the_first_cell_of_the_first_match() {
+        let red = ResolvedStyle::new(Color::Red, Color::Black, AttrSet::default());
+        let blue = ResolvedStyle::new(Color::Blue, Color::Black, AttrSet::default());
+        let mut buf = TermBuf::new(Size::new(6, 2), ' ', test_style()).unwrap();
+        buf.text(&red, Line::new(2, 0, 2), "ab").unwrap();
+        buf.text(&blue, Line::new(0, 1, 2), "ab").unwrap();
+        let bt = BufTest::new(&buf);
+        assert_eq!(bt.locate("ab"), Some(Rect::new(2, 0, 2, 1)));
+        assert_eq!(bt.style_of("ab"), Some(red));
+        assert_eq!(bt.style_of("ba"), None);
     }
 
     #[test]

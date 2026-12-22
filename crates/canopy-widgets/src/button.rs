@@ -653,21 +653,10 @@ mod tests {
             .fg("button/disabled/face/text", Color::Blue)
             .apply();
         harness.render()?;
-        let cell = |ch: char| {
-            harness
-                .canopy
-                .snapshot()
-                .expect("published button")
-                .buffer
-                .cells()
-                .iter()
-                .find(|cell| cell.ch == ch)
-                .expect("label cell")
-                .style
-        };
         // The action is disabled, so the label takes the face of that state.
-        assert_eq!(cell('S').fg, Color::Blue);
-        assert_eq!(cell('S').bg, Color::Red);
+        let label = harness.tbuf().style_of("S").expect("the label renders");
+        assert_eq!(label.fg, Color::Blue);
+        assert_eq!(label.bg, Color::Red);
         Ok(())
     }
 
@@ -685,12 +674,8 @@ mod tests {
         // The padding is the button's own, so a click beside the label and a
         // click on it both reach the button.
         let corner = origin(&harness, button);
-        let label = PointI32 {
-            x: corner.x + 3,
-            y: corner.y,
-        };
         harness.mouse(press_at(corner))?;
-        harness.mouse(press_at(label))?;
+        harness.click_text("Save")?;
         harness.with_root_widget(|owner: &mut ActionOwner| assert_eq!(owner.activations, 2));
         Ok(())
     }
@@ -745,11 +730,8 @@ mod tests {
     #[test]
     fn a_click_activates_the_button_it_landed_on() -> Result<()> {
         let mut harness = activating(Tally::default(), 20, 8)?;
-        let buttons = harness.find_nodes("**/button")?;
-        assert_eq!(buttons.len(), 2, "both buttons mounted");
-        for button in buttons.iter().rev() {
-            harness.mouse(press_at(origin(&harness, *button)))?;
-        }
+        harness.click_text("Button 2")?;
+        harness.click_text("Button 1")?;
         harness.with_root_widget(|tally: &mut Tally| {
             assert_eq!(tally.pressed, [2, 1], "each click ran its own button");
         });
@@ -1085,52 +1067,35 @@ mod tests {
 
     #[test]
     fn the_accelerator_takes_its_own_style_without_changing_the_label() -> Result<()> {
-        for (label, key, shown, marked, plain) in [
-            ("Save", 's', "Save", 'S', 'a'),
+        for (label, key, marked, plain) in [
+            ("Save", 's', "S", "a"),
             // A wide grapheme before the key shifts it by two columns, not one.
-            // The buffer dump fills a wide cell's second column, so only the
-            // narrow tail is compared as text.
-            ("\u{754c}ave", 'v', "ave", 'v', 'a'),
-            ("Rename", 'e', "Rename", 'e', 'R'),
+            ("\u{754c}ave", 'v', "v", "a"),
+            ("Rename", 'e', "e", "R"),
         ] {
             let harness = activating(Mnemonic(label, key), 20, 5)?;
-            let screen = harness.tbuf().lines().join("\n");
+            let screen = harness.screen();
             assert!(
-                screen.contains(shown),
+                screen.contains(label),
                 "the label keeps its spelling, got {screen}"
             );
-            let snapshot = harness.canopy.snapshot().expect("published button");
-            let style_of = |needle: char| {
-                snapshot
-                    .buffer
-                    .cells()
-                    .iter()
-                    .find(|cell| cell.ch == needle)
-                    .map(|cell| (cell.style.fg, cell.style.attrs))
-                    .unwrap_or_else(|| panic!("{needle:?} renders in {label:?}"))
+            let look = |text: &str| {
+                let style = harness.tbuf().style_of(text).expect("the label renders");
+                (style.fg, style.attrs)
             };
             assert_ne!(
-                style_of(marked),
-                style_of(plain),
+                look(marked),
+                look(plain),
                 "the key stands out from the rest of {label:?}"
             );
         }
 
         // A label with no match renders as one style throughout.
         let harness = activating(Mnemonic("Save", 'z'), 20, 5)?;
-        let snapshot = harness.canopy.snapshot().expect("published button");
-        let styles = "Save"
-            .chars()
-            .map(|needle| {
-                snapshot
-                    .buffer
-                    .cells()
-                    .iter()
-                    .find(|cell| cell.ch == needle)
-                    .map(|cell| (cell.style.fg, cell.style.attrs))
-                    .expect("the label renders")
-            })
-            .collect::<Vec<_>>();
+        let styles = ["S", "a", "v", "e"].map(|text| {
+            let style = harness.tbuf().style_of(text).expect("the label renders");
+            (style.fg, style.attrs)
+        });
         assert!(
             styles.windows(2).all(|pair| pair[0] == pair[1]),
             "an unmatched accelerator leaves the label alone"
@@ -1144,7 +1109,7 @@ mod tests {
         // side, and two label columns, so the marker takes the second and the
         // key at column three is gone.
         let harness = activating(Mnemonic("Rename", 'm'), 6, 5)?;
-        let screen = harness.tbuf().lines().join("\n");
+        let screen = harness.screen();
         assert!(
             screen.contains('\u{2026}'),
             "the label is marked as clipped"
@@ -1153,9 +1118,8 @@ mod tests {
             !screen.contains("Rename"),
             "the label does not overrun its button, got {screen}"
         );
-        let snapshot = harness.canopy.snapshot().expect("published button");
         assert!(
-            !snapshot.buffer.cells().iter().any(|cell| cell.ch == 'm'),
+            !harness.tbuf().contains_text("m"),
             "a key clipped away is not painted somewhere else"
         );
         Ok(())

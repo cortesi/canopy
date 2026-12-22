@@ -1082,7 +1082,7 @@ fn a_wrapping_view_shows_every_value_in_full() -> Result<()> {
         .size(30, 12)
         .build()?;
     h.render()?;
-    let screen = h.tbuf().lines().join("\n");
+    let screen = h.screen();
     for word in notes.split(' ') {
         assert!(screen.contains(word), "{word} is cut from:\n{screen}");
     }

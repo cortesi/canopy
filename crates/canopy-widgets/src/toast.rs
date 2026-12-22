@@ -375,12 +375,8 @@ mod tests {
     #[test]
     fn a_toast_floor_keeps_the_stack_above_a_band_as_it_grows_and_hides() -> Result<()> {
         let (mut harness, band) = band_app(Size::new(30, 10))?;
-        let row_of = |harness: &Harness, text: &str| {
-            rows(harness)
-                .iter()
-                .position(|row| row.contains(text))
-                .expect("the toast shows")
-        };
+        let row_of =
+            |harness: &Harness, text: &str| harness.locate(text).expect("the toast shows").tl.y;
         let band_top = |harness: &Harness| {
             rows(harness)
                 .iter()
@@ -558,18 +554,7 @@ mod tests {
         assert!(!rows.join("\n").contains("toast 4\n"));
 
         // The count takes its own colour, apart from the message.
-        let column = |text: &str| {
-            let at = rows[6].find(text).expect("the text shows");
-            u32::try_from(rows[6][..at].chars().count()).expect("a column")
-        };
-        let fg = |x| {
-            harness
-                .buf()
-                .get(Point { x, y: 6 })
-                .expect("a toast cell")
-                .style
-                .fg
-        };
+        let fg = |text| harness.tbuf().style_of(text).expect("the text shows").fg;
         let style = |path: &str| {
             harness
                 .canopy
@@ -579,8 +564,8 @@ mod tests {
                 .expect("a solid style")
                 .fg
         };
-        assert_eq!(fg(column("×2")), style("root/toast/count"));
-        assert_eq!(fg(column("toast 4")), style("root/toast/info"));
+        assert_eq!(fg("×2"), style("root/toast/count"));
+        assert_eq!(fg("toast 4"), style("root/toast/info"));
         assert_ne!(style("root/toast/count"), style("root/toast/info"));
         Ok(())
     }

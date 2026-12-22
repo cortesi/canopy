@@ -454,10 +454,10 @@ fn panel_open(harness: &mut Harness) -> bool {
         .unwrap()
 }
 
-/// Return the screen as text.
+/// Render, then return the screen as text.
 fn screen(harness: &mut Harness) -> String {
     harness.render().unwrap();
-    harness.tbuf().lines().join("\n")
+    harness.screen()
 }
 
 /// Send keys by their specs.
@@ -677,19 +677,12 @@ fn a_selected_row_keeps_its_source_mark_off_the_selection() {
     harness.script("options.open()").unwrap();
     keys(&mut harness, &["i", "."]);
     harness.render().unwrap();
-    let lines = harness.tbuf().lines();
-    let y = lines
-        .iter()
-        .position(|line| line.contains("hidden files"))
-        .unwrap();
-    let line: Vec<char> = lines[y].chars().collect();
-    let cell = |c: char| {
-        let x = line.iter().position(|ch| *ch == c).unwrap();
-        let point = Point::new(u32::try_from(x).unwrap(), u32::try_from(y).unwrap());
-        (point, harness.buf().get(point).unwrap().style)
-    };
-    let (_, label) = cell('h');
-    let (mark_at, mark) = cell('●');
+    let label = harness.tbuf().style_of("hidden files").unwrap();
+    let y = harness.locate("hidden files").unwrap().tl.y;
+    let line = &harness.tbuf().lines()[y as usize];
+    let x = line.chars().position(|ch| ch == '●').unwrap();
+    let mark_at = Point::new(u32::try_from(x).unwrap(), y);
+    let mark = harness.buf().get(mark_at).unwrap().style;
     // The mark keeps its colour, on the panel rather than the selection.
     assert_ne!(mark.bg, label.bg);
     assert_ne!(mark.fg, label.fg);

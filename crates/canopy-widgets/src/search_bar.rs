@@ -444,22 +444,14 @@ mod tests {
         status(&mut harness, "2 of 5", true)?;
         let row = harness.tbuf().lines()[0].clone();
         assert!(row.trim_end().ends_with("2 of 5"), "{row:?}");
-        let style_of = |harness: &Harness, needle: char| {
-            harness
-                .canopy
-                .snapshot()
-                .expect("frame")
-                .buffer
-                .cells()
-                .iter()
-                .find(|cell| cell.ch == needle)
-                .map(|cell| cell.style.fg)
-                .expect("the status renders")
+        let color_of = |harness: &Harness, text: &str| {
+            let style = harness.tbuf().style_of(text);
+            style.expect("the status renders").fg
         };
-        let found = style_of(&harness, '2');
+        let found = color_of(&harness, "2 of 5");
         status(&mut harness, "no 9", false)?;
         assert_ne!(
-            style_of(&harness, '9'),
+            color_of(&harness, "no 9"),
             found,
             "no match takes its own style"
         );

@@ -154,12 +154,8 @@ fn search_marks_cell_text_and_steps_between_matches() {
         with(&mut h, |reader, ctx| reader.search_next(ctx, 1));
     }
     h.render().unwrap();
-    let lines = h.tbuf().lines();
-    let y = lines
-        .iter()
-        .position(|line| line.contains("Value14"))
-        .unwrap();
-    assert!((4..=6).contains(&y), "{y} in {lines:?}");
+    let y = h.locate("Value14").unwrap().tl.y;
+    assert!((4..=6).contains(&y), "{y} in\n{}", h.screen());
     assert!(scroll(&mut h) > 0);
     // Each row that holds a match marks the scrollbar once.
     let marks = with(&mut h, |reader, ctx| {

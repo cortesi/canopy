@@ -1435,7 +1435,7 @@ mod tests {
             picker.set_items(context, title, "<none>", vec!["a".to_owned()])
         })?;
         harness.render()?;
-        let screen = harness.tbuf().lines().join("\n");
+        let screen = harness.screen();
         assert!(
             screen.contains(&format!("{title} · 1 ─")),
             "the whole title shows, and the border goes on past it:\n{screen}"
@@ -1453,7 +1453,7 @@ mod tests {
             "the modal leaves a margin, got {:?}",
             lines[0]
         );
-        let screen = lines.join("\n");
+        let screen = harness.screen();
         assert!(screen.contains("Bookmarks"), "the frame carries the title");
         assert!(screen.contains("/tmp/alpha"), "the items render");
         Ok(())
@@ -1643,7 +1643,7 @@ mod tests {
             )
             .cloned()
             .unwrap_or_default();
-        let screen = harness.tbuf().lines().join("\n");
+        let screen = harness.screen();
         assert!(
             screen.contains("1 of 2"),
             "the title counts what the filter passes, got {title:?}"
@@ -1834,21 +1834,10 @@ mod tests {
             picker.set_items(context, "Entries", "<none>", entries)
         })?;
         harness.render()?;
-        let foreground = |needle: char| {
-            harness
-                .canopy
-                .snapshot()
-                .expect("published picker")
-                .buffer
-                .cells()
-                .iter()
-                .find(|cell| cell.ch == needle)
-                .map(|cell| cell.style.fg)
-                .unwrap_or_else(|| panic!("{needle:?} renders"))
-        };
+        let foreground = |text| harness.tbuf().style_of(text).expect("the row renders").fg;
         assert_ne!(
-            foreground('x'),
-            foreground('z'),
+            foreground("xmuted"),
+            foreground("zplain"),
             "a muted row stands apart from a plain one"
         );
         Ok(())
@@ -2000,29 +1989,23 @@ mod tests {
             picker.set_items(context, "Entries", "<none>", items)
         })?;
         harness.render()?;
-        let snapshot = harness.canopy.snapshot().expect("published picker");
-        let cell = |needle: char| {
-            snapshot
-                .buffer
-                .cells()
-                .iter()
-                .find(|cell| cell.ch == needle)
-                .map(|cell| (cell.style.fg, cell.style.bg))
-                .unwrap_or_else(|| panic!("{needle:?} renders"))
+        let colors = |text: &str| {
+            let style = harness.tbuf().style_of(text).expect("the row renders");
+            (style.fg, style.bg)
         };
-        assert_eq!(cell('Q').0, Color::Red, "a run takes its role");
+        assert_eq!(colors("Q").0, Color::Red, "a run takes its role");
         assert_eq!(
-            cell('Q').1,
-            cell('b').1,
+            colors("Q").1,
+            colors("b").1,
             "a run keeps the ground of its row"
         );
         assert_eq!(
-            cell('W'),
-            cell('c'),
+            colors("W"),
+            colors("c"),
             "a muted row mutes a run without a rule"
         );
         assert_eq!(
-            cell('K').0,
+            colors("K").0,
             Color::Green,
             "a rule under `muted` keeps its colour"
         );
@@ -2033,19 +2016,10 @@ mod tests {
     fn the_search_and_the_list_trade_emphasis() -> Result<()> {
         let mut harness = picker(&["/tmp/alpha", "/tmp/beta"], 40, 12)?;
         on_list(&mut harness, PickerList::start_filter)?;
-        // `h` belongs to "alpha" alone, which is the selected row, and `b` to
-        // "beta" alone, which is not.
-        let ground = |harness: &Harness, needle: char| {
-            harness
-                .canopy
-                .snapshot()
-                .expect("published picker")
-                .buffer
-                .cells()
-                .iter()
-                .find(|cell| cell.ch == needle)
-                .map(|cell| cell.style.bg)
-                .unwrap_or_else(|| panic!("{needle:?} renders"))
+        // "alpha" is the selected row, and "beta" is not.
+        let ground = |harness: &Harness, text: &str| {
+            let style = harness.tbuf().style_of(text).expect("the row renders");
+            style.bg
         };
         let caret = |harness: &Harness| {
             harness
@@ -2073,10 +2047,10 @@ mod tests {
 
         assert_ne!(
             field_ground,
-            ground(&harness, 'b'),
+            ground(&harness, "beta"),
             "the field does not share the ground the rows sit on"
         );
-        let searching = ground(&harness, 'h');
+        let searching = ground(&harness, "alpha");
 
         commit(&mut harness)?;
         assert!(
@@ -2084,7 +2058,7 @@ mod tests {
             "a search that has been given drops its caret"
         );
         assert_ne!(
-            ground(&harness, 'h'),
+            ground(&harness, "alpha"),
             searching,
             "the selection takes the emphasis back when the keys return to it"
         );
@@ -2459,25 +2433,17 @@ mod tests {
             ],
             12,
         )?;
-        let lines = harness.tbuf().lines();
-        let row = |text: &str| {
-            lines
-                .iter()
-                .position(|line| line.contains(text))
-                .unwrap_or_else(|| panic!("{text:?} renders in {lines:#?}"))
-        };
-        let (fh, editor, canopy) = (row("~/fh"), row("editor"), row("~/canopy"));
-        assert_eq!(editor, fh + 2, "the group's items follow its heading");
-        assert_eq!(canopy, editor + 1, "the next group's heading follows");
-        let column = |line: usize, text: &str| lines[line].find(text).expect("the text renders");
+        let at = |text: &str| harness.locate(text).expect("the text renders").tl;
+        let (fh, editor, canopy) = (at("~/fh"), at("editor"), at("~/canopy"));
+        assert_eq!(editor.y, fh.y + 2, "the group's items follow its heading");
+        assert_eq!(canopy.y, editor.y + 1, "the next group's heading follows");
         assert_eq!(
-            column(editor, "editor"),
-            column(fh, "~/fh") + GROUP_INDENT.len(),
+            editor.x as usize,
+            fh.x as usize + GROUP_INDENT.len(),
             "an item sits in from its heading"
         );
-        let screen = lines.join("\n");
         assert!(
-            screen.contains("Terminals · 3"),
+            harness.tbuf().contains_text("Terminals · 3"),
             "the title counts items, not headings"
         );
         Ok(())
@@ -2743,7 +2709,7 @@ mod tests {
         assert!(
             harness.tbuf().contains_text("Providers · 1 of 3"),
             "{}",
-            harness.tbuf().lines().join("\n")
+            harness.screen()
         );
         Ok(())
     }

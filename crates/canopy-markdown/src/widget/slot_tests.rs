@@ -915,12 +915,12 @@ fn the_slot_follows_the_margin_through_a_resize() {
     // The column of the editor's text on the top row, and the presentation's
     // inset and bar.
     let place = |harness: &mut Harness| {
-        let line = &harness.tbuf().lines()[0];
-        let x = line[..line.find("## One").unwrap()].chars().count() as u32;
+        let text = harness.locate("## One").unwrap().tl;
+        assert_eq!(text.y, 0);
         reader(harness, |reader, _| {
             let state = reader.shared.borrow();
             let presentation = state.presentation.as_ref().unwrap();
-            Ok((x, presentation.inset(), presentation.bar_column()))
+            Ok((text.x, presentation.inset(), presentation.bar_column()))
         })
     };
     let (x, inset, bar) = place(&mut harness);

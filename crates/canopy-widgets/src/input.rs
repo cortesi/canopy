@@ -718,7 +718,7 @@ mod tests {
         harness.render()?;
         harness.type_text("sk-123")?;
         harness.render()?;
-        let screen = harness.tbuf().lines().join("");
+        let screen = harness.screen();
         assert!(screen.starts_with("••••••"), "{screen:?}");
         assert!(!screen.contains("sk-123"), "{screen:?}");
         assert_eq!(super::masked("a界"), "•••");

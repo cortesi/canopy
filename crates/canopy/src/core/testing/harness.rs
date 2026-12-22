@@ -15,7 +15,7 @@ use crate::{
     Canopy, CanopyBuilder, Context, NodeId, Register, Setup, TypedId,
     core::{canopy::TurnSelector, termbuf::TermBuf},
     error::{Error, Result},
-    geom::Size,
+    geom::{PointI32, Rect, Size},
     input::{Event, key, mouse},
     layout::LayoutOverride,
     render::NopBackend,
@@ -185,6 +185,33 @@ impl Harness {
     pub fn mouse(&mut self, m: mouse::MouseEvent) -> Result<()> {
         self.canopy
             .turn(TurnInput::Events(vec![Event::Mouse(m)]))
+            .map(|_| ())
+            .map_err(Into::into)
+    }
+
+    /// Press and release the left button on the first cell of `text`, as Luau
+    /// `canopy.send_click` does, and render.
+    ///
+    /// # Panics
+    ///
+    /// Panics at the caller, with the screen in the message, when
+    /// [`Self::locate`] does not find `text`.
+    #[track_caller]
+    pub fn click_text(&mut self, text: &str) -> Result<()> {
+        let Some(cells) = self.locate(text) else {
+            panic!("{text:?} is not on the screen:\n{}", self.screen());
+        };
+        let location = PointI32::try_from(cells.tl)?;
+        let events = [mouse::Action::Down, mouse::Action::Up].map(|action| {
+            Event::Mouse(mouse::MouseEvent {
+                action,
+                button: mouse::Button::Left,
+                modifiers: key::Empty,
+                location,
+            })
+        });
+        self.canopy
+            .turn(TurnInput::Events(events.into()))
             .map(|_| ())
             .map_err(Into::into)
     }
@@ -372,11 +399,6 @@ impl Harness {
         }
     }
 
-    /// The screen, one line for each row.
-    fn screen(&self) -> String {
-        self.tbuf().lines().join("\n")
-    }
-
     /// Wait for the next turn input, or return `None` at `deadline`.
     fn next_input(
         &mut self,
@@ -407,6 +429,18 @@ impl Harness {
         BufTest::new(self.buf())
     }
 
+    /// Return the screen, one line for each row, as Luau
+    /// `canopy.screen_text()` does.
+    pub fn screen(&self) -> String {
+        self.buf().screen_text()
+    }
+
+    /// Return the cells of the first `text` on the screen, as
+    /// [`BufTest::locate`] does.
+    pub fn locate(&self, text: &str) -> Option<Rect> {
+        self.tbuf().locate(text)
+    }
+
     /// Find all nodes whose paths match the filter, relative to the root.
     pub fn find_nodes(&self, path_filter: &str) -> Result<Vec<NodeId>> {
         self.canopy
@@ -426,7 +460,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        NodeName, ViewContext,
+        EventOutcome, NodeName, ViewContext,
         error::Result,
         geom::Line,
         layout::Layout,
@@ -638,6 +672,47 @@ mod tests {
         .build()
         .unwrap();
         harness.wait_for_text(Duration::ZERO, "absent");
+    }
+
+    #[test]
+    fn click_text_presses_and_releases_on_the_first_cell_of_the_text() -> Result<()> {
+        /// Shows a wide character before "target", and keeps the button
+        /// events that reach it.
+        #[derive(Default)]
+        struct Target(Vec<(mouse::Action, mouse::Button, PointI32)>);
+
+        impl Widget for Target {
+            fn render(&mut self, r: &mut Render, _ctx: &dyn ViewContext) -> Result<()> {
+                r.text("base", Line::new(0, 1, 12), "界 target")?;
+                Ok(())
+            }
+
+            fn on_event(&mut self, event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
+                if let Event::Mouse(m) = event {
+                    self.0.push((m.action, m.button, m.location));
+                }
+                Ok(EventOutcome::Handle)
+            }
+        }
+
+        let mut harness = Harness::builder(Target::default()).size(12, 3).build()?;
+        harness.click_text("target")?;
+        let at = PointI32 { x: 3, y: 1 };
+        assert_eq!(
+            harness.with_root_widget(|target: &mut Target| target.0.clone()),
+            [
+                (mouse::Action::Down, mouse::Button::Left, at),
+                (mouse::Action::Up, mouse::Button::Left, at)
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[should_panic(expected = "\"absent\" is not on the screen:\nbefore")]
+    fn click_text_panics_with_the_screen_when_the_text_is_missing() {
+        let mut harness = flipping().unwrap();
+        harness.click_text("absent").unwrap();
     }
 
     /// Records the clock and the motion policy of its last render.

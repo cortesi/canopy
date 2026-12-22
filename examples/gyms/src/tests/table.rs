@@ -47,7 +47,7 @@ fn help_lists_the_keys_of_the_table() -> Result<()> {
     assert!(
         harness.tbuf().contains_text("Select column"),
         "{}",
-        harness.tbuf().lines().join("\n")
+        harness.screen()
     );
     Ok(())
 }

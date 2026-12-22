@@ -1151,3 +1151,77 @@ fn identical_multirow_buffers_emit_no_operations() -> Result<()> {
     );
     Ok(())
 }
+
+/// Return a blank buffer of `width` columns with each row of `rows` drawn at
+/// its left edge.
+fn drawn(width: u32, rows: &[&str]) -> TermBuf {
+    let mut buf = TermBuf::new(Size::new(width, rows.len() as u32), ' ', def_style())
+        .expect("test render target should allocate");
+    for (y, row) in rows.iter().enumerate() {
+        buf.text(&def_style(), Line::new(0, y as u32, width), row)
+            .expect("test buffer mutation should succeed");
+    }
+    buf
+}
+
+#[test]
+fn find_text_counts_wide_characters_as_two_columns() {
+    let buf = drawn(10, &["界a界b"]);
+    let find = |text| buf.find_text(text, buf.rect());
+    assert_eq!(find("a"), Some(Rect::new(2, 0, 1, 1)));
+    assert_eq!(find("a界b"), Some(Rect::new(2, 0, 4, 1)));
+    assert_eq!(find("界"), Some(Rect::new(0, 0, 2, 1)));
+    assert_eq!(find("界b"), Some(Rect::new(3, 0, 3, 1)));
+}
+
+#[test]
+fn find_text_matches_whole_graphemes() {
+    let buf = drawn(10, &["ae\u{301}b"]);
+    let find = |text| buf.find_text(text, buf.rect());
+    assert_eq!(find("e\u{301}"), Some(Rect::new(1, 0, 1, 1)));
+    assert_eq!(find("ae\u{301}b"), Some(Rect::new(0, 0, 3, 1)));
+    assert_eq!(find("e"), None, "the base alone is part of a grapheme");
+    assert_eq!(find("ae"), None);
+    assert_eq!(find("\u{301}"), None);
+}
+
+#[test]
+fn find_text_takes_the_first_match_by_rows() {
+    let buf = drawn(8, &["   ab ab", "ab"]);
+    assert_eq!(buf.find_text("ab", buf.rect()), Some(Rect::new(3, 0, 2, 1)));
+    assert_eq!(
+        buf.find_text("ab", Rect::new(4, 0, 4, 2)),
+        Some(Rect::new(6, 0, 2, 1))
+    );
+}
+
+#[test]
+fn find_text_stays_in_one_row_and_within_its_bounds() {
+    let buf = drawn(4, &["abcd", "ef界"]);
+    assert_eq!(buf.find_text("cdef", buf.rect()), None, "across two rows");
+    assert_eq!(buf.find_text("cd\nef", buf.rect()), None);
+    assert_eq!(buf.find_text("", buf.rect()), None);
+    assert_eq!(buf.find_text("bcd", Rect::new(0, 0, 3, 2)), None);
+    assert_eq!(buf.find_text("ab", Rect::new(1, 0, 3, 2)), None);
+    // The bounds cut the wide character on one side, then the other.
+    assert_eq!(buf.find_text("界", Rect::new(0, 0, 3, 2)), None);
+    assert_eq!(buf.find_text("界", Rect::new(3, 0, 1, 2)), None);
+    // The bounds reach past the screen.
+    assert_eq!(
+        buf.find_text("界", Rect::new(2, 1, 9, 9)),
+        Some(Rect::new(2, 1, 2, 1))
+    );
+    assert_eq!(buf.find_text("a", Rect::new(4, 2, 1, 1)), None);
+}
+
+#[test]
+fn find_text_reads_an_empty_cell_as_a_space() {
+    let mut buf = TermBuf::new(Size::new(4, 1), NULL, def_style())
+        .expect("test render target should allocate");
+    buf.put(Point { x: 1, y: 0 }, 'a', def_style())
+        .expect("test buffer mutation should succeed");
+    assert_eq!(
+        buf.find_text(" a ", buf.rect()),
+        Some(Rect::new(0, 0, 3, 1))
+    );
+}

@@ -254,9 +254,7 @@ impl Widget for NoticeList {
 
 #[cfg(test)]
 mod tests {
-    use canopy::{
-        geom::Point, input::key::KeyCode, runtime::NoticePost, testing::harness::Harness,
-    };
+    use canopy::{input::key::KeyCode, runtime::NoticePost, testing::harness::Harness};
 
     use super::*;
     use crate::notice_test_support::{advance, app, notify, rows};
@@ -291,44 +289,23 @@ mod tests {
         assert!(row.contains("3s"), "{row:?}");
         assert!(newest < oldest, "the newest notice leads");
 
-        let x = row_of(&harness, "top of repo")
-            .1
-            .find("top")
-            .expect("the message");
-        let cell = harness
-            .buf()
-            .get(Point {
-                x: u32::try_from(x).expect("a column"),
-                y: u32::try_from(newest).expect("a row"),
-            })
-            .expect("a message cell");
+        let message = harness.tbuf().style_of("top of repo").expect("the message");
         let warning = harness
             .canopy
             .style()
             .resolve("notice_log/warning")
             .resolve_solid()
             .expect("a solid style");
-        assert_eq!(cell.style.fg, warning.fg, "the level colors the message");
+        assert_eq!(message.fg, warning.fg, "the level colors the message");
 
-        let row = &rows(&harness)[newest];
-        let at = row.find("×2").expect("the count shows");
-        let count_cell = harness
-            .buf()
-            .get(Point {
-                x: u32::try_from(row[..at].chars().count()).expect("a column"),
-                y: u32::try_from(newest).expect("a row"),
-            })
-            .expect("a count cell");
+        let shown = harness.tbuf().style_of("×2").expect("the count shows");
         let count = harness
             .canopy
             .style()
             .resolve("notice_log/count")
             .resolve_solid()
             .expect("a solid style");
-        assert_eq!(
-            count_cell.style.fg, count.fg,
-            "the count takes its own colour"
-        );
+        assert_eq!(shown.fg, count.fg, "the count takes its own colour");
         assert_ne!(count.fg, warning.fg);
         Ok(())
     }

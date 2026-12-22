@@ -555,14 +555,8 @@ fn the_current_match_paints_apart_from_the_others() {
     assert_ne!(current, other);
     // The background of the cell `skip` columns into the first `text` shown.
     let at = |text: &str, skip: u32| {
-        let lines = h.tbuf().lines();
-        let (y, line) = lines
-            .iter()
-            .enumerate()
-            .find(|(_, line)| line.contains(text))
-            .unwrap();
-        let x = line[..line.find(text).unwrap()].chars().count() as u32 + skip;
-        h.buf().get(Point::new(x, y as u32)).unwrap().style.bg
+        let Point { x, y } = h.locate(text).unwrap().tl;
+        h.buf().get(Point::new(x + skip, y)).unwrap().style.bg
     };
     assert_eq!(at("alpha beta alpha", 0), other);
     assert_ne!(at("alpha beta alpha", 6), other);

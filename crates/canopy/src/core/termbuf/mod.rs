@@ -570,6 +570,28 @@ impl TermBuf {
         out
     }
 
+    /// Return the cells of the first `text` in `within`, by rows from the top
+    /// left: one row high, and as wide as the text draws.
+    ///
+    /// A match is whole graphemes in the cells of one row, as
+    /// [`Cell::rendered_text`] gives them. So a base without its combining
+    /// mark does not match, and neither does a wide character that `within`
+    /// cuts. `None` when no row holds the text, or it is empty.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn find_text(&self, text: &str, within: Rect) -> Option<Rect> {
+        if text.is_empty() {
+            return None;
+        }
+        let within = self.rect().intersect(within)?;
+        (within.tl.y..within.bottom()).find_map(|y| {
+            let row = self.row(y);
+            (within.tl.x..within.right()).find_map(|x| {
+                let end = u32::try_from(text_end(row, x as usize, text)?).ok()?;
+                (end <= within.right()).then(|| Rect::new(x, y, end - x, 1))
+            })
+        })
+    }
+
     /// Diff this terminal buffer against a previous state, emitting changes
     /// to the provided render backend. The caller flushes the backend.
     pub fn emit_diff<R: RenderBackend>(&self, prev: &Self, backend: &mut R) -> Result<()> {
@@ -706,6 +728,20 @@ fn grapheme_end(row: &[Cell], mut x: usize) -> usize {
         x += 1;
     }
     x
+}
+
+/// Return the exclusive end of the graphemes of `row` from cell `start` that
+/// draw exactly `text`, or `None` when they draw something else.
+#[cfg(any(test, feature = "testing"))]
+fn text_end(row: &[Cell], start: usize, text: &str) -> Option<usize> {
+    let mut rest = text;
+    let mut x = start;
+    while !rest.is_empty() {
+        let cell = row.get(x).filter(|cell| !cell.continuation)?;
+        rest = rest.strip_prefix(cell.rendered_text().as_str())?;
+        x = grapheme_end(row, x + 1);
+    }
+    Some(x)
 }
 
 /// Return a cell range expanded to whole graphemes.

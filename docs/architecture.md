@@ -785,6 +785,13 @@ install `testing::ManualClock` before initialization, advance it, then deliver
 until a condition holds, which is the native counterpart of Luau
 `canopy.wait_for`.
 
+A Rust test finds text on the screen rather than counting its cells.
+`Harness::screen` returns the screen as Luau `canopy.screen_text()` does,
+`Harness::locate` returns the cells of the first match of a text by rows, and
+`Harness::click_text` clicks its first cell. `BufTest::style_of` returns the
+style of that cell. A match lies in one row and is whole graphemes, so text
+after a wide character has its true column.
+
 ## Event Routing
 
 Input arrives as typed events. `Core` owns one flat `InputMap` with complete

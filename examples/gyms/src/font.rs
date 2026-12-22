@@ -854,11 +854,6 @@ mod tests {
         harness.render()
     }
 
-    /// Returns the screen as text, one line a row.
-    fn screen(harness: &Harness) -> String {
-        harness.tbuf().lines().join("\n")
-    }
-
     /// Reads the gym's state through `f`.
     fn state<R>(harness: &mut Harness, f: impl FnOnce(&FontGym) -> R) -> Result<R> {
         let gym = harness
@@ -891,7 +886,7 @@ mod tests {
     #[test]
     fn keys_change_the_banners_and_the_controls_show_what_they_are_set_to() -> Result<()> {
         let mut harness = gym(Size::new(110, 36))?;
-        let shown = screen(&harness);
+        let shown = harness.screen();
         for expected in [
             "16 rows",
             "(•) terminal",
@@ -906,7 +901,7 @@ mod tests {
             &mut harness,
             &["Ctrl+b", "Ctrl+s", "Ctrl+t", "Ctrl+Up", "Ctrl+Up"],
         )?;
-        let shown = screen(&harness);
+        let shown = harness.screen();
         for expected in [
             "18 rows",
             "( ) terminal",
@@ -960,7 +955,7 @@ mod tests {
     fn help_lists_every_key_the_gym_answers() -> Result<()> {
         let mut harness = gym(Size::new(110, 50))?;
         keys(&mut harness, &["Ctrl+g"])?;
-        let shown = screen(&harness);
+        let shown = harness.screen();
         for description in [
             "Next control",
             "Previous control",

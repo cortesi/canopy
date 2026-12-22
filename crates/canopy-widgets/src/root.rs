@@ -825,7 +825,7 @@ mod tests {
         )?;
         harness.render()?;
         harness.key('m')?;
-        let screen = harness.tbuf().lines().join("\n");
+        let screen = harness.screen();
         assert!(screen.contains("Free thing"), "{screen}");
         assert!(!screen.contains("Gated thing"), "{screen}");
         Ok(())
@@ -847,13 +847,17 @@ mod tests {
         assert!(!harness.tbuf().contains_text("disk full"));
 
         harness.key('x')?;
-        let lines = harness.tbuf().lines();
         // The card rests above the bottom row, so the app's footer shows.
-        let row = lines
-            .iter()
-            .position(|line| line.contains("disk full"))
-            .expect("the failure shows as a toast");
-        assert_eq!(row, 2, "the toast rests above the bottom row: {lines:?}");
+        let Point { x: column, y: row } = harness
+            .locate("disk full")
+            .expect("the failure shows as a toast")
+            .tl;
+        assert_eq!(
+            row,
+            2,
+            "the toast rests above the bottom row:\n{}",
+            harness.screen()
+        );
         let resolve = |name: &str| {
             harness
                 .canopy
@@ -864,8 +868,6 @@ mod tests {
         };
         let text = resolve("root/toast/error");
         let edge = resolve("root/toast/error/edge");
-        let column =
-            u32::try_from(lines[row].find("disk full").expect("the message")).expect("a column");
         let cell = harness
             .buf()
             .get(Point { x: column, y: 2 })

@@ -984,14 +984,7 @@ fn rendered_search_highlights_code_table_and_source_cards() {
         assert!(!buffer.contains_text_style(text, &other), "{text}");
     }
     // The table's match marks its word within its cell.
-    let lines = buffer.lines();
-    let (y, line) = lines
-        .iter()
-        .enumerate()
-        .find(|(_, line)| line.contains("needle table"))
-        .unwrap();
-    let x = line[..line.find("needle table").unwrap()].chars().count() as u32;
-    let bg = harness.buf().get(Point::new(x, y as u32)).unwrap().style.bg;
+    let bg = buffer.style_of("needle table").unwrap().bg;
     assert_eq!(Some(bg), other.bg.and_then(|paint| paint.solid_color()));
 }
 
@@ -1443,7 +1436,7 @@ fn the_status_line_shows_where_the_selected_link_leads() {
         assert!(
             harness.tbuf().contains_text(expected),
             "{expected}\n{}",
-            harness.tbuf().lines().join("\n")
+            harness.screen()
         );
     }
 }
@@ -1506,7 +1499,7 @@ fn block_links_reveal_their_block() {
         assert!(
             harness.tbuf().contains_text(shown),
             "{target}\n{}",
-            harness.tbuf().lines().join("\n")
+            harness.screen()
         );
         assert!(!harness.tbuf().contains_text("^far"));
     }
@@ -1602,7 +1595,7 @@ fn image_blocks_ask_the_host_and_lay_out_what_it_supplies() {
             line.chars()
                 .any(|c| ('\u{2580}'..='\u{259f}').contains(&c) || c != ' ' && !c.is_ascii())
         });
-        assert!(painted, "{}", harness.tbuf().lines().join("\n"));
+        assert!(painted, "{}", harness.screen());
     }
 }
 
@@ -1618,7 +1611,7 @@ fn an_ascii_embed_marks_its_cut_in_ascii() {
     let note: String = (0..40).map(|line| format!("Line {line}.\n\n")).collect();
     answer(&mut harness, [(requests[0].id, Resource::Text(note))]);
     settle(&mut harness, &manual);
-    let screen = harness.tbuf().lines().join("\n");
+    let screen = harness.screen();
     assert!(screen.contains("| ..."), "{screen}");
     assert!(!screen.contains('…'), "{screen}");
 }
@@ -1659,7 +1652,7 @@ fn embeds_show_their_section_and_links_that_name_nothing_show_faint() {
     );
     settle(&mut harness, &manual);
     assert!(!harness.with_root_widget(|reader: &mut Markdown| reader.resources_pending()));
-    let screen = harness.tbuf().lines().join("\n");
+    let screen = harness.screen();
     assert!(
         screen.contains("## Plans") && screen.contains("Ship it."),
         "{screen}"
@@ -3181,13 +3174,12 @@ fn table_matches_mark_their_words_and_rows_beside_the_object_ground() {
         "only the object's"
     );
     // Each match maps to the row of its own cell, not its table's top.
-    let lines = buffer.lines();
     for (row, needle) in rows.iter().zip(["YAML front", "front row"]) {
-        let y = lines.iter().position(|line| line.contains(needle)).unwrap();
+        let y = harness.locate(needle).unwrap().tl.y;
         let top = harness
             .with_root_widget_context(|reader: &mut Markdown, ctx| Ok(reader.view_offset(ctx)))
             .unwrap();
-        assert_eq!(*row, top + y as u32, "{needle}");
+        assert_eq!(*row, top + y, "{needle}");
     }
 }
 
@@ -3245,33 +3237,22 @@ fn a_match_in_a_cut_column_marks_the_margin_of_its_row() {
         })
         .unwrap();
     settle(&mut harness, &manual);
+    assert!(!harness.tbuf().contains_text("needle"), "the column is cut");
     let lines = harness.tbuf().lines();
-    assert!(
-        !lines.iter().any(|line| line.contains("needle")),
-        "the column is cut"
-    );
-    let (y, line) = lines
-        .iter()
-        .enumerate()
-        .find(|(_, line)| line.contains("r1c1"))
-        .unwrap();
-    let x = line.chars().position(|c| c == '›').unwrap() as u32;
-    let bg = harness.buf().get(Point::new(x, y as u32)).unwrap().style.bg;
+    // The background of the cut mark in the row that holds `text`.
+    let mark = |text| {
+        let y = harness.locate(text).unwrap().tl.y;
+        let x = lines[y as usize].chars().position(|c| c == '›').unwrap() as u32;
+        harness.buf().get(Point::new(x, y)).unwrap().style.bg
+    };
     let current = harness.canopy.style().resolve(view_search::CURRENT).bg;
     assert_eq!(
-        Some(bg),
+        Some(mark("r1c1")),
         current.solid_color(),
         "the margin marks the match"
     );
     // The rows without a match keep the margin's own style.
-    let (y, line) = lines
-        .iter()
-        .enumerate()
-        .find(|(_, line)| line.contains("r0c1"))
-        .unwrap();
-    let x = line.chars().position(|c| c == '›').unwrap() as u32;
-    let bg = harness.buf().get(Point::new(x, y as u32)).unwrap().style.bg;
-    assert_ne!(Some(bg), current.solid_color());
+    assert_ne!(Some(mark("r0c1")), current.solid_color());
 }
 
 #[test]

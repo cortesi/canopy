@@ -653,7 +653,7 @@ mod tests {
         commands::CommandStatus,
         geom::PointI32,
         input::{FrameworkBindingGroup, ModalBindings, ModalOptions, key, mouse},
-        style::{AttrSet, Color, themes},
+        style::themes,
         testing::{ManualClock, harness::Harness},
     };
 
@@ -873,30 +873,10 @@ mod tests {
         })
     }
 
-    /// Return the rows of the screen.
-    fn screen(harness: &Harness) -> Vec<String> {
-        harness.tbuf().lines()
-    }
-
-    /// Return the foreground, background, and attributes of the first cell
-    /// that shows `needle`.
-    fn style_of(harness: &Harness, needle: char) -> (Color, Color, AttrSet) {
-        harness
-            .canopy
-            .snapshot()
-            .expect("published dialog")
-            .buffer
-            .cells()
-            .iter()
-            .find(|cell| cell.ch == needle)
-            .map(|cell| (cell.style.fg, cell.style.bg, cell.style.attrs))
-            .expect("the cell renders")
-    }
-
     #[test]
     fn the_dialog_states_its_question_and_offers_its_answers() -> Result<()> {
         let harness = dialog("/tmp/alpha/notes.txt", 50, 14)?;
-        let screen = screen(&harness).join("\n");
+        let screen = harness.screen();
         assert!(screen.contains("Bookmark"), "the frame carries the title");
         assert!(
             screen.contains("/tmp/alpha/notes.txt"),
@@ -985,7 +965,7 @@ mod tests {
             "the dialog takes the rows of its answers, and no more"
         );
         // An inset button draws its edges in half blocks around its label.
-        let screen = screen(&harness).join("\n");
+        let screen = harness.screen();
         assert!(screen.contains("yes"), "{screen}");
         assert!(
             screen.contains('\u{2584}'),
@@ -997,23 +977,18 @@ mod tests {
     #[test]
     fn a_message_of_several_lines_shows_each_line_above_the_answers() -> Result<()> {
         let mut harness = dialog("/tmp/alpha\n- first fact\n- second fact", 50, 14)?;
-        let screen = screen(&harness);
-        let row = |needle: &str| {
-            screen
-                .iter()
-                .position(|line| line.contains(needle))
-                .unwrap_or_else(|| panic!("{needle:?} is on screen: {screen:#?}"))
-        };
+        let screen = harness.screen();
+        let row = |text: &str| harness.locate(text).expect("the line shows").tl.y;
         let (first, second, third) = (row("/tmp/alpha"), row("- first fact"), row("- second fact"));
-        assert_eq!((second, third), (first + 1, first + 2), "{screen:#?}");
+        assert_eq!((second, third), (first + 1, first + 2), "{screen}");
         let yes = answer_node(&mut harness, 0)?;
         let top = harness
             .canopy
             .with_root_view(|ctx| ctx.view_of(yes).expect("live node").outer.tl.y);
         assert_eq!(
-            usize::try_from(top).expect("answer row"),
+            u32::try_from(top).expect("answer row"),
             third + 2,
-            "one blank line separates the message from the answers: {screen:#?}"
+            "one blank line separates the message from the answers:\n{screen}"
         );
         Ok(())
     }
@@ -1021,33 +996,33 @@ mod tests {
     #[test]
     fn the_answer_keys_are_highlighted_rather_than_repeated() -> Result<()> {
         let harness = dialog("/tmp/a", 50, 14)?;
-        let screen = screen(&harness).join("\n");
+        let screen = harness.screen();
         assert!(
             !screen.contains("y  yes") && !screen.contains("(y)"),
             "the key is not repeated beside its label"
         );
 
         // The key takes its own style, and the rest of the label does not.
-        let style = |needle| {
-            let (fg, bg, _) = style_of(&harness, needle);
-            (fg, bg)
+        let style = |text| {
+            let style = harness.tbuf().style_of(text).expect("the label shows");
+            (style.fg, style.bg)
         };
-        assert_ne!(style('y'), style('e'), "the key stands out from its label");
+        assert_ne!(style("y"), style("e"), "the key stands out from its label");
         assert_ne!(
-            style('n'),
-            style('o'),
+            style("n"),
+            style("o"),
             "both keys stand out from their labels"
         );
         // The dialog opens on `no`, whose face differs from the face of the
         // unfocused answer.
         assert_ne!(
-            style('n').1,
-            style('y').1,
+            style("n").1,
+            style("y").1,
             "focus changes the face of the answer"
         );
         assert_ne!(
-            style('o').1,
-            style('e').1,
+            style("o").1,
+            style("e").1,
             "the focused answer takes a face of its own"
         );
         Ok(())
@@ -1056,30 +1031,24 @@ mod tests {
     #[test]
     fn the_dialog_shares_one_background_with_its_frame() -> Result<()> {
         let harness = dialog("/tmp/a", 50, 14)?;
-        let background = |needle| style_of(&harness, needle).1;
+        let background = |text| harness.tbuf().style_of(text).expect("the text shows").bg;
         // The frame's border and title sit on the same ground as the message.
         // The buttons stand on it with faces of their own.
         assert_eq!(
-            background('\u{256d}'),
-            background('B'),
+            background("\u{256d}"),
+            background("B"),
             "the frame shares the dialog's background"
         );
         assert_eq!(
-            background('\u{2570}'),
-            background('B'),
+            background("\u{2570}"),
+            background("B"),
             "every frame edge shares it"
         );
-        assert_ne!(background('y'), background('B'), "a button has its face");
+        assert_ne!(background("y"), background("B"), "a button has its face");
         // The padding of a button is part of its face.
-        let snapshot = harness.canopy.snapshot().expect("published dialog");
-        let cells = snapshot.buffer.cells();
-        let label = cells
-            .iter()
-            .position(|cell| cell.ch == 'n')
-            .expect("the label of `no` renders");
         assert_eq!(
-            cells[label - 1].style.bg,
-            cells[label].style.bg,
+            background(" no"),
+            background("no"),
             "the padding of a button takes its face"
         );
         Ok(())
@@ -1089,7 +1058,7 @@ mod tests {
     fn a_long_message_wraps_whole_and_a_tiny_view_renders() -> Result<()> {
         let deep = format!("/tmp/{}/notes.txt", "segment/".repeat(12));
         let harness = dialog(&deep, 30, 16)?;
-        let screen = screen(&harness).join("\n");
+        let screen = harness.screen();
         assert!(
             screen.contains("/tmp/segment"),
             "a long message keeps its head: {screen}"
@@ -1122,11 +1091,10 @@ mod tests {
             ConfirmRequest::yes_no("Words", message, record(owner, "yes"), record(owner, "no"))
                 .with_message_width(14)
         })?;
-        let lines = screen(&harness);
-        let text = lines.join("\n");
+        let text = harness.screen();
         for line in ["one two three", "four five six", "seven eight", "nine ten"] {
             assert!(
-                lines.iter().any(|row| row.contains(&format!(" {line} "))),
+                text.contains(&format!(" {line} ")),
                 "{line:?} is a line of its own: {text}"
             );
         }
@@ -1175,7 +1143,7 @@ mod tests {
                 .with_answer(labelled(owner, "delete the secret too"))
                 .with_declining(labelled(owner, "cancel"))
         })?;
-        let screen = screen(&harness).join("\n");
+        let screen = harness.screen();
         for label in ["remove", "delete the secret too", "cancel"] {
             assert!(screen.contains(label), "{label:?} shows: {screen}");
         }
@@ -1345,7 +1313,7 @@ mod tests {
         let node = dialog_node(&mut harness)?;
         harness.with_root_widget_context(|_: &mut Host, ctx| ctx.set_hidden(node, false))?;
         harness.render()?;
-        let shown = screen(&harness).join("\n");
+        let shown = harness.screen();
         assert!(shown.contains("/tmp/a"), "{shown}");
         assert!(
             !shown.contains("Other") && !shown.contains("keep"),
@@ -1380,7 +1348,7 @@ mod tests {
             open(&mut harness)?,
             "the discarded close leaves the question open"
         );
-        let shown = screen(&harness).join("\n");
+        let shown = harness.screen();
         assert!(shown.contains("/tmp/a"), "{shown}");
         assert!(
             !shown.contains("Other") && !shown.contains("keep"),
@@ -1536,11 +1504,7 @@ mod tests {
         })?;
         ask(&mut harness, "/tmp/again")?;
         assert!(open(&mut harness)?);
-        assert!(
-            screen(&harness)
-                .iter()
-                .any(|row| row.contains("/tmp/again"))
-        );
+        assert!(harness.tbuf().contains_text("/tmp/again"));
         harness.key('y')?;
         assert_eq!(answered(&mut harness), ["yes"]);
         Ok(())
@@ -1681,18 +1645,26 @@ mod tests {
                 .with_tone(Tone::Error)
         })?;
         let palette = themes::default_dark();
-        let (border, _, _) = style_of(&harness, '\u{256d}');
-        let (title, _, attrs) = style_of(&harness, 'F');
-        assert_eq!(border, palette.red, "the frame takes the error color");
-        assert_eq!(title, palette.red, "the title takes the error color");
-        assert!(attrs.bold, "the title is bold");
+        let style_of =
+            |harness: &Harness, text| harness.tbuf().style_of(text).expect("the text shows");
+        let title = style_of(&harness, "Failed");
+        assert_eq!(
+            style_of(&harness, "\u{256d}").fg,
+            palette.red,
+            "the frame takes the error color"
+        );
+        assert_eq!(title.fg, palette.red, "the title takes the error color");
+        assert!(title.attrs.bold, "the title is bold");
 
         open_with(&mut harness, |owner| {
             ConfirmRequest::new("Failed", "The store is gone.")
                 .with_declining(labelled(owner, "quit"))
         })?;
-        let (border, _, _) = style_of(&harness, '\u{256d}');
-        assert_ne!(border, palette.red, "a plain dialog keeps its frame");
+        assert_ne!(
+            style_of(&harness, "\u{256d}").fg,
+            palette.red,
+            "a plain dialog keeps its frame"
+        );
         Ok(())
     }
 

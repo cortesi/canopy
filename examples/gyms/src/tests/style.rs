@@ -35,17 +35,12 @@ fn show_tab(harness: &mut Harness, index: usize) -> Result<()> {
     harness.render()
 }
 
-/// Return the screen as text, one line per row.
-fn screen(harness: &Harness) -> String {
-    harness.tbuf().lines().join("\n")
-}
-
 /// Assert that `text` is on screen, printing the screen when it is not.
 fn assert_on_screen(harness: &Harness, text: &str) {
     assert!(
         harness.tbuf().contains_text(text),
         "{text:?} is not on screen:\n{}",
-        screen(harness)
+        harness.screen()
     );
 }
 
@@ -54,21 +49,8 @@ fn assert_off_screen(harness: &Harness, text: &str) {
     assert!(
         !harness.tbuf().contains_text(text),
         "{text:?} is on screen:\n{}",
-        screen(harness)
+        harness.screen()
     );
-}
-
-/// Return the screen location of the first cell of `text`.
-fn locate(harness: &Harness, text: &str) -> Point {
-    for (y, line) in harness.tbuf().lines().iter().enumerate() {
-        if let Some(byte) = line.find(text) {
-            return Point {
-                x: line[..byte].chars().count() as u32,
-                y: y as u32,
-            };
-        }
-    }
-    panic!("{text:?} is not on screen:\n{}", screen(harness));
 }
 
 /// Send `steps` downward wheel steps at a screen location, then render.
@@ -276,7 +258,7 @@ fn italic_effect_excludes_styles_frame() -> Result<()> {
             .tbuf()
             .contains_text_style("Normal text sample", &italic),
         "the sample is not italic:\n{}",
-        screen(&harness)
+        harness.screen()
     );
     assert!(!harness.tbuf().contains_text_style("│", &italic));
 
@@ -289,7 +271,7 @@ fn sample_and_frame_style(harness: &Harness) -> (ResolvedStyle, ResolvedStyle) {
         let frame = ctx.children_of(right)[0];
         ctx.view_of(frame).expect("styles frame view").outer
     });
-    let content = locate(harness, "████ Red");
+    let content = harness.locate("████ Red").expect("the red sample").tl;
     let border = Point {
         x: (frame.right() - 1) as u32,
         y: content.y,
@@ -350,14 +332,14 @@ fn scrolled_pages_paint_the_rows_they_show() -> Result<()> {
     let mut harness = setup_harness(Size::new(80, 12))?;
     assert_on_screen(&harness, "Surfaces");
     assert_off_screen(&harness, "/magenta");
-    let sheet = locate(&harness, "Surfaces");
+    let sheet = harness.locate("Surfaces").expect("the sheet").tl;
     wheel_down(&mut harness, sheet, 15)?;
     assert_on_screen(&harness, "/magenta");
     assert_off_screen(&harness, "Surfaces");
 
     show_tab(&mut harness, TEXT)?;
     assert_off_screen(&harness, "Underlined text sample");
-    let page = locate(&harness, "Color Palette");
+    let page = harness.locate("Color Palette").expect("the page").tl;
     wheel_down(&mut harness, page, 3)?;
     assert_on_screen(&harness, "Underlined text sample");
     assert_off_screen(&harness, "Color Palette");
@@ -370,14 +352,14 @@ fn the_main_frame_shows_the_position_of_the_active_page() -> Result<()> {
     assert!(
         thumb_rows(&harness, 79) > 0,
         "the palette page overflows:\n{}",
-        screen(&harness)
+        harness.screen()
     );
     show_tab(&mut harness, SYNTAX)?;
     assert_eq!(
         thumb_rows(&harness, 79),
         0,
         "the syntax editors show their positions on their own frames:\n{}",
-        screen(&harness)
+        harness.screen()
     );
     Ok(())
 }

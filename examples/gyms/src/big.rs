@@ -980,11 +980,6 @@ mod tests {
         )
     }
 
-    /// Returns the screen as text, one line a row.
-    fn screen(harness: &Harness) -> String {
-        harness.tbuf().lines().join("\n")
-    }
-
     /// Sends key specs in order.
     fn keys(harness: &mut Harness, specs: &[&str]) -> Result<()> {
         for spec in specs {
@@ -1067,19 +1062,19 @@ mod tests {
     #[test]
     fn settings_keys_change_the_preview() -> Result<()> {
         let mut harness = gym(Size::new(100, 30))?;
-        assert!(screen(&harness).contains("draws"), "{}", screen(&harness));
+        assert!(harness.screen().contains("draws"), "{}", harness.screen());
         keys(&mut harness, &["Esc"])?;
         // Size: fit, max rows, line rows, exact. Exact takes the compact face
         // at ×1.
         keys(&mut harness, &["j", "l", "l", "l"])?;
         harness.render()?;
-        let text = screen(&harness);
+        let text = harness.screen();
         assert!(text.contains("exact"), "{text}");
         assert!(text.contains("compact ×1"), "{text}");
         // Face: Tamzen 5×9, then scale ×2.
         keys(&mut harness, &["j", "l", "j", "l"])?;
         harness.render()?;
-        let text = screen(&harness);
+        let text = harness.screen();
         assert!(text.contains("Tamzen 5×9 ×2"), "{text}");
         Ok(())
     }
@@ -1102,14 +1097,14 @@ mod tests {
         keys(&mut harness, &["j"])?;
         harness.render()?;
         assert!(
-            screen(&harness).contains("BigText j"),
+            harness.screen().contains("BigText j"),
             "{}",
-            screen(&harness)
+            harness.screen()
         );
         // Back to the settings, and the ladder view.
         keys(&mut harness, &["Enter", "l"])?;
         harness.render()?;
-        let text = screen(&harness);
+        let text = harness.screen();
         assert!(text.contains("every face at ×1"), "{text}");
         assert!(text.contains("compact · bold · ×1"), "{text}");
         Ok(())
