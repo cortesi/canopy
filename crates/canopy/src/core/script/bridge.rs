@@ -3,7 +3,8 @@
 use std::{fmt, result::Result as StdResult};
 
 use ruau::vm::{
-    HostType, HostTypeBuilder, MarshaledPair, RuntimeError, Scope, ScopedValue, ValueSnapshot,
+    ContainerShape, HostType, HostTypeBuilder, MarshaledPair, RuntimeError, Scope, ScopedValue,
+    TableSnapshot, ValueSnapshot,
 };
 
 use super::{
@@ -236,12 +237,13 @@ where
 
 /// Marshal a node handle to the external automation token record.
 pub(super) fn node_handle_marshal(node_id: &NodeId) -> ValueSnapshot {
-    ValueSnapshot::Table(
-        commands::node_token_fields(*node_id)
+    ValueSnapshot::Table(TableSnapshot {
+        shape: ContainerShape::Object,
+        pairs: commands::node_token_fields(*node_id)
             .into_iter()
             .map(|(key, value)| marshaled_string_pair(key, value))
             .collect(),
-    )
+    })
 }
 
 /// Build a string-keyed marshaled table pair.

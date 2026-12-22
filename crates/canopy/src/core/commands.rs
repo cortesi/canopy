@@ -291,6 +291,9 @@ where
                 .iter()
                 .map(T::from_arg_value)
                 .collect::<Result<Self, _>>(),
+            // A script writes an empty list as `{}`, which has no shape of its
+            // own.
+            ArgValue::Map(fields) if fields.is_empty() => Ok(Self::new()),
             other => Err(CommandError::type_mismatch("Vec", other)),
         }
     }

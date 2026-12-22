@@ -6,7 +6,10 @@ use proptest::{
     prelude::*,
     test_runner::{TestCaseError, TestCaseResult},
 };
-use ruau::vm::{HostArgCursor, MarshaledPair, MultiValue, OwnedValue, ScopedValue, ValueSnapshot};
+use ruau::vm::{
+    ContainerShape, HostArgCursor, MarshaledPair, MultiValue, OwnedValue, ScopedValue,
+    TableSnapshot, ValueSnapshot,
+};
 use tokio::runtime::Builder;
 
 use super::{base_api::read_node_id, bridge::REENTRANT_CANOPY, *};
@@ -266,51 +269,83 @@ fn marshaled_scalar_policy_is_explicit() {
 #[test]
 fn marshaled_table_policy_uses_shared_layouts_and_paths() {
     assert_eq!(
-        marshaled_to_arg_value(&ValueSnapshot::Table(Vec::new())),
+        marshaled_to_arg_value(&ValueSnapshot::Table(Default::default())),
         Ok(ArgValue::Map(BTreeMap::new()))
     );
     assert_eq!(
-        marshaled_to_arg_value(&ValueSnapshot::Table(vec![
-            pair(
-                ValueSnapshot::Number(2.0),
-                ValueSnapshot::String(b"b".to_vec())
-            ),
-            pair(
-                ValueSnapshot::Number(1.0),
-                ValueSnapshot::String(b"a".to_vec())
-            ),
-        ])),
+        marshaled_to_arg_value(&ValueSnapshot::Table(TableSnapshot {
+            shape: ContainerShape::Array,
+            pairs: Vec::new(),
+        })),
+        Ok(ArgValue::Array(Vec::new()))
+    );
+    assert_eq!(
+        marshaled_to_arg_value(&ValueSnapshot::Table(TableSnapshot {
+            shape: ContainerShape::Array,
+            pairs: vec![pair(
+                ValueSnapshot::String(b"a".to_vec()),
+                ValueSnapshot::Boolean(true)
+            )],
+        })),
+        Err("result: the table keys conflict with its array or object shape".to_string())
+    );
+    assert_eq!(
+        marshaled_to_arg_value(&ValueSnapshot::Table(
+            vec![
+                pair(
+                    ValueSnapshot::Number(2.0),
+                    ValueSnapshot::String(b"b".to_vec())
+                ),
+                pair(
+                    ValueSnapshot::Number(1.0),
+                    ValueSnapshot::String(b"a".to_vec())
+                ),
+            ]
+            .into()
+        )),
         Ok(ArgValue::Array(vec![
             ArgValue::String("a".to_string()),
             ArgValue::String("b".to_string()),
         ]))
     );
 
-    let external_node = ValueSnapshot::Table(vec![
-        pair(
-            ValueSnapshot::String(b"type".to_vec()),
-            ValueSnapshot::String(b"NodeId".to_vec()),
-        ),
-        pair(
-            ValueSnapshot::String(b"token".to_vec()),
-            ValueSnapshot::String(b"node-1".to_vec()),
-        ),
-    ]);
+    let external_node = ValueSnapshot::Table(
+        vec![
+            pair(
+                ValueSnapshot::String(b"type".to_vec()),
+                ValueSnapshot::String(b"NodeId".to_vec()),
+            ),
+            pair(
+                ValueSnapshot::String(b"token".to_vec()),
+                ValueSnapshot::String(b"node-1".to_vec()),
+            ),
+        ]
+        .into(),
+    );
     assert!(matches!(
         marshaled_to_arg_value(&external_node),
         Ok(ArgValue::Map(_))
     ));
 
-    let nested = ValueSnapshot::Table(vec![pair(
-        ValueSnapshot::String(b"actions".to_vec()),
-        ValueSnapshot::Table(vec![pair(
-            ValueSnapshot::Number(1.0),
-            ValueSnapshot::Table(vec![pair(
-                ValueSnapshot::String(b"target".to_vec()),
-                ValueSnapshot::Opaque("userdata"),
-            )]),
-        )]),
-    )]);
+    let nested = ValueSnapshot::Table(
+        vec![pair(
+            ValueSnapshot::String(b"actions".to_vec()),
+            ValueSnapshot::Table(
+                vec![pair(
+                    ValueSnapshot::Number(1.0),
+                    ValueSnapshot::Table(
+                        vec![pair(
+                            ValueSnapshot::String(b"target".to_vec()),
+                            ValueSnapshot::Opaque("userdata"),
+                        )]
+                        .into(),
+                    ),
+                )]
+                .into(),
+            ),
+        )]
+        .into(),
+    );
     assert_eq!(
         marshaled_to_arg_value(&nested),
         Err("result.actions[1].target: unsupported script value type: userdata".to_string())
@@ -318,21 +353,29 @@ fn marshaled_table_policy_uses_shared_layouts_and_paths() {
 
     let invalid = [
         (
-            ValueSnapshot::Table(vec![
-                pair(ValueSnapshot::Number(1.0), ValueSnapshot::Nil),
-                pair(ValueSnapshot::Number(3.0), ValueSnapshot::Nil),
-            ]),
+            ValueSnapshot::Table(
+                vec![
+                    pair(ValueSnapshot::Number(1.0), ValueSnapshot::Nil),
+                    pair(ValueSnapshot::Number(3.0), ValueSnapshot::Nil),
+                ]
+                .into(),
+            ),
             "result: sparse table missing index 2",
         ),
         (
-            ValueSnapshot::Table(vec![
-                pair(ValueSnapshot::Number(1.0), ValueSnapshot::Nil),
-                pair(ValueSnapshot::String(b"name".to_vec()), ValueSnapshot::Nil),
-            ]),
+            ValueSnapshot::Table(
+                vec![
+                    pair(ValueSnapshot::Number(1.0), ValueSnapshot::Nil),
+                    pair(ValueSnapshot::String(b"name".to_vec()), ValueSnapshot::Nil),
+                ]
+                .into(),
+            ),
             "result: mixed integer and string table keys are not supported",
         ),
         (
-            ValueSnapshot::Table(vec![pair(ValueSnapshot::Boolean(true), ValueSnapshot::Nil)]),
+            ValueSnapshot::Table(
+                vec![pair(ValueSnapshot::Boolean(true), ValueSnapshot::Nil)].into(),
+            ),
             "result: unsupported table key type: boolean",
         ),
     ];
@@ -888,6 +931,11 @@ impl ScriptCallProbe {
     }
 
     #[command]
+    fn count(&self, names: Vec<String>) -> i64 {
+        names.into_iter().map(|_| 1).sum()
+    }
+
+    #[command]
     fn optional(&self, options: Option<ArgValue>) -> Option<ArgValue> {
         options
     }
@@ -978,6 +1026,26 @@ fn explicit_script_targets_match_discovery_and_survive_owner_insertion() -> Resu
             ..
         }
     ));
+    Ok(())
+}
+
+#[test]
+fn an_empty_script_table_is_the_list_or_the_map_that_the_command_declares() -> Result<()> {
+    let (mut canopy, _, _) = script_call_probes()?;
+    assert_eq!(
+        canopy.eval_script(
+            r#"
+        local names: {string} = {}
+        assert(canopy.call_focus("script_call_probe::count", names) == 0)
+        assert(canopy.call_focus("script_call_probe::count", {"a"}) == 1)
+        assert(not pcall(function()
+            return canopy.call_focus("script_call_probe::count", {a = "b"})
+        end))
+        return canopy.call_focus("script_call_probe::echo", {})
+    "#
+        )?,
+        ArgValue::Map(BTreeMap::new())
+    );
     Ok(())
 }
 
@@ -1230,7 +1298,7 @@ fn script_discovery_separates_disabled_state_and_missing_input() -> Result<()> {
     );
     assert_eq!(
         disabled.get("missing_requirements"),
-        Some(&ArgValue::Map(BTreeMap::new()))
+        Some(&ArgValue::Array(Vec::new()))
     );
     let missing_mouse = find("needs_mouse");
     assert_eq!(missing_mouse.get("available"), Some(&ArgValue::Bool(true)));

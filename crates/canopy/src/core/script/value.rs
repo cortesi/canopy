@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, fmt, result::Result as StdResult};
 
 use ruau::vm::{
-    IntoLua, MarshaledPair, RuntimeError, Scope, ScopedValue, Table, TableLayout,
+    ContainerShape, IntoLua, RuntimeError, Scope, ScopedValue, Table, TableLayout, TableSnapshot,
     UnsupportedTableKey, ValueSnapshot, classify_marshaled_table,
 };
 
@@ -167,6 +167,7 @@ fn scoped_to_arg_value_at<'s>(
 /// this one sequence-or-map assembly policy by construction.
 fn assemble_table_arg_value<K, V>(
     layout: &TableLayout,
+    shape: ContainerShape,
     pairs: impl IntoIterator<Item = (K, V)>,
     path: &ValuePath,
     sequence_index: impl Fn(K, &ValuePath) -> StdResult<usize, String>,
@@ -174,7 +175,11 @@ fn assemble_table_arg_value<K, V>(
     convert_value: impl Fn(V, &ValuePath) -> StdResult<ArgValue, String>,
 ) -> StdResult<ArgValue, String> {
     reject_unsupported_layout(layout, path)?;
+    if layout.container(shape).is_none() {
+        return Err(path.error("the table keys conflict with its array or object shape"));
+    }
     match layout {
+        TableLayout::Empty if shape == ContainerShape::Array => Ok(ArgValue::Array(Vec::new())),
         TableLayout::Empty => Ok(ArgValue::Map(BTreeMap::new())),
         TableLayout::Sequence { len } => {
             let mut values = vec![None; *len];
@@ -213,11 +218,15 @@ fn table_to_arg_value<'s>(
     let layout = table
         .layout(scope)
         .map_err(|error| path.error(error.to_string()))?;
+    let shape = table
+        .shape(scope)
+        .map_err(|error| path.error(error.to_string()))?;
     let pairs = table
         .pairs(scope)
         .map_err(|error| path.error(error.to_string()))?;
     assemble_table_arg_value(
         &layout,
+        shape,
         pairs,
         path,
         |key, path| scoped_sequence_index(key, path),
@@ -248,7 +257,7 @@ pub(super) fn arg_value_to_scoped<'s>(
             array.into_lua(scope)?
         }
         ArgValue::Map(values) => {
-            let table = scope.create_table()?;
+            let table = scope.create_object()?;
             for (key, value) in values {
                 let value = arg_value_to_scoped(scope, value)?;
                 if !matches!(value, ScopedValue::Nil) {
@@ -309,7 +318,7 @@ fn marshaled_to_arg_value_at(
             String::from_utf8(bytes.clone())
                 .map_err(|error| path.error(format!("invalid UTF-8 string: {error}")))?,
         )),
-        ValueSnapshot::Table(pairs) => marshaled_table_to_arg_value(pairs, path),
+        ValueSnapshot::Table(table) => marshaled_table_to_arg_value(table, path),
         ValueSnapshot::Vector(_) => Err(path.error("unsupported script value type: vector")),
         ValueSnapshot::LightUserdata { .. } => {
             Err(path.error("unsupported script value type: lightuserdata"))
@@ -323,13 +332,14 @@ fn marshaled_to_arg_value_at(
 
 /// Convert an owned marshaled table into a command argument value.
 fn marshaled_table_to_arg_value(
-    pairs: &[MarshaledPair],
+    table: &TableSnapshot,
     path: &ValuePath,
 ) -> StdResult<ArgValue, String> {
-    let layout = classify_marshaled_table(pairs);
+    let layout = classify_marshaled_table(&table.pairs);
     assemble_table_arg_value(
         &layout,
-        pairs.iter().map(|pair| (&pair.key, &pair.value)),
+        table.shape,
+        table.pairs.iter().map(|pair| (&pair.key, &pair.value)),
         path,
         marshaled_sequence_index,
         marshaled_table_key,
