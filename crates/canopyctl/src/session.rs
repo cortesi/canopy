@@ -435,16 +435,19 @@ impl SessionManager {
 
     /// Launch an app in a terminal that canopyctl owns, serving automation at
     /// `socket`, and make it the current session, replacing any existing one.
+    /// `progress` takes the app's output as [`TermHost::launch`] describes.
     pub async fn launch(
         &self,
         command: &ResolvedCommand,
         socket: PathBuf,
         size: ScreenSize,
         ready: Duration,
+        progress: impl FnMut(&str),
     ) -> Result<()> {
         let mut state = self.state.lock().await;
         self.release(&mut state).await?;
-        let host = TermHost::launch(command.to_term_command(), socket, size, ready).await?;
+        let host =
+            TermHost::launch(command.to_term_command(), socket, size, ready, progress).await?;
         let session = Session::share_live(host.client());
         *state = Some(Current::Hosted {
             host,

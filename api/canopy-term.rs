@@ -110,11 +110,16 @@ impl TermHost {
     /// Start `command`, which serves live automation at `socket`, in a
     /// terminal of `size`, and wait up to `ready` for the app to report that
     /// the socket accepts connections.
+    ///
+    /// While the app starts, `progress` takes the last line of the terminal
+    /// that is not blank, each time it changes and at most once a second.
+    /// Dropping the future kills the app and its process group.
     pub async fn launch(
         command: TermCommand,
         socket: PathBuf,
         size: ScreenSize,
         ready: Duration,
+        progress: impl FnMut(&str),
     ) -> anyhow::Result<Self>;
 
     /// Return the visible screen, one string per row without trailing

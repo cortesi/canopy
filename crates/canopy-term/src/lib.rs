@@ -23,6 +23,7 @@ mod ready;
 
 use std::{
     collections::BTreeMap,
+    convert::Infallible,
     env,
     ffi::OsString,
     fs,
@@ -41,7 +42,7 @@ pub use ready::ReadySignal;
 use serde_json::Value as JsonValue;
 use tempfile::TempDir;
 use tmcp::{Client, schema::ToolResultMode};
-use tokio::net::UnixStream;
+use tokio::{net::UnixStream, time::interval};
 
 /// Transcript retained by a hosted terminal, in bytes.
 const TRANSCRIPT_BYTES: usize = 4 * 1024 * 1024;
@@ -53,6 +54,8 @@ const STOP_GRACE: Duration = Duration::from_secs(2);
 const ACK_TIMEOUT: Duration = Duration::from_secs(30);
 /// Longest wait [`TermHost::start`] allows the app to report ready.
 const START_TIMEOUT: Duration = Duration::from_secs(60);
+/// Shortest time between two reports of the output of a starting app.
+const PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
 /// Longest wait for the app to exit, after which the host waits again.
 const EXIT_WATCH: Duration = Duration::from_secs(3600);
 /// Prefix of the APC payload that itty records as a marker.
@@ -152,7 +155,7 @@ impl TermHost {
             })
             .collect();
         let command = TermCommand { args, ..command };
-        let mut host = Self::launch(command, socket, size, START_TIMEOUT).await?;
+        let mut host = Self::launch(command, socket, size, START_TIMEOUT, |_| {}).await?;
         host._sockets = Some(sockets);
         Ok(host)
     }
@@ -160,17 +163,27 @@ impl TermHost {
     /// Start `command`, which serves live automation at `socket`, in a
     /// terminal of `size`, and wait up to `ready` for the app to report that
     /// the socket accepts connections.
+    ///
+    /// While the app starts, `progress` takes the last line of the terminal
+    /// that is not blank, each time it changes and at most once a second.
+    /// Dropping the future kills the app and its process group.
     pub async fn launch(
         command: TermCommand,
         socket: PathBuf,
         size: ScreenSize,
         ready: Duration,
+        progress: impl FnMut(&str),
     ) -> Result<Self> {
         let signal = ReadySignal::bind(socket.with_extension("ready"))?;
         let command = command.env(READY_SOCKET_ENV, signal.path());
         let terminal = HeadlessTerminal::spawn(terminal_request(&command, size))
             .map_err(|error| anyhow!("{error}"))?;
-        let client = match wait_ready(&terminal.handle(), signal, ready).await {
+        let handle = terminal.handle();
+        let started = tokio::select! {
+            started = wait_ready(&handle, signal, ready) => started,
+            never = report_output(&handle, progress) => match never {},
+        };
+        let client = match started {
             Ok(()) => connect(&socket).await,
             Err(error) => Err(error),
         };
@@ -377,6 +390,25 @@ async fn wait_ready(handle: &DriverHandle, signal: ReadySignal, limit: Duration)
                 );
             }
         },
+    }
+}
+
+/// Report the last line of the terminal that is not blank, each time it
+/// changes and at most once in each [`PROGRESS_INTERVAL`].
+async fn report_output(handle: &DriverHandle, mut progress: impl FnMut(&str)) -> Infallible {
+    let mut reported = String::new();
+    let mut ticks = interval(PROGRESS_INTERVAL);
+    loop {
+        ticks.tick().await;
+        // The wait for the app reports a terminal that has ended.
+        let rows = handle.visible_text().await.unwrap_or_default();
+        let mut lines = rows.iter().map(|row| row.trim());
+        if let Some(line) = lines.rfind(|line| !line.is_empty())
+            && line != reported
+        {
+            progress(line);
+            reported = line.to_owned();
+        }
     }
 }
 
