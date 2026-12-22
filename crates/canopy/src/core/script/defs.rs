@@ -864,7 +864,7 @@ fn node_info_fields() -> Vec<declaration::Field> {
         declaration::Field::new("id", declaration::Type::named("NodeId"))
             .doc("Stable node handle for use in other API calls."),
         declaration::Field::new("name", declaration::Type::String)
-            .doc("Widget owner name used in paths and command dispatch."),
+            .doc("Node name, which is its segment in paths."),
         declaration::Field::new(
             "identity",
             declaration::Type::named("NodeIdentity").optional(),
