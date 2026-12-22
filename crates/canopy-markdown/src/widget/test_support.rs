@@ -5,7 +5,7 @@ use canopy::{
     Context, NodeName, Register, Setup, Widget,
     error::Result,
     input::key::Key,
-    layout::{Direction, Layout},
+    layout::{Direction, Layout, LayoutOverride},
     testing::harness::{Harness, HarnessBuilder},
 };
 
@@ -129,7 +129,7 @@ impl Widget for Readers {
     fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
         for reader in self.readers.drain(..) {
             let node = ctx.add_child(ctx.node_id(), reader)?;
-            ctx.set_layout_override(node, Layout::fill().into())?;
+            ctx.set_layout_override(node, LayoutOverride::fill())?;
         }
         Ok(())
     }

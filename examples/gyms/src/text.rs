@@ -1,7 +1,7 @@
 use canopy::{
     CanopyBuilder, Context, NodeId, ViewContext, Widget,
     error::Result,
-    layout::{Edges, Layout, LayoutOverride},
+    layout::{Edges, LayoutOverride},
 };
 use canopy_widgets::{CanvasWidth, Container, Frame, Selectable, Text};
 
@@ -92,7 +92,7 @@ impl Widget for TextGym {
 
         let stack_id = c.add_child(c.node_id(), Container::column())?;
         c.set_children(stack_id, vec![default_id, wrap_id, intrinsic_id, fixed_id])?;
-        c.set_layout_override(c.node_id(), Layout::fill().into())?;
+        c.set_layout_override(c.node_id(), LayoutOverride::fill())?;
         Ok(())
     }
 }
@@ -107,18 +107,14 @@ fn section(
     height: u32,
 ) -> Result<NodeId> {
     let text_id = c.create_detached(text)?;
-    c.set_layout_override(text_id, Layout::fill().into())?;
+    c.set_layout_override(text_id, LayoutOverride::fill())?;
     let frame_id = c.wrap_node(text_id, Frame::new().with_title(title))?;
     let pad_id = c.wrap_node(frame_id, Container::padded(Edges::all(OUTER_PADDING)))?;
     c.set_layout_override(
         pad_id,
-        LayoutOverride::from(
-            Layout::column()
-                .flex_horizontal(1)
-                .fixed_width(width.saturating_add(2 * OUTER_PADDING))
-                .fixed_height(height)
-                .padding(Edges::all(OUTER_PADDING)),
-        ),
+        LayoutOverride::new()
+            .fixed_width(width.saturating_add(2 * OUTER_PADDING))
+            .fixed_height(height),
     )?;
     Ok(pad_id.into())
 }

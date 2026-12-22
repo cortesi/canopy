@@ -776,6 +776,7 @@ mod tests {
         commands::CommandTarget,
         geom::{Point, PointI32},
         input::key,
+        layout::LayoutOverride,
         runtime::TurnInput,
         style::{Color, ResolvedStyle},
         testing::harness::Harness,
@@ -823,7 +824,7 @@ mod tests {
                 .expect("chart")
                 .with_on_change(Self::spec_moved().call().with_target(owner));
             let chart = c.add_child(c.node_id(), chart)?;
-            c.set_layout_override(chart, Layout::fill().into())
+            c.set_layout_override(chart, LayoutOverride::fill())
         }
 
         fn name(&self) -> NodeName {

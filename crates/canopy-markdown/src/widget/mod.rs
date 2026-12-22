@@ -3277,20 +3277,15 @@ impl Widget for Markdown {
                 .with_on_cancel(Self::call_clear_search().with_target(target)),
         )?;
         ctx.set_hidden(search, true)?;
-        let body = ctx.add_child(reader, Container::stack().with_name("markdown_body"))?;
-        // The override replaces the container's own layout, so it names the
-        // stack again: the source surface lies over the rendered one.
-        ctx.set_layout_override(
-            body,
-            Layout::fill()
-                .direction(Direction::Stack)
-                .padding(Edges {
-                    left: 0,
-                    right: 1,
-                    top: 0,
-                    bottom: 1,
-                })
-                .into(),
+        // The source surface lies over the rendered one.
+        let body = ctx.add_child(
+            reader,
+            Container::new(
+                Layout::fill()
+                    .direction(Direction::Stack)
+                    .padding(Edges::new(0, 1, 1, 0)),
+            )
+            .with_name("markdown_body"),
         )?;
         // The poll lays the document out again for a new width.
         ctx.observe_layout(body)?;

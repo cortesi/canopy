@@ -3206,6 +3206,13 @@ pub mod layout {
         /// Apply constraints and validate both the widget and resulting layout.
         pub fn apply(self, base: Layout) -> Result<Layout, LayoutValidationError>;
 
+        /// Fill the space that the parent gives, with a flex weight of 1 on both
+        /// axes.
+        ///
+        /// The child keeps its own direction, padding, gap, alignment, overflow,
+        /// and bounds.
+        pub fn fill() -> Self;
+
         /// Inherit every field from the widget.
         pub fn new() -> Self;
     }
@@ -3305,8 +3312,6 @@ pub mod layout {
         #[must_use]
         pub fn width(self, value: Sizing) -> Self;
     }
-
-    impl From<Layout> for LayoutOverride {}
 
     /// Invalid layout configuration.
     #[derive(Clone, Debug, Display, Eq, PartialEq, std::error::Error)]

@@ -2,7 +2,7 @@ use canopy::{
     CanopyBuilder, Context, ViewContext, Widget,
     error::Result,
     geom::{Line, Size},
-    layout::{CanvasContext, Layout, MeasureConstraints, Measurement},
+    layout::{CanvasContext, Layout, LayoutOverride, MeasureConstraints, Measurement},
     render::Render,
 };
 use canopy_widgets::Frame;
@@ -125,8 +125,8 @@ impl Widget for FrameGym {
             c.add_slot::<FrameSlot>(c.node_id(), Frame::new().with_title("Frame Gym"))?;
         let pattern_id = c.add_slot::<PatternSlot>(frame_id, TestPattern::new())?;
 
-        c.set_layout_override(c.node_id(), Layout::fill().into())?;
-        c.set_layout_override(pattern_id, Layout::fill().into())?;
+        c.set_layout_override(c.node_id(), LayoutOverride::fill())?;
+        c.set_layout_override(pattern_id, LayoutOverride::fill())?;
         Ok(())
     }
 }

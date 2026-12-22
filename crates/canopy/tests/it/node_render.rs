@@ -6,7 +6,7 @@ mod tests {
         Context, NodeId, NodeName, ViewContext, Widget, buf,
         error::Result,
         geom::Size,
-        layout::{Layout, LayoutOverride},
+        layout::{Direction, LayoutOverride},
         render::Render,
         testing::harness::Harness,
     };
@@ -59,20 +59,23 @@ mod tests {
     }
 
     fn style_flex_child(core: &mut dyn Context, id: NodeId) -> Result<()> {
-        core.set_layout_override(
-            id,
-            LayoutOverride::new().flex_horizontal(1).flex_vertical(1),
-        )
+        core.set_layout_override(id, LayoutOverride::fill())
     }
 
     fn build_split_tree(core: &mut dyn Context, depth: usize, horizontal: bool) -> Result<NodeId> {
         let node: NodeId = core.create_detached(NodeA::new())?.into();
-        let base = if horizontal {
-            Layout::row()
+        let direction = if horizontal {
+            Direction::Row
         } else {
-            Layout::column()
+            Direction::Column
         };
-        core.set_layout_override(node, base.min_width(1).min_height(1).into())?;
+        core.set_layout_override(
+            node,
+            LayoutOverride::new()
+                .direction(direction)
+                .min_width(1)
+                .min_height(1),
+        )?;
         if depth == 0 {
             return Ok(node);
         }
@@ -94,12 +97,12 @@ mod tests {
             let node_b: NodeId = context.create_detached(NodeB::new())?.into();
             context.set_children(h.root, vec![node_a])?;
             context.set_children(node_a, vec![node_b])?;
-            context.set_layout_override(h.root, Layout::fill().into())?;
+            context.set_layout_override(h.root, LayoutOverride::fill())?;
             context.set_layout_override(
                 node_a,
-                Layout::column().fixed_width(10).fixed_height(5).into(),
+                LayoutOverride::new().fixed_width(10).fixed_height(5),
             )?;
-            context.set_layout_override(node_b, Layout::fill().into())
+            context.set_layout_override(node_b, LayoutOverride::fill())
         })?;
 
         h.render()?;
@@ -128,15 +131,13 @@ mod tests {
             let bottom: NodeId = context.create_detached(NodeA::new())?.into();
             context.set_children(h.root, vec![container])?;
             context.set_children(container, vec![top, bottom])?;
-            context.set_layout_override(h.root, Layout::fill().into())?;
-            context.set_layout_override(container, Layout::fill().into())?;
-            context.set_layout_override(
-                top,
-                Layout::column().fixed_width(10).fixed_height(10).into(),
-            )?;
+            context.set_layout_override(h.root, LayoutOverride::fill())?;
+            context.set_layout_override(container, LayoutOverride::fill())?;
+            context
+                .set_layout_override(top, LayoutOverride::new().fixed_width(10).fixed_height(10))?;
             context.set_layout_override(
                 bottom,
-                Layout::column().fixed_width(10).fixed_height(0).into(),
+                LayoutOverride::new().fixed_width(10).fixed_height(0),
             )?;
             Ok(bottom)
         })?;
@@ -160,7 +161,7 @@ mod tests {
         h.canopy.with_root_context(|context| {
             let tree = build_split_tree(context, 5, true)?;
             context.set_children(h.root, vec![tree])?;
-            context.set_layout_override(h.root, Layout::fill().into())?;
+            context.set_layout_override(h.root, LayoutOverride::fill())?;
             style_flex_child(context, tree)
         })?;
 

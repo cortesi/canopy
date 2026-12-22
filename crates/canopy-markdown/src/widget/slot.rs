@@ -14,7 +14,7 @@ use canopy::{
     commands::CommandTarget,
     error::Result,
     geom::Rect,
-    layout::{Layout, RevealAlign},
+    layout::{Layout, LayoutOverride, RevealAlign},
     render::Render,
 };
 #[cfg(feature = "syntax")]
@@ -380,8 +380,11 @@ impl Widget for EditColumn {
 
 /// Return the layout of the rows above the slot: all the free rows, up to
 /// `limit`.
-fn above_layout(limit: u32) -> Layout {
-    Layout::fill().flex_vertical(ABOVE_WEIGHT).max_height(limit)
+fn above_layout(limit: u32) -> LayoutOverride {
+    LayoutOverride::new()
+        .flex_horizontal(1)
+        .flex_vertical(ABOVE_WEIGHT)
+        .max_height(limit)
 }
 
 /// Return the configuration of the slot's editor: the host's, growing with
@@ -708,16 +711,19 @@ pub(super) fn layout_parts(reader: &Markdown, ctx: &mut dyn Context) -> Result<(
         let rows = slot_rows(&mut state, slot.unit, new_at).map_or(0, |rows| rows.above);
         (rows, inset, width)
     };
-    ctx.set_layout_override(above, above_layout(row.min(rows)).into())?;
+    ctx.set_layout_override(above, above_layout(row.min(rows)))?;
     // The editor wraps its text where the reader wraps it, and keeps one more
     // column for the caret, where the reader keeps its scrollbar's column,
     // so the text keeps its rows as the block opens.
     let editor = width.map_or_else(
-        || Layout::column().flex_horizontal(1),
-        |width| Layout::column().fixed_width(width.saturating_add(1)),
+        || LayoutOverride::new().flex_horizontal(1),
+        |width| LayoutOverride::new().fixed_width(width.saturating_add(1)),
     );
-    ctx.set_layout_override(slot.editor, editor.into())?;
-    ctx.set_layout_override(bar, Layout::fill().fixed_width(inset).into())?;
+    ctx.set_layout_override(slot.editor, editor)?;
+    ctx.set_layout_override(
+        bar,
+        LayoutOverride::new().fixed_width(inset).flex_vertical(1),
+    )?;
     ctx.set_hidden(bar, inset == 0)?;
     Ok(())
 }

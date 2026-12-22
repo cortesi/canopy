@@ -1201,7 +1201,7 @@ fn natural_leaf(core: &mut Core, natural: u32) -> Result<NodeId> {
         c.clamp(Size::new(width, 1))
     });
     let node = core.create_detached(widget)?;
-    core.set_layout_override(node, Layout::fill().into())?;
+    core.set_layout_override(node, LayoutOverride::fill())?;
     Ok(node)
 }
 

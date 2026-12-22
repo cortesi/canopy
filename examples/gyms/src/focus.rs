@@ -2,7 +2,7 @@ use canopy::{
     CanopyBuilder, Context, Register, Setup, ViewContext, Widget, derive_commands,
     error::Result,
     geom::Size,
-    layout::{Direction, Layout, Sizing},
+    layout::{Direction, Layout, LayoutOverride, Sizing},
     render::Render,
     tree::{FocusDirection, FocusScope},
 };
@@ -115,18 +115,25 @@ impl Block {
             Some(Direction::Stack) | None => self.horizontal,
         };
 
-        let mut layout = c.layout_of(c.node_id()).unwrap_or_default();
+        let Layout {
+            mut width,
+            mut height,
+            ..
+        } = c.layout_of(c.node_id()).unwrap_or_default();
         let sizing = if adjust_horizontal {
-            &mut layout.width
+            &mut width
         } else {
-            &mut layout.height
+            &mut height
         };
         let weight = match *sizing {
             Sizing::Flex(w) => w,
             _ => 1,
         };
         *sizing = Sizing::Flex(weight.saturating_add_signed(delta).max(1));
-        c.set_layout_override(c.node_id(), layout.into())
+        c.set_layout_override(
+            c.node_id(),
+            LayoutOverride::new().width(width).height(height),
+        )
     }
 
     #[command]
@@ -244,7 +251,7 @@ impl FocusGym {
 
 impl Widget for FocusGym {
     fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
-        c.set_layout_override(c.node_id(), Layout::fill().into())?;
+        c.set_layout_override(c.node_id(), LayoutOverride::fill())?;
         let root_block = c.add_child(c.node_id(), Block::new(true))?;
         c.add_child(root_block, Block::new(false))?;
         c.add_child(root_block, Block::new(false))?;

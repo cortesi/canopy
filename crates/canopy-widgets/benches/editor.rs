@@ -6,7 +6,7 @@ use canopy::{
     Context, Register, Setup, Widget, derive_commands,
     error::Result,
     geom::{Point, Size},
-    layout::{Layout, ScrollOp},
+    layout::{LayoutOverride, ScrollOp},
     testing::harness::Harness,
 };
 use canopy_widgets::{
@@ -51,10 +51,10 @@ impl Widget for BenchmarkEditorWrapper {
             .add_slot::<EditorSlot>(c.node_id(), editor)
             .expect("Failed to attach editor");
 
-        c.set_layout_override(c.node_id(), Layout::fill().into())
+        c.set_layout_override(c.node_id(), LayoutOverride::fill())
             .expect("Failed to style root");
 
-        c.set_layout_override(editor_id, Layout::fill().into())
+        c.set_layout_override(editor_id, LayoutOverride::fill())
             .expect("Failed to style editor");
         Ok(())
     }

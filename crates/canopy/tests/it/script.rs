@@ -15,7 +15,7 @@ mod tests {
             BindingAction, BindingOptions, BindingPhase, BindingTier, Event, FrameworkBindingGroup,
             key::Key, mouse,
         },
-        layout::Layout,
+        layout::{Layout, LayoutOverride},
         render::Render,
         runtime::TurnInput,
         script::{EvalRequest, ScriptOrigin, ScriptTrust},
@@ -107,8 +107,8 @@ mod tests {
         fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
             let left = ctx.add_child(ctx.node_id(), ApiLeaf::new())?;
             let right = ctx.add_child(ctx.node_id(), ApiLeaf::new())?;
-            ctx.set_layout_override(left, Layout::fill().into())?;
-            ctx.set_layout_override(right, Layout::fill().into())?;
+            ctx.set_layout_override(left, LayoutOverride::fill())?;
+            ctx.set_layout_override(right, LayoutOverride::fill())?;
             ctx.set_focus(left)?;
             Ok(())
         }

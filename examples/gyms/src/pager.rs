@@ -1,4 +1,4 @@
-use canopy::{CanopyBuilder, Context, Widget, error::Result, layout::Layout};
+use canopy::{CanopyBuilder, Context, Widget, error::Result, layout::LayoutOverride};
 use canopy_widgets::{Frame, Text};
 
 /// Simple pager widget for file contents.
@@ -24,7 +24,7 @@ impl Widget for Pager {
             Text::new(self.contents.clone()).with_focusable(true),
         )?;
 
-        c.set_layout_override(c.node_id(), Layout::fill().into())?;
+        c.set_layout_override(c.node_id(), LayoutOverride::fill())?;
         Ok(())
     }
 }

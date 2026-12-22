@@ -1046,7 +1046,7 @@ mod tests {
         CanopyBuilder,
         error::ScriptErrorKind,
         input::{key, mouse},
-        layout::Layout,
+        layout::{Layout, LayoutOverride},
         render::TermBuf,
         style::{
             GradientSpec, GradientStop, Paint, effects,
@@ -1119,7 +1119,7 @@ mod tests {
         fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
             let terminal = self.0.take().expect("terminal mounts once");
             let terminal = ctx.add_child(ctx.node_id(), terminal)?;
-            ctx.set_layout_override(terminal, Layout::fill().into())
+            ctx.set_layout_override(terminal, LayoutOverride::fill())
         }
     }
 
@@ -1236,7 +1236,7 @@ mod tests {
     fn renders_terminal_graphemes_with_their_cell_widths() -> Result<()> {
         let mut canopy = CanopyBuilder::new().build()?;
         canopy.with_root_context(|ctx| {
-            ctx.set_layout_override(ctx.node_id(), Layout::fill().into())?;
+            ctx.set_layout_override(ctx.node_id(), LayoutOverride::fill())?;
             ctx.add_child(ctx.node_id(), GraphemeRun).map(|_| ())
         })?;
         let mut harness = Harness::from_canopy(canopy, geom::Size::new(6, 1))?;
@@ -1299,7 +1299,7 @@ mod tests {
     fn render_effect_run(effects: Vec<(&'static str, Effect)>) -> Result<TermBuf> {
         let mut canopy = CanopyBuilder::new().build()?;
         canopy.with_root_context(|ctx| {
-            ctx.set_layout_override(ctx.node_id(), Layout::fill().into())?;
+            ctx.set_layout_override(ctx.node_id(), LayoutOverride::fill())?;
             let _ = ctx.add_child(ctx.node_id(), EffectRun)?;
             for (key, effect) in effects {
                 ctx.set_effect(ctx.node_id(), key, Some(effect))?;

@@ -2,7 +2,7 @@ use canopy::{
     CanopyBuilder, Context, NodeId, Register, Setup, Widget,
     error::Result,
     geom::Size,
-    layout::{CanvasContext, Direction, Edges, Layout, MeasureOverflow},
+    layout::{CanvasContext, Direction, Layout, LayoutOverride, MeasureOverflow, Sizing},
 };
 use canopy_widgets::{
     Editor, Frame,
@@ -79,13 +79,15 @@ fn add_editor_frame(
     let frame_id = c.add_child(parent, Frame::new().with_title(title))?;
     let editor_id = c.add_child(frame_id, editor)?;
 
-    c.set_layout_override(editor_id, Layout::fill().into())?;
+    c.set_layout_override(editor_id, LayoutOverride::fill())?;
 
-    let mut frame_layout = Layout::column().padding(Edges::all(1)).flex_horizontal(1);
+    let mut frame_layout = LayoutOverride::new()
+        .flex_horizontal(1)
+        .height(Sizing::Measure);
     if let Some(height) = height {
         frame_layout = frame_layout.fixed_height(height);
     }
-    c.set_layout_override(frame_id, frame_layout.into())?;
+    c.set_layout_override(frame_id, frame_layout)?;
 
     Ok(())
 }

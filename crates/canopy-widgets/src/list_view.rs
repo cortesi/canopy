@@ -912,7 +912,7 @@ mod tests {
         commands::CommandTarget,
         derive_commands,
         input::key,
-        layout::{Edges, Layout},
+        layout::{Edges, LayoutOverride},
         testing::harness::Harness,
     };
 
@@ -1530,7 +1530,7 @@ mod tests {
             ctx.with_unique_descendant::<List<Text, i64>, _>(|_, ctx| {
                 ctx.set_layout_override(
                     ctx.node_id(),
-                    Layout::fill().padding(Edges::new(1, 0, 0, 0)).into(),
+                    LayoutOverride::fill().padding(Edges::new(1, 0, 0, 0)),
                 )
             })
         })?;

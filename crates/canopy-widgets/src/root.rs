@@ -455,10 +455,7 @@ impl Root {
 
             #[cfg(feature = "devtools")]
             context.set_hidden(inspector, !inspector_at_start)?;
-            context.set_layout_override(
-                app_id,
-                LayoutOverride::new().flex_horizontal(1).flex_vertical(1),
-            )?;
+            context.set_layout_override(app_id, LayoutOverride::fill())?;
             Ok(app_id)
         })
     }
@@ -674,7 +671,7 @@ mod tests {
         error::Result,
         geom::{Line, Point, Size},
         input::{BindingSnapshot, BindingTier, Event, key},
-        layout::Layout,
+        layout::{Layout, LayoutOverride},
         render::{Cell, NopBackend, Render},
         testing::harness::Harness,
     };
@@ -900,9 +897,10 @@ mod tests {
             let left = context.create_detached(FocusLeaf::new("left"))?;
             let right = context.create_detached(FocusLeaf::new("right"))?;
             context.set_children(app_id, vec![left.into(), right.into()])?;
-            context.set_layout_override(app_id, Layout::fill().direction(Direction::Row).into())?;
-            context.set_layout_override(left, Layout::fill().into())?;
-            context.set_layout_override(right, Layout::fill().into())?;
+            context
+                .set_layout_override(app_id, LayoutOverride::fill().direction(Direction::Row))?;
+            context.set_layout_override(left, LayoutOverride::fill())?;
+            context.set_layout_override(right, LayoutOverride::fill())?;
             Ok((left, right))
         })?;
         canopy.set_screen_size(Size::new(60, 14))?;

@@ -321,9 +321,13 @@ macro_rules! layout_fields {
             }
         }
 
-        impl From<Layout> for LayoutOverride {
+        #[cfg(test)]
+        impl LayoutOverride {
             /// Override every value, and each bound that `layout` has.
-            fn from(layout: Layout) -> Self {
+            ///
+            /// Tests use it to give a node a layout that its widget does not
+            /// have.
+            pub(crate) fn replace(layout: Layout) -> Self {
                 Self {
                     $($value: Some(layout.$value),)*
                     $($bound: layout.$bound,)*
@@ -452,6 +456,15 @@ impl LayoutOverride {
     /// Inherit every field from the widget.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Fill the space that the parent gives, with a flex weight of 1 on both
+    /// axes.
+    ///
+    /// The child keeps its own direction, padding, gap, alignment, overflow,
+    /// and bounds.
+    pub fn fill() -> Self {
+        Self::new().flex_horizontal(1).flex_vertical(1)
     }
 
     /// Apply constraints and validate both the widget and resulting layout.
@@ -876,7 +889,37 @@ mod tests {
         assert_eq!(layout.max_height, Some(9));
     }
 
-    /// Assert that `set` gives a layout and an override the same fields.
+    #[test]
+    fn fill_changes_the_size_of_the_child_and_nothing_else() {
+        let base = Layout::row()
+            .fixed_width(4)
+            .max_width_fraction(Fraction::new(1, 2))
+            .min_height(2)
+            .max_height(6)
+            .overflow_x(MeasureOverflow::Unbounded)
+            .overflow_y(MeasureOverflow::Bounded)
+            .padding(Edges::new(1, 2, 3, 4))
+            .gap(5)
+            .align_horizontal(Align::End)
+            .align_vertical(Align::Center);
+        assert_eq!(
+            LayoutOverride::fill().apply(base),
+            Ok(Layout {
+                width: Sizing::Flex(1),
+                height: Sizing::Flex(1),
+                ..base
+            })
+        );
+        let centered = Layout::column().center_natural(true);
+        assert!(
+            LayoutOverride::fill()
+                .apply(centered)
+                .expect("valid override")
+                .center_natural
+        );
+    }
+
+    /// Assert that each setter gives a layout and an override the same fields.
     macro_rules! assert_same_setters {
         ($base:expr; $($setter:ident($value:expr)),* $(,)?) => {
             $(

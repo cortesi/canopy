@@ -12,7 +12,7 @@ use canopy::{
     error::Result,
     geom::{Point, PointI32, Rect, Size},
     input::{key, mouse},
-    layout::{Edges, Layout, ScrollAxis, ScrollMark, ScrollOp},
+    layout::{Edges, LayoutOverride, ScrollAxis, ScrollMark, ScrollOp},
     style::{AttrSet, Color, Paint, PartialStyle, Style, effects, themes},
     testing::{ManualClock, harness::Harness},
     tree::{FocusDirection, FocusScope},
@@ -81,8 +81,8 @@ impl Widget for EditorHost {
     fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
         let editor = Editor::new(self.text.clone(), self.config.clone());
         let editor_id = c.add_slot::<EditorSlot>(c.node_id(), editor)?;
-        c.set_layout_override(c.node_id(), Layout::fill().into())?;
-        c.set_layout_override(editor_id, Layout::fill().into())?;
+        c.set_layout_override(c.node_id(), LayoutOverride::fill())?;
+        c.set_layout_override(editor_id, LayoutOverride::fill())?;
         Ok(())
     }
 
@@ -1620,9 +1620,12 @@ fn nested_padding_scroll_and_captured_pointer_agree_on_wide_grapheme() {
     let mut harness = build_harness(&text, config, 18, 8);
     harness
         .with_root_widget_context(|_root: &mut EditorHost, ctx| {
-            ctx.set_layout_override(ctx.node_id(), Layout::fill().padding(Edges::all(1)).into())?;
+            ctx.set_layout_override(ctx.node_id(), LayoutOverride::fill().padding(Edges::all(1)))?;
             ctx.with_slot::<EditorSlot, _>(ctx.node_id(), |_editor, ctx| {
-                ctx.set_layout_override(ctx.node_id(), Layout::fill().padding(Edges::all(1)).into())
+                ctx.set_layout_override(
+                    ctx.node_id(),
+                    LayoutOverride::fill().padding(Edges::all(1)),
+                )
             })
         })
         .unwrap();
@@ -1688,7 +1691,7 @@ fn padded_editor_mouse_uses_content_coordinates_with_gutter_and_scroll() {
                 ctx.with_slot::<EditorSlot, _>(ctx.node_id(), |_editor, ctx| {
                     ctx.set_layout_override(
                         ctx.node_id(),
-                        Layout::fill().padding(Edges::all(1)).into(),
+                        LayoutOverride::fill().padding(Edges::all(1)),
                     )
                 })
             })

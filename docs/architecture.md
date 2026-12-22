@@ -556,9 +556,10 @@ Layout-only grouping uses `Container`, which supplies a row, column, stack, or
 any other layout and has no other behavior. A parent sets each child's sizing
 through layout overrides such as `LayoutOverride::flex_vertical()` and
 `LayoutOverride::fixed_height()`. `Context::set_layout_override` is the one layout
-setter. It replaces the node's whole override. An override sets a bound, but
-does not lift one that the widget set. `LayoutOverride::from(layout)` sets every
-value of a complete layout, and each bound that it has.
+setter. It replaces the node's whole override. The child keeps each field that
+its parent does not set. `LayoutOverride::fill()` sets the width and the height
+to flex, so the child also keeps its padding, direction, and bounds. An override
+sets a bound, but does not lift one that the widget set.
 
 Painting and input resolve the same tracks. Wheel input on a track scrolls the
 target with `Context::scroll_node` only when the step can move. A press starts

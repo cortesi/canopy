@@ -8,7 +8,7 @@ mod tests {
         error::Result,
         geom::{Line, Point, PointI32, Size},
         input::{Event, ModalBindings, ModalOptions, RouteTraceKind, key, mouse},
-        layout::{CanvasContext, Layout, ScrollDirection, ScrollOp},
+        layout::{CanvasContext, LayoutOverride, ScrollDirection, ScrollOp},
         render::Render,
         testing::harness::Harness,
     };
@@ -142,10 +142,7 @@ end)
                     consume_wheel: false,
                 },
             )?;
-            c.set_layout_override(
-                inner,
-                Layout::column().fixed_width(10).fixed_height(4).into(),
-            )
+            c.set_layout_override(inner, LayoutOverride::new().fixed_width(10).fixed_height(4))
         }
 
         fn name(&self) -> NodeName {

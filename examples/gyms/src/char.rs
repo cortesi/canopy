@@ -1,6 +1,6 @@
 //! Chargym: A Unicode width and wide character demo.
 
-use canopy::{CanopyBuilder, Context, Widget, error::Result, layout::Layout};
+use canopy::{CanopyBuilder, Context, Widget, error::Result, layout::LayoutOverride};
 use canopy_widgets::{CanvasWidth, Frame, Text};
 use unicode_width::UnicodeWidthStr;
 
@@ -193,7 +193,7 @@ impl Widget for CharGym {
                 .with_canvas_width(CanvasWidth::Intrinsic),
         )?;
 
-        c.set_layout_override(c.node_id(), Layout::fill().into())?;
+        c.set_layout_override(c.node_id(), LayoutOverride::fill())?;
         Ok(())
     }
 }

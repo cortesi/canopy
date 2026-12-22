@@ -8,7 +8,9 @@ use canopy::{
     derive_commands,
     error::{Error, Result},
     geom::{Line, Size},
-    layout::{Align, Edges, Layout, MeasureConstraints, Measurement, ScrollOp},
+    layout::{
+        Align, Edges, Layout, LayoutOverride, MeasureConstraints, Measurement, ScrollOp, Sizing,
+    },
     render::Render,
     rgb,
     style::{Attr, Color, Drift, GradientSpec, GradientStop, Paint, StyleRules, themes::Palette},
@@ -266,7 +268,7 @@ impl FontGym {
         })?;
         if let Some(nodes) = &self.nodes {
             for block in &nodes.blocks {
-                c.set_layout_override(*block, block_layout(height).into())?;
+                c.set_layout_override(*block, block_layout(height))?;
             }
         }
         self.sync_controls(c)
@@ -377,16 +379,15 @@ impl FontGym {
         let row = c.add_child(parent, Container::row())?;
         c.set_layout_override(
             row,
-            Layout::row()
+            LayoutOverride::new()
                 .gap(1)
                 .flex_horizontal(1)
-                .fixed_height(1)
-                .into(),
+                .fixed_height(1),
         )?;
         let label = c.add_child(row, Text::new(label).with_style("font/control"))?;
         c.set_layout_override(
             label,
-            Layout::fill().fixed_width(CONTROL_LABEL_WIDTH).into(),
+            LayoutOverride::fill().fixed_width(CONTROL_LABEL_WIDTH),
         )?;
         Ok(row)
     }
@@ -404,11 +405,10 @@ impl FontGym {
         let rows = u32::try_from(buttons.len().div_ceil(CONTROL_COLUMNS)).unwrap_or(u32::MAX);
         c.set_layout_override(
             group,
-            Layout::column()
+            LayoutOverride::new()
                 .gap(1)
                 .flex_horizontal(1)
-                .fixed_height(rows * 2 - 1)
-                .into(),
+                .fixed_height(rows * 2 - 1),
         )?;
         let widths: Vec<u32> = (0..CONTROL_COLUMNS)
             .map(|column| {
@@ -433,7 +433,7 @@ impl FontGym {
                 continue;
             };
             let id = c.add_child(row, button)?;
-            c.set_layout_override(id, Layout::fill().fixed_width(widths[column]).into())?;
+            c.set_layout_override(id, LayoutOverride::fill().fixed_width(widths[column]))?;
             ids.push(id);
         }
         Ok(ids)
@@ -465,11 +465,10 @@ impl FontGym {
         let rows = c.add_child(frame, Container::column())?;
         c.set_layout_override(
             rows,
-            Layout::column()
+            LayoutOverride::new()
                 .gap(1)
-                .flex_horizontal(1)
-                .padding(Edges::symmetric(0, 1))
-                .into(),
+                .height(Sizing::Measure)
+                .padding(Edges::symmetric(0, 1)),
         )?;
 
         let text = Self::control_row(c, rows, "Text")?;
@@ -477,7 +476,7 @@ impl FontGym {
             text,
             Input::new(&self.text).with_on_change(Self::spec_set_text().call()),
         )?;
-        c.set_layout_override(input, Layout::fill().flex_horizontal(1).into())?;
+        c.set_layout_override(input, LayoutOverride::fill())?;
 
         let size_row = Self::control_row(c, rows, "Size")?;
         c.add_child(
@@ -488,7 +487,7 @@ impl FontGym {
             size_row,
             Text::new(size_label(self.height)).with_style("font/value"),
         )?;
-        c.set_layout_override(size, Layout::fill().fixed_width(8).into())?;
+        c.set_layout_override(size, LayoutOverride::fill().fixed_width(8))?;
         c.add_child(
             size_row,
             Button::new("+").with_command(Self::call_resize(1)),
@@ -531,7 +530,7 @@ impl Widget for FontGym {
 
     fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
         let list = ctx.create_detached(List::new())?;
-        ctx.set_layout_override(list, Layout::fill().into())?;
+        ctx.set_layout_override(list, LayoutOverride::fill())?;
         let centered = LayoutOptions {
             h_align: Align::Center,
             v_align: Align::Center,
@@ -549,7 +548,7 @@ impl Widget for FontGym {
                         .with_style(spec.style)
                         .with_layout_options(centered);
                     let id = list.append(ctx, FontBlock::new(banner, label, height))?;
-                    ctx.set_layout_override(id, block_layout(height).into())?;
+                    ctx.set_layout_override(id, block_layout(height))?;
                     Ok(id)
                 })
                 .collect::<Result<Vec<_>>>()
@@ -560,7 +559,7 @@ impl Widget for FontGym {
                 .with_glyphs(BoxGlyphs::SINGLE_THICK),
         )?;
         ctx.set_children(fonts, vec![list.into()])?;
-        ctx.set_layout_override(fonts, Layout::fill().padding(Edges::all(1)).into())?;
+        ctx.set_layout_override(fonts, LayoutOverride::fill())?;
 
         let (controls, input, nodes) = self.mount_controls(ctx, list, blocks)?;
         // The rows of controls, and the frame.
@@ -641,7 +640,7 @@ impl FontBlock {
     fn set_banner_height(&mut self, ctx: &mut dyn Context, height: u32) -> Result<()> {
         self.banner_height = height;
         if let Some(banner_id) = self.banner_id {
-            ctx.set_layout_override(banner_id, Layout::fill().fixed_height(height).into())?;
+            ctx.set_layout_override(banner_id, crate::fixed_row(height))?;
         }
         Ok(())
     }
@@ -659,13 +658,10 @@ impl Widget for FontBlock {
     fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
         let banner = self.banner.take().expect("banner available on mount");
         let banner_id = ctx.create_detached(banner)?;
-        ctx.set_layout_override(
-            banner_id,
-            Layout::fill().fixed_height(self.banner_height).into(),
-        )?;
+        ctx.set_layout_override(banner_id, crate::fixed_row(self.banner_height))?;
 
         let label_id = ctx.create_detached(FontLabel::new(self.label.clone()))?;
-        ctx.set_layout_override(label_id, Layout::fill().fixed_height(LABEL_HEIGHT).into())?;
+        ctx.set_layout_override(label_id, crate::fixed_row(LABEL_HEIGHT))?;
 
         ctx.set_children(ctx.node_id(), vec![banner_id.into(), label_id.into()])?;
         self.banner_id = Some(banner_id);
@@ -735,12 +731,9 @@ fn block_height(banner_height: u32) -> u32 {
         .saturating_add(LABEL_HEIGHT)
 }
 
-/// Layout for a font block with the provided banner height.
-fn block_layout(banner_height: u32) -> Layout {
-    Layout::column()
-        .gap(LABEL_GAP)
-        .flex_horizontal(1)
-        .fixed_height(block_height(banner_height))
+/// Size of a font block with the provided banner height.
+fn block_layout(banner_height: u32) -> LayoutOverride {
+    crate::fixed_row(block_height(banner_height))
 }
 
 /// Construct a banner gradient that drifts across its banner.

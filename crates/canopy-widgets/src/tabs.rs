@@ -225,10 +225,7 @@ impl Tabs {
         page: W,
     ) -> Result<TypedId<W>> {
         let id = c.add_child(c.node_id(), page)?;
-        c.set_layout_override(
-            id,
-            LayoutOverride::new().flex_horizontal(1).flex_vertical(1),
-        )?;
+        c.set_layout_override(id, LayoutOverride::fill())?;
         self.tabs.push(Tab {
             label: label.into(),
             page: id.into(),
@@ -485,7 +482,7 @@ mod tests {
 
         fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
             let tabs = c.add_child(c.node_id(), Tabs::new())?;
-            c.set_layout_override(tabs, Layout::fill().into())?;
+            c.set_layout_override(tabs, LayoutOverride::fill())?;
             let pages = c.with_widget_mut(tabs, |tabs: &mut Tabs, c| {
                 let one = tabs.add_tab(c, "One", Page)?;
                 let two = tabs.add_tab(c, "Two", Page)?;
@@ -542,14 +539,14 @@ mod tests {
 
         fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
             let tabs = c.add_child(c.node_id(), Tabs::new())?;
-            c.set_layout_override(tabs, Layout::fill().into())?;
+            c.set_layout_override(tabs, LayoutOverride::fill())?;
             let nodes = c.with_widget_mut(tabs, |tabs: &mut Tabs, c| {
                 let one = tabs.add_tab(c, "One", Container::new(Layout::column()))?;
                 let first = c.add_child(one, Page)?;
                 let second = c.add_child(one, Page)?;
                 // Each field takes a row, so each has a view to keep focus.
                 for field in [first, second] {
-                    c.set_layout_override(field, Layout::fill().into())?;
+                    c.set_layout_override(field, LayoutOverride::fill())?;
                 }
                 let two = tabs.add_tab(c, "Two", Page)?;
                 Ok([first.into(), second.into(), two.into()])
@@ -629,7 +626,7 @@ mod tests {
                     .with_look(self.look)
                     .with_on_change(Self::spec_changed().call().with_target(owner)),
             )?;
-            c.set_layout_override(tabs, Layout::fill().into())?;
+            c.set_layout_override(tabs, LayoutOverride::fill())?;
             c.with_widget_mut(tabs, |tabs: &mut Tabs, c| {
                 tabs.add_tab(c, "One", Page)?;
                 tabs.add_tab(c, "Two", Page)?;

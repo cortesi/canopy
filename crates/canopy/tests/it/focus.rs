@@ -8,7 +8,7 @@ mod tests {
         Canopy, CanopyBuilder, NodeId, NodeName, ViewContext, Widget,
         error::Result,
         geom::Size,
-        layout::Layout,
+        layout::LayoutOverride,
         render::Render,
         runtime::TurnInput,
         testing::{grid::Grid, harness::Harness},
@@ -192,15 +192,12 @@ mod tests {
             let second = context.create_detached(FocusLeaf::new("second"))?;
             let root = context.root_id();
             context.set_children(root, vec![first.into(), second.into()])?;
-            context.set_layout_override(
-                root,
-                Layout::column().flex_horizontal(1).flex_vertical(1).into(),
-            )?;
+            context.set_layout_override(root, LayoutOverride::fill())?;
             context.set_layout_override(
                 first,
-                Layout::column().fixed_width(10).fixed_height(5).into(),
+                LayoutOverride::new().fixed_width(10).fixed_height(5),
             )?;
-            context.set_layout_override(second, Layout::fill().into())?;
+            context.set_layout_override(second, LayoutOverride::fill())?;
             context.set_focus(first)?;
             Ok((first, second))
         })?;
@@ -208,10 +205,8 @@ mod tests {
         canopy.set_screen_size(Size::new(10, 10))?;
         canopy.turn(TurnInput::Prepare)?;
         canopy.with_root_context(|context| {
-            context.set_layout_override(
-                first,
-                Layout::column().fixed_width(10).fixed_height(0).into(),
-            )
+            context
+                .set_layout_override(first, LayoutOverride::new().fixed_width(10).fixed_height(0))
         })?;
         canopy.set_screen_size(Size::new(10, 10))?;
         canopy.turn(TurnInput::Prepare)?;

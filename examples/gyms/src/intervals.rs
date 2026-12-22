@@ -4,7 +4,7 @@ use canopy::{
     CanopyBuilder, Context, NodeName, Register, Setup, ViewContext, Widget, derive_commands,
     error::Result,
     geom::Size,
-    layout::{Edges, Layout, MeasureConstraints, Measurement},
+    layout::{Edges, Layout, LayoutOverride, MeasureConstraints, Measurement},
     render::Render,
     style::{StyleRules, WidgetState, themes::Palette},
     text,
@@ -104,11 +104,10 @@ impl CounterItem {
 
         ctx.set_layout_override(
             box_id,
-            Layout::column()
+            LayoutOverride::new()
                 .fixed_width(desired_width)
                 .fixed_height(desired_height)
-                .padding(Edges::all(ENTRY_PADDING))
-                .into(),
+                .padding(Edges::all(ENTRY_PADDING)),
         )?;
 
         Ok(())

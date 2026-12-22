@@ -1285,7 +1285,7 @@ impl Widget for Inspector {
         let status = ctx.add_child(body, Text::new(""))?;
         ctx.set_layout_override(
             status,
-            Layout::column().flex_horizontal(1).fixed_height(1).into(),
+            LayoutOverride::new().flex_horizontal(1).fixed_height(1),
         )?;
         ctx.set_hidden(status, true)?;
         self.status = Some(status);

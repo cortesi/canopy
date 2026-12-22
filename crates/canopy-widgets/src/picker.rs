@@ -27,8 +27,8 @@ use canopy::{
         key::{self, Key, KeyCode},
     },
     layout::{
-        CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement, RevealAlign,
-        ScrollOp, Sizing,
+        CanvasContext, Direction, Edges, Layout, LayoutOverride, MeasureConstraints, Measurement,
+        RevealAlign, ScrollOp,
     },
     render::Render,
     style::roles,
@@ -285,13 +285,12 @@ where
             // The list takes whatever height is left, and the field keeps its
             // one measured row, so a list too tall to fit scrolls instead of
             // pushing the field off the bottom.
-            context.set_layout_override(list, Layout::fill().into())?;
+            context.set_layout_override(list, LayoutOverride::fill())?;
             context.set_layout_override(
                 filter,
-                Layout::fill()
-                    .height(Sizing::Measure)
-                    .fixed_height(FILTER_ROWS)
-                    .into(),
+                LayoutOverride::new()
+                    .flex_horizontal(1)
+                    .fixed_height(FILTER_ROWS),
             )?;
             context.update(list, |list: &mut PickerList<T>| {
                 list.truncate = truncate;

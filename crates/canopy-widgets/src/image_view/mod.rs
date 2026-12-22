@@ -767,6 +767,7 @@ mod tests {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use canopy::{
         Canopy, CanopyBuilder,
+        layout::LayoutOverride,
         render::{Glyphs, TermBuf},
         style::{
             AttrSet, Color, GradientSpec, GradientStop, Paint, Style,
@@ -825,7 +826,7 @@ mod tests {
         let mut canopy = CanopyBuilder::new().build()?;
         canopy.style_mut().rules().bg("background", ground).apply();
         canopy.with_root_context(|ctx| {
-            ctx.set_layout_override(ctx.node_id(), Layout::fill().into())?;
+            ctx.set_layout_override(ctx.node_id(), LayoutOverride::fill())?;
             let _ = ctx.add_child(ctx.node_id(), view)?;
             for (key, effect) in effects {
                 ctx.set_effect(ctx.node_id(), key, Some(effect))?;

@@ -3,7 +3,8 @@
 use std::hint::black_box;
 
 use canopy::{
-    Context, Widget, derive_commands, error::Result, layout::Layout, testing::harness::Harness,
+    Context, Widget, derive_commands, error::Result, layout::LayoutOverride,
+    testing::harness::Harness,
 };
 use canopy_widgets::Text;
 use criterion::{Criterion, criterion_group, criterion_main};
@@ -32,10 +33,10 @@ impl Widget for BenchmarkTextWrapper {
             .add_slot::<TextSlot>(c.node_id(), Text::new(self.content.clone()))
             .expect("Failed to attach text");
 
-        c.set_layout_override(c.node_id(), Layout::fill().into())
+        c.set_layout_override(c.node_id(), LayoutOverride::fill())
             .expect("Failed to style root");
 
-        c.set_layout_override(text_id, Layout::fill().into())
+        c.set_layout_override(text_id, LayoutOverride::fill())
             .expect("Failed to style text");
         Ok(())
     }

@@ -92,11 +92,8 @@ impl Grid {
             let grid_root = build_node(context, 0, 0, recursion, divisions)?;
             let root = context.root_id();
             context.set_children(root, vec![grid_root])?;
-            context.set_layout_override(root, Layout::fill().into())?;
-            context.set_layout_override(
-                grid_root,
-                LayoutOverride::new().flex_horizontal(1).flex_vertical(1),
-            )?;
+            context.set_layout_override(root, LayoutOverride::fill())?;
+            context.set_layout_override(grid_root, LayoutOverride::fill())?;
             Ok(Self {
                 root: grid_root,
                 recursion,

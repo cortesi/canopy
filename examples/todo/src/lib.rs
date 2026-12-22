@@ -206,7 +206,7 @@ impl Todo {
         let scope = c.node_id();
         c.edit_structure(|c| {
             let main = c.add_slot::<MainSlot>(scope, MainContent)?;
-            c.set_layout_override(main, LayoutOverride::from(Layout::fill()))?;
+            c.set_layout_override(main, LayoutOverride::fill())?;
             let frame = c.add_child(main, Frame::new())?;
             let list = c.add_child(frame, List::<TodoEntry, i64>::new())?;
             c.set_identity(list, scope, "todo.list")?;
@@ -248,7 +248,7 @@ impl Todo {
                     .with_label("New todo item")
                     .with_value_exposure(ValueExposure::Public),
             )?;
-            c.set_layout_override(input, LayoutOverride::from(Layout::fill()))?;
+            c.set_layout_override(input, LayoutOverride::fill())?;
             c.set_identity(input, scope, "todo.input")
         })
     }

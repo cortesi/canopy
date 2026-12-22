@@ -11,7 +11,7 @@ use canopy::{
     derive_commands,
     error::Result,
     geom::{Line, Point, Rect, Size},
-    layout::{CanvasContext, Direction, Edges, Layout, View},
+    layout::{CanvasContext, Direction, Layout, LayoutOverride, Sizing, View},
     render::Render,
     style::{
         AttrSet, Color, PartialStyle, ResolvedStyle, StyleMap, StyleRules, effects,
@@ -760,26 +760,11 @@ fn add_widget_samples(c: &mut dyn Context, parent: NodeId, owner: NodeId) -> Res
     let gaps = u32::try_from(BUTTON_LOOKS.len())
         .unwrap_or(0)
         .saturating_sub(1);
-    c.set_layout_override(
-        buttons,
-        Layout::column()
-            .fixed_height(rows + gaps + 2)
-            .flex_horizontal(1)
-            .gap(1)
-            .padding(Edges::all(1))
-            .into(),
-    )?;
+    c.set_layout_override(buttons, crate::fixed_row(rows + gaps + 2).gap(1))?;
     let target = CommandTarget::Exact(owner);
     for (name, look) in BUTTON_LOOKS {
         let row = c.add_child(buttons, Container::row())?;
-        c.set_layout_override(
-            row,
-            Layout::fill()
-                .direction(Direction::Row)
-                .gap(2)
-                .fixed_height(look.rows())
-                .into(),
-        )?;
+        c.set_layout_override(row, crate::fixed_row(look.rows()).gap(2))?;
         for (label, state) in [
             (name, "normal"),
             ("Pressed", "active"),
@@ -804,27 +789,13 @@ fn add_widget_samples(c: &mut dyn Context, parent: NodeId, owner: NodeId) -> Res
     ] {
         let frame = c.add_child(parent, Frame::new().with_title(title))?;
         c.add_child(frame, Input::new(value))?;
-        c.set_layout_override(
-            frame,
-            Layout::column()
-                .fixed_height(3)
-                .flex_horizontal(1)
-                .padding(Edges::all(1))
-                .into(),
-        )?;
+        c.set_layout_override(frame, crate::fixed_row(3))?;
     }
 
     let frame = c.add_child(parent, Frame::new().with_title("Selector"))?;
     let items = ["Chosen", "Also offered", "Unchosen"].map(String::from);
     c.add_child(frame, Selector::new(items.to_vec()).with_chosen(0))?;
-    c.set_layout_override(
-        frame,
-        Layout::column()
-            .fixed_height(5)
-            .flex_horizontal(1)
-            .padding(Edges::all(1))
-            .into(),
-    )?;
+    c.set_layout_override(frame, crate::fixed_row(5))?;
     Ok(())
 }
 
@@ -843,7 +814,7 @@ fn add_syntax_samples(c: &mut dyn Context, parent: NodeId) -> Result<()> {
         editor.set_highlighter(Some(Box::new(SyntectHighlighter::new(extension))));
         let frame = c.add_child(parent, Frame::new().with_title(title))?;
         let editor = c.add_child(frame, editor)?;
-        c.set_layout_override(editor, Layout::fill().into())?;
+        c.set_layout_override(editor, LayoutOverride::fill())?;
         c.with_widget_mut(editor, |editor: &mut Editor, ctx| {
             editor.search(ctx, query.to_string());
             Ok(())
@@ -953,12 +924,14 @@ impl Stylegym {
             let frame_id = ctx.add_child(modal_id, Frame::new().with_title("Demo Modal"))?;
             ctx.add_child(frame_id, ModalContent)?;
 
-            let mut layout = Layout::fill().padding(Edges::all(1));
-            layout.min_width = Some(35);
-            layout.max_width = Some(40);
-            layout.min_height = Some(5);
-            layout.max_height = Some(7);
-            ctx.set_layout_override(frame_id, layout.into())?;
+            ctx.set_layout_override(
+                frame_id,
+                LayoutOverride::fill()
+                    .min_width(35)
+                    .max_width(40)
+                    .min_height(5)
+                    .max_height(7),
+            )?;
             Ok(())
         })?;
 
@@ -1033,16 +1006,12 @@ impl Widget for Stylegym {
     }
 
     fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
-        // Create left frame (controls) - preserve Frame's padding for border
+        // Create left frame (controls)
         let left_frame_id =
             c.add_slot::<ControlsSlot>(c.node_id(), Frame::new().with_title("Styles"))?;
         c.set_layout_override(
             left_frame_id,
-            Layout::column()
-                .fixed_width(32)
-                .flex_vertical(1)
-                .padding(Edges::all(1))
-                .into(),
+            LayoutOverride::new().fixed_width(32).flex_vertical(1),
         )?;
 
         // Create theme dropdown with its own frame - no fixed height so it can
@@ -1052,10 +1021,9 @@ impl Widget for Stylegym {
         c.add_slot::<ThemeDropdownSlot>(theme_frame_id, Dropdown::new(available_themes())?)?;
         c.set_layout_override(
             theme_frame_id,
-            Layout::column()
+            LayoutOverride::new()
                 .flex_horizontal(1)
-                .padding(Edges::all(1))
-                .into(),
+                .height(Sizing::Measure),
         )?;
 
         // Create effects selector with its own frame
@@ -1065,10 +1033,7 @@ impl Widget for Stylegym {
             effects_frame_id,
             Selector::new(available_effects()).with_chosen(0),
         )?;
-        c.set_layout_override(
-            effects_frame_id,
-            Layout::fill().padding(Edges::all(1)).into(),
-        )?;
+        c.set_layout_override(effects_frame_id, LayoutOverride::fill())?;
 
         // Create right container with Stack layout for modal overlay
         let right_container_id =

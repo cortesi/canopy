@@ -217,10 +217,7 @@ impl Widget for ImgGym {
             let view = ctx.add_child(ctx.node_id(), view)?;
             let chart = ctx.add_child(ctx.node_id(), GlyphChart)?;
             for node in [NodeId::from(view), NodeId::from(chart)] {
-                ctx.set_layout_override(
-                    node,
-                    LayoutOverride::new().flex_horizontal(1).flex_vertical(1),
-                )?;
+                ctx.set_layout_override(node, LayoutOverride::fill())?;
             }
             Ok(Nodes { label, view, chart })
         })?;

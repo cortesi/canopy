@@ -5,7 +5,7 @@ use canopy::{
     derive_commands,
     error::{Error, Result},
     geom::Size,
-    layout::{Direction, Layout, MeasureConstraints, Measurement},
+    layout::{Direction, Layout, LayoutOverride, MeasureConstraints, Measurement},
     render::Render,
     style::{Attr, AttrSet, StyleRules, WidgetState, themes::Palette},
     text,
@@ -209,7 +209,7 @@ impl TermGym {
                 ctx.node_id(),
                 Terminal::new(TerminalConfig::new().with_cwd(cwd)),
             )?;
-            ctx.set_layout_override(terminal_id, Layout::fill().into())?;
+            ctx.set_layout_override(terminal_id, LayoutOverride::fill())?;
             Ok(())
         })?;
 
@@ -426,7 +426,7 @@ impl Widget for TermGym {
 
         c.set_layout_override(
             sidebar_id,
-            Layout::column().fixed_width(24).flex_vertical(1).into(),
+            LayoutOverride::new().fixed_width(24).flex_vertical(1),
         )?;
 
         self.add_terminal(c)?;

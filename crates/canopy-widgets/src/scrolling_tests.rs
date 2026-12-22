@@ -130,7 +130,7 @@ fn scene(
 /// Add a fill-sized surface with `canvas` under `parent`.
 fn surface(c: &mut dyn Context, parent: NodeId, canvas: Size) -> Result<NodeId> {
     let node = c.add_child(parent, Surface { canvas })?;
-    c.set_layout_override(node, Layout::fill().into())?;
+    c.set_layout_override(node, LayoutOverride::fill())?;
     Ok(node.into())
 }
 
@@ -344,10 +344,7 @@ fn oversized_surface(c: &mut dyn Context, parent: NodeId) -> Result<NodeId> {
             canvas: Size::new(60, 60),
         },
     )?;
-    c.set_layout_override(
-        node,
-        Layout::column().fixed_width(30).fixed_height(30).into(),
-    )?;
+    c.set_layout_override(node, LayoutOverride::new().fixed_width(30).fixed_height(30))?;
     Ok(node.into())
 }
 
@@ -438,7 +435,7 @@ fn marks_keep_their_color_as_the_thumb_slides_over_them() -> Result<()> {
                 marks,
             },
         )?;
-        c.set_layout_override(body, Layout::fill().into())?;
+        c.set_layout_override(body, LayoutOverride::fill())?;
         Ok(vec![frame, body.into()])
     })?;
     harness

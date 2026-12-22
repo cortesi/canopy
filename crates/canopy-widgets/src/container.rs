@@ -141,7 +141,7 @@ mod tests {
         Context, NodeId, ViewContext, Widget,
         error::Result,
         input::{ModalBindings, ModalOptions},
-        layout::Layout,
+        layout::{Layout, LayoutOverride},
         testing::harness::Harness,
     };
 
@@ -187,11 +187,11 @@ mod tests {
 
         fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
             let region = c.add_child(c.node_id(), Container::column().with_focusable(true))?;
-            c.set_layout_override(region, Layout::fill().into())?;
+            c.set_layout_override(region, LayoutOverride::fill())?;
             let plain = c.add_child(region, Plain)?;
-            c.set_layout_override(plain, Layout::fill().into())?;
+            c.set_layout_override(plain, LayoutOverride::fill())?;
             let pane = c.add_child(region, Pane)?;
-            c.set_layout_override(pane, Layout::fill().into())?;
+            c.set_layout_override(pane, LayoutOverride::fill())?;
             c.set_hidden(pane, true)?;
             let dialog = c.add_child(c.node_id(), Pane)?;
             c.set_hidden(dialog, true)?;

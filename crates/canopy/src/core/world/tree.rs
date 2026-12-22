@@ -152,10 +152,11 @@ impl Core {
         Ok(())
     }
 
-    /// Override every field of a node's layout.
+    /// Override every value of a node's layout, and each bound that `layout`
+    /// has.
     #[cfg(test)]
     pub fn set_layout_of(&mut self, node: impl Into<NodeId>, layout: Layout) -> Result<()> {
-        self.set_layout_override(node.into(), LayoutOverride::from(layout))
+        self.set_layout_override(node.into(), LayoutOverride::replace(layout))
     }
 
     /// Replace a widget and remove all descendant nodes.

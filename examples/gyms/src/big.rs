@@ -800,10 +800,7 @@ impl Widget for BigGym {
             body,
             Container::new(Layout::fill().direction(Direction::Column)),
         )?;
-        c.set_layout_override(
-            stage,
-            LayoutOverride::new().flex_horizontal(1).flex_vertical(1),
-        )?;
+        c.set_layout_override(stage, LayoutOverride::fill())?;
         let frame = c.add_child(
             stage,
             Frame::new()
@@ -811,15 +808,9 @@ impl Widget for BigGym {
                 .with_title("preview"),
         )?;
         let preview = c.add_child(frame, BigText::new(""))?;
-        c.set_layout_override(
-            preview,
-            LayoutOverride::new().flex_horizontal(1).flex_vertical(1),
-        )?;
+        c.set_layout_override(preview, LayoutOverride::fill())?;
         let ladder = c.add_child(stage, Scroll::vertical())?;
-        c.set_layout_override(
-            ladder,
-            LayoutOverride::new().flex_horizontal(1).flex_vertical(1),
-        )?;
+        c.set_layout_override(ladder, LayoutOverride::fill())?;
         let page = c.add_child(
             ladder,
             Container::new(

@@ -6,7 +6,7 @@ mod tests {
         NodeId, NodeName, ViewContext, Widget,
         error::Result,
         geom::Size,
-        layout::{Edges, Layout, MeasureConstraints, Measurement},
+        layout::{Edges, LayoutOverride, MeasureConstraints, Measurement},
         render::Render,
         testing::harness::Harness,
     };
@@ -77,9 +77,10 @@ mod tests {
             let child: NodeId = context.create_detached(Huge::new())?.into();
             context.set_children(h.root, vec![container])?;
             context.set_children(container, vec![child])?;
-            context.set_layout_override(h.root, Layout::fill().into())?;
-            context.set_layout_override(container, Layout::fill().padding(Edges::all(1)).into())?;
-            context.set_layout_override(child, Layout::fill().into())?;
+            context.set_layout_override(h.root, LayoutOverride::fill())?;
+            context
+                .set_layout_override(container, LayoutOverride::fill().padding(Edges::all(1)))?;
+            context.set_layout_override(child, LayoutOverride::fill())?;
             Ok((container, child))
         })?;
 

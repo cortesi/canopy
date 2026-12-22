@@ -123,10 +123,9 @@ impl<W: Widget + 'static> HarnessBuilder<W> {
             .assemble(move |canopy| {
                 canopy.replace_root(root)?;
                 let root = canopy.core.root;
-                canopy.core.set_layout_override(
-                    root,
-                    LayoutOverride::new().flex_horizontal(1).flex_vertical(1),
-                )
+                canopy
+                    .core
+                    .set_layout_override(root, LayoutOverride::fill())
             })
             .build()?;
         if let Some(clock) = self.clock {

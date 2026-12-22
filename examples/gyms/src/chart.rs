@@ -1019,10 +1019,7 @@ fn tile(c: &mut dyn Context, row: NodeId, title: &str, spark: Sparkline) -> Resu
         row,
         Frame::new().with_glyphs(BoxGlyphs::ROUND).with_title(title),
     )?;
-    c.set_layout_override(
-        frame,
-        LayoutOverride::new().flex_horizontal(1).flex_vertical(1),
-    )?;
+    c.set_layout_override(frame, LayoutOverride::fill())?;
     let column = c.add_child(
         frame,
         Container::new(
