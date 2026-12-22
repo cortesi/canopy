@@ -759,32 +759,75 @@ impl Editor {
         self.row_goal = None;
         let cursor = self.buffer.cursor();
         let line_count = self.buffer.line_count().max(1);
-        let mut line = cursor.line as isize + delta;
-        line = line.clamp(0, line_count.saturating_sub(1) as isize);
-        let target = self.buffer.position_for_column(
-            line as usize,
-            self.preferred_column,
-            self.config.tab_stop,
-        );
+        let line =
+            (cursor.line as isize + delta).clamp(0, line_count.saturating_sub(1) as isize) as usize;
+        if line == cursor.line {
+            return;
+        }
+        let target =
+            self.buffer
+                .position_for_column(line, self.preferred_column, self.config.tab_stop);
         self.buffer.set_cursor(target);
     }
 
     /// Move the cursor by display rows. Consecutive row moves keep the
-    /// column of the first one, also through rows too short for it.
+    /// column of the first one, also through rows too short for it. Falls back
+    /// to logical lines when wrapping is disabled or the view has no width yet.
     pub(super) fn move_row(&mut self, delta: isize, ctx: &dyn Context) {
         let view_rect = ctx.view().view_rect();
+        if !self.config.wrap.wraps() || view_rect.w == 0 {
+            if self.row_goal == Some(usize::MAX) {
+                self.preferred_column = usize::MAX;
+            }
+            self.move_vertical(delta);
+            return;
+        }
         self.update_layout(view_rect);
         let point = self
             .layout
             .point_for_position(&self.buffer, self.buffer.cursor());
-        let goal = *self.row_goal.get_or_insert(point.x as usize);
+        let current = point.y as usize;
         let last = self.layout.total_lines().saturating_sub(1);
-        let row = (point.y as usize).saturating_add_signed(delta).min(last);
+        let row = current.saturating_add_signed(delta).min(last);
+        if row == current {
+            return;
+        }
+        let goal = *self
+            .row_goal
+            .get_or_insert(if self.preferred_column == usize::MAX {
+                usize::MAX
+            } else {
+                point.x as usize
+            });
         let target = self.layout.position_in_row(&self.buffer, row, goal);
         self.buffer.set_cursor(target);
-        self.preferred_column = self
-            .buffer
-            .column_for_position(target, self.config.tab_stop);
+        if self.preferred_column != usize::MAX {
+            self.preferred_column = self
+                .buffer
+                .column_for_position(target, self.config.tab_stop);
+        }
+    }
+
+    /// Synchronize layout for `ctx` and return the display row, logical line,
+    /// and wrap segment holding the cursor when wrapping is active on a
+    /// non-zero view width.
+    pub(super) fn current_row_segment(
+        &mut self,
+        ctx: &dyn Context,
+    ) -> Option<(usize, usize, WrapSegment)> {
+        let view_rect = ctx.view().view_rect();
+        if !self.config.wrap.wraps() || view_rect.w == 0 {
+            return None;
+        }
+        self.update_layout(view_rect);
+        let point = self
+            .layout
+            .point_for_position(&self.buffer, self.buffer.cursor());
+        let row = point.y as usize;
+        let line = self.layout.line_for_display(row);
+        let seg_idx = row.saturating_sub(self.layout.line_offset(line));
+        let segment = self.layout.line(line)?.segment(seg_idx)?.clone();
+        Some((row, line, segment))
     }
 
     /// Return whether a history takes a row move by `delta` for a content

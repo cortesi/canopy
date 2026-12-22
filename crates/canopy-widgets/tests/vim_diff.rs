@@ -20,7 +20,7 @@ use std::{
 use canopy::{input::key, testing::harness::Harness, text};
 use canopy_widgets::{
     Editor,
-    editor::{EditMode, EditorConfig, TextPosition, TextRange, ViMode, VisualMode},
+    editor::{EditMode, EditorConfig, TextPosition, TextRange, ViMode, VisualMode, WrapMode},
 };
 use serde_json::{Value, json};
 
@@ -563,9 +563,13 @@ fn editor_key(key: &str) -> key::Key {
     }
 }
 
-/// Run `case` on the editor.
+/// Run `case` on the editor. Wrapping is disabled because `j` and `k` move by
+/// display rows when wrapped, whereas Neovim's defaults move by logical lines.
 fn run_editor(case: &Case) -> Outcome {
-    let config = EditorConfig::new().with_mode(EditMode::Vi).with_tab_stop(4);
+    let config = EditorConfig::new()
+        .with_mode(EditMode::Vi)
+        .with_wrap(WrapMode::None)
+        .with_tab_stop(4);
     let editor = Editor::new(case.text.clone(), config);
     let mut harness = Harness::builder(editor)
         .register::<Editor>()

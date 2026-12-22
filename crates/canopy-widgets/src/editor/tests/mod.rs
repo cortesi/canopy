@@ -35,6 +35,8 @@ use crate::{
 
 /// Keys in Vim notation, and the application that runs them.
 mod keys;
+/// Operator-pending commands, standalone edits, finds, and text objects.
+mod operators;
 /// Insert sessions and text entry.
 mod session;
 /// Visual mode.
@@ -520,13 +522,175 @@ fn row_moves_and_clicks_stop_before_the_blank_that_ends_a_row() {
 #[test]
 fn vi_display_moves_follow_word_wrapped_rows() {
     let config = EditorConfig::new().with_mode(EditMode::Vi);
-    let mut harness = build_harness("hello world foo", config, 9, 3);
-    harness.keys(['g', 'j']).unwrap();
+    // Width 9 (text width 8): "hello ", "world ", "foo" on line 0; "next" on
+    // line 1.
+    let mut harness = build_harness("hello world foo\nnext", config, 9, 4);
+    harness.key('j').unwrap();
     assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 6));
-    harness.keys(['g', 'j']).unwrap();
+    harness.key('j').unwrap();
     assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 12));
-    harness.keys(['g', 'k']).unwrap();
+    harness.key('j').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(1, 0));
+    harness.key('k').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 12));
+    harness.key(key::KeyCode::Up).unwrap();
     assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 6));
+    harness.key(key::KeyCode::Down).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 12));
+
+    // gj and gk jump by logical lines across the wrapped paragraph.
+    harness.keys(['g', 'k']).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 12));
+    harness.keys(['g', 'j']).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(1, 4));
+    harness.keys(['g', 'k']).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 12));
+}
+
+#[test]
+fn vi_jk_keeps_row_goal_through_short_rows_and_blank_lines() {
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    // Width 11 (text width 10): "abcdefghij", "kl", "", "abcdefghij", "kl".
+    let mut harness = build_harness("abcdefghijkl\n\nabcdefghijkl", config, 11, 5);
+    for _ in 0..7 {
+        harness.key('l').unwrap();
+    }
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 7));
+    harness.key('j').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 12));
+    harness.key('j').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(1, 0));
+    harness.key('j').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(2, 7));
+    harness.key('k').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(1, 0));
+    harness.key('k').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 12));
+    harness.key('k').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 7));
+}
+
+#[test]
+fn vi_row_edge_motions_g0_gcaret_gdollar_follow_wrapped_rows() {
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    // Width 7 (text width 6):
+    // Row 0: "      " (0..6, all blanks)
+    // Row 1: "  ab  " (6..12)
+    // Row 2: "cd"     (12..14)
+    let mut harness = build_harness("        ab  cd", config, 7, 3);
+    harness.keys(['g', '^']).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 5));
+    harness.keys(['g', '0']).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 0));
+
+    harness.key('j').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 6));
+    harness.keys(['g', '^']).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 8));
+    harness.keys(['g', '0']).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 6));
+    // 0 and ^ stay logical.
+    harness.key('0').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 0));
+    harness.key('^').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 8));
+
+    // g$ sticks to display-row ends on subsequent j/k moves.
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    // Width 8 (text width 7): "alpha ", "beta", "gamma ", "delta".
+    let mut harness = build_harness("alpha beta\ngamma delta", config, 8, 4);
+    harness.keys(['g', '$']).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 5));
+    harness.key('j').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 10));
+    harness.key('j').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(1, 5));
+    harness.key('j').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(1, 11));
+
+    // $ moves to the logical line end and also sticks to row ends on j/k.
+    harness.keys(['g', 'g', '0', '$']).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 10));
+    harness.key('k').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 5));
+    harness.key('j').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 10));
+    harness.key('j').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(1, 5));
+}
+
+#[test]
+fn vi_visual_char_uses_display_rows_and_visual_line_uses_logical_lines() {
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    // Width 9 (text width 8): "hello ", "world ", "foo" on line 0; "next" on
+    // line 1.
+    let mut harness = build_harness("hello world foo\nnext", config, 9, 4);
+    harness.keys(['v', 'j']).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 6));
+    assert_eq!(
+        with_editor(&mut harness, |e| e.selection().range()),
+        TextRange::new(TextPosition::new(0, 0), TextPosition::new(0, 7))
+    );
+    // gj jumps to the next logical line in visual character mode.
+    harness.keys(['g', 'j']).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(1, 4));
+    harness.key(key::KeyCode::Esc).unwrap();
+
+    // g$ in visual character mode selects to the end of the display row and
+    // deletes only that row without recording ToLineEnd.
+    harness.keys(['g', 'g', '0', 'v', 'g', '$', 'd']).unwrap();
+    assert_eq!(editor_text(&mut harness), "world foo\nnext");
+
+    // In visual line mode, j and Down move by logical lines.
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("hello world foo\nsecond line\nthird", config, 9, 6);
+    harness.keys(['V', 'j']).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(1, 0));
+    assert_eq!(
+        with_editor(&mut harness, |e| e.selection().range()),
+        TextRange::new(TextPosition::new(0, 0), TextPosition::new(1, 11))
+    );
+    harness.key(key::KeyCode::Down).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(2, 0));
+}
+
+#[test]
+fn vi_insert_arrows_move_by_display_rows() {
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("abcdefghijklmnopqrstuvwxy", config, 11, 3);
+    harness.key('A').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 25));
+    harness.key(key::KeyCode::Up).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 15));
+    harness.key(key::KeyCode::Up).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 5));
+    harness
+        .keys([key::KeyCode::Down, key::KeyCode::Down])
+        .unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 25));
+}
+
+#[test]
+fn vi_row_moves_at_edges_and_hanging_blanks_stay_well_behaved() {
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    // Width 6 (text width 5): "hello   " hangs past width 5; "world" is row 1.
+    let mut harness = build_harness("hello   world", config, 6, 3);
+    harness.keys(['$', 'k', 'k']).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 5));
+    harness.keys(['j', 'j']).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 13));
+
+    // Unwrapped editors fall back to logical lines cleanly.
+    let config = EditorConfig::new()
+        .with_mode(EditMode::Vi)
+        .with_wrap(WrapMode::None);
+    let mut harness = build_harness("abcdef\nxy\n123456", config, 4, 3);
+    harness.keys(['g', '$', 'j']).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(1, 2));
+    harness.key('j').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(2, 6));
+    harness.keys(['g', '0']).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(2, 0));
 }
 
 #[test]

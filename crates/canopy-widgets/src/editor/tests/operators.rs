@@ -1,0 +1,326 @@
+//! Operator-pending commands (`d`, `c`, `y`, `>`, `<`), WORD/paragraph/find
+//! motions, quote/block text objects, visual selection Parity, and standalone
+//! normal edits (`r`, `X`, `s`, `S`, `J`, `~`).
+
+use super::{
+    keys::{in_root, run_keys},
+    *,
+};
+
+/// Run `keys` on a vi editor of `text` starting at `(line, col)` with no
+/// render.
+fn run(text: &str, start: (usize, usize), keys: &str) -> Editor {
+    let mut editor = Editor::new(text, EditorConfig::new().with_mode(EditMode::Vi));
+    in_root(|ctx| {
+        editor.set_cursor(ctx, TextPosition::new(start.0, start.1));
+        run_keys(&mut editor, keys, ctx)
+    });
+    editor
+}
+
+#[test]
+fn delete_change_and_yank_compose_with_word_and_line_motions() {
+    // dw deletes word and trailing blanks; cw preserves trailing space.
+    let e = run("one two three", (0, 0), "dw");
+    assert_eq!(e.text(), "two three");
+    assert_eq!(e.cursor(), TextPosition::new(0, 0));
+
+    let e = run("one two three", (0, 0), "cwONE<Esc>");
+    assert_eq!(e.text(), "ONE two three");
+
+    // cw on blanks changes only the blanks.
+    let e = run("one   two", (0, 3), "cw-<Esc>");
+    assert_eq!(e.text(), "one-two");
+
+    // dw on the last word of a line does not eat the newline.
+    let e = run("one two\nthree", (0, 4), "dw");
+    assert_eq!(e.text(), "one \nthree");
+
+    // de is inclusive; db is exclusive backward.
+    let e = run("one two", (0, 0), "de");
+    assert_eq!(e.text(), " two");
+    let e = run("one two", (0, 4), "db");
+    assert_eq!(e.text(), "two");
+
+    // d$, d0, d^, dh, dl.
+    let e = run("  hello world", (0, 8), "d$");
+    assert_eq!(e.text(), "  hello ");
+    let e = run("  hello world", (0, 8), "d0");
+    assert_eq!(e.text(), "world");
+    let e = run("  hello world", (0, 8), "d^");
+    assert_eq!(e.text(), "  world");
+    let e = run("abcd", (0, 2), "dh");
+    assert_eq!(e.text(), "acd");
+    let e = run("abcd", (0, 1), "dl");
+    assert_eq!(e.text(), "acd");
+
+    // yw + p yanks charwise and moves cursor to range start on backward yank.
+    let e = run("alpha beta", (0, 0), "yw$p");
+    assert_eq!(e.text(), "alpha betaalpha ");
+    let e = run("alpha beta", (0, 6), "yb");
+    assert_eq!(e.cursor(), TextPosition::new(0, 0));
+}
+
+#[test]
+fn linewise_operators_and_wrapped_paragraphs() {
+    // dj and dk are linewise even when paragraphs wrap across multiple rows.
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("hello world foo\nsecond line\nthird", config, 9, 6);
+    harness.keys(['d', 'j']).unwrap();
+    assert_eq!(editor_text(&mut harness), "third");
+    harness.key('u').unwrap();
+    assert_eq!(
+        editor_text(&mut harness),
+        "hello world foo\nsecond line\nthird"
+    );
+
+    // dg0 and dg$ act on the current display row.
+    harness.key('j').unwrap(); // row 1: "world "
+    harness.keys(['d', 'g', '$']).unwrap();
+    assert_eq!(editor_text(&mut harness), "hello foo\nsecond line\nthird");
+
+    // dk, dgg, dG, cj.
+    let e = run("one\ntwo\nthree", (1, 1), "dk");
+    assert_eq!(e.text(), "three");
+    let e = run("one\ntwo\nthree", (1, 1), "dgg");
+    assert_eq!(e.text(), "three");
+    let e = run("one\ntwo\nthree", (1, 1), "dG");
+    assert_eq!(e.text(), "one");
+    let e = run("one\ntwo\nthree", (0, 1), "cjNEW<Esc>");
+    assert_eq!(e.text(), "NEW\nthree");
+}
+
+#[test]
+fn bigword_and_paragraph_motions_work_in_normal_visual_and_operator() {
+    let text = "well-known https://example.com/a/b end";
+    let e = run(text, (0, 0), "W");
+    assert_eq!(e.cursor(), TextPosition::new(0, 11));
+    let e = run(text, (0, 11), "E");
+    assert_eq!(e.cursor(), TextPosition::new(0, 33));
+    let e = run(text, (0, 35), "B");
+    assert_eq!(e.cursor(), TextPosition::new(0, 11));
+
+    // dW and cW on hyphenated / URL WORDs.
+    let e = run(text, (0, 0), "dW");
+    assert_eq!(e.text(), "https://example.com/a/b end");
+    let e = run(text, (0, 11), "cWURL<Esc>");
+    assert_eq!(e.text(), "well-known URL end");
+
+    // Visual vW.
+    let e = run("foo-bar baz", (0, 0), "vEd");
+    assert_eq!(e.text(), " baz");
+
+    // Paragraph motions { and }.
+    let prose = "para one\nline two\n\npara two\nline four";
+    let e = run(prose, (0, 0), "}");
+    assert_eq!(e.cursor(), TextPosition::new(2, 0));
+    let e = run(prose, (4, 2), "{");
+    assert_eq!(e.cursor(), TextPosition::new(2, 0));
+    let e = run(prose, (0, 0), "d}");
+    assert_eq!(e.text(), "\npara two\nline four");
+    let e = run(prose, (3, 0), "d}");
+    assert_eq!(e.text(), "para one\nline two\n");
+    let e = run(prose, (0, 0), "v}d");
+    assert_eq!(e.text(), "para two\nline four");
+}
+
+#[test]
+fn inline_find_motions_and_repeats() {
+    let text = "a, b, c, d.";
+    // Normal f, ;, ,
+    let e = run(text, (0, 0), "f,");
+    assert_eq!(e.cursor(), TextPosition::new(0, 1));
+    let e = run(text, (0, 0), "f,;");
+    assert_eq!(e.cursor(), TextPosition::new(0, 4));
+    let e = run(text, (0, 0), "f,;,");
+    assert_eq!(e.cursor(), TextPosition::new(0, 1));
+
+    // Normal t and ; advancing past adjacent match.
+    let e = run(text, (0, 0), "t,");
+    assert_eq!(e.cursor(), TextPosition::new(0, 0));
+    let e = run(text, (0, 0), "t,;");
+    assert_eq!(e.cursor(), TextPosition::new(0, 3));
+
+    // Backward F and T.
+    let e = run(text, (0, 10), "F,");
+    assert_eq!(e.cursor(), TextPosition::new(0, 7));
+    let e = run(text, (0, 10), "T,");
+    assert_eq!(e.cursor(), TextPosition::new(0, 8));
+
+    // Operators dt., df,, ct,, dF,, dT,, d;.
+    let e = run("hello, world.", (0, 0), "dt.");
+    assert_eq!(e.text(), ".");
+    let e = run("hello, world.", (0, 0), "df,");
+    assert_eq!(e.text(), " world.");
+    let e = run("hello, world.", (0, 0), "ct,hi<Esc>");
+    assert_eq!(e.text(), "hi, world.");
+    let e = run("a:b:c", (0, 4), "dF:");
+    assert_eq!(e.text(), "a:bc");
+    let e = run("a:b:c", (0, 4), "dT:");
+    assert_eq!(e.text(), "a:b:c"); // cursor is right after ':' so T: lands on cursor -> empty
+    let e = run("a:bc", (0, 3), "dT:");
+    assert_eq!(e.text(), "a:c");
+
+    // Visual vf, and vt.
+    let e = run("alpha, beta.", (0, 0), "vf,d");
+    assert_eq!(e.text(), " beta.");
+    let e = run("alpha, beta.", (0, 0), "vt.cX<Esc>");
+    assert_eq!(e.text(), "X.");
+
+    // Miss leaves text untouched.
+    let e = run("hello", (0, 0), "dtz");
+    assert_eq!(e.text(), "hello");
+    assert_eq!(e.cursor(), TextPosition::new(0, 0));
+}
+
+#[test]
+fn text_objects_work_in_operator_pending_and_visual_modes() {
+    // iw, aw, iW, aW, is, as, ip, ap.
+    let e = run("one two three", (0, 5), "diw");
+    assert_eq!(e.text(), "one  three");
+    let e = run("one two three", (0, 5), "daw");
+    assert_eq!(e.text(), "one three");
+    let e = run("one well-known three", (0, 7), "ciWsimple<Esc>");
+    assert_eq!(e.text(), "one simple three");
+    let e = run("First one. Second two.", (0, 14), "dis");
+    assert_eq!(e.text(), "First one. ");
+    let e = run("a\nb\n\nc\nd", (0, 0), "dip");
+    assert_eq!(e.text(), "\nc\nd");
+    let e = run("a\nb\n\nc\nd", (0, 0), "dap");
+    assert_eq!(e.text(), "c\nd");
+
+    // Quotes: inside, before on line, escaped, empty "".
+    let e = run(r#"say "hello \"world\"" now"#, (0, 7), r#"ci"hi<Esc>"#);
+    assert_eq!(e.text(), r#"say "hi" now"#);
+    let e = run("say 'hello' now", (0, 0), "di'");
+    assert_eq!(e.text(), "say '' now");
+    let e = run("say `code` now", (0, 6), "da`");
+    assert_eq!(e.text(), "say now");
+    let e = run(r#"x = """#, (0, 4), r#"ci"abc<Esc>"#);
+    assert_eq!(e.text(), r#"x = "abc""#);
+    let e = run(r#"x = """#, (0, 4), r#"di""#);
+    assert_eq!(e.text(), r#"x = """#);
+
+    // Delimiters: (), [], {}, nested, jump-forward, empty, multi-line, visual
+    // expand.
+    let e = run("fn(a, (b, c))", (0, 8), "di(");
+    assert_eq!(e.text(), "fn(a, ())");
+    let e = run("fn(a, (b, c))", (0, 8), "da)");
+    assert_eq!(e.text(), "fn(a, )");
+    let e = run("see [label](url)", (0, 0), "ci[link<Esc>");
+    assert_eq!(e.text(), "see [link](url)");
+    let e = run("see [label](url)", (0, 0), "ci(https://x<Esc>");
+    assert_eq!(e.text(), "see [label](https://x)");
+    let e = run("empty()", (0, 5), "ci(ok<Esc>");
+    assert_eq!(e.text(), "empty(ok)");
+    let e = run("{\n    a\n    b\n}", (1, 4), "di{");
+    assert_eq!(e.text(), "{\n}");
+    let e = run("((inner))", (0, 3), "vi(i(d");
+    assert_eq!(e.text(), "()");
+}
+
+#[test]
+fn standalone_normal_and_visual_edits() {
+    // r<c> normal and visual (including multi-codepoint grapheme).
+    let e = run("cat", (0, 0), "rb");
+    assert_eq!(e.text(), "bat");
+    assert_eq!(e.cursor(), TextPosition::new(0, 0));
+    let e = run("e\u{301}x", (0, 0), "ra");
+    assert_eq!(e.text(), "ax");
+    let e = run("ab\ncd", (0, 0), "vjr*");
+    assert_eq!(e.text(), "**\n*d");
+
+    // X deletes char before cursor.
+    let e = run("abcd", (0, 2), "X");
+    assert_eq!(e.text(), "acd");
+    assert_eq!(e.cursor(), TextPosition::new(0, 1));
+    let e = run("abcd", (0, 0), "X");
+    assert_eq!(e.text(), "abcd");
+
+    // s substitutes char; S substitutes line.
+    let e = run("cat", (0, 0), "sbr<Esc>");
+    assert_eq!(e.text(), "brat");
+    let e = run("one\ntwo", (0, 1), "Snew<Esc>");
+    assert_eq!(e.text(), "new\ntwo");
+
+    // J joins lines with single space, stripping leading blanks.
+    let e = run("hello\n   world", (0, 0), "J");
+    assert_eq!(e.text(), "hello world");
+    assert_eq!(e.cursor(), TextPosition::new(0, 5));
+    let e = run("hello \n  world", (0, 0), "J");
+    assert_eq!(e.text(), "hello world");
+    let e = run("hello\n", (0, 0), "J");
+    assert_eq!(e.text(), "hello");
+
+    // ~ toggles case in normal and visual.
+    let e = run("aBc", (0, 0), "~~~");
+    assert_eq!(e.text(), "AbC");
+    let e = run("Hello World", (0, 0), "v$ ~");
+    assert_eq!(e.text(), "hELLO wORLD");
+
+    // >> and << and >j.
+    let e = run("one\ntwo", (0, 0), ">>");
+    assert_eq!(e.text(), "    one\ntwo");
+    let e = run("    one\ntwo", (0, 0), "<<");
+    assert_eq!(e.text(), "one\ntwo");
+    let e = run("one\ntwo\nthree", (0, 0), ">j");
+    assert_eq!(e.text(), "    one\n    two\nthree");
+}
+
+#[test]
+fn dot_repeat_and_single_step_undo_cover_all_new_edits() {
+    // dw + . + u.
+    let e = run("one two three", (0, 0), "dw.");
+    assert_eq!(e.text(), "three");
+    let e = run("one two three", (0, 0), "dw.u");
+    assert_eq!(e.text(), "two three");
+
+    // ciw + . + single-step u.
+    let e = run("foo bar baz", (0, 0), "ciwX<Esc>w.");
+    assert_eq!(e.text(), "X X baz");
+    let e = run("foo bar baz", (0, 0), "ciwX<Esc>u");
+    assert_eq!(e.text(), "foo bar baz");
+
+    // yw does NOT overwrite last edit for `.`.
+    let e = run("one two three four", (0, 0), "dwyw.");
+    assert_eq!(e.text(), "three four");
+
+    // r, X, s, S, J, ~, >> all repeat with `.`.
+    let e = run("aaaa", (0, 0), "rbl.");
+    assert_eq!(e.text(), "bbaa");
+    let e = run("abcd", (0, 3), "X.");
+    assert_eq!(e.text(), "ad");
+    let e = run("a\nb\nc", (0, 0), "J.");
+    assert_eq!(e.text(), "a b c");
+    let e = run("abc", (0, 0), "~.");
+    assert_eq!(e.text(), "ABc");
+    let e = run("one\ntwo", (0, 0), ">>j.");
+    assert_eq!(e.text(), "    one\n    two");
+}
+
+#[test]
+fn visual_motions_vw_vdollar_and_pending_cancellation() {
+    // vw, v$, v0, v^ in visual mode.
+    let e = run("  alpha beta gamma", (0, 2), "vwy");
+    assert_eq!(e.cursor(), TextPosition::new(0, 2));
+    let e = run("  alpha beta gamma", (0, 2), "v$d");
+    assert_eq!(e.text(), "  ");
+
+    // Invalid key after pending operator cancels without executing the key.
+    let e = run("alpha beta", (0, 0), "dpx");
+    assert_eq!(e.text(), "lpha beta"); // dp cancelled cleanly; x ran afterwards.
+    let e = run("alpha beta", (0, 0), "d<Esc>l");
+    assert_eq!(e.text(), "alpha beta");
+    assert_eq!(e.cursor(), TextPosition::new(0, 1));
+}
+
+#[test]
+fn read_only_allows_yank_and_finds_but_declines_all_edits() {
+    let config = EditorConfig::new()
+        .with_mode(EditMode::Vi)
+        .with_interaction(Interaction::View);
+    let mut editor = Editor::new("hello \"world\" foo\nbar", config);
+    in_root(|ctx| run_keys(&mut editor, "dwciwX<Esc>rxXsSJ~>><<v~vr*f\"yi\"W}", ctx));
+    assert_eq!(editor.text(), "hello \"world\" foo\nbar");
+    assert_eq!(editor.buffer().revision(), 0);
+}

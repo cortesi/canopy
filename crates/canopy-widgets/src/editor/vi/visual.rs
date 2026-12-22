@@ -10,22 +10,46 @@ use canopy::{Context, input::key};
 
 use super::{
     Entry, Extent, Motion, PendingKey, RepeatableEdit, Target, ViMode, VisualMode,
-    motion::{self, Vim, VisualArea},
+    motion::{self, FindKind, FindSpec, ObjectMatch, Vim, VisualArea},
+    operator,
 };
 use crate::{
     editor::{search::SearchDirection, widget::Editor},
     text_buffer::{Selection, TextPosition, TextRange},
 };
 
-/// A text object of visual mode.
+/// A text object of visual and operator-pending modes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::editor) enum TextObject {
     /// `iw` and `aw`: a word, or a run of blanks.
     Word,
+    /// `iW` and `aW`: a whitespace-delimited WORD, or a run of blanks.
+    BigWord,
     /// `is` and `as`: a sentence.
     Sentence,
     /// `ip` and `ap`: a paragraph.
     Paragraph,
+    /// `i"`, `a"`, `i'`, `a'`, `` i` ``, `` a` ``: a quoted string on one line.
+    Quote(char),
+    /// `i(`/`a(`, `i[`/`a[`, `i{`/`a{`: a nested delimiter block.
+    Block(char, char),
+}
+
+impl TextObject {
+    /// Parse a text-object key after `i` or `a`.
+    pub(super) fn from_char(character: char) -> Option<Self> {
+        Some(match character {
+            'w' => Self::Word,
+            'W' => Self::BigWord,
+            's' => Self::Sentence,
+            'p' => Self::Paragraph,
+            '"' | '\'' | '`' => Self::Quote(character),
+            '(' | ')' | 'b' => Self::Block('(', ')'),
+            '[' | ']' => Self::Block('[', ']'),
+            '{' | '}' | 'B' => Self::Block('{', '}'),
+            _ => return None,
+        })
+    }
 }
 
 /// One visual-mode vi action.
@@ -57,12 +81,24 @@ pub(in crate::editor) enum VisualCommand {
     Change,
     /// Indent the selected lines right or left.
     Indent(bool),
+    /// Toggle case of the selection.
+    ToggleCase,
+    /// Replace every non-newline character in the selection with a char.
+    ReplaceChar(char),
 }
 
 impl VisualCommand {
     /// Whether this command changes the buffer.
     pub(super) fn edits(self) -> bool {
-        matches!(self, Self::Delete | Self::Change | Self::Indent(_))
+        matches!(
+            self,
+            Self::Delete
+                | Self::Change
+                | Self::Indent(_)
+                | Self::ToggleCase
+                | Self::ReplaceChar(_)
+                | Self::Pending(PendingKey::ReplaceChar)
+        )
     }
 }
 
@@ -89,7 +125,7 @@ impl Editor {
     /// Return the end of a range that holds the character at `position`:
     /// the next grapheme, or the start of the next line from the end of a
     /// line. The end of the text holds nothing.
-    fn after_char(&self, position: TextPosition) -> TextPosition {
+    pub(super) fn after_char(&self, position: TextPosition) -> TextPosition {
         let len = self.buffer.line_char_len(position.line);
         if position.column < len {
             TextPosition::new(position.line, motion::next_column(&self.buffer, position))
@@ -206,14 +242,17 @@ impl Editor {
     /// Return the extent of the visual selection of kind `mode`, which `.`
     /// selects again. A selection whose cursor keeps to the ends of lines,
     /// as after `$`, extends to the end of its last line wherever it repeats.
-    fn visual_extent(&self, mode: VisualMode) -> Extent {
+    pub(super) fn visual_extent(&self, mode: VisualMode) -> Extent {
         let (first, last) = self.visual_ends();
         let lines = last.line - first.line + 1;
         let tab_stop = self.config.tab_stop;
         let column = self.buffer.column_for_position(last, tab_stop);
         match mode {
             VisualMode::Line => Extent::Lines(lines),
-            VisualMode::Character if self.preferred_column == usize::MAX => {
+            VisualMode::Character
+                if self.preferred_column == usize::MAX
+                    && last.column == self.buffer.line_char_len(last.line) =>
+            {
                 Extent::ToLineEnd(lines)
             }
             VisualMode::Character if lines == 1 => Extent::Span(
@@ -367,36 +406,121 @@ impl Editor {
                 Column::Update,
             ),
             Motion::LineEnd => (self.buffer.line_end_position(line, false), Column::End),
-            Motion::WordForward | Motion::WordBackward | Motion::WordEnd => {
-                let mut vim = Vim::new(&self.buffer, cursor);
+            Motion::WordForward
+            | Motion::WordBackward
+            | Motion::WordEnd
+            | Motion::BigWordForward
+            | Motion::BigWordBackward
+            | Motion::BigWordEnd => {
+                let bigword = matches!(
+                    motion,
+                    Motion::BigWordForward | Motion::BigWordBackward | Motion::BigWordEnd
+                );
+                let mut vim = Vim::new(&self.buffer, cursor).with_bigword(bigword);
                 match motion {
-                    Motion::WordForward => vim.fwd_word(false),
-                    Motion::WordBackward => vim.bck_word(false),
+                    Motion::WordForward | Motion::BigWordForward => vim.fwd_word(false),
+                    Motion::WordBackward | Motion::BigWordBackward => vim.bck_word(false),
                     _ => vim.end_word(false, false),
                 };
                 (vim.cursor(), Column::Update)
+            }
+            Motion::ParagraphForward => {
+                let mut vim = Vim::new(&self.buffer, cursor);
+                (vim.find_paragraph(true)?.target, Column::Update)
+            }
+            Motion::ParagraphBackward => {
+                let mut vim = Vim::new(&self.buffer, cursor);
+                (vim.find_paragraph(false)?.target, Column::Update)
+            }
+            Motion::Find(kind, ch) => (
+                motion::find_char(&self.buffer, cursor, kind, ch, false)?,
+                Column::Update,
+            ),
+            Motion::RepeatFind(reverse) => {
+                let spec = self.vi.last_find?;
+                let kind = if reverse {
+                    spec.kind.reversed()
+                } else {
+                    spec.kind
+                };
+                (
+                    motion::find_char(&self.buffer, cursor, kind, spec.ch, true)?,
+                    Column::Update,
+                )
             }
             Motion::Top => (self.column_in(0), Column::Keep),
             Motion::Bottom => (
                 self.column_in(self.buffer.line_count().saturating_sub(1)),
                 Column::Keep,
             ),
-            Motion::Row(_) => return None,
+            Motion::Row(_) | Motion::RowStart | Motion::RowFirstNonBlank | Motion::RowEnd => {
+                return None;
+            }
         })
     }
 
     /// Move the cursor by `motion`. In visual mode the anchor stays.
     pub(in crate::editor) fn apply_motion(&mut self, motion: Motion, ctx: &mut dyn Context) {
         let visual = self.visual_mode().is_some();
-        if let Motion::Row(delta) = motion {
-            let anchor = self.buffer.selection().anchor();
-            self.move_row(delta, ctx);
-            if visual {
-                let head = self.buffer.cursor();
-                self.buffer.set_selection(Selection::new(anchor, head));
+        if let Motion::Find(kind, ch) = motion {
+            self.vi.last_find = Some(FindSpec { kind, ch });
+        }
+        match motion {
+            Motion::Row(delta) => {
+                let anchor = self.buffer.selection().anchor();
+                self.move_row(delta, ctx);
+                if visual {
+                    let head = self.buffer.cursor();
+                    self.buffer.set_selection(Selection::new(anchor, head));
+                }
+                self.ensure_cursor_visible(ctx);
+                return;
             }
-            self.ensure_cursor_visible(ctx);
-            return;
+            Motion::RowStart => {
+                let target = match self.current_row_segment(ctx) {
+                    Some((_, line, segment)) => TextPosition::new(line, segment.start_char),
+                    None => TextPosition::new(self.buffer.cursor().line, 0),
+                };
+                self.place_cursor(target);
+                self.update_preferred_column();
+                self.ensure_cursor_visible(ctx);
+                return;
+            }
+            Motion::RowFirstNonBlank => {
+                let target = match self.current_row_segment(ctx) {
+                    Some((_, line, segment)) => TextPosition::new(
+                        line,
+                        motion::first_non_blank_in(
+                            &self.buffer,
+                            line,
+                            segment.start_char,
+                            segment.end_char,
+                        ),
+                    ),
+                    None => {
+                        let line = self.buffer.cursor().line;
+                        TextPosition::new(line, motion::first_non_blank(&self.buffer, line))
+                    }
+                };
+                self.place_cursor(target);
+                self.update_preferred_column();
+                self.ensure_cursor_visible(ctx);
+                return;
+            }
+            Motion::RowEnd => {
+                let target = match self.current_row_segment(ctx) {
+                    Some((row, _, _)) => self.layout.position_in_row(&self.buffer, row, usize::MAX),
+                    None => self
+                        .buffer
+                        .line_end_position(self.buffer.cursor().line, false),
+                };
+                self.place_cursor(target);
+                self.update_preferred_column();
+                self.row_goal = Some(usize::MAX);
+                self.ensure_cursor_visible(ctx);
+                return;
+            }
+            _ => {}
         }
         let Some((target, column)) = self.motion_target(motion, visual) else {
             return;
@@ -407,10 +531,26 @@ impl Editor {
             Column::Keep => self.row_goal = None,
             Column::End => {
                 self.preferred_column = usize::MAX;
-                self.row_goal = None;
+                self.row_goal = Some(usize::MAX);
             }
         }
         self.ensure_cursor_visible(ctx);
+    }
+
+    /// Return the vertical motion for `j`/`k` and `Down`/`Up` in visual `mode`:
+    /// display rows in character-wise visual mode, and logical lines in
+    /// line-wise visual mode.
+    fn visual_vertical(mode: VisualMode, delta: isize) -> Motion {
+        match mode {
+            VisualMode::Character => Motion::Row(delta),
+            VisualMode::Line => {
+                if delta < 0 {
+                    Motion::Up
+                } else {
+                    Motion::Down
+                }
+            }
+        }
     }
 
     /// Classify one visual-mode key of a selection of kind `mode`.
@@ -442,8 +582,8 @@ impl Editor {
             key::KeyCode::Esc => VisualCommand::Exit,
             key::KeyCode::Left => VisualCommand::Motion(Motion::Left),
             key::KeyCode::Right => VisualCommand::Motion(Motion::Right),
-            key::KeyCode::Up => VisualCommand::Motion(Motion::Up),
-            key::KeyCode::Down => VisualCommand::Motion(Motion::Down),
+            key::KeyCode::Up => VisualCommand::Motion(Self::visual_vertical(mode, -1)),
+            key::KeyCode::Down => VisualCommand::Motion(Self::visual_vertical(mode, 1)),
             key::KeyCode::Char(character) => Self::visual_char_command(mode, character)?,
             _ => return None,
         })
@@ -453,15 +593,17 @@ impl Editor {
     fn visual_pending_command(pending: PendingKey, character: char) -> VisualCommand {
         match (pending, character) {
             (PendingKey::G, 'g') => VisualCommand::Motion(Motion::Top),
-            (PendingKey::G, 'j') => VisualCommand::Motion(Motion::Row(1)),
-            (PendingKey::G, 'k') => VisualCommand::Motion(Motion::Row(-1)),
-            (PendingKey::Object(include), 'w') => VisualCommand::Object(TextObject::Word, include),
-            (PendingKey::Object(include), 's') => {
-                VisualCommand::Object(TextObject::Sentence, include)
-            }
-            (PendingKey::Object(include), 'p') => {
-                VisualCommand::Object(TextObject::Paragraph, include)
-            }
+            (PendingKey::G, 'j') => VisualCommand::Motion(Motion::Down),
+            (PendingKey::G, 'k') => VisualCommand::Motion(Motion::Up),
+            (PendingKey::G, '0') => VisualCommand::Motion(Motion::RowStart),
+            (PendingKey::G, '^') => VisualCommand::Motion(Motion::RowFirstNonBlank),
+            (PendingKey::G, '$') => VisualCommand::Motion(Motion::RowEnd),
+            (PendingKey::Find(kind), ch) => VisualCommand::Motion(Motion::Find(kind, ch)),
+            (PendingKey::ReplaceChar, ch) => VisualCommand::ReplaceChar(ch),
+            (PendingKey::Object(include), ch) => TextObject::from_char(ch)
+                .map_or(VisualCommand::ClearPending, |object| {
+                    VisualCommand::Object(object, include)
+                }),
             _ => VisualCommand::ClearPending,
         }
     }
@@ -478,16 +620,29 @@ impl Editor {
             'c' => VisualCommand::Change,
             '>' => VisualCommand::Indent(true),
             '<' => VisualCommand::Indent(false),
+            '~' => VisualCommand::ToggleCase,
+            'r' => VisualCommand::Pending(PendingKey::ReplaceChar),
             'h' => VisualCommand::Motion(Motion::Left),
             'l' => VisualCommand::Motion(Motion::Right),
-            'j' => VisualCommand::Motion(Motion::Down),
-            'k' => VisualCommand::Motion(Motion::Up),
+            'j' => VisualCommand::Motion(Self::visual_vertical(mode, 1)),
+            'k' => VisualCommand::Motion(Self::visual_vertical(mode, -1)),
             '0' => VisualCommand::Motion(Motion::LineStart),
             '^' => VisualCommand::Motion(Motion::FirstNonBlank),
             '$' => VisualCommand::Motion(Motion::LineEnd),
             'w' => VisualCommand::Motion(Motion::WordForward),
             'b' => VisualCommand::Motion(Motion::WordBackward),
             'e' => VisualCommand::Motion(Motion::WordEnd),
+            'W' => VisualCommand::Motion(Motion::BigWordForward),
+            'B' => VisualCommand::Motion(Motion::BigWordBackward),
+            'E' => VisualCommand::Motion(Motion::BigWordEnd),
+            '{' => VisualCommand::Motion(Motion::ParagraphBackward),
+            '}' => VisualCommand::Motion(Motion::ParagraphForward),
+            'f' => VisualCommand::Pending(PendingKey::Find(FindKind::Forward)),
+            'F' => VisualCommand::Pending(PendingKey::Find(FindKind::Backward)),
+            't' => VisualCommand::Pending(PendingKey::Find(FindKind::TillForward)),
+            'T' => VisualCommand::Pending(PendingKey::Find(FindKind::TillBackward)),
+            ';' => VisualCommand::Motion(Motion::RepeatFind(false)),
+            ',' => VisualCommand::Motion(Motion::RepeatFind(true)),
             'G' => VisualCommand::Motion(Motion::Bottom),
             'g' => VisualCommand::Pending(PendingKey::G),
             'i' => VisualCommand::Pending(PendingKey::Object(false)),
@@ -544,11 +699,18 @@ impl Editor {
                 self.visual_indent(mode, right);
                 self.ensure_cursor_visible(ctx);
             }
+            VisualCommand::ToggleCase => {
+                self.visual_toggle_case(mode);
+                self.ensure_cursor_visible(ctx);
+            }
+            VisualCommand::ReplaceChar(ch) => {
+                self.visual_replace_char(mode, ch);
+                self.ensure_cursor_visible(ctx);
+            }
         }
     }
 
-    /// Select or extend by a text object, as Vim's `iw`, `aw`, `is`, `as`,
-    /// `ip`, and `ap` do in visual mode.
+    /// Select or extend by a text object in visual mode.
     fn select_object(&mut self, mode: VisualMode, object: TextObject, include: bool) {
         let selection = self.buffer.selection();
         let mut area = VisualArea {
@@ -556,13 +718,14 @@ impl Editor {
             cursor: selection.head(),
             linewise: mode == VisualMode::Line,
         };
+        let matched = operator::resolve_text_object(&self.buffer, &mut area, object, include);
+        // Word, sentence, and paragraph objects can still adjust `area` when
+        // they cannot grow further (matching Neovim). Quote and block objects
+        // only update the selection on a match.
+        if matches!(object, TextObject::Quote(_) | TextObject::Block(_, _))
+            && matched != ObjectMatch::Matched
         {
-            let mut vim = Vim::new(&self.buffer, area.cursor);
-            match object {
-                TextObject::Word => vim.current_word(&mut area, include),
-                TextObject::Sentence => vim.current_sent(&mut area, include),
-                TextObject::Paragraph => vim.current_par(&mut area, include),
-            };
+            return;
         }
         self.buffer
             .set_selection(Selection::new(area.anchor, area.cursor));
@@ -680,37 +843,15 @@ impl Editor {
     ///
     /// An indent skips empty lines. An outdent removes up to one tab stop
     /// of leading spaces.
-    fn visual_indent(&mut self, mode: VisualMode, right: bool) {
+    pub(super) fn visual_indent(&mut self, mode: VisualMode, right: bool) {
         if self.config.interaction.read_only() || !self.config.multiline {
             return;
         }
         let column = self.preferred_column;
+        let extent = self.visual_extent(mode);
         let (first, last) = self.visual_lines();
-        let tab_stop = self.config.tab_stop.max(1);
-        let tab = " ".repeat(tab_stop);
         self.leave_visual_at(TextPosition::new(first, 0));
-        {
-            let mut transaction = self.buffer.transaction();
-            for line in first..=last {
-                let line_start = TextPosition::new(line, 0);
-                let text = transaction.line_text(line);
-                if right {
-                    if !text.is_empty() {
-                        transaction.replace_range(TextRange::new(line_start, line_start), &tab);
-                    }
-                } else {
-                    let remove = text
-                        .chars()
-                        .take(tab_stop)
-                        .take_while(|c| *c == ' ')
-                        .count();
-                    if remove > 0 {
-                        let end = TextPosition::new(line, remove);
-                        transaction.replace_range(TextRange::new(line_start, end), "");
-                    }
-                }
-            }
-        }
+        self.indent_lines(first, last, right);
         let cursor = motion::clamp_to_char(&self.buffer, self.column_in(first));
         self.buffer.set_cursor(cursor);
         match mode {
@@ -720,5 +861,6 @@ impl Editor {
             }
             VisualMode::Character => self.update_preferred_column(),
         }
+        self.vi.last_edit = Some(RepeatableEdit::VisualIndent(extent, right));
     }
 }

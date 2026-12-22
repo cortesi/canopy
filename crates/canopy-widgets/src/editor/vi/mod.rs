@@ -1,7 +1,9 @@
 /// Character classes of word motions.
 mod class;
-/// Vim's word, sentence, and paragraph motions and text objects.
+/// Vim's word, sentence, paragraph, find, and text-object motions.
 mod motion;
+/// Operator-pending commands and standalone normal/visual edits.
+mod operator;
 /// Visual mode.
 mod visual;
 
@@ -11,7 +13,9 @@ use canopy::{
     Context, EventOutcome,
     input::{Event, key},
 };
-pub(super) use visual::VisualCommand;
+use motion::{FindKind, FindSpec};
+pub(super) use operator::{Operator, OperatorTarget};
+pub(super) use visual::{TextObject, VisualCommand};
 
 use super::{
     search::{PromptCommand, SearchDirection},
@@ -42,15 +46,22 @@ pub enum VisualMode {
 
 /// Pending multi-key command state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PendingKey {
-    /// Waiting for a second `d` or motion.
-    Delete,
-    /// Waiting for a second `c` or motion.
-    Change,
-    /// Waiting for a second `y`.
-    Yank,
+pub(super) enum PendingKey {
+    /// Waiting for a motion, text-object prefix, or doubled operator (`dd`,
+    /// `cc`, `yy`, `>>`, `<<`).
+    Operator(Operator),
+    /// Operator waiting for a `g`-prefixed motion (`dgg`, `dgj`, `dg0`, `dg$`).
+    OperatorG(Operator),
+    /// Operator waiting for a text-object kind (`diw`, `ca"`, `yi(`, ...).
+    OperatorObject(Operator, bool),
+    /// Operator waiting for a find target char (`dt.`, `cf,`, ...).
+    OperatorFind(Operator, FindKind),
     /// Waiting for a `g` sequence.
     G,
+    /// Waiting for the target char of `f`/`F`/`t`/`T`.
+    Find(FindKind),
+    /// Waiting for the replacement char of `r<c>`.
+    ReplaceChar,
     /// Waiting for the kind of a visual-mode text object: inner without
     /// blanks, or with them when the flag is set.
     Object(bool),
@@ -75,14 +86,33 @@ pub(super) enum RepeatableEdit {
         /// Whether to insert before the cursor.
         before: bool,
     },
-    /// Delete the current line.
-    DeleteLine,
-    /// Delete the character under the cursor.
+    /// Operator applied to a motion, text object, or line (`d`, `>`, `<`).
+    Operator {
+        /// The operator.
+        op: Operator,
+        /// The target it acted on.
+        target: OperatorTarget,
+    },
+    /// Delete the character under the cursor (`x`).
     DeleteChar,
-    /// Delete to the end of the line.
+    /// Delete the character before the cursor (`X`).
+    DeleteCharBackward,
+    /// Delete to the end of the line (`D`).
     DeleteToEnd,
+    /// Replace the grapheme under the cursor (`r<c>`).
+    ReplaceChar(char),
+    /// Join the current line with the next (`J`).
+    JoinLines,
+    /// Toggle case of the grapheme under the cursor (`~`).
+    ToggleCase,
     /// Delete a visual selection of the extent, from the cursor.
     VisualDelete(Extent),
+    /// Indent or outdent a visual selection of the extent.
+    VisualIndent(Extent, bool),
+    /// Toggle case of a visual selection of the extent.
+    VisualToggleCase(Extent),
+    /// Replace characters in a visual selection of the extent.
+    VisualReplaceChar(Extent, char),
 }
 
 /// What starts an insert session, which `.` replays before the keys of
@@ -102,10 +132,14 @@ pub(super) enum Entry {
     OpenBelow,
     /// `O`: open a line above.
     OpenAbove,
-    /// `cc`: change the line.
+    /// `s`: substitute the grapheme under the cursor.
+    SubstituteChar,
+    /// `cc` or `S`: change the line.
     ChangeLine,
     /// `C`: change to the line end.
     ChangeToEnd,
+    /// `c<target>`: change a motion, text object, or line.
+    OperatorChange(OperatorTarget),
     /// `c` in visual mode: change a selection of the extent, from the
     /// cursor.
     VisualChange(Extent),
@@ -263,9 +297,11 @@ pub(super) enum Motion {
     /// `l`: one grapheme right. Normal mode crosses to the next line, and
     /// visual mode reaches the end of the line.
     Right,
-    /// `k`: one line up, at the column that vertical moves keep.
+    /// `gk` (and `k` in line-wise visual mode): one logical line up, at the
+    /// column that vertical moves keep.
     Up,
-    /// `j`: one line down, at the column that vertical moves keep.
+    /// `gj` (and `j` in line-wise visual mode): one logical line down, at the
+    /// column that vertical moves keep.
     Down,
     /// `0`: the start of the line.
     LineStart,
@@ -279,12 +315,34 @@ pub(super) enum Motion {
     WordBackward,
     /// `e`: the end of the word.
     WordEnd,
+    /// `W`: the start of the next WORD.
+    BigWordForward,
+    /// `B`: the start of the WORD before.
+    BigWordBackward,
+    /// `E`: the end of the WORD.
+    BigWordEnd,
+    /// `{`: previous paragraph boundary.
+    ParagraphBackward,
+    /// `}`: next paragraph boundary.
+    ParagraphForward,
+    /// `f`/`F`/`t`/`T` character find on the current line.
+    Find(FindKind, char),
+    /// `;` / `,`: repeat last character find (reversed when `true`).
+    RepeatFind(bool),
     /// `gg`: the first line, at the column that vertical moves keep.
     Top,
     /// `G`: the last line, at the column that vertical moves keep.
     Bottom,
-    /// `gj` and `gk`: display rows down or up.
+    /// `j` and `k` (in normal and character-wise visual modes): display rows
+    /// down or up.
     Row(isize),
+    /// `g0`: the start of the display row.
+    RowStart,
+    /// `g^`: the first char of the display row that is not a blank.
+    RowFirstNonBlank,
+    /// `g$`: the end of the display row. Display-row moves then keep to row
+    /// ends.
+    RowEnd,
 }
 
 /// One pending multi-key vi command.
@@ -292,12 +350,12 @@ pub(super) enum Motion {
 pub(super) enum PendingCommand {
     /// Move the cursor.
     Motion(Motion),
-    /// Delete the current line.
-    DeleteLine,
-    /// Change the current line.
-    ChangeLine,
-    /// Yank the current line.
-    YankLine,
+    /// Advance to another pending prefix (e.g. `dg`, `di`, `df`).
+    SetPending(PendingKey),
+    /// Run an operator on a target.
+    Operate(Operator, OperatorTarget),
+    /// Replace the grapheme under the cursor (`r<c>`).
+    ReplaceChar(char),
 }
 
 /// One normal-mode vi action.
@@ -350,35 +408,51 @@ pub(super) enum PlainCommand {
     YankLine,
     /// Put the yank buffer, before the cursor when true.
     Put(bool),
-    /// Delete the character under the cursor.
+    /// Delete the character under the cursor (`x`).
     DeleteChar,
-    /// Delete to the line end.
+    /// Delete the character before the cursor (`X`).
+    DeleteCharBackward,
+    /// Substitute the character under the cursor (`s`).
+    SubstituteChar,
+    /// Substitute the whole line (`S`).
+    SubstituteLine,
+    /// Delete to the line end (`D`).
     DeleteToEnd,
-    /// Change to the line end.
+    /// Change to the line end (`C`).
     ChangeToEnd,
+    /// Join the current line with the next (`J`).
+    JoinLines,
+    /// Toggle the case of the character under the cursor (`~`).
+    ToggleCase,
 }
 
 impl PlainCommand {
     /// Whether this command changes the buffer or enters an editing mode.
     fn edits(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Self::BeginInsert
-                | Self::AppendAfter
-                | Self::InsertLineStart
-                | Self::AppendLineEnd
-                | Self::OpenBelow
-                | Self::OpenAbove
-                | Self::ReplaceMode
-                | Self::Undo
-                | Self::Redo
-                | Self::Repeat
-                | Self::SetPending(PendingKey::Delete | PendingKey::Change)
-                | Self::Put(_)
-                | Self::DeleteChar
-                | Self::DeleteToEnd
-                | Self::ChangeToEnd
-        )
+            | Self::AppendAfter
+            | Self::InsertLineStart
+            | Self::AppendLineEnd
+            | Self::OpenBelow
+            | Self::OpenAbove
+            | Self::ReplaceMode
+            | Self::Undo
+            | Self::Redo
+            | Self::Repeat
+            | Self::Put(_)
+            | Self::DeleteChar
+            | Self::DeleteCharBackward
+            | Self::SubstituteChar
+            | Self::SubstituteLine
+            | Self::DeleteToEnd
+            | Self::ChangeToEnd
+            | Self::JoinLines
+            | Self::ToggleCase
+            | Self::SetPending(PendingKey::ReplaceChar) => true,
+            Self::SetPending(PendingKey::Operator(op)) => op.edits(),
+            _ => false,
+        }
     }
 }
 
@@ -403,9 +477,11 @@ pub struct ViState {
     /// The mode, with the session of insert mode.
     state: State,
     /// Pending multi-key command state.
-    pending: Option<PendingKey>,
+    pub(super) pending: Option<PendingKey>,
     /// Last repeatable edit.
     last_edit: Option<RepeatableEdit>,
+    /// Last inline character find (`f`/`F`/`t`/`T`), repeated by `;` and `,`.
+    pub(super) last_find: Option<FindSpec>,
 }
 
 impl ViState {
@@ -415,6 +491,7 @@ impl ViState {
             state: State::Normal,
             pending: None,
             last_edit: None,
+            last_find: None,
         }
     }
 
@@ -506,14 +583,21 @@ impl Editor {
     /// With history arrows, Up and Down reach the host's bindings too, and j
     /// and k move the cursor.
     fn normal_command(&self, key: key::Key) -> Option<NormalCommand> {
-        match self.vi.pending {
-            Some(pending) => {
-                if let Some(command) = Self::pending_command(pending, key) {
-                    return Some(NormalCommand::Pending(command));
-                }
+        if let Some(pending) = self.vi.pending {
+            if key.key == key::KeyCode::Esc {
+                return Some(NormalCommand::Plain(PlainCommand::ClearPending));
             }
-            None if key.key == key::KeyCode::Esc => return None,
-            None => {}
+            if key.mods.ctrl || key.mods.alt {
+                return None;
+            }
+            if let Some(command) = Self::pending_command(pending, key) {
+                return Some(NormalCommand::Pending(command));
+            }
+            return matches!(key.key, key::KeyCode::Char(_))
+                .then_some(NormalCommand::Plain(PlainCommand::ClearPending));
+        }
+        if key.key == key::KeyCode::Esc {
+            return None;
         }
         if self.config.history_arrows && matches!(key.key, key::KeyCode::Up | key::KeyCode::Down) {
             return None;
@@ -525,17 +609,101 @@ impl Editor {
 
     /// Classify one pending-prefix continuation.
     fn pending_command(pending: PendingKey, key: key::Key) -> Option<PendingCommand> {
-        let character = match key.key {
-            key::KeyCode::Char(character) => character,
-            _ => return None,
-        };
-        Some(match (pending, character) {
-            (PendingKey::G, 'g') => PendingCommand::Motion(Motion::Top),
-            (PendingKey::G, 'j') => PendingCommand::Motion(Motion::Row(1)),
-            (PendingKey::G, 'k') => PendingCommand::Motion(Motion::Row(-1)),
-            (PendingKey::Delete, 'd') => PendingCommand::DeleteLine,
-            (PendingKey::Change, 'c') => PendingCommand::ChangeLine,
-            (PendingKey::Yank, 'y') => PendingCommand::YankLine,
+        match pending {
+            PendingKey::G => match key.key {
+                key::KeyCode::Char('g') => Some(PendingCommand::Motion(Motion::Top)),
+                key::KeyCode::Char('j') => Some(PendingCommand::Motion(Motion::Down)),
+                key::KeyCode::Char('k') => Some(PendingCommand::Motion(Motion::Up)),
+                key::KeyCode::Char('0') => Some(PendingCommand::Motion(Motion::RowStart)),
+                key::KeyCode::Char('^') => Some(PendingCommand::Motion(Motion::RowFirstNonBlank)),
+                key::KeyCode::Char('$') => Some(PendingCommand::Motion(Motion::RowEnd)),
+                _ => None,
+            },
+            PendingKey::Find(kind) => match key.key {
+                key::KeyCode::Char(ch) => Some(PendingCommand::Motion(Motion::Find(kind, ch))),
+                _ => None,
+            },
+            PendingKey::ReplaceChar => match key.key {
+                key::KeyCode::Char(ch) => Some(PendingCommand::ReplaceChar(ch)),
+                _ => None,
+            },
+            PendingKey::Operator(op) => match key.key {
+                key::KeyCode::Char(ch) if ch == op.key() => {
+                    Some(PendingCommand::Operate(op, OperatorTarget::Line))
+                }
+                key::KeyCode::Char('g') => {
+                    Some(PendingCommand::SetPending(PendingKey::OperatorG(op)))
+                }
+                key::KeyCode::Char('i') => Some(PendingCommand::SetPending(
+                    PendingKey::OperatorObject(op, false),
+                )),
+                key::KeyCode::Char('a') => Some(PendingCommand::SetPending(
+                    PendingKey::OperatorObject(op, true),
+                )),
+                key::KeyCode::Char('f') => Some(PendingCommand::SetPending(
+                    PendingKey::OperatorFind(op, FindKind::Forward),
+                )),
+                key::KeyCode::Char('F') => Some(PendingCommand::SetPending(
+                    PendingKey::OperatorFind(op, FindKind::Backward),
+                )),
+                key::KeyCode::Char('t') => Some(PendingCommand::SetPending(
+                    PendingKey::OperatorFind(op, FindKind::TillForward),
+                )),
+                key::KeyCode::Char('T') => Some(PendingCommand::SetPending(
+                    PendingKey::OperatorFind(op, FindKind::TillBackward),
+                )),
+                other => Self::operator_motion(other)
+                    .map(|motion| PendingCommand::Operate(op, OperatorTarget::Motion(motion))),
+            },
+            PendingKey::OperatorG(op) => {
+                let motion = match key.key {
+                    key::KeyCode::Char('g') => Motion::Top,
+                    key::KeyCode::Char('j') => Motion::Down,
+                    key::KeyCode::Char('k') => Motion::Up,
+                    key::KeyCode::Char('0') => Motion::RowStart,
+                    key::KeyCode::Char('^') => Motion::RowFirstNonBlank,
+                    key::KeyCode::Char('$') => Motion::RowEnd,
+                    _ => return None,
+                };
+                Some(PendingCommand::Operate(op, OperatorTarget::Motion(motion)))
+            }
+            PendingKey::OperatorObject(op, include) => match key.key {
+                key::KeyCode::Char(ch) => TextObject::from_char(ch)
+                    .map(|obj| PendingCommand::Operate(op, OperatorTarget::Object(obj, include))),
+                _ => None,
+            },
+            PendingKey::OperatorFind(op, kind) => match key.key {
+                key::KeyCode::Char(ch) => Some(PendingCommand::Operate(
+                    op,
+                    OperatorTarget::Motion(Motion::Find(kind, ch)),
+                )),
+                _ => None,
+            },
+            PendingKey::Object(_) => None,
+        }
+    }
+
+    /// Map a single key to a motion accepted directly after an operator.
+    fn operator_motion(code: key::KeyCode) -> Option<Motion> {
+        Some(match code {
+            key::KeyCode::Left | key::KeyCode::Char('h') => Motion::Left,
+            key::KeyCode::Right | key::KeyCode::Char('l') => Motion::Right,
+            key::KeyCode::Up | key::KeyCode::Char('k') => Motion::Up,
+            key::KeyCode::Down | key::KeyCode::Char('j') => Motion::Down,
+            key::KeyCode::Char('0') => Motion::LineStart,
+            key::KeyCode::Char('^') => Motion::FirstNonBlank,
+            key::KeyCode::Char('$') => Motion::LineEnd,
+            key::KeyCode::Char('w') => Motion::WordForward,
+            key::KeyCode::Char('b') => Motion::WordBackward,
+            key::KeyCode::Char('e') => Motion::WordEnd,
+            key::KeyCode::Char('W') => Motion::BigWordForward,
+            key::KeyCode::Char('B') => Motion::BigWordBackward,
+            key::KeyCode::Char('E') => Motion::BigWordEnd,
+            key::KeyCode::Char('{') => Motion::ParagraphBackward,
+            key::KeyCode::Char('}') => Motion::ParagraphForward,
+            key::KeyCode::Char(';') => Motion::RepeatFind(false),
+            key::KeyCode::Char(',') => Motion::RepeatFind(true),
+            key::KeyCode::Char('G') => Motion::Bottom,
             _ => return None,
         })
     }
@@ -551,14 +719,16 @@ impl Editor {
             key::KeyCode::Esc => PlainCommand::ClearPending,
             key::KeyCode::Left => PlainCommand::Motion(Motion::Left),
             key::KeyCode::Right => PlainCommand::Motion(Motion::Right),
-            key::KeyCode::Up => PlainCommand::Motion(Motion::Up),
-            key::KeyCode::Down => PlainCommand::Motion(Motion::Down),
+            key::KeyCode::Up => PlainCommand::Motion(Motion::Row(-1)),
+            key::KeyCode::Down => PlainCommand::Motion(Motion::Row(1)),
             key::KeyCode::Char('i') => PlainCommand::BeginInsert,
             key::KeyCode::Char('a') => PlainCommand::AppendAfter,
             key::KeyCode::Char('I') => PlainCommand::InsertLineStart,
             key::KeyCode::Char('A') => PlainCommand::AppendLineEnd,
             key::KeyCode::Char('o') => PlainCommand::OpenBelow,
             key::KeyCode::Char('O') => PlainCommand::OpenAbove,
+            key::KeyCode::Char('s') => PlainCommand::SubstituteChar,
+            key::KeyCode::Char('S') => PlainCommand::SubstituteLine,
             key::KeyCode::Char('v') => PlainCommand::BeginVisual(VisualMode::Character),
             key::KeyCode::Char('V') => PlainCommand::BeginVisual(VisualMode::Line),
             key::KeyCode::Char('/') => PlainCommand::Search(SearchDirection::Forward),
@@ -568,27 +738,62 @@ impl Editor {
             key::KeyCode::Char('R') => PlainCommand::ReplaceMode,
             key::KeyCode::Char('u') => PlainCommand::Undo,
             key::KeyCode::Char('r') if key.mods.ctrl => PlainCommand::Redo,
+            key::KeyCode::Char('r') => PlainCommand::SetPending(PendingKey::ReplaceChar),
             key::KeyCode::Char('.') => PlainCommand::Repeat,
             key::KeyCode::Char('h') => PlainCommand::Motion(Motion::Left),
             key::KeyCode::Char('l') => PlainCommand::Motion(Motion::Right),
-            key::KeyCode::Char('j') => PlainCommand::Motion(Motion::Down),
-            key::KeyCode::Char('k') => PlainCommand::Motion(Motion::Up),
+            key::KeyCode::Char('j') => PlainCommand::Motion(Motion::Row(1)),
+            key::KeyCode::Char('k') => PlainCommand::Motion(Motion::Row(-1)),
             key::KeyCode::Char('0') => PlainCommand::Motion(Motion::LineStart),
             key::KeyCode::Char('$') => PlainCommand::Motion(Motion::LineEnd),
             key::KeyCode::Char('^') => PlainCommand::Motion(Motion::FirstNonBlank),
             key::KeyCode::Char('w') => PlainCommand::Motion(Motion::WordForward),
             key::KeyCode::Char('b') => PlainCommand::Motion(Motion::WordBackward),
             key::KeyCode::Char('e') => PlainCommand::Motion(Motion::WordEnd),
+            key::KeyCode::Char('W') => PlainCommand::Motion(Motion::BigWordForward),
+            key::KeyCode::Char('B') => PlainCommand::Motion(Motion::BigWordBackward),
+            key::KeyCode::Char('E') => PlainCommand::Motion(Motion::BigWordEnd),
+            key::KeyCode::Char('{') => PlainCommand::Motion(Motion::ParagraphBackward),
+            key::KeyCode::Char('}') => PlainCommand::Motion(Motion::ParagraphForward),
+            key::KeyCode::Char('f') => {
+                PlainCommand::SetPending(PendingKey::Find(FindKind::Forward))
+            }
+            key::KeyCode::Char('F') => {
+                PlainCommand::SetPending(PendingKey::Find(FindKind::Backward))
+            }
+            key::KeyCode::Char('t') => {
+                PlainCommand::SetPending(PendingKey::Find(FindKind::TillForward))
+            }
+            key::KeyCode::Char('T') => {
+                PlainCommand::SetPending(PendingKey::Find(FindKind::TillBackward))
+            }
+            key::KeyCode::Char(';') => PlainCommand::Motion(Motion::RepeatFind(false)),
+            key::KeyCode::Char(',') => PlainCommand::Motion(Motion::RepeatFind(true)),
             key::KeyCode::Char('g') => PlainCommand::SetPending(PendingKey::G),
-            key::KeyCode::Char('d') => PlainCommand::SetPending(PendingKey::Delete),
-            key::KeyCode::Char('c') => PlainCommand::SetPending(PendingKey::Change),
-            key::KeyCode::Char('y') => PlainCommand::SetPending(PendingKey::Yank),
+            key::KeyCode::Char('d') => {
+                PlainCommand::SetPending(PendingKey::Operator(Operator::Delete))
+            }
+            key::KeyCode::Char('c') => {
+                PlainCommand::SetPending(PendingKey::Operator(Operator::Change))
+            }
+            key::KeyCode::Char('y') => {
+                PlainCommand::SetPending(PendingKey::Operator(Operator::Yank))
+            }
+            key::KeyCode::Char('>') => {
+                PlainCommand::SetPending(PendingKey::Operator(Operator::Indent))
+            }
+            key::KeyCode::Char('<') => {
+                PlainCommand::SetPending(PendingKey::Operator(Operator::Outdent))
+            }
             key::KeyCode::Char('Y') => PlainCommand::YankLine,
             key::KeyCode::Char('p') => PlainCommand::Put(false),
             key::KeyCode::Char('P') => PlainCommand::Put(true),
             key::KeyCode::Char('x') => PlainCommand::DeleteChar,
+            key::KeyCode::Char('X') => PlainCommand::DeleteCharBackward,
             key::KeyCode::Char('D') => PlainCommand::DeleteToEnd,
             key::KeyCode::Char('C') => PlainCommand::ChangeToEnd,
+            key::KeyCode::Char('J') => PlainCommand::JoinLines,
+            key::KeyCode::Char('~') => PlainCommand::ToggleCase,
             key::KeyCode::Char('G') => PlainCommand::Motion(Motion::Bottom),
             _ => return None,
         })
@@ -654,6 +859,14 @@ impl Editor {
             PlainCommand::AppendLineEnd => self.enter_insert(Entry::AppendLineEnd),
             PlainCommand::OpenBelow => self.enter_insert(Entry::OpenBelow),
             PlainCommand::OpenAbove => self.enter_insert(Entry::OpenAbove),
+            PlainCommand::SubstituteChar => {
+                self.enter_insert(Entry::SubstituteChar);
+                self.ensure_cursor_visible(ctx);
+            }
+            PlainCommand::SubstituteLine => {
+                self.enter_insert(Entry::ChangeLine);
+                self.ensure_cursor_visible(ctx);
+            }
             PlainCommand::BeginVisual(mode) => {
                 self.enter_visual(mode);
             }
@@ -681,7 +894,7 @@ impl Editor {
                 }
             }
             PlainCommand::Repeat => {
-                self.repeat_last_edit();
+                self.repeat_last_edit(ctx);
                 self.ensure_cursor_visible(ctx);
             }
             PlainCommand::Motion(motion) => self.apply_motion(motion, ctx),
@@ -689,51 +902,71 @@ impl Editor {
                 self.vi.pending = Some(pending);
             }
             PlainCommand::YankLine => {
-                self.yank_line();
+                self.run_operator(Operator::Yank, OperatorTarget::Line, false, ctx);
             }
             PlainCommand::Put(before) => {
                 let text = self.yank.clone();
                 let linewise = self.yank_linewise;
-                self.record_and_apply(RepeatableEdit::Put {
-                    text,
-                    linewise,
-                    before,
-                });
+                self.record_and_apply(
+                    RepeatableEdit::Put {
+                        text,
+                        linewise,
+                        before,
+                    },
+                    ctx,
+                );
                 self.ensure_cursor_visible(ctx);
             }
             PlainCommand::DeleteChar => {
-                if self.record_and_apply(RepeatableEdit::DeleteChar) {
+                if self.record_and_apply(RepeatableEdit::DeleteChar, ctx) {
+                    self.ensure_cursor_visible(ctx);
+                }
+            }
+            PlainCommand::DeleteCharBackward => {
+                if self.record_and_apply(RepeatableEdit::DeleteCharBackward, ctx) {
                     self.ensure_cursor_visible(ctx);
                 }
             }
             PlainCommand::DeleteToEnd => {
-                self.record_and_apply(RepeatableEdit::DeleteToEnd);
+                self.record_and_apply(RepeatableEdit::DeleteToEnd, ctx);
                 self.ensure_cursor_visible(ctx);
             }
             PlainCommand::ChangeToEnd => {
                 self.enter_insert(Entry::ChangeToEnd);
                 self.ensure_cursor_visible(ctx);
             }
+            PlainCommand::JoinLines => {
+                if self.record_and_apply(RepeatableEdit::JoinLines, ctx) {
+                    self.ensure_cursor_visible(ctx);
+                }
+            }
+            PlainCommand::ToggleCase => {
+                if self.record_and_apply(RepeatableEdit::ToggleCase, ctx) {
+                    self.ensure_cursor_visible(ctx);
+                }
+            }
         }
     }
 
     /// Run one pending-prefix command.
     fn execute_pending(&mut self, command: PendingCommand, ctx: &mut dyn Context) {
+        self.vi.pending = None;
         match command {
             PendingCommand::Motion(motion) => self.apply_motion(motion, ctx),
-            PendingCommand::DeleteLine => {
-                self.record_and_apply(RepeatableEdit::DeleteLine);
-                self.ensure_cursor_visible(ctx);
+            PendingCommand::SetPending(pending) => {
+                self.vi.pending = Some(pending);
             }
-            PendingCommand::ChangeLine => {
-                self.enter_insert(Entry::ChangeLine);
-                self.ensure_cursor_visible(ctx);
+            PendingCommand::Operate(op, target) => {
+                if self.run_operator(op, target, true, ctx) {
+                    self.ensure_cursor_visible(ctx);
+                }
             }
-            PendingCommand::YankLine => {
-                self.yank_line();
+            PendingCommand::ReplaceChar(ch) => {
+                if self.record_and_apply(RepeatableEdit::ReplaceChar(ch), ctx) {
+                    self.ensure_cursor_visible(ctx);
+                }
             }
         }
-        self.vi.pending = None;
     }
 
     /// Run one insert-mode command.
@@ -758,8 +991,8 @@ impl Editor {
                             self.update_preferred_column();
                         }
                     }
-                    MoveCommand::Up => self.move_vertical(-1),
-                    MoveCommand::Down => self.move_vertical(1),
+                    MoveCommand::Up => self.move_row(-1, ctx),
+                    MoveCommand::Down => self.move_row(1, ctx),
                 }
                 if self.buffer.cursor() != cursor {
                     // Text typed after a move goes elsewhere: it starts a
@@ -825,11 +1058,12 @@ impl Editor {
     }
 
     /// Enter insert mode at `entry`, and run the edits of the entry in the
-    /// session's undo group. A visual change deletes its selection itself.
+    /// session's undo group. Visual and operator changes delete their targets
+    /// themselves.
     pub(super) fn enter_insert(&mut self, entry: Entry) {
         self.transition(Target::Insert(entry));
         match entry {
-            Entry::Insert | Entry::VisualChange(_) => return,
+            Entry::Insert | Entry::VisualChange(_) | Entry::OperatorChange(_) => return,
             Entry::Append => {
                 let _ = self.buffer.move_right(self.config.multiline);
             }
@@ -852,6 +1086,7 @@ impl Editor {
                     let _ = self.buffer.move_left(true);
                 }
             }
+            Entry::SubstituteChar => self.substitute_char_in_insert(),
             Entry::ChangeLine => self.clear_line(),
             Entry::ChangeToEnd => self.delete_to_line_end(),
         }
@@ -864,34 +1099,6 @@ impl Editor {
         let start = TextPosition::new(range.start.line, 0);
         let end = self.buffer.line_end_position(range.end.line, true);
         TextRange::new(start, end)
-    }
-
-    /// Delete the current line and update yank register.
-    pub(super) fn delete_line(&mut self) {
-        if self.config.interaction.read_only() {
-            return;
-        }
-        let cursor = self.buffer.cursor();
-        let line_count = self.buffer.line_count().max(1);
-        let start = TextPosition::new(cursor.line, 0);
-        let end = self.buffer.line_end_position(cursor.line, true);
-        let yank_range = TextRange::new(start, end);
-        let delete_range = if cursor.line + 1 == line_count && cursor.line > 0 {
-            let prev_line = cursor.line.saturating_sub(1);
-            let prev_len = self.buffer.line_char_len(prev_line);
-            let start = TextPosition::new(prev_line, prev_len);
-            let end = TextPosition::new(cursor.line, self.buffer.line_char_len(cursor.line));
-            TextRange::new(start, end)
-        } else {
-            yank_range
-        };
-        self.set_yank(yank_range, true);
-        self.replace_range(delete_range, "");
-        if cursor.line + 1 == line_count && cursor.line > 0 {
-            let prev_line = cursor.line.saturating_sub(1);
-            self.buffer.set_cursor(TextPosition::new(prev_line, 0));
-        }
-        self.update_preferred_column();
     }
 
     /// Yank the current line, and delete its text but not the line.
@@ -930,15 +1137,6 @@ impl Editor {
     pub(super) fn set_yank(&mut self, range: TextRange, linewise: bool) {
         self.yank = self.buffer.range_text(range);
         self.yank_linewise = linewise;
-    }
-
-    /// Yank the current line into the register.
-    pub(super) fn yank_line(&mut self) {
-        let cursor = self.buffer.cursor();
-        let start = TextPosition::new(cursor.line, 0);
-        let end = self.buffer.line_end_position(cursor.line, true);
-        let range = TextRange::new(start, end);
-        self.set_yank(range, true);
     }
 
     /// Put the yank register contents before or after the cursor.
@@ -980,13 +1178,18 @@ impl Editor {
     ///
     /// Returns whether the edit changed the buffer and should therefore be
     /// recorded as the last edit.
-    fn apply_edit(&mut self, edit: &RepeatableEdit) -> bool {
+    fn apply_edit(&mut self, edit: &RepeatableEdit, ctx: &dyn Context) -> bool {
         match edit {
             RepeatableEdit::Insert { entry, keys } => {
                 match *entry {
                     Entry::VisualChange(extent) => {
                         self.select_extent(extent);
                         self.visual_change(extent.mode());
+                    }
+                    Entry::OperatorChange(target) => {
+                        if !self.run_operator(Operator::Change, target, false, ctx) {
+                            return false;
+                        }
                     }
                     entry => self.enter_insert(entry),
                 }
@@ -1011,18 +1214,34 @@ impl Editor {
                 self.put_yank(*before);
                 changed
             }
-            RepeatableEdit::DeleteLine => {
-                self.delete_line();
-                true
-            }
+            RepeatableEdit::Operator { op, target } => self.run_operator(*op, *target, false, ctx),
             RepeatableEdit::DeleteChar => self.delete_char_forward(),
+            RepeatableEdit::DeleteCharBackward => self.delete_char_backward(),
             RepeatableEdit::DeleteToEnd => {
                 self.delete_to_line_end();
                 true
             }
+            RepeatableEdit::ReplaceChar(ch) => self.replace_char(*ch),
+            RepeatableEdit::JoinLines => self.join_lines(),
+            RepeatableEdit::ToggleCase => self.toggle_case_char(),
             RepeatableEdit::VisualDelete(extent) => {
                 self.select_extent(*extent);
                 self.visual_delete(extent.mode());
+                true
+            }
+            RepeatableEdit::VisualIndent(extent, right) => {
+                self.select_extent(*extent);
+                self.visual_indent(extent.mode(), *right);
+                true
+            }
+            RepeatableEdit::VisualToggleCase(extent) => {
+                self.select_extent(*extent);
+                self.visual_toggle_case(extent.mode());
+                true
+            }
+            RepeatableEdit::VisualReplaceChar(extent, ch) => {
+                self.select_extent(*extent);
+                self.visual_replace_char(extent.mode(), *ch);
                 true
             }
         }
@@ -1031,8 +1250,8 @@ impl Editor {
     /// Apply an edit and record it as the last repeatable edit.
     ///
     /// Returns whether the edit changed the buffer.
-    fn record_and_apply(&mut self, edit: RepeatableEdit) -> bool {
-        let applied = self.apply_edit(&edit);
+    fn record_and_apply(&mut self, edit: RepeatableEdit, ctx: &dyn Context) -> bool {
+        let applied = self.apply_edit(&edit, ctx);
         if applied {
             self.vi.last_edit = Some(edit);
         }
@@ -1040,14 +1259,14 @@ impl Editor {
     }
 
     /// Repeat the last recorded vi edit.
-    pub(super) fn repeat_last_edit(&mut self) {
+    pub(super) fn repeat_last_edit(&mut self, ctx: &dyn Context) {
         if self.config.interaction.read_only() {
             return;
         }
         let Some(edit) = self.vi.last_edit.clone() else {
             return;
         };
-        self.apply_edit(&edit);
+        self.apply_edit(&edit, ctx);
         // The replay records itself as it runs, with the extent clamped to
         // this place; the next `.` repeats the original edit.
         self.vi.last_edit = Some(edit);

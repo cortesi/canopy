@@ -351,11 +351,15 @@ impl History {
         let undoes = match step {
             Step::Undo => Some(true),
             Step::Redo => Some(false),
-            Step::Key(key) if !inserting && editor.visual_mode().is_none() => match key.key {
-                key::KeyCode::Char('u') if !key.mods.ctrl => Some(true),
-                key::KeyCode::Char('r') if key.mods.ctrl => Some(false),
-                _ => None,
-            },
+            Step::Key(key)
+                if !inserting && editor.visual_mode().is_none() && editor.vi.pending.is_none() =>
+            {
+                match key.key {
+                    key::KeyCode::Char('u') if !key.mods.ctrl => Some(true),
+                    key::KeyCode::Char('r') if key.mods.ctrl => Some(false),
+                    _ => None,
+                }
+            }
             Step::Key(_) => None,
         };
         run_step(editor, step, ctx)?;

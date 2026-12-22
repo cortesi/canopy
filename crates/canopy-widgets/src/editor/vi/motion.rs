@@ -22,6 +22,67 @@ enum Direction {
     Backward,
 }
 
+/// Kind of inline character find (`f`, `F`, `t`, `T`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::editor) enum FindKind {
+    /// `f<c>`: forward onto `<c>`.
+    Forward,
+    /// `F<c>`: backward onto `<c>`.
+    Backward,
+    /// `t<c>`: forward to the grapheme before `<c>`.
+    TillForward,
+    /// `T<c>`: backward to the grapheme after `<c>`.
+    TillBackward,
+}
+
+impl FindKind {
+    /// Return the reverse direction of this find (`f`<->`F`, `t`<->`T`).
+    pub(super) fn reversed(self) -> Self {
+        match self {
+            Self::Forward => Self::Backward,
+            Self::Backward => Self::Forward,
+            Self::TillForward => Self::TillBackward,
+            Self::TillBackward => Self::TillForward,
+        }
+    }
+
+    /// Return whether this find searches toward the end of the line.
+    pub(super) fn is_forward(self) -> bool {
+        matches!(self, Self::Forward | Self::TillForward)
+    }
+}
+
+/// Last inline character find, repeated by `;` and `,`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::editor) struct FindSpec {
+    /// Find direction and inclusive/till mode.
+    pub kind: FindKind,
+    /// Character searched for.
+    pub ch: char,
+}
+
+/// Result of a quote or delimiter text object search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ObjectMatch {
+    /// Selected a non-empty span (stored into `area`).
+    Matched,
+    /// Matched an empty inner pair (e.g. `""` or `()`), positioned at the
+    /// closing delimiter so `c` can enter insert mode between them.
+    EmptyAt(TextPosition),
+    /// No matching object was found.
+    None,
+}
+
+/// Result of a `{` / `}` paragraph motion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ParagraphMove {
+    /// Destination cursor position.
+    pub target: TextPosition,
+    /// Whether forward `}` reached the end of the last non-empty line rather
+    /// than a blank separator line (so an operator includes that last char).
+    pub hit_eof: bool,
+}
+
 /// The ends and the kind of a visual selection, as text objects read and
 /// change them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,17 +201,78 @@ pub(super) fn prev_column(buffer: &TextBuffer, position: TextPosition) -> usize 
     LineMap::new(buffer, position.line).prev(position.column)
 }
 
+/// Return the column of the first char in `start_char..end_char` of `line`
+/// that is not a blank, or the last char in that range when every char is a
+/// blank, or `start_char` when the range is empty.
+pub(super) fn first_non_blank_in(
+    buffer: &TextBuffer,
+    line: usize,
+    start_char: usize,
+    end_char: usize,
+) -> usize {
+    let map = LineMap::new(buffer, line);
+    let first = map.starts.partition_point(|&col| col < start_char);
+    let last = map
+        .starts
+        .partition_point(|&col| col < end_char)
+        .min(map.firsts.len());
+    if first >= last {
+        return start_char.min(map.len());
+    }
+    let mut index = first;
+    while index + 1 < last && is_white(Some(map.firsts[index])) {
+        index += 1;
+    }
+    map.starts[index]
+}
+
+/// Find `ch` on `cursor.line` according to `kind`. When `repeat` is true
+/// (for `;` / `,`), a till-find already sitting adjacent to `ch` advances past
+/// that match.
+pub(super) fn find_char(
+    buffer: &TextBuffer,
+    cursor: TextPosition,
+    kind: FindKind,
+    ch: char,
+    repeat: bool,
+) -> Option<TextPosition> {
+    let map = LineMap::new(buffer, cursor.line);
+    let len = map.firsts.len();
+    if len == 0 {
+        return None;
+    }
+    let cur_idx = map
+        .grapheme_at(cursor.column)
+        .unwrap_or_else(|| len.saturating_sub(1));
+    let target_idx = match kind {
+        FindKind::Forward => ((cur_idx + 1)..len).find(|&i| map.firsts[i] == ch)?,
+        FindKind::Backward => (0..cur_idx).rev().find(|&i| map.firsts[i] == ch)?,
+        FindKind::TillForward => {
+            let start = if repeat && cur_idx + 1 < len && map.firsts[cur_idx + 1] == ch {
+                cur_idx + 2
+            } else {
+                cur_idx + 1
+            };
+            let found = (start..len).find(|&i| map.firsts[i] == ch)?;
+            found - 1
+        }
+        FindKind::TillBackward => {
+            let end = if repeat && cur_idx > 0 && map.firsts[cur_idx - 1] == ch {
+                cur_idx - 1
+            } else {
+                cur_idx
+            };
+            let found = (0..end).rev().find(|&i| map.firsts[i] == ch)?;
+            found + 1
+        }
+    };
+    Some(TextPosition::new(cursor.line, map.starts[target_idx]))
+}
+
 /// Return the column of Vim's `^`: the first char of `line` that is not a
 /// blank, or the last char when every char is a blank.
 pub(super) fn first_non_blank(buffer: &TextBuffer, line: usize) -> usize {
-    let map = LineMap::new(buffer, line);
-    let mut index = 0usize;
-    while index + 1 < map.firsts.len() && is_white(Some(map.firsts[index])) {
-        index += 1;
-    }
-    // The index stays below the count of graphemes, or 0 on an empty line,
-    // so it names a start.
-    map.starts[index]
+    first_non_blank_in(buffer, line, 0, usize::MAX)
 }
 
 /// Vim's view of a buffer: a cursor, and the steps and character classes
@@ -162,6 +284,9 @@ pub(super) struct Vim<'a> {
     line: Option<LineMap>,
     /// The cursor: Vim's `curwin->w_cursor`.
     cursor: TextPosition,
+    /// Whether word motions treat every non-blank as one class
+    /// (`W`/`B`/`E`/`iW`/`aW`).
+    bigword: bool,
 }
 
 impl<'a> Vim<'a> {
@@ -171,7 +296,14 @@ impl<'a> Vim<'a> {
             buffer,
             line: None,
             cursor,
+            bigword: false,
         }
+    }
+
+    /// Use whitespace-delimited WORD classes (`W`, `B`, `E`, `iW`, `aW`).
+    pub(super) fn with_bigword(mut self, bigword: bool) -> Self {
+        self.bigword = bigword;
+        self
     }
 
     /// Return the cursor.
@@ -234,6 +366,7 @@ impl<'a> Vim<'a> {
     fn cls_at(&mut self, position: TextPosition) -> u32 {
         match self.gchar(position) {
             None | Some(' ' | '\t') => 0,
+            Some(_) if self.bigword => 1,
             Some(c) => char_class(c),
         }
     }
@@ -1031,5 +1164,323 @@ impl<'a> Vim<'a> {
         }
         self.cursor = TextPosition::new(start_line - 1, 0);
         result
+    }
+
+    /// Move to the next (`forward`) or previous blank-line paragraph boundary
+    /// (`}` / `{`). Returns `None` when already at the boundary in that
+    /// direction.
+    pub(super) fn find_paragraph(&mut self, forward: bool) -> Option<ParagraphMove> {
+        let last_line = self.last_line();
+        let start = self.cursor;
+        if forward {
+            let last_len = self.len(last_line);
+            let last_col = if last_len > 0 {
+                self.map(last_line).prev(last_len)
+            } else {
+                0
+            };
+            if start.line == last_line && start.column >= last_col {
+                return None;
+            }
+            let mut line = start.line;
+            while line < last_line && self.line_empty(line) {
+                line += 1;
+            }
+            while line < last_line && !self.line_empty(line) {
+                line += 1;
+            }
+            if self.line_empty(line) && line > start.line {
+                let target = TextPosition::new(line, 0);
+                self.cursor = target;
+                Some(ParagraphMove {
+                    target,
+                    hit_eof: false,
+                })
+            } else {
+                let target = TextPosition::new(last_line, last_col);
+                self.cursor = target;
+                Some(ParagraphMove {
+                    target,
+                    hit_eof: true,
+                })
+            }
+        } else {
+            if start == TextPosition::new(0, 0) {
+                return None;
+            }
+            let mut line = start.line;
+            while line > 0 && self.line_empty(line) {
+                line -= 1;
+            }
+            while line > 0 && !self.line_empty(line) {
+                line -= 1;
+            }
+            let target = TextPosition::new(line, 0);
+            self.cursor = target;
+            Some(ParagraphMove {
+                target,
+                hit_eof: false,
+            })
+        }
+    }
+
+    /// Select a quoted string (`i"`, `a"`, `i'`, `a'`, `` i` ``, `` a` ``) on
+    /// the cursor's line, skipping backslash-escaped quotes.
+    pub(super) fn current_quote(
+        &self,
+        area: &mut VisualArea,
+        quote: char,
+        include: bool,
+    ) -> ObjectMatch {
+        let line = area.cursor.line;
+        let map = LineMap::new(self.buffer, line);
+        let len = map.firsts.len();
+        if len < 2 {
+            return ObjectMatch::None;
+        }
+        let mut quotes = Vec::new();
+        let mut backslashes = 0usize;
+        for (idx, &ch) in map.firsts.iter().enumerate() {
+            if ch == quote && backslashes % 2 == 0 {
+                quotes.push(idx);
+                backslashes = 0;
+            } else if ch == '\\' {
+                backslashes += 1;
+            } else {
+                backslashes = 0;
+            }
+        }
+        if quotes.len() < 2 {
+            return ObjectMatch::None;
+        }
+        let cur_idx = map
+            .grapheme_at(area.cursor.column)
+            .unwrap_or_else(|| len.saturating_sub(1));
+        let mut pair = None;
+        for chunk in quotes.as_chunks::<2>().0 {
+            let (open, close) = (chunk[0], chunk[1]);
+            if cur_idx <= close {
+                pair = Some((open, close));
+                break;
+            }
+        }
+        let Some((open, close)) = pair else {
+            return ObjectMatch::None;
+        };
+        if include {
+            let mut start = open;
+            let mut end = close;
+            let mut after = close + 1;
+            while after < len && is_white(Some(map.firsts[after])) {
+                after += 1;
+            }
+            if after > close + 1 {
+                end = after - 1;
+            } else {
+                while start > 0 && is_white(Some(map.firsts[start - 1])) {
+                    start -= 1;
+                }
+            }
+            area.anchor = TextPosition::new(line, map.starts[start]);
+            area.cursor = TextPosition::new(line, map.starts[end]);
+            area.linewise = false;
+            ObjectMatch::Matched
+        } else if open + 1 < close {
+            area.anchor = TextPosition::new(line, map.starts[open + 1]);
+            area.cursor = TextPosition::new(line, map.starts[close - 1]);
+            area.linewise = false;
+            ObjectMatch::Matched
+        } else {
+            ObjectMatch::EmptyAt(TextPosition::new(line, map.starts[close]))
+        }
+    }
+
+    /// Select a nested delimiter block (`(...)`, `[...]`, `{...}`) across
+    /// lines. When already selecting a matching block in visual mode, expands
+    /// to the enclosing pair.
+    pub(super) fn current_block(
+        &mut self,
+        area: &mut VisualArea,
+        open: char,
+        close: char,
+        include: bool,
+    ) -> ObjectMatch {
+        let Some((open_pos, close_pos)) = self.find_enclosing_block(area, open, close, include)
+        else {
+            return ObjectMatch::None;
+        };
+        if include {
+            area.anchor = open_pos;
+            area.cursor = close_pos;
+            area.linewise = false;
+            return ObjectMatch::Matched;
+        }
+        let mut inner_start = open_pos;
+        if self.inc(&mut inner_start) == -1 {
+            return ObjectMatch::None;
+        }
+        if inner_start == close_pos {
+            return ObjectMatch::EmptyAt(close_pos);
+        }
+        let mut inner_end = close_pos;
+        if self.dec(&mut inner_end) == -1 {
+            return ObjectMatch::None;
+        }
+        let mut linewise = false;
+        if open_pos.line < close_pos.line {
+            let open_ends_line = self.gchar(inner_start).is_none();
+            let close_line_prefix_blank = {
+                let map = self.map(close_pos.line);
+                let close_idx = map.grapheme_at(close_pos.column).unwrap_or(0);
+                (0..close_idx).all(|i| is_white(Some(map.firsts[i])))
+            };
+            if open_ends_line && close_line_prefix_blank {
+                if open_pos.line + 1 == close_pos.line {
+                    return ObjectMatch::EmptyAt(TextPosition::new(close_pos.line, 0));
+                }
+                inner_start = TextPosition::new(open_pos.line + 1, 0);
+                let prev_line = close_pos.line - 1;
+                let prev_len = self.len(prev_line);
+                let prev_col = if prev_len > 0 {
+                    self.map(prev_line).prev(prev_len)
+                } else {
+                    0
+                };
+                inner_end = TextPosition::new(prev_line, prev_col);
+                linewise = true;
+            }
+        }
+        if inner_start > inner_end {
+            return ObjectMatch::EmptyAt(close_pos);
+        }
+        area.anchor = inner_start;
+        area.cursor = inner_end;
+        area.linewise = linewise;
+        ObjectMatch::Matched
+    }
+
+    /// Locate the enclosing `(open_pos, close_pos)` pair for `current_block`.
+    fn find_enclosing_block(
+        &mut self,
+        area: &VisualArea,
+        open: char,
+        close: char,
+        include: bool,
+    ) -> Option<(TextPosition, TextPosition)> {
+        let (first, last) = if area.anchor <= area.cursor {
+            (area.anchor, area.cursor)
+        } else {
+            (area.cursor, area.anchor)
+        };
+        let mut search_from = first;
+        let mut need_outer = false;
+        if first != last {
+            if include && self.gchar(first) == Some(open) && self.gchar(last) == Some(close) {
+                need_outer = true;
+            } else if !include {
+                let mut before = first;
+                let mut after = last;
+                if self.dec(&mut before) != -1
+                    && self.inc(&mut after) != -1
+                    && self.gchar(before) == Some(open)
+                    && self.gchar(after) == Some(close)
+                {
+                    search_from = before;
+                    need_outer = true;
+                }
+            }
+        }
+        if need_outer && self.dec(&mut search_from) == -1 {
+            return None;
+        }
+
+        if !need_outer
+            && self.gchar(search_from) == Some(open)
+            && let Some(close_pos) = self.match_close(search_from, open, close)
+        {
+            return Some((search_from, close_pos));
+        }
+
+        if let Some(open_pos) = self.find_open_backward(search_from, open, close)
+            && let Some(close_pos) = self.match_close(open_pos, open, close)
+            && close_pos >= last
+        {
+            return Some((open_pos, close_pos));
+        }
+
+        if !need_outer {
+            let line = search_from.line;
+            let map = LineMap::new(self.buffer, line);
+            let start_idx = map
+                .grapheme_at(search_from.column)
+                .unwrap_or(map.firsts.len());
+            for idx in start_idx..map.firsts.len() {
+                if map.firsts[idx] == open {
+                    let open_pos = TextPosition::new(line, map.starts[idx]);
+                    if let Some(close_pos) = self.match_close(open_pos, open, close) {
+                        return Some((open_pos, close_pos));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Search backward from `from` (inclusive, skipping matched inner pairs)
+    /// for an unmatched `open` delimiter.
+    fn find_open_backward(
+        &mut self,
+        from: TextPosition,
+        open: char,
+        close: char,
+    ) -> Option<TextPosition> {
+        let mut pos = from;
+        let mut depth = 0usize;
+        if self.gchar(pos) == Some(close) && self.dec(&mut pos) == -1 {
+            return None;
+        }
+        loop {
+            match self.gchar(pos) {
+                Some(ch) if ch == open => {
+                    if depth == 0 {
+                        return Some(pos);
+                    }
+                    depth -= 1;
+                }
+                Some(ch) if ch == close => {
+                    depth += 1;
+                }
+                _ => {}
+            }
+            if self.dec(&mut pos) == -1 {
+                return None;
+            }
+        }
+    }
+
+    /// Starting on `open_pos`, scan forward to its matching `close` delimiter.
+    fn match_close(
+        &mut self,
+        open_pos: TextPosition,
+        open: char,
+        close: char,
+    ) -> Option<TextPosition> {
+        let mut pos = open_pos;
+        let mut depth = 0usize;
+        loop {
+            if self.inc(&mut pos) == -1 {
+                return None;
+            }
+            match self.gchar(pos) {
+                Some(ch) if ch == open => depth += 1,
+                Some(ch) if ch == close => {
+                    if depth == 0 {
+                        return Some(pos);
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+        }
     }
 }
