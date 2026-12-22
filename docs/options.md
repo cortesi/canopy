@@ -162,7 +162,8 @@ the widget to its group, and remembers the values the widget applied last:
 pub(crate) fn new(store: store::Store, options: OptionsHandle<TodoOptions>) -> Self {
     Self {
         store,
-        adder: None,
+        prompt: Mount::new(()),
+        adder: ModalSession::new(),
         options: Follower::new(options),
     }
 }
@@ -201,6 +202,7 @@ fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
     // The tree shows the options that loaded, so a file sets the first
     // frame, and the follower then hears the changes after it.
     self.ensure_tree(c)?;
+    self.prompt.mount(|()| c.add_modal(Prompt::new()))?;
     self.options.follow(c, Self::apply_options)
 }
 ```

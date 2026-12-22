@@ -469,7 +469,8 @@ pub(super) struct BindingSnapshot {
     /// Open menu, which takes the next key. It is absent while a framework
     /// modal suspends it.
     menu: Option<String>,
-    /// Framework group the open modal admits.
+    /// First framework group the open modal admits. It is absent without a
+    /// modal, and in a modal that admits no group.
     framework_group: Option<String>,
     /// Effective key bindings, each with a route to the node where it acts.
     bindings: Vec<AvailableBinding>,

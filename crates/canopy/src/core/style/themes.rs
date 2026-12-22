@@ -470,7 +470,7 @@ impl Palette {
             // Every dialog is one panel surface: its ground, its frame, and
             // its buttons take the panel rather than the view behind it.
             .style_all(
-                &["/dialog/background", "/confirm/message"],
+                &["/dialog/background", "/confirm/message", "/prompt/message"],
                 PartialStyle::new().fg(p.fg).bg(p.panel_bg),
             )
             .style_all(

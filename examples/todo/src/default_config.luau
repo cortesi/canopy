@@ -33,14 +33,4 @@ function setup()
             end,
         },
     })
-
-    canopy.keymap({
-        path = "input",
-        phase = "before_widget",
-        { key = "Left", description = "Cursor left", action = command.input.left() },
-        { key = "Right", description = "Cursor right", action = command.input.right() },
-        { key = "Backspace", description = "Delete char", action = command.input.backspace() },
-        { key = "Enter", description = "Confirm new item", action = command.todo.accept_add() },
-        { key = "Escape", description = "Cancel add", action = command.todo.cancel_add() },
-    })
 end

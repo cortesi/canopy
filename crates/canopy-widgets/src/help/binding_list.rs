@@ -305,12 +305,15 @@ pub(super) fn key_rows_of(bindings: &[AvailableBinding<Key>]) -> Vec<BindingRow>
         .collect()
 }
 
+/// What a list without rows shows.
+const NO_BINDINGS: &str = "No key bindings in this context";
+
 /// Build the sorted display lines for `rows` at `width`.
 pub(super) fn display_lines(rows: &[BindingRow], width: u32) -> Vec<DisplayLine> {
     if rows.is_empty() {
         return vec![DisplayLine {
             key: None,
-            text: "No key bindings in this context".to_string(),
+            text: NO_BINDINGS.to_string(),
             style: "label",
             matched: None,
         }];
@@ -331,6 +334,9 @@ pub(super) fn display_lines(rows: &[BindingRow], width: u32) -> Vec<DisplayLine>
 
 /// Return the width that shows every action on one row without wrapping.
 pub(super) fn natural_width(rows: &[BindingRow]) -> usize {
+    if rows.is_empty() {
+        return text_width(NO_BINDINGS);
+    }
     let groups = binding_groups(rows);
     let keys = groups
         .iter()

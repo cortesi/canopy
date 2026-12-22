@@ -70,12 +70,49 @@ mod tests {
         h.key('a')?;
         h.key('h')?;
         h.key('i')?;
-        // The first accept closes the modal; the second, in the same script
-        // or a later one, finds it closed.
-        h.script("todo.accept_add(); todo.accept_add()")?;
-        h.script("todo.accept_add()")?;
+        // The first Enter closes the prompt, so the second finds it closed.
+        h.keys([KeyCode::Enter, KeyCode::Enter])?;
         assert_eq!(store.todos()?.len(), 1);
         assert_eq!(list_len(&mut h), 1);
+
+        // Two answers in one dispatch store one todo as well.
+        h.key('a')?;
+        h.script(r#"todo.add_item("one"); todo.add_item("two")"#)?;
+        assert_eq!(store.todos()?.len(), 2);
+        assert_eq!(list_len(&mut h), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn an_empty_enter_and_an_escape_close_the_prompt_and_add_nothing() -> AnyResult<()> {
+        let (mut h, store) = app()?;
+        for keys in [
+            [KeyCode::Enter].as_slice(),
+            &[KeyCode::Char('x'), KeyCode::Esc],
+        ] {
+            h.key('a')?;
+            assert!(modal_focused(&h));
+            h.keys(keys.iter().copied())?;
+            assert!(!modal_focused(&h), "{keys:?} closes the prompt");
+            assert!(store.todos()?.is_empty(), "{keys:?} adds nothing");
+        }
+        h.key('a')?;
+        h.render()?;
+        assert!(!h.tbuf().contains_text("x"), "the next prompt is empty");
+        Ok(())
+    }
+
+    #[test]
+    fn the_open_prompt_keeps_its_text_until_a_fixture_clears_it() -> AnyResult<()> {
+        let (mut h, _store) = app()?;
+        h.canopy.apply_fixture("modal_open")?;
+        h.type_text("eggs")?;
+        h.script("todo.enter_item()")?;
+        assert!(h.tbuf().contains_text("eggs"), "it is open already");
+        h.canopy.apply_fixture("modal_open")?;
+        h.render()?;
+        assert!(modal_focused(&h));
+        assert!(!h.tbuf().contains_text("eggs"));
         Ok(())
     }
 

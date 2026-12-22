@@ -1,14 +1,10 @@
 canopy.prepare()
 local frame = canopy.snapshot()
 if frame == nil then error("missing completed frame") end
-local scope = canopy.find_node("**/todo")
-canopy.assert(scope ~= nil, "todo scope must exist")
-if scope == nil then
-    return
-end
-local input = canopy.find_identity("todo.input", scope)
-canopy.assert(input ~= nil, "modal fixture must create a keyed input")
-canopy.assert(frame.focus == input, "modal_open must focus its keyed input")
+local prompt = canopy.find_node("**/prompt")
+if prompt == nil then error("missing prompt") end
+local input = frame.focus
+canopy.assert(input ~= nil, "modal_open must give the keyboard to a node")
 local found = false
 for _, node in frame.nodes do
     if node.id == input then
@@ -19,4 +15,5 @@ for _, node in frame.nodes do
         canopy.assert(node.semantics.value == "")
     end
 end
-canopy.assert(found, "keyed input must appear in the completed frame")
+canopy.assert(found, "the field must appear in the completed frame")
+canopy.assert(canopy.shows("Add item", prompt), "the prompt must show its title")

@@ -24,10 +24,10 @@ One rule names every stock widget's styles:
 | `roles::THUMB` | `thumb` | |
 
 Widgets that push their layer: `button`, `input`, `picker`, `menu`, `confirm`,
-`help`, `dialog`, `notice_log`, `status_bar`, `search_bar`, `search_progress`,
-`selector`, `dropdown`, `dropdown_popup`, `editor`, `diff_view`, `spans`,
-`sparkline`, `meter`, `big_text`, and `column_chart`. Containers that paint
-prefixed paths: `frame`, `tabs`, `columns`, and `root`.
+`prompt`, `help`, `dialog`, `notice_log`, `status_bar`, `search_bar`,
+`search_progress`, `selector`, `dropdown`, `dropdown_popup`, `editor`,
+`diff_view`, `spans`, `sparkline`, `meter`, `big_text`, and `column_chart`.
+Containers that paint prefixed paths: `frame`, `tabs`, `columns`, and `root`.
 
 A parent can put a layer around a child with `Child::with_layer`. The layer is
 outside the layers that the child pushes, and it covers the descendants of the

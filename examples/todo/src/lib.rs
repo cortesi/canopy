@@ -5,12 +5,12 @@ use std::collections::HashMap;
 
 use anyhow::Result as AnyResult;
 use canopy::{
-    Canopy, CanopyBuilder, Context, NodeId, Register, Setup, ViewContext, Widget,
+    Canopy, CanopyBuilder, Context, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
     commands::CommandStatus,
     derive_commands,
     error::{Error, Result},
     geom::{Rect, Size},
-    input::{ModalOptions, ModalToken},
+    input::{ModalSession, Opened},
     layout::{Direction, Layout, LayoutOverride, MeasureConstraints, Measurement},
     render::Render,
     script::Fixture,
@@ -21,12 +21,11 @@ use canopy::{
 use canopy_mcp::{AppFactory, AppMetadata, ConfigHome, Error as McpError, ResetPolicy, UserConfig};
 use canopy_options::{Follower, Options, OptionsHandle};
 use canopy_widgets::{
-    Container, Frame, Input, KeyHint, List, Root, Selectable, StatusBar, Text, ValueExposure,
+    Frame, Input, KeyHint, List, Prompt, PromptRequest, Root, Selectable, StatusBar, Text,
 };
 
 // Typed keys for keyed children
 canopy::slot!(MainSlot: MainContent);
-canopy::slot!(ModalSlot: Container);
 
 pub mod options;
 pub mod store;
@@ -155,8 +154,10 @@ impl Widget for MainContent {}
 pub(crate) struct Todo {
     /// Database owned by this application.
     store: store::Store,
-    /// Owned interaction scope for the add-item modal.
-    adder: Option<ModalToken>,
+    /// The prompt for a new item, once mounted.
+    prompt: Mount<(), TypedId<Prompt>>,
+    /// The modal of the prompt.
+    adder: ModalSession,
     /// The todo's link to its options.
     options: Follower<TodoOptions>,
 }
@@ -167,7 +168,8 @@ impl Todo {
     pub(crate) fn new(store: store::Store, options: OptionsHandle<TodoOptions>) -> Self {
         Self {
             store,
-            adder: None,
+            prompt: Mount::new(()),
+            adder: ModalSession::new(),
             options: Follower::new(options),
         }
     }
@@ -221,42 +223,6 @@ impl Todo {
         Ok(())
     }
 
-    /// Build the add-item modal once.
-    fn ensure_modal(&self, c: &mut dyn Context) -> Result<()> {
-        if c.child_slot_of(c.node_id(), ModalSlot::KEY).is_some() {
-            return Ok(());
-        }
-
-        let scope = c.node_id();
-        c.edit_structure(|c| {
-            let modal = c.add_slot::<ModalSlot>(scope, Container::center())?;
-            let frame = c.add_child(modal, Frame::new())?;
-            c.set_layout_override(
-                frame,
-                LayoutOverride::new()
-                    .min_width(30)
-                    .max_width(50)
-                    .fixed_height(3),
-            )?;
-            let input = c.add_child(
-                frame,
-                Input::new("")
-                    .with_label("New todo item")
-                    .with_value_exposure(ValueExposure::Public),
-            )?;
-            c.set_layout_override(input, LayoutOverride::fill())?;
-            c.set_identity(input, scope, "todo.input")
-        })
-    }
-
-    /// Close only this application's modal effects and restore prior focus.
-    fn close_adder(&self, c: &mut dyn Context) -> Result<()> {
-        if let Some(token) = self.adder {
-            c.close_modal(token)?;
-        }
-        Ok(())
-    }
-
     /// Reconcile database rows by their persistent identifiers, in the order
     /// that the options set. The rows come in the order they were added.
     fn reconcile_items(&self, c: &mut dyn Context, mut items: Vec<store::Todo>) -> Result<()> {
@@ -287,12 +253,6 @@ impl Todo {
             .ok_or_else(|| Error::Internal("todo list is not initialized".into()))
     }
 
-    /// Resolve the node for the unique modal input.
-    fn input_id(&self, c: &dyn ViewContext) -> Result<NodeId> {
-        c.find_identity(c.node_id(), "todo.input")?
-            .ok_or_else(|| Error::Internal("todo input is not initialized".into()))
-    }
-
     /// Run a mutation against the unique todo list.
     fn with_list<F, R>(&self, c: &mut dyn Context, f: F) -> Result<R>
     where
@@ -300,15 +260,6 @@ impl Todo {
     {
         let id = self.list_id(c)?;
         c.with_widget_mut(id, f)
-    }
-
-    /// Run a mutation against the unique modal input.
-    fn with_input<F, R>(&self, c: &mut dyn Context, f: F) -> Result<R>
-    where
-        F: FnOnce(&mut Input) -> Result<R>,
-    {
-        let id = self.input_id(c)?;
-        c.with_widget_mut(id, |input: &mut Input, _| f(input))
     }
 
     /// Replace list state and set the requested modal state for a fixture.
@@ -322,46 +273,38 @@ impl Todo {
         self.reconcile_items(c, items)?;
         self.with_list(c, |list, ctx| list.select(ctx, 0))?;
         if modal_open {
-            self.open_adder(c)?;
-        } else {
-            let was_open = self.adder.is_some_and(|token| c.modal_is_open(token));
-            self.close_adder(c)?;
-            if !was_open {
-                self.with_list(c, |list, ctx| list.select_first(ctx))?;
+            if self.open_adder(c)? == Opened::Already {
+                let field = c.with_widget(*self.prompt.mounted()?, Prompt::field)?;
+                c.update(field, |field: &mut Input| field.set_value(""))?;
             }
+        } else if self.adder.close(c)?.is_none() {
+            self.with_list(c, |list, ctx| list.select_first(ctx))?;
         }
         Ok(())
     }
 
     #[command]
-    /// Open the add-item modal and focus its input.
+    /// Ask for a new item.
     pub fn enter_item(&mut self, c: &mut dyn Context) -> Result<()> {
         self.ensure_tree(c)?;
-        self.open_adder(c)
+        self.open_adder(c).map(drop)
     }
 
-    /// Show the add-item modal with an empty input and focus it.
-    fn open_adder(&mut self, c: &mut dyn Context) -> Result<()> {
-        self.ensure_modal(c)?;
-        self.with_input(c, |input| {
-            input.set_value("");
-            Ok(())
-        })?;
-        let input = self.input_id(c)?;
-        if !self.adder.is_some_and(|token| c.modal_is_open(token)) {
-            let modal = c.get_slot::<ModalSlot>(c.node_id())?;
-            let main = c.get_slot::<MainSlot>(c.node_id())?;
-            self.adder = Some(
-                c.open_modal(
-                    ModalOptions::new(c.node_id(), modal, input)
-                        .with_dim_target(main)
-                        .with_application_bindings(),
-                )?,
-            );
-        } else {
-            c.set_focus(input)?;
+    /// Open the prompt for a new item. A prompt that is open already keeps its
+    /// text.
+    fn open_adder(&mut self, c: &mut dyn Context) -> Result<Opened> {
+        let prompt = *self.prompt.mounted()?;
+        let owner = c.node_id();
+        let main = c.get_slot::<MainSlot>(owner)?;
+        let request = PromptRequest::new("Add item", "New todo item", Self::callback_add_item(c))
+            .with_dim_target(main);
+        match self
+            .adder
+            .open_with(c, (), |c| Prompt::open(c, prompt, owner, request))?
+        {
+            Opened::Closing => Err(Error::ModalClosing),
+            opened => Ok(opened),
         }
-        Ok(())
     }
 
     /// Delete eligibility follows the current list selection.
@@ -392,27 +335,25 @@ impl Todo {
     }
 
     #[command]
-    /// Store the pending input and close the add-item modal.
-    pub fn accept_add(&self, c: &mut dyn Context) -> Result<()> {
-        // A modal that is closed, or closing, has nothing to accept.
-        if !self.adder.is_some_and(|token| c.modal_is_open(token)) {
+    /// Take the text of the prompt: store it as a new todo, unless it is empty,
+    /// select the todo, and close the prompt. Without an open prompt, this does
+    /// nothing.
+    /// @param value The text of the todo.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "command arguments are owned values"
+    )]
+    pub fn add_item(&self, c: &mut dyn Context, value: String) -> Result<()> {
+        // A prompt that is closed, or closing, has given its text already.
+        if !self.adder.is_open(c) {
             return Ok(());
         }
-        let value = self.with_input(c, |input| Ok(input.value().to_string()))?;
-
         if !value.is_empty() {
             let item = self.store.add_todo(&value).map_err(Error::app)?;
             self.reconcile_items(c, self.store.todos().map_err(Error::app)?)?;
             self.with_list(c, |list, ctx| list.select_key(ctx, &item.id))?;
         }
-
-        self.close_adder(c)
-    }
-
-    #[command]
-    /// Discard pending input and close the add-item modal.
-    pub fn cancel_add(&self, c: &mut dyn Context) -> Result<()> {
-        self.close_adder(c)
+        self.adder.close(c).map(drop)
     }
 
     #[command]
@@ -443,7 +384,12 @@ impl Widget for Todo {
         // The tree shows the options that loaded, so a file sets the first
         // frame, and the follower then hears the changes after it.
         self.ensure_tree(c)?;
+        self.prompt.mount(|()| c.add_modal(Prompt::new()))?;
         self.options.follow(c, Self::apply_options)
+    }
+
+    fn on_unmount(&mut self, _c: &mut dyn Context) {
+        self.prompt.unmount();
     }
 }
 
@@ -451,8 +397,7 @@ impl Register for Todo {
     fn register(setup: &mut Setup) -> Result<()> {
         setup.add_commands::<Self>()?;
         <List<TodoEntry, i64>>::register(setup)?;
-        Input::register(setup)?;
-        Ok(())
+        Prompt::register(setup)
     }
 }
 
@@ -482,7 +427,7 @@ fn with_todo<R>(
 }
 
 /// Build a fixture that replaces the stored items with `items`, and opens the
-/// add-item modal if `modal_open` is set.
+/// prompt for a new item if `modal_open` is set.
 fn items_fixture(
     name: &str,
     description: &str,
@@ -516,7 +461,7 @@ fn register_fixtures(setup: &mut Setup) -> Result<()> {
     ))?;
     setup.register_fixture(items_fixture(
         "modal_open",
-        "App with the add-item modal open and ready for typing",
+        "App with the prompt for a new item open and ready for typing",
         FIXTURE_WITH_ITEMS,
         true,
     ))
@@ -676,12 +621,10 @@ mod tests {
                 assert_eq!(list.selected_item(), Some(first_node));
                 Ok(())
             })?;
-            todo.open_adder(ctx)?;
-            let input = ctx
-                .find_identity(scope, "todo.input")?
-                .expect("keyed input");
-            assert_eq!(ctx.focused_node(), Some(input));
-            todo.close_adder(ctx)
+            assert_eq!(todo.open_adder(ctx)?, Opened::Now);
+            let field = ctx.with_widget(*todo.prompt.mounted()?, Prompt::field)?;
+            assert_eq!(ctx.focused_node(), Some(field.into()));
+            todo.adder.close(ctx).map(drop)
         })?;
         Ok(())
     }
@@ -716,7 +659,7 @@ mod tests {
             harness.render()?;
             assert_eq!(status_style(&harness), dimmed);
         }
-        harness.script("todo.cancel_add()")?;
+        harness.script("prompt.cancel()")?;
         assert_eq!(status_style(&harness), normal);
         Ok(())
     }

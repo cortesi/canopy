@@ -158,7 +158,8 @@ Observation helpers are script-visible:
 For modal automation, inspect the application snapshot before opening the
 modal. After opening, verify the framework group and focused modal node. Then
 close the modal and verify the exact focus before sending the next application
-input.
+input. A modal that admits no framework group, such as a `Prompt`, reports none.
+Verify the focused node alone there.
 
 ```luau
 local origin = canopy.focused()
@@ -168,7 +169,7 @@ if origin == nil then
 end
 
 local before = canopy.available_bindings(origin)
-canopy.assert(before.framework_group == nil, "the app must not be isolated")
+canopy.assert(before.framework_group == nil, "help must not be open yet")
 
 canopy.send_key("ctrl-g")
 local modal = canopy.available_bindings()

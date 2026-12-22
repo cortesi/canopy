@@ -3485,6 +3485,107 @@ where
     pub fn with_placeholder(self, text: impl Into<Cow<'static, str>>) -> Self;
 }
 
+/// A modal dialog that asks for one line of text.
+///
+/// A host adds it with `ctx.add_modal(Prompt::new())`, and opens it with
+/// [`Prompt::open`]. Enter gives the text to the host, which closes the prompt,
+/// or refuses the text with [`Prompt::set_error`]. Esc closes the prompt
+/// without a value. The clear key of the application empties the field.
+///
+/// The dialog keeps its width while the text changes, and takes a second row
+/// for the error. A prompt is not for a secret, because its field publishes the
+/// value in semantics.
+#[derive(Default)]
+pub struct Prompt {/* private fields */}
+
+impl Prompt {
+    /// Build a positional call with typed user arguments.
+    pub fn call_cancel() -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_cancel(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Return the command spec for this command.
+    pub fn spec_cancel() -> &'static CommandSpec;
+}
+
+impl Prompt {
+    /// Close the prompt without a value. A prompt that is not open does
+    /// nothing.
+    pub fn cancel(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
+
+    /// Return the field, or an error before the prompt mounts.
+    pub fn field(&self) -> canopy::error::Result<TypedId<Input>>;
+
+    /// Build an empty prompt.
+    #[must_use]
+    pub fn new() -> Self;
+
+    /// Open `prompt` on `request`, as a modal of `owner`, and return its token.
+    ///
+    /// The request replaces the text and the error of the last open. The modal
+    /// admits [`CLEAR_INTENT`] and no framework group, because the field itself
+    /// takes Enter and Esc.
+    ///
+    /// The open fails while the prompt is open or not mounted, and with
+    /// [`Error::ModalClosing`] while its close waits for the dispatch to end.
+    /// An open that fails leaves the prompt as it was.
+    pub fn open(
+        ctx: &mut dyn Context,
+        prompt: TypedId<Self>,
+        owner: impl Into<NodeId>,
+        request: PromptRequest,
+    ) -> canopy::error::Result<ModalToken>;
+
+    /// Show `message` under the field, and mark the text invalid, as
+    /// [`Input::set_error`] does. The next edit clears it, and so does `None`.
+    pub fn set_error(
+        ctx: &mut dyn Context,
+        prompt: TypedId<Self>,
+        message: Option<String>,
+    ) -> canopy::error::Result<()>;
+}
+
+impl CommandNode for Prompt {}
+
+impl Register for Prompt {}
+
+impl Widget for Prompt {}
+
+/// What a [`Prompt`] asks for, and who takes the text.
+#[derive(Clone, Debug)]
+pub struct PromptRequest {/* private fields */}
+
+impl PromptRequest {
+    /// Ask for a line of text under `title`, in an empty field.
+    ///
+    /// `label` names the field in semantics. Enter posts the text to
+    /// `on_submit`, as typed and also when it is empty, and leaves the prompt
+    /// open. The host closes it, or refuses the text with
+    /// [`Prompt::set_error`].
+    pub fn new(
+        title: impl Into<String>,
+        label: impl Into<String>,
+        on_submit: Callback<String>,
+    ) -> Self;
+
+    /// Dim `node` while the prompt is open.
+    #[must_use]
+    pub fn with_dim_target(self, node: impl Into<NodeId>) -> Self;
+
+    /// Show `text` above the field. It wraps to the width of the dialog.
+    #[must_use]
+    pub fn with_message(self, text: impl Into<String>) -> Self;
+
+    /// Show the fixed `text` in front of the field, such as `" name: "`.
+    #[must_use]
+    pub fn with_prompt(self, text: impl Into<String>) -> Self;
+
+    /// Start with `text` in the field, and the caret at its end.
+    #[must_use]
+    pub fn with_value(self, text: impl Into<String>) -> Self;
+}
+
 /// A Root widget that lives at the base of a Canopy app.
 #[derive(Default)]
 pub struct Root {/* private fields */}

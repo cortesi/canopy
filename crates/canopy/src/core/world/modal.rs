@@ -58,8 +58,6 @@ pub struct ModalOptions {
     dim_target: Option<NodeId>,
     /// Bindings admitted by this scope.
     bindings: ModalBindings,
-    /// Whether every application binding is admitted, in place of `bindings`.
-    application: bool,
 }
 
 impl ModalOptions {
@@ -77,7 +75,6 @@ impl ModalOptions {
             focus: focus.into(),
             dim_target: None,
             bindings: ModalBindings::default(),
-            application: false,
         }
     }
 
@@ -121,14 +118,6 @@ impl ModalOptions {
         self.bindings.scoped = true;
         self
     }
-
-    /// Admit every application binding, the keys of a menu, and no framework
-    /// group.
-    #[must_use]
-    pub fn with_application_bindings(mut self) -> Self {
-        self.application = true;
-        self
-    }
 }
 
 /// The input route from a start node toward the root.
@@ -160,9 +149,8 @@ impl Iterator for Route<'_> {
 struct ModalScope {
     /// Stable public handle.
     token: ModalToken,
-    /// Bindings admitted by this scope, or `None` for every application
-    /// binding.
-    bindings: Option<ModalBindings>,
+    /// Bindings admitted by this scope.
+    bindings: ModalBindings,
     /// Owning widget lifetime.
     owner: WidgetStamp,
     /// Modal widget lifetime.
@@ -423,7 +411,7 @@ impl Core {
             parent.map_or_else(Path::empty, |parent| self.path_of(self.root, parent))
         });
         self.input_map
-            .set_modal_bindings(top.and_then(|scope| scope.bindings.clone()));
+            .set_modal_bindings(top.map(|scope| scope.bindings.clone()));
         self.input_map.set_modal_enclosing(enclosing);
     }
 
@@ -485,7 +473,7 @@ impl Core {
         self.mouse_capture = None;
         self.modals.scopes.push(ModalScope {
             token,
-            bindings: (!options.application).then_some(options.bindings),
+            bindings: options.bindings,
             owner,
             modal,
             dim,

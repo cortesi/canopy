@@ -1041,12 +1041,12 @@ command keeps its key, so the host would not get it. The keys of the answers of
 an `Answers` row depend on their labels, so the row accepts them itself rather
 than as bindings, and help does not list them.
 
-`Confirm`, `Menu`, and `Picker` open their own modal. Each has an `open` function
-that takes the widget, the owner of the modal, and a request, and returns the
-token of the modal. It admits the framework groups that the widget needs. An open
-fails while the widget is open, and with `Error::ModalClosing` while the widget
-closes. A failed open changes nothing that shows. A host that closes the widget
-itself, or asks whether it is open, records the token with
+`Confirm`, `Menu`, `Picker`, and `Prompt` open their own modal. Each has an `open`
+function that takes the widget, the owner of the modal, and a request, and
+returns the token of the modal. It admits the framework groups that the widget
+needs. An open fails while the widget is open, and with `Error::ModalClosing`
+while the widget closes. A failed open changes nothing that shows. A host that
+closes the widget itself, or asks whether it is open, records the token with
 `ModalSession::open_with`.
 
 `Confirm::open` asks a question, and the `closing` of the request says who closes
@@ -1063,6 +1063,13 @@ up the tree, so such a picker sits under its host and not in the overlay layer.
 The host adds it with `Context::add_child`, which shows it, and hides it until
 the first open. A host whose modal holds more than a picker opens that modal
 itself, and admits `Picker::BINDINGS` and `CLEAR_INTENT`.
+
+`Prompt::open` asks for one line of text. Enter posts the text to the `on_submit`
+of the request, and Esc closes the prompt. The prompt stays open after Enter: the
+host closes it, or refuses the text with `Prompt::set_error`, which shows the
+reason under the field until the next edit. The field reads Enter and Esc itself,
+so the modal admits `CLEAR_INTENT` and no framework group. The value shows in
+semantics, so a prompt is not for a secret.
 
 Core registers the navigation intents (`input::NavIntent`) in every catalog.
 A node accepts one when its widget does, or when its view can move that way and
@@ -1103,7 +1110,8 @@ winner per normalized key in `bindings`, and one per normalized mouse input in
 `mouse_bindings`. An action row needs an accepting widget, while an ordinary
 target claims the key when the route reaches it. Every row carries the same
 description, tier, route, target kind, phase, command availability, and source.
-The snapshot also names the framework group the top modal admits.
+The snapshot also names the framework group the top modal admits. A modal that
+admits no group, such as a `Prompt`, has no name there.
 
 The mouse route starts at the requested node, as a click on it would. The
 pointer's position plays no part, and hit testing and capture still choose the

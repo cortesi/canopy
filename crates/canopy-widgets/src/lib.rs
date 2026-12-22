@@ -73,6 +73,8 @@ pub mod paged;
 mod pane;
 /// Modal filtered list of items.
 mod picker;
+/// Modal dialog that asks for one line of text.
+mod prompt;
 pub mod regex_search;
 /// Application root widget.
 mod root;
@@ -146,6 +148,7 @@ pub use menu::widget::{Menu, MenuItem, MenuRequest, MenuRow};
 pub use meter::{Meter, MeterLook};
 pub use pane::{Pane, PaneKeys, pane_has_keys};
 pub use picker::{Picker, PickerFilter, PickerList, PickerQuery, PickerRequest};
+pub use prompt::{Prompt, PromptRequest};
 pub use root::Root;
 pub use scroll::Scroll;
 pub use search_bar::SearchBar;

@@ -2414,7 +2414,8 @@ pub mod input {
         /// It is the newest active mode. It is absent while a framework modal
         /// suspends menus.
         pub menu: Option<String>,
-        /// Framework group the open modal admits.
+        /// First framework group the open modal admits. Absent without a modal, and
+        /// in a modal that admits no group.
         pub framework_group: Option<FrameworkBindingGroup>,
         /// Effective key bindings, each with a route to the node where it acts.
         ///
@@ -2717,11 +2718,6 @@ pub mod input {
             modal: impl Into<NodeId>,
             focus: impl Into<NodeId>,
         ) -> Self;
-
-        /// Admit every application binding, the keys of a menu, and no framework
-        /// group.
-        #[must_use]
-        pub fn with_application_bindings(self) -> Self;
 
         /// Dim `node` while the modal is open.
         #[must_use]

@@ -445,7 +445,9 @@ modal admits, one winning record per key in `bindings`, and one winning record
 per mouse input in `mouse_bindings`. Each winner includes its route path and
 phase, and one that runs a command has the same `command`, with the current
 `availability` of the command beside it. Contextual help and automation use this
-same resolver as input routing.
+same resolver as input routing. `framework_group` is absent without a modal, and
+also in a modal that admits no group, such as a `Prompt`. The focus path tells
+the two apart.
 
 A snapshot says what the named context would do with an input, not what the
 next event will do. The mouse route starts at the requested node, as a click on
@@ -591,8 +593,8 @@ A move acts from the next key on, also while a modal or a menu is open. A
 function can move its own key as it runs.
 
 A key that a widget reads itself is not a binding, so it does not move. Examples
-are Escape and the text keys in an open filter, the letters of answers and of
-menu rows, and the vi keys of an editor.
+are Enter and Escape in a `Prompt`, Escape and the text keys in an open filter,
+the letters of answers and of menu rows, and the vi keys of an editor.
 
 ## Persistent Modules
 
