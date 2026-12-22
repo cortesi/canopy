@@ -430,10 +430,16 @@ impl Palette {
                     .bg(p.selection_bg)
                     .attrs(AttrSet::new(Attr::Bold)),
             )
-            // A value the owner cannot use reads red. Only the colour is set,
-            // so the field keeps the ground that its context gives it.
+            // A value the owner cannot use reads red, as does the message
+            // under it. The field takes only the colour from these rules, and
+            // keeps the ground that its context gives it.
             .style_all(
-                &["/input/invalid/text", "/input/focused/invalid/text"],
+                &[
+                    "/input/invalid/text",
+                    "/input/invalid/message",
+                    "/input/focused/invalid/text",
+                    "/input/focused/invalid/message",
+                ],
                 PartialStyle::new().fg(p.red),
             )
             // A search bar is a field beside what it searches: its ground and

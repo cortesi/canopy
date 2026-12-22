@@ -217,6 +217,15 @@ and cursor placement but does not change the value or semantic label.
 `Input::set_active` lights a field that a composite writes into while its
 focus stays elsewhere; without focus the field draws its own caret.
 
+A field whose value the owner cannot use is invalid. `Input::set_error` shows
+what is wrong in a second row under the field, until the next edit.
+`Input::set_invalid` marks the field with no message. The value takes the
+foreground of `input/invalid/text`, and the message that of
+`input/invalid/message`. While the field takes keys, the paths are
+`input/focused/invalid/text` and `input/focused/invalid/message`. The ground and
+the attributes stay those of the field. The built-in themes give all four paths
+the red of the palette.
+
 A `SearchProgress` row under the results keeps the count in sight while the
 results scroll. It pushes `search_progress` and paints `text`: a spinner while
 the search runs, then what the search found. The built-in themes give the text

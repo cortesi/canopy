@@ -236,13 +236,23 @@ fn masked(text: &str) -> String {
     masked
 }
 
+/// Return the style path of `part` while the field is invalid.
+///
+/// The field takes only the color from it. The ground comes from the role that
+/// the part has otherwise, so the field keeps its ground in any context.
+fn invalid_role(part: &str) -> String {
+    format!("{}/{part}", WidgetState::Invalid.layer())
+}
+
 /// Single-line text input widget.
 ///
 /// The whole row changes style while the field takes keys, even when empty. A
 /// visible prompt can name the field independently of its editable value. An
 /// owner that cannot use the value, such as an expression that does not
-/// compile, marks the field with [`Input::set_invalid`], and its text paints
-/// beneath the `invalid` layer.
+/// compile, marks the field with [`Input::set_invalid`], or shows why with
+/// [`Input::set_error`]. The text then takes the color of
+/// `input/invalid/text`, and the error, in a second row, that of
+/// `input/invalid/message`. Both keep the ground of the field.
 ///
 /// The field edits itself: text and paste insert, and Left, Right, Home, End,
 /// Backspace, and Delete move and delete. It consumes [`CLEAR_INTENT`]. Other
@@ -265,6 +275,8 @@ pub struct Input {
     active: Option<bool>,
     /// Whether the owner marked the value unusable.
     invalid: bool,
+    /// What is wrong with the value, shown under the field.
+    error: Option<String>,
     /// Takes the value after every edit.
     on_change: Option<Callback<String>>,
     /// Takes the value at Enter.
@@ -297,6 +309,7 @@ impl Input {
             value_exposure: ValueExposure::Omit,
             active: None,
             invalid: false,
+            error: None,
             on_change: None,
             on_submit: None,
             on_cancel: None,
@@ -374,14 +387,27 @@ impl Input {
     /// Mark the value as one the owner cannot use, or clear the mark.
     ///
     /// The field still edits as before. Only its style changes, so the user
-    /// sees that the text needs fixing while typing.
+    /// sees that the text needs fixing while typing. The mark stays until the
+    /// owner clears it. [`Input::set_error`] also says what is wrong.
     pub fn set_invalid(&mut self, invalid: bool) {
         self.invalid = invalid;
     }
 
-    /// Return whether the owner marked the value unusable.
+    /// Show `message` in a row under the field, and mark the value invalid.
+    ///
+    /// An edit or [`Input::set_value`] clears the error, and so does `None`.
+    /// It is independent of [`Input::set_invalid`], for an owner that shows its
+    /// message elsewhere. The field measures two rows while it has an error, so
+    /// a caller sets one with `Context::update`, which measures again. A field
+    /// whose owner fixes its height at one row shows only the invalid style. A
+    /// message wider than the field is cut.
+    pub fn set_error(&mut self, message: Option<String>) {
+        self.error = message.map(|message| single_line(&message));
+    }
+
+    /// Return whether the value is marked unusable, or has an error.
     pub fn is_invalid(&self) -> bool {
-        self.invalid
+        self.invalid || self.error.is_some()
     }
 
     /// Return whether the field shows as taking keys.
@@ -433,8 +459,10 @@ impl Input {
     /// Replace the input value.
     ///
     /// The cursor goes to the end of the new value, where typing continues.
-    /// This is not an edit, so the owner gets no change.
+    /// An error clears, also when the value stays the same. This is not an
+    /// edit, so the owner gets no change.
     pub fn set_value(&mut self, value: impl Into<String>) {
+        self.error = None;
         let value = value.into();
         if value == self.value() {
             return;
@@ -489,11 +517,13 @@ impl Input {
         self.edit(c, |buffer| buffer.insert(&text))
     }
 
-    /// Apply one edit, and tell the owner when it changed the value.
+    /// Apply one edit. When it changed the value, clear the error, and tell the
+    /// owner.
     fn edit(&mut self, c: &mut dyn Context, edit: impl FnOnce(&mut InputBuffer)) -> Result<()> {
         let before = self.buffer.value().to_owned();
         edit(&mut self.buffer);
         if self.buffer.value() != before {
+            self.error = None;
             self.changed(c)?;
         }
         Ok(())
@@ -548,15 +578,28 @@ impl Widget for Input {
         if active {
             r.push_layer(WidgetState::Focused.layer());
         }
-        if self.invalid {
-            r.push_layer(WidgetState::Invalid.layer());
-        }
         let view = ctx.view();
         let view_rect = view.view_rect();
         let content_origin = view.content_origin();
         r.fill(roles::BACKGROUND, view.view_rect_local(), ' ')?;
         if view_rect.h == 0 {
             return Ok(());
+        }
+        if let Some(error) = &self.error
+            && view_rect.h > 1
+        {
+            r.spans_over(
+                Line::new(
+                    content_origin.x,
+                    content_origin.y.saturating_add(1),
+                    view_rect.w,
+                ),
+                roles::BACKGROUND,
+                [text::Span::new(
+                    invalid_role("message"),
+                    text::truncate_end(error, view_rect.w as usize),
+                )],
+            )?;
         }
         let prompt_width = self.prompt_width().min(view_rect.w);
         if prompt_width > 0 {
@@ -580,6 +623,10 @@ impl Widget for Input {
             content
         };
         r.text(roles::TEXT, line, &content)?;
+        if self.is_invalid() {
+            let content = text::Span::new(invalid_role(roles::TEXT), content);
+            r.spans_over(line, roles::TEXT, [content])?;
+        }
         let caret = Point {
             x: text_x + self.buffer.cursor_display(),
             y: content_origin.y,
@@ -652,7 +699,8 @@ impl Widget for Input {
 
     fn layout(&self) -> Layout {
         // A text field keeps a stable width while its value changes, so it
-        // fills the width it is given. Its height is the one measured row.
+        // fills the width it is given. Its height is measured: one row, and
+        // another for an error.
         Layout::column().flex_horizontal(1)
     }
 
@@ -662,24 +710,29 @@ impl Widget for Input {
             .prompt_width()
             .saturating_add(self.buffer.display_width())
             .saturating_add(1);
-        c.clamp(Size::new(width, 1))
+        c.clamp(match &self.error {
+            Some(error) => Size::new(width.max(text::width(error)), 2),
+            None => Size::new(width, 1),
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use canopy::{
-        CanopyBuilder, NodeId, Setup, Widget,
+        CanopyBuilder, Context, NodeId, Setup, TypedId, Widget,
         error::Result,
         geom::Point,
         input::{Event, Intent, IntentName, key},
+        layout::LayoutOverride,
         runtime::TurnInput,
-        style::{ResolvedStyle, themes},
+        style::{Color, ResolvedStyle, themes},
         testing::harness::Harness,
         text,
     };
 
     use super::{CLEAR_INTENT, Input, InputBuffer, ValueExposure};
+    use crate::{Container, Dialog, Text};
 
     #[test]
     fn semantic_values_require_explicit_public_exposure() {
@@ -749,6 +802,156 @@ mod tests {
         harness.with_root_widget(|input: &mut Input| input.set_invalid(false));
         assert_eq!(text_style(&mut harness)?, valid);
         Ok(())
+    }
+
+    #[test]
+    fn an_invalid_value_keeps_the_ground_of_its_field_inside_a_dialog() -> Result<()> {
+        let mut harness = Harness::builder(Container::stack()).size(20, 5).build()?;
+        let field = harness.canopy.with_root_context(|ctx| {
+            let root = ctx.node_id();
+            let field = Input::new("name").with_prompt("> ");
+            let (_, field) = Dialog::new().add(ctx, root, field)?;
+            ctx.set_focus(field)?;
+            Ok(field)
+        })?;
+        let grounds = |harness: &mut Harness| -> Result<[Color; 2]> {
+            harness.render()?;
+            let ground = |text| harness.tbuf().style_of(text).expect("the text shows").bg;
+            Ok([ground("> "), ground("name")])
+        };
+        let valid = grounds(&mut harness)?;
+        update(&mut harness, field, |field| field.set_invalid(true))?;
+        assert_eq!(grounds(&mut harness)?, valid);
+        Ok(())
+    }
+
+    /// Show a field of the value `name` above a line of text, with the focus
+    /// in the field.
+    fn field_above_text(width: u32) -> Result<(Harness, TypedId<Input>)> {
+        let mut harness = Harness::builder(Container::column())
+            .register::<Input>()
+            .size(width, 3)
+            .build()?;
+        let field = harness.canopy.with_root_context(|ctx| {
+            let root = ctx.node_id();
+            let field = ctx.add_child(root, Input::new("name").with_prompt("> "))?;
+            ctx.add_child(root, Text::new("below"))?;
+            ctx.set_focus(field)?;
+            Ok(field)
+        })?;
+        Ok((harness, field))
+    }
+
+    /// Change the field of `harness`, as its owner does.
+    fn update(
+        harness: &mut Harness,
+        field: TypedId<Input>,
+        change: impl FnOnce(&mut Input),
+    ) -> Result<()> {
+        harness
+            .canopy
+            .with_root_context(|ctx| ctx.update(field, change))
+    }
+
+    /// Render, and return the rows of the screen without the blanks at their
+    /// ends.
+    fn rows(harness: &mut Harness) -> Result<Vec<String>> {
+        harness.render()?;
+        let screen = harness.screen();
+        Ok(screen.lines().map(|row| row.trim_end().into()).collect())
+    }
+
+    #[test]
+    fn an_error_shows_in_a_row_under_the_field() -> Result<()> {
+        let (mut harness, field) = field_above_text(20)?;
+        assert_eq!(rows(&mut harness)?, ["> name", "below", ""]);
+        let lit = harness.tbuf().style_of("name").expect("the value shows").bg;
+
+        let message = Some("it exists\nalready".into());
+        update(&mut harness, field, |field| field.set_error(message))?;
+        assert_eq!(
+            rows(&mut harness)?,
+            ["> name", "it exists already", "below"]
+        );
+        for text in ["name", "it exists"] {
+            let style = harness.tbuf().style_of(text).expect("the text shows");
+            assert_eq!(style.fg, themes::default_dark().red, "{text}");
+            assert_eq!(style.bg, lit, "{text} keeps the ground of the field");
+        }
+
+        update(&mut harness, field, |field| field.set_error(None))?;
+        assert_eq!(rows(&mut harness)?, ["> name", "below", ""]);
+        // The mark alone has no row.
+        update(&mut harness, field, |field| field.set_invalid(true))?;
+        assert_eq!(rows(&mut harness)?, ["> name", "below", ""]);
+        Ok(())
+    }
+
+    #[test]
+    fn an_error_is_cut_at_the_width_and_needs_a_second_row() -> Result<()> {
+        let (mut harness, field) = field_above_text(12)?;
+        update(&mut harness, field, |field| {
+            field.set_error(Some("the name is taken".into()));
+        })?;
+        assert_eq!(rows(&mut harness)?, ["> name", "the name i …", "below"]);
+
+        harness.canopy.with_root_context(|ctx| {
+            ctx.set_layout_override(field, LayoutOverride::new().fixed_height(1))
+        })?;
+        assert_eq!(rows(&mut harness)?, ["> name", "below", ""]);
+        let value = harness.tbuf().style_of("name").expect("the value shows");
+        assert_eq!(value.fg, themes::default_dark().red);
+        Ok(())
+    }
+
+    #[test]
+    fn a_change_of_the_value_clears_the_error() -> Result<()> {
+        type Change = fn(&mut Harness, TypedId<Input>) -> Result<()>;
+        let clears: [Change; 5] = [
+            |harness, _| harness.key('x'),
+            |harness, _| harness.key(key::KeyCode::Backspace),
+            |harness, field| {
+                harness
+                    .canopy
+                    .with_context(field, |ctx| ctx.with_widget_mut(field, clear))
+            },
+            |harness, field| update(harness, field, |field| field.set_value("other")),
+            |harness, field| update(harness, field, |field| field.set_value("name")),
+        ];
+        let keeps: [Change; 2] = [
+            |harness, _| harness.key(key::KeyCode::Left),
+            // There is nothing under the cursor to delete.
+            |harness, _| {
+                harness.key(key::KeyCode::End)?;
+                harness.key(key::KeyCode::Delete)
+            },
+        ];
+        let cases = clears
+            .into_iter()
+            .map(|change| (change, false))
+            .chain(keeps.into_iter().map(|change| (change, true)));
+        for (at, (change, kept)) in cases.enumerate() {
+            for marked in [false, true] {
+                let (mut harness, field) = field_above_text(20)?;
+                harness.render()?;
+                harness.key(key::KeyCode::End)?;
+                update(&mut harness, field, |field| {
+                    field.set_error(Some("taken".into()));
+                    field.set_invalid(marked);
+                })?;
+                change(&mut harness, field)?;
+                assert_eq!(rows(&mut harness)?[1] == "taken", kept, "case {at}");
+                let mut invalid = false;
+                update(&mut harness, field, |field| invalid = field.is_invalid())?;
+                assert_eq!(invalid, kept || marked, "case {at}: the mark stays");
+            }
+        }
+        Ok(())
+    }
+
+    /// Offer the clear intent to a field.
+    fn clear(field: &mut Input, ctx: &mut dyn Context) -> Result<()> {
+        field.on_intent(CLEAR_INTENT, ctx)
     }
 
     #[test]

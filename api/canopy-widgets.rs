@@ -2130,8 +2130,10 @@ impl Widget for ImageView {}
 /// The whole row changes style while the field takes keys, even when empty. A
 /// visible prompt can name the field independently of its editable value. An
 /// owner that cannot use the value, such as an expression that does not
-/// compile, marks the field with [`Input::set_invalid`], and its text paints
-/// beneath the `invalid` layer.
+/// compile, marks the field with [`Input::set_invalid`], or shows why with
+/// [`Input::set_error`]. The text then takes the color of
+/// `input/invalid/text`, and the error, in a second row, that of
+/// `input/invalid/message`. Both keep the ground of the field.
 ///
 /// The field edits itself: text and paste insert, and Left, Right, Home, End,
 /// Backspace, and Delete move and delete. It consumes [`CLEAR_INTENT`]. Other
@@ -2224,7 +2226,7 @@ impl Input {
     /// Insert `text` at the cursor, as a paste does.
     pub fn insert(&mut self, c: &mut dyn Context, text: String) -> canopy::error::Result<()>;
 
-    /// Return whether the owner marked the value unusable.
+    /// Return whether the value is marked unusable, or has an error.
     pub fn is_invalid(&self) -> bool;
 
     /// Move the cursor left.
@@ -2243,10 +2245,21 @@ impl Input {
     /// `None` follows focus again.
     pub fn set_active(&mut self, active: Option<bool>);
 
+    /// Show `message` in a row under the field, and mark the value invalid.
+    ///
+    /// An edit or [`Input::set_value`] clears the error, and so does `None`.
+    /// It is independent of [`Input::set_invalid`], for an owner that shows its
+    /// message elsewhere. The field measures two rows while it has an error, so
+    /// a caller sets one with `Context::update`, which measures again. A field
+    /// whose owner fixes its height at one row shows only the invalid style. A
+    /// message wider than the field is cut.
+    pub fn set_error(&mut self, message: Option<String>);
+
     /// Mark the value as one the owner cannot use, or clear the mark.
     ///
     /// The field still edits as before. Only its style changes, so the user
-    /// sees that the text needs fixing while typing.
+    /// sees that the text needs fixing while typing. The mark stays until the
+    /// owner clears it. [`Input::set_error`] also says what is wrong.
     pub fn set_invalid(&mut self, invalid: bool);
 
     /// Replace the semantic label.
@@ -2267,7 +2280,8 @@ impl Input {
     /// Replace the input value.
     ///
     /// The cursor goes to the end of the new value, where typing continues.
-    /// This is not an edit, so the owner gets no change.
+    /// An error clears, also when the value stays the same. This is not an
+    /// edit, so the owner gets no change.
     pub fn set_value(&mut self, value: impl Into<String>);
 
     /// Return the raw input value without padding.
