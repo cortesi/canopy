@@ -13,7 +13,7 @@ use std::{
 use futures::task::AtomicWaker;
 
 use crate::{
-    NodeId,
+    NodeId, WidgetStamp,
     error::{Error, Result},
 };
 
@@ -41,15 +41,18 @@ pub enum WakeOutcome {
 /// Identity captured by a scheduled callback or wake handle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PollOwner {
-    /// Arena node that owns the work.
-    pub(crate) node: NodeId,
-    /// Widget identity independent of the arena slot generation.
-    pub(crate) incarnation: u64,
+    /// Widget that owns the work.
+    pub(crate) widget: WidgetStamp,
     /// Required attachment generation, absent for node lifetime.
     pub(crate) attachment: Option<u64>,
 }
 
 impl PollOwner {
+    /// Return the node of the widget that owns the work.
+    pub(crate) const fn node(self) -> NodeId {
+        self.widget.node()
+    }
+
     /// Capture the same widget with node lifetime.
     fn node_lifetime(self) -> Self {
         Self {
@@ -122,9 +125,10 @@ impl NodeWakeHandle {
         if !state.registrations.contains_key(&self.stamp) {
             return Ok(WakeOutcome::Expired);
         }
-        let coalesced = state.registrations.iter().any(|(stamp, pending)| {
-            *pending && stamp.node == self.stamp.node && stamp.incarnation == self.stamp.incarnation
-        });
+        let coalesced = state
+            .registrations
+            .iter()
+            .any(|(stamp, pending)| *pending && stamp.widget == self.stamp.widget);
         state.registrations.insert(self.stamp, true);
         drop(state);
         if !coalesced {
@@ -275,7 +279,7 @@ impl WakeRegistry {
         // Node lifetime sorts before attachment lifetime. Prefer it when both
         // producers woke the owner, so attachment expiration cannot discard it.
         pending.sort_unstable();
-        pending.dedup_by_key(|stamp| (stamp.node, stamp.incarnation));
+        pending.dedup_by_key(|stamp| stamp.widget);
         Ok(pending)
     }
 
@@ -314,8 +318,7 @@ mod tests {
 
     fn owner() -> PollOwner {
         PollOwner {
-            node: testing_node_id(),
-            incarnation: 1,
+            widget: WidgetStamp::new(testing_node_id(), 1),
             attachment: Some(1),
         }
     }
@@ -366,7 +369,7 @@ mod tests {
         let old = owner();
         let original = registry.handle(old)?;
         let replacement = registry.handle(PollOwner {
-            incarnation: 2,
+            widget: WidgetStamp::new(old.node(), 2),
             ..old
         })?;
         assert_eq!(replacement.wake()?, WakeOutcome::Queued);
@@ -382,9 +385,8 @@ mod tests {
         let registry = WakeRegistry::default();
         let old = owner();
         let new = PollOwner {
-            incarnation: 2,
+            widget: WidgetStamp::new(old.node(), 2),
             attachment: Some(2),
-            ..old
         };
         let original = registry.handle(old)?;
         let replacement = registry.handle(new)?;

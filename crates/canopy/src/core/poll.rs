@@ -10,7 +10,7 @@ use std::{
 
 use crate::{
     NodeId,
-    core::wake::PollOwner,
+    core::{id::WidgetStamp, wake::PollOwner},
     error::{Error, Result},
 };
 
@@ -92,7 +92,7 @@ impl PendingHeap {
     /// Replace one node deadline and bound obsolete heap entries.
     fn schedule(&mut self, stamp: PollOwner, deadline: Instant) {
         let pending = PendingNode { deadline, stamp };
-        self.deadlines.insert(stamp.node, pending);
+        self.deadlines.insert(stamp.node(), pending);
         self.nodes.push(pending);
         self.compact();
     }
@@ -109,7 +109,7 @@ impl PendingHeap {
         while self
             .nodes
             .peek()
-            .is_some_and(|pending| self.deadlines.get(&pending.stamp.node) != Some(pending))
+            .is_some_and(|pending| self.deadlines.get(&pending.stamp.node()) != Some(pending))
         {
             self.nodes.pop();
         }
@@ -133,7 +133,7 @@ impl PendingHeap {
                 break;
             }
             let pending = self.nodes.pop().expect("pending deadline exists");
-            if self.deadlines.remove(&pending.stamp.node) == Some(pending) {
+            if self.deadlines.remove(&pending.stamp.node()) == Some(pending) {
                 due.push(pending.stamp);
             }
         }
@@ -202,10 +202,10 @@ impl Poller {
     pub(crate) fn set_interval(&mut self, stamp: PollOwner, interval: Option<Duration>) {
         match interval {
             Some(interval) => {
-                self.intervals.insert(stamp.node, (stamp, interval));
+                self.intervals.insert(stamp.node(), (stamp, interval));
             }
             None => {
-                self.intervals.remove(&stamp.node);
+                self.intervals.remove(&stamp.node());
             }
         }
     }
@@ -214,20 +214,20 @@ impl Poller {
     /// requested.
     pub(crate) fn interval(&self, stamp: PollOwner) -> Option<Duration> {
         self.intervals
-            .get(&stamp.node)
-            .filter(|(owner, _)| owner.incarnation == stamp.incarnation)
+            .get(&stamp.node())
+            .filter(|(owner, _)| owner.widget == stamp.widget)
             .map(|(_, interval)| *interval)
     }
 
     /// Cancel work belonging to the specified widget incarnation.
-    pub(crate) fn cancel_owner(&mut self, node: NodeId, incarnation: u64) {
+    pub(crate) fn cancel_owner(&mut self, widget: WidgetStamp) {
         if self
             .pending
             .deadlines
-            .get(&node)
-            .is_some_and(|pending| pending.stamp.incarnation == incarnation)
+            .get(&widget.node())
+            .is_some_and(|pending| pending.stamp.widget == widget)
         {
-            self.pending.deadlines.remove(&node);
+            self.pending.deadlines.remove(&widget.node());
             self.pending.compact();
         }
     }
@@ -260,8 +260,7 @@ mod tests {
 
     fn stamp() -> PollOwner {
         PollOwner {
-            node: testing_node_id(),
-            incarnation: 1,
+            widget: WidgetStamp::new(testing_node_id(), 1),
             attachment: None,
         }
     }
@@ -273,11 +272,11 @@ mod tests {
         let old = stamp();
         poller.schedule(old, Duration::from_secs(10));
         let current = PollOwner {
-            incarnation: 2,
+            widget: WidgetStamp::new(old.node(), 2),
             ..old
         };
         poller.schedule(current, Duration::from_secs(20));
-        poller.cancel_owner(old.node, old.incarnation);
+        poller.cancel_owner(old.widget);
         clock.advance(Duration::from_secs(15))?;
         assert!(poller.collect_due().is_empty());
         clock.advance(Duration::from_secs(5))?;
@@ -294,7 +293,7 @@ mod tests {
             poller.schedule(owner, Duration::from_secs(delay));
             assert!(poller.pending.nodes.len() <= 2);
         }
-        poller.cancel_owner(owner.node, owner.incarnation);
+        poller.cancel_owner(owner.widget);
         assert!(poller.pending.nodes.is_empty());
         assert_eq!(poller.next_deadline(), None);
         Ok(())

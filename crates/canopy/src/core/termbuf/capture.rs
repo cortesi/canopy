@@ -125,18 +125,12 @@ fn hex<S: Serializer>(rgb: &[u8; 3], serializer: S) -> Result<S::Ok, S::Error> {
 
 /// Return whether no attribute is on.
 fn no_attrs(attrs: &AttrSet) -> bool {
-    !attrs.named().iter().any(|(_, on)| *on)
+    attrs.named().next().is_none()
 }
 
 /// Serialize attributes as the names of those that are on.
 fn attr_names<S: Serializer>(attrs: &AttrSet, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(
-        attrs
-            .named()
-            .into_iter()
-            .filter(|(_, on)| *on)
-            .map(|(name, _)| name),
-    )
+    serializer.collect_seq(attrs.named())
 }
 
 /// Deserialize attributes from the names of those that are on.

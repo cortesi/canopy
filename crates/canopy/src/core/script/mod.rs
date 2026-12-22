@@ -837,7 +837,7 @@ impl LuauHost {
         )
         .map_err(|err| error::Error::script(format!("building script VM failed: {err}")))?;
 
-        let pending = self
+        let mut pending = self
             .state
             .borrow()
             .scripts
@@ -845,7 +845,6 @@ impl LuauHost {
             .iter()
             .map(|(id, script)| (*id, script.runtime_source.clone(), script.prepared()))
             .collect::<Vec<_>>();
-        let mut pending = pending;
         pending.sort_by_key(|(id, _, _)| *id);
         let mut loaded = Vec::with_capacity(pending.len());
         for (id, source, prepared) in pending {
@@ -1079,7 +1078,6 @@ impl LuauHost {
         let node_id = node_id.into();
         let label = format!("script {sid} on node {node_id:?}");
         self.run_target_in_scope(scope, node_id, &CallTarget::Root(root), &label)
-            .map(|_| ())
     }
 
     /// Borrow the finalized retained runtime, reporting `busy` when a scope is
@@ -1101,12 +1099,12 @@ impl LuauHost {
         node_id: NodeId,
         target: StoredFunctionTarget,
         label: &str,
-    ) -> Result<ArgValue> {
+    ) -> Result<()> {
         let mut runtime = self.runtime_mut("script VM re-entered without a live scope")?;
         let target = CallTarget::Stored(target);
         let print_lines = Arc::new(Mutex::new(Vec::new()));
         let options = invocation_options(&print_lines);
-        let mut outcome: Option<Result<ArgValue>> = None;
+        let mut outcome: Option<Result<()>> = None;
         let step = runtime.step_with_context(canopy, &options, |scope| {
             outcome = Some(self.run_target_in_scope(scope, node_id, &target, label));
             Ok(())
@@ -1124,18 +1122,19 @@ impl LuauHost {
         }
     }
 
-    /// Run a script callable inside an existing live scope.
+    /// Run a script callable inside an existing live scope, and drop the value
+    /// that it returns.
     fn run_target_in_scope<'s>(
         &self,
         scope: &Scope<'s>,
         node_id: NodeId,
         target: &CallTarget,
         label: &str,
-    ) -> Result<ArgValue> {
+    ) -> Result<()> {
         let _guard = ScriptOriginGuard::push(scope, node_id)
             .map_err(|err| runtime_error_to_canopy(&err, label, None))?;
         let function = target.resolve(scope, label)?;
-        call_in_scope(scope, function, label)
+        call_in_scope(scope, function, label).map(|_| ())
     }
 
     /// Promote and release callback handles between retained-runtime
@@ -1191,7 +1190,7 @@ impl LuauHost {
     ) -> Result<()> {
         let target = self.function_target(id)?;
         let label = format!("Luau binding on node {node_id:?}");
-        self.run_target(canopy, node_id, target, &label).map(|_| ())
+        self.run_target(canopy, node_id, target, &label)
     }
 
     /// Execute a stored Luau closure inside an existing live scope.
@@ -1204,7 +1203,6 @@ impl LuauHost {
         let target = self.function_target(id)?;
         let label = format!("Luau binding on node {node_id:?}");
         self.run_target_in_scope(scope, node_id, &CallTarget::Stored(target), &label)
-            .map(|_| ())
     }
 }
 

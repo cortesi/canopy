@@ -173,7 +173,7 @@ mod tests {
 
     use super::*;
     use crate::core::{
-        id::testing_node_id,
+        id::{WidgetStamp, testing_node_id},
         wake::{PollOwner, WakeRegistry},
     };
 
@@ -194,8 +194,7 @@ mod tests {
         let registry = WakeRegistry::default();
         let handle = registry
             .handle(PollOwner {
-                node: testing_node_id(),
-                incarnation: 1,
+                widget: WidgetStamp::new(testing_node_id(), 1),
                 attachment: None,
             })
             .unwrap();

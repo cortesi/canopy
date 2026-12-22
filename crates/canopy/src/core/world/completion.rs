@@ -139,12 +139,10 @@ impl Core {
     /// Test whether scheduled work still belongs to the same live widget or
     /// attachment.
     pub(crate) fn work_stamp_valid(&self, stamp: PollOwner) -> bool {
-        self.nodes.get(stamp.node).is_some_and(|node| {
-            node.incarnation == stamp.incarnation
-                && stamp
-                    .attachment
-                    .is_none_or(|generation| node.attachment_id() == Some(generation))
-        })
+        self.is_incarnation(stamp.widget)
+            && stamp.attachment.is_none_or(|generation| {
+                self.nodes[stamp.node()].attachment_id() == Some(generation)
+            })
     }
 
     /// Return the owner of a live node's work for the requested lifetime.
@@ -163,8 +161,7 @@ impl Core {
             (PollLifetime::Attachment, None) => return Ok(None),
         };
         Ok(Some(PollOwner {
-            node,
-            incarnation: entry.incarnation,
+            widget: WidgetStamp::new(node, entry.incarnation),
             attachment,
         }))
     }
@@ -518,8 +515,7 @@ mod tests {
             core.attach(core.root, node)?;
             let original = core.wake_handle(node, lifetime)?;
             let stamp = PollOwner {
-                node,
-                incarnation: core.nodes[node].incarnation,
+                widget: core.widget_stamp(node)?,
                 attachment: match lifetime {
                     PollLifetime::Node => None,
                     PollLifetime::Attachment => core.nodes[node].attachment_id(),

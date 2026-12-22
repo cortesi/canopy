@@ -594,10 +594,10 @@ impl Canopy {
     /// Poll each live owner in `owners` once.
     fn poll_owners(&mut self, mut owners: Vec<PollOwner>) -> Result<()> {
         owners.sort_unstable();
-        owners.dedup_by_key(|stamp| (stamp.node, stamp.incarnation));
+        owners.dedup_by_key(|stamp| stamp.widget);
         for stamp in owners {
             if self.core.work_stamp_valid(stamp) {
-                self.poll_node(stamp.node)?;
+                self.poll_node(stamp.node())?;
             }
         }
         Ok(())

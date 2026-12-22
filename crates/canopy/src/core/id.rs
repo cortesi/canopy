@@ -23,7 +23,7 @@ pub struct NodeId(RawNodeId);
 /// A node keeps its ID when its widget is replaced, so work that belongs to
 /// one widget checks the stamp: a stamp of a node that is gone, or that holds
 /// another widget now, has expired.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WidgetStamp {
     /// The node.
     node: NodeId,

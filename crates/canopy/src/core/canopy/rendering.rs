@@ -59,7 +59,7 @@ impl Canopy {
         };
         // An explicit wake can arrive before the existing timer. Consume that
         // timer too, so the callback's return value decides all future polling.
-        self.poller.cancel_owner(stamp.node, stamp.incarnation);
+        self.poller.cancel_owner(stamp.widget);
         let result = self
             .enter_notice(NoticeSource::Poll)
             .with_dispatch_boundary(|canopy| {

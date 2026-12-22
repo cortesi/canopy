@@ -139,9 +139,9 @@ impl AttrSet {
         self
     }
 
-    /// Return the lowercase name of each attribute, as scripts, snapshots,
-    /// and captures name it, with whether it is on.
-    pub(crate) fn named(self) -> [(&'static str, bool); 6] {
+    /// Return the lowercase name of each attribute that is on, as scripts,
+    /// snapshots, and captures name it.
+    pub(crate) fn named(self) -> impl Iterator<Item = &'static str> {
         [
             ("bold", self.bold),
             ("crossedout", self.crossedout),
@@ -150,6 +150,8 @@ impl AttrSet {
             ("overline", self.overline),
             ("underline", self.underline),
         ]
+        .into_iter()
+        .filter_map(|(name, on)| on.then_some(name))
     }
 
     /// Turn on the attribute that `name` names, and return whether it names

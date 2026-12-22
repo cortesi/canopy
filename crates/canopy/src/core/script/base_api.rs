@@ -32,7 +32,10 @@ use super::{
     with_current_canopy,
 };
 use crate::{
-    core::{context::matching_nodes, inputmap::IntentCatalog},
+    core::{
+        context::{ViewContext, matching_nodes},
+        inputmap::IntentCatalog,
+    },
     geom::PointI32,
     input::{BindingId, BindingTarget, KeyExpectation},
     render::Glyphs,
@@ -1344,11 +1347,8 @@ fn host_find_nodes<'s>(
     let mut args = HostArgCursor::new(scope, args);
     let pattern = args.required::<String>("pattern")?;
     host_value(scope, |canopy, _| {
-        let filter = PathFilter::normalized(&pattern)?;
         let root_ctx = CoreViewContext::new(&canopy.core, canopy.core.root);
-        Ok(node_list_to_arg(
-            matching_nodes(&root_ctx, &filter).collect::<Vec<_>>(),
-        ))
+        Ok(node_list_to_arg(root_ctx.find_nodes(&pattern)?))
     })
 }
 
@@ -1972,23 +1972,22 @@ fn plan_keymap_entry<'s>(
     inputmap::validate_application_binding(&options, action.intent())
         .map_err(|err| entry_error(format!("is invalid: {err}")))?;
     let mut planned = Vec::new();
-    let mut push = |input: inputmap::InputSpec| -> StdResult<(), RuntimeError> {
+    let mut push = |input: inputmap::InputSpec| {
         planned.push(PlannedBinding {
             input: input.normalize(),
             options: options.clone(),
             action: action.clone(),
         });
-        Ok(())
     };
     for spec in &keys {
         let key = key::Key::parse_spec(spec)
             .map_err(|err| entry_error(format!("has an invalid key spec `{spec}`: {err}")))?;
-        push(inputmap::InputSpec::Key(key))?;
+        push(inputmap::InputSpec::Key(key));
     }
     for spec in &mice {
         let mouse = mouse::Mouse::parse_spec(spec)
             .map_err(|err| entry_error(format!("has an invalid mouse spec `{spec}`: {err}")))?;
-        push(inputmap::InputSpec::Mouse(mouse))?;
+        push(inputmap::InputSpec::Mouse(mouse));
     }
     Ok(planned)
 }
@@ -2429,8 +2428,7 @@ pub(super) fn build_command_module(commands: &CommandSet) -> Result<Arc<dyn Nati
                 spec.name,
                 Binding::hidden(hidden.clone()),
                 move |scope: &Scope<'_>, args: MultiValue<'_>| {
-                    let mut args = HostArgCursor::new(scope, args);
-                    let values = values_to_args(scope, iter::from_fn(|| args.raw()).collect())?;
+                    let values = values_to_args(scope, args.into_vec())?;
                     let args = commands::CommandArgs::Positional(values);
                     (spec.check)(&args)
                         .map_err(|err| RuntimeError::from(error::Error::from(err)))?;
@@ -2497,8 +2495,7 @@ pub(super) fn build_owner_modules(
                 spec.name,
                 binding,
                 move |scope: &Scope<'_>, args: MultiValue<'_>| {
-                    let mut args = HostArgCursor::new(scope, args);
-                    let values = values_to_args(scope, iter::from_fn(|| args.raw()).collect())?;
+                    let values = values_to_args(scope, args.into_vec())?;
                     let result = dispatch_command(scope, spec, values)?;
                     ret_arg(scope, &result)
                 },

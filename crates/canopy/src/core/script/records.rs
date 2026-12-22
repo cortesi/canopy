@@ -537,9 +537,7 @@ fn attrs_to_arg(attrs: AttrSet) -> ArgValue {
     ArgValue::Array(
         attrs
             .named()
-            .into_iter()
-            .filter(|(_, on)| *on)
-            .map(|(name, _)| ArgValue::String(name.to_owned()))
+            .map(|name| ArgValue::String(name.to_owned()))
             .collect(),
     )
 }

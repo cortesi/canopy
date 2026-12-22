@@ -761,7 +761,7 @@ impl Canopy {
             left.input
                 .to_string()
                 .cmp(&right.input.to_string())
-                .then_with(|| left.insertion_id.cmp(&right.insertion_id))
+                .then_with(|| left.id.cmp(&right.id))
         });
         if bindings.is_empty() {
             out.push_str("bindings: (none)\n");

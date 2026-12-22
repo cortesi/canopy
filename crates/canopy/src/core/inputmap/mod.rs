@@ -27,8 +27,9 @@ fn check_mode_name(mode: &str) -> Result<()> {
     Ok(())
 }
 
-/// Monotonic identifier for a binding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// Monotonic identifier for a binding, which also gives the order in which
+/// bindings were made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BindingId(u64);
 
 impl BindingId {
@@ -263,8 +264,6 @@ pub struct BindingRecord {
     pub phase: BindingPhase,
     /// What the binding runs.
     pub action: BindingAction,
-    /// Monotonic insertion order.
-    pub insertion_id: u64,
     /// Compiled path matcher and its original filter.
     path_matcher: PathFilter,
 }
@@ -615,8 +614,6 @@ pub struct InputMap {
     modal_enclosing: Option<Path>,
     /// Next binding identifier.
     next_id: u64,
-    /// Next insertion-order identifier.
-    next_insertion_id: u64,
 }
 
 impl Default for InputMap {
@@ -639,7 +636,6 @@ impl InputMap {
             modal_bindings: None,
             modal_enclosing: None,
             next_id: 1,
-            next_insertion_id: 1,
         }
     }
 
@@ -724,10 +720,9 @@ impl InputMap {
             Some(path) => path,
             None => PathFilter::new("")?,
         };
-        // Identifiers are allocated before anything is replaced, so exhaustion
-        // leaves the registry as it was.
+        // The identifier is allocated before anything is replaced, so
+        // exhaustion leaves the registry as it was.
         let id = self.allocate_binding_id()?;
-        let insertion_id = self.allocate_insertion_id()?;
         let removed = if options.tier.is_framework() {
             Vec::new()
         } else {
@@ -749,7 +744,6 @@ impl InputMap {
             source: options.source,
             phase,
             action: target,
-            insertion_id,
             path_matcher,
         });
         Ok((id, removed))
@@ -1002,10 +996,7 @@ impl InputMap {
     /// The result is a safe superset for discovery. It includes dormant action
     /// keys and does not decide which binding wins.
     pub(crate) fn candidate_keys(&self) -> Vec<Key> {
-        self.candidate_inputs(|input| match input {
-            InputSpec::Key(key) => Some(key),
-            InputSpec::Mouse(_) => None,
-        })
+        self.candidate_inputs(|record| self.admits_record(record), key_of)
     }
 
     /// Return the mode stack that opening `menu` now would make, or `None`
@@ -1029,39 +1020,33 @@ impl InputMap {
     /// Only these keys can reach a binding of the menu, so menu discovery
     /// probes them alone.
     pub(crate) fn menu_keys(&self, menu: &str) -> Vec<Key> {
-        let mut keys = HashSet::new();
-        for record in &self.records {
-            if record.tier.mode() == Some(menu)
-                && let InputSpec::Key(key) = record.input.normalize()
-            {
-                keys.insert(key);
-            }
-        }
-        let mut keys = keys.into_iter().collect::<Vec<_>>();
-        keys.sort_by_key(ToString::to_string);
-        keys
+        self.candidate_inputs(|record| record.tier.mode() == Some(menu), key_of)
     }
 
     /// Return normalized mouse inputs the active modal admission admits.
     pub(crate) fn eligible_mouse_inputs(&self) -> Vec<Mouse> {
-        self.candidate_inputs(|input| match input {
-            InputSpec::Mouse(mouse) => Some(mouse),
-            InputSpec::Key(_) => None,
-        })
+        self.candidate_inputs(
+            |record| self.admits_record(record),
+            |input| match input {
+                InputSpec::Mouse(mouse) => Some(mouse),
+                InputSpec::Key(_) => None,
+            },
+        )
     }
 
-    /// Return the distinct inputs `select` keeps from the records the active
-    /// modal admission admits.
+    /// Return the distinct normalized inputs that `select` keeps from the
+    /// records that `admits` accepts.
     ///
     /// The order is by label alone, for stable presentation. Precedence between
     /// records belongs to the resolver, which ranks one winner per input.
     fn candidate_inputs<I: Eq + Hash + ToString>(
         &self,
+        admits: impl Fn(&BindingRecord) -> bool,
         select: impl Fn(InputSpec) -> Option<I>,
     ) -> Vec<I> {
         let mut inputs = HashSet::new();
         for record in &self.records {
-            if self.admits_record(record)
+            if admits(record)
                 && let Some(input) = select(record.input.normalize())
             {
                 inputs.insert(input);
@@ -1351,7 +1336,7 @@ impl InputMap {
     pub(crate) fn restore_application(&mut self, snapshot: ApplicationBindingSnapshot) {
         self.records.retain(|record| record.tier.is_framework());
         self.records.extend(snapshot.records);
-        self.records.sort_by_key(|record| record.insertion_id);
+        self.records.sort_by_key(|record| record.id);
         self.mode_stack = snapshot.mode_stack;
         self.holds = snapshot.holds;
         self.derive_modes();
@@ -1394,15 +1379,13 @@ impl InputMap {
             .ok_or_else(|| Error::Invalid("binding identifier space exhausted".to_string()))?;
         Ok(id)
     }
+}
 
-    /// Allocate one insertion ID.
-    fn allocate_insertion_id(&mut self) -> Result<u64> {
-        let id = self.next_insertion_id;
-        self.next_insertion_id = self
-            .next_insertion_id
-            .checked_add(1)
-            .ok_or_else(|| Error::Invalid("binding insertion space exhausted".to_string()))?;
-        Ok(id)
+/// Return the key of a key input, and nothing for a mouse input.
+fn key_of(input: InputSpec) -> Option<Key> {
+    match input {
+        InputSpec::Key(key) => Some(key),
+        InputSpec::Mouse(_) => None,
     }
 }
 
@@ -1431,7 +1414,7 @@ fn compare_candidates(left: BindingCandidate<'_>, right: BindingCandidate<'_>) -
     left.path_match
         .score()
         .cmp(&right.path_match.score())
-        .then_with(|| left.record.insertion_id.cmp(&right.record.insertion_id))
+        .then_with(|| left.record.id.cmp(&right.record.id))
 }
 
 /// Validate the options and target of one application binding without

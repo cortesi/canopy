@@ -136,7 +136,7 @@ mod tests {
     use super::*;
     use crate::{
         core::{
-            id::testing_node_id,
+            id::{WidgetStamp, testing_node_id},
             wake::{PollOwner, WakeRegistry},
         },
         error::Result,
@@ -145,8 +145,7 @@ mod tests {
     /// The owner of widget incarnation `incarnation`, with node lifetime.
     fn owner(incarnation: u64) -> PollOwner {
         PollOwner {
-            node: testing_node_id(),
-            incarnation,
+            widget: WidgetStamp::new(testing_node_id(), incarnation),
             attachment: None,
         }
     }

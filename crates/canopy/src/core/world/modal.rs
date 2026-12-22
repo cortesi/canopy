@@ -849,7 +849,7 @@ mod tests {
             .wake_registry
             .drain()?
             .iter()
-            .any(|owner| owner.node == node))
+            .any(|owner| owner.node() == node))
     }
 
     #[test]
@@ -976,8 +976,8 @@ mod tests {
             scope.finish(true)?;
             assert!(core.modal_retired(inner));
             let woken = core.wake_registry.drain()?;
-            assert!(woken.iter().any(|owner| owner.node == tree.a));
-            assert!(woken.iter().any(|owner| owner.node == tree.a_b));
+            assert!(woken.iter().any(|owner| owner.node() == tree.a));
+            assert!(woken.iter().any(|owner| owner.node() == tree.a_b));
             Ok(())
         })
     }

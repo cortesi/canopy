@@ -6,7 +6,6 @@
 //! overwrites, so a later layer owns its cells.
 
 use std::{
-    mem,
     ops::Range,
     time::{Duration, Instant},
 };
@@ -225,15 +224,14 @@ impl TermBuf {
 
     /// Write the current style of every moving grapheme.
     pub(crate) fn apply_motion(&mut self, clocks: &MotionClocks) {
-        let motion = mem::take(&mut self.motion);
-        for (&index, record) in &motion {
+        let Self { motion, cells, .. } = self;
+        for (&index, record) in motion.iter() {
             let style = record.style.resolve(clocks);
-            let end = index.saturating_add(record.span).min(self.cells.len());
-            for cell in &mut self.cells[index..end] {
+            let end = index.saturating_add(record.span).min(cells.len());
+            for cell in &mut cells[index..end] {
                 cell.style = style;
             }
         }
-        self.motion = motion;
     }
 
     /// Return whether the moving graphemes at the clocks' time differ from

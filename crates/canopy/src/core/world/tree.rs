@@ -15,6 +15,7 @@ use super::{
 use crate::{
     core::{
         context::CoreContext,
+        id::WidgetStamp,
         node::Node,
         view::View,
         wake::PollOwner,
@@ -121,8 +122,7 @@ impl Core {
     fn sync_work_stamps(&self) -> Result<()> {
         self.wake_registry
             .sync(self.nodes.iter().map(|(node, entry)| PollOwner {
-                node,
-                incarnation: entry.incarnation,
+                widget: WidgetStamp::new(node, entry.incarnation),
                 attachment: entry.attachment_id(),
             }))
     }

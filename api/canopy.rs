@@ -1565,7 +1565,7 @@ pub type WidgetCall =
 /// A node keeps its ID when its widget is replaced, so work that belongs to
 /// one widget checks the stamp: a stamp of a node that is gone, or that holds
 /// another widget now, has expired.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct WidgetStamp {/* private fields */}
 
 impl WidgetStamp {
@@ -2660,8 +2660,9 @@ pub mod input {
         pub availability: Option<CommandAvailability>,
     }
 
-    /// Monotonic identifier for a binding.
-    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    /// Monotonic identifier for a binding, which also gives the order in which
+    /// bindings were made.
+    #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
     pub struct BindingId(_);
 
     impl BindingId {
