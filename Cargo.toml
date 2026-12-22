@@ -79,6 +79,7 @@ canopy-widgets = { path = "crates/canopy-widgets", default-features = false }
 # External crates.
 anyhow = "1.0.104"
 arboard = "3.6.1"
+base64 = "0.22.1"
 clap = { version = "4.6.7", features = ["derive"] }
 convert_case = "0.12.0"
 criterion = "0.8.2"

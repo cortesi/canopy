@@ -29,6 +29,8 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use canopy::render::ScreenCapture;
 use canopy_mcp::{
     ApplyFixtureRequest, ApplyFixtureResponse, BootstrapRequest, EvalReport, READY_SOCKET_ENV,
     ScreenSize, ScriptEvalRequest, SuiteConfig, plan_suite,
@@ -36,13 +38,20 @@ use canopy_mcp::{
 use canopy_term::{ReadySignal, TermHost};
 use clap::{Args, Parser, Subcommand};
 use ruau_script_api::{ScriptApiQuery, ScriptApiResponse};
+use serde::Deserialize;
+use serde_json::Value;
 use tempfile::TempDir;
-use tmcp::{ToolError, ToolResult, mcp_server, schema::CallToolResult, tool_params};
+use tmcp::{
+    ToolError, ToolResult, mcp_server,
+    schema::{CallToolResult, ContentBlock},
+    tool_params,
+};
 
 use crate::{
     config::LoadedConfig,
     failure::write_failure,
     replay::{ReplayEnvelope, ReplayStep, load_replay, write_replay},
+    screenshot::{Screenshot, ScreenshotOptions},
     session::{Session, SessionKind, SessionManager},
     term::{Read, TermRequest},
 };
@@ -50,6 +59,19 @@ use crate::{
 /// How long a hosted app may take to serve automation, builds included: the
 /// wait of the `launch` tool, and the default of `run --ready-timeout`.
 const READY_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// How the `screenshot` tool draws a frame. The default screen, 120x40, takes
+/// 1560x1120 pixels, near the largest image that an agent reads well.
+const TOOL_SCREENSHOT: ScreenshotOptions = ScreenshotOptions {
+    font_size: 14.0,
+    scale: 1.5,
+};
+
+/// What stands before the source of a `screenshot` call, on its first line, so
+/// that its lines keep their numbers. The source is the body of a function, so
+/// it can return early. The return type accepts any values, and none, as the
+/// top level of a script does.
+const TOOL_SOURCE_PREFIX: &str = "(function(): (...any) ";
 
 /// Top-level CLI arguments.
 #[derive(Parser)]
@@ -318,6 +340,38 @@ struct ScreenRequest {
     until: Option<String>,
 }
 
+/// Tool params for the `screenshot` tool.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[tool_params]
+struct ScreenshotRequest {
+    /// Luau to run first, such as key presses. Its return value is ignored.
+    source: Option<String>,
+    /// Fixture to apply before the source.
+    fixture: Option<String>,
+    /// Screen size of a headless app, 120x40 by default. A live app is drawn
+    /// at its own size, and refuses any other.
+    screen: Option<ScreenSize>,
+    /// Timeout of the source in milliseconds.
+    timeout_ms: Option<u64>,
+}
+
+impl ScreenshotRequest {
+    /// Return the evaluation that runs the source and then captures the frame.
+    /// One evaluation does both, because a headless app is new for each.
+    fn into_eval(self) -> ScriptEvalRequest {
+        let capture = "return canopy.capture()";
+        ScriptEvalRequest {
+            fixture: self.fixture,
+            screen: self.screen,
+            timeout_ms: self.timeout_ms,
+            ..ScriptEvalRequest::new(match self.source {
+                Some(source) => format!("{TOOL_SOURCE_PREFIX}{source}\nend)()\n{capture}"),
+                None => capture.to_owned(),
+            })
+        }
+    }
+}
+
 /// Tool params for the `connect` tool.
 #[derive(Debug, Clone, PartialEq)]
 #[tool_params]
@@ -399,6 +453,22 @@ impl CanopyctlMcpServer {
         let session = self.sessions.session().await.map_err(tool_error)?;
         let outcome = session.eval(params).await.map_err(tool_error)?;
         Ok(outcome.to_tool_result())
+    }
+
+    #[tool]
+    /// Draw the app's current frame as a PNG image, for what its text does not
+    /// show, such as colors. A headless app starts new for each call, so
+    /// `source` first brings it to the state to draw. Moving cells show at
+    /// rest.
+    async fn screenshot(&self, params: ScreenshotRequest) -> ToolResult<CallToolResult> {
+        let _busy = self.sessions.busy();
+        let session = self.sessions.session().await.map_err(tool_error)?;
+        let report = session.eval(params.into_eval()).await.map_err(tool_error)?;
+        drop(session);
+        match &report.outcome {
+            Ok(frame) => draw_frame(frame).map_err(tool_error),
+            Err(_) => Ok(at_source_columns(report).to_tool_result()),
+        }
     }
 
     #[tool]
@@ -1002,6 +1072,37 @@ async fn terminal_tool(
     Ok(CallToolResult::new().with_text_content(screen.unwrap_or_default().join("\n")))
 }
 
+/// Draw a frame from `canopy.capture()` as a PNG image. A line of text gives
+/// its size, and the characters that show as boxes.
+fn draw_frame(frame: &Value) -> Result<CallToolResult> {
+    let capture = ScreenCapture::deserialize(frame).context("read the captured frame")?;
+    let png = Screenshot::new(TOOL_SCREENSHOT)?.png(&capture)?;
+    let mut text = format!(
+        "{}x{} cells, {}x{} pixels",
+        capture.width, capture.height, png.width, png.height
+    );
+    if !png.missing.is_empty() {
+        let missing: String = png.missing.iter().collect();
+        text.push_str("; the screenshot font lacks ");
+        text.push_str(&missing);
+    }
+    Ok(CallToolResult::new()
+        .with_content(ContentBlock::image(STANDARD.encode(&png.data), "image/png"))
+        .with_text_content(text))
+}
+
+/// Move the diagnostics on the first line of a `screenshot` source from their
+/// columns after [`TOOL_SOURCE_PREFIX`] to those of the source itself.
+fn at_source_columns(mut report: EvalReport) -> EvalReport {
+    for diagnostic in &mut report.diagnostics {
+        if diagnostic.line == 1 {
+            let column = diagnostic.column.saturating_sub(TOOL_SOURCE_PREFIX.len());
+            diagnostic.column = column.max(1);
+        }
+    }
+    report
+}
+
 /// Encode a typed MCP response.
 fn to_tool_result(value: impl serde::Serialize) -> ToolResult<CallToolResult> {
     CallToolResult::structured(value).map_err(tool_error)
@@ -1244,6 +1345,149 @@ mod tests {
             api_command(config, args, &mut output).await?;
             let api = str::from_utf8(&output)?;
             assert!(api.contains("mode: () -> string"), "{api}");
+            Ok(())
+        })
+    }
+
+    /// Return the PNG file and the line of text of a screenshot.
+    fn image_and_text(result: &CallToolResult) -> (Vec<u8>, &str) {
+        let [ContentBlock::Image(image), ContentBlock::Text(text)] = result.content.as_slice()
+        else {
+            panic!("an image and a text: {result:?}");
+        };
+        assert_eq!(image.mime_type, "image/png");
+        let data = STANDARD.decode(&image.data).expect("base64 image data");
+        (data, &text.text)
+    }
+
+    /// Return a screenshot request that runs `source` first.
+    fn after(source: &str) -> ScreenshotRequest {
+        ScreenshotRequest {
+            source: Some(source.to_owned()),
+            screen: Some(ScreenSize {
+                width: 12,
+                height: 3,
+            }),
+            ..ScreenshotRequest::default()
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_screenshot_shows_the_frame_after_its_source() -> Result<()> {
+        let (session, _, peer) = factory_session().await?;
+        let proxy = CanopyctlMcpServer {
+            sessions: manager_with_session(session).await?,
+        };
+        let result = proxy.screenshot(ScreenshotRequest::default()).await?;
+        let (data, text) = image_and_text(&result);
+        assert_eq!(text, "120x40 cells, 1560x1120 pixels");
+        let image = image::load_from_memory(&data)?;
+        assert_eq!((image.width(), image.height()), (1560, 1120));
+
+        let blank = proxy.screenshot(after("")).await?;
+        let (blank, text) = image_and_text(&blank);
+        assert_eq!(text, "12x3 cells, 156x84 pixels");
+        let pressed = proxy.screenshot(after("canopy.send_key(\"x\")")).await?;
+        let (pressed, _) = image_and_text(&pressed);
+        assert!(blank != pressed, "the key press shows");
+        for source in [
+            "--!strict\ncanopy.send_key(\"x\") -- press",
+            "(canopy.send_key)(\"x\")",
+            // Not every path returns, and the two values differ in type.
+            "canopy.send_key(\"x\")\n\
+             if canopy.mode() == \"\" then return 1 end\n\
+             if canopy.mode() == \"other\" then return \"two\" end\n\
+             canopy.send_key(\"x\")",
+        ] {
+            let result = proxy.screenshot(after(source)).await?;
+            assert!(image_and_text(&result).0 == pressed, "{source}");
+        }
+        peer.abort();
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_screenshot_of_a_failing_source_returns_its_report() -> Result<()> {
+        let (session, _, peer) = factory_session().await?;
+        let proxy = CanopyctlMcpServer {
+            sessions: manager_with_session(session).await?,
+        };
+        for (source, position) in [
+            ("return unknownValue", (1, 8)),
+            ("local one = 1\nlocal text: string = one", (2, 22)),
+        ] {
+            let result = proxy.screenshot(after(source)).await?;
+            assert!(result.is_error(), "{source}");
+            let report = result.extract_as::<EvalReport>(ToolResultMode::Structured)?;
+            let positions: Vec<_> = report
+                .diagnostics
+                .iter()
+                .map(|diagnostic| (diagnostic.line, diagnostic.column))
+                .collect();
+            assert_eq!(positions, [position], "{source}");
+        }
+
+        let result = proxy
+            .screenshot(after("canopy.log(\"before\")\nerror(\"boom\")"))
+            .await?;
+        assert!(result.is_error());
+        assert!(
+            !result
+                .content
+                .iter()
+                .any(|block| matches!(block, ContentBlock::Image(_))),
+            "a failure has no image"
+        );
+        let report = result.extract_as::<EvalReport>(ToolResultMode::Structured)?;
+        assert_eq!(report.logs, ["before"]);
+        let message = &report.error().context("the source fails")?.message;
+        assert!(message.contains("canopy:2: boom"), "{message}");
+        peer.abort();
+        Ok(())
+    }
+
+    #[test]
+    fn a_screenshot_names_the_characters_that_its_font_lacks() -> Result<()> {
+        let result = draw_frame(&serde_json::json!({
+            "width": 2,
+            "height": 1,
+            "styles": [{ "fg": "#ffffff", "bg": "#000000" }],
+            "rows": [[{ "text": "界", "style": 0, "cells": 2 }]],
+        }))?;
+        assert_eq!(
+            image_and_text(&result).1,
+            "2x1 cells, 26x28 pixels; the screenshot font lacks 界"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_screenshot_of_a_live_app_draws_it_as_it_is() -> Result<()> {
+        serve_live(&mut contracts::app()?, async |socket| {
+            let config = LoadedConfig::from_toml("", Path::new("."));
+            let proxy = CanopyctlMcpServer {
+                sessions: Arc::new(SessionManager::new(config)),
+            };
+            proxy.sessions.connect_live(&socket).await?;
+            let before = proxy.screenshot(ScreenshotRequest::default()).await?;
+            let (before, text) = image_and_text(&before);
+            assert_eq!(text, "12x3 cells, 156x84 pixels");
+            let pressed = proxy.screenshot(after("canopy.send_key(\"x\")")).await?;
+            let (pressed, _) = image_and_text(&pressed);
+            assert!(before != pressed, "the key press shows");
+            let kept = proxy.screenshot(ScreenshotRequest::default()).await?;
+            assert!(
+                image_and_text(&kept).0 == pressed,
+                "the app keeps its state"
+            );
+
+            let resized = proxy
+                .screenshot(ScreenshotRequest {
+                    screen: Some(ScreenSize::default()),
+                    ..ScreenshotRequest::default()
+                })
+                .await?;
+            assert!(resized.is_error(), "a live app keeps its size");
             Ok(())
         })
     }
