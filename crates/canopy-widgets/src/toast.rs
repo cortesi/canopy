@@ -412,6 +412,8 @@ mod tests {
         assert_eq!(row_of(&harness, "second"), 8, "{:?}", rows(&harness));
 
         harness.with_unique(|_: &mut BandApp, ctx| ctx.set_hidden(band, false))?;
+        harness.render()?;
+        assert_eq!(row_of(&harness, "second"), 4, "{:?}", rows(&harness));
         harness.with_unique(|_: &mut BandApp, ctx| Root::set_toast_floor(ctx, None))?;
         harness.render()?;
         assert_eq!(

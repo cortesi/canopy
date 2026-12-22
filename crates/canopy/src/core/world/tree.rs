@@ -147,6 +147,10 @@ impl Core {
         let current = self.nodes.require_mut(node)?;
         if current.floor != floor {
             current.floor = floor;
+            if floor.is_none() {
+                current.floor_inset = 0;
+                current.layout = current.effective_layout(current.base_layout)?;
+            }
             self.invalidate(crate::Invalidation::Layout);
         }
         Ok(())
