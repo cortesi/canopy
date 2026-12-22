@@ -232,13 +232,13 @@ the search runs, then what the search found. The built-in themes give the text
 a quiet colour and no ground, so the row takes the ground of the pane that
 holds it.
 
-Custom lists can paint their selected row with `roles::selection(active)`. A list
-on `canopy_widgets::rows::Rows` finds that row by `VisibleRow::selected`.
+Custom lists can paint their selected row with `roles::selection(active)`.
 It returns `selection` or `selection/dimmed`, both supplied by the built-in
 themes. Usually `active` is `context.is_focused()`. A composite that routes
 keys through an owner must instead use that owner's actual active part. Being
 an ancestor of the focused field does not make the result list active.
-Unselected rows keep their normal item styles.
+Unselected rows keep their normal item styles. In a list on
+`canopy_widgets::rows::Rows`, `VisibleRow::selected` names the selected row.
 
 `Picker` follows this pattern for its filter and list. Its list uses the
 shared selection role, and its filter is an `Input` the list lights while it
