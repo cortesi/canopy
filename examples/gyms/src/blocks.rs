@@ -4,9 +4,13 @@
 use std::time::Duration;
 
 use canopy::{
-    CanopyBuilder, Context, Register, Setup, Widget, derive_commands, error::Result, layout::Layout,
+    CanopyBuilder, Context, Register, Setup, Widget, derive_commands, error::Result,
+    layout::Layout, runtime::PollLifetime,
 };
-use canopy_markdown::{Markdown, MarkdownOptions, Mode};
+use canopy_markdown::{
+    Markdown, MarkdownOptions, Mode,
+    host::{EventKind, ReaderEvent, ReaderEvents},
+};
 use canopy_widgets::{
     Text,
     editor::{EditMode, EditorConfig},
@@ -46,6 +50,8 @@ fn reader<R>(
 pub struct BlocksGym {
     /// The host's own copy of the text.
     text: String,
+    /// The edits that the reader sends.
+    edits: Option<ReaderEvents>,
     /// The edits the host applied.
     applied: usize,
     /// Whether the host locks the blocks.
@@ -64,6 +70,7 @@ impl BlocksGym {
     pub fn new() -> Self {
         Self {
             text: DOCUMENT.to_owned(),
+            edits: None,
             applied: 0,
             locked: false,
         }
@@ -71,13 +78,16 @@ impl BlocksGym {
 
     /// Apply the reader's edits to the host's copy, and show the count.
     fn take_edits(&mut self, ctx: &mut dyn Context) -> Result<()> {
-        let edits = reader(ctx, |md, _| Ok(md.take_edits()))?;
-        if edits.is_empty() {
-            return Ok(());
+        let applied = self.applied;
+        let events = self.edits.as_ref().map(ReaderEvents::take);
+        for event in events.into_iter().flatten() {
+            if let ReaderEvent::Edit(edit) = event {
+                self.text.replace_range(edit.range, &edit.text);
+                self.applied += 1;
+            }
         }
-        for edit in edits {
-            self.text.replace_range(edit.range, &edit.text);
-            self.applied += 1;
+        if self.applied == applied {
+            return Ok(());
         }
         self.show_status(ctx)
     }
@@ -155,14 +165,15 @@ impl Widget for BlocksGym {
             coalesce: Duration::ZERO,
             ..MarkdownOptions::default()
         };
-        let node =
-            ctx.add_slot::<ReaderSlot>(ctx.node_id(), Markdown::new(self.text.clone(), options)?)?;
+        let mut reader = Markdown::new(self.text.clone(), options)?;
+        self.edits = Some(reader.serve(&[EventKind::Edit], ctx.wake_handle(PollLifetime::Node)?));
+        let node = ctx.add_slot::<ReaderSlot>(ctx.node_id(), reader)?;
         ctx.set_layout_override(node, flex_row(1))?;
         self.show_status(ctx)
     }
     fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {
         self.take_edits(ctx)?;
-        Ok(Some(Duration::from_millis(16)))
+        Ok(None)
     }
 }
 

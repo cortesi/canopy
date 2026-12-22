@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use canopy::{ScriptEnum, runtime::NodeWakeHandle};
+use canopy::ScriptEnum;
 use canopy_widgets::editor::{EditorConfig, LineNumbers, WrapMode};
 
 use crate::{
@@ -51,10 +51,6 @@ pub struct MarkdownOptions {
     /// Shared preparation service. Clone this option across readers. The
     /// default starts its workers when the first reader registers with it.
     pub executor: MarkdownExecutor,
-    /// Optional host wake after an accepted publication changes displayed
-    /// content, search, view, or preparation failure, and whenever a host
-    /// request is ready to take. Queries never wake it.
-    pub publication_wake: Option<NodeWakeHandle>,
     /// Initial representation of a new document.
     pub initial_view: ViewType,
     /// The rendered view's resting mode, which a new document starts in and
@@ -93,25 +89,14 @@ pub struct MarkdownOptions {
     pub cache_limit: usize,
     /// Maximum automatic highlighting per source document.
     pub syntax_limit: usize,
-    /// Maximum copies in preparation and followed links awaiting a reply,
-    /// together.
-    pub action_limit: usize,
     /// Maximum bytes of one copied payload.
     pub copy_limit: usize,
     /// Time for coalescing replaceable source and geometry requests.
     pub coalesce: Duration,
-    /// Enable requests to follow relative, `file:`, and wiki links. The host
-    /// finds and services them.
-    pub local_links: bool,
     /// Follow a link as soon as it is activated, instead of inspecting its
     /// destination first. A link that cannot be followed still opens the
     /// inspector.
     pub follow_links: bool,
-    /// Request resources from the host, which supplies them: the images of
-    /// image blocks, the notes of `![[note]]` embeds, and whether each local
-    /// link names anything. Without it, image and embed blocks show their
-    /// text, and every link shows alike.
-    pub resources: bool,
     /// Base URL for resolving relative destinations. With one, relative links
     /// resolve to URLs rather than to host documents.
     pub base_url: Option<String>,
@@ -126,7 +111,6 @@ impl Default for MarkdownOptions {
     fn default() -> Self {
         Self {
             executor: MarkdownExecutor::default(),
-            publication_wake: None,
             initial_view: ViewType::Rendered,
             resting_mode: Mode::Scroll,
             block_editor: None,
@@ -142,12 +126,9 @@ impl Default for MarkdownOptions {
             parse_limits: ParseLimits::default(),
             cache_limit: 32 * 1024 * 1024,
             syntax_limit: 256 * 1024,
-            action_limit: 16,
             copy_limit: 4 * 1024 * 1024,
             coalesce: Duration::from_millis(33),
-            local_links: false,
             follow_links: false,
-            resources: false,
             base_url: None,
             status_row: true,
         }

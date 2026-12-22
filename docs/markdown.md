@@ -184,16 +184,10 @@ that is not ready. A copy over `MarkdownOptions::copy_limit` bytes is refused
 whole. The table inspector copies its cells at once, as a `TableView` on its own
 does.
 
-Only a local link needs the host: a wikilink, a `file:` URL, or a relative path
-when the reader has no `base_url`. A host that sets
-`MarkdownOptions::local_links` takes the links with `take_requests(limit)`,
-follows each once, and calls `complete_request` with success, rejection, or
-failure. Keep the request ID through asynchronous host work. The reader ignores
-duplicate replies and replies for replaced documents. A link waits for the
-copies before it, because the host can replace the document to follow it.
-Without `local_links`, the inspector shows where a local link leads, and cannot
-follow it. Parsing, painting, switching, and link inspection never copy or
-follow anything.
+Only a local link needs a host: a wikilink, a `file:` URL, or a relative path
+when the reader has no `base_url`. "Serve a reader" below says how a host takes
+it. Parsing, painting, switching, and link inspection never copy or follow
+anything.
 
 The built-in search field matches case-sensitive literal text. A host with its
 own search field, such as fh, sets `external_search` and drives the reader as
@@ -227,9 +221,51 @@ the table's matches too. Source keeps no place, and does not jump until the
 reader activates a match. Local fragment and footnote jumps keep a return
 position.
 
-Hosts with a separate search or status bar can set `publication_wake` to their
-node's wake handle. Accepted publications and view changes then refresh host
-state without a polling delay. Read-only queries do not generate wakes.
+## Serve a reader
+
+A reader sends events to its hosts. `Markdown::serve` takes the kinds of event
+that a host wants, and the wake handle of the host's node. It returns a
+`ReaderEvents`, which the host keeps, and whose `take` returns the events that
+wait, oldest first. A host can call `serve` before it mounts the reader.
+
+| Kind | An event | With no host |
+| --- | --- | --- |
+| `Edit` | A `BlockEdit`, which the host applies to its own copy of the text | The text changes, and the reader records nothing |
+| `Follow` | A local link that the user followed | The inspector shows where a local link leads, and cannot follow it |
+| `Resource` | An image, the note of an `![[embed]]`, or a check of whether a local link names anything | Images and embeds show their text, and every link shows alike |
+| `Jump` | The position that a jump within the document left, for the host's own history | The reader records nothing |
+
+The reader wakes the host for each of its events. It also wakes every host for
+each publication: a layout, matches, a change of view, or a failure. So a host
+with its own search or status bar refreshes it without a timer. Read-only
+queries do not wake a host.
+
+One host at a time takes a kind, and several hosts can share a reader. A later
+`serve` takes its kinds from the host before, which can still take the events
+that wait for it. A host that drops its `ReaderEvents` ends its kinds.
+
+A followed link and a resource request each have an id, which the host answers
+with `Markdown::reply`. Keep the id through asynchronous work. The reader
+ignores a second answer, and an answer for a replaced document.
+
+| Reply | To a followed link | To a link check | To an image or a note |
+| --- | --- | --- | --- |
+| `Found` | The action ends | The link shows as live | The block says "nothing to show" |
+| `Missing` | An error notice, "nothing named PATH" | The link shows faint | The block says "not found" |
+| `Image`, `Text` | As `Found` | As `Found` | The block shows the image, or the section of the note that the link's anchor names |
+| `Refused` | A warning notice with the reason | As `Found` | The block says the reason |
+| `Failed` | An error notice with the reason | As `Found` | The block says the reason |
+
+The reader asks for each resource once, when a Rendered layout first needs it,
+and never asks for a remote one. `recheck_resources` asks again for the
+resources that the host picks, by kind and destination, as when files change.
+What shows stays until the new answers come. A followed link waits for the
+copies before it, because the host can replace the document to follow it.
+
+At most 16 copies and followed links wait together, and 32 jumps. At most 8
+resource requests wait, and a document asks for at most 512. `replace` removes
+the waiting events of the old document, except the edits. An edit of the text
+removes the followed links and the jumps.
 
 ## Edit units
 
@@ -357,14 +393,15 @@ notice as an info notice, so the user learns why
 nothing happened. A refused `apply_edit` returns its error to the host and
 shows nothing.
 
-A commit with changes records a `BlockEdit`: the epoch of the text that its
-range addresses, the byte range, and the new text. A commit with no change
-records nothing. `apply_edit` makes the same edit with no editor, for a
-host that edits a block another way, such as by voice. An edit of an old epoch, a range off character boundaries or across a
-CRLF pair, or a text past the source limit changes nothing and returns an
-error. The host takes the edits with `take_edits` and applies each to its
-own copy of the text, in order. The publication wake says that an edit
-waits. `accepted_source` returns the reader's text, with every edit in it.
+A commit with changes sends a `BlockEdit` to the host that takes `Edit` events:
+the epoch of the text that its range addresses, the byte range, and the new
+text. A commit with no change sends nothing. `apply_edit` makes the same edit
+with no editor, for a host that edits a block another way, such as by voice. An
+edit of an old epoch, a range off character boundaries or across a CRLF pair, or
+a text past the source limit changes nothing and returns an error. The host
+applies each edit to its own copy of the text, in order. An edit waits for its
+host even when the dispatch that made it fails. `accepted_source` returns the
+reader's text, with every edit in it.
 
 An edit does not go through `replace`. The reader takes the new text as a
 new epoch, but keeps the frame on screen: the editor, or the rendered rows
@@ -379,8 +416,7 @@ parses and lays out the whole document again.
 ## Bounds and automation
 
 Options bound accepted source, semantic nodes/depth/table cells, automatic syntax
-work, search results, waiting copies and local links, copied payloads, and
-inactive layout caches. An oversized inactive layout is evicted while semantic
+work, search results, copied payloads, and inactive layout caches. An oversized inactive layout is evicted while semantic
 identity and view positions are retained. The cache budget is separate from active
 source, semantic models, Editor buffers, in-flight jobs, inspectors, and host
 payloads.
@@ -415,7 +451,7 @@ The `testing` feature shares Proptest strategies with other tests: a grammar
 of documents, hostile edits, and the parser's spec examples. Its `check_units`
 and `check_edit` check the invariants of edit units against a slow reference,
 and `EditCheck` checks a direct edit through a reader: its refusals, its new
-text, the edit it records, and the block cursor's new place. The fuzz
+text, the edit it sends, and the block cursor's new place. The fuzz
 targets `markdown_units` and `markdown_edit` run these checks on any text,
 with `cargo xtask fuzz TARGET`, from seeds of the spec examples and of the
 regressions of the property tests. Its `Schedule` drives a harness with the manual

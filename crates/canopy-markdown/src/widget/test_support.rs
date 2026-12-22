@@ -6,13 +6,15 @@ use canopy::{
     error::Result,
     input::key::Key,
     layout::{Direction, Layout, LayoutOverride},
+    runtime::PollLifetime,
     testing::harness::{Harness, HarnessBuilder},
 };
 
 use super::Markdown;
 use crate::{
+    BlockEdit, ReaderPosition,
     executor::ManualExecutor,
-    host::{Resource, ResourceRequest},
+    host::{EventKind, FollowRequest, ReaderEvent, ReaderEvents, Reply, ResourceRequest},
 };
 
 /// A harness builder over `root` that runs the reader's default bindings.
@@ -80,34 +82,77 @@ pub(super) fn press(harness: &mut Harness, key: &str) {
     service(harness);
 }
 
-/// Take the reader's requests for resources.
-pub(super) fn take_resources(harness: &mut Harness) -> Vec<ResourceRequest> {
-    harness.with_root_widget(|reader: &mut Markdown| reader.take_resource_requests())
+/// Take events of `kinds` from the reader, whose own wake stands in for that
+/// of a host.
+pub(super) fn serve(harness: &mut Harness, kinds: &[EventKind]) -> ReaderEvents {
+    reader(harness, |reader, ctx| {
+        Ok(reader.serve(kinds, ctx.wake_handle(PollLifetime::Node)?))
+    })
 }
 
-/// Supply each resource as the answer to the request of its id, in one call
-/// into the reader.
-pub(super) fn answer(harness: &mut Harness, answers: impl IntoIterator<Item = (u64, Resource)>) {
+/// Take what waits in `events`, which are all of the kind that `pick` picks.
+fn take<T>(events: &ReaderEvents, pick: impl Fn(ReaderEvent) -> Option<T>) -> Vec<T> {
+    events
+        .take()
+        .into_iter()
+        .map(|event| pick(event).expect("an event of another kind"))
+        .collect()
+}
+
+/// Take the edits that wait, and nothing else.
+pub(super) fn take_edits(events: &ReaderEvents) -> Vec<BlockEdit> {
+    take(events, |event| match event {
+        ReaderEvent::Edit(edit) => Some(edit),
+        _ => None,
+    })
+}
+
+/// Take the followed links that wait, and nothing else.
+pub(super) fn take_follows(events: &ReaderEvents) -> Vec<FollowRequest> {
+    take(events, |event| match event {
+        ReaderEvent::Follow(request) => Some(request),
+        _ => None,
+    })
+}
+
+/// Take the jumps that wait, and nothing else.
+pub(super) fn take_jumps(events: &ReaderEvents) -> Vec<ReaderPosition> {
+    take(events, |event| match event {
+        ReaderEvent::Jump(position) => Some(position),
+        _ => None,
+    })
+}
+
+/// Take the resource requests that wait, and nothing else.
+pub(super) fn take_resources(events: &ReaderEvents) -> Vec<ResourceRequest> {
+    take(events, |event| match event {
+        ReaderEvent::Resource(request) => Some(request),
+        _ => None,
+    })
+}
+
+/// Answer the request of each id, in one call into the reader.
+pub(super) fn answer(harness: &mut Harness, answers: impl IntoIterator<Item = (u64, Reply)>) {
     reader(harness, |reader, ctx| {
-        for (id, resource) in answers {
-            reader.supply_resource(ctx, id, resource)?;
+        for (id, reply) in answers {
+            reader.reply(ctx, id, reply)?;
         }
         Ok(())
     });
 }
 
-/// Answer each request of the reader as found until it asks for nothing
+/// Answer each resource request as found until the reader asks for nothing
 /// more, and return the destinations that it asked for.
-pub(super) fn drain_resources(harness: &mut Harness) -> Vec<String> {
+pub(super) fn drain_resources(harness: &mut Harness, events: &ReaderEvents) -> Vec<String> {
     let mut asked = Vec::new();
     loop {
-        let requests = take_resources(harness);
+        let requests = take_resources(events);
         if requests.is_empty() {
             return asked;
         }
         answer(
             harness,
-            requests.iter().map(|request| (request.id, Resource::Found)),
+            requests.iter().map(|request| (request.id, Reply::Found)),
         );
         asked.extend(requests.into_iter().map(|request| request.destination));
     }

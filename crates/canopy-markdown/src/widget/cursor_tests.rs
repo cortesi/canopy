@@ -8,7 +8,7 @@ use canopy_widgets::editor::{EditMode, EditorConfig};
 use proptest::{collection::vec, option, prelude::*};
 
 use super::{
-    test_support::{Readers, builder, press, service, settle},
+    test_support::{Readers, builder, press, serve, service, settle, take_edits},
     *,
 };
 use crate::{
@@ -1426,9 +1426,7 @@ fn step(
                 harness.key('x').unwrap();
                 service(harness);
             }
-            let edits = |harness: &mut Harness| {
-                harness.with_root_widget(|reader: &mut Markdown| reader.take_edits().len())
-            };
+            let events = serve(harness, &[EventKind::Edit]);
             if *commit {
                 press(harness, "Escape");
             } else {
@@ -1441,7 +1439,7 @@ fn step(
             }
             prop_assert!(!harness.with_root_widget(|reader: &mut Markdown| reader.block_open()));
             settle(harness, manual);
-            prop_assert_eq!(edits(harness), usize::from(*commit && *change));
+            prop_assert_eq!(take_edits(&events).len(), usize::from(*commit && *change));
             let waiting = harness.with_root_widget(|reader: &mut Markdown| {
                 reader.slot.shows() || reader.shared.borrow().awaiting()
             });

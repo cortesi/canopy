@@ -15,7 +15,8 @@ use canopy_widgets::image;
 use super::{
     resources::RESOURCE_TOTAL,
     test_support::{
-        Readers, answer, builder, drain_resources, reader, service, settle, take_resources,
+        Readers, answer, builder, drain_resources, reader, serve, service, settle, take_follows,
+        take_jumps, take_resources,
     },
     *,
 };
@@ -629,12 +630,11 @@ fn a_new_text_drops_what_the_old_one_held_and_an_edit_keeps_what_shows() {
     );
     // (the change, whether what the host supplied and the status stay)
     for (edit, stays) in [(false, false), (true, true)] {
-        let (mut harness, manual) = configured(&text, ViewType::Rendered, false, |options| {
-            options.resources = true;
-        });
+        let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
+        let events = serve(&mut harness, &[EventKind::Resource]);
         settle(&mut harness, &manual);
-        let requests = take_resources(&mut harness);
-        answer(&mut harness, [(requests[0].id, Resource::Missing)]);
+        let requests = take_resources(&events);
+        answer(&mut harness, [(requests[0].id, Reply::Missing)]);
         settle(&mut harness, &manual);
         reader(&mut harness, |reader, ctx| {
             reader.next_object(ctx, 1)?;
@@ -662,7 +662,6 @@ fn a_new_text_drops_what_the_old_one_held_and_an_edit_keeps_what_shows() {
             assert_eq!(reader.doc.displayed.is_some(), stays);
             assert_eq!(reader.shared.borrow().presentation.is_some(), stays);
             assert!(reader.doc.return_position.is_none());
-            assert!(reader.take_jumps().is_empty());
             Ok(())
         });
     }
@@ -1444,23 +1443,21 @@ fn failed_inspector_copy_admission_does_not_discard_later_open_or_close() {
 
 #[test]
 fn followed_links_open_at_once_and_inspected_links_on_open() {
-    let wiki = HostAction::OpenLocal(LocalLink {
+    let wiki = LocalLink {
         path: "work/verber".into(),
         fragment: Some("Plans".into()),
         wiki: true,
-    });
+    };
     for follow in [true, false] {
         let (mut harness, manual) = configured(
             "[[work/verber#Plans|Verber]] and [site](https://example.com)\n",
             ViewType::Rendered,
             false,
-            |options| {
-                options.local_links = true;
-                options.follow_links = follow;
-            },
+            |options| options.follow_links = follow,
         );
+        let events = serve(&mut harness, &[EventKind::Follow]);
         settle(&mut harness, &manual);
-        let mut requests = Vec::new();
+        let mut links = Vec::new();
         for _ in 0..2 {
             harness
                 .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -1482,15 +1479,13 @@ fn followed_links_open_at_once_and_inspected_links_on_open() {
                     .unwrap();
                 service(&mut harness);
             }
-            requests.extend(harness.with_root_widget(|reader: &mut Markdown| {
-                reader
-                    .take_requests(10)
+            links.extend(
+                take_follows(&events)
                     .into_iter()
-                    .map(|request| request.action)
-                    .collect::<Vec<_>>()
-            }));
+                    .map(|request| request.link),
+            );
         }
-        assert_eq!(requests, slice::from_ref(&wiki), "follow {follow}");
+        assert_eq!(links, slice::from_ref(&wiki), "follow {follow}");
         assert_eq!(
             harness.canopy.desktop_log().opened,
             ["https://example.com/"],
@@ -1512,17 +1507,15 @@ fn a_copy_reaches_the_clipboard_once_its_text_is_ready() {
     let text = "α\r\n\tend\n";
     let (mut harness, manual) = fixture(text, ViewType::Source, false);
     settle(&mut harness, &manual);
-    // The first copy frees its slot, so one slot is enough for both.
-    harness.with_root_widget(|reader: &mut Markdown| reader.options.action_limit = 1);
+    // The first copy frees its slot, so a second one after it has a slot too.
     for copies in 1..=2 {
         let held = hold_copy(&mut harness, &manual);
         service(&mut harness);
         assert_eq!(copied(&harness).len(), copies - 1);
-        reader(&mut harness, |reader, ctx| {
-            assert_eq!(reader.action_status(), "Copying");
-            assert!(reader.copy_source(ctx).is_err(), "the slot is taken");
-            Ok(())
-        });
+        assert_eq!(
+            harness.with_root_widget(|reader: &mut Markdown| reader.action_status()),
+            "Copying"
+        );
         held.finish();
         service(&mut harness);
         assert_eq!(copied(&harness), vec![Clip::from(text); copies]);
@@ -1585,35 +1578,38 @@ fn a_mail_link_opens() {
 
 #[test]
 fn the_answer_of_the_host_to_a_followed_link_is_its_status() {
+    let missing = Some((NoticeLevel::Error, "nothing named other.md"));
     let refused = Some((NoticeLevel::Warning, "not here"));
     let failed = Some((NoticeLevel::Error, "gone"));
-    for (outcome, status, notice) in [
-        (HostOutcome::Success, "Done", None),
+    for (reply, status, notice) in [
+        (Reply::Found, "Done", None),
+        (Reply::Text("text".into()), "Done", None),
+        (Reply::Image(two_tone()), "Done", None),
+        (Reply::Missing, "Failed: nothing named other.md", missing),
         (
-            HostOutcome::Rejected("not here".into()),
+            Reply::Refused("not here".into()),
             "Rejected: not here",
             refused,
         ),
-        (HostOutcome::Failed("gone".into()), "Failed: gone", failed),
+        (Reply::Failed("gone".into()), "Failed: gone", failed),
     ] {
         for replaced in [false, true] {
             let (mut harness, manual) =
                 configured("[next](other.md)\n", ViewType::Rendered, false, |options| {
-                    options.local_links = true;
                     options.follow_links = true;
                 });
+            let events = serve(&mut harness, &[EventKind::Follow]);
             settle(&mut harness, &manual);
             // The second answer is a duplicate, which does nothing.
             reader(&mut harness, |reader, ctx| {
                 reader.activate(ctx)?;
                 assert_eq!(reader.action_status(), "Following");
-                let id = reader.take_requests(8)[0].id;
+                let id = take_follows(&events)[0].id;
                 if replaced {
                     reader.replace(ctx, DocumentInput::Complete("new".into()))?;
                 }
                 for _ in 0..2 {
-                    let outcome = outcome.clone();
-                    reader.complete_request(ctx, HostReply { id, outcome })?;
+                    reader.reply(ctx, id, reply.clone())?;
                 }
                 Ok(())
             });
@@ -1641,9 +1637,9 @@ fn the_answer_of_the_host_to_a_followed_link_is_its_status() {
 fn the_status_shows_the_latest_action_that_goes_on() {
     let (mut harness, manual) =
         configured("[next](other.md)\n", ViewType::Rendered, false, |options| {
-            options.local_links = true;
             options.follow_links = true;
         });
+    let events = serve(&mut harness, &[EventKind::Follow]);
     settle(&mut harness, &manual);
     let status = |harness: &mut Harness| {
         harness.with_root_widget(|reader: &mut Markdown| reader.action_status())
@@ -1660,11 +1656,8 @@ fn the_status_shows_the_latest_action_that_goes_on() {
     service(&mut harness);
     assert_eq!(copied(&harness).len(), 2);
     assert_eq!(status(&mut harness), "Following", "the link goes on");
-    reader(&mut harness, |reader, ctx| {
-        let id = reader.take_requests(8)[0].id;
-        let outcome = HostOutcome::Success;
-        reader.complete_request(ctx, HostReply { id, outcome })
-    });
+    let id = take_follows(&events)[0].id;
+    answer(&mut harness, [(id, Reply::Found)]);
     assert_eq!(status(&mut harness), "Done");
 }
 
@@ -1673,19 +1666,19 @@ fn an_edit_that_cancels_a_followed_link_clears_its_status() {
     for taken in [false, true] {
         let (mut harness, manual) =
             configured("[next](other.md)\n", ViewType::Rendered, false, |options| {
-                options.local_links = true;
                 options.follow_links = true;
             });
+        let events = serve(&mut harness, &[EventKind::Follow]);
         settle(&mut harness, &manual);
         reader(&mut harness, |reader, ctx| {
             reader.activate(ctx)?;
             assert_eq!(reader.action_status(), "Following");
             if taken {
-                assert_eq!(reader.take_requests(8).len(), 1);
+                assert_eq!(take_follows(&events).len(), 1);
             }
             let epoch = reader.epoch();
             reader.apply_edit(ctx, epoch, 0, 0, "New. ".into())?;
-            assert!(reader.take_requests(8).is_empty(), "taken {taken}");
+            assert!(take_follows(&events).is_empty(), "taken {taken}");
             assert_eq!(reader.action_status(), "", "taken {taken}");
             Ok(())
         });
@@ -1758,7 +1751,6 @@ fn a_local_link_waits_for_the_copy_before_it() {
             MarkdownOptions {
                 executor,
                 external_search: true,
-                local_links: true,
                 follow_links: true,
                 coalesce: Duration::ZERO,
                 ..MarkdownOptions::default()
@@ -1766,23 +1758,15 @@ fn a_local_link_waits_for_the_copy_before_it() {
         )
         .unwrap();
         let polls = Rc::new(Cell::new(0));
-        let mut harness = builder(PublicationHost {
-            reader: Some(reader),
-            polls: polls.clone(),
-        })
-        .register::<Markdown>()
-        .size(40, 8)
-        .build()
-        .unwrap();
+        let mut harness = builder(TestHost::new(reader, &[EventKind::Follow], polls.clone()))
+            .register::<Markdown>()
+            .size(40, 8)
+            .build()
+            .unwrap();
         next_child_work(&mut harness, &manual).finish();
         for _ in 0..2 {
             harness.canopy.turn(TurnInput::Wake).unwrap();
         }
-        let take = |harness: &mut Harness| {
-            harness
-                .with_unique(|reader: &mut Markdown, _| Ok(reader.take_requests(8)))
-                .unwrap()
-        };
         harness
             .with_unique(|reader: &mut Markdown, ctx| {
                 reader.copy_source(ctx)?;
@@ -1792,7 +1776,7 @@ fn a_local_link_waits_for_the_copy_before_it() {
         let held = manual.start_next().expect("the copy of the source");
         harness.canopy.turn(TurnInput::Wake).unwrap();
         // The host would replace the document, which cancels the copy.
-        assert!(take(&mut harness).is_empty(), "fails {fails}");
+        assert!(take_host(&mut harness).is_empty(), "fails {fails}");
         polls.set(0);
         if fails {
             held.fail("late");
@@ -1808,7 +1792,7 @@ fn a_local_link_waits_for_the_copy_before_it() {
         );
         assert_eq!(copied(&harness).len(), usize::from(!fails));
         assert!(
-            matches!(&take(&mut harness)[..], [request] if matches!(&request.action, HostAction::OpenLocal(link) if link.path == "other.md")),
+            matches!(&take_host(&mut harness)[..], [ReaderEvent::Follow(request)] if request.link.path == "other.md"),
             "fails {fails}"
         );
     }
@@ -1849,7 +1833,10 @@ fn local_links_without_host_support_open_the_inspector() {
         .with_root_widget_context(|reader: &mut Markdown, ctx| reader.activate(ctx))
         .unwrap();
     service(&mut harness);
-    assert!(harness.with_root_widget(|reader: &mut Markdown| reader.take_requests(10).is_empty()));
+    assert_eq!(
+        harness.with_root_widget(|reader: &mut Markdown| reader.action_status()),
+        ""
+    );
     assert!(harness.with_unique(|_: &mut Inspector, _| Ok(())).is_ok());
 }
 
@@ -1863,6 +1850,7 @@ fn reveal_anchor_finds_a_heading_by_slug_or_text() {
         ("Missing", false),
     ] {
         let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
+        let events = serve(&mut harness, &[EventKind::Jump]);
         settle(&mut harness, &manual);
         harness
             .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -1873,8 +1861,8 @@ fn reveal_anchor_finds_a_heading_by_slug_or_text() {
         service(&mut harness);
         assert_eq!(harness.tbuf().contains_text("Far Away"), found, "{anchor}");
         // The host keeps its own history, so its reveal is no jump.
+        assert!(take_jumps(&events).is_empty(), "{anchor}");
         harness.with_root_widget(|reader: &mut Markdown| {
-            assert!(reader.take_jumps().is_empty(), "{anchor}");
             assert!(reader.doc.return_position.is_none(), "{anchor}");
         });
     }
@@ -1907,6 +1895,7 @@ fn block_links_reveal_their_block() {
 fn successful_jumps_queue_the_position_they_left() {
     let text = format!("[[#Far]] [[#Missing]]\n\n{}# Far\n", "Line.\n\n".repeat(40));
     let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
+    let events = serve(&mut harness, &[EventKind::Jump]);
     settle(&mut harness, &manual);
     let start = harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| reader.position(ctx))
@@ -1921,13 +1910,8 @@ fn successful_jumps_queue_the_position_they_left() {
         service(&mut harness);
     }
     // The heading jump queued where it left; the unknown anchor queued nothing.
-    let jumps = harness.with_root_widget(|reader: &mut Markdown| reader.take_jumps());
-    assert_eq!(jumps, [start]);
-    assert!(
-        harness
-            .with_root_widget(|reader: &mut Markdown| reader.take_jumps())
-            .is_empty()
-    );
+    assert_eq!(take_jumps(&events), [start]);
+    assert!(take_jumps(&events).is_empty(), "each jump goes once");
 }
 
 /// A 64 by 32 image, red on its left half and blue on its right.
@@ -1944,23 +1928,24 @@ pub(super) fn two_tone() -> Arc<image::RgbaImage> {
 #[test]
 fn image_blocks_ask_the_host_and_lay_out_what_it_supplies() {
     let text = "![Local](pics/a.png)\n\n![Remote](https://example.com/b.png)\n\nAfter.\n";
-    for enabled in [false, true] {
-        let (mut harness, manual) = configured(text, ViewType::Rendered, false, |options| {
-            options.resources = enabled;
-        });
+    for served in [false, true] {
+        let (mut harness, manual) = fixture(text, ViewType::Rendered, false);
+        let events = served.then(|| serve(&mut harness, &[EventKind::Resource]));
         settle(&mut harness, &manual);
         // Before the image arrives, its alt text and destination stand in.
         assert!(harness.tbuf().contains_text("Local"));
         assert!(harness.tbuf().contains_text("pics/a.png"));
-        let requests = take_resources(&mut harness);
-        if !enabled {
-            assert!(requests.is_empty());
+        let pending = harness.with_root_widget(|reader: &mut Markdown| reader.resources_pending());
+        assert_eq!(pending, served);
+        let Some(events) = events else {
             continue;
-        }
+        };
+        let requests = take_resources(&events);
         // Only the local image is asked for, and only once.
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].target.path, "pics/a.png");
-        assert!(take_resources(&mut harness).is_empty());
+        service(&mut harness);
+        assert!(take_resources(&events).is_empty());
         let before = harness.with_root_widget(|reader: &mut Markdown| {
             reader
                 .shared
@@ -1973,8 +1958,8 @@ fn image_blocks_ask_the_host_and_lay_out_what_it_supplies() {
         answer(
             &mut harness,
             [
-                (999, Resource::Missing),
-                (requests[0].id, Resource::Image(two_tone())),
+                (999, Reply::Missing),
+                (requests[0].id, Reply::Image(two_tone())),
             ],
         );
         settle(&mut harness, &manual);
@@ -2000,14 +1985,14 @@ fn image_blocks_ask_the_host_and_lay_out_what_it_supplies() {
 #[test]
 fn an_ascii_embed_marks_its_cut_in_ascii() {
     let (mut harness, manual) = configured("![[note]]\n", ViewType::Rendered, false, |o| {
-        o.resources = true;
         o.glyphs = GlyphPreset::Ascii;
     });
+    let events = serve(&mut harness, &[EventKind::Resource]);
     harness.canopy.set_screen_size(Size::new(60, 40)).unwrap();
     settle(&mut harness, &manual);
-    let requests = take_resources(&mut harness);
+    let requests = take_resources(&events);
     let note: String = (0..40).map(|line| format!("Line {line}.\n\n")).collect();
-    answer(&mut harness, [(requests[0].id, Resource::Text(note))]);
+    answer(&mut harness, [(requests[0].id, Reply::Text(note))]);
     settle(&mut harness, &manual);
     let screen = harness.screen();
     assert!(screen.contains("| ..."), "{screen}");
@@ -2016,15 +2001,15 @@ fn an_ascii_embed_marks_its_cut_in_ascii() {
 
 #[test]
 fn embeds_show_their_section_and_links_that_name_nothing_show_faint() {
-    let (mut harness, manual) = configured(
+    let (mut harness, manual) = fixture(
         "![[note#Plans]]\n\n[[Gone]] and [[Here]]\n",
         ViewType::Rendered,
         false,
-        |o| o.resources = true,
     );
+    let events = serve(&mut harness, &[EventKind::Resource]);
     harness.canopy.set_screen_size(Size::new(60, 16)).unwrap();
     settle(&mut harness, &manual);
-    let requests = take_resources(&mut harness);
+    let requests = take_resources(&events);
     let kinds: Vec<(ResourceKind, &str)> = requests
         .iter()
         .map(|request| (request.kind, request.target.path.as_str()))
@@ -2042,10 +2027,10 @@ fn embeds_show_their_section_and_links_that_name_nothing_show_faint() {
         [
             (
                 requests[0].id,
-                Resource::Text("# Note\n\n## Plans\n\nShip it.\n\n## Later\n\nNot now.\n".into()),
+                Reply::Text("# Note\n\n## Plans\n\nShip it.\n\n## Later\n\nNot now.\n".into()),
             ),
-            (requests[1].id, Resource::Missing),
-            (requests[2].id, Resource::Found),
+            (requests[1].id, Reply::Missing),
+            (requests[2].id, Reply::Found),
         ],
     );
     settle(&mut harness, &manual);
@@ -2084,21 +2069,19 @@ fn links_past_the_request_bound_settle_without_asking() {
     for i in 0..=RESOURCE_TOTAL {
         text.push_str(&format!("[[n{i}]]\n\n"));
     }
-    let (mut harness, manual) = configured(&text, ViewType::Rendered, false, |o| {
-        o.resources = true;
-    });
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
+    let events = serve(&mut harness, &[EventKind::Resource]);
     settle(&mut harness, &manual);
-    assert_eq!(drain_resources(&mut harness).len(), RESOURCE_TOTAL);
+    assert_eq!(drain_resources(&mut harness, &events).len(), RESOURCE_TOTAL);
     assert!(!harness.with_root_widget(|reader: &mut Markdown| reader.resources_pending()));
 }
 
 #[test]
 fn an_answer_for_a_replaced_document_changes_nothing() {
-    let (mut harness, manual) = configured("[[Gone]]\n", ViewType::Rendered, false, |o| {
-        o.resources = true;
-    });
+    let (mut harness, manual) = fixture("[[Gone]]\n", ViewType::Rendered, false);
+    let events = serve(&mut harness, &[EventKind::Resource]);
     settle(&mut harness, &manual);
-    let old = take_resources(&mut harness);
+    let old = take_resources(&events);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
             reader
@@ -2107,7 +2090,7 @@ fn an_answer_for_a_replaced_document_changes_nothing() {
         })
         .unwrap();
     settle(&mut harness, &manual);
-    answer(&mut harness, [(old[0].id, Resource::Missing)]);
+    answer(&mut harness, [(old[0].id, Reply::Missing)]);
     settle(&mut harness, &manual);
     assert!(harness.with_root_widget(|reader: &mut Markdown| reader.resources_pending()));
     let missing = harness.with_root_widget(|reader: &mut Markdown| !reader.link_missing("Gone"));
@@ -2116,21 +2099,21 @@ fn an_answer_for_a_replaced_document_changes_nothing() {
 
 #[test]
 fn a_recheck_asks_again_and_keeps_what_shows_until_it_hears() {
-    let (mut harness, manual) = configured(
+    let (mut harness, manual) = fixture(
         "![[note]]\n\n[[Gone]] and [[Here]]\n",
         ViewType::Rendered,
         false,
-        |o| o.resources = true,
     );
+    let events = serve(&mut harness, &[EventKind::Resource]);
     harness.canopy.set_screen_size(Size::new(60, 16)).unwrap();
     settle(&mut harness, &manual);
-    let first = take_resources(&mut harness);
+    let first = take_resources(&events);
     answer(
         &mut harness,
         [
-            (first[0].id, Resource::Text("First text.\n".into())),
-            (first[1].id, Resource::Missing),
-            (first[2].id, Resource::Found),
+            (first[0].id, Reply::Text("First text.\n".into())),
+            (first[1].id, Reply::Missing),
+            (first[2].id, Reply::Found),
         ],
     );
     settle(&mut harness, &manual);
@@ -2138,9 +2121,11 @@ fn a_recheck_asks_again_and_keeps_what_shows_until_it_hears() {
     assert!(harness.tbuf().contains_text("First text."));
     // Links only: the embed is not asked for again.
     harness.with_root_widget(|reader: &mut Markdown| {
-        reader.recheck_resources(&[ResourceKind::Link]);
+        reader
+            .recheck_resources(|kind, _| kind == ResourceKind::Link)
+            .unwrap();
     });
-    let links = take_resources(&mut harness);
+    let links = take_resources(&events);
     assert_eq!(
         links.iter().map(|request| request.kind).collect::<Vec<_>>(),
         [ResourceKind::Link, ResourceKind::Link]
@@ -2151,22 +2136,21 @@ fn a_recheck_asks_again_and_keeps_what_shows_until_it_hears() {
     );
     answer(
         &mut harness,
-        [
-            (links[0].id, Resource::Found),
-            (links[1].id, Resource::Found),
-        ],
+        [(links[0].id, Reply::Found), (links[1].id, Reply::Found)],
     );
     assert!(!harness.with_root_widget(|reader: &mut Markdown| reader.link_missing("Gone")));
     // A changed note shows its new text.
     harness.with_root_widget(|reader: &mut Markdown| {
-        reader.recheck_resources(&[ResourceKind::Note]);
+        reader
+            .recheck_resources(|kind, _| kind == ResourceKind::Note)
+            .unwrap();
     });
-    let notes = take_resources(&mut harness);
+    let notes = take_resources(&events);
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].kind, ResourceKind::Note);
     answer(
         &mut harness,
-        [(notes[0].id, Resource::Text("Second text.\n".into()))],
+        [(notes[0].id, Reply::Text("Second text.\n".into()))],
     );
     settle(&mut harness, &manual);
     assert!(harness.tbuf().contains_text("Second text."));
@@ -2175,26 +2159,27 @@ fn a_recheck_asks_again_and_keeps_what_shows_until_it_hears() {
 
 #[test]
 fn a_recheck_during_a_request_asks_again_after_its_answer() {
-    let (mut harness, manual) = configured("[[Later]]\n", ViewType::Rendered, false, |o| {
-        o.resources = true
-    });
+    let (mut harness, manual) = fixture("[[Later]]\n", ViewType::Rendered, false);
+    let events = serve(&mut harness, &[EventKind::Resource]);
     settle(&mut harness, &manual);
-    let first = take_resources(&mut harness);
+    let first = take_resources(&events);
     assert_eq!(first.len(), 1);
     // The files change while the check is on its way.
     harness.with_root_widget(|reader: &mut Markdown| {
-        reader.recheck_resources(&[ResourceKind::Link]);
+        reader
+            .recheck_resources(|kind, _| kind == ResourceKind::Link)
+            .unwrap();
     });
     assert_eq!(
-        take_resources(&mut harness),
+        take_resources(&events),
         [],
         "the check in flight is not asked twice"
     );
-    answer(&mut harness, [(first[0].id, Resource::Missing)]);
+    answer(&mut harness, [(first[0].id, Reply::Missing)]);
     assert!(harness.with_root_widget(|reader: &mut Markdown| reader.link_missing("Later")));
-    let again = take_resources(&mut harness);
+    let again = take_resources(&events);
     assert_eq!(again.len(), 1, "the stale answer is asked for again");
-    answer(&mut harness, [(again[0].id, Resource::Found)]);
+    answer(&mut harness, [(again[0].id, Reply::Found)]);
     assert!(!harness.with_root_widget(|reader: &mut Markdown| reader.link_missing("Later")));
     assert!(!harness.with_root_widget(|reader: &mut Markdown| reader.resources_pending()));
 }
@@ -2208,28 +2193,31 @@ fn a_recheck_counts_only_what_was_asked_toward_the_bound() {
         text.push_str(&format!("[[n{i}]]\n\n"));
     }
     text.push_str("![[late]]\n");
-    let (mut harness, manual) = configured(&text, ViewType::Rendered, false, |o| {
-        o.resources = true;
-    });
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
+    let events = serve(&mut harness, &[EventKind::Resource]);
     settle(&mut harness, &manual);
     assert_eq!(
-        drain_resources(&mut harness).len(),
+        drain_resources(&mut harness, &events).len(),
         RESOURCE_TOTAL,
         "the embed past the bound is skipped"
     );
     harness.with_root_widget(|reader: &mut Markdown| {
-        reader.recheck_resources(&[ResourceKind::Note]);
+        reader
+            .recheck_resources(|kind, _| kind == ResourceKind::Note)
+            .unwrap();
     });
     assert_eq!(
-        drain_resources(&mut harness).len(),
+        drain_resources(&mut harness, &events).len(),
         0,
         "a skipped embed frees nothing"
     );
     harness.with_root_widget(|reader: &mut Markdown| {
-        reader.recheck_resources(&[ResourceKind::Link]);
+        reader
+            .recheck_resources(|kind, _| kind == ResourceKind::Link)
+            .unwrap();
     });
     assert_eq!(
-        drain_resources(&mut harness).len(),
+        drain_resources(&mut harness, &events).len(),
         RESOURCE_TOTAL,
         "the links are asked again"
     );
@@ -2237,27 +2225,30 @@ fn a_recheck_counts_only_what_was_asked_toward_the_bound() {
 
 #[test]
 fn a_named_recheck_asks_again_only_for_its_destinations() {
-    let (mut harness, manual) = configured(
+    let (mut harness, manual) = fixture(
         "![a](img/a.png)\n\n![b](img/b.png)\n\n![c](other/c.png)\n\n[[img/b.png]]\n",
         ViewType::Rendered,
         false,
-        |o| o.resources = true,
     );
+    let events = serve(&mut harness, &[EventKind::Resource]);
     harness.canopy.set_screen_size(Size::new(60, 16)).unwrap();
     settle(&mut harness, &manual);
-    let first = take_resources(&mut harness);
+    let first = take_resources(&events);
     assert_eq!(first.len(), 4);
     answer(
         &mut harness,
-        first.iter().map(|request| (request.id, Resource::Missing)),
+        first.iter().map(|request| (request.id, Reply::Missing)),
     );
     // One directory changed: only its images are asked again. The link to
-    // the same file and the names the document does not use stay as they are.
+    // the same file stays as it is.
     harness.with_root_widget(|reader: &mut Markdown| {
-        reader.recheck_destinations(ResourceKind::Image, ["img/a.png", "img/b.png", "nope.png"]);
-        reader.recheck_destinations(ResourceKind::Note, ["img/a.png"]);
+        reader
+            .recheck_resources(|kind, destination| {
+                kind == ResourceKind::Image && destination.starts_with("img/")
+            })
+            .unwrap();
     });
-    let again = take_resources(&mut harness);
+    let again = take_resources(&events);
     let mut asked: Vec<_> = again
         .iter()
         .map(|request| (request.kind, request.destination.as_str()))
@@ -2270,33 +2261,31 @@ fn a_named_recheck_asks_again_only_for_its_destinations() {
             (ResourceKind::Image, "img/b.png")
         ]
     );
-    assert_eq!(take_resources(&mut harness), [], "each is asked once");
+    assert_eq!(take_resources(&events), [], "each is asked once");
 }
 
 #[test]
 fn a_named_recheck_during_a_request_asks_again_after_its_answer() {
-    let (mut harness, manual) = configured(
-        "[[Later]] and [[Other]]\n",
-        ViewType::Rendered,
-        false,
-        |o| o.resources = true,
-    );
+    let (mut harness, manual) = fixture("[[Later]] and [[Other]]\n", ViewType::Rendered, false);
+    let events = serve(&mut harness, &[EventKind::Resource]);
     settle(&mut harness, &manual);
-    let first = take_resources(&mut harness);
+    let first = take_resources(&events);
     assert_eq!(first.len(), 2);
     harness.with_root_widget(|reader: &mut Markdown| {
-        reader.recheck_destinations(ResourceKind::Link, ["Later"]);
+        reader
+            .recheck_resources(|_, destination| destination == "Later")
+            .unwrap();
     });
     assert_eq!(
-        take_resources(&mut harness),
+        take_resources(&events),
         [],
         "the check in flight is not asked twice"
     );
     answer(
         &mut harness,
-        first.iter().map(|request| (request.id, Resource::Missing)),
+        first.iter().map(|request| (request.id, Reply::Missing)),
     );
-    let again = take_resources(&mut harness);
+    let again = take_resources(&events);
     assert_eq!(
         again
             .iter()
@@ -2314,29 +2303,29 @@ fn a_named_recheck_counts_again_toward_the_bound() {
         text.push_str(&format!("[[n{i}]]\n\n"));
     }
     text.push_str("[[late]]\n");
-    let (mut harness, manual) = configured(&text, ViewType::Rendered, false, |o| {
-        o.resources = true;
-    });
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
+    let events = serve(&mut harness, &[EventKind::Resource]);
     settle(&mut harness, &manual);
-    assert_eq!(drain_resources(&mut harness).len(), RESOURCE_TOTAL);
+    assert_eq!(drain_resources(&mut harness, &events).len(), RESOURCE_TOTAL);
     // The link past the bound was never asked for, so naming it frees
     // nothing. A named answered link frees its own place, and takes it again.
     harness.with_root_widget(|reader: &mut Markdown| {
-        reader.recheck_destinations(ResourceKind::Link, ["late", "n7"]);
+        reader
+            .recheck_resources(|_, destination| ["late", "n7"].contains(&destination))
+            .unwrap();
     });
-    assert_eq!(drain_resources(&mut harness), ["n7"]);
+    assert_eq!(drain_resources(&mut harness, &events), ["n7"]);
 }
 
 #[test]
 fn an_image_takes_its_size_hint_and_follows_on_enter() {
     let (mut harness, manual) = configured("![[pic.png|80]]\n", ViewType::Rendered, false, |o| {
-        o.resources = true;
-        o.local_links = true;
         o.follow_links = true;
     });
+    let events = serve(&mut harness, &[EventKind::Follow, EventKind::Resource]);
     settle(&mut harness, &manual);
-    let id = take_resources(&mut harness)[0].id;
-    answer(&mut harness, [(id, Resource::Image(two_tone()))]);
+    let id = take_resources(&events)[0].id;
+    answer(&mut harness, [(id, Reply::Image(two_tone()))]);
     settle(&mut harness, &manual);
     // 80 pixels at 8 to a column: 10 columns, and 3 rows at the image's
     // aspect.
@@ -2353,24 +2342,17 @@ fn an_image_takes_its_size_hint_and_follows_on_enter() {
         .with_root_widget_context(|reader: &mut Markdown, ctx| reader.activate(ctx))
         .unwrap();
     service(&mut harness);
-    let actions = harness.with_root_widget(|reader: &mut Markdown| reader.take_requests(10));
-    assert!(matches!(
-        &actions[0].action,
-        HostAction::OpenLocal(link) if link.path == "pic.png" && link.wiki
-    ));
+    let link = &take_follows(&events)[0].link;
+    assert!(link.path == "pic.png" && link.wiki, "{link:?}");
 }
 
 #[test]
 fn a_failed_image_shows_why() {
-    let (mut harness, manual) = configured("![Gone](gone.png)\n", ViewType::Rendered, false, |o| {
-        o.resources = true;
-    });
+    let (mut harness, manual) = fixture("![Gone](gone.png)\n", ViewType::Rendered, false);
+    let events = serve(&mut harness, &[EventKind::Resource]);
     settle(&mut harness, &manual);
-    let id = take_resources(&mut harness)[0].id;
-    answer(
-        &mut harness,
-        [(id, Resource::Failed("cannot decode".into()))],
-    );
+    let id = take_resources(&events)[0].id;
+    answer(&mut harness, [(id, Reply::Failed("cannot decode".into()))]);
     settle(&mut harness, &manual);
     assert!(harness.tbuf().contains_text("Gone"));
     assert!(harness.tbuf().contains_text("cannot decode"));
@@ -2413,9 +2395,6 @@ fn copies_and_urls_need_no_host_and_no_other_scheme_opens() {
         service(&mut harness);
         let expected: &[&str] = if opens { &[url] } else { &[] };
         assert_eq!(harness.canopy.desktop_log().opened, expected);
-        assert!(
-            harness.with_root_widget(|reader: &mut Markdown| reader.take_requests(10).is_empty())
-        );
     }
 }
 
@@ -2965,18 +2944,48 @@ fn fixed_status_uses_last_reader_row_and_body_fills_remaining_height() {
     }
 }
 
-struct PublicationHost {
+/// A host over one reader, which polls only when something wakes it.
+struct TestHost {
+    /// The reader to mount.
     reader: Option<Markdown>,
+    /// The kinds of event that the host takes.
+    kinds: &'static [EventKind],
+    /// The events of the mounted reader.
+    events: Option<ReaderEvents>,
+    /// How often the host polled.
     polls: Rc<Cell<usize>>,
 }
 
-impl Widget for PublicationHost {
+impl TestHost {
+    /// A host that takes events of `kinds` from `reader`, and counts its polls
+    /// in `polls`.
+    fn new(reader: Markdown, kinds: &'static [EventKind], polls: Rc<Cell<usize>>) -> Self {
+        Self {
+            reader: Some(reader),
+            kinds,
+            events: None,
+            polls,
+        }
+    }
+}
+
+/// Take the events that wait for the host at the root.
+fn take_host(harness: &mut Harness) -> Vec<ReaderEvent> {
+    harness.with_root_widget(|host: &mut TestHost| {
+        host.events
+            .as_ref()
+            .map(ReaderEvents::take)
+            .unwrap_or_default()
+    })
+}
+
+impl Widget for TestHost {
     fn layout(&self) -> Layout {
         Layout::fill()
     }
     fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
         let mut reader = self.reader.take().expect("unmounted publication reader");
-        reader.options.publication_wake = Some(ctx.wake_handle(PollLifetime::Node)?);
+        self.events = Some(reader.serve(self.kinds, ctx.wake_handle(PollLifetime::Node)?));
         ctx.add_child(ctx.node_id(), reader)?;
         Ok(())
     }
@@ -3007,7 +3016,6 @@ fn a_followed_link_wakes_the_host_to_take_its_request() {
         MarkdownOptions {
             executor,
             external_search: true,
-            local_links: true,
             follow_links: true,
             coalesce: Duration::ZERO,
             ..MarkdownOptions::default()
@@ -3015,14 +3023,11 @@ fn a_followed_link_wakes_the_host_to_take_its_request() {
     )
     .unwrap();
     let polls = Rc::new(Cell::new(0));
-    let mut harness = builder(PublicationHost {
-        reader: Some(reader),
-        polls: polls.clone(),
-    })
-    .register::<Markdown>()
-    .size(40, 8)
-    .build()
-    .unwrap();
+    let mut harness = builder(TestHost::new(reader, &[EventKind::Follow], polls.clone()))
+        .register::<Markdown>()
+        .size(40, 8)
+        .build()
+        .unwrap();
     next_child_work(&mut harness, &manual).finish();
     for _ in 0..2 {
         harness.canopy.turn(TurnInput::Wake).unwrap();
@@ -3037,12 +3042,10 @@ fn a_followed_link_wakes_the_host_to_take_its_request() {
         1,
         "a host that polls only when woken takes the request at once"
     );
-    let requests = harness
-        .with_unique(|reader: &mut Markdown, _| Ok(reader.take_requests(8)))
-        .unwrap();
+    let events = take_host(&mut harness);
     assert!(
-        matches!(&requests[..], [request] if matches!(&request.action, HostAction::OpenLocal(link) if link.path == "other.md")),
-        "{requests:?}"
+        matches!(&events[..], [ReaderEvent::Follow(request)] if request.link.path == "other.md"),
+        "{events:?}"
     );
 }
 
@@ -3060,14 +3063,11 @@ fn accepted_publication_wakes_host_but_stale_results_and_queries_do_not() {
     )
     .unwrap();
     let polls = Rc::new(Cell::new(0));
-    let mut harness = builder(PublicationHost {
-        reader: Some(reader),
-        polls: polls.clone(),
-    })
-    .register::<Markdown>()
-    .size(40, 8)
-    .build()
-    .unwrap();
+    let mut harness = builder(TestHost::new(reader, &[EventKind::Edit], polls.clone()))
+        .register::<Markdown>()
+        .size(40, 8)
+        .build()
+        .unwrap();
     let old = next_child_work(&mut harness, &manual);
     harness.canopy.turn(TurnInput::Wake).unwrap();
     polls.set(0);
@@ -3350,14 +3350,11 @@ fn an_item_is_what_interact_or_a_selection_chose() {
         },
     )
     .unwrap();
-    let mut harness = builder(PublicationHost {
-        reader: Some(reader),
-        polls: Rc::new(Cell::new(0)),
-    })
-    .register::<Markdown>()
-    .size(40, 8)
-    .build()
-    .unwrap();
+    let mut harness = builder(TestHost::new(reader, &[EventKind::Edit], Rc::default()))
+        .register::<Markdown>()
+        .size(40, 8)
+        .build()
+        .unwrap();
     next_child_work(&mut harness, &manual).finish();
     for _ in 0..2 {
         harness.canopy.turn(TurnInput::Wake).unwrap();

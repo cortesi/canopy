@@ -8,9 +8,10 @@
 
 //! Interactive Markdown reading and exact source viewing for Canopy.
 //!
-//! The host supplies text, and finds the documents that local links name. The
-//! reader copies, and opens URLs, through the runtime, and only when the user
-//! asks. Parsing, preparation, and publication never perform external actions.
+//! A host supplies text, and takes the reader's events: the edits of the text,
+//! and requests for the documents that local links name. The reader copies, and
+//! opens URLs, through the runtime, and only when the user asks. Parsing,
+//! preparation, and publication never perform external actions.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -127,9 +128,9 @@ impl Markdown {
     pub fn append_block(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Replace bytes `from..to` of the text of `epoch` with `text`, as a
-    /// commit of the block editor does, and record the edit. The view stays
-    /// rendered, and once the new text's layout shows, the cursor marks the
-    /// unit at `from`, on the screen row of the unit that held it.
+    /// commit of the block editor does, and send the edit to the host. The view
+    /// stays rendered, and once the new text's layout shows, the cursor marks
+    /// the unit at `from`, on the screen row of the unit that held it.
     ///
     /// An edit of an old epoch, a range off character boundaries or across a
     /// CRLF pair, a text past the source limit, a locked reader, and an open
@@ -194,14 +195,6 @@ impl Markdown {
     /// shows. A commit with no change records nothing. While the host locks
     /// blocks, it shows the lock's notice.
     pub fn commit_block(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
-
-    /// Take the host's answer to a followed link. Duplicate replies, and those
-    /// for a replaced document, are ignored.
-    pub fn complete_request(
-        &mut self,
-        ctx: &mut dyn Context,
-        reply: HostReply,
-    ) -> canopy::error::Result<()>;
 
     /// Copy the item [`Self::has_item`] finds. With none, copy nothing.
     pub fn copy_item(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
@@ -334,22 +327,14 @@ impl Markdown {
     /// geometry.
     pub fn ready(&self) -> bool;
 
-    /// Ask the host again for the displayed document's resources of `kind`
-    /// at `destinations`, as [`Self::recheck_resources`] does for every
-    /// resource of a kind. A destination names a resource as its
-    /// [`ResourceRequest::destination`] did. A destination the document does
-    /// not request is ignored.
-    pub fn recheck_destinations<S: AsRef<str>>(
+    /// Ask again for the resources that `stale` picks, by kind and by
+    /// destination as the document writes it, as when the files that they name
+    /// may have appeared, gone, or changed. What the reader shows stays until
+    /// the new answers arrive.
+    pub fn recheck_resources(
         &mut self,
-        kind: ResourceKind,
-        destinations: impl IntoIterator<Item = S>,
-    );
-
-    /// Ask the host again for the displayed document's resources of `kinds`,
-    /// as when the files they name may have appeared, gone, or changed. The
-    /// next [`Self::take_resource_requests`] asks for them; what the reader
-    /// shows stays until their new answers arrive.
-    pub fn recheck_resources(&mut self, kinds: &[ResourceKind]);
+        stale: impl Fn(ResourceKind, &str) -> bool,
+    ) -> canopy::error::Result<()>;
 
     /// Replace the document epoch, retaining host presentation and query
     /// preferences.
@@ -358,6 +343,20 @@ impl Markdown {
         ctx: &mut dyn Context,
         input: DocumentInput,
     ) -> canopy::error::Result<u64>;
+
+    /// Answer the followed link or the resource request `id`, as [`Reply`]
+    /// describes. An answer to an unknown or answered request, or for a
+    /// replaced document, does nothing.
+    ///
+    /// An image lays out again at its own aspect, an embed shows the section
+    /// that its anchor names, or why there is none, and a link that names
+    /// nothing shows faint.
+    pub fn reply(
+        &mut self,
+        ctx: &mut dyn Context,
+        id: u64,
+        reply: Reply,
+    ) -> canopy::error::Result<()>;
 
     /// The requested view while preparation is pending.
     pub fn requested_view_type(&self) -> ViewType;
@@ -444,6 +443,19 @@ impl Markdown {
     /// the block cursor or with no unit.
     pub fn selected_block(&self) -> Option<EditUnit>;
 
+    /// Send events of `kinds`, at least one, to the caller, in place of the
+    /// host that took them before. `wake` wakes the caller for each event, and
+    /// for each publication: a layout, matches, a change of view, or a failure.
+    ///
+    /// The reader sends events for as long as the caller keeps the returned
+    /// [`ReaderEvents`]. A kind that no host takes is a capability that the
+    /// reader does not have, as each [`EventKind`] describes.
+    ///
+    /// A call needs no mounted reader. The events that wait for the host before
+    /// stay in its own [`ReaderEvents`], but the reader asks the caller again,
+    /// under new ids, for the resources that it asked that host for.
+    pub fn serve(&mut self, kinds: &[EventKind], wake: NodeWakeHandle) -> ReaderEvents;
+
     /// Center the reader's content, as [`MarkdownOptions::centered`] says,
     /// without resetting the document.
     pub fn set_centered(
@@ -492,41 +504,6 @@ impl Markdown {
 
     /// Finish typing while retaining the query and its highlights.
     pub fn submit_search(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
-
-    /// Take the host's answer to a resource request. An answer for another
-    /// document, or for an unknown request, changes nothing. An image lays
-    /// out again at its own aspect, an embed shows the section its anchor
-    /// names, a link that names nothing shows faint, and a failure shows its
-    /// reason.
-    pub fn supply_resource(
-        &mut self,
-        ctx: &mut dyn Context,
-        id: u64,
-        resource: Resource,
-    ) -> canopy::error::Result<()>;
-
-    /// Take the edits that the host has not applied, oldest first. The host
-    /// applies each to its own text, in order, before it reads that text
-    /// again. The publication wake says when an edit waits.
-    pub fn take_edits(&mut self) -> Vec<BlockEdit>;
-
-    /// Drain the positions the reader left by its own jumps (fragments,
-    /// block and heading anchors, and footnotes), oldest first.
-    /// The reader keeps at most a few; a host with a history drains them
-    /// each turn.
-    pub fn take_jumps(&mut self) -> Vec<ReaderPosition>;
-
-    /// Take the links that the user followed and that the host has not taken,
-    /// at most `limit`, in order. The host follows each once and replies. A
-    /// link waits for the copies before it.
-    pub fn take_requests(&mut self, limit: usize) -> Vec<HostRequest>;
-
-    /// Drain requests for what the displayed document needs from the host:
-    /// each image block's image, each embed's note, and whether each local
-    /// link names anything, each once per document. Remote images are never
-    /// fetched; they keep their alt text. Without the `resources` option,
-    /// nothing is asked.
-    pub fn take_resource_requests(&mut self) -> Vec<ResourceRequest>;
 
     /// Toggle Source and Rendered; a second invocation cancels a pending
     /// switch.
@@ -989,10 +966,6 @@ pub struct MarkdownOptions {
     /// Shared preparation service. Clone this option across readers. The
     /// default starts its workers when the first reader registers with it.
     pub executor: MarkdownExecutor,
-    /// Optional host wake after an accepted publication changes displayed
-    /// content, search, view, or preparation failure, and whenever a host
-    /// request is ready to take. Queries never wake it.
-    pub publication_wake: Option<NodeWakeHandle>,
     /// Initial representation of a new document.
     pub initial_view: ViewType,
     /// The rendered view's resting mode, which a new document starts in and
@@ -1031,25 +1004,14 @@ pub struct MarkdownOptions {
     pub cache_limit: usize,
     /// Maximum automatic highlighting per source document.
     pub syntax_limit: usize,
-    /// Maximum copies in preparation and followed links awaiting a reply,
-    /// together.
-    pub action_limit: usize,
     /// Maximum bytes of one copied payload.
     pub copy_limit: usize,
     /// Time for coalescing replaceable source and geometry requests.
     pub coalesce: Duration,
-    /// Enable requests to follow relative, `file:`, and wiki links. The host
-    /// finds and services them.
-    pub local_links: bool,
     /// Follow a link as soon as it is activated, instead of inspecting its
     /// destination first. A link that cannot be followed still opens the
     /// inspector.
     pub follow_links: bool,
-    /// Request resources from the host, which supplies them: the images of
-    /// image blocks, the notes of `![[note]]` embeds, and whether each local
-    /// link names anything. Without it, image and embed blocks show their
-    /// text, and every link shows alike.
-    pub resources: bool,
     /// Base URL for resolving relative destinations. With one, relative links
     /// resolve to URLs rather than to host documents.
     pub base_url: Option<String>,
@@ -1844,64 +1806,88 @@ pub mod executor {
 }
 
 pub mod host {
-    //! Host requests and replies.
-    //! What the reader asks its host for: to follow a local link, and to supply
-    //! the resources of the document. The reader copies and opens URLs itself.
+    //! The reader's events and its hosts' replies.
+    //! What passes between a reader and its hosts.
+    //!
+    //! A host takes some kinds of [`ReaderEvent`] with
+    //! [`Markdown::serve`](crate::Markdown::serve), and answers the requests among
+    //! them with a [`Reply`]. The reader copies, and opens URLs, itself.
 
-    /// An effect the embedding application may perform once.
-    #[derive(Clone, Debug, Eq, PartialEq)]
-    pub enum HostAction {
-        /// Follow a link to a document of the host's own, which the host finds.
-        OpenLocal(LocalLink),
+    /// A kind of [`ReaderEvent`], which one host at a time takes.
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub enum EventKind {
+        /// Edits of the text. Without a host, the text changes and the reader
+        /// records nothing.
+        Edit,
+        /// Followed local links. Without a host, a local link opens the
+        /// inspector.
+        Follow,
+        /// Resources of the document. Without a host, image and embed blocks show
+        /// their text, and every link shows alike.
+        Resource,
+        /// Jumps within the document.
+        Jump,
     }
 
-    /// The result of one host request.
+    /// A local link that the user followed.
     #[derive(Clone, Debug, Eq, PartialEq)]
-    pub enum HostOutcome {
-        /// The host performed the action.
-        Success,
-        /// Host policy declined the action.
-        Rejected(String),
-        /// The host attempted the action but it failed.
-        Failed(String),
-    }
-
-    /// A reply to a request that the host has already drained.
-    #[derive(Clone, Debug, Eq, PartialEq)]
-    pub struct HostReply {
-        /// Request being acknowledged.
-        pub id: u64,
-        /// Success, rejection, or failure.
-        pub outcome: HostOutcome,
-    }
-
-    /// A unique host action, frozen at the displayed revision of its activation.
-    #[derive(Clone, Debug, Eq, PartialEq)]
-    pub struct HostRequest {
-        /// Monotonic identifier, not reused on document replacement.
+    pub struct FollowRequest {
+        /// Identifier that the reply names; never reused.
         pub id: u64,
         /// The document epoch at activation.
         pub epoch: u64,
-        /// The displayed source revision at activation.
-        pub revision: u64,
-        /// Selected object identity, if this came from an object.
-        pub object: Option<u64>,
-        /// One complete immutable effect.
-        pub action: HostAction,
+        /// The document of the host's own that the link names.
+        pub link: LocalLink,
     }
 
-    /// The host's answer to a resource request.
+    /// Something that happened in a reader, or that it asks of its host.
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub enum ReaderEvent {
+        /// The reader's text changed. A host that holds a copy of the text applies
+        /// each edit to it, in order, before it reads the copy again.
+        Edit(BlockEdit),
+        /// The user followed a link to a document of the host's own, which the
+        /// host finds. The reader waits for its [`Reply`].
+        Follow(FollowRequest),
+        /// The document needs a resource, which the host supplies in its
+        /// [`Reply`].
+        Resource(ResourceRequest),
+        /// The reader jumped within its document, to a fragment, a heading, a
+        /// block, or a footnote. The position is the one that it left, for the
+        /// host's own history.
+        Jump(ReaderPosition),
+    }
+
+    /// A host's end of a reader. The reader sends its kinds of event for as long
+    /// as the host keeps it.
+    #[derive(Debug)]
+    #[must_use = "the reader sends events only while its host keeps this"]
+    pub struct ReaderEvents {/* private fields */}
+
+    impl ReaderEvents {
+        /// Take the events that wait, oldest first.
+        pub fn take(&self) -> Vec<ReaderEvent>;
+    }
+
+    impl !Send for ReaderEvents {}
+    impl !Sync for ReaderEvents {}
+
+    /// The host's answer to a followed link or a resource request.
     #[derive(Clone, Debug)]
-    pub enum Resource {
+    pub enum Reply {
+        /// What the request names exists. A followed link shows, and a checked
+        /// link is live. It gives an image or a note nothing to show.
+        Found,
+        /// Nothing has the name in the request. A followed link shows an error,
+        /// and a checked link shows faint.
+        Missing,
         /// The image, which the host bounds in size.
         Image(Arc<RgbaImage>),
         /// The note's text, which the host bounds in size.
         Text(String),
-        /// What a link check names exists.
-        Found,
-        /// Nothing the request names exists.
-        Missing,
-        /// The host could not supply it, and why.
+        /// The host's policy declined, and why. A followed link shows a warning.
+        Refused(String),
+        /// The host tried and failed, and why. A followed link shows an error.
         Failed(String),
     }
 
@@ -1918,19 +1904,17 @@ pub mod host {
         Link,
     }
 
-    /// A resource the document needs from the host. Unlike a [`HostAction`], a
-    /// reader may need a resource again, so resources travel on their own
-    /// requests.
+    /// A resource the document needs from the host.
     #[derive(Clone, Debug, Eq, PartialEq)]
     pub struct ResourceRequest {
-        /// Identifier the reply names; never reused.
+        /// Identifier that the reply names; never reused.
         pub id: u64,
         /// The document epoch that needs it.
         pub epoch: u64,
         /// The document of the host's own that holds it.
         pub target: LocalLink,
-        /// The link destination as the document writes it. A host names it to
-        /// [`Markdown::recheck_destinations`](crate::Markdown::recheck_destinations).
+        /// The link destination as the document writes it. A host picks it with
+        /// [`Markdown::recheck_resources`](crate::Markdown::recheck_resources).
         pub destination: String,
         /// What the reader asks for.
         pub kind: ResourceKind,

@@ -5,11 +5,11 @@ use std::{sync::Arc, time::Duration};
 
 use canopy::{
     CanopyBuilder, Context, Register, Setup, Widget, derive_commands, error::Result,
-    layout::Layout, style::themes, tree::ChildSlot,
+    layout::Layout, runtime::PollLifetime, style::themes, tree::ChildSlot,
 };
 use canopy_markdown::{
     DocumentInput, FinishOutcome, Markdown, MarkdownOptions, Mode, ViewType,
-    host::{HostAction, HostOutcome, HostReply, HostRequest, Resource, ResourceKind},
+    host::{EventKind, ReaderEvent, ReaderEvents, Reply, ResourceKind},
     presentation::GlyphPreset,
 };
 use canopy_widgets::{
@@ -76,11 +76,6 @@ canopy.keymap({
     { key = "b", description = "Rest in the block cursor", action = command.markdown_gym.block_cursor() },
 })
 "#;
-/// Followed links taken and answered per collection.
-const REQUEST_BATCH: usize = 16;
-/// Recorded links retained for queries.
-const REQUEST_LOG: usize = 64;
-
 /// Access the mounted document controller in its own context.
 fn reader<R>(
     ctx: &mut dyn Context,
@@ -141,8 +136,12 @@ pub struct MarkdownGym {
     light: bool,
     /// Whether the rendered view rests in the block cursor.
     blocks: bool,
-    /// The local links that the reader followed, oldest first.
-    requests: Vec<HostRequest>,
+    /// The followed links and the resource requests of the mounted reader.
+    events: Option<ReaderEvents>,
+    /// How many local links the reader followed.
+    followed: usize,
+    /// The path of the latest one.
+    last_local: String,
 }
 impl Default for MarkdownGym {
     fn default() -> Self {
@@ -159,15 +158,15 @@ impl MarkdownGym {
             ascii: false,
             light: false,
             blocks: false,
-            requests: Vec::new(),
+            events: None,
+            followed: 0,
+            last_local: String::new(),
         }
     }
 
-    /// Build the options of a reader that asks this gym for every resource.
+    /// Build the options of a new reader.
     fn options(&self) -> MarkdownOptions {
         MarkdownOptions {
-            local_links: true,
-            resources: true,
             base_url: Some("https://example.com/docs/".into()),
             glyphs: if self.ascii {
                 GlyphPreset::Ascii
@@ -190,7 +189,7 @@ impl MarkdownGym {
             self.stream.label(),
             if self.ascii { "ASCII" } else { "Unicode" },
             if self.blocks { " · block cursor" } else { "" },
-            self.requests.len()
+            self.followed
         );
         ctx.with_slot::<StatusSlot, _>(ctx.node_id(), |status, _| {
             status.set_text(text);
@@ -211,12 +210,14 @@ impl MarkdownGym {
         self.set_stream(ctx, stream)
     }
     /// Mount a reader over the complete fixture with the current options and
-    /// region.
-    fn mount_reader(&self, ctx: &mut dyn Context) -> Result<()> {
-        let node = ctx.add_slot::<ReaderSlot>(
-            ctx.node_id(),
-            Markdown::new(FIXTURE.into(), self.options())?,
-        )?;
+    /// region, and serve its links and resources.
+    fn mount_reader(&mut self, ctx: &mut dyn Context) -> Result<()> {
+        let mut reader = Markdown::new(FIXTURE.into(), self.options())?;
+        self.events = Some(reader.serve(
+            &[EventKind::Follow, EventKind::Resource],
+            ctx.wake_handle(PollLifetime::Node)?,
+        ));
+        let node = ctx.add_slot::<ReaderSlot>(ctx.node_id(), reader)?;
         ctx.set_layout_override(node, flex_row(1))
     }
 
@@ -456,54 +457,40 @@ impl MarkdownGym {
     pub fn matches(&self, ctx: &mut dyn Context) -> Result<usize> {
         reader(ctx, |md, _| Ok(md.search_matches()))
     }
-    /// Record each local link that waits, and answer it once.
-    fn collect_host(&mut self, ctx: &mut dyn Context) -> Result<()> {
-        let requests = reader(ctx, |md, ctx| {
-            let requests = md.take_requests(REQUEST_BATCH);
-            for request in &requests {
-                md.complete_request(
-                    ctx,
-                    HostReply {
-                        id: request.id,
-                        outcome: HostOutcome::Success,
-                    },
-                )?;
-            }
-            Ok(requests)
-        })?;
-        if !requests.is_empty() {
-            self.requests.extend(requests);
-            let excess = self.requests.len().saturating_sub(REQUEST_LOG);
-            self.requests.drain(..excess);
-            self.show_status(ctx)?;
+    /// Answer what the reader asks for, without files. The gym records each
+    /// local link, and supplies images with its own landscape, embeds with a
+    /// short note, and link checks with found, except for a link to `Nowhere`.
+    fn serve_reader(&mut self, ctx: &mut dyn Context) -> Result<()> {
+        let events = self.events.as_ref().map(ReaderEvents::take);
+        for event in events.into_iter().flatten() {
+            let (id, reply) = match event {
+                ReaderEvent::Follow(request) => {
+                    self.followed += 1;
+                    self.last_local = request.link.path;
+                    self.show_status(ctx)?;
+                    (request.id, Reply::Found)
+                }
+                ReaderEvent::Resource(request) => {
+                    let reply = match request.kind {
+                        ResourceKind::Image => Reply::Image(landscape()),
+                        ResourceKind::Note => Reply::Text(EMBEDDED_NOTE.into()),
+                        ResourceKind::Link if request.target.path == "Nowhere" => Reply::Missing,
+                        ResourceKind::Link => Reply::Found,
+                    };
+                    (request.id, reply)
+                }
+                // The gym takes no other kind.
+                ReaderEvent::Edit(_) | ReaderEvent::Jump(_) => continue,
+            };
+            reader(ctx, |md, ctx| md.reply(ctx, id, reply))?;
         }
         Ok(())
-    }
-    /// Answer each resource request without files: images with the gym's
-    /// own landscape, embeds with a short note, and link checks with found,
-    /// except for a link to `Nowhere`.
-    fn serve_resources(&self, ctx: &mut dyn Context) -> Result<()> {
-        reader(ctx, |md, ctx| {
-            for request in md.take_resource_requests() {
-                let resource = match request.kind {
-                    ResourceKind::Image => Resource::Image(landscape()),
-                    ResourceKind::Note => Resource::Text(EMBEDDED_NOTE.into()),
-                    ResourceKind::Link if request.target.path == "Nowhere" => Resource::Missing,
-                    ResourceKind::Link => Resource::Found,
-                };
-                md.supply_resource(ctx, request.id, resource)?;
-            }
-            Ok(())
-        })
     }
     #[command]
     /// Path of the latest local link that the reader followed, or an empty
     /// string.
     pub fn last_local(&self) -> String {
-        self.requests.last().map_or(String::new(), |request| {
-            let HostAction::OpenLocal(link) = &request.action;
-            link.path.clone()
-        })
+        self.last_local.clone()
     }
 }
 
@@ -519,9 +506,8 @@ impl Widget for MarkdownGym {
         self.show_status(ctx)
     }
     fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {
-        self.collect_host(ctx)?;
-        self.serve_resources(ctx)?;
-        Ok(Some(Duration::from_millis(16)))
+        self.serve_reader(ctx)?;
+        Ok(None)
     }
 }
 impl Register for MarkdownGym {

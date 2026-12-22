@@ -12,7 +12,7 @@ use crate::{
         BlockKind, DocumentSnapshot, Link, LocalLink, ObjectKind, ParseLimits, ResolvedLink,
         parse_document,
     },
-    host::{Resource, ResourceKind, ResourceRequest},
+    host::{Reply, ResourceKind, ResourceRequest},
     presentation::{EmbedInfo, Supplied},
     source_store::SourceStore,
 };
@@ -131,7 +131,7 @@ impl Resources {
     /// Take the host's answer to request `id`, and return what it changed. An
     /// answer to a request that does not wait changes nothing, and neither
     /// does a link check that finds what the last one did.
-    pub(super) fn answer(&mut self, id: u64, resource: Resource) -> Option<Change> {
+    pub(super) fn answer(&mut self, id: u64, reply: Reply) -> Option<Change> {
         let (key, target) = self.waiting.remove(&id)?;
         if self.states.get(&key) == Some(&State::Requested { again: true }) {
             // A recheck came while this answer was on its way, so the answer
@@ -143,7 +143,7 @@ impl Resources {
         }
         let (kind, destination) = key;
         if kind == ResourceKind::Link {
-            let missing = matches!(resource, Resource::Missing);
+            let missing = matches!(reply, Reply::Missing);
             if missing == self.link_missing(&destination) {
                 return None;
             }
@@ -156,8 +156,8 @@ impl Resources {
             return Some(Change::Links);
         }
         let mut image = None;
-        let embed = match resource {
-            Resource::Image(pixels) => {
+        let embed = match reply {
+            Reply::Image(pixels) => {
                 let info = EmbedInfo::Size {
                     width: pixels.width(),
                     height: pixels.height(),
@@ -165,12 +165,12 @@ impl Resources {
                 image = Some((destination.clone(), pixels));
                 info
             }
-            Resource::Text(text) => {
+            Reply::Text(text) => {
                 EmbedInfo::Text(embedded_section(&text, target.fragment.as_deref()).into())
             }
-            Resource::Missing => EmbedInfo::Failed("not found".into()),
-            Resource::Found => EmbedInfo::Failed("nothing to show".into()),
-            Resource::Failed(reason) => EmbedInfo::Failed(reason),
+            Reply::Missing => EmbedInfo::Failed("not found".into()),
+            Reply::Found => EmbedInfo::Failed("nothing to show".into()),
+            Reply::Refused(reason) | Reply::Failed(reason) => EmbedInfo::Failed(reason),
         };
         Arc::make_mut(&mut self.supplied)
             .embeds
@@ -201,6 +201,16 @@ impl Resources {
                 State::Skipped => true,
             }
         });
+    }
+
+    /// Forget the requests that await an answer, so that a new host is asked
+    /// for the same resources under new ids. A late answer to an old id
+    /// changes nothing.
+    pub(super) fn reask(&mut self) {
+        self.asked = self.asked.saturating_sub(self.waiting.len());
+        self.waiting.clear();
+        self.states
+            .retain(|_, state| !matches!(state, State::Requested { .. }));
     }
 
     /// Whether the host found nothing that a local link to `destination`
@@ -293,7 +303,7 @@ mod tests {
             resources.recheck(|_, _| true);
         }
         if state == "answered" {
-            resources.answer(id, Resource::Found);
+            resources.answer(id, Reply::Found);
         }
         assert_eq!(name(&resources), state);
         (document, resources, id)
@@ -313,13 +323,41 @@ mod tests {
     #[test]
     fn each_event_moves_each_state() {
         // (state, whether it is pending, after a want and what that asks,
-        // after an answer, after a recheck)
-        for (state, pending, (want, asks), answer, recheck) in [
-            ("unasked", true, ("requested", 1), "unasked", "unasked"),
-            ("requested", true, ("requested", 0), "answered", "again"),
-            ("again", true, ("again", 0), "unasked", "again"),
-            ("answered", false, ("answered", 0), "answered", "unasked"),
-            ("skipped", false, ("skipped", 0), "skipped", "skipped"),
+        // after an answer, after a recheck, for a new host)
+        for (state, pending, (want, asks), answer, recheck, reask) in [
+            (
+                "unasked",
+                true,
+                ("requested", 1),
+                "unasked",
+                "unasked",
+                "unasked",
+            ),
+            (
+                "requested",
+                true,
+                ("requested", 0),
+                "answered",
+                "again",
+                "unasked",
+            ),
+            ("again", true, ("again", 0), "unasked", "again", "unasked"),
+            (
+                "answered",
+                false,
+                ("answered", 0),
+                "answered",
+                "unasked",
+                "answered",
+            ),
+            (
+                "skipped",
+                false,
+                ("skipped", 0),
+                "skipped",
+                "skipped",
+                "skipped",
+            ),
         ] {
             let (document, mut resources, mut id) = in_state(state);
             assert_eq!(resources.pending(&document), pending, "{state}");
@@ -328,7 +366,7 @@ mod tests {
             assert_eq!(name(&resources), want, "a want from {state}");
 
             let (_, mut resources, id) = in_state(state);
-            resources.answer(id, Resource::Found);
+            resources.answer(id, Reply::Found);
             assert_eq!(name(&resources), answer, "an answer from {state}");
 
             let (_, mut resources, _) = in_state(state);
@@ -339,6 +377,13 @@ mod tests {
             // What the reader asks for again leaves the bound.
             let counted = usize::from(!matches!(recheck, "unasked" | "skipped"));
             assert_eq!(resources.asked, counted, "a recheck from {state}");
+
+            let (_, mut resources, id) = in_state(state);
+            resources.reask();
+            assert_eq!(name(&resources), reask, "a new host from {state}");
+            let counted = usize::from(!matches!(reask, "unasked" | "skipped"));
+            assert_eq!(resources.asked, counted, "a new host from {state}");
+            assert_eq!(resources.answer(id, Reply::Missing), None);
         }
     }
 
@@ -348,41 +393,49 @@ mod tests {
         let embed = Change::Embed { image: None };
         // (what the document needs, the answer, the change, whether the link
         // is missing, what the embed shows)
-        for (text, resource, change, missing, shows) in [
-            ("[[n]]", Resource::Found, None, false, None),
-            ("[[n]]", Resource::Missing, Some(Change::Links), true, None),
-            ("[[n]]", Resource::Failed("no".into()), None, false, None),
+        for (text, reply, change, missing, shows) in [
+            ("[[n]]", Reply::Found, None, false, None),
+            ("[[n]]", Reply::Missing, Some(Change::Links), true, None),
+            ("[[n]]", Reply::Refused("no".into()), None, false, None),
+            ("[[n]]", Reply::Failed("no".into()), None, false, None),
             (
                 "![[n#B]]",
-                Resource::Text("# A\n\na\n\n# B\n\nb\n".into()),
+                Reply::Text("# A\n\na\n\n# B\n\nb\n".into()),
                 Some(embed.clone()),
                 false,
                 Some(EmbedInfo::Text(["# B".into(), "b".into()].into())),
             ),
             (
                 "![[n]]",
-                Resource::Missing,
+                Reply::Missing,
                 Some(embed.clone()),
                 false,
                 failed("not found"),
             ),
             (
                 "![[n]]",
-                Resource::Found,
+                Reply::Found,
                 Some(embed.clone()),
                 false,
                 failed("nothing to show"),
             ),
             (
                 "![[n]]",
-                Resource::Failed("no".into()),
+                Reply::Refused("not here".into()),
+                Some(embed.clone()),
+                false,
+                failed("not here"),
+            ),
+            (
+                "![[n]]",
+                Reply::Failed("no".into()),
                 Some(embed),
                 false,
                 failed("no"),
             ),
             (
                 "![a](n)",
-                Resource::Image(image()),
+                Reply::Image(image()),
                 Some(Change::Embed {
                     image: Some(("n".into(), image())),
                 }),
@@ -397,9 +450,9 @@ mod tests {
             let mut id = 0;
             let requests = resources.wants(&parse(text), None, &mut id);
             assert_eq!(requests.len(), 1, "{text}");
-            assert_eq!(resources.answer(id + 1, resource.clone()), None);
-            assert_eq!(resources.answer(id, resource.clone()), change, "{text}");
-            assert_eq!(resources.answer(id, resource), None, "a second answer");
+            assert_eq!(resources.answer(id + 1, reply.clone()), None);
+            assert_eq!(resources.answer(id, reply.clone()), change, "{text}");
+            assert_eq!(resources.answer(id, reply), None, "a second answer");
             let destination = &requests[0].destination;
             assert_eq!(resources.link_missing(destination), missing, "{text}");
             let shown = resources.supplied().embeds.get(destination);
@@ -412,18 +465,15 @@ mod tests {
         let document = parse("[[n]]\n");
         let mut resources = Resources::default();
         let mut id = 0;
-        for (resource, change) in [
-            (Resource::Missing, Some(Change::Links)),
-            (Resource::Missing, None),
-            (Resource::Found, Some(Change::Links)),
-            (Resource::Found, None),
+        for (reply, change) in [
+            (Reply::Missing, Some(Change::Links)),
+            (Reply::Missing, None),
+            (Reply::Found, Some(Change::Links)),
+            (Reply::Found, None),
         ] {
             assert_eq!(resources.wants(&document, None, &mut id).len(), 1);
-            assert_eq!(resources.answer(id, resource.clone()), change);
-            assert_eq!(
-                resources.link_missing("n"),
-                matches!(resource, Resource::Missing)
-            );
+            assert_eq!(resources.answer(id, reply.clone()), change);
+            assert_eq!(resources.link_missing("n"), matches!(reply, Reply::Missing));
             resources.recheck(|_, _| true);
         }
     }
@@ -441,7 +491,7 @@ mod tests {
             (8..8 + RESOURCE_LIMIT as u64).collect::<Vec<_>>()
         );
         assert!(resources.wants(&document, None, &mut id).is_empty());
-        resources.answer(first[3].id, Resource::Found);
+        resources.answer(first[3].id, Reply::Found);
         let next = resources.wants(&document, None, &mut id);
         assert_eq!(next.len(), 1);
         assert_eq!(

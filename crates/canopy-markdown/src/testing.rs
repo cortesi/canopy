@@ -11,7 +11,7 @@ use std::{env, fs, io, ops::Range, path::Path, sync::Arc, time::Duration};
 use canopy::{
     Context, NodeId,
     error::Result as CanopyResult,
-    runtime::TurnInput,
+    runtime::{PollLifetime, TurnInput},
     testing::{ManualClock, harness::Harness},
 };
 use proptest::{
@@ -24,6 +24,7 @@ use crate::{
     BlockEdit, DocumentInput, Markdown, MarkdownOptions, Mode,
     document::{DocumentSnapshot, ParseLimits, parse_document},
     executor::{ExecutorOptions, HeldWork, ManualExecutor, MarkdownExecutor},
+    host::{EventKind, ReaderEvent, ReaderEvents},
     source_store::SourceStore,
     units::{EditKind, EditUnit, edit_units, parse_units, replace_own_text, unit_at},
 };
@@ -702,6 +703,8 @@ pub struct EditCheck {
     work: Schedule,
     /// The reader's node.
     reader: NodeId,
+    /// The edits that the reader sends.
+    edits: ReaderEvents,
 }
 
 impl EditCheck {
@@ -721,7 +724,7 @@ impl EditCheck {
         };
         let reader = Markdown::new(String::new(), options).map_err(|error| error.to_string())?;
         let clock = Arc::new(ManualClock::new());
-        let harness = Harness::builder(reader)
+        let mut harness = Harness::builder(reader)
             .register::<Markdown>()
             .script("markdown-defaults", "markdown.default_bindings()")
             .clock(clock.clone())
@@ -731,10 +734,16 @@ impl EditCheck {
         let reader = harness
             .find_nodes("**/markdown")
             .map_err(|error| error.to_string())?[0];
+        let edits = harness
+            .with_root_widget_context(|reader: &mut Markdown, ctx| {
+                Ok(reader.serve(&[EventKind::Edit], ctx.wake_handle(PollLifetime::Node)?))
+            })
+            .map_err(|error| error.to_string())?;
         Ok(Self {
             harness,
             work: Schedule::new(manual, clock),
             reader,
+            edits,
         })
     }
 
@@ -767,7 +776,7 @@ impl EditCheck {
     /// The reader refuses an edit of another epoch, and a range that is
     /// reversed, past the end, off character boundaries, or across a CRLF
     /// pair, and keeps its text. It takes any other edit: its text becomes
-    /// the splice, and it records the edit for the host. Once the new text
+    /// the splice, and it sends the edit to the host. Once the new text
     /// shows, the block cursor marks the unit that holds `from`, or none in a
     /// text without units. The units of the new text keep their invariants.
     pub fn check(
@@ -777,8 +786,8 @@ impl EditCheck {
         to: usize,
         replacement: &str,
     ) -> Result<(), String> {
+        self.edits.take();
         self.reader(|reader, ctx| {
-            reader.take_edits();
             reader
                 .replace(ctx, DocumentInput::Complete(text.to_owned()))
                 .map(|_| ())
@@ -799,8 +808,8 @@ impl EditCheck {
             && !splits_crlf(text, from)
             && !splits_crlf(text, to);
         let taken = edit(self, epoch)?;
-        let (source, edits) =
-            self.reader(|reader, _| Ok((reader.accepted_source(), reader.take_edits())))?;
+        let source = self.reader(|reader, _| Ok(reader.accepted_source()))?;
+        let edits = self.edits.take();
         if !valid {
             if taken.is_ok() {
                 return Err(format!("the reader took the range {from}..{to}"));
@@ -816,13 +825,13 @@ impl EditCheck {
         if *source != *expected {
             return Err(format!("the text is {source:?}, not {expected:?}"));
         }
-        let recorded = BlockEdit {
+        let sent = ReaderEvent::Edit(BlockEdit {
             epoch,
             range: from..to,
             text: replacement.to_owned(),
-        };
-        if edits != [recorded] {
-            return Err(format!("the reader recorded {edits:?}"));
+        });
+        if edits != [sent] {
+            return Err(format!("the reader sent {edits:?}"));
         }
         self.settle("the edited text")?;
         let units = parse_units(&expected);

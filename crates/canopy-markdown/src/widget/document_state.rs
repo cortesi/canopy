@@ -76,9 +76,7 @@ impl DocumentState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        DocumentInput, ViewType, host::Resource, source_store::SourceStore, testing::parse,
-    };
+    use crate::{DocumentInput, ViewType, host::Reply, source_store::SourceStore, testing::parse};
 
     /// A state with a value in every field.
     fn full() -> DocumentState {
@@ -95,7 +93,7 @@ mod tests {
         let mut resources = Resources::default();
         let mut id = 0;
         resources.wants(&document, None, &mut id);
-        resources.answer(id, Resource::Missing);
+        resources.answer(id, Reply::Missing);
         DocumentState {
             switching: Some(Switch {
                 target: ViewType::Source,

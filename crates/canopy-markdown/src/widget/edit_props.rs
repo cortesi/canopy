@@ -12,7 +12,7 @@ use proptest::{collection::vec, prelude::*};
 
 use super::{
     cursor_tests::{marked, view},
-    test_support::{Readers, builder, press, reader},
+    test_support::{Readers, builder, press, reader, serve, take_edits},
     *,
 };
 use crate::{
@@ -101,6 +101,7 @@ proptest! {
         vi in any::<bool>(),
     ) {
         let (mut harness, mut work, node) = clocked(&text, vi, width, height);
+        let events = serve(&mut harness, &[EventKind::Edit]);
         press(&mut harness, "g");
         for _ in 0..steps {
             press(&mut harness, "j");
@@ -143,7 +144,7 @@ proptest! {
         press(&mut harness, "Escape");
         settle(&mut harness, &mut work, node);
         prop_assert!(!reader(&mut harness, |reader, _| Ok(reader.block_open())));
-        prop_assert!(reader(&mut harness, |reader, _| Ok(reader.take_edits())).is_empty());
+        prop_assert!(take_edits(&events).is_empty());
         prop_assert_eq!(text_rows(harness.buf()), text_rows(&before));
         prop_assert!(harness.buf() == &before, "the screen's styles changed");
     }
@@ -253,6 +254,7 @@ proptest! {
         ops in vec(op(), 1..24),
     ) {
         let (mut harness, mut work, node) = clocked(&text, vi, 40, 14);
+        let events = serve(&mut harness, &[EventKind::Edit]);
         let mut copy = text;
         let mut epoch = reader(&mut harness, |reader, _| Ok(reader.epoch()));
         let mut kept = None;
@@ -266,7 +268,7 @@ proptest! {
             if matches!(op, Op::Checkpoint) && now_open {
                 kept = reader(&mut harness, |reader, ctx| Ok(reader.block_draft(ctx)));
             }
-            let edits = reader(&mut harness, |reader, _| Ok(reader.take_edits()));
+            let edits = take_edits(&events);
             if matches!(op, Op::Discard) && open {
                 let kept = kept.clone().unwrap();
                 prop_assert!(edits.len() <= 1);
@@ -304,6 +306,7 @@ proptest! {
         let mut moved = false;
         for direct in [false, true] {
             let (mut harness, mut work, node) = clocked(&text, true, 40, 14);
+            let events = serve(&mut harness, &[EventKind::Edit]);
             for _ in 0..steps {
                 press(&mut harness, "j");
             }
@@ -330,7 +333,7 @@ proptest! {
                 reader(&mut harness, |reader, ctx| reader.commit_block(ctx));
             }
             settle(&mut harness, &mut work, node);
-            let edits = reader(&mut harness, |reader, _| Ok(reader.take_edits()));
+            let edits = take_edits(&events);
             let source = reader(&mut harness, |reader, _| Ok(reader.accepted_source()));
             let selected = reader(&mut harness, |reader, _| Ok(reader.selected_block()));
             let shown = (view(&mut harness), harness.buf().clone());

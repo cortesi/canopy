@@ -6,7 +6,9 @@ use canopy_widgets::editor::{self, EditMode, EditorConfig, TextPosition, ViMode}
 
 use super::{
     cursor_tests::{bar_rows, marked, view},
-    test_support::{answer, builder, press, reader, service, settle, take_resources},
+    test_support::{
+        answer, builder, press, reader, serve, service, settle, take_edits, take_resources,
+    },
     *,
 };
 use crate::{
@@ -121,6 +123,7 @@ fn e_opens_the_editor_on_the_marked_unit_in_place() {
 fn a_commit_with_no_change_leaves_the_screen_and_records_nothing() {
     for mode in [EditMode::Vi, EditMode::Text] {
         let (mut harness, manual) = editing(DOCUMENT, mode, 40, 20);
+        let events = serve(&mut harness, &[EventKind::Edit]);
         settle(&mut harness, &manual);
         press(&mut harness, "j");
         press(&mut harness, "j");
@@ -133,7 +136,7 @@ fn a_commit_with_no_change_leaves_the_screen_and_records_nothing() {
             !reader(&mut harness, |reader, _| Ok(reader.block_open())),
             "{mode:?}"
         );
-        assert!(reader(&mut harness, |reader, _| Ok(reader.take_edits())).is_empty());
+        assert!(take_edits(&events).is_empty());
         assert_eq!(screen(&harness), before, "{mode:?}");
     }
 }
@@ -141,6 +144,7 @@ fn a_commit_with_no_change_leaves_the_screen_and_records_nothing() {
 #[test]
 fn a_commit_records_an_edit_and_keeps_the_unit_on_its_row() {
     let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
+    let events = serve(&mut harness, &[EventKind::Edit]);
     settle(&mut harness, &manual);
     press(&mut harness, "j");
     let (_, rows) = marked(&mut harness).unwrap();
@@ -157,7 +161,7 @@ fn a_commit_records_an_edit_and_keeps_the_unit_on_its_row() {
         source.contains("> alpha line more\n> beta line"),
         "{source}"
     );
-    let edits = reader(&mut harness, |reader, _| Ok(reader.take_edits()));
+    let edits = take_edits(&events);
     let start = DOCUMENT.find("> alpha").unwrap();
     assert_eq!(edits.len(), 1);
     assert_eq!(
@@ -204,6 +208,7 @@ fn a_copied_block_survives_the_delete_that_follows() {
 #[test]
 fn a_discard_asks_first_and_drops_changes_since_the_checkpoint() {
     let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
+    let events = serve(&mut harness, &[EventKind::Edit]);
     settle(&mut harness, &manual);
     press(&mut harness, "e");
     harness.key('A').unwrap();
@@ -227,7 +232,7 @@ fn a_discard_asks_first_and_drops_changes_since_the_checkpoint() {
     press(&mut harness, "d");
     settle(&mut harness, &manual);
     assert!(!reader(&mut harness, |reader, _| Ok(reader.block_open())));
-    let edits = reader(&mut harness, |reader, _| Ok(reader.take_edits()));
+    let edits = take_edits(&events);
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0].text, "## One kept");
     assert!(
@@ -238,11 +243,12 @@ fn a_discard_asks_first_and_drops_changes_since_the_checkpoint() {
 #[test]
 fn a_discard_without_changes_closes_at_once() {
     let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
+    let events = serve(&mut harness, &[EventKind::Edit]);
     settle(&mut harness, &manual);
     press(&mut harness, "e");
     press(&mut harness, "ctrl-x");
     assert!(!reader(&mut harness, |reader, _| Ok(reader.block_open())));
-    assert!(reader(&mut harness, |reader, _| Ok(reader.take_edits())).is_empty());
+    assert!(take_edits(&events).is_empty());
 }
 
 #[test]
@@ -281,6 +287,7 @@ fn the_readers_keys_never_reach_the_editor() {
 #[test]
 fn ctrl_x_is_the_editors_discard_and_a_hosts_key_otherwise() {
     let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
+    let events = serve(&mut harness, &[EventKind::Edit]);
     settle(&mut harness, &manual);
     harness
         .script(r#"canopy.bind({ key = "ctrl-x", description = "Host", action = command.markdown.lock_blocks("Host") })"#)
@@ -305,7 +312,7 @@ fn ctrl_x_is_the_editors_discard_and_a_hosts_key_otherwise() {
     press(&mut harness, "d");
     settle(&mut harness, &manual);
     assert!(!reader(&mut harness, |reader, _| Ok(reader.block_open())));
-    assert!(reader(&mut harness, |reader, _| Ok(reader.take_edits())).is_empty());
+    assert!(take_edits(&events).is_empty());
 }
 
 #[test]
@@ -313,6 +320,7 @@ fn e_does_nothing_in_a_reader_without_a_block_editor() {
     let (mut harness, manual) = editing_with(DOCUMENT, EditMode::Vi, 40, 20, |options| {
         options.block_editor = None;
     });
+    let events = serve(&mut harness, &[EventKind::Edit]);
     settle(&mut harness, &manual);
     let before = screen(&harness);
     for key in ["e", "a", "d"] {
@@ -322,18 +330,19 @@ fn e_does_nothing_in_a_reader_without_a_block_editor() {
     }
     reader(&mut harness, |reader, ctx| reader.edit_block(ctx));
     assert!(!reader(&mut harness, |reader, _| Ok(reader.block_open())));
-    assert!(reader(&mut harness, |reader, _| Ok(reader.take_edits())).is_empty());
+    assert!(take_edits(&events).is_empty());
 }
 
 #[test]
 fn esc_in_text_mode_commits() {
     let (mut harness, manual) = editing(DOCUMENT, EditMode::Text, 40, 20);
+    let events = serve(&mut harness, &[EventKind::Edit]);
     settle(&mut harness, &manual);
     press(&mut harness, "e");
     type_text(&mut harness, "Big ");
     press(&mut harness, "Escape");
     settle(&mut harness, &manual);
-    let edits = reader(&mut harness, |reader, _| Ok(reader.take_edits()));
+    let edits = take_edits(&events);
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0].text, "## Big One");
 }
@@ -344,6 +353,7 @@ fn apply_edit_refuses_what_it_cannot_make() {
     let (mut harness, manual) = editing_with(text, EditMode::Vi, 40, 20, |options| {
         options.source_limit = text.len();
     });
+    let events = serve(&mut harness, &[EventKind::Edit]);
     settle(&mut harness, &manual);
     let epoch = reader(&mut harness, |reader, _| Ok(reader.epoch()));
     let refused = |harness: &mut Harness, epoch: u64, range: Range<usize>, text: &str| {
@@ -373,7 +383,7 @@ fn apply_edit_refuses_what_it_cannot_make() {
     assert!(refused(&mut harness, epoch, 0..3, "ONE"));
     let source = reader(&mut harness, |reader, _| Ok(reader.accepted_source()));
     assert_eq!(&*source, text);
-    assert!(reader(&mut harness, |reader, _| Ok(reader.take_edits())).is_empty());
+    assert!(take_edits(&events).is_empty());
     // Unlocked, it edits.
     reader(&mut harness, |reader, ctx| {
         reader.lock_blocks(None);
@@ -382,15 +392,13 @@ fn apply_edit_refuses_what_it_cannot_make() {
     let source = reader(&mut harness, |reader, _| Ok(reader.accepted_source()));
     assert_eq!(&*source, "ONE\r\ntwo é\r\n");
     settle(&mut harness, &manual);
-    assert_eq!(
-        reader(&mut harness, |reader, _| Ok(reader.take_edits())).len(),
-        1
-    );
+    assert_eq!(take_edits(&events).len(), 1);
 }
 
 #[test]
 fn a_locked_reader_opens_commits_and_discards_nothing() {
     let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
+    let events = serve(&mut harness, &[EventKind::Edit]);
     settle(&mut harness, &manual);
     reader(&mut harness, |reader, _| {
         reader.lock_blocks(Some(LOCKED.into()));
@@ -414,7 +422,7 @@ fn a_locked_reader_opens_commits_and_discards_nothing() {
     reader(&mut harness, |reader, ctx| reader.commit_block(ctx));
     reader(&mut harness, |reader, ctx| reader.discard_block(ctx, true));
     assert!(reader(&mut harness, |reader, _| Ok(reader.block_open())));
-    assert!(reader(&mut harness, |reader, _| Ok(reader.take_edits())).is_empty());
+    assert!(take_edits(&events).is_empty());
 }
 
 #[test]
@@ -441,6 +449,7 @@ fn e_in_a_document_without_units_opens_an_empty_editor_at_the_end() {
 #[test]
 fn a_opens_an_empty_editor_after_the_marked_unit_and_its_commit_adds_a_block() {
     let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
+    let events = serve(&mut harness, &[EventKind::Edit]);
     settle(&mut harness, &manual);
     press(&mut harness, "j");
     let next = super::cursor_tests::extents(&mut harness)[2].start;
@@ -462,7 +471,7 @@ fn a_opens_an_empty_editor_after_the_marked_unit_and_its_commit_adds_a_block() {
     press(&mut harness, "Escape");
     // The new block lies in the quote, after a blank line of it.
     let at = DOCUMENT.find("> beta line").unwrap() + "> beta line".len();
-    let edits = reader(&mut harness, |reader, _| Ok(reader.take_edits()));
+    let edits = take_edits(&events);
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0].range, at..at);
     assert_eq!(edits[0].text, "\n>\n> new words");
@@ -478,6 +487,7 @@ fn a_opens_an_empty_editor_after_the_marked_unit_and_its_commit_adds_a_block() {
 #[test]
 fn d_deletes_the_marked_unit_and_marks_the_next_on_its_row() {
     let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
+    let events = serve(&mut harness, &[EventKind::Edit]);
     settle(&mut harness, &manual);
     press(&mut harness, "j");
     let (_, rows) = marked(&mut harness).unwrap();
@@ -486,7 +496,7 @@ fn d_deletes_the_marked_unit_and_marks_the_next_on_its_row() {
     // One edit drops the quote and the blank line after it.
     let start = DOCUMENT.find("> alpha").unwrap();
     let end = DOCUMENT.find("- item a").unwrap();
-    let edits = reader(&mut harness, |reader, _| Ok(reader.take_edits()));
+    let edits = take_edits(&events);
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0].range, start..end);
     assert_eq!(edits[0].text, "");
@@ -512,6 +522,7 @@ fn d_deletes_the_marked_unit_and_marks_the_next_on_its_row() {
 fn a_blank_new_block_adds_nothing() {
     for mode in [EditMode::Vi, EditMode::Text] {
         let (mut harness, manual) = editing(DOCUMENT, mode, 40, 20);
+        let events = serve(&mut harness, &[EventKind::Edit]);
         settle(&mut harness, &manual);
         press(&mut harness, "j");
         let before = screen(&harness);
@@ -521,7 +532,7 @@ fn a_blank_new_block_adds_nothing() {
         press(&mut harness, "Escape");
         settle(&mut harness, &manual);
         assert!(!reader(&mut harness, |reader, _| Ok(reader.block_open())));
-        assert!(reader(&mut harness, |reader, _| Ok(reader.take_edits())).is_empty());
+        assert!(take_edits(&events).is_empty());
         assert_eq!(screen(&harness), before, "{mode:?}");
     }
 }
@@ -582,6 +593,7 @@ fn a_byte_of_a_new_block_maps_to_its_byte_in_the_source() {
 #[test]
 fn a_new_item_without_its_marker_is_a_paragraph_after_its_item() {
     let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
+    let events = serve(&mut harness, &[EventKind::Edit]);
     settle(&mut harness, &manual);
     press(&mut harness, "j");
     press(&mut harness, "j");
@@ -593,7 +605,7 @@ fn a_new_item_without_its_marker_is_a_paragraph_after_its_item() {
     press(&mut harness, "Escape");
     // The paragraph splits the list, with blank lines around it.
     let at = DOCUMENT.find("- item a").unwrap() + "- item a".len();
-    let edits = reader(&mut harness, |reader, _| Ok(reader.take_edits()));
+    let edits = take_edits(&events);
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0].range, at..at);
     assert_eq!(edits[0].text, "\n\npara\n");
@@ -608,6 +620,7 @@ fn a_new_item_without_its_marker_is_a_paragraph_after_its_item() {
 fn a_new_item_opens_on_its_marker_and_lands_at_the_level_of_its_item() {
     let text = "Intro\n\n1. one\n   - inner\n2. two\n";
     let (mut harness, manual) = editing(text, EditMode::Vi, 40, 20);
+    let events = serve(&mut harness, &[EventKind::Edit]);
     settle(&mut harness, &manual);
     press(&mut harness, "j");
     press(&mut harness, "a");
@@ -621,7 +634,7 @@ fn a_new_item_opens_on_its_marker_and_lands_at_the_level_of_its_item() {
     press(&mut harness, "Escape");
     // The item follows the nested list of its item, at its level.
     let at = text.find("   - inner").unwrap() + "   - inner".len();
-    let edits = reader(&mut harness, |reader, _| Ok(reader.take_edits()));
+    let edits = take_edits(&events);
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0].range, at..at);
     assert_eq!(edits[0].text, "\n2. new");
@@ -979,14 +992,13 @@ fn the_scrollbar_hides_while_the_editor_is_open() {
 #[test]
 fn the_rows_around_the_editor_keep_their_images() {
     let text = "![Local](pics/a.png)\n\nAfter.\n";
-    let (mut harness, manual) = editing_with(text, EditMode::Vi, 40, 20, |options| {
-        options.resources = true;
-    });
+    let (mut harness, manual) = editing(text, EditMode::Vi, 40, 20);
+    let events = serve(&mut harness, &[EventKind::Resource]);
     settle(&mut harness, &manual);
-    let requests = take_resources(&mut harness);
+    let requests = take_resources(&events);
     answer(
         &mut harness,
-        [(requests[0].id, Resource::Image(super::tests::two_tone()))],
+        [(requests[0].id, Reply::Image(super::tests::two_tone()))],
     );
     settle(&mut harness, &manual);
     press(&mut harness, "j");
@@ -1011,14 +1023,13 @@ fn the_rows_around_the_editor_keep_their_images() {
 #[test]
 fn a_commit_keeps_the_images() {
     let text = "![Local](pics/a.png)\n\nAfter.\n";
-    let (mut harness, manual) = editing_with(text, EditMode::Vi, 40, 20, |options| {
-        options.resources = true;
-    });
+    let (mut harness, manual) = editing(text, EditMode::Vi, 40, 20);
+    let events = serve(&mut harness, &[EventKind::Resource]);
     settle(&mut harness, &manual);
-    let requests = take_resources(&mut harness);
+    let requests = take_resources(&events);
     answer(
         &mut harness,
-        [(requests[0].id, Resource::Image(super::tests::two_tone()))],
+        [(requests[0].id, Reply::Image(super::tests::two_tone()))],
     );
     settle(&mut harness, &manual);
     press(&mut harness, "j");
@@ -1042,7 +1053,7 @@ fn a_commit_keeps_the_images() {
     // The new text keeps the image that the host supplied, and asks for
     // nothing again.
     assert_eq!(image(&harness), before);
-    assert!(take_resources(&mut harness).is_empty());
+    assert!(take_resources(&events).is_empty());
 }
 
 #[test]
@@ -1217,6 +1228,7 @@ fn a_document_that_is_still_arriving_cannot_be_edited() {
 #[test]
 fn each_change_the_lock_refuses_shows_its_notice() {
     let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
+    let events = serve(&mut harness, &[EventKind::Edit]);
     settle(&mut harness, &manual);
     // The number of times the lock's notice has shown.
     let shown = |harness: &Harness| -> u32 {
@@ -1238,7 +1250,7 @@ fn each_change_the_lock_refuses_shows_its_notice() {
     lock(&mut harness, Some(LOCKED));
     press(&mut harness, "d");
     assert_eq!(shown(&harness), 1, "d");
-    assert!(reader(&mut harness, |reader, _| Ok(reader.take_edits())).is_empty());
+    assert!(take_edits(&events).is_empty());
     lock(&mut harness, None);
     lock(&mut harness, Some(LOCKED));
     press(&mut harness, "e");
@@ -1275,15 +1287,13 @@ fn each_change_the_lock_refuses_shows_its_notice() {
     press(&mut harness, "Escape");
     settle(&mut harness, &manual);
     assert_eq!(shown(&harness), 7);
-    assert_eq!(
-        reader(&mut harness, |reader, _| Ok(reader.take_edits())).len(),
-        1
-    );
+    assert_eq!(take_edits(&events).len(), 1);
 }
 
 #[test]
 fn keys_after_a_commit_reach_the_reader_until_its_layout_shows() {
     let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
+    let events = serve(&mut harness, &[EventKind::Edit]);
     settle(&mut harness, &manual);
     press(&mut harness, "e");
     harness.key('A').unwrap();
@@ -1308,7 +1318,7 @@ fn keys_after_a_commit_reach_the_reader_until_its_layout_shows() {
     assert_eq!(text, "## One new");
     assert!(focused, "the rendered view holds the focus");
     settle(&mut harness, &manual);
-    let edits = reader(&mut harness, |reader, _| Ok(reader.take_edits()));
+    let edits = take_edits(&events);
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0].text, "## One new");
     assert!(
@@ -1389,6 +1399,7 @@ fn regression_select_block_at_leaves_an_open_slot_on_its_unit() {
 #[test]
 fn regression_a_failed_commit_gives_back_block_steps() {
     let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
+    let events = serve(&mut harness, &[EventKind::Edit]);
     settle(&mut harness, &manual);
     commit_held(&mut harness);
     service(&mut harness);
@@ -1401,7 +1412,7 @@ fn regression_a_failed_commit_gives_back_block_steps() {
     assert_eq!(marked(&mut harness).map(|(unit, _)| unit), Some(1));
     let source = reader(&mut harness, |reader, _| Ok(reader.accepted_source()));
     assert!(source.starts_with("## One new\n"), "{source:?}");
-    let edits = reader(&mut harness, |reader, _| Ok(reader.take_edits()));
+    let edits = take_edits(&events);
     assert_eq!(edits.len(), 1);
 }
 
@@ -1457,6 +1468,7 @@ fn escape_on_a_committed_slot_clears_a_selection() {
 #[test]
 fn repeated_direct_edits_while_a_layout_waits_land_in_order() {
     let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
+    let events = serve(&mut harness, &[EventKind::Edit]);
     settle(&mut harness, &manual);
     press(&mut harness, "j");
     press(&mut harness, "j");
@@ -1472,7 +1484,7 @@ fn repeated_direct_edits_while_a_layout_waits_land_in_order() {
         service(&mut harness);
     }
     settle(&mut harness, &manual);
-    let edits = reader(&mut harness, |reader, _| Ok(reader.take_edits()));
+    let edits = take_edits(&events);
     assert_eq!(edits.len(), 2);
     let source = reader(&mut harness, |reader, _| Ok(reader.accepted_source()));
     assert!(source.contains("- item AB\n"), "{source:?}");
