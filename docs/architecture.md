@@ -29,7 +29,7 @@ and `rgb!`. Everything else lives in the module that owns its concept:
 | `canopy::render` | `Render` (including `Render::spans` and `Render::spans_over`), `RenderBackend`, `NopBackend`, `TermBuf`, `Cell`, `RenderLimits`, and `cursor` |
 | `canopy::runtime` | `TurnInput`, `TurnOutcome`, `TurnError`, published frames (`FrameId`, `FrameSnapshot`, `NodeSnapshot`, `WidgetSemantics`), polls and wakes (`PollLifetime`, `NodeWakeHandle`), background work (`Watch`, `wake_channel`, `request_slot`), and notices |
 | `canopy::script` | Evaluation (`EvalRequest`, `EvalTicket`, `EvalOutcome`), automation, the script journal, trust, and fixtures |
-| `canopy::commands` | Command metadata, calls (`CommandCall::with_arg`), typed callbacks (`Callback`), and arguments |
+| `canopy::commands` | Command metadata, calls (`CommandCall`), typed callbacks (`Callback`), and arguments |
 | `canopy::style` | Style maps, `PartialStyle`, colors, effects, shared part `roles`, and `themes` with its `Palette` |
 | `canopy::desktop` | The clipboard and the browser: `Clip`, the `Desktop` service, and the `DesktopLog` |
 | `canopy::text` | Styled text (`Span`, `SpanLine`), `width`, `cell_width`, truncation (`Truncate`), word wrapping (`wrap`, `wrap_with`, `WrapOptions`), grapheme slicing, and grapheme iteration (`graphemes`, `grapheme_indices`), which skips Unicode segmentation between ASCII characters |

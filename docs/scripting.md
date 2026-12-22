@@ -398,7 +398,7 @@ binding with the same tier, input, and path. `Setup::keys(group, path)` installs
 a table of framework keys that share a group and a path. A `CommandCall` holds
 the command id, its arguments, and an optional target.
 `CommandCall::with_target` sets exact, relative, or focus targeting, and a
-Button, List, or native binding keeps it with the stored call. A call without a
+Button or a native binding keeps it with the stored call. A call without a
 target resolves from its origin: the dispatching node, or the node where a
 binding wins.
 

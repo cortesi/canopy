@@ -1365,14 +1365,6 @@ pub mod commands {
         /// has none.
         pub fn target_or(&self, origin: NodeId) -> CommandTarget;
 
-        /// Return this call with one more argument: appended last to positional
-        /// arguments, or stored under `name` among named ones.
-        ///
-        /// A widget that notifies an owner through a stored call uses this to
-        /// pass what changed, such as a row index or a field's value.
-        #[must_use]
-        pub fn with_arg(&self, name: &str, value: impl ToArgValue) -> Self;
-
         /// Bind this call to a target policy.
         #[must_use]
         pub fn with_target(self, target: CommandTarget) -> Self;
