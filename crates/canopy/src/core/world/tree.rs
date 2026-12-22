@@ -24,6 +24,7 @@ use crate::{
     layout::LayoutOverride,
     path::Path,
     runtime::PollLifetime,
+    style::effects::Effect,
     widget::Widget,
 };
 
@@ -1097,6 +1098,28 @@ impl Core {
         } else {
             Ok(ChangeOutcome::Unchanged)
         }
+    }
+
+    /// Set the style effect that `key` owns on a node, or remove it with
+    /// `None`. A replacement keeps the place of the key in the order.
+    pub(crate) fn set_effect(
+        &mut self,
+        node: NodeId,
+        key: &'static str,
+        effect: Option<Effect>,
+    ) -> Result<()> {
+        let effects = &mut self.nodes.require_mut(node)?.effects;
+        let index = effects.iter().position(|(owner, _)| *owner == key);
+        match (index, effect) {
+            (Some(index), Some(effect)) => effects[index].1 = effect,
+            (Some(index), None) => {
+                effects.remove(index);
+            }
+            (None, Some(effect)) => effects.push((key, effect)),
+            (None, None) => return Ok(()),
+        }
+        self.invalidate(crate::Invalidation::Paint);
+        Ok(())
     }
 
     /// Return the path for a node relative to a root.

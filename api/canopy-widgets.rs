@@ -1102,11 +1102,11 @@ pub struct Container {/* private fields */}
 impl Container {
     /// Fill the available space and center each child on both axes, overlapped.
     ///
-    /// For a dimmed overlay, push an effect on the background content with
-    /// `c.push_effect(background_id, effects::brightness(0.5))`. The centered
-    /// content stays at full brightness because it is a sibling of the dimmed
-    /// content, not a descendant. Insert it inside a parent that uses `Stack`
-    /// layout so it can overlay the existing view.
+    /// For a dimmed overlay, set `effects::brightness(0.5)` on the background
+    /// content with `Context::set_effect`. The centered content stays at full
+    /// brightness because it is a sibling of the dimmed content, not a
+    /// descendant. Insert it inside a parent that uses `Stack` layout so it can
+    /// overlay the existing view.
     pub fn center() -> Self;
 
     /// Fill the available space and stack children in a column.

@@ -29,7 +29,7 @@ use crate::{
     input::{FrameworkBindingGroup, ModalBindings, ModalOptions},
     layout::{Layout, LayoutOverride, Measurement},
     path::Path,
-    style::themes,
+    style::{effects, effects::Effect, themes},
     widget::{Mount, Widget},
 };
 
@@ -2077,4 +2077,80 @@ fn a_retained_composite_mounts_again_after_a_sibling_fails_its_edit() -> Result<
     assert_eq!(core.nodes[composite].children, vec![rebuilt]);
     assert!(core.is_attached_to_root(rebuilt));
     core.validate_invariants()
+}
+
+/// Return the effects of `node` as pairs of a key and the identity of its
+/// effect, in the order in which they apply.
+fn effects_of(core: &Core, node: NodeId) -> Vec<(&'static str, *const ())> {
+    core.nodes[node]
+        .effects
+        .iter()
+        .map(|(key, effect)| (*key, Arc::as_ptr(effect).cast()))
+        .collect()
+}
+
+#[test]
+fn each_key_owns_one_effect_and_keeps_its_place() -> Result<()> {
+    fn id(effect: &Effect) -> *const () {
+        Arc::as_ptr(effect).cast()
+    }
+
+    let (mut core, first, second) = two_focusable_root_children()?;
+    let [shade, dim, dimmer] = [0.8, 0.5, 0.2].map(effects::brightness);
+    core.set_effect(first, "shade", Some(Arc::clone(&shade)))?;
+    core.set_effect(first, "dim", Some(Arc::clone(&dim)))?;
+    assert_eq!(
+        effects_of(&core, first),
+        [("shade", id(&shade)), ("dim", id(&dim))]
+    );
+    assert!(effects_of(&core, second).is_empty());
+
+    // A replacement takes the place of the effect that it replaces.
+    core.set_effect(first, "shade", Some(Arc::clone(&dimmer)))?;
+    assert_eq!(
+        effects_of(&core, first),
+        [("shade", id(&dimmer)), ("dim", id(&dim))]
+    );
+
+    // One owner removes its effect and leaves the other. A key set again
+    // goes last.
+    core.set_effect(first, "shade", None)?;
+    assert_eq!(effects_of(&core, first), [("dim", id(&dim))]);
+    core.set_effect(first, "shade", Some(Arc::clone(&shade)))?;
+    assert_eq!(
+        effects_of(&core, first),
+        [("dim", id(&dim)), ("shade", id(&shade))]
+    );
+
+    // A hidden or detached node keeps its effects, and takes new ones.
+    core.set_hidden(first, true)?;
+    core.detach(first)?;
+    core.set_effect(first, "dim", None)?;
+    assert_eq!(effects_of(&core, first), [("shade", id(&shade))]);
+
+    core.remove_subtree(first)?;
+    for effect in [Some(dim), None] {
+        assert!(matches!(
+            core.set_effect(first, "dim", effect),
+            Err(Error::NodeNotFound(node)) if node == first
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failed_edit_restores_the_effects() -> Result<()> {
+    let (mut core, first, _) = two_focusable_root_children()?;
+    core.set_effect(first, "shade", Some(effects::brightness(0.8)))?;
+    core.set_effect(first, "dim", Some(effects::brightness(0.5)))?;
+    let before = effects_of(&core, first);
+    let failed: Result<()> = core.with_tree_edit("abandoned effects", |core| {
+        core.set_effect(first, "shade", None)?;
+        core.set_effect(first, "dim", Some(effects::invert_rgb()))?;
+        core.set_effect(first, "bold", Some(effects::bold()))?;
+        Err(Error::Invalid("abandoned".into()))
+    });
+    assert!(failed.is_err());
+    assert_eq!(effects_of(&core, first), before);
+    Ok(())
 }

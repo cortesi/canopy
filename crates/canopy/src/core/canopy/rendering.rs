@@ -200,7 +200,9 @@ impl Canopy {
 
         let saved_len = traversal.effect_stack.len();
 
-        traversal.effect_stack.extend(node.effects.iter().cloned());
+        traversal
+            .effect_stack
+            .extend(node.effects.iter().map(|(_, effect)| Arc::clone(effect)));
         traversal
             .effect_stack
             .extend(self.core.modal_effects_for(node_id));

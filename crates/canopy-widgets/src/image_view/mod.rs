@@ -819,15 +819,16 @@ mod tests {
         Color::Rgb { r, g, b }
     }
 
-    /// An application whose root holds an image view, on a ground.
-    fn app(view: ImageView, ground: Color, effects: Vec<Effect>) -> Result<Canopy> {
+    /// An application whose root holds an image view, on a ground, with
+    /// `effects` under their keys.
+    fn app(view: ImageView, ground: Color, effects: Vec<(&'static str, Effect)>) -> Result<Canopy> {
         let mut canopy = CanopyBuilder::new().build()?;
         canopy.style_mut().rules().bg("background", ground).apply();
         canopy.with_root_context(|ctx| {
             ctx.set_layout_override(ctx.node_id(), Layout::fill().into())?;
             let _ = ctx.add_child(ctx.node_id(), view)?;
-            for effect in effects {
-                ctx.push_effect(ctx.node_id(), effect)?;
+            for (key, effect) in effects {
+                ctx.set_effect(ctx.node_id(), key, Some(effect))?;
             }
             Ok(())
         })?;
@@ -1203,7 +1204,7 @@ mod tests {
         })
     }
 
-    fn render_effect_image(effects: Vec<Effect>) -> Result<TermBuf> {
+    fn render_effect_image(effects: Vec<(&'static str, Effect)>) -> Result<TermBuf> {
         // A black ground under the half-covered pixel.
         let canopy = app(ImageView::new(&effect_image()), Color::Black, effects)?;
         let mut harness = Harness::from_canopy(canopy, Size::new(2, 1))?;
@@ -1214,7 +1215,10 @@ mod tests {
     #[test]
     fn effects_act_on_both_colors_of_each_cell_after_compositing() -> Result<()> {
         let plain = render_effect_image(vec![])?;
-        let dimmed = render_effect_image(vec![effects::brightness(0.5), effects::bold()])?;
+        let dimmed = render_effect_image(vec![
+            ("test.dim", effects::brightness(0.5)),
+            ("test.bold", effects::bold()),
+        ])?;
         let dim = |color: Color| {
             effects::brightness(0.5)
                 .apply(Style {
@@ -1270,7 +1274,7 @@ mod tests {
 
     #[test]
     fn an_effect_that_replaces_the_foreground_recolors_the_whole_image() -> Result<()> {
-        let buf = render_effect_image(vec![Arc::new(PixelGradient)])?;
+        let buf = render_effect_image(vec![("test.gradient", Arc::new(PixelGradient))])?;
         for x in 0..2 {
             let cell = buf.get(Point { x, y: 0 }).expect("pixel cell");
             assert_eq!((cell.style.fg, cell.style.bg), (Color::Blue, Color::Blue));
@@ -1452,8 +1456,7 @@ mod tests {
         assert_eq!(matches(&mut harness), 1);
         // A dim acts after the cache, so it matches nothing either.
         harness.canopy.with_root_context(|ctx| {
-            ctx.push_effect(ctx.node_id(), effects::brightness(0.5))?;
-            Ok(())
+            ctx.set_effect(ctx.node_id(), "test.dim", Some(effects::brightness(0.5)))
         })?;
         harness.render()?;
         assert_eq!(matches(&mut harness), 1);

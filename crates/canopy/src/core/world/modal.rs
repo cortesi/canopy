@@ -679,7 +679,7 @@ mod tests {
             core.set_focus(tree.a_a)?;
             core.capture_mouse(tree.a_a)?;
             let ordinary = effects::brightness(0.8);
-            core.nodes[tree.a].effects.push(Arc::clone(&ordinary));
+            core.set_effect(tree.a, "test.ordinary", Some(Arc::clone(&ordinary)))?;
             let outer = core.open_modal(ModalOptions {
                 owner: tree.root,
                 modal: tree.b,
@@ -715,7 +715,7 @@ mod tests {
             assert!(core.nodes[tree.b_b].hidden);
             assert!(core.modal_effects_for(tree.a).is_empty());
             assert_eq!(core.nodes[tree.a].effects.len(), 1);
-            assert!(Arc::ptr_eq(&ordinary, &core.nodes[tree.a].effects[0]));
+            assert!(Arc::ptr_eq(&ordinary, &core.nodes[tree.a].effects[0].1));
             core.close_modal_after_dispatch(outer)?;
             Ok(())
         })

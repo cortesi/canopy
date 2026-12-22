@@ -1087,24 +1087,22 @@ impl dyn Context + '_ {
         this.core.leave_mode(mode, this.node_id)
     }
 
-    /// Add an effect to a node that will be applied during rendering.
-    /// Effects stack and inherit through the tree.
-    pub fn push_effect(&mut self, node: impl Into<NodeId>, effect: Effect) -> Result<()> {
-        let core = self.core_mut();
-        core.nodes.require_mut(node.into())?.effects.push(effect);
-        core.invalidate(crate::Invalidation::Paint);
-        Ok(())
-    }
-
-    /// Clear all effects on a node.
-    pub fn clear_effects(&mut self, node: impl Into<NodeId>) -> Result<()> {
-        let core = self.core_mut();
-        let node = core.nodes.require_mut(node.into())?;
-        if !node.effects.is_empty() {
-            node.effects.clear();
-            core.invalidate(crate::Invalidation::Paint);
-        }
-        Ok(())
+    /// Set the style effect that `key` owns on `node` and its descendants, or
+    /// remove it with `None`.
+    ///
+    /// Each owner of an effect names a key of its own, such as
+    /// `root.mode_help`, and does not change the effects of the other keys.
+    /// Effects apply in the order in which their keys were first set. A key
+    /// set again after its removal goes last. The dim of an open modal applies
+    /// after them. A new effect restarts its animation, so do not set an
+    /// effect again that did not change. Fails when `node` does not exist.
+    pub fn set_effect(
+        &mut self,
+        node: impl Into<NodeId>,
+        key: &'static str,
+        effect: Option<Effect>,
+    ) -> Result<()> {
+        self.core_mut().set_effect(node.into(), key, effect)
     }
 
     /// Switch to the theme `palette` before the next render, reapplying every

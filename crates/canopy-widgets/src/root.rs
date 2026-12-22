@@ -87,6 +87,10 @@ const KEY_MAIN_PANE: &str = "MainPane";
 /// Key for the layer that stacks the live toasts.
 const KEY_TOASTS: &str = "Toasts";
 
+/// Key of the effect that dims the main pane behind the keys of a transient
+/// mode.
+const MODE_HELP_DIM: &str = "root.mode_help";
+
 /// A Root widget that lives at the base of a Canopy app.
 pub struct Root {
     /// Whether the inspector shows at start, which [`Self::install`] reads.
@@ -508,8 +512,7 @@ fn sync_notice(context: &mut dyn Context) -> Result<()> {
 /// Show the keys of a transient mode while it waits, and hide them after.
 ///
 /// The panel sits over the application the way a modal does, so the
-/// application dims behind it the way it dims behind a modal. Root owns the
-/// main pane, and nothing else sets an effect on it.
+/// application dims behind it the way it dims behind a modal.
 fn sync_mode_help(context: &mut dyn Context) -> Result<()> {
     let Some(overlay) = context.child_slot_of(context.node_id(), ModeHelpSlot::KEY) else {
         return Ok(());
@@ -520,14 +523,10 @@ fn sync_mode_help(context: &mut dyn Context) -> Result<()> {
     };
     // A panel that stays up keeps its dim, so the fade runs once.
     match shown {
-        Shown::Opened => {
-            context.clear_effects(main_pane)?;
-            context.push_effect(main_pane, effects::modal_dim())?;
-        }
-        Shown::Kept => {}
-        Shown::Hidden => context.clear_effects(main_pane)?,
+        Shown::Opened => context.set_effect(main_pane, MODE_HELP_DIM, Some(effects::modal_dim())),
+        Shown::Kept => Ok(()),
+        Shown::Hidden => context.set_effect(main_pane, MODE_HELP_DIM, None),
     }
-    Ok(())
 }
 
 /// One key a Root-owned panel admits: the key, its description, its action,
@@ -1374,7 +1373,17 @@ mod tests {
             Ok(canopy.snapshot().expect("published frame").buffer.cells()[0].clone())
         };
         let colors = |cell: &Cell| (cell.style.fg, cell.style.bg);
+        // The application shades the main pane too, and the menu leaves its
+        // effect alone.
+        let plain = corner(&mut canopy)?;
+        canopy.with_root_context(|context| {
+            let main_pane = context
+                .child_slot_of(context.node_id(), KEY_MAIN_PANE)
+                .expect("main pane");
+            context.set_effect(main_pane, "test.shade", Some(effects::brightness(0.8)))
+        })?;
         let before = corner(&mut canopy)?;
+        assert_ne!(colors(&before), colors(&plain));
 
         send_key(&mut canopy, "o")?;
         let during = corner(&mut canopy)?;

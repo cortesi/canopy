@@ -103,9 +103,10 @@ pub struct Node {
     /// Whether layout configuration should be refreshed from the widget.
     pub(crate) layout_dirty: bool,
 
-    /// Effects to apply to this node and descendants during rendering.
-    /// Empty until an effect is pushed; `Vec::new()` does not allocate.
-    pub(crate) effects: Vec<Effect>,
+    /// Effects to apply to this node and descendants during rendering, each
+    /// with the key that owns it, in the order in which they apply.
+    /// Empty until an effect is set; `Vec::new()` does not allocate.
+    pub(crate) effects: Vec<(&'static str, Effect)>,
     /// The node that added this overlay node, whose removal removes it too.
     pub(crate) overlay_owner: Option<NodeId>,
 }

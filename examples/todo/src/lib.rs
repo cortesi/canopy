@@ -715,8 +715,7 @@ mod tests {
         let mut harness = Harness::from_canopy(create_app(store, None)?, Size::new(80, 24))?;
         with_todo(&mut harness.canopy, |_, ctx| {
             let main = ctx.get_slot::<MainSlot>(ctx.node_id())?;
-            ctx.push_effect(main, effects::brightness(0.8))?;
-            Ok(())
+            ctx.set_effect(main, "test.shade", Some(effects::brightness(0.8)))
         })?;
         harness.render()?;
         let normal = status_style(&harness);

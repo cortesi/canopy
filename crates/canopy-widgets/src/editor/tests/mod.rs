@@ -1968,7 +1968,7 @@ fn fixed_highlight_effects_apply_once_to_foreground_and_ground() {
 
     harness
         .with_root_widget_context(|_: &mut EditorHost, ctx| {
-            ctx.push_effect(ctx.node_id(), effects::brightness(0.5))
+            ctx.set_effect(ctx.node_id(), "test.dim", Some(effects::brightness(0.5)))
         })
         .unwrap();
     harness.render().unwrap();

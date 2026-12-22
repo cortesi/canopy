@@ -7,7 +7,7 @@ use crate::{
     error::Result,
     geom::Point,
     layout::{LayoutOverride, ScrollOp},
-    style::themes,
+    style::{effects, themes},
 };
 
 struct Leaf;
@@ -34,6 +34,24 @@ fn focus_visibility_and_layout_changes_mark_only_changed_setters() -> Result<()>
     core.changes = ChangeSet::default();
     core.set_layout_override(leaf, LayoutOverride::new().fixed_height(2))?;
     assert!(!core.changes.is_pending());
+    Ok(())
+}
+
+#[test]
+fn an_effect_marks_paint_unless_its_key_holds_nothing_to_remove() -> Result<()> {
+    let mut core = Core::new();
+    let leaf = core.create_detached(Leaf)?;
+    core.attach(core.root, leaf)?;
+    core.changes = ChangeSet::default();
+    core.set_effect(leaf, "dim", None)?;
+    assert!(!core.changes.is_pending(), "nothing to remove");
+    for effect in [Some(effects::brightness(0.5)), None] {
+        core.set_effect(leaf, "dim", effect)?;
+        assert_eq!(core.changes.level(), Some(Invalidation::Paint));
+        core.changes = ChangeSet::default();
+    }
+    core.set_effect(leaf, "dim", None)?;
+    assert!(!core.changes.is_pending(), "already removed");
     Ok(())
 }
 

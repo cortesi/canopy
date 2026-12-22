@@ -5597,8 +5597,9 @@ pub mod style {
 
         /// A style transformation that can be applied during rendering.
         ///
-        /// Effects are stacked and applied in order during render traversal.
-        /// They inherit through the tree unless explicitly cleared.
+        /// Effects are stacked and applied in order during render traversal. The
+        /// effects of a node, which `Context::set_effect` sets, also apply to its
+        /// descendants.
         pub trait StyleEffect: Debug + Send + Sync {
             /// Apply this effect to a style, returning the transformed style.
             fn apply(&self, style: Style) -> Style;

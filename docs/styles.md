@@ -100,10 +100,24 @@ look equal. `Mix::Oklch` takes the shorter way around the hue circle, and
 `Mix::Rgb` mixes the sRGB channels. `Color::mix` mixes two colors in any of
 these spaces.
 
+`Context::set_effect` changes the colors or attributes of a node and its
+descendants. Each owner of an effect sets it under a key of its own, so two
+owners can change one node without a conflict:
+
+```rust
+ctx.set_effect(pane, "app.stale", Some(effects::saturation(0.0)))?;
+// Later, when the pane is current again:
+ctx.set_effect(pane, "app.stale", None)?;
+```
+
+The effects of a node apply in the order in which their keys were first set. A
+replacement keeps the place of its key, and a key that is set again after its
+removal goes last. The dim of an open modal applies after them.
+
 `effects::transition(effect, duration)` fades each color from its value to the
 value of another effect. The fade starts with the first frame that shows it,
-so keep the effect for as long as it applies. Modal dimming uses
-`effects::modal_dim`, a transition to `effects::MODAL_DIM`.
+so set the effect once, and keep it for as long as it applies. Modal dimming
+uses `effects::modal_dim`, a transition to `effects::MODAL_DIM`.
 
 ## Themes and widget styles
 

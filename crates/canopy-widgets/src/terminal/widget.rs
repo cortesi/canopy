@@ -1267,13 +1267,13 @@ mod tests {
         }
     }
 
-    fn render_effect_run(effects: Vec<Effect>) -> Result<TermBuf> {
+    fn render_effect_run(effects: Vec<(&'static str, Effect)>) -> Result<TermBuf> {
         let mut canopy = CanopyBuilder::new().build()?;
         canopy.with_root_context(|ctx| {
             ctx.set_layout_override(ctx.node_id(), Layout::fill().into())?;
             let _ = ctx.add_child(ctx.node_id(), EffectRun)?;
-            for effect in effects {
-                ctx.push_effect(ctx.node_id(), effect)?;
+            for (key, effect) in effects {
+                ctx.set_effect(ctx.node_id(), key, Some(effect))?;
             }
             Ok(())
         })?;
@@ -1286,7 +1286,10 @@ mod tests {
     fn terminal_runs_inherit_effects_once_for_both_selection_variants() -> Result<()> {
         for dimmed in [false, true] {
             let effects = if dimmed {
-                vec![effects::brightness(0.5), effects::bold()]
+                vec![
+                    ("test.dim", effects::brightness(0.5)),
+                    ("test.bold", effects::bold()),
+                ]
             } else {
                 vec![]
             };
@@ -1348,7 +1351,7 @@ mod tests {
 
     #[test]
     fn terminal_selection_swaps_raw_colors_before_custom_effects() -> Result<()> {
-        let buf = render_effect_run(vec![Arc::new(ForegroundGradient)])?;
+        let buf = render_effect_run(vec![("test.gradient", Arc::new(ForegroundGradient))])?;
         let normal = buf
             .get(geom::Point { x: 0, y: 0 })
             .expect("normal cell")

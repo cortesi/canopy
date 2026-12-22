@@ -316,6 +316,11 @@ canopy::slot!(MainFrameSlot: Frame);
 canopy::slot!(TabsSlot: Tabs);
 canopy::slot!(ModalSlot: Container);
 
+/// Key of the effect that the operator chose for the style pages.
+const EFFECT: &str = "style_gym.effect";
+/// Key of the effect that dims the style pages behind the modal.
+const DIM: &str = "style_gym.dim";
+
 /// Which style components a rule sets itself rather than inheriting.
 #[derive(Clone, Copy)]
 struct Components {
@@ -946,10 +951,8 @@ impl Stylegym {
 
         // Dim the style pages
         self.with_tabs(c, |_tabs, ctx| {
-            ctx.push_effect(ctx.node_id(), effects::brightness(0.5))
-        })?;
-
-        Ok(())
+            ctx.set_effect(ctx.node_id(), DIM, Some(effects::brightness(0.5)))
+        })
     }
 
     /// Hide the modal overlay.
@@ -967,10 +970,7 @@ impl Stylegym {
             Ok(())
         })?;
 
-        // Re-apply user effects (clears dim, applies selected effects)
-        self.apply_effects(c)?;
-
-        Ok(())
+        self.with_tabs(c, |_tabs, ctx| ctx.set_effect(ctx.node_id(), DIM, None))
     }
 
     /// Apply the selected theme from the dropdown.
@@ -1001,16 +1001,16 @@ impl Stylegym {
         };
 
         self.with_tabs(c, |_tabs, ctx| {
-            ctx.clear_effects(ctx.node_id())?;
-            if let Some(effect) = chosen {
-                ctx.push_effect(ctx.node_id(), effect)?;
-            }
+            let pages = ctx.node_id();
+            ctx.set_effect(pages, EFFECT, chosen)?;
             if self.modal_visible {
-                ctx.push_effect(ctx.node_id(), effects::brightness(0.5))?;
+                // The modal dims the pages as the chosen effect shows them, so
+                // the dim applies last.
+                ctx.set_effect(pages, DIM, None)?;
+                ctx.set_effect(pages, DIM, Some(effects::brightness(0.5)))?;
             }
             Ok(())
-        })?;
-        Ok(())
+        })
     }
 }
 
