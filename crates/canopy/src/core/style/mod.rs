@@ -773,7 +773,7 @@ pub struct StyleRules<'a> {
     map: &'a mut StyleMap,
     /// Optional path prefix for subsequent rules.
     prefix: Option<String>,
-    /// Accumulated rules to be committed.
+    /// Rules to be committed, one for each canonical path.
     pending: Vec<(String, PartialStyle)>,
 }
 
@@ -784,7 +784,7 @@ impl<'a> StyleRules<'a> {
     /// with the existing style.
     pub fn fg(mut self, path: &str, paint: impl Into<Paint>) -> Self {
         let full_path = self.make_path(path);
-        self.merge_pending(full_path, PartialStyle::new().fg(paint));
+        self.merge_pending(&full_path, &PartialStyle::new().fg(paint));
         self
     }
 
@@ -794,17 +794,19 @@ impl<'a> StyleRules<'a> {
     /// with the existing style.
     pub fn bg(mut self, path: &str, paint: impl Into<Paint>) -> Self {
         let full_path = self.make_path(path);
-        self.merge_pending(full_path, PartialStyle::new().bg(paint));
+        self.merge_pending(&full_path, &PartialStyle::new().bg(paint));
         self
     }
 
-    /// Add a single attribute for a path.
+    /// Add one attribute to those that this chain has set for a path.
     ///
-    /// If a rule already exists for this path, the attribute is merged
-    /// with the existing style.
+    /// The attributes that the chain ends with replace those of a rule that
+    /// the map already holds. To replace the attributes within a chain, give
+    /// [`style`](Self::style) a style with [`PartialStyle::attrs`].
     pub fn attr(mut self, path: &str, attr: Attr) -> Self {
         let full_path = self.make_path(path);
-        self.merge_pending(full_path, PartialStyle::new().attrs(AttrSet::new(attr)));
+        let pending = self.pending_style(&full_path);
+        pending.attrs = Some(pending.attrs.unwrap_or_default().with(attr));
         self
     }
 
@@ -814,7 +816,7 @@ impl<'a> StyleRules<'a> {
     /// with the existing style (new values take precedence).
     pub fn style(mut self, path: &str, style: impl Into<PartialStyle>) -> Self {
         let full_path = self.make_path(path);
-        self.merge_pending(full_path, style.into());
+        self.merge_pending(&full_path, &style.into());
         self
     }
 
@@ -826,21 +828,31 @@ impl<'a> StyleRules<'a> {
         let partial = style.into();
         for path in paths {
             let full_path = self.make_path(path);
-            self.merge_pending(full_path, partial.clone());
+            self.merge_pending(&full_path, &partial);
         }
         self
     }
 
-    /// Merge a style into the pending rules.
-    ///
-    /// If a rule with the same path exists, merge the new style into it.
-    /// Otherwise, add a new pending rule.
-    fn merge_pending(&mut self, path: String, style: PartialStyle) {
-        if let Some((_, existing)) = self.pending.iter_mut().find(|(p, _)| p == &path) {
-            *existing = style.join(existing);
-        } else {
-            self.pending.push((path, style));
-        }
+    /// Merge a style into the pending rule for a path. Components set on
+    /// `style` win.
+    fn merge_pending(&mut self, path: &str, style: &PartialStyle) {
+        let pending = self.pending_style(path);
+        *pending = style.join(pending);
+    }
+
+    /// Return the pending style for a path, whatever its spelling, adding an
+    /// empty one if there is none.
+    fn pending_style(&mut self, path: &str) -> &mut PartialStyle {
+        let path = canonical_path(path);
+        let index = self
+            .pending
+            .iter()
+            .position(|(pending, _)| *pending == path)
+            .unwrap_or_else(|| {
+                self.pending.push((path, PartialStyle::new()));
+                self.pending.len() - 1
+            });
+        &mut self.pending[index].1
     }
 
     /// Set a path prefix for all subsequent rules.
@@ -1459,6 +1471,43 @@ mod tests {
 
         assert_eq!(resolved.fg.solid_color(), Some(Color::Red));
         assert_eq!(resolved.bg.solid_color(), Some(Color::Blue));
+    }
+
+    #[test]
+    fn attr_rules_add_and_attrs_replace() {
+        let resolve = |build: fn(StyleRules<'_>) -> StyleRules<'_>| {
+            let mut map = StyleMap::new();
+            build(map.rules()).apply();
+            map.resolve("item").attrs
+        };
+        let both = AttrSet::new(Attr::Bold).with(Attr::Underline);
+
+        assert_eq!(
+            resolve(|rules| {
+                rules
+                    .attr("item", Attr::Underline)
+                    .fg("item", Color::Red)
+                    // Another spelling of the same path.
+                    .attr("/item/", Attr::Bold)
+            }),
+            both
+        );
+        assert_eq!(
+            resolve(|rules| {
+                rules
+                    .style("item", PartialStyle::new().attr(Attr::Underline))
+                    .attr("item", Attr::Bold)
+            }),
+            both
+        );
+        assert_eq!(
+            resolve(|rules| {
+                rules
+                    .attr("item", Attr::Underline)
+                    .style("item", PartialStyle::new().attrs(AttrSet::new(Attr::Bold)))
+            }),
+            AttrSet::new(Attr::Bold)
+        );
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use canopy::style::{AttrSet, Color, Paint};
+use canopy::style::{Attr, AttrSet, Color, Paint, themes};
 
 use super::*;
 
@@ -47,6 +47,18 @@ fn validates_axes_shape_and_utf8_styles() {
     assert!(TableCell::styled("abcd", vec![span(1..3), span(2..4)]).is_err());
     assert!(TableCell::styled("界", vec![span(0..3)]).is_ok());
     assert_eq!(fixture().columns().len(), 2, "labels need not be unique");
+}
+/// The cursor row shares its ground with a selection, so its underline and its
+/// weight both mark it.
+#[test]
+fn the_cursor_is_underlined_and_bold() {
+    let palette = themes::solarized_light();
+    let mut map = palette.style_map();
+    style_rules(&palette, map.rules());
+    assert_eq!(
+        map.resolve("table/cursor").attrs,
+        AttrSet::new(Attr::Underline).with(Attr::Bold)
+    );
 }
 #[test]
 fn width_sampling_is_bounded_deterministic_and_prefix_only() {
