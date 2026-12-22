@@ -28,9 +28,10 @@ pub(super) struct DocumentState {
     pub(super) saved_source_selection: Option<(usize, usize)>,
     /// Per-view logical anchors tagged with the navigation generation.
     pub(super) saved: [Option<(ReaderPosition, u64)>; 2],
-    /// The position to take once the text shows, tagged with the navigation
-    /// generation that asked for it. It waits only while the text does not
-    /// show.
+    /// The position that the view goes to, tagged with the navigation
+    /// generation that asked for it. It waits until the text shows, and then
+    /// until a layout moves the view, which a hidden reader, or one that a
+    /// modal covers, has to wait for.
     pub(super) arrival: Option<(ReaderPosition, u64)>,
     /// One return anchor for a fragment or footnote jump.
     pub(super) return_position: Option<ReaderPosition>,

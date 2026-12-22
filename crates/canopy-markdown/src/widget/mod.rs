@@ -61,7 +61,10 @@ use crate::{
     search::{SearchAddress, SearchLimits, SearchMatch},
     source_store::{Lifecycle, SourceSnapshot, SourceStore},
     source_view::{MarkdownSource, SourceAnchor, SourceOptions},
-    surface::{Focus, Interaction, Pending, PendingMark, RenderedSurface, SurfaceState, at_tail},
+    surface::{
+        Focus, Interaction, Pending, PendingMark, RenderedSurface, SurfaceState, at_tail,
+        reveal_waits,
+    },
     units::EditUnit,
 };
 
@@ -1124,15 +1127,25 @@ impl Markdown {
             .as_ref()
             .is_some_and(|shown| shown.epoch == self.epoch())
     }
-    /// The position that waits for the accepted text to show. A reader that
-    /// moved since, or that follows its tail, takes none.
-    fn arrival(&self) -> Option<ReaderPosition> {
-        let state = self.shared.borrow();
+    /// The position that the view has yet to go to, because the accepted text
+    /// does not show, or because no layout has moved the view. A reader that
+    /// moved since, or that follows its tail, goes to none.
+    fn arrival(&self, ctx: &dyn ViewContext) -> Option<ReaderPosition> {
         let (position, navigation) = self.doc.arrival?;
-        (navigation == state.navigation && state.follow == Follow::Paused).then_some(position)
+        {
+            let state = self.shared.borrow();
+            if navigation != state.navigation || state.follow != Follow::Paused {
+                return None;
+            }
+        }
+        let waits = !self.text_shows()
+            || self
+                .navigation_node()
+                .is_some_and(|node| reveal_waits(ctx, node));
+        waits.then_some(position)
     }
-    /// Return to `position` once the accepted text shows, unless the reader
-    /// moves before then.
+    /// Hold `position` until the view goes there, unless the reader moves
+    /// before then.
     fn await_position(&mut self, position: ReaderPosition) {
         self.doc.arrival = Some((position, self.shared.borrow().navigation));
     }
@@ -1196,10 +1209,10 @@ impl Markdown {
         }
         Ok(())
     }
-    /// Return the position of the view, or the position that the reader takes
-    /// once its text shows, while one waits.
+    /// Return the position of the view, or while one waits, the position that
+    /// the view goes to once it can.
     pub fn position(&self, ctx: &dyn ViewContext) -> Result<ReaderPosition> {
-        if let Some(position) = self.arrival() {
+        if let Some(position) = self.arrival(ctx) {
             return Ok(position);
         }
         if self.doc.displayed.is_none() {
@@ -1328,6 +1341,9 @@ impl Markdown {
             }
         }
         self.restoring = true;
+        if self.text_shows() {
+            self.await_position(position);
+        }
         Ok(())
     }
     /// Edit the built-in search field using literal matching.
@@ -2261,8 +2277,11 @@ impl Markdown {
         };
         let position = self.position(ctx)?;
         // A position that waited for this text, and the mark that waited with
-        // it, which the surface takes as it publishes.
-        let arrival = self.arrival();
+        // it, which the surface takes as it publishes. A position that waits
+        // though the text shows is the place of the view.
+        let arrival = self.arrival(ctx);
+        let waits = arrival.is_some();
+        let arrival = arrival.filter(|_| !self.text_shows());
         let mark = self.shared.borrow().pending().mark().map(|mark| mark.byte);
         let was_focused = self.holds_focus(ctx);
         // A pending mark enters the block cursor as `set_mode` would.
@@ -2350,9 +2369,10 @@ impl Markdown {
                 ctx.set_focus(node)?;
             }
         }
+        self.doc.arrival = None;
         if self.shared.borrow().follow == Follow::Following {
             self.reveal_tail(ctx)?;
-        } else if arrival.is_none() && (switched || self.active == ViewType::Source) {
+        } else if arrival.is_none() && (switched || waits || self.active == ViewType::Source) {
             let navigation = self.shared.borrow().navigation;
             let restore = if switched {
                 self.doc.saved[index(self.active)]
@@ -2370,7 +2390,6 @@ impl Markdown {
         } else {
             self.submission.resubmit();
         }
-        self.doc.arrival = None;
         if let Some(position) = arrival {
             // The position wins over the reveal of a first match, now or in the
             // matches to come, and over the move of the block cursor to it.

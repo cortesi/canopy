@@ -63,7 +63,9 @@ text over the source limit is an error, and changes nothing.
 A host can restore a place directly after `replace`: the position waits for the
 text of its epoch to show. `select_block_at` waits in the same way, so a host
 that opens a document at a place calls both at once. While a position waits,
-another one, a move of the reader, or `follow` drops it.
+another one, a move of the reader, or `follow` drops it. A reader that is hidden,
+or that a modal covers, takes its position once it shows again. Until then,
+`position` returns the one that waits, and a `replace` keeps it.
 
 Rendered is the default. `set_view_type` and `toggle_view_type` request a switch;
 `view_type` reports the displayed view and `requested_view_type` reports its target.

@@ -1,13 +1,14 @@
 //! The place of the reader in a new text: the one it keeps from the text
 //! before, and the one that a host restores.
 
-use canopy::testing::harness::Harness;
+use canopy::{input::ModalOptions, runtime::TurnInput, testing::harness::Harness};
 
 use super::{
-    test_support::{reader, service, settle},
+    test_support::{Readers, builder, reader, service, settle},
     tests::{configured, fixture, next_work},
     *,
 };
+use crate::executor::{ExecutorOptions, ManualExecutor, MarkdownExecutor};
 
 /// Both views.
 const VIEWS: [ViewType; 2] = [ViewType::Rendered, ViewType::Source];
@@ -357,6 +358,112 @@ fn a_waiting_position_goes_when_the_reader_moves() {
         });
         settle(&mut harness, &manual);
         assert_eq!(shown(&harness, 0), expected, "{name}");
+    }
+}
+
+/// Run turns of the application until the reader has nothing left to prepare.
+fn run(harness: &mut Harness, manual: &ManualExecutor) {
+    for _ in 0..8 {
+        harness.render().unwrap();
+        manual.run_until_idle();
+        harness.canopy.turn(TurnInput::Wake).unwrap();
+    }
+    harness.render().unwrap();
+}
+
+/// A change of the reader, by its name.
+type Change = (
+    &'static str,
+    fn(&mut Markdown, &mut dyn Context) -> Result<()>,
+);
+
+#[test]
+fn a_place_waits_for_a_view_that_nobody_can_see() {
+    let changes: [Change; 3] = [
+        ("nothing", |_, _| Ok(())),
+        ("another text", |reader, ctx| {
+            let input = DocumentInput::Complete(insert(&paragraphs(), "para 03"));
+            reader.replace(ctx, input, Keep::Place).map(drop)
+        }),
+        ("another layout", |reader, ctx| {
+            reader.set_centered(ctx, true)
+        }),
+    ];
+    for view in VIEWS {
+        for (name, change) in changes {
+            for hidden in [false, true] {
+                let what = format!("{view:?}, {name}, hidden: {hidden}");
+                let (executor, manual) = MarkdownExecutor::manual(ExecutorOptions::default());
+                let options = MarkdownOptions {
+                    executor,
+                    initial_view: view,
+                    coalesce: Duration::ZERO,
+                    ..MarkdownOptions::default()
+                };
+                let mut harness = builder(Readers {
+                    readers: vec![Markdown::new("old\n".into(), options).unwrap()],
+                })
+                .register::<Readers>()
+                .size(40, 9)
+                .build()
+                .unwrap();
+                run(&mut harness, &manual);
+                let node = harness.find_nodes("**/markdown").unwrap()[0];
+                // A modal lies beside the reader, or the reader is hidden.
+                let token = harness
+                    .canopy
+                    .with_root_context(|ctx| {
+                        if hidden {
+                            ctx.set_hidden(node, true)?;
+                            return Ok(None);
+                        }
+                        let root = ctx.node_id();
+                        let modal = ctx.add_child(
+                            root,
+                            Container::new(Layout::row().flex_horizontal(1).fixed_height(1))
+                                .with_focusable(true),
+                        )?;
+                        ctx.open_modal(ModalOptions::new(root, modal, modal))
+                            .map(Some)
+                    })
+                    .unwrap();
+                run(&mut harness, &manual);
+                let edit = |harness: &mut Harness,
+                            f: &dyn Fn(&mut Markdown, &mut dyn Context) -> Result<()>| {
+                    harness.with_unique(f).unwrap();
+                };
+                edit(&mut harness, &|reader, ctx| {
+                    let input = DocumentInput::Complete(paragraphs());
+                    reader.replace(ctx, input, Keep::Nothing)?;
+                    let position = position(reader, "para 10", 0);
+                    reader.restore_position(ctx, position)?;
+                    reader.select_block_at(ctx, paragraphs().find("para 11").unwrap())
+                });
+                run(&mut harness, &manual);
+                edit(&mut harness, &change);
+                run(&mut harness, &manual);
+                harness
+                    .canopy
+                    .with_root_context(|ctx| match token {
+                        Some(token) => ctx.close_modal(token),
+                        None => ctx.set_hidden(node, false).map(drop),
+                    })
+                    .unwrap();
+                run(&mut harness, &manual);
+                assert_eq!(shown(&harness, 0), Some(10), "{what}");
+                if view == ViewType::Rendered {
+                    let text = harness
+                        .with_unique(|reader: &mut Markdown, _| {
+                            let text = reader.accepted_source();
+                            Ok(reader
+                                .selected_block()
+                                .map(|unit| text[unit.range].to_owned()))
+                        })
+                        .unwrap();
+                    assert_eq!(text.as_deref(), Some("para 11"), "{what}");
+                }
+            }
+        }
     }
 }
 

@@ -29,8 +29,8 @@ pub(super) struct MatchPlace {
 pub(super) struct Place {
     /// Whether the reader follows its tail.
     follow: Follow,
-    /// Where the view is. A reader that follows its tail, or that has shown no
-    /// text, has no position to keep.
+    /// Where the view is, or has yet to go. A reader that follows its tail, or
+    /// that has shown no text, has no position to keep.
     position: Option<(ReaderPosition, Arc<str>)>,
     /// The marked unit, in the block cursor, or the mark that waits.
     mark: Option<(PendingMark, Arc<str>)>,
@@ -46,7 +46,7 @@ impl Place {
         let follow = reader.follow_state();
         let position = if follow == Follow::Following {
             None
-        } else if let Some(arrival) = reader.arrival() {
+        } else if let Some(arrival) = reader.arrival(ctx) {
             Some((arrival, accepted()))
         } else if let Some(shown) = &reader.doc.displayed {
             Some((reader.position(ctx)?, shown.text()))

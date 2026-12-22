@@ -304,8 +304,8 @@ impl Markdown {
     /// Read a bounded page of rendered objects with its snapshot revision.
     pub fn object_window(&self, offset: usize, limit: usize) -> ArgValue;
 
-    /// Return the position of the view, or the position that the reader takes
-    /// once its text shows, while one waits.
+    /// Return the position of the view, or while one waits, the position that
+    /// the view goes to once it can.
     pub fn position(&self, ctx: &dyn ViewContext) -> canopy::error::Result<ReaderPosition>;
 
     /// Whether the active view has caught up with accepted input and requested

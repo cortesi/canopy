@@ -9,7 +9,7 @@ use std::{
 };
 
 use canopy::{
-    ChangeOutcome, Context, EventOutcome, NodeName, ViewContext, Widget,
+    ChangeOutcome, Context, EventOutcome, NodeId, NodeName, ViewContext, Widget,
     error::Result,
     geom::{Point, Rect, Size},
     input::{Event, Intent, NavIntent, mouse},
@@ -305,6 +305,13 @@ fn unit_rows(presentation: &PresentationSnapshot, unit: &EditUnit) -> Range<u32>
 /// Whether `view` shows the last row of its canvas.
 pub fn at_tail(view: &View) -> bool {
     view.scroll.y.saturating_add(view.content.h) >= view.canvas.h
+}
+
+/// Whether a reveal of `node` waits for a layout. A hidden node, and one that a
+/// modal covers, get none.
+pub fn reveal_waits(ctx: &dyn ViewContext, node: NodeId) -> bool {
+    // A scroll that goes nowhere changes something only when it cancels one.
+    ctx.scroll_outcome(node, ScrollOp::By(0, 0)) == Some(ChangeOutcome::Changed)
 }
 
 /// Return the document rows that `view` shows.
@@ -1460,7 +1467,9 @@ impl Widget for RenderedSurface {
         // The block cursor keeps a unit in view. A resize or a new layout
         // keeps the marked unit, and the controller scrolls to it, unless the
         // view follows the tail; when no unit shows, it scrolls to the
-        // nearest.
+        // nearest. While a reveal waits, as under a modal, the view is not yet
+        // where the cursor belongs, so the frame counts as unpainted.
+        let waits = reveal_waits(ctx, ctx.node_id());
         let shown = frame(&view);
         let hidden = state
             .marked_unit()
@@ -1469,7 +1478,13 @@ impl Widget for RenderedSurface {
             self.painted.as_ref().map(Weak::as_ptr) != Some(Arc::as_ptr(presentation))
         });
         let revealing = state.cursor_scroll == Some(CursorScroll::Reveal);
-        if (resized || laid_out) && hidden && shown.height > 0 && state.follow == Follow::Paused {
+        if waits {
+            // The layout that moves the view paints it again.
+        } else if (resized || laid_out)
+            && hidden
+            && shown.height > 0
+            && state.follow == Follow::Paused
+        {
             state.cursor_scroll = Some(CursorScroll::Reveal);
             state.notify()?;
         } else if !revealing
@@ -1484,7 +1499,9 @@ impl Widget for RenderedSurface {
         state.overlays.active_object = state.object();
         if let Some(presentation) = state.presentation.as_ref() {
             presentation.paint(render, view.view_rect(), &state.overlays)?;
-            self.painted = Some(Arc::downgrade(presentation));
+            if !waits {
+                self.painted = Some(Arc::downgrade(presentation));
+            }
             if view.content.w > 0 && view.content.h > 0 {
                 self.pending_reading = None;
             }
