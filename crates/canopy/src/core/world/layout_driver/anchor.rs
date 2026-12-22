@@ -297,6 +297,21 @@ mod tests {
     }
 
     #[test]
+    fn a_resize_keeps_the_scroll_of_content_that_keeps_its_place() -> Result<()> {
+        // Twenty rows are left above the field, and fewer below it.
+        let mut scene = Scene::new(0, 20, 40)?;
+        let place = RectI32::new(0, 0, 8, 20);
+        assert_eq!(scene.place(20, 30)?, place);
+        let end = Point::new(0, 20);
+        scene.core.nodes[scene.list].set_scroll(end);
+        for h in [35, 24, 40] {
+            assert_eq!(scene.place(20, h)?, place, "{h} rows");
+            assert_eq!(scene.core.nodes[scene.list].scroll, end, "{h} rows");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_place_that_stays_costs_one_measurement_and_no_pass() -> Result<()> {
         let mut scene = Scene::new(3, 2, 3)?;
         let cost = |scene: &mut Scene| -> Result<(usize, usize)> {

@@ -25,6 +25,7 @@ impl Core {
     pub fn update_layout(&mut self, screen_size: Size) -> Result<()> {
         refresh_layouts(self)?;
         let root = self.root;
+        let anchored_scrolls = self.anchored_scrolls();
         let mut pass = LayoutPass::new(self);
         pass.layout_node(root, screen_size, Overflow::none(), Some(screen_size.w))?;
         let screen_view = View::new(
@@ -47,6 +48,11 @@ impl Core {
         // An anchor can stand above a floor, so the anchors settle last. The
         // inset of an anchor moves only the content of its own node too.
         if self.settle_anchors(screen_size)? {
+            // The passes before this one clamped the content's scroll to the
+            // old inset, which can give a view that never shows.
+            for (node_id, scroll) in anchored_scrolls {
+                self.nodes[node_id].set_scroll(scroll);
+            }
             let mut pass = LayoutPass::new(self);
             pass.layout_node(root, screen_size, Overflow::none(), Some(screen_size.w))?;
             pass.update_views(root, screen_view)?;
@@ -103,6 +109,26 @@ impl Core {
         Ok(changed)
     }
 
+    /// Return each attached node that has an anchor, with its anchor.
+    fn anchored_nodes(&self) -> Vec<(NodeId, NodeId)> {
+        self.nodes
+            .iter()
+            .filter_map(|(node_id, node)| node.anchor.map(|anchor| (node_id, anchor)))
+            .filter(|(node_id, _)| self.is_attached_to_root(*node_id))
+            .collect()
+    }
+
+    /// Return the scroll of each node that an anchor places, and that is
+    /// scrolled.
+    fn anchored_scrolls(&self) -> Vec<(NodeId, Point)> {
+        self.anchored_nodes()
+            .into_iter()
+            .flat_map(|(node_id, _)| self.subtree_pre_order(node_id))
+            .map(|node_id| (node_id, self.nodes[node_id].scroll))
+            .filter(|(_, scroll)| *scroll != Point::ZERO)
+            .collect()
+    }
+
     /// Set the anchor inset of each node with an anchor that shows on a screen
     /// of `screen_size`: what keeps its content at the place that [`anchored`]
     /// gives. Returns whether an inset changed.
@@ -111,14 +137,8 @@ impl Core {
     /// size that the content measures. None of them depends on the inset, so a
     /// place that stays costs one measurement and no pass.
     fn settle_anchors(&mut self, screen_size: Size) -> Result<bool> {
-        let anchors = self
-            .nodes
-            .iter()
-            .filter_map(|(node_id, node)| node.anchor.map(|anchor| (node_id, anchor)))
-            .filter(|(node_id, _)| self.is_attached_to_root(*node_id))
-            .collect::<Vec<_>>();
         let mut changed = false;
-        for (node_id, anchor) in anchors {
+        for (node_id, anchor) in self.anchored_nodes() {
             let node = &self.nodes[node_id];
             let layout = node.unanchored_layout(node.base_layout)?;
             let outer = node.view.outer;
