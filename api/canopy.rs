@@ -1287,9 +1287,9 @@ pub mod commands {
         /// Make a callback of `command` on the node of `ctx`. The derived
         /// constructors call this.
         ///
-        /// Debug builds panic when that node does not own the command, which is a
-        /// mistake of the host. In release builds `Context::post` refuses the calls
-        /// of such a callback.
+        /// Debug builds panic when that node does not own the command: it is not
+        /// the host, or the widget type of the host is not registered. In release
+        /// builds `Context::post` refuses the calls of such a callback.
         #[doc(hidden)]
         pub fn new<const N: usize>(
             ctx: &dyn ViewContext,

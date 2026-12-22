@@ -239,11 +239,16 @@ fn a_callback_made_in_the_context_of_a_child_names_both_nodes() {
 
 #[cfg(debug_assertions)]
 #[test]
-#[should_panic(expected = "its widget type registered no commands")]
+#[should_panic(
+    expected = "callback host::hear made in the context of /root/renamed, which does not own \
+                it; make it with the context of its host, after `Setup::add_commands` registers \
+                the widget type of the host"
+)]
 fn a_callback_of_an_unregistered_host_names_the_missing_registration() {
     let mut canopy = CanopyBuilder::new().build().expect("an empty app builds");
     let made = canopy.with_root_context(|ctx| {
-        let host = ctx.add_child(ctx.node_id(), Host::default())?;
+        // The name of a node does not say what its widget is.
+        let host = ctx.add_child(ctx.node_id(), Host::default().named("renamed"))?;
         ctx.with_widget_mut(host, |_: &mut Host, ctx| Ok(Host::callback_hear(ctx)))
     });
     drop(made);

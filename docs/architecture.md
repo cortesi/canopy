@@ -399,7 +399,9 @@ callback, also when the node is hidden or outside the open modal. That node must
 own the command. The context that `with_widget_mut` passes to its closure
 belongs to the widget that it changes, so a host makes the callback before the
 call. A debug build panics where a callback is made in the wrong context, and
-names both nodes. In a release build, `post` refuses its calls.
+names both nodes. It also panics when `Setup::add_commands` did not register the
+type of the host. In a release build, `post` refuses the calls of such a
+callback.
 
 `Input` and `SearchBar` take callbacks for three events. `on_change` and
 `on_submit` carry the text, and `on_cancel` carries nothing. Each event has two

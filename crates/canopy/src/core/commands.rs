@@ -989,9 +989,9 @@ impl<T> Callback<T> {
     /// Make a callback of `command` on the node of `ctx`. The derived
     /// constructors call this.
     ///
-    /// Debug builds panic when that node does not own the command, which is a
-    /// mistake of the host. In release builds `Context::post` refuses the calls
-    /// of such a callback.
+    /// Debug builds panic when that node does not own the command: it is not
+    /// the host, or the widget type of the host is not registered. In release
+    /// builds `Context::post` refuses the calls of such a callback.
     #[doc(hidden)]
     pub fn new<const N: usize>(
         ctx: &dyn ViewContext,
@@ -1046,23 +1046,22 @@ impl Callback<()> {
 
 /// Say why the calls of a callback of `command` would not run on `node`, and
 /// what to do about it.
+///
+/// Without a node that owns the command, `node` can be the host, of a type that
+/// is not registered, or a part of such a host.
 fn misplaced_callback(core: &Core, node: NodeId, command: &CommandSpec) -> String {
-    let made = format!(
-        "callback {} made in the context of {}",
-        command.id,
-        core.node_path_label(node)
-    );
-    let exact = CommandResolver::for_target(core, CommandTarget::Exact(node));
-    if let Err(error @ CommandError::UnregisteredType { .. }) = checked_resolution(&exact, command)
-    {
-        return format!("{made}: {error}");
-    }
     let host = CommandResolver::for_target(core, CommandTarget::From(node))
         .resolve(command)
-        .map(|owner| core.node_path_label(owner.resolution.target()))
-        .map(|path| format!(", {path}"))
-        .unwrap_or_default();
-    format!("{made}, which does not own it; make it with the context of its host{host}")
+        .map_or_else(
+            || "after `Setup::add_commands` registers the widget type of the host".to_owned(),
+            |owner| core.node_path_label(owner.resolution.target()),
+        );
+    format!(
+        "callback {} made in the context of {}, which does not own it; make it with the context \
+         of its host, {host}",
+        command.id,
+        core.node_path_label(node)
+    )
 }
 
 /// Static metadata for a command return type.
