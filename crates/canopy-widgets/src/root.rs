@@ -1268,6 +1268,14 @@ mod tests {
             canopy.assert(screen:find("panes") ~= nil, "the panel should name the mode")
             canopy.assert(screen:find("Equal widths") ~= nil, "the panel should list the mode keys")
             canopy.assert(screen:find("Default key") == nil, "the panel should omit other keys")
+            local named = {}
+            for _, node in assert(canopy.snapshot()).nodes do
+                if node.displayed and node.semantics.role == "menu" then
+                    table.insert(named, node.semantics)
+                end
+            end
+            canopy.assert(#named == 1 and named[1].label == "panes", "a frame should name the panel")
+            canopy.assert(named[1].value == nil, "nothing is selected in the panel")
             -- The panel sits in the middle of the 60 by 14 screen, as every
             -- other modal panel does.
             local panel = assert(canopy.node_info(assert(canopy.find_node("**/mode_help/**/menu_list"))).rect)

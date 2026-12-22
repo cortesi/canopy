@@ -11,6 +11,7 @@ use canopy::{
     input::{FrameworkBindingGroup, ModalOptions, ModalSession, ModalToken},
     layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement},
     render::Render,
+    runtime::WidgetSemantics,
     text::{self, WrapOptions},
     tree::{FocusDirection, FocusScope},
 };
@@ -455,6 +456,18 @@ impl Register for Confirm {
 }
 
 impl Widget for Confirm {
+    fn semantics(&self, ctx: &dyn ViewContext) -> Result<WidgetSemantics> {
+        // The dialog keeps the text of the latest question. A closed dialog
+        // asks nothing, so it publishes none of it.
+        let question = self.question.kind(ctx);
+        Ok(WidgetSemantics {
+            role: Some("confirm".into()),
+            label: question.map(|question| question.title.clone()),
+            value: question.map(|question| question.message.clone()),
+            ..WidgetSemantics::default()
+        })
+    }
+
     fn layout(&self) -> Layout {
         Layout::fill()
     }
@@ -614,7 +627,9 @@ mod tests {
     };
 
     use super::*;
-    use crate::{Button, remount_test_support::attach_and_roll_back};
+    use crate::{
+        Button, remount_test_support::attach_and_roll_back, semantics_test_support::published,
+    };
 
     /// A host that opens one dialog and records the answers it was given.
     #[derive(Default)]
@@ -841,6 +856,29 @@ mod tests {
             screen.contains("  yes  ") && screen.contains("  no  "),
             "each answer pads its label on its face, got {screen}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_frame_states_the_question_while_the_dialog_is_open() -> Result<()> {
+        let mut harness = host(50, 14)?;
+        let closed = WidgetSemantics {
+            role: Some("confirm".into()),
+            ..WidgetSemantics::default()
+        };
+        assert_eq!(published(&mut harness, "confirm")?, closed);
+        ask(&mut harness, "Delete it?\nIt has notes.")?;
+        assert_eq!(
+            published(&mut harness, "confirm")?,
+            WidgetSemantics {
+                label: Some("Bookmark".into()),
+                value: Some("Delete it?\nIt has notes.".into()),
+                ..closed.clone()
+            }
+        );
+        harness.key('y')?;
+        assert_eq!(answered(&mut harness), ["yes"]);
+        assert_eq!(published(&mut harness, "confirm")?, closed);
         Ok(())
     }
 

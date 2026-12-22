@@ -67,8 +67,8 @@ impl ModeHelp {
         let list = context
             .unique_descendant::<MenuList>(overlay)?
             .ok_or_else(|| Error::Internal("the mode help has no list of keys".into()))?;
-        Dialog::set_title(context, dialog.into(), mode)?;
-        context.update(list, |list: &mut MenuList| list.set_rows(rows))?;
+        Dialog::set_title(context, dialog.into(), mode.clone())?;
+        context.update(list, |list: &mut MenuList| list.set_rows(mode, rows))?;
         if !context.set_hidden(overlay, false)?.changed() {
             return Ok(Shown::Kept);
         }

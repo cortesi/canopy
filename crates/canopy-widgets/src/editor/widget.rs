@@ -10,6 +10,7 @@ use canopy::{
         Render,
         cursor::{self, CursorRequest},
     },
+    runtime::WidgetSemantics,
     style::Style,
     tree::FocusDirection,
 };
@@ -69,6 +70,11 @@ enum TextMove {
 /// An editable editor consumes [`CLEAR_INTENT`]: it clears the field of an
 /// open search or replace prompt, or else the whole text, as one edit that
 /// undo reverses. A read-only editor leaves the intent to its ancestors.
+///
+/// A frame snapshot gives the role `editor` and the label of
+/// [`Editor::with_label`], and never the text. Each frame publishes a snapshot
+/// that any script can read, and a text can be large or private. A host whose
+/// scripts need the text gives them a command that returns [`Editor::text`].
 pub struct Editor {
     /// Editor configuration.
     pub(super) config: EditorConfig,
@@ -104,6 +110,8 @@ pub struct Editor {
     /// The ranges that the host marks, and the revision of the text that
     /// they address.
     marks: (Vec<TextRange>, u64),
+    /// Optional semantic label.
+    label: Option<String>,
 }
 
 /// The style of the ranges that a host marks with [`Editor::set_marks`].
@@ -322,7 +330,15 @@ impl Editor {
             highlight_cache: HighlightCache::new(),
             prepared_width: None,
             marks: (Vec::new(), 0),
+            label: None,
         }
+    }
+
+    /// Set the semantic label.
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
 
     /// Mark `ranges` of the text with [`MARK_STYLE`], under the selection
@@ -1581,6 +1597,15 @@ impl Editor {
 }
 
 impl Widget for Editor {
+    fn semantics(&self, _ctx: &dyn ViewContext) -> Result<WidgetSemantics> {
+        // The text stays out: see the documentation of the type.
+        Ok(WidgetSemantics {
+            role: Some("editor".into()),
+            label: self.label.clone(),
+            ..WidgetSemantics::default()
+        })
+    }
+
     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
         self.config.interaction.focusable()
     }

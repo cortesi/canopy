@@ -17,7 +17,7 @@ use std::{borrow::Cow, mem};
 
 use canopy::{
     Context, EventOutcome, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
-    commands::{Callback, CommandStatus},
+    commands::{Callback, CommandStatus, ToArgValue},
     derive_commands,
     error::{Error, Result},
     geom::{Point, Rect, Size},
@@ -30,6 +30,7 @@ use canopy::{
         ScrollOp,
     },
     render::Render,
+    runtime::WidgetSemantics,
     style::roles,
     text::{self, Truncate},
 };
@@ -1145,6 +1146,18 @@ where
         self.rows.anchor(content)
     }
 
+    fn semantics(&self, _context: &dyn ViewContext) -> Result<WidgetSemantics> {
+        Ok(WidgetSemantics {
+            role: Some("picker".into()),
+            // The title of the frame also counts the items. This is the name
+            // alone, which stays the same while the user types a filter.
+            label: Some(self.label.clone()).filter(|label| !label.is_empty()),
+            value: self.selected().map(|item| item.label().to_owned()),
+            selected_keys: Vec::from_iter(self.selected_key().map(ToArgValue::to_arg_value)),
+            ..WidgetSemantics::default()
+        })
+    }
+
     fn render(&mut self, render: &mut Render, context: &dyn ViewContext) -> Result<()> {
         let view = context.view();
         let area = view.view_rect_local();
@@ -1284,7 +1297,11 @@ mod tests {
     };
 
     use super::*;
-    use crate::{Confirm, ConfirmRequest, Text, remount_test_support::attach_and_roll_back};
+    use crate::{
+        Confirm, ConfirmRequest, Text,
+        remount_test_support::attach_and_roll_back,
+        semantics_test_support::{Place, places, published},
+    };
 
     /// Build a picker showing `items`, rendered once.
     fn picker(items: &[&str], width: u32, height: u32) -> Result<Harness> {
@@ -2424,36 +2441,12 @@ mod tests {
         Ok(())
     }
 
-    /// An item with a key of its own.
-    struct Place {
-        /// What the host calls the place.
-        id: u32,
-        /// Label.
-        label: &'static str,
-    }
-
-    impl ItemLabel for Place {
-        fn label(&self) -> &str {
-            self.label
-        }
-
-        fn key(&self) -> String {
-            self.id.to_string()
-        }
-    }
-
     #[test]
     fn an_update_finds_the_selected_item_by_its_key() -> Result<()> {
         let mut harness = Harness::builder(Picker::<Place>::new())
             .size(40, 12)
             .build()?;
         harness.render()?;
-        let places = |places: &[(u32, &'static str)]| -> Vec<Place> {
-            places
-                .iter()
-                .map(|&(id, label)| Place { id, label })
-                .collect()
-        };
         let first = places(&[(1, "one"), (2, "same"), (3, "same"), (4, "four")]);
         harness.with_root_widget_context(|picker: &mut Picker<Place>, context| {
             picker.set_items(context, "Places", "<none>", first)?;
@@ -2502,6 +2495,57 @@ mod tests {
             })?;
             assert_eq!(key.as_deref(), expected, "{why}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_frame_names_the_list_by_its_title_and_the_selection_by_its_key() -> Result<()> {
+        let mut harness = Harness::builder(Picker::<Place>::new())
+            .size(40, 12)
+            .build()?;
+        let role = WidgetSemantics {
+            role: Some("picker".into()),
+            ..WidgetSemantics::default()
+        };
+        assert_eq!(published(&mut harness, "picker")?, role, "no items yet");
+
+        let list = harness.with_root_widget_context(|picker: &mut Picker<Place>, context| {
+            let items = places(&[(1, "same"), (2, "same")]);
+            picker.set_items(context, "Places", "<none>", items)?;
+            picker.list()
+        })?;
+        let titled = WidgetSemantics {
+            label: Some("Places".into()),
+            ..role
+        };
+        assert_eq!(
+            published(&mut harness, "picker")?,
+            WidgetSemantics {
+                value: Some("same".into()),
+                selected_keys: vec!["1".to_arg_value()],
+                ..titled.clone()
+            },
+            "the title leaves out the count"
+        );
+        assert!(harness.tbuf().contains_text("Places · 2"));
+
+        // Filter the items by `text`, and move the selection down.
+        let filter = |harness: &mut Harness, text: &str| {
+            harness.canopy.with_context(list, |context| {
+                context.with_widget_mut(list, |list: &mut PickerList<Place>, context| {
+                    list.set_filter(context, text.to_owned())?;
+                    list.select_by(context, 1)
+                })
+            })
+        };
+        filter(&mut harness, "same")?;
+        assert_eq!(
+            published(&mut harness, "picker")?.selected_keys,
+            ["2".to_arg_value()],
+            "a key names one of two equal labels"
+        );
+        filter(&mut harness, "other")?;
+        assert_eq!(published(&mut harness, "picker")?, titled, "no match");
         Ok(())
     }
 

@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use canopy::{
     Context, EventOutcome, Mount, Register, Setup, TypedId, ViewContext, Widget,
-    commands::Callback,
+    commands::{Callback, ToArgValue},
     derive_commands,
     error::{Error, Result},
     geom::{Line, Size},
@@ -300,6 +300,7 @@ where
             role: Some("dropdown".into()),
             label: self.label.clone(),
             value: self.chosen().map(|item| item.label().to_owned()),
+            checked_keys: Vec::from_iter(self.chosen().map(|item| item.key().to_arg_value())),
             ..WidgetSemantics::default()
         })
     }
@@ -405,7 +406,11 @@ mod tests {
     };
 
     use super::*;
-    use crate::{Container, Text, remount_test_support::attach_and_roll_back};
+    use crate::{
+        Container, Text,
+        remount_test_support::attach_and_roll_back,
+        semantics_test_support::{Place, places, published},
+    };
 
     /// The items of the tests.
     const ITEMS: [&str; 3] = ["one", "two", "three"];
@@ -977,12 +982,33 @@ mod tests {
     }
 
     #[test]
-    fn semantics_name_the_choice() -> Result<()> {
-        let mut harness = hosting(1, &ITEMS)?;
-        let semantics = on_dropdown(&mut harness, |dropdown, ctx| dropdown.semantics(ctx))?;
-        assert_eq!(semantics.role.as_deref(), Some("dropdown"));
-        assert_eq!(semantics.label.as_deref(), Some("Count"));
-        assert_eq!(semantics.value.as_deref(), Some("two"));
+    fn a_frame_names_the_choice_by_its_key() -> Result<()> {
+        let mut harness = Harness::builder(Container::stack())
+            .register::<Dropdown<Place>>()
+            .size(20, 8)
+            .build()?;
+        harness.canopy.with_root_context(|ctx| {
+            let items = places(&[(1, "north"), (2, "south")]);
+            let dropdown = Dropdown::new(items).with_label("Side").with_chosen(1);
+            ctx.add_child(ctx.node_id(), dropdown)
+        })?;
+        let empty = WidgetSemantics {
+            role: Some("dropdown".into()),
+            label: Some("Side".into()),
+            ..WidgetSemantics::default()
+        };
+        assert_eq!(
+            published(&mut harness, "dropdown")?,
+            WidgetSemantics {
+                value: Some("south".into()),
+                checked_keys: vec!["2".to_arg_value()],
+                ..empty.clone()
+            }
+        );
+        harness.with_unique(|dropdown: &mut Dropdown<Place>, ctx| {
+            dropdown.set_items(ctx, Vec::new(), None)
+        })?;
+        assert_eq!(published(&mut harness, "dropdown")?, empty);
         Ok(())
     }
 

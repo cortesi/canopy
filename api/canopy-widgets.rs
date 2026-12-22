@@ -1585,6 +1585,11 @@ impl !Sync for Dropdown {}
 /// An editable editor consumes [`CLEAR_INTENT`]: it clears the field of an
 /// open search or replace prompt, or else the whole text, as one edit that
 /// undo reverses. A read-only editor leaves the intent to its ancestors.
+///
+/// A frame snapshot gives the role `editor` and the label of
+/// [`Editor::with_label`], and never the text. Each frame publishes a snapshot
+/// that any script can read, and a text can be large or private. A host whose
+/// scripts need the text gives them a command that returns [`Editor::text`].
 pub struct Editor {/* private fields */}
 
 impl Editor {
@@ -1877,6 +1882,10 @@ impl Editor {
 
     /// Return the vi mode, or `None` for a text editor.
     pub fn vi_mode(&self) -> Option<ViMode>;
+
+    /// Set the semantic label.
+    #[must_use]
+    pub fn with_label(self, label: impl Into<String>) -> Self;
 }
 
 impl CommandNode for Editor {}

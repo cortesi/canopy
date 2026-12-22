@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use canopy::{
     Context, EventOutcome, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
-    commands::{Callback, CommandCall},
+    commands::{Callback, CommandCall, ToArgValue},
     derive_commands,
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
@@ -12,6 +12,7 @@ use canopy::{
     },
     layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement, ScrollOp},
     render::Render,
+    runtime::WidgetSemantics,
     style::{PartialStyle, StyleRules, roles, themes::Palette},
     text,
 };
@@ -401,9 +402,9 @@ impl Menu {
         selected: usize,
     ) -> Result<()> {
         let &Parts { frame, list } = self.parts.mounted()?;
-        ctx.update(frame, |frame: &mut Frame| frame.set_title(title))?;
+        ctx.update(frame, |frame: &mut Frame| frame.set_title(title.as_str()))?;
         ctx.with_widget_mut(list, |list: &mut MenuList, ctx| {
-            list.set_items(items, selected);
+            list.set_items(title, items, selected);
             // New rows open at the top, scrolled only as far as the
             // selection needs.
             ctx.scroll(ScrollOp::To(Point::ZERO));
@@ -473,6 +474,9 @@ impl Widget for Menu {
 /// its rows in the same columns and styles. One click activates a row there,
 /// because nothing shows which row the first click would select.
 pub struct MenuList {
+    /// The title of the menu, which names the list in a frame snapshot. Empty
+    /// until the list shows rows.
+    title: String,
     /// What each row shows and does.
     items: Vec<MenuItem>,
     /// The rows, keyed by their index in `items`. A note is a row that the
@@ -493,6 +497,7 @@ impl MenuList {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            title: String::new(),
             items: Vec::new(),
             rows: Rows::new(),
             on_activate: None,
@@ -508,9 +513,12 @@ impl MenuList {
         self
     }
 
-    /// Show `items`, with the row at `selected` selected. An index past the
-    /// end selects the last row.
-    pub fn set_items(&mut self, items: Vec<MenuItem>, selected: usize) {
+    /// Show `items` as the menu `title`, with the row at `selected` selected.
+    /// An index past the end selects the last row.
+    ///
+    /// The frame around the list shows the title. The list publishes it.
+    pub fn set_items(&mut self, title: String, items: Vec<MenuItem>, selected: usize) {
+        self.title = title;
         self.layout = RowLayout::fit(items.iter().map(|item| &item.row));
         self.rows = Rows::new();
         self.rows.set((0..items.len()).map(Row::new));
@@ -519,9 +527,10 @@ impl MenuList {
         self.items = items;
     }
 
-    /// Show `rows`, which do nothing, as a list without selection does.
-    pub fn set_rows(&mut self, rows: Vec<MenuRow>) {
-        self.set_items(rows.into_iter().map(MenuItem::note).collect(), 0);
+    /// Show `rows` as the menu `title`. The rows do nothing, as in a list
+    /// without selection.
+    pub fn set_rows(&mut self, title: String, rows: Vec<MenuRow>) {
+        self.set_items(title, rows.into_iter().map(MenuItem::note).collect(), 0);
     }
 
     /// Post the index of a row to `callback` each time the user activates a
@@ -596,6 +605,17 @@ impl Default for MenuList {
 }
 
 impl Widget for MenuList {
+    fn semantics(&self, _context: &dyn ViewContext) -> Result<WidgetSemantics> {
+        let selected = self.selected();
+        Ok(WidgetSemantics {
+            role: Some("menu".into()),
+            label: Some(self.title.clone()).filter(|title| !title.is_empty()),
+            value: selected.map(|row| self.items[row].row.label.clone()),
+            selected_keys: Vec::from_iter(selected.map(usize::to_arg_value)),
+            ..WidgetSemantics::default()
+        })
+    }
+
     fn layout(&self) -> Layout {
         Layout::fill()
             .direction(Direction::Column)
@@ -680,14 +700,17 @@ impl Widget for MenuList {
 mod tests {
     use canopy::{
         Context, NodeId, TypedId, ViewContext, Widget,
-        commands::CommandTarget,
+        commands::{CommandTarget, ToArgValue},
         error::{Error, Result},
         input::{ModalSession, Opened, key::Key},
+        runtime::WidgetSemantics,
         testing::harness::Harness,
     };
 
     use super::{Menu, MenuItem, MenuList, MenuRequest, MenuRow, RowLayout};
-    use crate::{Text, remount_test_support::attach_and_roll_back};
+    use crate::{
+        Text, remount_test_support::attach_and_roll_back, semantics_test_support::published,
+    };
 
     /// Holds a menu, and records what its rows post.
     #[derive(Default)]
@@ -859,6 +882,34 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_names_the_menu_by_its_title_and_the_selection_by_its_index() -> Result<()> {
+        let (mut harness, list) = hosting()?;
+        let titled = WidgetSemantics {
+            role: Some("menu".into()),
+            label: Some("Pick".into()),
+            ..WidgetSemantics::default()
+        };
+        for (row, label) in [(1_usize, "b"), (2, "a note")] {
+            assert_eq!(
+                published(&mut harness, "menu")?,
+                WidgetSemantics {
+                    value: Some(label.into()),
+                    selected_keys: vec![row.to_arg_value()],
+                    ..titled.clone()
+                }
+            );
+            press(&mut harness, &["End"])?;
+        }
+        harness.with_widget(list, |list: &mut MenuList| list.selectable = false);
+        assert_eq!(
+            published(&mut harness, "menu")?,
+            titled,
+            "a list without selection selects nothing"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_note_and_a_missing_row_do_nothing() -> Result<()> {
         let (mut harness, _) = hosting()?;
         press(&mut harness, &["End", "Enter"])?;
@@ -926,7 +977,7 @@ mod tests {
         let (mut harness, list) = hosting()?;
         harness.with_widget(list, |list: &mut MenuList| {
             let note = |row| MenuRow::new(None, format!("note {row}"));
-            list.set_rows((0..30).map(note).collect());
+            list.set_rows("Notes".into(), (0..30).map(note).collect());
         });
         harness.render()?;
         assert!(!harness.tbuf().contains_text("note 29"));
@@ -1140,18 +1191,18 @@ mod tests {
                 .collect()
         };
         let mut list = MenuList::new();
-        list.set_items(notes(3), 9);
+        list.set_items("Notes".into(), notes(3), 9);
         assert_eq!(list.selected(), Some(2));
-        list.set_items(notes(3), 1);
+        list.set_items("Notes".into(), notes(3), 1);
         assert_eq!(list.selected(), Some(1));
-        list.set_items(notes(0), 1);
+        list.set_items("Notes".into(), notes(0), 1);
         assert_eq!(list.selected(), None);
     }
 
     #[test]
     fn a_list_without_selection_takes_no_keys() -> Result<()> {
         let mut list = MenuList::new().with_selection(false);
-        list.set_rows(vec![MenuRow::keyed("f", "files")]);
+        list.set_rows("Keys".into(), vec![MenuRow::keyed("f", "files")]);
         assert_eq!(list.selected(), None);
         assert_eq!(list.accelerated(Key::parse_spec("f")?), None);
         Ok(())

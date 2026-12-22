@@ -597,11 +597,37 @@ layer still resolves `editor/text`. A context rule such as
 
 ## Semantic values
 
-Input, Button, and List publish semantic roles in frame snapshots. Input and
-List support `with_label`; Button uses its displayed label. List publishes the
-domain key under its cursor as `selected_keys` and its checked keys as
-`checked_keys`, and configured actions publish their command status. Selector
-publishes its chosen label as its value.
+A stock control publishes what it holds in each frame snapshot, as
+`WidgetSemantics`, so a script reads the control and not its cells:
+
+| Control | `role` | `label` | `value` | `selected_keys` | `checked_keys` |
+| --- | --- | --- | --- | --- | --- |
+| `Button` | `button` | shown label | | | |
+| `Input` | `input` | `with_label` | text, if exposed | | |
+| `Editor` | `editor` | `with_label` | | | |
+| `List` | `list` | `with_label` | | key of the selected row | keys of the checked rows |
+| `TableView` | `table` | `Read-only table` | size, revision, and cursor | | |
+| `Selector` | `selector` | `with_label` | label of the choice | key of the selected item | key of the choice |
+| `Dropdown` | `dropdown` | `with_label` | label of the choice | | key of the choice |
+| `PickerList` | `picker` | title | label of the selected item | key of the selected item | |
+| `Menu` | `menu` | title | label of the selected row | index of the selected row | |
+| `Tabs`, `TabBar` | `tabs` | | label of the active tab | index of the active tab | |
+| `Confirm` | `confirm` | title | message | | |
+
+The key of an item is that of `ItemLabel::key`. An index counts from 0, as the
+arguments of `tabs.select` and `menu.activate` do. A field with nothing to tell
+is empty: a picker whose filter matches nothing has no value and no selected key,
+and a closed `Confirm` has a role alone. A `Button`, a `List`, and a `TableView`
+with an action also publish the status of its command as `activation_status`.
+
+A `Picker` and a `Menu` publish through the list inside them, which takes the
+keys. The label of a picker is its title without the count and the note. The
+panel that lists the keys of a waiting menu has the role `menu`, the name of the
+mode as its label, and no selection.
+
+An Editor never publishes its text, because each frame publishes a snapshot that
+any script can read, and a text can be large or private. An application whose
+scripts need the text gives them a command that returns it.
 
 Input values are omitted by default. Use
 `Input::with_value_exposure(ValueExposure::Public)` to publish a value.

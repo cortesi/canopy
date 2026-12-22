@@ -870,8 +870,25 @@ Node snapshots distinguish `attached`, `displayed`, and `intersects_viewport`.
 Displayed nodes have no hidden ancestor. Offscreen displayed
 nodes retain their computed rectangles; non-displayed nodes have no current
 screen rectangle. Intersection includes ancestor clipping but makes no claim
-about occlusion. Widget semantics expose only declared roles, labels, selection,
-activation status, and explicitly enabled values. Sensitive input values are omitted.
+about occlusion.
+
+The `semantics` of a node hold what its widget declares: a role, a label, a
+value, the keys of the selected and the checked items, and the status of its
+action. Each stock control declares them, as the table in
+[Semantic values](./styles.md#semantic-values) lists. Use them to find a control
+and to read its state. The text of an Editor and a sensitive input value are
+never there. A snapshot also holds the controls that do not show, such as a
+closed picker with its last items, so check `displayed`:
+
+```luau
+canopy.prepare()
+for _, node in assert(canopy.snapshot()).nodes do
+    if node.displayed and node.semantics.role == "picker" then
+        canopy.assert(node.semantics.label == "Bookmarks")
+        canopy.assert(node.semantics.selected_keys[1] == "/tmp")
+    end
+end
+```
 
 `canopy.screen_text(target?)` prepares pending changes, then returns the
 published frame's text, one line per row. A node target crops to the part of

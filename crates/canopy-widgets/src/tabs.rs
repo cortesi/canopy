@@ -3,13 +3,14 @@
 
 use canopy::{
     Child, Context, EventOutcome, NodeId, Register, Setup, TypedId, ViewContext, Widget,
-    commands::Callback,
+    commands::{Callback, ToArgValue},
     derive_commands,
     error::{Error, Result},
     geom::{Line, Point, Rect},
     input::Event,
     layout::{Edges, Layout, LayoutOverride},
     render::Render,
+    runtime::WidgetSemantics,
     text,
     tree::FocusScope,
 };
@@ -163,6 +164,17 @@ fn draw_bar<'a>(
         }
     }
     Ok(())
+}
+
+/// Describe a bar whose active tab is at `active` and shows `label`, which is
+/// `None` in a bar without tabs.
+fn describe_bar(active: usize, label: Option<&str>) -> WidgetSemantics {
+    WidgetSemantics {
+        role: Some("tabs".into()),
+        value: label.map(str::to_owned),
+        selected_keys: Vec::from_iter(label.map(|_| active.to_arg_value())),
+        ..WidgetSemantics::default()
+    }
 }
 
 /// Return the tab that a left press on the bar of `labels` lands on, if any.
@@ -402,6 +414,11 @@ impl Register for Tabs {
 }
 
 impl Widget for Tabs {
+    fn semantics(&self, _ctx: &dyn ViewContext) -> Result<WidgetSemantics> {
+        let label = self.tabs.get(self.active).map(|tab| tab.label.as_str());
+        Ok(describe_bar(self.active, label))
+    }
+
     fn layout(&self) -> Layout {
         Layout::fill().padding(Edges::new(self.look.rows(), 0, 0, 0))
     }
@@ -498,6 +515,11 @@ impl TabBar {
 }
 
 impl Widget for TabBar {
+    fn semantics(&self, _ctx: &dyn ViewContext) -> Result<WidgetSemantics> {
+        let label = self.labels.get(self.active).map(String::as_str);
+        Ok(describe_bar(self.active, label))
+    }
+
     fn layout(&self) -> Layout {
         Layout::row()
             .flex_horizontal(1)
@@ -537,7 +559,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::Container;
+    use crate::{Container, semantics_test_support::published};
 
     /// A page that accepts focus.
     struct Page;
@@ -579,6 +601,37 @@ mod tests {
             tabs.add_tab(c, "One", Page.named("side"))
         })?;
         assert_eq!(harness.find_nodes("tabs/side")?, [page.into()]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_frame_names_the_active_tab() -> Result<()> {
+        let empty = WidgetSemantics {
+            role: Some("tabs".into()),
+            ..WidgetSemantics::default()
+        };
+        let active = |index: usize, label: &str| WidgetSemantics {
+            value: Some(label.into()),
+            selected_keys: vec![index.to_arg_value()],
+            ..empty.clone()
+        };
+
+        let mut harness = Harness::builder(Tabs::new()).size(20, 5).build()?;
+        assert_eq!(published(&mut harness, "tabs")?, empty, "no tabs");
+        harness.with_root_widget_context(|tabs: &mut Tabs, c| {
+            tabs.add_tab(c, "One", Page)?;
+            tabs.add_tab(c, "Two", Page).map(drop)
+        })?;
+        assert_eq!(published(&mut harness, "tabs")?, active(0, "One"));
+        harness.with_root_widget_context(|tabs: &mut Tabs, c| tabs.select(c, 1))?;
+        assert_eq!(published(&mut harness, "tabs")?, active(1, "Two"));
+
+        let mut harness = Harness::builder(TabBar::new()).size(20, 5).build()?;
+        assert_eq!(published(&mut harness, "tabs")?, empty, "no tabs");
+        harness.with_root_widget(|bar: &mut TabBar| {
+            bar.set_tabs(vec!["One".into(), "Two".into()], 1);
+        });
+        assert_eq!(published(&mut harness, "tabs")?, active(1, "Two"));
         Ok(())
     }
 

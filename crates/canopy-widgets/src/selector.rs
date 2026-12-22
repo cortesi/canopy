@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use canopy::{
     Context, EventOutcome, Register, Setup, ViewContext, Widget,
-    commands::{Callback, CommandStatus},
+    commands::{Callback, CommandStatus, ToArgValue},
     derive_commands,
     error::Result,
     geom::{Point, Rect, Size},
@@ -263,6 +263,8 @@ where
             role: Some("selector".into()),
             label: self.label.clone(),
             value: self.chosen().map(|item| item.label().to_owned()),
+            selected_keys: Vec::from_iter(self.rows.selected().cloned().map(String::to_arg_value)),
+            checked_keys: Vec::from_iter(self.chosen().map(|item| item.key().to_arg_value())),
             ..WidgetSemantics::default()
         })
     }
@@ -319,6 +321,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::semantics_test_support::{Place, places, published};
 
     /// Three string items.
     fn items() -> Vec<String> {
@@ -557,6 +560,44 @@ mod tests {
         assert_eq!(semantics.role.as_deref(), Some("selector"));
         assert_eq!(semantics.label.as_deref(), Some("Sort"));
         assert_eq!(semantics.value.as_deref(), Some("Modified"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_frame_names_the_selection_and_the_choice_by_their_keys() -> Result<()> {
+        let items = places(&[(1, "north"), (2, "south")]);
+        let selector = Selector::new(items).with_label("Side");
+        let mut harness = Harness::builder(selector).size(20, 4).build()?;
+        let empty = WidgetSemantics {
+            role: Some("selector".into()),
+            label: Some("Side".into()),
+            ..WidgetSemantics::default()
+        };
+        assert_eq!(
+            published(&mut harness, "selector")?,
+            WidgetSemantics {
+                selected_keys: vec!["1".to_arg_value()],
+                ..empty.clone()
+            },
+            "nothing is chosen"
+        );
+        harness.with_root_widget_context(|selector: &mut Selector<Place>, ctx| {
+            selector.choose(ctx)?;
+            selector.select_by(ctx, 1)
+        })?;
+        assert_eq!(
+            published(&mut harness, "selector")?,
+            WidgetSemantics {
+                value: Some("north".into()),
+                selected_keys: vec!["2".to_arg_value()],
+                checked_keys: vec!["1".to_arg_value()],
+                ..empty.clone()
+            }
+        );
+        harness.with_root_widget(|selector: &mut Selector<Place>| {
+            selector.set_items(Vec::new(), None);
+        });
+        assert_eq!(published(&mut harness, "selector")?, empty);
         Ok(())
     }
 

@@ -29,9 +29,11 @@ pub struct WidgetSemantics {
     pub value: Option<String>,
     /// Whether this widget is selected, when applicable.
     pub selected: Option<bool>,
-    /// Stable application keys under a collection's selection cursor.
+    /// The items under a collection's selection cursor, each by its stable
+    /// application key, or by its index from 0 if the items have no keys.
     pub selected_keys: Vec<ArgValue>,
-    /// Stable application keys a collection has checked, in display order.
+    /// Stable application keys a collection has checked, in display order. The
+    /// choice of a selector counts as checked.
     pub checked_keys: Vec<ArgValue>,
     /// Availability of the widget's activation command.
     pub activation_status: Option<CommandStatus>,

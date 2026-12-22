@@ -13,7 +13,7 @@ use canopy::{
     geom::{Point, PointI32, Rect, Size},
     input::{Event, key, mouse},
     layout::{Edges, LayoutOverride, ScrollAxis, ScrollMark, ScrollOp},
-    runtime::TurnInput,
+    runtime::{TurnInput, WidgetSemantics},
     style::{AttrSet, Color, Paint, PartialStyle, Style, effects, themes},
     testing::{ManualClock, harness::Harness},
     tree::{FocusDirection, FocusScope},
@@ -30,6 +30,7 @@ use crate::{
     highlight::{HighlightSpan, Highlighter},
     regex_search::SearchQuery,
     scrollbar::ScrollbarGlyphs,
+    semantics_test_support::published,
     text_buffer::{Selection, TextPosition, TextRange},
     view_search::{self, Keep, SearchStatus, Searchable},
 };
@@ -3078,4 +3079,23 @@ fn replace_keeps_one_line_in_a_single_line_editor() {
     replace_in(&mut harness, first_line(0, 1), "one\ntwo");
 
     assert!(!editor_text(&mut harness).contains('\n'));
+}
+
+#[test]
+fn a_frame_names_an_editor_and_leaves_out_its_text() -> Result<()> {
+    for interaction in [Interaction::Edit, Interaction::View] {
+        let config = EditorConfig::new().with_interaction(interaction);
+        let editor = Editor::new("private text", config).with_label("Body");
+        let mut harness = Harness::builder(editor).size(20, 4).build()?;
+        assert_eq!(
+            published(&mut harness, "editor")?,
+            WidgetSemantics {
+                role: Some("editor".into()),
+                label: Some("Body".into()),
+                ..WidgetSemantics::default()
+            }
+        );
+        assert!(harness.tbuf().contains_text("private text"));
+    }
+    Ok(())
 }

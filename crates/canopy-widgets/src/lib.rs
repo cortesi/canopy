@@ -174,3 +174,5 @@ mod remount_test_support;
 mod render_tests;
 #[cfg(test)]
 mod scrolling_tests;
+#[cfg(test)]
+mod semantics_test_support;
