@@ -2863,6 +2863,49 @@ fn a_dormant_action_does_not_shadow_the_next_candidate() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn a_modal_admits_its_listed_intents_in_any_order_of_the_builders() -> Result<()> {
+    let mut canopy = clear_intent_app();
+    let leaf = focused_leaf(
+        &mut canopy,
+        IntentLeaf {
+            intent: CLEAR,
+            accepted: true,
+            calls: Arc::new(AtomicUsize::new(0)),
+            raw: Arc::new(AtomicUsize::new(0)),
+        },
+    )?;
+    canopy.eval_script(
+        r#"
+        canopy.bind("ctrl-x", { description = "Clear" }, "test.clear")
+        canopy.bind("s", { path = "intent_leaf", description = "Scoped" }, function() end)
+        "#,
+    )?;
+    let options = ModalOptions::new(canopy.root_id(), leaf, leaf);
+    let listed = options.clone().with_intents([CLEAR.into()]);
+    for (options, expected) in [
+        (listed.clone(), vec!["Clear"]),
+        (listed.clone().with_intents([]), vec![]),
+        (listed.with_scoped_bindings(), vec!["Clear", "Scoped"]),
+        (
+            options.with_scoped_bindings().with_intents([CLEAR.into()]),
+            vec!["Clear", "Scoped"],
+        ),
+    ] {
+        let token = canopy.core.open_modal(options)?;
+        let mut admitted: Vec<_> = canopy
+            .available_bindings(None)?
+            .bindings
+            .into_iter()
+            .map(|binding| binding.description)
+            .collect();
+        admitted.sort();
+        assert_eq!(admitted, expected);
+        canopy.core.close_modal_now(token)?;
+    }
+    Ok(())
+}
+
 /// A scrollable root that accepts the down intent only for a route that starts
 /// at itself.
 struct RouteRoot(Rc<Cell<usize>>);
