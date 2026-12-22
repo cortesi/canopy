@@ -244,6 +244,17 @@ replacement go, except in code. Tables, rules, HTML blocks, front matter,
 images and embeds alone in their paragraphs, source cards, and merged units
 have no own text. An edit of the whole unit still works on them.
 
+An editor counts in lines and columns, not in bytes. `block_at` returns the
+`Block` at a cursor: the range of its whole lines, and the range of its own text.
+In a Markdown text, the block is the edit unit whose lines hold the cursor, and
+`Block::of` makes one from a unit, such as the one that `selected_block`
+returns. In any other text, the block is the paragraph at the cursor, the lines
+between blank lines, and all of it is its own text. A cursor on a blank line has
+no block. `replace_block` returns the range that a replace of a block's own text
+changes, and the text that goes there. It returns none when a Markdown text no
+longer holds the block. `paragraph` and `range_of` are the parts of these
+functions that take bytes.
+
 Markdown is not local, so an edit can change the kinds of the units before
 it. For example, a `===` line under a paragraph makes it a heading. The bytes before the edited
 unit do not change.

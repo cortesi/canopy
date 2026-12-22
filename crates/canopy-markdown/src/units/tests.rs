@@ -304,6 +304,25 @@ fn spec_examples_keep_the_unit_invariants_3() {
     check_spec_shard(&spec_examples().unwrap(), 3);
 }
 
+/// Check that the start of each unit of `text` finds that unit as its block.
+fn check_blocks(text: &str) -> Result<(), String> {
+    for unit in parse_units(text) {
+        let block = Block::of(text, &unit);
+        let found = block_at(text, block.unit.start, true);
+        if found != Some(block) {
+            return Err(format!("{unit:?} is {block:?}, but found {found:?}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_block_at_the_start_of_each_unit_of_the_spec_examples_is_that_unit() {
+    for (number, example) in spec_examples().unwrap().iter().enumerate() {
+        check_blocks(example).unwrap_or_else(|error| panic!("example {number}: {error}"));
+    }
+}
+
 /// The shards that the spec examples split into, so the checks of a shard
 /// run in a test of their own.
 const SPEC_SHARDS: usize = 4;
@@ -784,6 +803,11 @@ proptest! {
     #[test]
     fn generated_documents_keep_the_unit_invariants(text in document()) {
         check_units(&text).map_err(TestCaseError::fail)?;
+    }
+
+    #[test]
+    fn the_block_at_the_start_of_each_unit_is_that_unit(text in document()) {
+        check_blocks(&text).map_err(TestCaseError::fail)?;
     }
 
     #[test]

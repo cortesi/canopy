@@ -31,7 +31,7 @@ use canopy::{
 };
 use canopy_widgets::{
     Editor,
-    editor::{EditorConfig, LineNumbers, TextPosition, WrapMode},
+    editor::{EditorConfig, LineNumbers, TextPosition, TextRange, WrapMode},
     image::RgbaImage,
     mosaic::Tier,
     table::PreparedTable,
@@ -1124,7 +1124,7 @@ pub mod document {
         /// Construction bounds used for this snapshot.
         pub limits: ParseLimits,
         /// Semantic leaves in source order.
-        pub blocks: Vec<Block>,
+        pub blocks: Vec<crate::document::Block>,
         /// Readable payloads in the same order as blocks.
         pub units: Vec<ReadingUnit>,
         /// Explicit targets admitted outside the provisional region.
@@ -2550,6 +2550,25 @@ pub mod units {
     //! of the text of its last line, before that line's terminator. So a splice
     //! of a unit never splits a CRLF pair. The terminators inside a unit are part
     //! of it.
+    //!
+    //! A [`Block`] is a unit, or a paragraph of a text that is not Markdown, in
+    //! the positions of an editor. [`block_at`] finds the one at a cursor, and
+    //! [`replace_block`] replaces its text.
+
+    /// A block of a text, in the positions that an editor over the text takes.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct Block {
+        /// The whole lines of the block, without the break of the last one.
+        pub unit: TextRange,
+        /// The text that a replace changes, or `None` for a block with no text of
+        /// its own, such as a table.
+        pub own: Option<TextRange>,
+    }
+
+    impl crate::units::Block {
+        /// Return the block of `unit`, an edit unit of `text`.
+        pub fn of(text: &str, unit: &EditUnit) -> Self;
+    }
 
     /// The kind of block that an edit unit holds.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -2628,12 +2647,46 @@ pub mod units {
         pub fn apply(&self, source: &str) -> String;
     }
 
+    /// Return the block of `text` at `cursor`, or `None` when the cursor is on a
+    /// line of no block. The end of a block's last line is in the block.
+    /// `markdown` says whether the text is Markdown, whose blocks are its edit
+    /// units, or another text, whose blocks are its paragraphs.
+    pub fn block_at(
+        text: &str,
+        cursor: TextPosition,
+        markdown: bool,
+    ) -> Option<crate::units::Block>;
+
     /// Return the edit units of `document`, in source order.
     pub fn edit_units(document: &DocumentSnapshot) -> Vec<EditUnit>;
+
+    /// Return the bytes of the paragraph of `text` at `byte`: from the start of
+    /// its first line to the end of the text of its last line. Lines break as in
+    /// an editor, at LF and at CRLF. A line of only white space separates
+    /// paragraphs, and has none. So does the empty line after a final line break.
+    /// Return `None` there, inside a CRLF pair, and past the end of `text`.
+    pub fn paragraph(text: &str, byte: usize) -> Option<Range<usize>>;
 
     /// Parse `text` as a complete document with the default parse limits, and
     /// return its edit units. A text past a limit reads as one source unit.
     pub fn parse_units(text: &str) -> Vec<EditUnit>;
+
+    /// Return the range of `text` that its UTF-8 `bytes` hold, as an editor over
+    /// `text` counts it.
+    pub fn range_of(text: &str, bytes: &Range<usize>) -> TextRange;
+
+    /// Return the range of `text` that a replace of the own text of `block`
+    /// changes, and the text that takes its place there, from `new`, whose blanks
+    /// at both ends go. In a Markdown text, [`replace_own_text`] keeps the
+    /// structure of the block. `markdown` is as in [`block_at`]. Return `None`
+    /// when a Markdown `text` no longer holds `block`, or when the block has no
+    /// own text.
+    pub fn replace_block(
+        text: &str,
+        block: &crate::units::Block,
+        markdown: bool,
+        new: &str,
+    ) -> Option<(TextRange, String)>;
 
     /// Return the splice that puts `replacement` in place of the own text of
     /// `unit` in `source`, keeping the structure of its block. Return `None`

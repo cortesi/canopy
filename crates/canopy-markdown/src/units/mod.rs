@@ -10,8 +10,17 @@
 //! of the text of its last line, before that line's terminator. So a splice
 //! of a unit never splits a CRLF pair. The terminators inside a unit are part
 //! of it.
+//!
+//! A [`Block`] is a unit, or a paragraph of a text that is not Markdown, in
+//! the positions of an editor. [`block_at`] finds the one at a cursor, and
+//! [`replace_block`] replaces its text.
+
+/// The block of a text at a position, in the positions of an editor.
+mod blocks;
 
 use std::ops::Range;
+
+pub use blocks::{Block, block_at, paragraph, range_of, replace_block};
 
 use crate::{
     document::{BlockKind, DocumentSnapshot, ParseLimits, line_text_end, parse_document},
