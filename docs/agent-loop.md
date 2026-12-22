@@ -83,8 +83,9 @@ snapshot for one focus context.
 
 ## Fixtures
 
-Fixtures are named states registered by the app. Headless evals can request a
-fixture directly; live sessions apply fixtures before eval.
+Fixtures are named states registered by the app, and an eval can request one. A
+headless app starts from the fixture. For a live app, `canopyctl` applies the
+fixture before the script, and the app keeps the state that the two leave.
 
 ```sh
 cargo run -p canopyctl -- eval --fixture with_items \
@@ -95,6 +96,10 @@ cargo run -p canopyctl -- eval --fixture with_items \
 Smoke scripts inherit fixtures from their directory name. A script under
 `smoke/with_items/navigation.luau` runs after the `with_items` fixture is
 applied.
+
+For a script that fails, `smoke`, `replay`, and `gallery` print its error, its
+type diagnostics with their lines and columns, its failed assertions, and its
+logs.
 
 ## Eval Shape
 

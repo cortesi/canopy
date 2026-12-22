@@ -339,6 +339,8 @@ fail_fast = true
 timeout_ms = 5000
 ```
 
+A key that `canopyctl` does not know is an error.
+
 Headless and API modes must never read or create user state. A smoke run that
 reads a developer's keymap fails on a different machine, and one that writes a
 keymap edits real files. The `mcp` subcommand is hermetic by construction: it

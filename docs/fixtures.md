@@ -5,7 +5,8 @@ in two ways:
 
 1. Headless MCP evaluation may pass `fixture` with `script_eval`.
 2. Live MCP sessions apply a fixture first, then evaluate scripts against the
-   running app.
+   running app. `canopyctl` makes both calls for a live eval that names a
+   fixture.
 
 ## Execution and reset contracts
 

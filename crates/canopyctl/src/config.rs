@@ -14,8 +14,10 @@ use tokio::process::Command;
 
 use crate::screenshot::ScreenshotOptions;
 
-/// Parsed `.canopyctl.toml` contents.
+/// Parsed `.canopyctl.toml` contents. An unknown key anywhere is an error, so
+/// a misspelled one cannot leave its default in force.
 #[derive(Debug, Default, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct FileConfig {
     /// Application launch settings.
     app: Option<AppSection>,
@@ -29,6 +31,7 @@ struct FileConfig {
 
 /// `[app]` section from `.canopyctl.toml`.
 #[derive(Debug, Default, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AppSection {
     /// Command used to start the headless stdio MCP server.
     headless: Option<Vec<String>>,
@@ -47,6 +50,7 @@ struct AppSection {
 
 /// `[smoke]` section from `.canopyctl.toml`.
 #[derive(Debug, Default, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SmokeSection {
     /// Suite directory scanned when no explicit scripts are passed.
     suite: Option<PathBuf>,
@@ -58,6 +62,7 @@ struct SmokeSection {
 
 /// `[gallery]` section from `.canopyctl.toml`.
 #[derive(Debug, Default, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct GallerySection {
     /// Directory of gallery scripts.
     suite: Option<PathBuf>,
@@ -102,6 +107,7 @@ pub struct GallerySettings {
 
 /// `[mcp]` section from `.canopyctl.toml`.
 #[derive(Debug, Default, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct McpSection {
     /// Idle time after which `canopyctl mcp` shuts down its app.
     idle_shutdown_after_secs: Option<u64>,
@@ -123,8 +129,8 @@ impl LoadedConfig {
         if let Some(config_path) = discover_config_path(&cwd) {
             let contents = fs::read_to_string(&config_path)
                 .with_context(|| format!("read {}", config_path.display()))?;
-            let file =
-                toml::from_str::<FileConfig>(&contents).with_context(|| "parse .canopyctl.toml")?;
+            let file = toml::from_str::<FileConfig>(&contents)
+                .with_context(|| format!("parse {}", config_path.display()))?;
             let config_dir = config_path
                 .parent()
                 .ok_or_else(|| anyhow!("config path missing parent"))?
@@ -438,6 +444,20 @@ mod tests {
     /// Return a config of `toml`, resolved against `dir`.
     fn config(toml: &str, dir: &Path) -> LoadedConfig {
         LoadedConfig::from_toml(toml, dir)
+    }
+
+    #[test]
+    fn regression_a_misspelled_key_is_an_error() {
+        for toml in [
+            "[apps]\n",
+            "[app]\nheadles = [\"app\"]\n",
+            "[smoke]\ntimeout = 5000\n",
+            "[gallery]\nsize = [\"80x24\"]\n",
+            "[mcp]\nidle_shutdown_after = 5\n",
+        ] {
+            let error = toml::from_str::<FileConfig>(toml).unwrap_err().to_string();
+            assert!(error.contains("unknown field"), "{toml}: {error}");
+        }
     }
 
     #[test]

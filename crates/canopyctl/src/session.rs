@@ -137,14 +137,24 @@ impl Session {
         }
     }
 
-    /// Evaluate one Luau script through the session.
+    /// Evaluate one Luau script through the session, after its fixture. A
+    /// headless app takes the fixture, else the session's default, with the
+    /// script. A live app refuses one with a script, so the session applies it
+    /// first, and the app keeps the state that it sets.
     pub async fn eval(&self, mut request: ScriptEvalRequest) -> Result<EvalReport> {
-        if let Transport::Headless {
-            default_fixture, ..
-        } = &self.transport
-            && request.fixture.is_none()
-        {
-            request.fixture.clone_from(default_fixture);
+        match &self.transport {
+            Transport::Headless {
+                default_fixture, ..
+            } => {
+                if request.fixture.is_none() {
+                    request.fixture.clone_from(default_fixture);
+                }
+            }
+            Transport::Live => {
+                if let Some(name) = request.fixture.take() {
+                    self.apply_live_fixture(name).await?;
+                }
+            }
         }
         let result = self.client.call_tool("script_eval", request).await?;
         result
@@ -176,29 +186,33 @@ impl Session {
     /// Apply or remember a fixture for the session.
     pub async fn apply_fixture(&mut self, name: String) -> Result<()> {
         match &mut self.transport {
-            Transport::Live => {
-                let result = self
-                    .client
-                    .call_tool("apply_fixture", ApplyFixtureRequest { name })
-                    .await?;
-                if result.is_error() {
-                    bail!(
-                        "{}",
-                        result
-                            .error_message()
-                            .unwrap_or_else(|| "apply_fixture failed".to_owned())
-                    );
-                }
-                let _: ApplyFixtureResponse = result
-                    .extract_as(ToolResultMode::Structured)
-                    .context("decode structured apply_fixture response")?;
-            }
+            Transport::Live => self.apply_live_fixture(name).await?,
             Transport::Headless {
                 default_fixture, ..
             } => {
                 *default_fixture = Some(name);
             }
         }
+        Ok(())
+    }
+
+    /// Apply a fixture to the live app.
+    async fn apply_live_fixture(&self, name: String) -> Result<()> {
+        let result = self
+            .client
+            .call_tool("apply_fixture", ApplyFixtureRequest { name })
+            .await?;
+        if result.is_error() {
+            bail!(
+                "{}",
+                result
+                    .error_message()
+                    .unwrap_or_else(|| "apply_fixture failed".to_owned())
+            );
+        }
+        let _: ApplyFixtureResponse = result
+            .extract_as(ToolResultMode::Structured)
+            .context("decode structured apply_fixture response")?;
         Ok(())
     }
 }
@@ -723,6 +737,10 @@ pub mod tests {
 
         #[tool]
         async fn apply_fixture(&self, request: ApplyFixtureRequest) -> ToolResult<CallToolResult> {
+            self.calls
+                .lock()
+                .await
+                .push(format!("apply_fixture {}", request.name));
             Ok(if request.name == "bad" {
                 CallToolResult::new()
                     .with_is_error(true)
@@ -1067,6 +1085,26 @@ pub mod tests {
         assert_eq!(
             session.eval(explicit).await?.value(),
             Some(&json!("explicit"))
+        );
+        peer.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn regression_a_live_eval_applies_its_fixture_before_the_script() -> Result<()> {
+        let (session, calls, peer) = peer_session().await?;
+        let mut seeded = request("success");
+        seeded.fixture = Some("good".to_owned());
+        // The peer returns the fixture of the eval request, which a live app
+        // refuses.
+        assert_eq!(session.eval(seeded).await?.value(), Some(&Value::Null));
+        let mut refused = request("success");
+        refused.fixture = Some("bad".to_owned());
+        assert!(session.eval(refused).await.is_err());
+        assert_eq!(
+            *calls.lock().await,
+            ["apply_fixture good", "success", "apply_fixture bad"],
+            "a script does not run after its fixture failed"
         );
         peer.abort();
         Ok(())

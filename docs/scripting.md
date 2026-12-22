@@ -495,8 +495,9 @@ can apply a fixture before evaluation. The generated `.d.luau` file lists
 fixture names and descriptions as comments, and `canopy.fixtures()` returns them at
 runtime.
 
-Headless MCP evaluation supports `fixture`. Live evaluation does not; live
-callers must use the fixture tool before evaluating a script.
+Headless MCP evaluation supports `fixture`. A live app refuses it, so a caller
+that connects to its socket must use the fixture tool before evaluating a
+script. `canopyctl` does this for a live eval that names a fixture.
 
 ## Diagnostics
 
@@ -721,7 +722,7 @@ canopyctl replay live-trace.json --socket /path/to/live.sock
 Each `fresh-app-per-eval` step constructs a new app. Put a sequence that requires
 shared state in one step's source. `live-session` steps share the running app;
 reconnecting does not reset its widgets or database. Live replay applies a named
-fixture through the fixture tool before the selected steps. Headless replay
+fixture once, before the first step that runs. Headless replay
 passes the fixture into each evaluation. A missing fixture implementation is an
 error in either mode.
 

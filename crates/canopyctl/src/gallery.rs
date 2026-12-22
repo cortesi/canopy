@@ -12,7 +12,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -25,6 +25,7 @@ use serde_json::Value;
 
 use crate::{
     config::GallerySettings,
+    failure::{failure_text, write_indented},
     parse_screen,
     screenshot::{Screenshot, ScreenshotOptions},
     session::Session,
@@ -147,13 +148,14 @@ struct Run {
 
 impl Run {
     /// Record a failure of a script.
-    fn fail(&mut self, script: &str, size: &str, message: String) {
-        println!("  {message}");
+    fn fail(&mut self, script: &str, size: &str, message: String) -> Result<()> {
+        write_indented(&mut io::stdout(), &message)?;
         self.failures.push(Failure {
             script: script.to_owned(),
             size: Some(size.to_owned()),
             message,
         });
+        Ok(())
     }
 
     /// Draw one shot of a script at a size, and file it under its page. A
@@ -241,13 +243,13 @@ pub async fn run(
             let elapsed = started.elapsed().as_millis();
             let shots = match report.outcome {
                 Ok(value) => shots(value).map_err(|error| format!("{error:#}")),
-                Err(error) => Err(error.message),
+                Err(_) => Err(failure_text(&report)),
             };
             let shots = match shots {
                 Ok(shots) => shots,
                 Err(message) => {
                     println!("FAIL gallery={name} size={label} ({elapsed}ms)");
-                    run.fail(&name, label, message);
+                    run.fail(&name, label, message)?;
                     continue;
                 }
             };
@@ -257,7 +259,7 @@ pub async fn run(
             );
             for shot in &shots {
                 if let Err(message) = run.add(&name, label, shot) {
-                    run.fail(&name, label, message);
+                    run.fail(&name, label, message)?;
                 }
             }
         }

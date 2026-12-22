@@ -3,6 +3,8 @@
 
 /// CLI configuration and `.canopyctl.toml` resolution.
 mod config;
+/// Why a script failed, as text.
+mod failure;
 /// Screenshot galleries.
 mod gallery;
 /// Replay journal types and their file IO.
@@ -39,6 +41,7 @@ use tmcp::{ToolError, ToolResult, mcp_server, schema::CallToolResult, tool_param
 
 use crate::{
     config::LoadedConfig,
+    failure::write_failure,
     replay::{ReplayEnvelope, ReplayStep, load_replay, write_replay},
     session::{Session, SessionKind, SessionManager},
     term::{Read, TermRequest},
@@ -645,11 +648,16 @@ async fn smoke_command(config: LoadedConfig, args: SmokeArgs) -> Result<()> {
     suite.timeout_ms = config.smoke_timeout_ms(args.timeout_ms);
     suite.fail_fast = config.smoke_fail_fast(args.fail_fast);
 
-    smoke_scripts(&session, &suite).await
+    smoke_scripts(&session, &suite, &mut io::stdout()).await
 }
 
-/// Run resolved smoke scripts through one connected session.
-async fn smoke_scripts(session: &Session, suite: &SuiteConfig) -> Result<()> {
+/// Run resolved smoke scripts through one connected session, and write the
+/// result of each to `output`.
+async fn smoke_scripts(
+    session: &Session,
+    suite: &SuiteConfig,
+    output: &mut impl Write,
+) -> Result<()> {
     let mut failed = 0usize;
     for script in plan_suite(suite)? {
         let fixture = script.request.fixture.clone();
@@ -659,13 +667,17 @@ async fn smoke_scripts(session: &Session, suite: &SuiteConfig) -> Result<()> {
         let outcome = session.eval(script.request).await?;
         let elapsed = started.elapsed().as_millis();
         if outcome.success() {
-            println!("PASS fixture={fixture} test={test_name} ({elapsed}ms)");
+            writeln!(
+                output,
+                "PASS fixture={fixture} test={test_name} ({elapsed}ms)"
+            )?;
         } else {
             failed += 1;
-            println!("FAIL fixture={fixture} test={test_name} ({elapsed}ms)");
-            if let Some(error) = outcome.error() {
-                println!("  {}", error.message);
-            }
+            writeln!(
+                output,
+                "FAIL fixture={fixture} test={test_name} ({elapsed}ms)"
+            )?;
+            write_failure(output, &outcome)?;
             if suite.fail_fast {
                 break;
             }
@@ -745,18 +757,14 @@ fn parse_screen(text: &str) -> result::Result<ScreenSize, String> {
 /// Execute `canopyctl replay` after parsing all sources and assumptions.
 async fn replay_command(config: LoadedConfig, args: ReplayArgs) -> Result<()> {
     let envelope = load_replay(&args.journal)?;
-    let mut session = connect_or_spawn(&config, args.socket.as_deref(), &args.command).await?;
-    let result = replay_file(&mut session, envelope, &args).await;
+    let session = connect_or_spawn(&config, args.socket.as_deref(), &args.command).await?;
+    let result = replay_file(&session, envelope, &args).await;
     session.shutdown().await;
     result
 }
 
 /// Validate compatibility before applying fixtures or running any replay step.
-async fn replay_file(
-    session: &mut Session,
-    envelope: ReplayEnvelope,
-    args: &ReplayArgs,
-) -> Result<()> {
+async fn replay_file(session: &Session, envelope: ReplayEnvelope, args: &ReplayArgs) -> Result<()> {
     envelope.validate()?;
     let requested = (session.kind() == SessionKind::Headless).then_some(envelope.screen);
     let target = session
@@ -779,32 +787,16 @@ async fn replay_file(
     for difference in differences {
         eprintln!("OVERRIDE {difference}");
     }
-    let steps = envelope.steps;
-    let fixture = envelope.fixture;
-    if !steps
-        .iter()
-        .any(|step| step.expect.success || args.include_failed)
-    {
-        return Ok(());
-    }
-    if session.kind() == SessionKind::Live
-        && let Some(name) = &fixture
-    {
-        session.apply_fixture(name.clone()).await?;
-    }
-    let inline_fixture = if session.kind() == SessionKind::Headless {
-        fixture
-    } else {
-        None
-    };
-    replay_entries(session, steps, inline_fixture, requested, args).await
+    replay_entries(session, envelope.steps, envelope.fixture, requested, args).await
 }
 
 /// Execute selected steps and compare both successful and failed expectations.
+/// Each headless step starts from `fixture`. The steps of a live session share
+/// its state, so only the first that runs applies the fixture.
 async fn replay_entries(
     session: &Session,
     steps: Vec<ReplayStep>,
-    fixture: Option<String>,
+    mut fixture: Option<String>,
     screen: Option<ScreenSize>,
     args: &ReplayArgs,
 ) -> Result<()> {
@@ -819,9 +811,13 @@ async fn replay_entries(
             );
             continue;
         }
+        let step_fixture = match session.kind() {
+            SessionKind::Headless => fixture.clone(),
+            SessionKind::Live => fixture.take(),
+        };
         let outcome = session
             .eval(ScriptEvalRequest {
-                fixture: fixture.clone(),
+                fixture: step_fixture,
                 timeout_ms: args.timeout_ms,
                 screen,
                 ..ScriptEvalRequest::new(step.source)
@@ -839,9 +835,7 @@ async fn replay_entries(
                 step.expect.success,
                 outcome.success()
             );
-            if let Some(error) = outcome.error() {
-                println!("  {}", error.message);
-            }
+            write_failure(&mut io::stdout(), &outcome)?;
             if args.fail_fast {
                 break;
             }
@@ -1160,7 +1154,7 @@ mod tests {
         let worker = thread::spawn(move || {
             let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
                 Builder::new_current_thread().enable_all().build()?.block_on(async {
-                    let mut session = Session::connect_live(&socket).await?;
+                    let session = Session::connect_live(&socket).await?;
                     assert_eq!(session.kind(), SessionKind::Live);
                     let bootstrap = session.bootstrap(BootstrapRequest::default()).await?;
                     let envelope = ReplayEnvelope {
@@ -1175,7 +1169,7 @@ mod tests {
                         ].into_iter().map(|source| ReplayStep { source: source.into(), expect: ReplayExpectation { success: true } }).collect(),
                     };
                     let args = ReplayArgs { socket: Some(socket), ..ReplayArgs::default() };
-                    replay_file(&mut session, envelope, &args).await
+                    replay_file(&session, envelope, &args).await
                 })
             }));
             done_tx.send(result).expect("test observer connected");
@@ -1219,8 +1213,8 @@ mod tests {
         let envelope = ReplayEnvelope::record(contracts::SCRIPT.to_owned(), None, &outcome)?;
         let encoded = serde_json::to_string(&envelope)?;
         let replay = replay::parse_replay(&encoded)?;
-        let (mut session, calls, replay_peer) = factory_session().await?;
-        replay_file(&mut session, replay, &ReplayArgs::default()).await?;
+        let (session, calls, replay_peer) = factory_session().await?;
+        replay_file(&session, replay, &ReplayArgs::default()).await?;
         assert_eq!(calls.lock().await.as_slice(), [contracts::SCRIPT]);
         peer.abort();
         replay_peer.abort();
@@ -1230,7 +1224,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn strict_preflight_blocks_execution_and_overrides_never_hide_missing_fixtures()
     -> Result<()> {
-        let (mut session, calls, peer) = factory_session().await?;
+        let (session, calls, peer) = factory_session().await?;
         let target = session
             .bootstrap(BootstrapRequest {
                 screen: Some(ScreenSize {
@@ -1252,7 +1246,7 @@ mod tests {
                 expect: ReplayExpectation { success: true },
             }],
         };
-        let error = replay_file(&mut session, envelope.clone(), &ReplayArgs::default())
+        let error = replay_file(&session, envelope.clone(), &ReplayArgs::default())
             .await
             .unwrap_err();
         for field in ["app:", "api_digest:", "execution:", "reset:"] {
@@ -1263,13 +1257,11 @@ mod tests {
             allow_mismatch: true,
             ..ReplayArgs::default()
         };
-        replay_file(&mut session, envelope.clone(), &args).await?;
+        replay_file(&session, envelope.clone(), &args).await?;
         assert_eq!(calls.lock().await.len(), 1);
         calls.lock().await.clear();
         envelope.fixture = Some("missing fixture".into());
-        let error = replay_file(&mut session, envelope, &args)
-            .await
-            .unwrap_err();
+        let error = replay_file(&session, envelope, &args).await.unwrap_err();
         assert!(error.to_string().contains("not implemented"));
         assert!(calls.lock().await.is_empty());
         peer.abort();
@@ -1354,7 +1346,9 @@ mod tests {
             let mut suite = SuiteConfig::new(directory.path());
             suite.scripts = scripts.clone();
             suite.fail_fast = fail_fast;
-            let error = smoke_scripts(&session, &suite).await.unwrap_err();
+            let error = smoke_scripts(&session, &suite, &mut io::sink())
+                .await
+                .unwrap_err();
             assert_eq!(error.to_string(), "1 smoke script(s) failed");
             assert_eq!(
                 *calls.lock().await,
@@ -1366,6 +1360,37 @@ mod tests {
             );
             peer.abort();
         }
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn regression_a_smoke_failure_says_why() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        fs::write(
+            directory.path().join("a_types.luau"),
+            "local one = 1\nlocal text: string = 5\n",
+        )?;
+        fs::write(
+            directory.path().join("b_assert.luau"),
+            "canopy.log(\"before\")\ncanopy.assert(false, \"the reason\")\n",
+        )?;
+        let (session, _, peer) = factory_session().await?;
+        let mut output = Vec::new();
+        let error = smoke_scripts(&session, &SuiteConfig::new(directory.path()), &mut output)
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "2 smoke script(s) failed");
+        let output = String::from_utf8(output)?;
+        let (types, asserts) = output
+            .split_once("FAIL fixture=- test=b_assert.luau")
+            .context("both scripts report")?;
+        assert!(types.contains("\n  error: canopy:2:22: "), "{types}");
+        assert!(asserts.contains("canopy:2: the reason\n"), "{asserts}");
+        assert!(
+            asserts.ends_with("\n  assertion failed: the reason\n  log: before\n"),
+            "{asserts}"
+        );
+        peer.abort();
         Ok(())
     }
 
