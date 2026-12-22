@@ -976,9 +976,11 @@ pub(super) struct WidgetSemantics {
     value: Option<String>,
     /// Whether the widget is selected, when that applies.
     selected: Option<bool>,
-    /// Application keys under the selection cursor of a collection.
+    /// Items under the selection cursor of a collection, each by its
+    /// application key, or by its index from 0 if the items have no keys.
     selected_keys: Vec<ArgValue>,
-    /// Application keys that a collection has checked, in display order.
+    /// Application keys that a collection has checked, in display order. The
+    /// choice of a selector counts as checked.
     checked_keys: Vec<ArgValue>,
     /// Whether the widget can activate now, when it has an activation command.
     activation_status: Option<SemanticActionStatus>,
