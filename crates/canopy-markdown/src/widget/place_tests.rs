@@ -82,6 +82,7 @@ fn a_new_text_shows_at_the_place_of_the_old_one() {
         for (top, row) in [(20, 0), (19, 1)] {
             for (name, next) in [
                 ("above", insert(&text, "para 03")),
+                ("right above", insert(&text, "para 10")),
                 ("inside", text.replacen("para 10", "para 10, more", 1)),
                 ("below", insert(&text, "para 30")),
                 ("around", insert(&insert(&text, "para 30"), "para 03")),
@@ -145,6 +146,20 @@ fn the_block_cursor_and_the_current_match_stay_on_their_text() {
             Ok(())
         });
     }
+}
+
+#[test]
+fn the_block_cursor_does_not_go_to_a_block_that_came_in_right_above_its_own() {
+    let text = paragraphs();
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
+    settle(&mut harness, &manual);
+    reader(&mut harness, |reader, ctx| {
+        reader.select_block_at(ctx, text.find("para 14").unwrap())
+    });
+    service(&mut harness);
+    load(&mut harness, &insert(&text, "para 14"), Keep::Place);
+    settle(&mut harness, &manual);
+    assert_eq!(marked(&mut harness).as_deref(), Some("para 14"));
 }
 
 #[test]

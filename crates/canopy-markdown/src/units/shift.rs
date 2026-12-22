@@ -4,48 +4,52 @@
 /// boundary.
 ///
 /// A byte before the first change, or after the last, keeps its place in the
-/// text around it. Between them, the byte keeps its place in its line, found
-/// again nearest to where the change in length moves it, and a byte in a blank
-/// line keeps its distance to the next line with text. When that line is gone,
-/// the byte takes the place that the change in length gives.
+/// text around it, and one where a text comes in stays with the text after it.
+/// Between two changes, the byte keeps its place in its line, found again
+/// nearest to where the change in length moves it, and a byte in a blank line
+/// keeps its distance to the next line with text. When that line is gone, the
+/// byte takes the place that the change in length gives.
 pub fn shift_byte(old: &str, new: &str, byte: usize) -> usize {
     let byte = old.floor_char_boundary(byte);
+    // The line of the byte, or for a blank one, the next line with text.
+    let line_start = |byte: usize| old[..byte].rfind('\n').map_or(0, |index| index + 1);
+    let from = line_start(byte);
+    let line = old[from..]
+        .find(|character: char| !character.is_whitespace())
+        .map(|index| {
+            let text = from + index;
+            let end = old[text..].find('\n').map_or(old.len(), |end| text + end);
+            line_start(text)..end
+        });
     let prefix = common(old.bytes(), new.bytes());
-    if byte <= prefix {
-        return new.floor_char_boundary(byte);
+    if line.as_ref().map_or(byte, |line| line.end) <= prefix {
+        return byte;
     }
-    let shortest = old.len().min(new.len());
-    let suffix = common(old.bytes().rev(), new.bytes().rev()).min(shortest - prefix);
+    let suffix = common(old.bytes().rev(), new.bytes().rev());
     let tail = old.len() - byte;
     if tail <= suffix {
         return new.len() - tail;
     }
+    if byte <= prefix {
+        return byte;
+    }
     // The change in length, applied to the byte, and kept between the
-    // unchanged ends.
+    // unchanged ends, which do not overlap.
+    let suffix = suffix.min(old.len().min(new.len()) - prefix);
     let expected = (byte + new.len())
         .saturating_sub(old.len())
         .clamp(prefix, new.len() - suffix);
-    // The line of the byte, or for a blank one, the next line with text.
-    let line_start = |byte: usize| old[..byte].rfind('\n').map_or(0, |index| index + 1);
-    let from = line_start(byte);
-    let text = old[from..]
-        .find(|character: char| !character.is_whitespace())
-        .map(|index| from + index);
-    let found = text.and_then(|text| {
-        let start = line_start(text);
-        let end = old[text..]
-            .find('\n')
-            .map_or(old.len(), |index| text + index);
-        let line = &old[start..end];
+    let found = line.and_then(|line| {
+        let text = &old[line.clone()];
         let whole = |index: usize| {
             (index == 0 || new.as_bytes()[index - 1] == b'\n')
-                && matches!(new.as_bytes().get(index + line.len()), None | Some(b'\n'))
+                && matches!(new.as_bytes().get(index + text.len()), None | Some(b'\n'))
         };
-        new.match_indices(line)
+        new.match_indices(text)
             .map(|(index, _)| index)
             .filter(|&index| whole(index))
-            .min_by_key(|&index| index.abs_diff((expected + start).saturating_sub(byte)))
-            .map(|index| (index + byte).saturating_sub(start))
+            .min_by_key(|&index| index.abs_diff((expected + line.start).saturating_sub(byte)))
+            .map(|index| (index + byte).saturating_sub(line.start))
     });
     new.floor_char_boundary(found.unwrap_or(expected))
 }
@@ -72,6 +76,15 @@ mod tests {
             // A change inside a character, and of an empty text.
             ("aé", "aè", 2, 1),
             ("", "new text", 0, 0),
+            // A text put right before the byte, alone or like the text there,
+            // and one that says the same again.
+            (text, "one 2 two three", 4, 6),
+            ("a\n\nb\n", "a\n\nnew\n\nb\n", 3, 8),
+            ("a\n\nb\n", "a\n\nnew\n\nb\n", 2, 7),
+            ("- a\n- b\n", "- a\n- n\n- b\n", 4, 8),
+            ("a\n", "new\na\n", 0, 4),
+            ("a\na\n", "a\na\na\n", 0, 0),
+            ("a\n", "a\nb\n", 2, 2),
             // A byte past the end, and a text that goes.
             (text, text, 99, 13),
             (text, "", 8, 0),
