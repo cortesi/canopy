@@ -4,15 +4,16 @@
 use std::{rc::Rc, result::Result as StdResult};
 
 use canopy::{
-    Context, Mount, NodeId, NodeName, Setup, TypedId, ViewContext, Widget,
+    Context, EventOutcome, Mount, NodeId, NodeName, Setup, TypedId, ViewContext, Widget,
     commands::ScriptEnum,
     error::Result,
-    geom::{Line, Rect, Size},
+    geom::{Point, Rect, Size},
     input::{
-        FrameworkBindingGroup, Intent, IntentName, IntentSpec, NavIntent,
+        Event, FrameworkBindingGroup, Intent, IntentName, IntentSpec, NavIntent,
         key::{Key, KeyCode},
+        mouse,
     },
-    layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement},
+    layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement, ScrollOp},
     render::Render,
     runtime::NoticePost,
     text,
@@ -20,6 +21,7 @@ use canopy::{
 use canopy_widgets::{
     Dialog, Frame, MenuRow,
     menu::{self, RowLayout},
+    rows::{self, Press, Rows},
 };
 
 use crate::{
@@ -377,7 +379,7 @@ impl OptionsPanel {
         let body = *self.mount.mounted()?;
         context.with_widget_mut(body, |body: &mut PanelBody, context| {
             body.reset(host, group, quick);
-            body.retitle(context)
+            body.show_level(context)
         })?;
         Ok(body)
     }
@@ -434,20 +436,21 @@ enum LevelKind {
 struct Level {
     /// What the level shows.
     kind: LevelKind,
-    /// The selected row.
-    selected: usize,
+    /// The rows, keyed by what each does. [`PanelBody::sync`] takes them from
+    /// the store, which can change them at any time.
+    rows: Rows<Action>,
     /// Whether a value changed on this level, for a level that takes more
     /// than one step, so that leaving it in quick mode closes the panel.
     changed: bool,
 }
 
 impl Level {
-    /// A level that shows `kind`, with `selected` selected and nothing
-    /// changed.
-    fn new(kind: LevelKind, selected: usize) -> Self {
+    /// A level that shows `kind`, with nothing changed. It has no rows until
+    /// the panel takes them, and then the first is selected.
+    const fn new(kind: LevelKind) -> Self {
         Self {
             kind,
-            selected,
+            rows: Rows::new(),
             changed: false,
         }
     }
@@ -522,8 +525,10 @@ enum Mode {
     Edit(Edit),
 }
 
-/// What a row does when it is activated.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a row does when it is activated, which is also its key: the selection
+/// stays on the row that does the same as before. An item of an order or a list
+/// is known by its place, because a list can hold equal items.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Action {
     /// Act on a leaf.
     Leaf(String),
@@ -604,16 +609,16 @@ impl PanelBody {
             host: None,
             frame: None,
             close: Close::Never,
-            levels: vec![Level::new(LevelKind::Group(String::new()), 0)],
+            levels: vec![Level::new(LevelKind::Group(String::new()))],
             mode: Mode::Browse,
         }
     }
 
-    /// Show the group at `group`.
+    /// Start again at the group at `group`. The caller shows the level.
     fn reset(&mut self, host: NodeId, group: &str, quick: bool) {
         self.host = Some(host);
         self.close = if quick { Close::OnChange } else { Close::Never };
-        self.levels = vec![Level::new(LevelKind::Group(group.to_string()), 0)];
+        self.levels = vec![Level::new(LevelKind::Group(group.to_string()))];
         self.mode = Mode::Browse;
     }
 
@@ -664,13 +669,33 @@ impl PanelBody {
         title
     }
 
-    /// Set the frame title to the title of the current level.
-    fn retitle(&self, context: &mut dyn Context) -> Result<()> {
+    /// Show the current level after another: its title, and its rows from the
+    /// top, scrolled only as far as its selection needs.
+    fn show_level(&mut self, context: &mut dyn Context) -> Result<()> {
+        context.scroll(ScrollOp::To(Point::ZERO));
+        self.settle(context);
         let title = self.title();
         if let Some(frame) = self.frame {
             context.update(frame, |frame: &mut Frame| frame.set_title(title))?;
         }
         Ok(())
+    }
+
+    /// Take the rows of the current level as they are now, keep the selection
+    /// on its row or move it to a neighbor, and return the rows.
+    fn sync(&mut self) -> Vec<Row> {
+        let rows = self.rows();
+        self.level_mut()
+            .rows
+            .set(rows.iter().map(|row| rows::Row::new(row.action.clone())));
+        rows
+    }
+
+    /// End an action of the user: take the rows that it left, and show the
+    /// selected one.
+    fn settle(&mut self, context: &mut dyn Context) {
+        self.sync();
+        self.level().rows.reveal(context);
     }
 
     /// Return the rows of the current level.
@@ -865,8 +890,7 @@ impl PanelBody {
     }
 
     /// Return the character of a `key` that the panel takes itself: an
-    /// accelerator as it browses, or a character of an edit. Its bindings take
-    /// every other key.
+    /// accelerator as it browses, or a character of an edit.
     fn typed(&self, key: Key) -> Option<char> {
         let key = key.normalize();
         let KeyCode::Char(c) = key.key else {
@@ -881,16 +905,33 @@ impl PanelBody {
         }
     }
 
-    /// Return the index of the row whose accelerator is `c`.
-    fn accelerator(&self, c: char) -> Option<usize> {
-        self.rows().iter().position(|row| row.key == Some(c))
+    /// Return whether an edit is open and `key` is one that moves through a
+    /// view. The edit keeps such a key, which would otherwise scroll the row
+    /// of the edit out of view.
+    const fn holds(&self, key: Key) -> bool {
+        matches!(self.mode, Mode::Edit(_))
+            && matches!(
+                key.key,
+                KeyCode::Up
+                    | KeyCode::Down
+                    | KeyCode::PageUp
+                    | KeyCode::PageDown
+                    | KeyCode::Home
+                    | KeyCode::End
+            )
+    }
+
+    /// Return the action of the row whose accelerator is `c`.
+    fn accelerator(&self, c: char) -> Option<Action> {
+        self.rows()
+            .into_iter()
+            .find(|row| row.key == Some(c))
+            .map(|row| row.action)
     }
 
     /// Return the action of the selected row.
     fn selected_action(&self) -> Option<Action> {
-        self.rows()
-            .get(self.level().selected)
-            .map(|row| row.action.clone())
+        self.level().rows.selected().cloned()
     }
 
     /// Return the path of the set leaf of the selected row, or of the
@@ -964,9 +1005,9 @@ impl PanelBody {
             Mode::Browse if self.yields(intent) => false,
             Mode::Browse => match intent {
                 PanelIntent::Back | PanelIntent::Quit => true,
-                PanelIntent::Nav(_) | PanelIntent::Activate => !self.rows().is_empty(),
+                PanelIntent::Nav(nav) => self.level().rows.accepts(nav),
+                PanelIntent::Activate | PanelIntent::Forward => !self.level().rows.is_empty(),
                 PanelIntent::Save => self.level().kind != LevelKind::Save,
-                PanelIntent::Forward => self.selected_action().is_some(),
                 PanelIntent::Pop => self.levels.len() > 1,
                 PanelIntent::Revert => self
                     .selected_leaf()
@@ -985,19 +1026,6 @@ impl PanelBody {
                 _ => false,
             },
         }
-    }
-
-    /// Move the selection by `delta` rows, within the rows.
-    fn move_by(&mut self, delta: isize) {
-        let count = self.rows().len();
-        if count == 0 {
-            return;
-        }
-        let level = self.level_mut();
-        level.selected = level
-            .selected
-            .saturating_add_signed(delta)
-            .min(count.saturating_sub(1));
     }
 
     /// Close the panel through its host.
@@ -1019,16 +1047,16 @@ impl PanelBody {
             if self.close == Close::OnChange && left.changed {
                 return self.close(context);
             }
-            self.retitle(context)
+            self.show_level(context)
         } else {
             self.close(context)
         }
     }
 
-    /// Open a level, selecting the row at `selected`.
-    fn push(&mut self, context: &mut dyn Context, kind: LevelKind, selected: usize) -> Result<()> {
-        self.levels.push(Level::new(kind, selected));
-        self.retitle(context)
+    /// Open a level, with its first row selected.
+    fn push(&mut self, context: &mut dyn Context, kind: LevelKind) -> Result<()> {
+        self.levels.push(Level::new(kind));
+        self.show_level(context)
     }
 
     /// Note a completed change: in quick mode, close the panel. A set, an
@@ -1066,7 +1094,7 @@ impl PanelBody {
             return Ok(());
         };
         match action {
-            Action::Group(path) => self.push(context, LevelKind::Group(path), 0),
+            Action::Group(path) => self.push(context, LevelKind::Group(path)),
             Action::Leaf(path) => self.activate_leaf(context, &path),
             Action::Variant(name) => {
                 let Some(path) = self.level_leaf() else {
@@ -1074,7 +1102,7 @@ impl PanelBody {
                 };
                 if self.write(context, &path, Value::Choice(name))? {
                     self.levels.pop();
-                    self.retitle(context)?;
+                    self.show_level(context)?;
                     self.changed(context)?;
                 }
                 Ok(())
@@ -1154,19 +1182,16 @@ impl PanelBody {
                 }
                 Ok(())
             }
-            Kind::Choice(variants) => {
-                let selected = match &value {
-                    Value::Choice(name) => variants
-                        .iter()
-                        .position(|variant| variant.name == name)
-                        .unwrap_or_default(),
-                    _ => 0,
-                };
-                self.push(context, LevelKind::Variants(path.to_string()), selected)
+            Kind::Choice(_) => {
+                self.push(context, LevelKind::Variants(path.to_string()))?;
+                if let Value::Choice(name) = value {
+                    self.level_mut().rows.select(&Action::Variant(name));
+                }
+                Ok(())
             }
-            Kind::Set(_) => self.push(context, LevelKind::Set(path.to_string()), 0),
-            Kind::Order(_) => self.push(context, LevelKind::Order(path.to_string()), 0),
-            Kind::List => self.push(context, LevelKind::List(path.to_string()), 0),
+            Kind::Set(_) => self.push(context, LevelKind::Set(path.to_string())),
+            Kind::Order(_) => self.push(context, LevelKind::Order(path.to_string())),
+            Kind::List => self.push(context, LevelKind::List(path.to_string())),
             Kind::Int { .. } | Kind::Text => {
                 let buffer = match value {
                     Value::Unset => String::new(),
@@ -1188,6 +1213,8 @@ impl PanelBody {
             return Ok(());
         };
         let text = edit.buffer.trim().to_string();
+        // The place of an item that the edit adds.
+        let mut added = None;
         let value = match edit.target {
             EditTarget::Value => match &leaf.kind {
                 _ if text.is_empty() && leaf.optional => Value::Unset,
@@ -1220,13 +1247,21 @@ impl PanelBody {
                         self.mode = Mode::Browse;
                         return Ok(());
                     }
-                    None => items.push(text),
+                    None => {
+                        added = Some(items.len());
+                        items.push(text);
+                    }
                 }
                 list_value(&leaf, items)
             }
         };
         self.mode = Mode::Browse;
         if self.write(context, &edit.path, value)? {
+            // A new item takes the selection, so the shift keys can move it.
+            if let Some(place) = added {
+                self.sync();
+                self.level_mut().rows.select(&Action::ListItem(place));
+            }
             self.changed(context)?;
         } else {
             self.mode = Mode::Edit(edit);
@@ -1242,20 +1277,22 @@ impl PanelBody {
         let Some(leaf) = self.leaf(&path) else {
             return Ok(());
         };
-        let index = self.level().selected;
+        let Some(Action::ListItem(index)) = self.selected_action() else {
+            return Ok(());
+        };
         let mut items = self.list_items(&path);
         if index >= items.len() {
             return Ok(());
         }
         items.remove(index);
         if self.write(context, &path, list_value(&leaf, items))? {
-            self.move_by(0);
             self.changed(context)?;
         }
         Ok(())
     }
 
-    /// Move the selected list item by `delta` places.
+    /// Move the selected item of a list or an order by `delta` places, and the
+    /// selection with it.
     fn shift_item(&mut self, context: &mut dyn Context, delta: isize) -> Result<()> {
         let Some(path) = self.level_leaf() else {
             return Ok(());
@@ -1263,7 +1300,11 @@ impl PanelBody {
         let Some(leaf) = self.leaf(&path) else {
             return Ok(());
         };
-        let index = self.level().selected;
+        let (index, at): (usize, fn(usize) -> Action) = match self.selected_action() {
+            Some(Action::ListItem(index)) => (index, Action::ListItem),
+            Some(Action::OrderItem(index)) => (index, Action::OrderItem),
+            _ => return Ok(()),
+        };
         let mut items = self.list_items(&path);
         let Some(target) = index.checked_add_signed(delta) else {
             return Ok(());
@@ -1273,7 +1314,7 @@ impl PanelBody {
         }
         items.swap(index, target);
         if self.write(context, &path, list_value(&leaf, items))? {
-            self.level_mut().selected = target;
+            self.level_mut().rows.select(&at(target));
             self.changed(context)?;
         }
         Ok(())
@@ -1282,12 +1323,14 @@ impl PanelBody {
     /// Run `intent`.
     fn run(&mut self, context: &mut dyn Context, intent: PanelIntent) -> Result<()> {
         match intent {
-            PanelIntent::Nav(nav) => self.navigate(context, nav),
+            PanelIntent::Nav(nav) => {
+                self.level_mut().rows.navigate(context, nav);
+            }
             PanelIntent::Activate => self.activate(context)?,
             PanelIntent::Forward => self.forward(context)?,
             PanelIntent::Pop | PanelIntent::Back => self.back(context)?,
             PanelIntent::Quit => self.close(context)?,
-            PanelIntent::Save => self.push(context, LevelKind::Save, 0)?,
+            PanelIntent::Save => self.push(context, LevelKind::Save)?,
             PanelIntent::Revert => {
                 if let Some(path) = self.selected_leaf() {
                     self.backend.revert(context, Some(&path))?;
@@ -1336,33 +1379,34 @@ impl PanelBody {
         Ok(())
     }
 
-    /// Move the selection as `nav` says. A page is the rows that the view
-    /// shows.
-    fn navigate(&mut self, context: &dyn ViewContext, nav: NavIntent) {
-        let page = context.view().view_rect_local().h.max(1) as isize;
-        match nav {
-            NavIntent::Up => self.move_by(-1),
-            NavIntent::Down => self.move_by(1),
-            NavIntent::PageUp => self.move_by(-page),
-            NavIntent::PageDown => self.move_by(page),
-            NavIntent::First => self.level_mut().selected = 0,
-            NavIntent::Last => self.move_by(isize::MAX),
-            NavIntent::Left | NavIntent::Right => {}
-        }
-    }
-
-    /// Take a character that [`Self::handles`] accepts: add it to the edit,
-    /// or activate the row of its accelerator.
+    /// Take a character that [`Self::typed`] returns: add it to the edit, or
+    /// activate the row of its accelerator.
     fn type_char(&mut self, context: &mut dyn Context, c: char) -> Result<()> {
         if let Mode::Edit(edit) = &mut self.mode {
             edit.buffer.push(c);
             return Ok(());
         }
-        if let Some(index) = self.accelerator(c) {
-            self.level_mut().selected = index;
+        if let Some(action) = self.accelerator(c) {
+            self.level_mut().rows.select(&action);
             self.activate(context)?;
         }
         Ok(())
+    }
+
+    /// Take a press of the left button, and return whether it did anything. A
+    /// press on a row selects it, or acts on it if it was selected already. A
+    /// press during an edit ends the edit as Enter does, and does no more,
+    /// because the end of an edit can move the rows under the pointer.
+    fn press(&mut self, context: &mut dyn Context, event: &mouse::MouseEvent) -> Result<bool> {
+        if matches!(self.mode, Mode::Edit(_)) {
+            self.run(context, PanelIntent::Commit)?;
+            return Ok(true);
+        }
+        let press = self.level_mut().rows.press(context, event);
+        if press == Some(Press::Again) {
+            self.activate(context)?;
+        }
+        Ok(press.is_some())
     }
 
     /// Step the selected integer by `delta`.
@@ -1400,7 +1444,7 @@ impl PanelBody {
     /// level.
     fn save(&mut self, context: &mut dyn Context, scope: Scope) -> Result<()> {
         self.levels.pop();
-        self.retitle(context)?;
+        self.show_level(context)?;
         let result = self.backend.save(context, scope)?;
         let saved = result.is_ok();
         // A deferred save posts its own notice when it runs.
@@ -1508,7 +1552,13 @@ impl Widget for PanelBody {
     }
 
     fn canvas(&self, view: Size, _context: &CanvasContext) -> Size {
-        view
+        // The height is that of the rows as they are now, because the store can
+        // change them between two actions of the user.
+        Size::new(view.w, self.natural_height())
+    }
+
+    fn reveal_anchor(&self, content: Size) -> Option<Rect> {
+        self.level().rows.anchor(content)
     }
 
     fn accept_focus(&self, _context: &dyn ViewContext) -> bool {
@@ -1516,13 +1566,14 @@ impl Widget for PanelBody {
     }
 
     fn accepts_key(&self, key: Key, _context: &dyn ViewContext) -> bool {
-        self.typed(key).is_some()
+        self.typed(key).is_some() || self.holds(key)
     }
 
     fn on_key(&mut self, key: Key, context: &mut dyn Context) -> Result<()> {
+        self.sync();
         if let Some(c) = self.typed(key) {
             self.type_char(context, c)?;
-            self.move_by(0);
+            self.settle(context);
         }
         Ok(())
     }
@@ -1532,44 +1583,54 @@ impl Widget for PanelBody {
     }
 
     fn on_intent(&mut self, intent: Intent, context: &mut dyn Context) -> Result<()> {
+        self.sync();
         let Some(intent) = PanelIntent::of(intent).filter(|intent| self.accepts(*intent)) else {
             return Ok(());
         };
         self.run(context, intent)?;
-        // A revert or a clear can shorten the rows, such as a list's items.
-        self.move_by(0);
+        self.settle(context);
         Ok(())
     }
 
-    fn render(&mut self, render: &mut Render, context: &dyn ViewContext) -> Result<()> {
-        render.fill("background", context.view().outer_rect_local(), ' ')?;
-        let rect = context.view().view_rect_local();
-        if rect.w == 0 || rect.h == 0 {
-            return Ok(());
+    fn on_event(&mut self, event: &Event, context: &mut dyn Context) -> Result<EventOutcome> {
+        let press = match event {
+            Event::Mouse(event)
+                if event.action == mouse::Action::Down && event.button == mouse::Button::Left =>
+            {
+                event
+            }
+            _ => return Ok(EventOutcome::Ignore),
+        };
+        self.sync();
+        let pressed = self.press(context, press)?;
+        if pressed {
+            self.settle(context);
         }
-        let rows: Vec<MenuRow> = self.rows().iter().map(Row::menu_row).collect();
+        Ok(EventOutcome::from_handled(pressed))
+    }
+
+    fn render(&mut self, render: &mut Render, context: &dyn ViewContext) -> Result<()> {
+        let view = context.view();
+        render.fill("background", view.outer_rect_local(), ' ')?;
+        let rows: Vec<MenuRow> = self.sync().iter().map(Row::menu_row).collect();
+        if rows.is_empty() {
+            let line = view.view_rect_local().line(0);
+            return render.text("row/muted", line, "(no options)");
+        }
         let layout = row_layout(&rows);
-        let visible = rect.h.max(1) as usize;
-        let selected = self.level().selected.min(rows.len().saturating_sub(1));
-        let offset = selected.saturating_sub(visible.saturating_sub(1));
-        let mut y = rect.tl.y;
-        for (index, row) in rows.iter().enumerate().skip(offset).take(visible) {
+        for visible in self.level().rows.visible(&view) {
             let edit = match &self.mode {
-                Mode::Edit(edit) if index == selected => Some(edit),
+                Mode::Edit(edit) if visible.selected => Some(edit.buffer.as_str()),
                 _ => None,
             };
             menu::render_row(
                 render,
-                Rect::new(rect.tl.x, y, rect.w, 1),
-                row,
+                visible.area,
+                &rows[visible.row],
                 layout,
-                index == selected,
-                edit.map(|edit| edit.buffer.as_str()),
+                visible.selected,
+                edit,
             )?;
-            y += 1;
-        }
-        if rows.is_empty() {
-            render.text("row/muted", Line::new(rect.tl.x, y, rect.w), "(no options)")?;
         }
         Ok(())
     }

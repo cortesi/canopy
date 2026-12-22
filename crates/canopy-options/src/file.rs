@@ -20,7 +20,7 @@ use crate::model::{Group, Item, Kind, OptionGroup, Schema, Value, join_path};
 pub const MAX_FILE_BYTES: u64 = 1 << 20;
 
 /// The scope of an option file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ScriptEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, ScriptEnum)]
 pub enum Scope {
     /// The global file in the config home.
     Global,

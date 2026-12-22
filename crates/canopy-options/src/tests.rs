@@ -14,8 +14,11 @@ use canopy::{
     commands::{ArgValue, ScriptEnum, Variant},
     derive_commands,
     error::{Error, Result},
-    geom::Point,
-    input::key::Key,
+    geom::{Point, PointI32},
+    input::{
+        key::{self, Key},
+        mouse,
+    },
     testing::harness::Harness,
 };
 use proptest::{
@@ -506,9 +509,16 @@ fn typed_writes_are_checked() {
 
 /// A root that hosts the options of `store` over a blank application.
 fn options_harness(store: &Store<Root>) -> Harness {
+    open_harness(store, 24)
+}
+
+/// A root that hosts the options of `store` over a blank application, on a
+/// screen of `height` lines. The panel keeps 4 of them for its frame and the
+/// margin.
+fn open_harness<T: OptionGroup + Send + Sync>(store: &Store<T>, height: u32) -> Harness {
     Harness::builder(Options::new(store, Blank))
         .register::<Options>()
-        .size(80, 24)
+        .size(80, height)
         .build()
         .expect("the harness builds")
 }
@@ -530,6 +540,30 @@ fn screen(harness: &mut Harness) -> String {
 fn keys(harness: &mut Harness, specs: &[&str]) {
     for spec in specs {
         harness.key(Key::parse_spec(spec).unwrap()).unwrap();
+    }
+}
+
+/// Send a mouse action at a cell of the screen, with the left button for one
+/// that has a button.
+fn point(harness: &mut Harness, action: mouse::Action, x: u32, y: u32) {
+    let button = match action {
+        mouse::Action::Down | mouse::Action::Up | mouse::Action::Drag => mouse::Button::Left,
+        _ => mouse::Button::None,
+    };
+    let event = mouse::MouseEvent {
+        action,
+        button,
+        modifiers: key::Empty,
+        location: PointI32::try_from(Point::new(x, y)).unwrap(),
+    };
+    harness.mouse(event).unwrap();
+}
+
+/// Turn the wheel down `steps` times over the middle of the panel.
+fn wheel_down(harness: &mut Harness, steps: usize) {
+    let height = u32::try_from(harness.screen().lines().count()).unwrap();
+    for _ in 0..steps {
+        point(harness, mouse::Action::ScrollDown, 40, height / 2);
     }
 }
 
@@ -870,6 +904,179 @@ fn a_short_panel_pages_by_the_rows_it_shows() {
     for label in labels {
         assert!(seen.contains(label), "paging skipped {label}");
     }
+}
+
+#[test]
+fn a_click_selects_a_row_and_a_second_acts_on_it() {
+    let store: Store<Root> = Store::default();
+    let mut harness = options_harness(&store);
+    harness.script("options.open()").unwrap();
+    harness.render().unwrap();
+    harness.click_text("listing").unwrap();
+    assert_eq!(panel_depth(&mut harness), 1, "the first click only selects");
+    harness.click_text("listing").unwrap();
+    assert_eq!(panel_depth(&mut harness), 2, "the second opens the group");
+
+    // The level opens on its first row, so one click acts on that.
+    harness.click_text("hidden files").unwrap();
+    assert!(store.current().browser.listing.hidden);
+
+    // A choice opens its variants, and closes them as one is chosen.
+    harness.click_text("order").unwrap();
+    harness.click_text("order").unwrap();
+    assert!(screen(&mut harness).contains("(•)"));
+    harness.click_text("size").unwrap();
+    assert_eq!(store.current().browser.listing.order, Order::Natural);
+    harness.click_text("size").unwrap();
+    assert_eq!(store.current().browser.listing.order, Order::Size);
+    assert_eq!(panel_depth(&mut harness), 2);
+
+    // The level below kept its selection, and a click on the frame changes
+    // nothing.
+    harness.click_text("Options").unwrap();
+    keys(&mut harness, &["l"]);
+    assert_eq!(store.current().browser.listing.order, Order::Modified);
+}
+
+#[test]
+fn a_press_ends_an_edit_as_enter_does_and_nothing_more() {
+    let store: Store<Root> = Store::default();
+    let mut harness = options_harness(&store);
+    let editing = |harness: &Harness| bound(harness, "Enter", "Commit the edit");
+    harness.script("options.open()").unwrap();
+    keys(&mut harness, &["d", "c", "Backspace", "7"]);
+    harness.click_text("tab width").unwrap();
+    assert_eq!(store.current().diff.context, 7);
+    assert!(!editing(&harness));
+    keys(&mut harness, &["+"]);
+    assert_eq!(store.current().diff.context, 8, "the row stays selected");
+
+    // A press on the row of the edit does not begin another.
+    keys(&mut harness, &["c", "Backspace", "9"]);
+    harness.click_text("context").unwrap();
+    assert_eq!(store.current().diff.context, 9);
+    assert!(!editing(&harness));
+
+    // Enter keeps an edit that it cannot commit, and so does a press.
+    keys(&mut harness, &["c", "z"]);
+    harness.click_text("tab width").unwrap();
+    assert_eq!(last_notice(&harness), "\"9z\" is not an integer");
+    assert!(editing(&harness));
+    assert_eq!(store.current().diff.context, 9);
+}
+
+#[test]
+fn a_long_panel_scrolls_with_the_wheel_and_its_thumb() {
+    let store: Store<ManyOptions> = Store::default();
+    let mut harness = open_harness(&store, 8);
+    harness.script("options.open()").unwrap();
+    assert!(screen(&mut harness).contains("alpha"));
+    wheel_down(&mut harness, 5);
+    let text = harness.screen();
+    assert!(text.contains("lima") && !text.contains("alpha"), "{text}");
+
+    // The wheel left the selection on the first row, so a click here selects.
+    harness.click_text("lima").unwrap();
+    assert!(!store.current().lima);
+    harness.click_text("lima").unwrap();
+    assert!(store.current().lima);
+
+    // The thumb stands at the bottom of the frame.
+    let corner = harness.locate("╮").unwrap().tl;
+    let bottom = harness.locate("╯").unwrap().tl;
+    point(&mut harness, mouse::Action::Down, bottom.x, bottom.y - 1);
+    point(&mut harness, mouse::Action::Drag, corner.x, corner.y);
+    point(&mut harness, mouse::Action::Up, corner.x, corner.y);
+    let text = harness.screen();
+    assert!(text.contains("alpha") && !text.contains("lima"), "{text}");
+
+    // A key acts on the selection, and brings it back into view.
+    keys(&mut harness, &["Space"]);
+    assert!(!store.current().lima);
+    assert!(harness.screen().contains("lima"));
+}
+
+/// The items of a list that is longer than a short screen.
+const LONG_LIST: [&str; 12] = [
+    "item 00", "item 01", "item 02", "item 03", "item 04", "item 05", "item 06", "item 07",
+    "item 08", "item 09", "item 10", "item 11",
+];
+
+/// Open the editor list of [`LONG_LIST`] on a screen of `height` lines.
+fn long_list(store: &Store<Root>, height: u32) -> Harness {
+    let mut harness = open_harness(store, height);
+    set_editor(&mut harness, store, &LONG_LIST);
+    harness.script("options.open(\"programs\")").unwrap();
+    keys(&mut harness, &["Enter"]);
+    harness
+}
+
+#[test]
+fn an_edit_in_a_long_list_keeps_the_keys_that_move_between_rows() {
+    let store: Store<Root> = Store::default();
+    let mut harness = long_list(&store, 8);
+    keys(&mut harness, &["Enter"]);
+    for key in ["Down", "PageDown", "End", "Up", "PageUp", "Home"] {
+        keys(&mut harness, &[key]);
+        assert!(harness.screen().contains("item 00█"), "{key} moved the row");
+    }
+    assert!(!bound(&harness, "Down", "Next row"));
+    keys(&mut harness, &["j"]);
+    assert!(harness.screen().contains("item 00j█"));
+
+    // The wheel still moves the view, and the next character shows the edit.
+    wheel_down(&mut harness, 5);
+    assert!(!harness.screen().contains("item 00j█"));
+    keys(&mut harness, &["k"]);
+    assert!(harness.screen().contains("item 00jk█"));
+}
+
+#[test]
+fn a_level_opens_at_its_top_and_shows_its_selection_on_return() {
+    let store: Store<Root> = Store::default();
+    // Three rows show, and Programs is the fourth of the top level.
+    let mut harness = open_harness(&store, 7);
+    set_editor(&mut harness, &store, &LONG_LIST);
+    harness.script("options.open()").unwrap();
+    assert!(!screen(&mut harness).contains("programs"));
+    // The accelerator of a row that is out of view opens its group.
+    keys(&mut harness, &["p"]);
+    assert!(harness.screen().contains("editor"));
+    keys(&mut harness, &["Enter"]);
+    assert!(harness.screen().contains("item 00"));
+    keys(&mut harness, &["End"]);
+    assert!(harness.screen().contains("add an item"));
+    keys(&mut harness, &["Esc"]);
+    assert!(harness.screen().contains("editor"));
+    keys(&mut harness, &["Esc"]);
+    let text = harness.screen();
+    assert!(
+        text.contains("programs") && !text.contains("diff"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_list_that_changes_length_shows_its_selection() {
+    let store: Store<Root> = Store::default();
+    let mut harness = long_list(&store, 8);
+    // A new item takes the selection, at the end of the list.
+    keys(&mut harness, &["a", "z", "z", "Enter"]);
+    assert_eq!(store.current().programs.editor.as_ref().unwrap().len(), 13);
+    assert!(harness.screen().contains("zz"));
+    keys(&mut harness, &["K"]);
+    assert_eq!(store.current().programs.editor.as_ref().unwrap()[11], "zz");
+    keys(&mut harness, &["J"]);
+
+    // A write from elsewhere takes the item of the selection away.
+    set_editor(&mut harness, &store, &["only"]);
+    let text = screen(&mut harness);
+    assert!(text.contains("only"), "{text}");
+    assert!(text.contains("add an item"), "{text}");
+    keys(&mut harness, &["d"]);
+    assert_eq!(store.current().programs.editor.as_ref().unwrap().len(), 1);
+    keys(&mut harness, &["Up", "d"]);
+    assert_eq!(store.current().programs.editor, None);
 }
 
 #[test]

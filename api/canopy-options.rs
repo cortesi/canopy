@@ -21,6 +21,7 @@
 use std::{
     error::Error,
     fmt::{Debug, Display},
+    hash::Hash,
     ops::Deref,
     path::{Path, PathBuf},
     sync::Arc,
@@ -783,7 +784,7 @@ impl Schema {
 }
 
 /// The scope of an option file.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Scope {
     /// The global file in the config home.
     Global,

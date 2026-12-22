@@ -261,3 +261,9 @@ with their values, and marks a value from a file or a live value. Esc goes
 back one level, and `q` closes the panel from any level, so no option can
 take `q` as its key. In quick mode, `options.open(nil, true)`, the first
 change closes the panel. The panel's help lists its keys.
+
+A click on a row of the panel selects it, and a click on the selected row does
+what Enter does. A click on a row during an edit ends the edit as Enter does,
+and does no more. A panel that is taller than the screen scrolls with the wheel
+and with the thumb on its frame. The next key that the panel takes shows the
+selected row again.
