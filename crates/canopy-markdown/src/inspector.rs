@@ -17,8 +17,7 @@ use canopy::{
     derive_commands,
     error::{Error, Result},
     input::{
-        BindingAction, BindingOptions, BindingPhase, BindingTier, Event, FrameworkBindingGroup,
-        InputSpec, ModalOptions, ModalToken,
+        Event, FrameworkBindingGroup, ModalOptions, ModalToken,
         key::{Key, KeyCode},
     },
     layout::{Direction, Layout, LayoutOverride},
@@ -1027,100 +1026,32 @@ impl Register for Inspector {
         MarkdownSource::register(setup)?;
         TableView::register(setup)?;
         setup.add_commands::<Self>()?;
-        // The inspector, and a source reader in it. A table takes `:` for its
-        // own prompt, so the line prompt binds on the source reader alone.
-        let inspector = "**/markdown_inspector/**/";
-        let source = "**/markdown_inspector/**/markdown_source/";
-        for (path, key, description, call, phase) in [
-            (
-                inspector,
-                "/",
-                "Find text",
-                Self::call_search(),
-                BindingPhase::AfterWidget,
-            ),
-            (
-                inspector,
-                "?",
-                "Find text",
-                Self::call_search(),
-                BindingPhase::AfterWidget,
-            ),
-            (
-                inspector,
-                "n",
-                "Next match",
-                Self::call_next_match(1),
-                BindingPhase::AfterWidget,
-            ),
-            (
-                inspector,
-                "N",
-                "Previous match",
-                Self::call_next_match(-1),
-                BindingPhase::AfterWidget,
-            ),
-            (
-                inspector,
-                "Esc",
-                "Close detail or inspector",
-                Self::call_dismiss(),
-                BindingPhase::AfterWidget,
-            ),
-            (
-                inspector,
-                "ctrl-c",
-                "Copy selection",
-                Self::call_copy_selection(),
-                BindingPhase::BeforeWidget,
-            ),
-            (
-                inspector,
-                "ctrl-o",
-                "Open URL",
-                Self::call_open_url(),
-                BindingPhase::BeforeWidget,
-            ),
-            (
-                inspector,
-                "ctrl-f",
-                "Find text",
-                Self::call_search(),
-                BindingPhase::BeforeWidget,
-            ),
-            (
-                source,
-                ":",
-                "Jump to line",
-                Self::call_line(),
-                BindingPhase::AfterWidget,
-            ),
-            (
-                inspector,
-                "F3",
-                "Next match",
-                Self::call_next_match(1),
-                BindingPhase::BeforeWidget,
-            ),
-            (
-                inspector,
-                "shift-F3",
-                "Previous match",
-                Self::call_next_match(-1),
-                BindingPhase::BeforeWidget,
-            ),
-        ] {
-            setup.bind(
-                InputSpec::Key(Key::parse_spec(key)?),
-                BindingOptions::new(BindingTier::Framework(Self::BINDINGS), description)
-                    .with_path(path.parse()?)
-                    .with_phase(phase),
-                BindingAction::Command(call),
-            )?;
-        }
         // Its y, and the keys of its table, are application bindings, in the
         // reader's default keys.
-        Ok(())
+        let inspector = "**/markdown_inspector/**/";
+        setup
+            .keys(Self::BINDINGS, inspector)
+            .key("/", "Find text", Self::call_search())
+            .key("?", "Find text", Self::call_search())
+            .key("n", "Next match", Self::call_next_match(1))
+            .key("N", "Previous match", Self::call_next_match(-1))
+            .key("Esc", "Close detail or inspector", Self::call_dismiss())
+            .bind()?;
+        // A table takes `:` for its own prompt, so the line prompt binds on the
+        // source reader alone.
+        setup
+            .keys(Self::BINDINGS, "**/markdown_inspector/**/markdown_source/")
+            .key(":", "Jump to line", Self::call_line())
+            .bind()?;
+        setup
+            .keys(Self::BINDINGS, inspector)
+            .key("ctrl-c", "Copy selection", Self::call_copy_selection())
+            .key("ctrl-o", "Open URL", Self::call_open_url())
+            .key("ctrl-f", "Find text", Self::call_search())
+            .key("F3", "Next match", Self::call_next_match(1))
+            .key("shift-F3", "Previous match", Self::call_next_match(-1))
+            .before_widget()
+            .bind()
     }
 }
 

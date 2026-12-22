@@ -175,6 +175,22 @@ impl Setup {
         Ok(id)
     }
 
+    /// Start a table of framework keys.
+    ///
+    /// A modal that admits `group` offers the keys on the nodes that `path`
+    /// selects. Nothing is installed until
+    /// [`KeyTable::bind`](inputmap::KeyTable::bind). A widget type that runs in
+    /// modals installs its tables from its [`Register`] implementation. A
+    /// binding with other options, such as one that help hides, takes
+    /// [`Self::bind`].
+    pub fn keys(
+        &mut self,
+        group: inputmap::FrameworkBindingGroup,
+        path: &str,
+    ) -> inputmap::KeyTable<'_> {
+        inputmap::KeyTable::new(&mut self.canopy.core.input_map, group, path)
+    }
+
     /// Replace the limits on the visible render target.
     pub fn set_render_limits(&mut self, limits: RenderLimits) {
         self.canopy.frame.render_limits = limits;

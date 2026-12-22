@@ -8,9 +8,8 @@ use canopy::{
     derive_commands,
     error::{Error, Result},
     input::{
-        BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup, InputSpec,
+        FrameworkBindingGroup,
         key::{Empty, Key, KeyCode},
-        mouse::Mouse,
     },
     layout::{Align, Direction, Layout},
     tree::{FocusDirection, FocusScope},
@@ -355,53 +354,37 @@ impl Register for Answers {
     fn register(setup: &mut Setup) -> Result<()> {
         Button::register(setup)?;
         setup.add_commands::<Self>()?;
-        let bindings: [(&str, &str, CommandCall); 7] = [
-            ("Enter", "Give the focused answer", Button::call_press()),
-            ("Space", "Give the focused answer", Button::call_press()),
-            ("LeftDown", "Give the answer clicked", Button::call_press()),
-            (
+        // Activation reaches a button, so it binds on the buttons alone, and a
+        // click beside them gives nothing.
+        setup
+            .keys(Self::BINDINGS, "**/answers/**/button/**/")
+            .key("Enter", "Give the focused answer", Button::call_press())
+            .key("Space", "Give the focused answer", Button::call_press())
+            .mouse("LeftDown", "Give the answer clicked", Button::call_press())
+            .bind()?;
+        setup
+            .keys(Self::BINDINGS, "**/answers/**/")
+            .key(
                 "Left",
                 "Previous answer",
                 Self::call_focus(FocusDirection::Left),
-            ),
-            (
+            )
+            .key(
                 "Right",
                 "Next answer",
                 Self::call_focus(FocusDirection::Right),
-            ),
-            (
+            )
+            .key(
                 "Up",
                 "Previous answer",
                 Self::call_focus(FocusDirection::Prev),
-            ),
-            (
+            )
+            .key(
                 "Down",
                 "Next answer",
                 Self::call_focus(FocusDirection::Next),
-            ),
-        ];
-        for (input, description, command) in bindings {
-            // Activation reaches a button, so it binds on the buttons alone,
-            // and a click beside them gives nothing.
-            let path = if command == Button::call_press() {
-                "**/answers/**/button/**/"
-            } else {
-                "**/answers/**/"
-            };
-            let input = if input == "LeftDown" {
-                InputSpec::Mouse(Mouse::parse_spec(input)?)
-            } else {
-                InputSpec::Key(Key::parse_spec(input)?)
-            };
-            setup.bind(
-                input,
-                BindingOptions::new(BindingTier::Framework(Self::BINDINGS), description)
-                    .with_path(path.parse()?)
-                    .with_phase(BindingPhase::AfterWidget),
-                BindingAction::Command(command),
-            )?;
-        }
-        Ok(())
+            )
+            .bind()
     }
 }
 

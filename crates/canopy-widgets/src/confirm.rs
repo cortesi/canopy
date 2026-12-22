@@ -8,10 +8,7 @@ use canopy::{
     derive_commands,
     error::{Error, Result},
     geom::Size,
-    input::{
-        BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup, InputSpec,
-        ModalOptions, ModalSession, ModalToken, key::Key,
-    },
+    input::{FrameworkBindingGroup, ModalOptions, ModalSession, ModalToken},
     layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement},
     render::Render,
     text::{self, WrapOptions},
@@ -444,25 +441,16 @@ impl Register for Confirm {
     fn register(setup: &mut Setup) -> Result<()> {
         Answers::register(setup)?;
         setup.add_commands::<Self>()?;
-        let bindings: [(&str, &str, CommandCall); 3] = [
-            ("Esc", "Decline", Self::call_decline()),
-            ("Tab", "Next answer", Self::call_focus(FocusDirection::Next)),
-            (
+        setup
+            .keys(Self::BINDINGS, "**/confirm/**/")
+            .key("Esc", "Decline", Self::call_decline())
+            .key("Tab", "Next answer", Self::call_focus(FocusDirection::Next))
+            .key(
                 "BackTab",
                 "Previous answer",
                 Self::call_focus(FocusDirection::Prev),
-            ),
-        ];
-        for (input, description, command) in bindings {
-            setup.bind(
-                InputSpec::Key(Key::parse_spec(input)?),
-                BindingOptions::new(BindingTier::Framework(Self::BINDINGS), description)
-                    .with_path("**/confirm/**/".parse()?)
-                    .with_phase(BindingPhase::AfterWidget),
-                BindingAction::Command(command),
-            )?;
-        }
-        Ok(())
+            )
+            .bind()
     }
 }
 

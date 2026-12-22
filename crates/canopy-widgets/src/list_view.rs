@@ -12,10 +12,7 @@ use canopy::{
     derive_commands,
     error::{Error, Result},
     geom::{Line, PointI32, Size},
-    input::{
-        BindingAction, BindingOptions, BindingTier, Event, FrameworkBindingGroup, Intent,
-        NavIntent, key::Key, mouse,
-    },
+    input::{Event, FrameworkBindingGroup, Intent, NavIntent, mouse},
     layout::{
         CanvasContext, Edges, Layout, MeasureConstraints, MeasureOverflow, Measurement, RevealAlign,
     },
@@ -114,33 +111,10 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> Default for Lis
 impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
     /// The framework group a modal that holds a list admits for it.
     ///
-    /// The arrows, `j` and `k`, the page keys, and Home and End offer the
-    /// navigation intents, which the list answers by moving its selection.
-    /// Install it with [`List::register_bindings`].
+    /// The arrows, `j` and `k`, the page keys and Space, Home and `g`, and End
+    /// and `G` offer the navigation intents, which the list answers by moving
+    /// its selection. The list's [`Register`] implementation installs it.
     pub const BINDINGS: FrameworkBindingGroup = FrameworkBindingGroup::new("list");
-
-    /// Install [`List::BINDINGS`]. Installing it again is harmless.
-    pub fn register_bindings(setup: &mut Setup) -> Result<()> {
-        let keys: [(&str, &str, NavIntent); 8] = [
-            ("Up", "Previous row", NavIntent::Up),
-            ("k", "Previous row", NavIntent::Up),
-            ("Down", "Next row", NavIntent::Down),
-            ("j", "Next row", NavIntent::Down),
-            ("PageUp", "Page up", NavIntent::PageUp),
-            ("PageDown", "Page down", NavIntent::PageDown),
-            ("Home", "First row", NavIntent::First),
-            ("End", "Last row", NavIntent::Last),
-        ];
-        for (key, description, intent) in keys {
-            setup.bind(
-                Key::parse_spec(key)?,
-                BindingOptions::new(BindingTier::Framework(Self::BINDINGS), description)
-                    .with_path("**/list/**/".parse()?),
-                BindingAction::Intent(intent.into()),
-            )?;
-        }
-        Ok(())
-    }
 
     /// Construct an empty list.
     pub fn new() -> Self {
@@ -759,7 +733,8 @@ impl<W: Selectable> List<W, AutoKey> {
 
 impl<W: Selectable + 'static, K: Eq + Hash + Clone + ToArgValue + 'static> Register for List<W, K> {
     fn register(setup: &mut Setup) -> Result<()> {
-        setup.add_commands::<Self>()
+        setup.add_commands::<Self>()?;
+        setup.keys(Self::BINDINGS, "**/list/**/").nav("row").bind()
     }
 }
 
@@ -906,9 +881,9 @@ fn drag_exceeded(origin: PointI32, current: PointI32, threshold: u32) -> bool {
 mod tests {
     use canopy::{
         NodeId, Register, Setup, ViewContext,
-        commands::CommandTarget,
+        commands::{CommandNode, CommandSpec, CommandTarget},
         derive_commands,
-        input::key,
+        input::{ModalOptions, key},
         layout::{Edges, LayoutOverride},
         testing::harness::Harness,
     };
@@ -1094,6 +1069,59 @@ mod tests {
         assert_eq!(selected(&mut harness), Some(2));
         harness.key('g')?;
         assert_eq!(selected(&mut harness), Some(0));
+        Ok(())
+    }
+
+    /// A root that shows a list in a modal of its own.
+    struct ModalRoot;
+
+    impl CommandNode for ModalRoot {
+        fn commands() -> &'static [&'static CommandSpec] {
+            &[]
+        }
+    }
+
+    impl Widget for ModalRoot {
+        fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
+            ctx.add_modal(List::<Row, i64>::new()).map(|_| ())
+        }
+    }
+
+    #[test]
+    fn a_registered_list_moves_in_a_modal_that_admits_its_group() -> Result<()> {
+        // Two list types share one table of keys.
+        let mut harness = Harness::builder(ModalRoot)
+            .register::<List<Row, i64>>()
+            .register::<List<Row>>()
+            .size(20, 4)
+            .build()?;
+        harness.render()?;
+        let list = harness.find_nodes("**/list")?[0];
+        let root = harness.root;
+        let first = harness.canopy.with_context(list, |ctx| {
+            ctx.with_widget_mut(list, |list: &mut List<Row, i64>, ctx| {
+                reconcile_rows(list, ctx, &[10, 20, 30, 40, 50, 60])?;
+                Ok(list.item_for_key(&10).expect("the first row"))
+            })
+        })?;
+        harness.canopy.with_root_context(|ctx| {
+            ctx.open_modal(
+                ModalOptions::new(root, list, first).with_groups([List::<Row, i64>::BINDINGS]),
+            )
+            .map(|_| ())
+        })?;
+        harness.render()?;
+        for (key, index) in [("j", 1), ("G", 5), ("k", 4), ("g", 0), ("End", 5)] {
+            harness.key(key::Key::parse_spec(key)?)?;
+            harness.render()?;
+            let selected =
+                harness.with_widget(list, |list: &mut List<Row, i64>| list.selected_index());
+            assert_eq!(selected, Some(index), "after {key}");
+        }
+        harness.key(key::KeyCode::Home)?;
+        harness.key(' ')?;
+        let paged = harness.with_widget(list, |list: &mut List<Row, i64>| list.selected_index());
+        assert!(paged > Some(0), "Space moves a page down");
         Ok(())
     }
 

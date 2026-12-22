@@ -2347,9 +2347,9 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
 impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
     /// The framework group a modal that holds a list admits for it.
     ///
-    /// The arrows, `j` and `k`, the page keys, and Home and End offer the
-    /// navigation intents, which the list answers by moving its selection.
-    /// Install it with [`List::register_bindings`].
+    /// The arrows, `j` and `k`, the page keys and Space, Home and `g`, and End
+    /// and `G` offer the navigation intents, which the list answers by moving
+    /// its selection. The list's [`Register`] implementation installs it.
     pub const BINDINGS: FrameworkBindingGroup = _;
     /// Check every row.
     pub fn check_all(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
@@ -2418,9 +2418,6 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
         C: FnMut(&K) -> canopy::error::Result<W>,
         I: IntoIterator<Item = K>,
         U: FnMut(&K, TypedId<W>, &mut dyn Context) -> canopy::error::Result<()>;
-
-    /// Install [`List::BINDINGS`]. Installing it again is harmless.
-    pub fn register_bindings(setup: &mut Setup) -> canopy::error::Result<()>;
 
     /// Select an item at the given index.
     pub fn select(&mut self, ctx: &mut dyn Context, index: usize) -> canopy::error::Result<()>;
@@ -2524,9 +2521,11 @@ pub struct Menu {/* private fields */}
 impl Menu {
     /// The framework group a menu's modal admits.
     ///
-    /// The arrows, `j` and `k`, the page keys, and Home and End move the
-    /// selection, Enter and Space activate it, and Esc or `q` closes. A row
-    /// whose key is `q` takes that key instead.
+    /// The arrows, `j` and `k`, the page keys, Home and `g`, and End and `G`
+    /// move the selection, Enter and Space activate it, and Esc or `q` closes.
+    /// A row whose key is `q` or a space takes that key instead. The keys that
+    /// move the selection come before the rows, so `j`, `k`, `g`, and `G`
+    /// activate no row.
     pub const BINDINGS: FrameworkBindingGroup = _;
     /// Return the list, which takes the keyboard while the menu is open, or
     /// an error before the menu mounts.
@@ -2831,10 +2830,11 @@ where
 {
     /// The framework group a picker's modal admits.
     ///
-    /// The arrows, `j` and `k`, the page keys, and Home and End offer the
-    /// navigation intents, `/` opens the filter, Enter accepts, and Esc
-    /// closes. A host admits it beside its own group, which carries keys such
-    /// as a delete.
+    /// The arrows, `j` and `k`, the page keys and Space, Home and `g`, and End
+    /// and `G` offer the navigation intents, `/` opens the filter, Enter
+    /// accepts, and Esc closes. While the filter is open, the letters and Space
+    /// are its text. A host admits the group beside its own, which carries keys
+    /// such as a delete.
     pub const BINDINGS: FrameworkBindingGroup = _;
     /// Accept the selection by posting the host's accept call.
     pub fn accept(&mut self, context: &mut dyn Context) -> canopy::error::Result<()>;

@@ -4,8 +4,8 @@ use canopy::{
     Context, Mount, Register, Setup, TypedId, Widget, derive_commands,
     error::{Error, Result},
     input::{
-        BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup,
-        ModalOptions, ModalSession, NavIntent, Opened, key::Key,
+        BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup, ModalOptions,
+        ModalSession, Opened, key::Key,
     },
     layout::{Direction, Layout, LayoutOverride},
 };
@@ -169,41 +169,15 @@ impl Register for DemoShell {
             BindingOptions::new(BindingTier::Global, "Choose gym view")
                 .with_path("/root/**/".parse()?)
                 .with_phase(BindingPhase::BeforeWidget),
-            BindingAction::Command(Self::call_choose_view()),
+            Self::call_choose_view().into(),
         )?;
-        let nav = |intent: NavIntent| BindingAction::Intent(intent.into());
-        let keys = [
-            ("Up", "Previous view", nav(NavIntent::Up)),
-            ("k", "Previous view", nav(NavIntent::Up)),
-            ("Down", "Next view", nav(NavIntent::Down)),
-            ("j", "Next view", nav(NavIntent::Down)),
-            ("Home", "First view", nav(NavIntent::First)),
-            ("End", "Last view", nav(NavIntent::Last)),
-            (
-                "Enter",
-                "Use view",
-                BindingAction::Command(Self::call_accept_view()),
-            ),
-            (
-                "Esc",
-                "Cancel",
-                BindingAction::Command(Self::call_close_view()),
-            ),
-            (
-                "Ctrl+l",
-                "Close view selector",
-                BindingAction::Command(Self::call_close_view()),
-            ),
-        ];
-        for (key, description, action) in keys {
-            setup.bind(
-                Key::parse_spec(key)?,
-                BindingOptions::new(BindingTier::Framework(VIEW_BINDINGS), description)
-                    .with_path("**/".parse()?)
-                    .with_phase(BindingPhase::BeforeWidget),
-                action,
-            )?;
-        }
-        Ok(())
+        setup
+            .keys(VIEW_BINDINGS, "**/")
+            .nav("view")
+            .key("Enter", "Use view", Self::call_accept_view())
+            .key("Esc", "Cancel", Self::call_close_view())
+            .key("Ctrl+l", "Close view selector", Self::call_close_view())
+            .before_widget()
+            .bind()
     }
 }

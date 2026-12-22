@@ -13,7 +13,9 @@ use crate::{
 };
 
 mod intent;
+mod table;
 pub use intent::{Intent, IntentCatalog, IntentName, IntentSpec, NavIntent};
+pub use table::KeyTable;
 
 /// Default mode name.
 const DEFAULT_MODE: &str = "";
@@ -189,6 +191,24 @@ pub enum BindingAction {
     /// one key. A binding that opens a menu leads to another choice rather
     /// than acting, so help marks it apart from the bindings that act.
     Menu(String),
+}
+
+impl From<CommandCall> for BindingAction {
+    fn from(call: CommandCall) -> Self {
+        Self::Command(call)
+    }
+}
+
+impl From<Intent> for BindingAction {
+    fn from(intent: Intent) -> Self {
+        Self::Intent(intent)
+    }
+}
+
+impl From<NavIntent> for BindingAction {
+    fn from(nav: NavIntent) -> Self {
+        Self::Intent(nav.into())
+    }
 }
 
 /// Class of target a binding record owns.

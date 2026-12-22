@@ -9,8 +9,7 @@ use canopy::{
     error::Result,
     geom::{Line, Rect, Size},
     input::{
-        BindingAction, BindingOptions, BindingTier, FrameworkBindingGroup, Intent, IntentName,
-        IntentSpec, NavIntent,
+        FrameworkBindingGroup, Intent, IntentName, IntentSpec, NavIntent,
         key::{Key, KeyCode},
     },
     layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement},
@@ -340,13 +339,14 @@ pub fn register(setup: &mut Setup) -> Result<()> {
             format!("{description}, in the options panel"),
         )?)?;
     }
-    for (group, key, own, description) in KEYS {
-        setup.bind(
-            Key::parse_spec(key)?,
-            BindingOptions::new(BindingTier::Framework(group), description)
-                .with_path("**/options_panel/**/".parse()?),
-            BindingAction::Intent(own.intent()),
-        )?;
+    for group in BINDING_GROUPS {
+        KEYS.into_iter()
+            .filter(|(member, ..)| *member == group)
+            .fold(
+                setup.keys(group, "**/options_panel/**/"),
+                |table, (_, key, own, description)| table.key(key, description, own.intent()),
+            )
+            .bind()?;
     }
     Ok(())
 }

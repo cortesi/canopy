@@ -839,8 +839,9 @@ transient mode ends that search, so a key it does not bind resolves to nothing.
 Path specificity and insertion order select a winner within one tier.
 `Setup::bind` installs a binding in any tier: a framework tier is registered
 idempotently and takes a command or an intent, and an application tier replaces
-any binding with the same tier, input, and path.
-Scripts install only the three application tiers.
+any binding with the same tier, input, and path. `Setup::keys` installs a table
+of framework bindings that share a group and a path. Scripts install only the
+three application tiers.
 
 The binding phase chooses dispatch before widget input or after the widget
 ignores it. The default phase is `after_widget`, and the path filter has no
@@ -902,10 +903,17 @@ their lists, so a widget can join the groups of its host with its own.
 
 A widget that runs inside modals ships a framework group from its `Register`
 impl: `Confirm::BINDINGS`, `Answers::BINDINGS`, `Menu::BINDINGS`,
-`Picker::BINDINGS`, and `List::BINDINGS` (installed with
-`List::register_bindings`). A host admits its own group plus the groups of the
-widgets inside the modal, so it never re-declares their keys. An inline
-widget, such as Button or Root, keeps a default-binding script at the
+`Picker::BINDINGS`, and `List::BINDINGS`. A host admits its own group plus the
+groups of the widgets inside the modal, so it never re-declares their keys.
+`Setup::keys(group, path)` starts such a group as a `KeyTable`, a chain of `key`
+and `mouse` entries that `bind` installs together or not at all. `nav(item)` adds
+the shared keys of a list: the arrows, `j` and `k`, the page keys and Space, Home
+and `g`, and End and `G`. `scroll(item)` adds the same keys for a view without a
+selection. A later entry replaces an earlier one for the same key, so a table
+can give Space another action. The commands of a table run after the widget,
+unless the table has `before_widget()`.
+
+An inline widget, such as Button or Root, keeps a default-binding script at the
 application tier instead. `Confirm::open` asks a question in a modal of a named
 owner that admits `Confirm::BINDINGS` and `Answers::BINDINGS`, and
 `Picker::set_on_accept` and `set_on_cancel` name what the picker's Enter and

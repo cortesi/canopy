@@ -22,9 +22,8 @@ use canopy::{
     error::Result,
     geom::{Point, Rect, Size},
     input::{
-        BindingAction, BindingOptions, BindingPhase, BindingTier, Event, FrameworkBindingGroup,
-        Intent, NavIntent,
-        key::{self, Key, KeyCode},
+        Event, FrameworkBindingGroup, Intent, NavIntent,
+        key::{self, KeyCode},
     },
     layout::{
         CanvasContext, Direction, Edges, Layout, LayoutOverride, MeasureConstraints, Measurement,
@@ -188,10 +187,11 @@ where
 
     /// The framework group a picker's modal admits.
     ///
-    /// The arrows, `j` and `k`, the page keys, and Home and End offer the
-    /// navigation intents, `/` opens the filter, Enter accepts, and Esc
-    /// closes. A host admits it beside its own group, which carries keys such
-    /// as a delete.
+    /// The arrows, `j` and `k`, the page keys and Space, Home and `g`, and End
+    /// and `G` offer the navigation intents, `/` opens the filter, Enter
+    /// accepts, and Esc closes. While the filter is open, the letters and Space
+    /// are its text. A host admits the group beside its own, which carries keys
+    /// such as a delete.
     pub const BINDINGS: FrameworkBindingGroup = FrameworkBindingGroup::new("picker");
 
     /// Set what accepting the selection posts.
@@ -883,44 +883,19 @@ where
         setup.add_commands::<Self>()?;
         setup.add_commands::<Picker<T>>()?;
         register_clear_intent(setup)?;
-        let nav = |intent: NavIntent| BindingAction::Intent(intent.into());
-        let bindings: [(&str, &str, BindingAction); 11] = [
-            ("Up", "Previous entry", nav(NavIntent::Up)),
-            ("k", "Previous entry", nav(NavIntent::Up)),
-            ("Down", "Next entry", nav(NavIntent::Down)),
-            ("j", "Next entry", nav(NavIntent::Down)),
-            ("PageUp", "Page up", nav(NavIntent::PageUp)),
-            ("PageDown", "Page down", nav(NavIntent::PageDown)),
-            ("Home", "First entry", nav(NavIntent::First)),
-            ("End", "Last entry", nav(NavIntent::Last)),
-            (
-                "/",
-                "Filter the list",
-                BindingAction::Command(Self::call_start_filter()),
-            ),
-            (
+        // The commands run after the list, so its open filter takes `/` as
+        // text, and Enter and Esc as its own.
+        setup
+            .keys(Picker::<T>::BINDINGS, "**/picker/**/")
+            .nav("entry")
+            .key("/", "Filter the list", Self::call_start_filter())
+            .key(
                 "Enter",
                 "Accept the selected entry",
-                BindingAction::Command(Picker::<T>::call_accept()),
-            ),
-            (
-                "Esc",
-                "Close the picker",
-                BindingAction::Command(Picker::<T>::call_cancel()),
-            ),
-        ];
-        for (key, description, action) in bindings {
-            // Intents always run before the widget; commands run after it, so
-            // typed filter text reaches the list first.
-            let mut options =
-                BindingOptions::new(BindingTier::Framework(Picker::<T>::BINDINGS), description)
-                    .with_path("**/picker/**/".parse()?);
-            if !matches!(action, BindingAction::Intent(_)) {
-                options = options.with_phase(BindingPhase::AfterWidget);
-            }
-            setup.bind(Key::parse_spec(key)?, options, action)?;
-        }
-        Ok(())
+                Picker::<T>::call_accept(),
+            )
+            .key("Esc", "Close the picker", Picker::<T>::call_cancel())
+            .bind()
     }
 }
 
@@ -1078,7 +1053,7 @@ where
 #[cfg(test)]
 mod tests {
     use canopy::{
-        commands::CommandTarget, error::Error, geom::Size, render::cursor,
+        commands::CommandTarget, error::Error, geom::Size, input::ModalOptions, render::cursor,
         testing::harness::Harness, text::Span,
     };
 
@@ -1455,6 +1430,58 @@ mod tests {
                 Ok(())
             })
         })?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_modal_keys_move_a_long_list_and_type_in_its_open_filter() -> Result<()> {
+        let mut harness = Harness::builder(PickerHost::default())
+            .configure(|setup| setup.add_commands::<PickerHost>())
+            .register::<PickerList<String>>()
+            .size(40, 10)
+            .build()?;
+        harness.render()?;
+        let owner = harness.root;
+        let picker = harness
+            .with_root_widget(|host: &mut PickerHost| host.picker)
+            .expect("the picker mounted");
+        let list = harness.canopy.with_context(picker, |ctx| {
+            ctx.with_widget_mut(picker, |picker: &mut Picker<String>, ctx| {
+                let items = (0..30).map(|row| format!("Gig j{row}")).collect();
+                picker.set_items(ctx, "Pick", "<none>", items)?;
+                picker.list()
+            })
+        })?;
+        harness.canopy.with_root_context(|ctx| {
+            ctx.open_modal(
+                ModalOptions::new(owner, picker, list).with_groups([Picker::<String>::BINDINGS]),
+            )
+            .map(|_| ())
+        })?;
+        harness.render()?;
+        let selected = |harness: &mut Harness| {
+            harness.with_widget(list, |list: &mut PickerList<String>| list.selected_name())
+        };
+        for (key, name) in [('G', "Gig j29"), ('g', "Gig j0"), ('j', "Gig j1")] {
+            harness.key(key)?;
+            harness.render()?;
+            assert_eq!(selected(&mut harness), name, "after {key}");
+        }
+        harness.key(' ')?;
+        harness.render()?;
+        assert_ne!(selected(&mut harness), "Gig j1", "Space moves a page down");
+
+        // The rows overflow the view, which `g` could scroll.
+        harness.key('/')?;
+        for letter in ['G', 'i', 'g', ' ', 'j'] {
+            harness.key(letter)?;
+            harness.render()?;
+        }
+        let (filter, shown) = harness.with_widget(list, |list: &mut PickerList<String>| {
+            (list.filter(), list.shown_count())
+        });
+        assert_eq!(filter, "Gig j");
+        assert_eq!(shown, 30);
         Ok(())
     }
 

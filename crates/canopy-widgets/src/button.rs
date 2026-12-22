@@ -402,10 +402,7 @@ mod tests {
         commands::{CommandError, CommandTarget},
         error::Error,
         geom::PointI32,
-        input::{
-            BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup,
-            InputSpec, ModalOptions, key, key::Key, mouse, mouse::Mouse,
-        },
+        input::{FrameworkBindingGroup, ModalOptions, key, mouse},
         layout::Direction,
         runtime::NoticeSource,
         style::Color,
@@ -1170,20 +1167,12 @@ mod tests {
             // The dialog owns activation inside its own group, because a
             // framework-group modal admits nothing else. The records are the
             // same three inputs, on a path of the dialog's own.
-            for (input, description) in [
-                (InputSpec::Key(Key::parse_spec("Enter")?), "Activate"),
-                (InputSpec::Key(Key::parse_spec("Space")?), "Activate"),
-                (InputSpec::Mouse(Mouse::parse_spec("LeftDown")?), "Activate"),
-            ] {
-                setup.bind(
-                    input,
-                    BindingOptions::new(BindingTier::Framework(GUARDED), description)
-                        .with_path("**/dialog/**/".parse()?)
-                        .with_phase(BindingPhase::AfterWidget),
-                    BindingAction::Command(Button::call_press()),
-                )?;
-            }
-            Ok(())
+            setup
+                .keys(GUARDED, "**/dialog/**/")
+                .key("Enter", "Activate", Button::call_press())
+                .key("Space", "Activate", Button::call_press())
+                .mouse("LeftDown", "Activate", Button::call_press())
+                .bind()
         }
     }
 

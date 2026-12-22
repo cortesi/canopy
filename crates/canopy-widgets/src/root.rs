@@ -3,8 +3,8 @@ use canopy::{
     error::{Error, Result},
     geom::Point,
     input::{
-        BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup,
-        ModalOptions, ModalToken, NavIntent, key::Key,
+        BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup, ModalOptions, ModalToken,
+        key::Key,
     },
     layout::{Direction, Layout, LayoutOverride, ScrollOp},
     style::effects,
@@ -511,139 +511,49 @@ fn sync_mode_help(context: &mut dyn Context) -> Result<()> {
     }
 }
 
-/// One key a Root-owned panel admits: the key, its description, its action,
-/// and whether help lists it.
-type PanelKey = (&'static str, String, BindingAction, bool);
-
-/// Return the scroll keys of a read-only panel whose rows are `item`s.
-fn panel_scroll_keys(item: &str) -> Vec<PanelKey> {
-    let key = |key, description: &str, intent: NavIntent| -> PanelKey {
-        (
-            key,
-            description.to_string(),
-            BindingAction::Intent(intent.into()),
-            true,
-        )
-    };
-    vec![
-        key("Up", "Scroll up", NavIntent::Up),
-        key("k", "Scroll up", NavIntent::Up),
-        key("Down", "Scroll down", NavIntent::Down),
-        key("j", "Scroll down", NavIntent::Down),
-        key("PageUp", "Page up", NavIntent::PageUp),
-        key("PageDown", "Page down", NavIntent::PageDown),
-        key("Space", "Page down", NavIntent::PageDown),
-        key("Home", &format!("First {item}"), NavIntent::First),
-        key("g", &format!("First {item}"), NavIntent::First),
-        key("End", &format!("Last {item}"), NavIntent::Last),
-        key("G", &format!("Last {item}"), NavIntent::Last),
-    ]
-}
-
-/// Bind `keys` in `group`, for the panel under `path`.
-fn bind_panel_keys(
-    setup: &mut Setup,
-    group: FrameworkBindingGroup,
-    path: &str,
-    keys: Vec<PanelKey>,
-) -> Result<()> {
-    for (key, description, action, show_in_help) in keys {
-        let mut options = BindingOptions::new(BindingTier::Framework(group), description)
-            .with_path(path.parse()?)
-            .with_phase(BindingPhase::BeforeWidget);
-        if !show_in_help {
-            options = options.hidden();
-        }
-        setup.bind(Key::parse_spec(key)?, options, action)?;
-    }
-    Ok(())
-}
-
 /// Register the Root-owned controls admitted by the help modal.
 ///
 /// Esc and `/` act after the widget, so the search field takes them as text
 /// and as its own cancel. While the field has the keyboard, the scroll keys
-/// it does not use scroll the results instead.
+/// it does not use scroll the results instead. Ctrl+g acts everywhere, and
+/// help does not list it.
 fn register_help_bindings(setup: &mut Setup) -> Result<()> {
-    let mut keys = panel_scroll_keys("binding");
-    keys.push((
-        "Ctrl+g",
-        "Close help".into(),
-        BindingAction::Command(Root::call_toggle_help()),
-        false,
-    ));
-    bind_panel_keys(setup, HELP_BINDINGS, "/root/help/**/", keys)?;
-    let after = [
-        (
+    let panel = "/root/help/**/";
+    setup
+        .keys(HELP_BINDINGS, panel)
+        .scroll("binding")
+        .key(
             "Esc",
             "Clear the search, or close help",
-            BindingAction::Command(Root::call_help_escape()),
-        ),
-        (
-            "/",
-            "Search key bindings",
-            BindingAction::Command(Help::call_start_search()),
-        ),
-    ];
-    for (key, description, action) in after {
-        bind_help_key(
-            setup,
-            key,
-            "/root/help/**/",
-            description,
-            action,
-            BindingPhase::AfterWidget,
-        )?;
-    }
-    let field = format!("/root/help/**/{}/**/", help::SEARCH_NAME);
-    let scroll = [
-        ("Up", "Scroll up", Help::call_scroll_results(-1)),
-        ("Down", "Scroll down", Help::call_scroll_results(1)),
-        ("PageUp", "Page up", Help::call_page_results(-1)),
-        ("PageDown", "Page down", Help::call_page_results(1)),
-    ];
-    for (key, description, call) in scroll {
-        bind_help_key(
-            setup,
-            key,
-            &field,
-            description,
-            BindingAction::Command(call),
-            BindingPhase::BeforeWidget,
-        )?;
-    }
-    Ok(())
-}
-
-/// Bind one key of the help modal's group under `path`.
-fn bind_help_key(
-    setup: &mut Setup,
-    key: &str,
-    path: &str,
-    description: &str,
-    action: BindingAction,
-    phase: BindingPhase,
-) -> Result<()> {
+            Root::call_help_escape(),
+        )
+        .key("/", "Search key bindings", Help::call_start_search())
+        .bind()?;
     setup.bind(
-        Key::parse_spec(key)?,
-        BindingOptions::new(BindingTier::Framework(HELP_BINDINGS), description)
-            .with_path(path.parse()?)
-            .with_phase(phase),
-        action,
+        Key::parse_spec("Ctrl+g")?,
+        BindingOptions::new(BindingTier::Framework(HELP_BINDINGS), "Close help")
+            .with_path(panel.parse()?)
+            .with_phase(BindingPhase::BeforeWidget)
+            .hidden(),
+        Root::call_toggle_help().into(),
     )?;
-    Ok(())
+    setup
+        .keys(HELP_BINDINGS, &format!("{panel}{}/**/", help::SEARCH_NAME))
+        .key("Up", "Scroll up", Help::call_scroll_results(-1))
+        .key("Down", "Scroll down", Help::call_scroll_results(1))
+        .key("PageUp", "Page up", Help::call_page_results(-1))
+        .key("PageDown", "Page down", Help::call_page_results(1))
+        .before_widget()
+        .bind()
 }
 
 /// Register the Root-owned controls admitted by the notice log.
 fn register_notice_bindings(setup: &mut Setup) -> Result<()> {
-    let mut keys = panel_scroll_keys("notice");
-    keys.push((
-        "Esc",
-        "Close the notice log".into(),
-        BindingAction::Command(Root::call_hide_notices()),
-        true,
-    ));
-    bind_panel_keys(setup, NOTICE_BINDINGS, "/root/notice_log/**/", keys)
+    setup
+        .keys(NOTICE_BINDINGS, "/root/notice_log/**/")
+        .scroll("notice")
+        .key("Esc", "Close the notice log", Root::call_hide_notices())
+        .bind()
 }
 
 #[cfg(test)]

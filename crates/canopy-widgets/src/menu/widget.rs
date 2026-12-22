@@ -7,8 +7,7 @@ use canopy::{
     error::Result,
     geom::{Line, Point, Rect, Size},
     input::{
-        BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup, Intent,
-        NavIntent,
+        FrameworkBindingGroup, Intent,
         key::{Key, KeyCode},
     },
     layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement, ScrollOp},
@@ -262,9 +261,11 @@ struct Parts {
 impl Menu {
     /// The framework group a menu's modal admits.
     ///
-    /// The arrows, `j` and `k`, the page keys, and Home and End move the
-    /// selection, Enter and Space activate it, and Esc or `q` closes. A row
-    /// whose key is `q` takes that key instead.
+    /// The arrows, `j` and `k`, the page keys, Home and `g`, and End and `G`
+    /// move the selection, Enter and Space activate it, and Esc or `q` closes.
+    /// A row whose key is `q` or a space takes that key instead. The keys that
+    /// move the selection come before the rows, so `j`, `k`, `g`, and `G`
+    /// activate no row.
     pub const BINDINGS: FrameworkBindingGroup = FrameworkBindingGroup::new("menu");
 
     /// Construct an empty menu titled `title`.
@@ -470,49 +471,16 @@ impl Register for MenuList {
     fn register(setup: &mut Setup) -> Result<()> {
         setup.add_commands::<Self>()?;
         setup.widget_styles(style_rules);
-        let nav = |intent: NavIntent| BindingAction::Intent(intent.into());
-        let bindings: [(&str, &str, BindingAction); 12] = [
-            ("Up", "Previous row", nav(NavIntent::Up)),
-            ("k", "Previous row", nav(NavIntent::Up)),
-            ("Down", "Next row", nav(NavIntent::Down)),
-            ("j", "Next row", nav(NavIntent::Down)),
-            ("PageUp", "Page up", nav(NavIntent::PageUp)),
-            ("PageDown", "Page down", nav(NavIntent::PageDown)),
-            ("Home", "First row", nav(NavIntent::First)),
-            ("End", "Last row", nav(NavIntent::Last)),
-            (
-                "Enter",
-                "Activate the selected row",
-                BindingAction::Command(Self::call_activate()),
-            ),
-            (
-                "Space",
-                "Activate the selected row",
-                BindingAction::Command(Self::call_activate()),
-            ),
-            (
-                "Esc",
-                "Close the menu",
-                BindingAction::Command(Self::call_cancel()),
-            ),
-            (
-                "q",
-                "Close the menu",
-                BindingAction::Command(Self::call_cancel()),
-            ),
-        ];
-        for (key, description, action) in bindings {
-            // Intents always run before the widget; commands run after it, so
-            // a row's accelerator reaches the list first.
-            let mut options =
-                BindingOptions::new(BindingTier::Framework(Menu::BINDINGS), description)
-                    .with_path("**/menu/**/".parse()?);
-            if !matches!(action, BindingAction::Intent(_)) {
-                options = options.with_phase(BindingPhase::AfterWidget);
-            }
-            setup.bind(Key::parse_spec(key)?, options, action)?;
-        }
-        Ok(())
+        // The commands run after the list, so a row's accelerator reaches the
+        // list first. The navigation letters never do.
+        setup
+            .keys(Menu::BINDINGS, "**/menu/**/")
+            .nav("row")
+            .key("Enter", "Activate the selected row", Self::call_activate())
+            .key("Space", "Activate the selected row", Self::call_activate())
+            .key("Esc", "Close the menu", Self::call_cancel())
+            .key("q", "Close the menu", Self::call_cancel())
+            .bind()
     }
 }
 
@@ -731,6 +699,22 @@ mod tests {
         let (mut harness, _) = hosting_keys(&['a', 'q'])?;
         harness.key(Key::parse_spec("q")?)?;
         assert_eq!(posted(&mut harness), ["q", "closed"], "the row's key wins");
+        Ok(())
+    }
+
+    #[test]
+    fn the_navigation_letters_move_before_the_rows_and_space_activates() -> Result<()> {
+        let (mut harness, list) = hosting_keys(&['g', 'j', 'c'])?;
+        let selected = |harness: &mut Harness| {
+            harness.with_widget(list, |list: &mut MenuList| list.selected())
+        };
+        for (key, row) in [('g', 0), ('j', 1), ('G', 3), ('k', 2)] {
+            harness.key(key)?;
+            assert_eq!(selected(&mut harness), Some(row), "after {key}");
+        }
+        assert!(posted(&mut harness).is_empty(), "no letter activates a row");
+        harness.key(' ')?;
+        assert_eq!(posted(&mut harness), ["c", "closed"]);
         Ok(())
     }
 

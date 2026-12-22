@@ -863,6 +863,16 @@ impl Setup {
     /// every theme switch.
     pub fn cursor_looks(&mut self, rules: impl 'static + Fn(&Palette, &mut CursorLooks));
 
+    /// Start a table of framework keys.
+    ///
+    /// A modal that admits `group` offers the keys on the nodes that `path`
+    /// selects. Nothing is installed until
+    /// [`KeyTable::bind`](inputmap::KeyTable::bind). A widget type that runs in
+    /// modals installs its tables from its [`Register`] implementation. A
+    /// binding with other options, such as one that help hides, takes
+    /// [`Self::bind`].
+    pub fn keys(&mut self, group: FrameworkBindingGroup, path: &str) -> KeyTable<'_>;
+
     /// Let `hook` take Ctrl+C before the terminal adapter exits on it.
     ///
     /// Under `InterruptPolicy::Exit130`, the adapter offers each Ctrl+C to the
@@ -2204,6 +2214,12 @@ pub mod input {
         pub fn label(&self) -> &'static str;
     }
 
+    impl From<CommandCall> for BindingAction {}
+
+    impl From<Intent> for BindingAction {}
+
+    impl From<NavIntent> for BindingAction {}
+
     /// Class of target a binding record owns.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub enum BindingActionKind {
@@ -2545,6 +2561,66 @@ pub mod input {
         pub binding: Option<StepBinding>,
         /// Whether the node's widget accepts the key.
         pub accepts: bool,
+    }
+
+    /// A table of framework keys that share a group and a path.
+    ///
+    /// [`Setup::keys`](crate::Setup::keys) starts a table, and [`KeyTable::bind`]
+    /// installs it. A bad key or mouse spec does not interrupt the chain: `bind`
+    /// returns the first one.
+    #[must_use = "a key table installs nothing until `bind`"]
+    pub struct KeyTable<'s> {/* private fields */}
+
+    impl<'s> KeyTable<'s> {
+        /// Run the commands of the whole table before the widget sees the input.
+        ///
+        /// Without this they run after the widget, so a key that a field takes as
+        /// text never runs them. Intents always run before the widget.
+        pub fn before_widget(self) -> Self;
+
+        /// Install the table.
+        ///
+        /// The same table again changes nothing. A bad path or spec, and a
+        /// different binding in the group for the same input and path, are errors,
+        /// and an error installs nothing of the table.
+        pub fn bind(self) -> crate::error::Result<()>;
+
+        /// Bind one key spec, such as `Enter` or `ctrl-c`, to a command or an
+        /// intent. It replaces an earlier entry of this table for the same key, so
+        /// a table can take over one of the navigation keys.
+        ///
+        /// `Escape` closes, declines, or goes back in every framework table that
+        /// binds it, because it is the user's way out of the modal.
+        pub fn key(
+            self,
+            key: &str,
+            description: impl Into<String>,
+            action: impl Into<BindingAction>,
+        ) -> Self;
+
+        /// Bind one mouse spec, such as `LeftDown`, to a command. It replaces an
+        /// earlier entry of this table for the same spec.
+        pub fn mouse(
+            self,
+            mouse: &str,
+            description: impl Into<String>,
+            action: impl Into<BindingAction>,
+        ) -> Self;
+
+        /// Add the navigation keys of a list whose rows are called `item`.
+        ///
+        /// Up and `k`, Down and `j`, PageUp, PageDown and Space, Home and `g`, and
+        /// End and `G` offer the navigation intents. Help describes them as
+        /// "Previous {item}", "Next {item}", "Page up", "Page down",
+        /// "First {item}", and "Last {item}". Intents run before the widget, so
+        /// the letters and Space are text only where the widget declines the
+        /// intents, as a list does while its filter is open.
+        pub fn nav(self, item: &str) -> Self;
+
+        /// Add the keys of [`KeyTable::nav`] for a view of `item`s without a
+        /// selection. Help describes the first four as "Scroll up" and
+        /// "Scroll down".
+        pub fn scroll(self, item: &str) -> Self;
     }
 
     /// What a modal opens as.
