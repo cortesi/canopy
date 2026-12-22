@@ -10,8 +10,10 @@ Run the examples with `cargo run -p gyms -- markdown` and
 ## Embed a reader
 
 Register `Markdown` during setup, construct it with `Markdown::new(text, options)`,
-and mount it as a child. Preparation starts after the reader receives its viewport
-width.
+and mount it as a child. Preparation starts when layout gives the reader a width.
+A new width starts it again before that frame paints, and the frame keeps the
+layout it has until the new one is ready. A hidden reader keeps its layout too, so
+it prepares nothing when it shows again at the same width.
 
 Registration binds no keys. The reader's keys are a Luau script, which a host's
 configuration runs with `markdown.default_bindings()`, or replaces with keymaps

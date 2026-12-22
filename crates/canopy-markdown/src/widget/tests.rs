@@ -4,6 +4,7 @@ use canopy::{
     geom::PointI32,
     input::{BindingAction, BindingOptions, BindingTier, IntentName, key},
     layout::ScrollAxis,
+    render::Glyphs,
     runtime::{NoticeLevel, TurnInput},
     testing::harness::Harness,
     tree::{FocusDirection, FocusScope},
@@ -11,7 +12,7 @@ use canopy::{
 use canopy_widgets::image;
 
 use super::{
-    test_support::{answer, builder, drain_resources, service, settle, take_resources},
+    test_support::{Readers, answer, builder, drain_resources, service, settle, take_resources},
     *,
 };
 use crate::{
@@ -540,6 +541,107 @@ fn a_scroll_on_the_scrollbar_cancels_the_search_reveal() {
             Ok(())
         })
         .unwrap();
+}
+
+/// Return the widths that the reader at `node` has laid out, and has for its
+/// document.
+fn widths(harness: &mut Harness, node: NodeId) -> (u32, u32) {
+    harness
+        .canopy
+        .with_root_context(|ctx| {
+            ctx.with_widget(node, |reader: &Markdown| {
+                let laid_out = reader
+                    .shared
+                    .borrow()
+                    .presentation
+                    .as_ref()
+                    .map_or(0, |presentation| presentation.geometry.width);
+                let body = ctx.view_of(reader.nodes.as_ref().unwrap().body).unwrap();
+                Ok((laid_out, body.content.w))
+            })
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_new_width_goes_to_the_worker_before_the_frame_paints() {
+    let (mut harness, manual) = fixture(&long_document(), ViewType::Rendered, false, false, false);
+    let node = harness.canopy.root_id();
+    for size in [Size::new(40, 8), Size::new(60, 8)] {
+        harness.canopy.set_screen_size(size).unwrap();
+        harness.canopy.turn(TurnInput::Prepare).unwrap();
+        assert!(
+            manual.run_next(),
+            "the frame of {size:?} asked for a layout"
+        );
+        assert!(!manual.run_next(), "it asked once");
+        harness.canopy.turn(TurnInput::Wake).unwrap();
+        assert_eq!(widths(&mut harness, node), (size.w - 1, size.w - 1));
+        assert!(!manual.run_next(), "the layout fits");
+    }
+}
+
+#[test]
+fn new_glyphs_lay_the_document_out_again_at_the_same_width() {
+    let (mut harness, manual) = fixture(&long_document(), ViewType::Rendered, false, false, false);
+    settle(&mut harness, &manual);
+    let glyphs = |harness: &mut Harness| {
+        harness.with_root_widget(|reader: &mut Markdown| {
+            let shared = reader.shared.borrow();
+            shared.presentation.as_ref().unwrap().geometry.mosaic
+        })
+    };
+    let before = glyphs(&mut harness);
+    harness.canopy.set_glyphs(Glyphs::Blocks);
+    harness.canopy.turn(TurnInput::Prepare).unwrap();
+    harness.canopy.turn(TurnInput::Wake).unwrap();
+    manual.run_until_idle();
+    harness.canopy.turn(TurnInput::Wake).unwrap();
+    assert_ne!(glyphs(&mut harness), before);
+    assert!(!manual.run_next(), "the layout has the new glyphs");
+}
+
+#[test]
+fn a_reader_that_hides_and_shows_keeps_its_layout() {
+    let (executor, manual) = MarkdownExecutor::manual(ExecutorOptions::default());
+    let options = MarkdownOptions {
+        executor,
+        ..MarkdownOptions::default()
+    };
+    let readers = vec![Markdown::new(long_document(), options).unwrap()];
+    let mut harness = builder(Readers { readers })
+        .register::<Readers>()
+        .size(40, 8)
+        .build()
+        .unwrap();
+    let node = harness.find_nodes("**/markdown").unwrap()[0];
+    let show = |harness: &mut Harness, shown: bool| {
+        harness
+            .canopy
+            .with_root_context(|ctx| ctx.set_hidden(node, !shown))
+            .unwrap();
+        harness.canopy.turn(TurnInput::Prepare).unwrap();
+        harness.canopy.turn(TurnInput::Wake).unwrap();
+    };
+    show(&mut harness, true);
+    manual.run_until_idle();
+    show(&mut harness, true);
+    assert_eq!(widths(&mut harness, node), (39, 39));
+    show(&mut harness, false);
+    assert_eq!(widths(&mut harness, node), (39, 0));
+    assert!(!manual.run_next(), "a hidden reader asks for no layout");
+    show(&mut harness, true);
+    assert_eq!(widths(&mut harness, node), (39, 39));
+    assert!(!manual.run_next(), "the layout still fits");
+    // A width that changed while the reader was hidden counts once it shows.
+    show(&mut harness, false);
+    harness.canopy.set_screen_size(Size::new(60, 8)).unwrap();
+    show(&mut harness, false);
+    assert!(!manual.run_next(), "a hidden reader asks for no layout");
+    show(&mut harness, true);
+    manual.run_until_idle();
+    show(&mut harness, true);
+    assert_eq!(widths(&mut harness, node), (59, 59));
 }
 
 /// A narrower view scrolls sideways over the layout of the wider one, until the

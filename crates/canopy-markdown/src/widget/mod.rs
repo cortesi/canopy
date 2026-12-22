@@ -171,9 +171,9 @@ pub struct Markdown {
     submission: Submission,
     /// Owner generation used to reject stale view and geometry results.
     generation: u64,
-    /// Latest allocated body width observed during render.
+    /// Width of the body that the layout is for, or zero before the first.
     geometry_width: u32,
-    /// Block mosaics of the terminal's glyphs, observed during render.
+    /// Block mosaics of the terminal's glyphs that the layout is for.
     mosaic: Tier,
     /// Retained query and explicit matching policy.
     query: SearchQuery,
@@ -2421,6 +2421,27 @@ impl Markdown {
             ..Default::default()
         }
     }
+    /// Take the body's width and the terminal's glyphs, and owe a layout for
+    /// them when either changed.
+    ///
+    /// A body without a width is that of a hidden reader. It keeps its layout,
+    /// which still fits when the reader shows again at the same width.
+    fn adopt_geometry(&mut self, ctx: &dyn ViewContext) {
+        let width = self
+            .nodes
+            .as_ref()
+            .and_then(|nodes| ctx.view_of(nodes.body))
+            .map(|view| view.content.w)
+            .filter(|width| *width > 0)
+            .unwrap_or(self.geometry_width);
+        let mosaic = tier_for(ctx.glyphs());
+        if width != self.geometry_width || mosaic != self.mosaic {
+            self.geometry_width = width;
+            self.mosaic = mosaic;
+            self.generation += 1;
+            self.submission.resubmit();
+        }
+    }
     /// Mark replaceable work dirty and request immediate or coalesced owner
     /// polling.
     fn schedule(&mut self, ctx: &mut dyn Context, immediate: bool) -> Result<()> {
@@ -3271,6 +3292,8 @@ impl Widget for Markdown {
                 })
                 .into(),
         )?;
+        // The poll lays the document out again for a new width.
+        ctx.observe_layout(body)?;
         let rendered = ctx.add_child(body, RenderedSurface::new(self.shared.clone()))?;
         let chrome = ctx.add_child(
             reader,
@@ -3293,18 +3316,12 @@ impl Widget for Markdown {
     }
     fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
         render.fill("markdown", ctx.view().outer_rect_local(), ' ')?;
-        if let Some(nodes) = &self.nodes {
-            let width = ctx.view_of(nodes.body).map_or(0, |v| v.content.w);
-            let mosaic = tier_for(render.glyphs());
-            if width != self.geometry_width || mosaic != self.mosaic {
-                self.geometry_width = width;
-                self.mosaic = mosaic;
-                self.generation += 1;
-                self.submission.resubmit();
-                if let Some(wake) = &self.wake {
-                    let _ = wake.wake()?;
-                }
-            }
+        // New glyphs can leave every size as it was, so no layout polls for
+        // them.
+        if tier_for(render.glyphs()) != self.mosaic
+            && let Some(wake) = &self.wake
+        {
+            let _ = wake.wake()?;
         }
         if self.follow_state() == Follow::Following && self.source_selecting(ctx)? {
             self.shared.borrow_mut().follow = Follow::Paused;
@@ -3355,6 +3372,7 @@ impl Widget for Markdown {
                     .map_err(invalid)?,
             );
         }
+        self.adopt_geometry(ctx);
         if self.displayed.is_some() && self.source_selecting(ctx)? {
             self.shared.borrow_mut().follow = Follow::Paused;
         }
