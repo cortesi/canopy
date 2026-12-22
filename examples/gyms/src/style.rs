@@ -14,7 +14,7 @@ use canopy::{
     layout::{CanvasContext, Direction, Edges, Layout, View},
     render::Render,
     style::{
-        AttrSet, Color, PartialStyle, ResolvedStyle, StyleMap, effects,
+        AttrSet, Color, PartialStyle, ResolvedStyle, StyleMap, StyleRules, effects,
         effects::Effect,
         themes::{self, Palette},
     },
@@ -242,7 +242,7 @@ impl ItemLabel for EffectOption {
 }
 
 /// Available themes.
-fn available_themes() -> Vec<ThemeOption> {
+pub fn available_themes() -> Vec<ThemeOption> {
     vec![
         ThemeOption {
             name: "Default Dark",
@@ -670,9 +670,22 @@ const TEXT_ROWS: &[(&str, &str)] = &[
     ("text/bold", "Bold text sample"),
     ("text/italic", "Italic text sample"),
     ("text/underline", "Underlined text sample"),
+    ("app/badge", " Badge text sample "),
 ];
 
-/// The text samples page: named colors and text attributes.
+/// Style the badge sample, which puts the theme's text on its accent.
+fn badge_rule(palette: &Palette, rules: StyleRules<'_>) {
+    // The ground is the accent, light or dark enough that the text reads on it
+    // as well as on the theme's own ground, up to WCAG AA.
+    let target = palette.fg.contrast_ratio(palette.bg).min(4.5);
+    let ground = palette.accent.with_contrast(&[palette.fg], target);
+    rules
+        .fg("app/badge", palette.fg)
+        .bg("app/badge", ground)
+        .apply();
+}
+
+/// The text samples page: named colors, text attributes, and a badge.
 pub struct TextSamples;
 
 impl Widget for TextSamples {
@@ -1099,5 +1112,10 @@ impl Register for Stylegym {
 /// Queue this demo's bindings and native configuration in their builder phases.
 #[must_use]
 pub fn binding_setup(builder: CanopyBuilder) -> CanopyBuilder {
-    builder.script("style", DEFAULT_BINDINGS)
+    builder
+        .configure(|setup| {
+            setup.widget_styles(badge_rule);
+            Ok(())
+        })
+        .script("style", DEFAULT_BINDINGS)
 }

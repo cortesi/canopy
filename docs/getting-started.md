@@ -304,7 +304,6 @@ fn main() -> Result<ExitCode> {
   application keeps all state in its widget tree.
 - `External`: state lives outside the widget tree, in a database or on the
   filesystem. Declare this and register a fixture that resets it.
-- `Fixture`: reported by the runner when an evaluation applies a fixture.
 
 `hello` keeps its counter in the widget tree, so it declares `Isolated` and
 registers no fixture. An application that owns a database or writes files

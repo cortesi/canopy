@@ -9,7 +9,7 @@ use canopy::{
 use canopy_widgets::{Dropdown, Selector};
 
 use super::{Mount, root_harness};
-use crate::style::{EffectOption, Stylegym, ThemeOption, binding_setup};
+use crate::style::{EffectOption, Stylegym, ThemeOption, available_themes, binding_setup};
 
 /// Index of the rules tab.
 const RULES: usize = 1;
@@ -234,6 +234,28 @@ fn enter_chooses_in_the_sample_selector_and_the_effects_selector() -> Result<()>
         assert_eq!(selector.chosen_index(), Some(2));
     });
     assert_eq!(harness.canopy.notices(), []);
+    Ok(())
+}
+
+#[test]
+fn the_badge_sample_reads_in_every_theme() -> Result<()> {
+    let mut harness = setup_harness(Size::new(80, 24))?;
+    show_tab(&mut harness, TEXT)?;
+    for theme in available_themes() {
+        let palette = (theme.builder)();
+        harness.with_root_widget_context(|_: &mut Stylegym, ctx| {
+            ctx.set_theme(palette);
+            Ok(())
+        })?;
+        harness.render()?;
+        let badge = harness.tbuf().style_of("Badge text sample");
+        let badge = badge.expect("the text page shows the badge");
+        assert_eq!(badge.fg, palette.fg, "{}", theme.name);
+        assert_ne!(badge.bg, palette.bg, "{}", theme.name);
+        let target = palette.fg.contrast_ratio(palette.bg).min(4.5);
+        let ratio = badge.fg.contrast_ratio(badge.bg);
+        assert!(ratio >= target, "{}: {ratio}, not {target}", theme.name);
+    }
     Ok(())
 }
 

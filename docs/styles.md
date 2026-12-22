@@ -86,12 +86,14 @@ primary cursor stops blinking and shows steady after ten seconds without input,
 as desktop cursors do. A busy indicator must move while the operator waits, so
 its animation or gradient takes `with_pause(Pause::Never)`.
 
+A rule takes an animation where it takes a color. This rule of the motion gym
+fades from one color of the palette to another and back every two seconds:
+
 ```rust
-setup.widget_styles(|palette, rules| {
-    rules
-        .fg("status/busy", Animation::pulse(palette.accent, palette.muted_fg, Duration::from_secs(1)))
-        .apply();
-});
+.bg(
+    "motion/pulse",
+    Animation::pulse(p.blue, p.magenta, secs(2.0)),
+)
 ```
 
 Frames show every animation at rest: the last stop of a single run, and the
@@ -101,18 +103,24 @@ look equal. `Mix::Oklch` takes the shorter way around the hue circle, and
 these spaces.
 
 `Context::set_effect` changes the colors or attributes of a node and its
-descendants. Each owner of an effect sets it under a key of its own, so two
-owners can change one node without a conflict:
-
-```rust
-ctx.set_effect(pane, "app.stale", Some(effects::saturation(0.0)))?;
-// Later, when the pane is current again:
-ctx.set_effect(pane, "app.stale", None)?;
-```
-
+descendants, and `None` removes the change. Each owner of an effect sets it
+under a key of its own, so two owners can change one node without a conflict.
 The effects of a node apply in the order in which their keys were first set. A
 replacement keeps the place of its key, and a key that is set again after its
-removal goes last. The dim of an open modal applies after them.
+removal goes last. The style gym uses this to dim its pages after the effect
+that the operator chose for them:
+
+```rust
+ctx.set_effect(pages, EFFECT, chosen)?;
+if self.modal_visible {
+    // The modal dims the pages as the chosen effect shows them, so
+    // the dim applies last.
+    ctx.set_effect(pages, DIM, None)?;
+    ctx.set_effect(pages, DIM, Some(effects::brightness(0.5)))?;
+}
+```
+
+The runtime's own dim, under an open modal, applies after all of them.
 
 `effects::transition(effect, duration)` fades each color from its value to the
 value of another effect. The fade starts with the first frame that shows it,
@@ -128,12 +136,15 @@ uses `effects::modal_dim`, a transition to `effects::MODAL_DIM`.
 theme shares.
 
 Style application and widget-crate paths from the palette rather than from
-colour constants:
+colour constants. An application passes a function of the palette to
+`Setup::widget_styles`, as `examples/hello` does with
+`setup.widget_styles(install_styles)`:
 
 ```rust
-setup.widget_styles(|palette, rules| {
-    rules.fg("app/badge", palette.green).apply();
-});
+/// Install the per-element styles from the active palette.
+fn install_styles(palette: &Palette, rules: StyleRules<'_>) {
+    rules.fg("hello/greeting", palette.accent).apply();
+}
 ```
 
 The rules apply over the theme at once, and again after every
@@ -145,14 +156,22 @@ a contrast target, so it reads in every theme. `Color::contrast_ratio` gives
 the WCAG ratio of two colors. `Color::with_contrast(others, ratio)` moves a
 color's OKLCH lightness away from `others`, just far enough that it reaches
 `ratio` on each of them. It keeps the hue, and gives up chroma only where sRGB
-cannot show it:
+cannot show it. Where white or black still falls short of `ratio`, the color
+becomes white or black. So the style gym asks its badge for no more contrast
+than the theme gives its own text:
 
 ```rust
-setup.widget_styles(|palette, rules| {
-    // The badge keeps the accent's hue, dark enough that the text reads on it.
-    let ground = palette.accent.with_contrast(&[palette.fg], 4.5);
-    rules.fg("app/badge", palette.fg).bg("app/badge", ground).apply();
-});
+/// Style the badge sample, which puts the theme's text on its accent.
+fn badge_rule(palette: &Palette, rules: StyleRules<'_>) {
+    // The ground is the accent, light or dark enough that the text reads on it
+    // as well as on the theme's own ground, up to WCAG AA.
+    let target = palette.fg.contrast_ratio(palette.bg).min(4.5);
+    let ground = palette.accent.with_contrast(&[palette.fg], target);
+    rules
+        .fg("app/badge", palette.fg)
+        .bg("app/badge", ground)
+        .apply();
+}
 ```
 
 ## Fields and results

@@ -14,12 +14,12 @@ leaf or a nested group, and its doc comment is the help text that the panel
 shows:
 
 ```rust
-use canopy_options::{OptionEnum, OptionGroup};
-
 /// Every option of the todo.
 #[derive(OptionGroup, Clone, Debug, PartialEq)]
 pub struct TodoOptions {
-    /// How the list orders and shows its todos.
+    /// How the list orders and shows its todos. The panel shows them at its
+    /// root, and their paths keep the group's name, such as `list.wrap`.
+    #[option(inline)]
     pub list: ListOptions,
 }
 
@@ -28,7 +28,8 @@ pub struct TodoOptions {
 pub struct ListOptions {
     /// The order of the todos.
     pub order: TodoOrder,
-    /// Wrap a long todo onto more rows.
+    /// Wrap a long todo onto more rows. Off, a todo shows one row, cut at
+    /// the width of the list.
     #[option(default = true)]
     pub wrap: bool,
 }
@@ -94,10 +95,15 @@ An `OptionFiles` names the files. An application with only a global file
 builds one by hand:
 
 ```rust
-Store::<TodoOptions>::load(&OptionFiles {
-    global: config_home.map(|home| home.join(OPTIONS_FILE)),
-    ..OptionFiles::default()
-})
+/// Load the options of a run. The global file is in `config_home`, and a run
+/// without a config home keeps no files.
+#[must_use]
+pub fn load(config_home: Option<&Path>) -> Store<TodoOptions> {
+    Store::load(&OptionFiles {
+        global: config_home.map(|home| home.join(OPTIONS_FILE)),
+        ..OptionFiles::default()
+    })
+}
 ```
 
 `OptionFiles::discover` also finds local files. It takes a `FileSearch`,
@@ -129,13 +135,10 @@ leaves the file.
 
 `Store::handle` returns an `OptionsHandle<T>` to the root group. A handle
 hides the store's root type, so a reusable widget can take a handle to its
-own group. `OptionsHandle::narrow` returns a handle to a group below:
-
-```rust
-let browser = handle.narrow("", |options| &options.browser, |options| &mut options.browser);
-```
-
-The name is the field's name, or empty for a flattened field. A handle can:
+own group. `OptionsHandle::narrow` returns a handle to a group below. It takes
+the name of the group's field, empty for a flattened field, and two functions
+that borrow the field from its parent, for reading and for writing. A handle
+can:
 
 - `get` a snapshot of the group. A snapshot is `Send`, so a worker can keep
   it.
@@ -154,28 +157,50 @@ A widget keeps the values it shows in fields of its own. A `Follower` links
 the widget to its group, and remembers the values the widget applied last:
 
 ```rust
-impl Todo {
-    fn new(store: store::Store, options: OptionsHandle<TodoOptions>) -> Self {
-        Self { store, options: Follower::new(options) }
-    }
-
-    /// Apply the options that changed since the todo applied them last.
-    fn apply_options(&mut self, c: &mut dyn Context) -> Result<()> {
-        let Some((previous, next)) = self.options.take_change() else {
-            return Ok(());
-        };
-        if previous.list.order != next.list.order {
-            // Show the new order.
-        }
-        Ok(())
+/// Load a todo widget from its database, with the options of `options`.
+pub(crate) fn new(store: store::Store, options: OptionsHandle<TodoOptions>) -> Self {
+    Self {
+        store,
+        adder: None,
+        options: Follower::new(options),
     }
 }
+```
 
-impl Widget for Todo {
-    fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
-        // Build the tree from `self.options.applied()`, then follow.
-        self.options.follow(c, Self::apply_options)
+As an option changes, the todo compares the values that it applied last with the
+new ones, and applies the difference:
+
+```rust
+/// Apply the options that changed since the todo applied them last.
+fn apply_options(&mut self, c: &mut dyn Context) -> Result<()> {
+    let Some((previous, next)) = self.options.take_change() else {
+        return Ok(());
+    };
+    if previous.list.order != next.list.order {
+        // The list keeps each entry, and the selection, by its id.
+        self.reconcile_items(c, self.store.todos().map_err(Error::app)?)?;
     }
+    if previous.list.wrap != next.list.wrap {
+        let wrap = next.list.wrap;
+        self.with_list(c, |list, ctx| {
+            for entry in (0..list.len()).filter_map(|index| list.item(index)) {
+                ctx.update(entry, |entry: &mut TodoEntry| entry.wrap = wrap)?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+```
+
+It follows its options from the moment that it mounts:
+
+```rust
+fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
+    // The tree shows the options that loaded, so a file sets the first
+    // frame, and the follower then hears the changes after it.
+    self.ensure_tree(c)?;
+    self.options.follow(c, Self::apply_options)
 }
 ```
 
@@ -201,21 +226,15 @@ poll.
 ## The Options widget
 
 `Options` wraps the application, so that a binding anywhere in the
-application finds the `options` commands. Register it, and install it
-around the application:
+application finds the `options` commands. Register it with `Options::register`,
+and install it around the application:
 
 ```rust
-CanopyBuilder::new()
-    .configure(|setup| {
-        Root::register(setup)?;
-        Options::register(setup)?;
-        Todo::register(setup)
-    })
-    .assemble(move |canopy| {
-        let todo = Todo::new(store, options.handle());
-        Root::new().install(canopy, Options::new(&options, todo))?;
-        Ok(())
-    })
+.assemble(move |cnpy| {
+    let todo = Todo::new(store, options.handle());
+    Root::new().install(cnpy, Options::new(&options, todo))?;
+    Ok(())
+})
 ```
 
 The `options` commands take a leaf's dotted path:

@@ -3,6 +3,8 @@
 
 mod big_text;
 mod cargo_env;
+#[cfg(test)]
+mod docs;
 mod luau_grammar;
 mod soak;
 mod unicode_mosaics;
