@@ -780,7 +780,7 @@ impl LuauHost {
         default_binding_owners: &BTreeSet<String>,
         module_source: Option<Arc<dyn SourceProvider>>,
         fixtures: &[FixtureInfo],
-        actions: &inputmap::IntentCatalog,
+        intents: &inputmap::IntentCatalog,
     ) -> Result<String> {
         if !matches!(self.state.borrow().phase, HostPhase::Open) {
             return Err(error::Error::Invalid(
@@ -788,7 +788,7 @@ impl LuauHost {
             ));
         }
         let mut names = TypeNames::default();
-        let mut modules = vec![build_base_module(&mut names, actions)?];
+        let mut modules = vec![build_base_module(&mut names, intents)?];
         defs::claim_type_names(&mut names, commands)?;
         modules.extend(build_owner_modules(
             &mut names,

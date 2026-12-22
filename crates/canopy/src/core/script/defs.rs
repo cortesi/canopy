@@ -96,7 +96,7 @@ fn command_params_sig(spec: &CommandSpec) -> declaration::FunctionSignature {
 /// Returns the binding action union.
 pub(super) fn register_framework_declarations(
     registry: &mut DeclRegistry<'_>,
-    actions: &IntentCatalog,
+    intents: &IntentCatalog,
 ) -> declaration::Type {
     registry.framework_alias(declaration::Alias::new(
         "Point",
@@ -179,7 +179,7 @@ pub(super) fn register_framework_declarations(
                 .doc("Use the global tier. A global binding cannot name a mode."),
         ]),
     ));
-    let action_type = register_action_type(registry, actions);
+    let action_type = register_action_type(registry, intents);
     registry.framework_alias(
         declaration::Alias::new(
             "KeymapEntry",
@@ -320,20 +320,20 @@ pub(super) fn register_framework_declarations(
     action_type
 }
 
-/// Register `IntentName` for the catalog's actions, and return the binding
+/// Register `IntentName` for the catalog's intents, and return the binding
 /// action union.
 fn register_action_type(
     registry: &mut DeclRegistry<'_>,
-    actions: &IntentCatalog,
+    intents: &IntentCatalog,
 ) -> declaration::Type {
     let mut doc = String::from(
-        "Registered intent name. The route offers the action to the focused \
+        "Registered intent name. The route offers the intent to the focused \
          widget; a widget that accepts it consumes the key.",
     );
-    for (name, description) in actions.iter() {
+    for (name, description) in intents.iter() {
         doc.push_str(&format!("\n`{name}`: {description}"));
     }
-    let literals = actions.iter().map(|(name, _)| name).collect::<Vec<_>>();
+    let literals = intents.iter().map(|(name, _)| name).collect::<Vec<_>>();
     registry.framework_alias(
         declaration::Alias::new("IntentName", declaration::Type::literals(literals)).doc(doc),
     );

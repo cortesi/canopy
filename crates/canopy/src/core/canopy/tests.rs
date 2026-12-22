@@ -2739,7 +2739,7 @@ fn the_rendered_api_narrows_the_action_arm_to_registered_names() -> Result<()> {
     )?;
     assert!(
         unknown.has_errors(),
-        "an unregistered action name fails the typechecker: {unknown:?}"
+        "an unregistered intent name fails the typechecker: {unknown:?}"
     );
     let known = canopy.check_script(
         "known-action",
@@ -2747,7 +2747,7 @@ fn the_rendered_api_narrows_the_action_arm_to_registered_names() -> Result<()> {
     )?;
     assert!(
         !known.has_errors(),
-        "a registered action name typechecks: {known:?}"
+        "a registered intent name typechecks: {known:?}"
     );
     Ok(())
 }

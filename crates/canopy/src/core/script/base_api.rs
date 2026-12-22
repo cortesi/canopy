@@ -2378,12 +2378,12 @@ fn host_fixtures<'s>(
 /// types in `names`.
 pub(super) fn build_base_module(
     names: &mut TypeNames,
-    actions: &IntentCatalog,
+    intents: &IntentCatalog,
 ) -> Result<Arc<dyn NativeModule>> {
     let mut builder = module::Builder::new("canopy");
     let action_type = defs::register_framework_declarations(
         &mut DeclRegistry::native_module(&mut builder, names),
-        actions,
+        intents,
     );
     for (name, host_type) in [
         ("NodeId", node_handle_type()),

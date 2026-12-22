@@ -917,7 +917,7 @@ fn intents_validate_registration_phases_and_inputs() -> Result<()> {
             BindingAction::Intent(REVERT.into()),
         )
         .is_err(),
-        "an unregistered action name is rejected"
+        "an unregistered intent name is rejected"
     );
     let mut late = options.clone();
     late.phase = Some(BindingPhase::AfterWidget);
