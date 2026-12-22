@@ -145,6 +145,17 @@ impl dyn ViewContext + '_ {
         self.core().clock.now()
     }
 
+    /// Return how many inputs ended: keys, pastes, presses of a mouse button,
+    /// and wheel steps. Other mouse events, such as a move of the pointer, do
+    /// not count, and neither does the input that is being handled.
+    ///
+    /// A widget that handles one key of a sequence and waits for the next
+    /// keeps this count plus one. A count above that number means that the
+    /// next input went to a binding or to another widget, so the wait is over.
+    pub fn input_count(&self) -> u64 {
+        self.core().input_count
+    }
+
     /// Return whether cells move: the motion settings allow motion, and the
     /// adapter shows it. Headless runs and the test harness return false
     /// unless the test turns motion on with

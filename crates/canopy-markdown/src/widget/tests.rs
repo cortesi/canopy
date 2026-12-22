@@ -3208,6 +3208,32 @@ fn space_pages_down_like_page_down_in_both_views() {
 }
 
 #[test]
+fn an_intent_of_the_reader_ends_a_waiting_prefix_of_its_source() {
+    // Regression: the prefix outlived the page, and took the next key.
+    let (mut harness, manual) = fixture(&long_document(), ViewType::Source, false);
+    settle(&mut harness, &manual);
+    harness
+        .with_root_widget_context(|_: &mut Markdown, ctx| ctx.set_focus(ctx.node_id()).map(drop))
+        .unwrap();
+    for key in ["f", "PageDown", "G"] {
+        harness.key(Key::parse_spec(key).unwrap()).unwrap();
+        service(&mut harness);
+    }
+    harness
+        .with_root_widget_context(|reader: &mut Markdown, ctx| {
+            assert!(reader.view_offset(ctx) > 0, "the reader pages");
+            ctx.with_widget(
+                reader.navigation_node().unwrap(),
+                |source: &MarkdownSource| {
+                    assert!(source.cursor().line > 0, "G moves the cursor to the end");
+                    Ok(())
+                },
+            )
+        })
+        .unwrap();
+}
+
+#[test]
 fn an_inspector_takes_the_whole_reader() {
     let (mut harness, manual) = fixture("# Title\n\nbody\n", ViewType::Rendered, false);
     settle(&mut harness, &manual);

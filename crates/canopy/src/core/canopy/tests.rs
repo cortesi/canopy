@@ -582,6 +582,71 @@ fn explicit_binding_phases_override_the_same_selector_and_change_route_trace() -
     })
 }
 
+/// Records the input count of each key and event that it gets.
+struct CountsInputs(Rc<RefCell<Vec<u64>>>);
+
+impl Widget for CountsInputs {
+    fn layout(&self) -> Layout {
+        Layout::fill()
+    }
+
+    fn accepts_key(&self, key: key::Key, _ctx: &dyn ViewContext) -> bool {
+        key == 'x'
+    }
+
+    fn on_key(&mut self, _key: key::Key, ctx: &mut dyn Context) -> Result<()> {
+        self.0.borrow_mut().push(ctx.input_count());
+        Ok(())
+    }
+
+    fn on_event(&mut self, _event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
+        self.0.borrow_mut().push(ctx.input_count());
+        Ok(EventOutcome::Handle)
+    }
+}
+
+#[test]
+fn an_input_counts_once_it_ends() -> Result<()> {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let mut canopy = app();
+    canopy
+        .core
+        .replace_subtree(canopy.core.root, CountsInputs(seen.clone()))?;
+    canopy.set_screen_size(Size::new(10, 2))?;
+    canopy.render(&mut TestRender::new())?;
+    canopy.eval_script(
+        r#"canopy.bind({ key = "b", phase = "before_widget", description = "Bound", action = function() end })"#,
+    )?;
+    let mouse = |action| {
+        Event::Mouse(mouse::MouseEvent {
+            action,
+            ..make_mouse_event(&canopy.core, canopy.core.root)
+        })
+    };
+    let inputs = [
+        // A widget takes the key, then a binding, then nothing.
+        (Event::Key('x'.into()), true, 1),
+        (Event::Key('b'.into()), false, 1),
+        (Event::Key('z'.into()), false, 1),
+        (Event::Paste("text".into()), true, 1),
+        (mouse(mouse::Action::Down), true, 1),
+        (mouse(mouse::Action::Drag), true, 0),
+        (mouse(mouse::Action::Up), true, 0),
+        (mouse(mouse::Action::Moved), true, 0),
+        (mouse(mouse::Action::ScrollDown), true, 1),
+        (Event::FocusGained, true, 0),
+    ];
+    for (event, reaches_widget, counts) in inputs {
+        let before = canopy.core.input_count;
+        seen.borrow_mut().clear();
+        canopy.event(&event)?;
+        let expected = if reaches_widget { vec![before] } else { vec![] };
+        assert_eq!(*seen.borrow(), expected, "{event:?}");
+        assert_eq!(canopy.core.input_count, before + counts, "{event:?}");
+    }
+    Ok(())
+}
+
 /// Options for one mouse binding on the test tree.
 fn mouse_options(path: &str, phase: inputmap::BindingPhase) -> Result<inputmap::BindingOptions> {
     Ok(inputmap::BindingOptions {

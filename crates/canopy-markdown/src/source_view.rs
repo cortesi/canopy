@@ -861,8 +861,8 @@ impl MarkdownSource {
 
     /// Return whether `key` is the Escape that ends a selection. An Escape
     /// that a prefix waits for only cancels the prefix, as in the editor.
-    fn ends_selection(&self, key: key::Key) -> bool {
-        key.key == key::KeyCode::Esc && !self.editor.prefix_waits()
+    fn ends_selection(&self, key: key::Key, ctx: &dyn ViewContext) -> bool {
+        key.key == key::KeyCode::Esc && !self.editor.prefix_waits(ctx)
     }
 
     /// Whether Escape must end a selection before reaching the host.
@@ -912,16 +912,16 @@ impl Widget for MarkdownSource {
         Ok(outcome)
     }
     fn accepts_key(&self, key: key::Key, ctx: &dyn ViewContext) -> bool {
-        if self.ends_selection(key) {
+        if self.ends_selection(key, ctx) {
             return self.selection_active();
         }
         // The key that a prefix waits for is the editor's, whatever it is.
-        (self.editor.prefix_waits() || !host_search_or_copy(key))
+        (self.editor.prefix_waits(ctx) || !host_search_or_copy(key))
             && self.editor.accepts_key(key, ctx)
     }
     fn on_key(&mut self, key: key::Key, ctx: &mut dyn Context) -> UiResult<()> {
         self.retained_selection = None;
-        if !self.ends_selection(key) {
+        if !self.ends_selection(key, ctx) {
             return self.editor.on_key(key, ctx);
         }
         self.cancel_drag(ctx)?;

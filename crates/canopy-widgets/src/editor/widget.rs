@@ -1047,12 +1047,10 @@ impl Editor {
             mouse::Action::Down if event.button == mouse::Button::Left => {
                 ctx.set_focus(ctx.node_id())?;
                 // A click ends visual mode, so the pointer selects plain
-                // ranges. It ends a waiting prefix too, whose next key would
-                // act on the place of the click.
+                // ranges.
                 if self.visual_mode().is_some() {
                     self.transition(Target::Normal);
                 }
-                self.vi.pending = None;
                 self.end_entry();
                 let (anchor, head) = match self.mouse.click_state.count(content_point, ctx.now()) {
                     2 => {
@@ -1342,12 +1340,13 @@ impl Editor {
     }
 
     /// Return whether a vi prefix, such as the `f` of `fx`, waits for its
-    /// next key.
+    /// next key. It waits for the next input only: a key or a click that
+    /// something else takes ends it.
     ///
     /// The editor then accepts every key. A widget that wraps an editor and
     /// keeps some keys from it leaves them to the editor while this holds.
-    pub fn prefix_waits(&self) -> bool {
-        self.vi.pending.is_some()
+    pub fn prefix_waits(&self, ctx: &dyn ViewContext) -> bool {
+        self.vi.waiting(ctx).is_some()
     }
 
     /// Switch a vi editor to `mode`, as its keys would. Leaving insert mode
@@ -1731,7 +1730,7 @@ impl Widget for Editor {
             EditMode::Text => self
                 .text_command(key, context.view().view_rect().w)
                 .is_some(),
-            EditMode::Vi => self.vi_command(key).is_some(),
+            EditMode::Vi => self.vi_command(key, context).is_some(),
         }
     }
 
@@ -1744,7 +1743,7 @@ impl Widget for Editor {
                 self.execute_text(command, ctx);
             }
             EditMode::Vi => {
-                let Some(command) = self.vi_command(key) else {
+                let Some(command) = self.vi_command(key, ctx) else {
                     return Ok(());
                 };
                 self.execute_vi_command(command, ctx);

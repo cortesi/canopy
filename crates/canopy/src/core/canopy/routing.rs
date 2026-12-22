@@ -513,22 +513,34 @@ impl Canopy {
         Ok(())
     }
 
-    /// Route one key through the open menu or the normal guarded walk.
+    /// Route one key through the open menu or the normal guarded walk, and
+    /// count it. A key that `guard` stops reaches nothing, so it does not
+    /// count.
     fn route_key(
         &mut self,
         start: NodeId,
         path: Path,
         scope: Option<&Scope<'_>>,
         key: key::Key,
-        guard: Option<&mut KeyRouteGuard>,
+        mut guard: Option<&mut KeyRouteGuard>,
     ) -> Result<bool> {
-        if self.core.open_menu_name().is_some() {
+        let routed = if self.core.open_menu_name().is_some() {
             self.with_notice_boundary(NoticeSource::Widget, None, |canopy| {
-                canopy.route_menu_key(start, &path, key, scope, guard)
+                canopy.route_menu_key(start, &path, key, scope, guard.as_deref_mut())
             })
         } else {
-            self.route_input(Some(start), path, RoutedInput::Key(key), scope, guard)
+            let input = RoutedInput::Key(key);
+            self.route_input(Some(start), path, input, scope, guard.as_deref_mut())
+        };
+        if !guard.is_some_and(|guard| guard.tripped()) {
+            self.end_input();
         }
+        routed
+    }
+
+    /// Count one input that ended, for `ViewContext::input_count`.
+    fn end_input(&mut self) {
+        self.core.input_count = self.core.input_count.saturating_add(1);
     }
 
     /// Route one key taken by the open menu.
@@ -684,8 +696,11 @@ impl Canopy {
         let under = self.node_at(m.location)?;
         self.leave(under, m.location)?;
         let (target, path) = self.mouse_route_start(m.location)?;
-        let changed = self.route_input(target, path, RoutedInput::Mouse(m), scope, None)?;
-        if changed {
+        let changed = self.route_input(target, path, RoutedInput::Mouse(m), scope, None);
+        if m.action == mouse::Action::Down || m.action.scroll_delta().is_some() {
+            self.end_input();
+        }
+        if changed? {
             self.core.invalidate(crate::Invalidation::Paint);
         }
         Ok(())
@@ -822,6 +837,9 @@ impl Canopy {
         let dispatched = self.with_notice_boundary(NoticeSource::Widget, None, |canopy| {
             canopy.core.dispatch_event(start, event)
         });
+        if matches!(event, Event::Paste(_)) {
+            self.end_input();
+        }
         match dispatched {
             Ok(_) => Ok(()),
             Err(error) => self.notice_or_fail(error, NoticeSource::Widget, None),

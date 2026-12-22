@@ -23,6 +23,8 @@ Numeric counts are not supported yet.
 
 While an operator or a prefix waits for its next key, the editor takes every key, chords included. A key that completes nothing cancels the prefix and does nothing else, as in Vim. With nothing pending, a chord that the editor does not use passes to the host.
 
+An operator or a prefix waits for the next input only. A host binding that runs before the editor, an intent, a click, a wheel step, or a paste is another command: it cancels the prefix, as in Vim, and the key after it starts a new command. A move of the pointer cancels nothing. A host binding whose script sends keys sends a whole command, as with `:normal`: a prefix that it leaves waiting ends with the binding.
+
 ## Motions
 
 Motions work in **Normal**, **Visual** (`v`/`V`, e.g. `vw`, `v$`, `vt.`, `v}`), and after **operators** (`d`, `c`, `y`, `>`, `<`).

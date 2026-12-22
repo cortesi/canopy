@@ -116,6 +116,9 @@ pub struct Core {
     pub(crate) input_map: InputMap,
     /// Events in scope for command injection, innermost last.
     event_scope: Vec<Event>,
+    /// Inputs that ended, as `ViewContext::input_count` counts them. An edit
+    /// that rolls back does not take one back.
+    pub(crate) input_count: u64,
     /// Recoverable failures and the one the application shows.
     pub(crate) notices: NoticeLog,
     /// Where copies and URLs go. A copy is no part of the tree, so it stays
@@ -256,6 +259,7 @@ impl Core {
             commands: CommandSet::default(),
             input_map: InputMap::new(),
             event_scope: Vec::new(),
+            input_count: 0,
             notices: NoticeLog::default(),
             desktop: DesktopState::default(),
             clock: Arc::new(SystemClock::default()),

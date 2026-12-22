@@ -981,6 +981,12 @@ widget that cannot be read, because it is running the callback that asks,
 declines. `Widget::on_event` handles mouse, paste, and focus events, and never
 gets a key.
 
+A widget that waits for the next key of a sequence does not see an input that a
+binding, an intent, or another widget takes in between. It can read
+`ViewContext::input_count`, which counts the keys, pastes, button presses, and
+wheel steps that ended. A vi prefix of an Editor waits for the next input only,
+so a binding that runs before the editor cancels it.
+
 Routing and `available_bindings` call the same selection at each node in the
 focus-to-root route. Availability returns an owned snapshot with one effective
 winner per normalized key in `bindings`, and one per normalized mouse input in

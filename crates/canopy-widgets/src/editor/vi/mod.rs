@@ -10,7 +10,7 @@ mod visual;
 use std::mem;
 
 use canopy::{
-    Context,
+    Context, ViewContext,
     input::{Event, key},
 };
 use motion::{FindKind, FindSpec};
@@ -469,6 +469,15 @@ pub(super) enum ViCommand {
     Normal(NormalCommand),
 }
 
+/// A prefix that waits for its next key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct WaitingPrefix {
+    /// The keys so far.
+    keys: PendingKey,
+    /// The highest input count at which the prefix still waits.
+    until: u64,
+}
+
 /// Vi state tracking for command parsing and inserts.
 ///
 /// [`Editor::transition`] is the one writer of the mode.
@@ -476,8 +485,9 @@ pub(super) enum ViCommand {
 pub struct ViState {
     /// The mode, with the session of insert mode.
     state: State,
-    /// Pending multi-key command state.
-    pub(super) pending: Option<PendingKey>,
+    /// The prefix that waits for its next key. It can be over already, so
+    /// [`ViState::waiting`] reads it.
+    pub(super) pending: Option<WaitingPrefix>,
     /// Last repeatable edit.
     last_edit: Option<RepeatableEdit>,
     /// Last inline character find (`f`/`F`/`t`/`T`), repeated by `;` and `,`.
@@ -502,6 +512,25 @@ impl ViState {
             State::Insert(_) => ViMode::Insert,
             State::Visual(mode) => ViMode::Visual(mode),
         }
+    }
+
+    /// Wait for the key after `keys`, the last of which `ctx` handles.
+    pub(super) fn wait(&mut self, keys: PendingKey, ctx: &dyn ViewContext) {
+        self.pending = Some(WaitingPrefix {
+            keys,
+            until: ctx.input_count().saturating_add(1),
+        });
+    }
+
+    /// Return the prefix that waits for its next key, if any.
+    ///
+    /// A prefix waits for the next input only, as in Vim, where another
+    /// command cancels it. An input that a binding, an intent, or another
+    /// widget took ends the prefix, although the editor never saw it.
+    pub(super) fn waiting(&self, ctx: &dyn ViewContext) -> Option<PendingKey> {
+        self.pending
+            .filter(|prefix| ctx.input_count() <= prefix.until)
+            .map(|prefix| prefix.keys)
     }
 
     /// Record `edit`, when there is one, as the last repeatable edit.
@@ -542,21 +571,22 @@ impl Editor {
     ///
     /// While a prefix waits, every key has a command, as in Vim: a key that
     /// completes nothing cancels the prefix.
-    pub(super) fn vi_command(&self, key: key::Key) -> Option<ViCommand> {
+    pub(super) fn vi_command(&self, key: key::Key, ctx: &dyn ViewContext) -> Option<ViCommand> {
         if self.prompt.is_some() {
             return self.prompt_command(key).map(ViCommand::Prompt);
         }
+        let pending = self.vi.waiting(ctx);
         // A read-only buffer declines edit commands, so their keys reach the
         // host's bindings, as they do in text mode. The key of a waiting
         // prefix is the editor's even so, and edits nothing.
-        let declines_edits = self.config.interaction.read_only() && self.vi.pending.is_none();
+        let declines_edits = self.config.interaction.read_only() && pending.is_none();
         match self.vi.mode() {
             ViMode::Insert => self.insert_command(key).map(ViCommand::Insert),
             ViMode::Visual(mode) => self
-                .visual_command(mode, key)
+                .visual_command(mode, key, pending)
                 .filter(|command| !(declines_edits && command.edits()))
                 .map(|command| ViCommand::Visual(mode, command)),
-            ViMode::Normal => self.normal_command(key).map(ViCommand::Normal),
+            ViMode::Normal => self.normal_command(key, pending).map(ViCommand::Normal),
         }
     }
 
@@ -578,15 +608,15 @@ impl Editor {
         })
     }
 
-    /// Classify one normal-mode key, resolving a pending prefix first.
+    /// Classify one normal-mode key, resolving the prefix `pending` first.
     ///
     /// A key that does not complete the prefix cancels it, Esc and every
     /// chord with Ctrl or Alt included. With nothing pending, Esc has no
     /// work, so it reaches the host's bindings, which can use it to cancel or
     /// close. With history arrows, Up and Down reach the host's bindings too,
     /// and j and k move the cursor.
-    fn normal_command(&self, key: key::Key) -> Option<NormalCommand> {
-        if let Some(pending) = self.vi.pending {
+    fn normal_command(&self, key: key::Key, pending: Option<PendingKey>) -> Option<NormalCommand> {
+        if let Some(pending) = pending {
             let completed = if key.mods.ctrl || key.mods.alt {
                 None
             } else {
@@ -807,8 +837,6 @@ impl Editor {
             self.ensure_cursor_visible(ctx);
             return true;
         }
-        // Only a key completes a prefix.
-        self.vi.pending = None;
         false
     }
 
@@ -879,7 +907,7 @@ impl Editor {
             }
             PlainCommand::Motion(motion) => self.apply_motion(motion, ctx),
             PlainCommand::SetPending(pending) => {
-                self.vi.pending = Some(pending);
+                self.vi.wait(pending, ctx);
             }
             PlainCommand::YankLine => {
                 self.run_operator(Operator::Yank, OperatorTarget::Line, false, ctx);
@@ -934,7 +962,7 @@ impl Editor {
         match command {
             PendingCommand::Motion(motion) => self.apply_motion(motion, ctx),
             PendingCommand::SetPending(pending) => {
-                self.vi.pending = Some(pending);
+                self.vi.wait(pending, ctx);
             }
             PendingCommand::Operate(op, target) => {
                 if self.run_operator(op, target, true, ctx) {

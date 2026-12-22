@@ -11,8 +11,9 @@ use canopy::{
     CanopyBuilder, Context, Register, Setup, Widget, buf, derive_commands,
     error::Result,
     geom::{Point, PointI32, Rect, Size},
-    input::{key, mouse},
+    input::{Event, key, mouse},
     layout::{Edges, LayoutOverride, ScrollAxis, ScrollMark, ScrollOp},
+    runtime::TurnInput,
     style::{AttrSet, Color, Paint, PartialStyle, Style, effects, themes},
     testing::{ManualClock, harness::Harness},
     tree::{FocusDirection, FocusScope},
@@ -334,9 +335,12 @@ fn a_waiting_prefix_takes_every_key() {
             let mut editor = Editor::new("alpha", EditorConfig::new().with_mode(EditMode::Vi));
             keys::drive(&mut editor, prefix);
             let mode = editor.vi_mode();
-            assert!(editor.prefix_waits(), "after {prefix}");
-            keys::in_root(|ctx| editor.on_key(probe, ctx));
-            assert!(!editor.prefix_waits(), "{spec} after {prefix}");
+            keys::in_root(|ctx| {
+                assert!(editor.prefix_waits(ctx), "after {prefix}");
+                editor.on_key(probe, ctx)?;
+                assert!(!editor.prefix_waits(ctx), "{spec} after {prefix}");
+                Ok(())
+            });
             assert_eq!(editor.vi_mode(), mode, "{spec} after {prefix}");
             assert_eq!(editor.text(), "alpha", "{spec} after {prefix}");
             assert_eq!(
@@ -986,6 +990,137 @@ fn a_click_between_two_keys_of_an_operator_deletes_nothing() {
     harness.mouse(mouse_event(mouse::Action::Up, 0, 1)).unwrap();
     harness.key('d').unwrap();
     assert_eq!(editor_text(&mut harness), "one\ntwo");
+}
+
+/// Prefixes of normal and of visual mode, each after the keys that enter its
+/// mode.
+const PREFIXES: &[(&str, &str)] = &[
+    ("", "d"),
+    ("", "dg"),
+    ("", "di"),
+    ("", "df"),
+    ("", "y"),
+    ("", "g"),
+    ("", "f"),
+    ("", "r"),
+    ("v", "g"),
+    ("v", "f"),
+    ("v", "r"),
+    ("v", "i"),
+];
+
+#[test]
+fn a_command_of_the_host_ends_a_waiting_prefix() {
+    // Regression: the prefix outlived the command, so `d`, a chord that the
+    // host takes first, and `w` deleted a word.
+    let chord = Event::Key(key::Ctrl + 's');
+    let click = Event::Mouse(mouse::MouseEvent {
+        button: mouse::Button::Right,
+        ..mouse_event(mouse::Action::Down, 0, 0)
+    });
+    for command in [chord, click] {
+        for &(mode, prefix) in PREFIXES {
+            // Return the state of the editor after `prefix`, the command of
+            // the host, and `w`.
+            let run = |prefix: &str| {
+                let config = EditorConfig::new().with_mode(EditMode::Vi);
+                let mut harness = build_harness("alpha beta gamma", config, 20, 2);
+                harness
+                    .canopy
+                    .eval_script(
+                        r#"
+canopy.keymap({
+    path = "editor",
+    phase = "before_widget",
+    { key = "ctrl-s", description = "Record", action = command.editor_host.record_binding() },
+    { mouse = "RightDown", description = "Record", action = command.editor_host.record_binding() },
+})
+"#,
+                    )
+                    .unwrap();
+                for key in mode.chars().chain(prefix.chars()) {
+                    harness.key(key).unwrap();
+                }
+                harness
+                    .canopy
+                    .turn(TurnInput::Events(vec![command.clone()]))
+                    .unwrap();
+                assert_eq!(host_binding_hits(&mut harness), 1, "{command:?}");
+                harness.key('w').unwrap();
+                with_editor(&mut harness, |editor| {
+                    (editor.text(), editor.selection(), editor.vi_mode())
+                })
+            };
+            assert_eq!(run(prefix), run(""), "{command:?} after {mode}{prefix}");
+        }
+    }
+}
+
+#[test]
+fn a_script_of_the_host_sends_a_whole_command() {
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("alpha beta", config, 20, 2);
+    harness
+        .canopy
+        .eval_script(
+            r#"
+canopy.keymap({
+    path = "editor",
+    phase = "before_widget",
+    { key = "ctrl-s", description = "Delete a word", action = function()
+        canopy.send_key("d")
+        canopy.send_key("w")
+    end },
+    { key = "ctrl-t", description = "Half a command", action = function()
+        canopy.send_key("d")
+    end },
+})
+"#,
+        )
+        .unwrap();
+    harness.key(key::Ctrl + 't').unwrap();
+    harness.key('w').unwrap();
+    assert_eq!(editor_text(&mut harness), "alpha beta");
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 6));
+    harness.key('0').unwrap();
+    harness.key(key::Ctrl + 's').unwrap();
+    assert_eq!(editor_text(&mut harness), "beta");
+}
+
+#[test]
+fn the_pointer_moves_while_a_prefix_waits() {
+    // Regression: a move of the pointer over the editor dropped the prefix.
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("alpha beta", config, 20, 2);
+    harness.key('d').unwrap();
+    harness
+        .mouse(mouse::MouseEvent {
+            button: mouse::Button::None,
+            ..mouse_event(mouse::Action::Moved, 3, 0)
+        })
+        .unwrap();
+    harness.key('w').unwrap();
+    assert_eq!(editor_text(&mut harness), "beta");
+}
+
+#[test]
+fn a_paste_or_a_wheel_step_ends_a_waiting_prefix() {
+    let paste = Event::Paste("x".into());
+    let wheel = Event::Mouse(mouse::MouseEvent {
+        button: mouse::Button::None,
+        ..mouse_event(mouse::Action::ScrollDown, 0, 0)
+    });
+    for event in [paste, wheel] {
+        let config = EditorConfig::new().with_mode(EditMode::Vi);
+        let mut harness = build_harness("alpha beta", config, 20, 2);
+        harness.key('d').unwrap();
+        harness
+            .canopy
+            .turn(TurnInput::Events(vec![event.clone()]))
+            .unwrap();
+        harness.key('w').unwrap();
+        assert_eq!(editor_text(&mut harness), "alpha beta", "{event:?}");
+    }
 }
 
 #[test]

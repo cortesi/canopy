@@ -162,7 +162,7 @@ fuzz_target!(|data: &[u8]| {
                     taken += 1;
                     let accepts = editor.accepts_key(key, ctx);
                     assert!(
-                        accepts || !editor.prefix_waits(),
+                        accepts || !editor.prefix_waits(ctx),
                         "a waiting prefix takes {key:?}"
                     );
                     if accepts {
