@@ -234,11 +234,9 @@ pub(super) fn arg_value_to_scoped<'s>(
     Ok(match value {
         ArgValue::Null => ScopedValue::Nil,
         ArgValue::Bool(value) => ScopedValue::Boolean(*value),
-        // Host numbers always enter Luau as `number`: the VM's native integer
-        // type does not mix with number literals in comparisons or arithmetic,
-        // and scripts are written against plain numbers.
-        ArgValue::Int(value) => ScopedValue::Number(*value as f64),
-        ArgValue::UInt(value) => ScopedValue::Number(*value as f64),
+        // The conversion refuses an integer that a Luau number would round.
+        ArgValue::Int(value) => value.into_lua(scope)?,
+        ArgValue::UInt(value) => value.into_lua(scope)?,
         ArgValue::Float(value) => ScopedValue::Number(*value),
         ArgValue::String(value) => ScopedValue::String(scope.create_string(value)?),
         ArgValue::Node(id) => ScopedValue::Userdata(scope.create_userdata(*id)?),

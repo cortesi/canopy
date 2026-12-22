@@ -355,6 +355,19 @@ fn live_and_marshaled_value_policy_agree_without_erasing_node_identity() {
         .build()
         .expect("VM builds");
     vm.step(|scope| {
+        let exact = 1_u64 << 53;
+        assert!(matches!(
+            arg_value_to_scoped(scope, &ArgValue::UInt(exact))?,
+            ScopedValue::Number(value) if value == 9_007_199_254_740_992.0
+        ));
+        for rounded in [
+            ArgValue::UInt(exact + 1),
+            ArgValue::Int(-(1 << 53) - 1),
+            ArgValue::UInt(u64::MAX),
+        ] {
+            assert!(arg_value_to_scoped(scope, &rounded).is_err(), "{rounded:?}");
+        }
+
         let ordinary = scope.create_table()?;
         ordinary.set_index(scope, 2, "two")?;
         ordinary.set_index(scope, 1, true)?;
