@@ -892,7 +892,7 @@ impl InputMap {
 
     /// Append the application tiers in resolution order.
     ///
-    /// `transient_ends` is false while a framework group suspends transient
+    /// `transient_ends` is false while a framework modal suspends transient
     /// modes, so a waiting mode does not cut off the tiers below it.
     fn extend_application_tiers<'a>(
         &'a self,
@@ -1056,26 +1056,29 @@ impl InputMap {
         let Some(record) = self.binding(id) else {
             return RegistryStatus::Missing;
         };
-        if self.modal_bindings.is_some() {
-            if !self.admits_record(record) {
-                return self.active_framework_group().map_or(
-                    RegistryStatus::BlockedByModal,
-                    RegistryStatus::BlockedByFrameworkGroup,
-                );
+        if self.modal_bindings.is_some() && !self.admits_record(record) {
+            return self.active_framework_group().map_or(
+                RegistryStatus::BlockedByModal,
+                RegistryStatus::BlockedByFrameworkGroup,
+            );
+        }
+        match &record.tier {
+            BindingTier::Framework(group) if self.modal_bindings.is_none() => {
+                return RegistryStatus::InactiveFrameworkGroup(*group);
             }
-        } else {
-            match &record.tier {
-                BindingTier::Framework(group) => {
-                    return RegistryStatus::InactiveFrameworkGroup(*group);
-                }
-                BindingTier::Mode(mode) if !self.mode_stack.contains(mode) => {
-                    return RegistryStatus::InactiveMode(mode.clone());
-                }
-                BindingTier::Global | BindingTier::Mode(_) | BindingTier::Default => {}
+            BindingTier::Mode(mode) if !self.mode_stack.contains(mode) => {
+                return RegistryStatus::InactiveMode(mode.clone());
             }
-            if let Some(mode) = self.transient_blocker(&record.tier) {
-                return RegistryStatus::BlockedByTransient(mode.to_string());
-            }
+            BindingTier::Framework(_)
+            | BindingTier::Global
+            | BindingTier::Mode(_)
+            | BindingTier::Default => {}
+        }
+        // A modal that suspends the menu leaves it no key to take.
+        if !self.modal_suspends_menus()
+            && let Some(mode) = self.transient_blocker(&record.tier)
+        {
+            return RegistryStatus::BlockedByTransient(mode.to_string());
         }
 
         let record_route = route

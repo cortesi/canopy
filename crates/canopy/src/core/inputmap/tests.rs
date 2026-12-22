@@ -1061,6 +1061,42 @@ fn a_modal_without_a_group_names_itself_as_the_cause() -> Result<()> {
 }
 
 #[test]
+fn regression_a_scoped_modal_names_the_mode_or_the_menu_as_the_cause() -> Result<()> {
+    let mut map = InputMap::new();
+    let path = "**/list/**/";
+    let default = bind(&mut map, BindingTier::Default, 'a', path, "Default", 1)?;
+    let inactive = bind(
+        &mut map,
+        BindingTier::Mode("insert".into()),
+        'b',
+        path,
+        "Insert",
+        2,
+    )?;
+    let route = [Path::from("/root/help/list")];
+    for groups in [vec![], vec![HELP]] {
+        map.set_modal_bindings(Some(ModalBindings {
+            groups,
+            scoped: true,
+            ..ModalBindings::default()
+        }));
+        assert_eq!(map.registry_status(default, &route).label(), "effective");
+        assert_eq!(
+            map.registry_status(inactive, &route).label(),
+            "inactive mode insert"
+        );
+        map.open_menu("prefix")?;
+        assert_eq!(
+            map.registry_status(default, &route).label(),
+            "blocked by transient mode prefix",
+            "a scoped modal keeps the menu, which takes the next key"
+        );
+        map.close_menu();
+    }
+    Ok(())
+}
+
+#[test]
 fn a_framework_modal_suspends_the_transient_cutoff() -> Result<()> {
     let mut map = InputMap::new();
     register_action(&mut map, CLEAR)?;

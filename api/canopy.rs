@@ -2321,7 +2321,7 @@ pub mod input {
         /// Transient mode that takes the next key.
         ///
         /// This is the newest active mode when it is transient. It is absent
-        /// while a framework-group modal suspends transient modes.
+        /// while a framework modal suspends transient modes.
         pub transient_mode: Option<String>,
         /// Framework group the open modal admits.
         pub framework_group: Option<FrameworkBindingGroup>,

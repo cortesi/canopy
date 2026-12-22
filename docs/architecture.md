@@ -834,11 +834,12 @@ resolution order: `Framework(group)`, `Global`, `Mode(name)`, then `Default`.
 The resolver checks the framework groups that the top modal admits first, in
 the order that the modal lists them. A modal also admits every global binding,
 so a key such as help works everywhere. Without a modal, the resolver checks the
-global tier, active modes from newest to oldest, and then the default tier. A transient mode ends that search, so a key it does not
-bind resolves to nothing. Path specificity and insertion order select a winner
-within one tier. `Setup::bind` installs a binding in any tier: a framework
-tier is registered idempotently and takes a command or an intent, and an
-application tier replaces any binding with the same tier, input, and path.
+global tier, active modes from newest to oldest, and then the default tier. A
+transient mode ends that search, so a key it does not bind resolves to nothing.
+Path specificity and insertion order select a winner within one tier.
+`Setup::bind` installs a binding in any tier: a framework tier is registered
+idempotently and takes a command or an intent, and an application tier replaces
+any binding with the same tier, input, and path.
 Scripts install only the three application tiers.
 
 The binding phase chooses dispatch before widget input or after the widget
