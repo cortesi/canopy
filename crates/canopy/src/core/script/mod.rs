@@ -813,14 +813,15 @@ impl LuauHost {
         for module in modules {
             builder = builder.module(module);
         }
+        let startup_builder = builder.clone();
         let surface = builder.build().map_err(|err| {
             error::Error::script(format!("building script surface failed: {err}"))
         })?;
-        let mut startup_surface = surface.clone();
         // Every startup script root must define `setup()`, the built-in
         // startup obligation.
-        startup_surface
+        let startup_surface = startup_builder
             .require_global("setup", "() -> ()")
+            .build()
             .map_err(|err| {
                 error::Error::script(format!("building startup script checker failed: {err}"))
             })?;
