@@ -14,7 +14,7 @@ use canopy::{
     commands::{ArgValue, ScriptEnum, Variant},
     derive_commands,
     error::{Error, Result},
-    geom::{Point, PointI32},
+    geom::{Point, PointI32, Size},
     input::{
         key::{self, Key},
         mouse,
@@ -1054,6 +1054,21 @@ fn a_level_opens_at_its_top_and_shows_its_selection_on_return() {
         text.contains("programs") && !text.contains("diff"),
         "{text}"
     );
+}
+
+#[test]
+fn a_panel_that_gets_shorter_shows_its_selection() {
+    let store: Store<Root> = Store::default();
+    let mut harness = long_list(&store, 24);
+    keys(&mut harness, &["End", "Up", "Enter"]);
+    assert!(harness.screen().contains("item 11█"));
+    harness
+        .canopy
+        .set_screen_size(Size::new(80, 8))
+        .expect("the screen takes a size");
+    harness.render().unwrap();
+    let text = harness.screen();
+    assert!(text.contains("item 11█"), "{text}");
 }
 
 #[test]

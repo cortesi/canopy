@@ -1,7 +1,7 @@
 //! The options panel: a modal dialog built from the schema, which shows each
 //! value with a control for its kind.
 
-use std::{rc::Rc, result::Result as StdResult};
+use std::{rc::Rc, result::Result as StdResult, time::Duration};
 
 use canopy::{
     Context, EventOutcome, Mount, NodeId, NodeName, Setup, TypedId, ViewContext, Widget,
@@ -691,8 +691,8 @@ impl PanelBody {
         rows
     }
 
-    /// End an action of the user: take the rows that it left, and show the
-    /// selected one.
+    /// Take the rows as they are now, and show the selected one, after an
+    /// action of the user or a change of the size of the view.
     fn settle(&mut self, context: &mut dyn Context) {
         self.sync();
         self.level().rows.reveal(context);
@@ -1563,6 +1563,16 @@ impl Widget for PanelBody {
 
     fn accept_focus(&self, _context: &dyn ViewContext) -> bool {
         true
+    }
+
+    fn on_mount(&mut self, context: &mut dyn Context) -> Result<()> {
+        // The poll shows the selection in a view of a new size.
+        context.observe_layout(context.node_id())
+    }
+
+    fn poll(&mut self, context: &mut dyn Context) -> Result<Option<Duration>> {
+        self.settle(context);
+        Ok(None)
     }
 
     fn accepts_key(&self, key: Key, _context: &dyn ViewContext) -> bool {

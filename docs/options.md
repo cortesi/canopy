@@ -265,5 +265,5 @@ change closes the panel. The panel's help lists its keys.
 A click on a row of the panel selects it, and a click on the selected row does
 what Enter does. A click on a row during an edit ends the edit as Enter does,
 and does no more. A panel that is taller than the screen scrolls with the wheel
-and with the thumb on its frame. The next key that the panel takes shows the
-selected row again.
+and with the thumb on its frame. The next key that the panel takes, or a change
+of the size of the panel, shows the selected row again.
