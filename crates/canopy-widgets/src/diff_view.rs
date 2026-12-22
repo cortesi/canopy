@@ -856,15 +856,12 @@ impl DiffView {
         self.current_match = None;
     }
 
-    /// Reveal the current match near the middle of the view.
+    /// Reveal the current match near the middle of the view, once layout has
+    /// settled the width that its code wraps in.
     fn reveal_match(&self, ctx: &mut dyn Context) {
-        let Some(found) = self.current_match.and_then(|index| self.matches.get(index)) else {
-            return;
-        };
-        ctx.reveal_area(
-            self.match_area(found, ctx.view().view_rect().w),
-            view_search::REVEAL,
-        );
+        if self.current_match.is_some() {
+            ctx.reveal_anchor(view_search::REVEAL);
+        }
     }
 
     /// Map a source match through the current wrapping, including after resize.
@@ -1686,6 +1683,11 @@ impl Widget for DiffView {
         Ok(())
     }
 
+    fn reveal_anchor(&self, content: Size) -> Option<Rect> {
+        let found = self.matches.get(self.current_match?)?;
+        Some(self.match_area(found, content.w))
+    }
+
     fn scroll_marks(&self, axis: ScrollAxis, content: Size) -> Vec<ScrollMark> {
         if axis != ScrollAxis::Vertical {
             return Vec::new();
@@ -1864,6 +1866,7 @@ mod tests {
         Widget,
         error::Result,
         geom::{Point, Size},
+        layout::LayoutOverride,
         testing::{ManualClock, harness::Harness},
     };
 
@@ -1872,7 +1875,7 @@ mod tests {
         header_text, side_rows,
     };
     use crate::{
-        Spinner,
+        Container, Spinner,
         regex_search::SearchQuery,
         view_search::{self, Keep, Searchable},
     };
@@ -2688,6 +2691,27 @@ mod tests {
             assert_eq!((view.search_matches(), view.search_position()), (6, 5));
             Ok(())
         })
+    }
+
+    #[test]
+    fn a_search_before_the_first_layout_reveals_the_match_in_wrapped_rows() -> Result<()> {
+        let line = |index: usize| format!("line {index} {}\n", "word ".repeat(12));
+        let text = (0..60).map(line).collect::<String>();
+        let model = DiffModel::from_texts(text.as_str(), text.replace("line 30", "needle 30"));
+        let mut harness = Harness::builder(Container::column()).size(60, 8).build()?;
+        harness.render()?;
+        harness.with_root_widget_context(|_: &mut Container, ctx| {
+            let view = DiffView::new(model).with_layout(DiffLayout::SideBySide);
+            let view = ctx.create_detached(view)?;
+            ctx.with_widget_mut(view, |view: &mut DiffView, ctx| {
+                view.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
+            })?;
+            ctx.attach(ctx.node_id(), view)?;
+            ctx.set_layout_override(view, LayoutOverride::fill())
+        })?;
+        harness.render()?;
+        assert!(harness.tbuf().contains_text("needle 30"));
+        Ok(())
     }
 
     #[test]

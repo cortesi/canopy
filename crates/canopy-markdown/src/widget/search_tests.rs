@@ -420,6 +420,44 @@ fn a_kept_place_does_not_move<V: Subject>() {
     assert_eq!(bench.top(), 0);
 }
 
+/// A view that is detached, or hidden before its first layout, searches, and
+/// reveals the match when it shows.
+fn a_search_before_the_view_shows_waits<V: Subject>() {
+    for detached in [true, false] {
+        let mut bench = Bench::<V>::new(&lines());
+        let old = bench.target.node();
+        let (view, manual) = V::of(&lines());
+        bench.manual = manual;
+        bench.target = bench.host(|ctx| {
+            ctx.remove_subtree(old)?;
+            let parent = ctx.node_id();
+            let node = ctx.create_detached(view)?;
+            let target = SearchTarget::new(node);
+            if !detached {
+                ctx.attach(parent, node)?;
+                ctx.set_hidden(node, true)?;
+            }
+            target.set_search(ctx, SearchQuery::literal("needle b"), Keep::Nothing)?;
+            if detached {
+                ctx.attach(parent, node)?;
+            }
+            ctx.set_layout_override(node, LayoutOverride::fill())?;
+            Ok(target)
+        });
+        if !detached {
+            bench.harness.render().unwrap();
+            let node = bench.target.node();
+            bench.host(|ctx| ctx.set_hidden(node, false).map(|_| ()));
+        }
+        bench.settle();
+        assert_eq!(bench.status(), found(1, 1), "detached: {detached}");
+        assert!(
+            bench.harness.tbuf().contains_text("needle b"),
+            "detached: {detached}"
+        );
+    }
+}
+
 /// A search bar searches the view, and follows it when it is asked to.
 fn a_bar_follows_the_view<V: Subject>() {
     let mut bench = Bench::<V>::new(&lines());
@@ -490,6 +528,11 @@ macro_rules! searchable {
             #[test]
             fn a_kept_place_does_not_move() {
                 super::a_kept_place_does_not_move::<$view>();
+            }
+
+            #[test]
+            fn a_search_before_the_view_shows_waits() {
+                super::a_search_before_the_view_shows_waits::<$view>();
             }
 
             #[test]
