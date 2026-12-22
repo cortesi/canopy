@@ -42,7 +42,7 @@ pub use ready::ReadySignal;
 use serde_json::Value as JsonValue;
 use tempfile::TempDir;
 use tmcp::{Client, schema::ToolResultMode};
-use tokio::{net::UnixStream, time::interval};
+use tokio::{net::UnixStream, time::sleep};
 
 /// Transcript retained by a hosted terminal, in bytes.
 const TRANSCRIPT_BYTES: usize = 4 * 1024 * 1024;
@@ -319,12 +319,14 @@ impl TermHost {
 
     /// Evaluate a Luau script on the app's live session and return its value.
     pub async fn eval(&self, source: &str) -> Result<JsonValue> {
+        let limit = ACK_TIMEOUT * 2;
         let mut request = ScriptEvalRequest::new(source);
         // The script's own waits end first, so a hang reports from there.
-        request.timeout_ms = Some(u64::try_from(ACK_TIMEOUT.as_millis())? * 2);
+        request.timeout_ms = Some(u64::try_from(limit.as_millis())?);
         let report = self
             .client
             .call_tool("script_eval", request)
+            .with_timeout(limit)
             .await?
             .extract_as::<EvalReport>(ToolResultMode::Structured)
             .context("decode structured script_eval outcome")?;
@@ -397,9 +399,7 @@ async fn wait_ready(handle: &DriverHandle, signal: ReadySignal, limit: Duration)
 /// changes and at most once in each [`PROGRESS_INTERVAL`].
 async fn report_output(handle: &DriverHandle, mut progress: impl FnMut(&str)) -> Infallible {
     let mut reported = String::new();
-    let mut ticks = interval(PROGRESS_INTERVAL);
     loop {
-        ticks.tick().await;
         // The wait for the app reports a terminal that has ended.
         let rows = handle.visible_text().await.unwrap_or_default();
         let mut lines = rows.iter().map(|row| row.trim());
@@ -409,6 +409,7 @@ async fn report_output(handle: &DriverHandle, mut progress: impl FnMut(&str)) ->
             progress(line);
             reported = line.to_owned();
         }
+        sleep(PROGRESS_INTERVAL).await;
     }
 }
 
@@ -580,6 +581,20 @@ mod tests {
             answer(&mut evals, ">= 2", true.into()).await
         };
         tokio::try_join!(host.keys(&["j"]), app)?;
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn regression_a_script_can_wait_for_the_acknowledgment_time() -> Result<()> {
+        let (host, mut evals) = scripted_host().await?;
+        let app = async {
+            let (_, reply) = evals.recv().await.context("the host runs a script")?;
+            sleep(ACK_TIMEOUT + Duration::from_secs(1)).await;
+            drop(reply.send(true.into()));
+            anyhow::Ok(())
+        };
+        let (value, ()) = tokio::try_join!(host.eval("return wait()"), app)?;
+        assert_eq!(value, JsonValue::Bool(true));
         Ok(())
     }
 
