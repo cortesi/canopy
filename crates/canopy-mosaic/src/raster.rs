@@ -233,8 +233,13 @@ pub fn resample(
 ///
 /// # Panics
 ///
-/// Panics when `grounds` has fewer colors than the raster has cells.
+/// Panics when a side of the raster is not a multiple of 8, or when `grounds`
+/// has fewer colors than the raster has cells.
 pub fn composite(raster: &LinearRaster, grounds: &[[u8; 3]], out: &mut Vec<[u8; 3]>) {
+    assert!(
+        raster.width.is_multiple_of(MATRIX) && raster.height.is_multiple_of(MATRIX),
+        "a raster of whole cells"
+    );
     let cols = raster.width / MATRIX;
     assert!(
         grounds.len() >= cols * (raster.height / MATRIX),
@@ -272,9 +277,9 @@ mod tests {
         let image = Image::new(data, size.0, size.1).expect("image");
         let mut raster = LinearRaster::new();
         resample(&image, placement, out_size.0, out_size.1, &mut raster);
-        let cells = out_size.0.div_ceil(MATRIX) * out_size.1.div_ceil(MATRIX);
+        let cells = out_size.0 / MATRIX * (out_size.1 / MATRIX);
         let mut out = Vec::new();
-        composite(&raster, &vec![ground; cells.max(1)], &mut out);
+        composite(&raster, &vec![ground; cells], &mut out);
         out
     }
 
@@ -361,6 +366,13 @@ mod tests {
         assert_eq!(out[0], [255, 0, 0]);
         assert_eq!(out[7], [255, 0, 0]);
         assert_eq!(out[8], [0, 255, 0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a raster of whole cells")]
+    fn compositing_refuses_a_raster_with_part_of_a_cell() {
+        // Twelve columns are a cell and a half.
+        shown(&[0, 0, 0, 255], (1, 1), fit((1, 1)), (12, 8), [0, 0, 0]);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use canopy::{
-    CanopyBuilder, Context, ContextExt, NodeId, Register, Setup, Widget, derive_commands,
+    CanopyBuilder, Context, ContextExt, NodeId, Register, Setup, Widget,
     error::Result,
     geom::Size,
     layout::{CanvasContext, Direction, Edges, Layout, MeasureOverflow},
@@ -118,7 +118,6 @@ impl Default for EditorGym {
     }
 }
 
-#[derive_commands]
 impl EditorGym {
     /// Construct a new editor gym demo.
     pub fn new() -> Self {
@@ -278,9 +277,7 @@ impl Widget for EditorGym {
 
 impl Register for EditorGym {
     fn register(setup: &mut Setup) -> Result<()> {
-        setup.add_commands::<Self>()?;
-        Editor::register(setup)?;
-        Ok(())
+        Editor::register(setup)
     }
 }
 

@@ -30,9 +30,13 @@ use tmcp::schema::CallToolResult;
 /// Startup file a configuration home must hold to be mounted.
 pub const INIT_SCRIPT: &str = "init.luau";
 
+/// The line, with its newline, that the launcher writes to the socket of
+/// [`READY_SOCKET_ENV`].
+pub const READY_LINE: &str = "ready\n";
+
 /// Environment variable naming a Unix-domain socket that a host listens on.
 /// Once the live automation socket accepts connections, the launcher
-/// connects to it and writes one line, so the host waits on that signal
+/// connects to it and writes [`READY_LINE`], so the host waits on that signal
 /// rather than retrying the automation socket.
 pub const READY_SOCKET_ENV: &str = "CANOPY_READY_SOCKET";
 

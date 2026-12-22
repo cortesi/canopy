@@ -1,5 +1,5 @@
 use canopy::{
-    CanopyBuilder, Context, ContextExt, Register, Setup, ViewContext, Widget, derive_commands,
+    CanopyBuilder, Context, ContextExt, ViewContext, Widget,
     error::Result,
     geom::{Line, Size},
     layout::{CanvasContext, Layout, MeasureConstraints, Measurement},
@@ -33,7 +33,6 @@ impl Default for TestPattern {
     }
 }
 
-#[derive_commands]
 impl TestPattern {
     /// Construct the test pattern node.
     pub fn new() -> Self {
@@ -132,14 +131,7 @@ impl Widget for FrameGym {
     }
 }
 
-impl Register for FrameGym {
-    fn register(setup: &mut Setup) -> Result<()> {
-        setup.add_commands::<TestPattern>()?;
-        Ok(())
-    }
-}
-
-/// Queue this demo's bindings and native configuration in their builder phases.
+/// Queue this demo's bindings.
 #[must_use]
 pub fn binding_setup(builder: CanopyBuilder) -> CanopyBuilder {
     builder

@@ -147,8 +147,8 @@ impl Color {
         })
     }
 
-    /// Format this color's RGB channels as `#rrggbb`.
-    pub(crate) fn to_hex(self) -> String {
+    /// Format this color's RGB channels as `#rrggbb`, in lowercase.
+    pub fn to_hex(self) -> String {
         let (r, g, b) = self.rgb();
         format!("#{r:02x}{g:02x}{b:02x}")
     }

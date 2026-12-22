@@ -5803,6 +5803,9 @@ pub mod style {
         #[must_use]
         pub fn shift_hue(self, degrees: f32) -> Self;
 
+        /// Format this color's RGB channels as `#rrggbb`, in lowercase.
+        pub fn to_hex(self) -> String;
+
         /// Return this color moved away from `others` in OKLCH lightness, just far
         /// enough that its WCAG contrast ratio with each of them reaches `ratio`.
         ///

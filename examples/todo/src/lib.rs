@@ -496,45 +496,45 @@ fn with_todo<R>(
     cnpy.with_root_context(|ctx| ctx.with_unique_descendant::<Todo, _>(f))
 }
 
+/// Build a fixture that replaces the stored items with `items`, and opens the
+/// add-item modal if `modal_open` is set.
+fn items_fixture(
+    name: &str,
+    description: &str,
+    items: &'static [&'static str],
+    modal_open: bool,
+) -> Fixture {
+    Fixture::new(name, description, move |cnpy| {
+        with_todo(cnpy, |todo, ctx| {
+            let items = todo
+                .store
+                .replace_todos(items.iter().copied())
+                .map_err(Error::app)?;
+            todo.apply_items_fixture(ctx, items, modal_open)
+        })
+    })
+}
+
 /// Register the Todo automation fixtures.
 fn register_fixtures(setup: &mut Setup) -> Result<()> {
-    setup.register_fixture(Fixture::new(
+    setup.register_fixture(items_fixture(
         "empty",
         "App with no todo items and no modal open",
-        |cnpy| {
-            with_todo(cnpy, |todo, ctx| {
-                let items = todo.store.replace_todos([]).map_err(Error::app)?;
-                todo.apply_items_fixture(ctx, items, false)
-            })
-        },
+        &[],
+        false,
     ))?;
-    setup.register_fixture(Fixture::new(
+    setup.register_fixture(items_fixture(
         "with_items",
         "App with a pre-populated todo list",
-        |cnpy| {
-            with_todo(cnpy, |todo, ctx| {
-                let items = todo
-                    .store
-                    .replace_todos(FIXTURE_WITH_ITEMS.iter().copied())
-                    .map_err(Error::app)?;
-                todo.apply_items_fixture(ctx, items, false)
-            })
-        },
+        FIXTURE_WITH_ITEMS,
+        false,
     ))?;
-    setup.register_fixture(Fixture::new(
+    setup.register_fixture(items_fixture(
         "modal_open",
         "App with the add-item modal open and ready for typing",
-        |cnpy| {
-            with_todo(cnpy, |todo, ctx| {
-                let items = todo
-                    .store
-                    .replace_todos(FIXTURE_WITH_ITEMS.iter().copied())
-                    .map_err(Error::app)?;
-                todo.apply_items_fixture(ctx, items, true)
-            })
-        },
-    ))?;
-    Ok(())
+        FIXTURE_WITH_ITEMS,
+        true,
+    ))
 }
 
 /// Queue API registration and configuration without constructing a database.

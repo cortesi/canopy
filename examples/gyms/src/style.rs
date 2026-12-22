@@ -373,7 +373,6 @@ pub struct StyleSheet {
     rows: Vec<SheetRow>,
 }
 
-#[derive_commands]
 impl StyleSheet {
     /// Build the palette page: curated paths grouped by role.
     fn palette() -> Self {
@@ -456,7 +455,7 @@ impl StyleSheet {
         let [fg_x, bg_x, sample_x, attrs_x] = Self::value_columns(path_width);
         let (fg, bg) = solid.map_or_else(
             || ("gradient".to_string(), "gradient".to_string()),
-            |solid| (hex(solid.fg), hex(solid.bg)),
+            |solid| (solid.fg.to_hex(), solid.bg.to_hex()),
         );
         put_value(rndr, place, muted, fg_x, y, &fg, sets.fg)?;
         put_value(rndr, place, muted, bg_x, y, &bg, sets.bg)?;
@@ -561,12 +560,6 @@ impl Placement {
         let start = self.cell(x.saturating_add(hidden), y)?;
         (hidden < width).then(|| (Line::new(start.x, start.y, width - hidden), hidden as usize))
     }
-}
-
-/// Return a color as `#rrggbb`.
-fn hex(color: Color) -> String {
-    let (r, g, b) = color.rgb();
-    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 /// Return the names of the active attributes, or `-` when none are.
@@ -677,9 +670,6 @@ const TEXT_ROWS: &[(&str, &str)] = &[
 
 /// The text samples page: named colors and text attributes.
 pub struct TextSamples;
-
-#[derive_commands]
-impl TextSamples {}
 
 impl Widget for TextSamples {
     fn render(&mut self, rndr: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
@@ -1100,8 +1090,6 @@ impl Register for Stylegym {
         <Dropdown<ThemeOption>>::register(setup)?;
         <Selector<EffectOption>>::register(setup)?;
         Tabs::register(setup)?;
-        setup.add_commands::<StyleSheet>()?;
-        setup.add_commands::<TextSamples>()?;
         Input::register(setup)?;
         Editor::register(setup)?;
         Ok(())

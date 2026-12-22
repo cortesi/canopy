@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
+use canopy_mcp::READY_LINE;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     net::UnixListener,
@@ -58,7 +59,7 @@ impl ReadySignal {
                  canopy_mcp::launch with a live socket?"
             );
         };
-        if line?.trim() != "ready" {
+        if line? != READY_LINE {
             bail!("the app sent no ready line");
         }
         Ok(())

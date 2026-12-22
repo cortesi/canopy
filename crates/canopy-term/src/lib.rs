@@ -435,6 +435,8 @@ fn terminal_request(command: &TermCommand, size: ScreenSize) -> HeadlessRequest 
 
 #[cfg(test)]
 mod tests {
+    use canopy_mcp::READY_LINE;
+
     use super::*;
 
     #[test]
@@ -469,7 +471,7 @@ mod tests {
         let wait = tokio::spawn(signal.wait(Duration::from_secs(10)));
         UnixStream::connect(&path)
             .await?
-            .write_all(b"ready\n")
+            .write_all(READY_LINE.as_bytes())
             .await?;
         wait.await??;
         assert!(!path.exists(), "the wait removes its socket");

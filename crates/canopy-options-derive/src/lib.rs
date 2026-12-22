@@ -381,10 +381,11 @@ fn expand_group(input: &DeriveInput) -> Result<TokenStream> {
             attrs.max.map(|(max, _)| max),
             attrs.step.map(|(step, _)| step),
         );
+        let limited = min.is_some() || max.is_some() || step.is_some();
         // Limits apply to an integer, and `inline` to a group, so another
         // type fails to compile at the field's type.
         let mut checks = TokenStream::new();
-        if min.is_some() || max.is_some() || step.is_some() {
+        if limited {
             checks.extend(quote_spanned! { ty.span() =>
                 const _: () = ::canopy_options::assert_int::<#ty>();
             });
@@ -394,7 +395,7 @@ fn expand_group(input: &DeriveInput) -> Result<TokenStream> {
                 const _: () = ::canopy_options::assert_group::<#ty>();
             });
         }
-        let limits = if min.is_some() || max.is_some() || step.is_some() {
+        let limits = if limited {
             let min = min.map_or_else(
                 || quote! { ::core::option::Option::None },
                 |min| quote! { ::core::option::Option::Some(#min) },

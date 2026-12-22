@@ -15,9 +15,13 @@ use crate::{
 
 /// Environment variable naming a Unix-domain socket that a host listens on.
 /// Once the live automation socket accepts connections, the launcher
-/// connects to it and writes one line, so the host waits on that signal
+/// connects to it and writes [`READY_LINE`], so the host waits on that signal
 /// rather than retrying the automation socket.
 pub const READY_SOCKET_ENV: &str = "CANOPY_READY_SOCKET";
+
+/// The line, with its newline, that the launcher writes to the socket of
+/// [`READY_SOCKET_ENV`].
+pub const READY_LINE: &str = "ready\n";
 
 /// Launcher mode for a Canopy application.
 pub enum LaunchMode {
@@ -83,6 +87,6 @@ fn announce_ready() {
         return;
     };
     if let Ok(mut stream) = UnixStream::connect(path) {
-        drop(stream.write_all(b"ready\n"));
+        drop(stream.write_all(READY_LINE.as_bytes()));
     }
 }

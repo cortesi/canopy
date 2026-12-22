@@ -274,7 +274,7 @@ impl Demo {
             Self::Editor => editor::binding_setup(builder.configure(editor::EditorGym::register)),
             Self::Focus => focus::binding_setup(builder.configure(focus::FocusGym::register)),
             Self::Font => font::binding_setup(builder.configure(font::FontGym::register)),
-            Self::Frame => frame::binding_setup(builder.configure(frame::FrameGym::register)),
+            Self::Frame => frame::binding_setup(builder),
             Self::Imgview { .. } => imgview::binding_setup(builder),
             Self::Intervals => {
                 intervals::binding_setup(builder.configure(intervals::Intervals::register))

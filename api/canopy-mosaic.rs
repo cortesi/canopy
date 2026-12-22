@@ -371,7 +371,8 @@ pub mod raster {
     ///
     /// # Panics
     ///
-    /// Panics when `grounds` has fewer colors than the raster has cells.
+    /// Panics when a side of the raster is not a multiple of 8, or when `grounds`
+    /// has fewer colors than the raster has cells.
     pub fn composite(raster: &LinearRaster, grounds: &[[u8; 3]], out: &mut Vec<[u8; 3]>);
 
     /// Resample `image` to a raster of `width` by `height` pixels at

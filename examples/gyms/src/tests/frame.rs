@@ -1,5 +1,5 @@
 use canopy::{
-    ContextExt, Register, ViewContext,
+    ContextExt, ViewContext,
     error::Result,
     geom::{self, Size},
     input::key::KeyCode,
@@ -28,7 +28,7 @@ fn metrics(ctx: &dyn ViewContext) -> ViewMetrics {
 fn framegym_harness() -> Result<Harness> {
     root_harness(
         FrameGym::new(),
-        |builder| binding_setup(builder.configure(FrameGym::register)),
+        binding_setup,
         Size::new(20, 20),
         Mount::Replace,
     )

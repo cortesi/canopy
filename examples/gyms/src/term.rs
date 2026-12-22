@@ -235,7 +235,6 @@ impl TermGym {
 
         for (idx, terminal_id) in terminals.iter().enumerate() {
             let active = self.active;
-            c.set_layout_override(*terminal_id, Layout::fill().into())?;
             c.set_hidden(*terminal_id, idx != active)?;
         }
 

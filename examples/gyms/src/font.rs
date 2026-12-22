@@ -664,7 +664,7 @@ impl Widget for FontBlock {
             Layout::fill().fixed_height(self.banner_height).into(),
         )?;
 
-        let label_id = ctx.create_detached(FontLabel::new(self.label.clone(), "font/label"))?;
+        let label_id = ctx.create_detached(FontLabel::new(self.label.clone()))?;
         ctx.set_layout_override(
             label_id.into(),
             Layout::fill().fixed_height(LABEL_HEIGHT).into(),
@@ -680,21 +680,16 @@ impl Widget for FontBlock {
     }
 }
 
-/// Center-aligned single-line label.
+/// Center-aligned single-line label, in the `font/label` style.
 struct FontLabel {
     /// Label text.
     text: String,
-    /// Style path for label rendering.
-    style: String,
 }
 
 impl FontLabel {
-    /// Create a label with the provided style.
-    fn new(text: impl Into<String>, style: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            style: style.into(),
-        }
+    /// Create a label.
+    fn new(text: impl Into<String>) -> Self {
+        Self { text: text.into() }
     }
 }
 
@@ -716,7 +711,7 @@ impl Widget for FontLabel {
             return Ok(());
         }
         let line = Line::new(origin.x.saturating_add(offset), origin.y, out_width as u32);
-        rndr.text(&self.style, line, out)?;
+        rndr.text("font/label", line, out)?;
         Ok(())
     }
 
