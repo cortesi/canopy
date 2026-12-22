@@ -2,6 +2,7 @@
 //
 // Package: canopy-mcp
 // Publish: crates.io
+// Declared features: clap
 // Workspace dependencies: canopy
 // Workspace dependents: canopy-term, canopyctl, gyms, hello, todo
 
@@ -21,6 +22,7 @@ use canopy::{
     script::{AutomationHandle, FixtureInfo, ScriptAssertion, ScriptCheckDiagnostic},
     terminal::RunOptions,
 };
+use clap_builder::derive::{Args, FromArgMatches};
 use ruau_script_api::ScriptApiEntry;
 use schemars::JsonSchema;
 use serde_core::{de::Deserialize, ser::Serialize};
@@ -206,20 +208,6 @@ impl ConfigHome {
     /// Return the home directory.
     pub fn path(&self) -> &Path;
 
-    /// Resolve the configuration home of `app` for a launch in `mode`.
-    ///
-    /// Headless MCP is hermetic: it resolves to no home, and an explicit
-    /// `flag` there is an error. `no_config` also resolves to no home, and
-    /// conflicts with an explicit `flag`. Otherwise the home is `flag`, then
-    /// the `{APP}_CONFIG_HOME` environment variable, then `$HOME/.{app}`. The
-    /// variable of an app such as `my-app` is `MY_APP_CONFIG_HOME`.
-    pub fn resolve(
-        app: &str,
-        flag: Option<PathBuf>,
-        no_config: bool,
-        mode: &LaunchMode,
-    ) -> crate::Result<Option<Self>>;
-
     /// Write `defaults` as the home's [`INIT_SCRIPT`] unless one exists,
     /// creating the directory. Return whether it wrote.
     ///
@@ -249,7 +237,7 @@ pub enum Error {
     /// The UDS listener stopped before reporting startup readiness.
     #[error("UDS listener failed to report readiness")]
     ListenerReadinessClosed,
-    /// The user configuration home could not be resolved.
+    /// The launch arguments conflict, or no configuration home resolves.
     #[error("configuration: {0}")]
     Config(String),
     /// A smoke suite did not resolve to any Luau scripts.
@@ -351,6 +339,60 @@ pub enum ExecutionMode {
 }
 
 impl JsonSchema for ExecutionMode {}
+
+/// How a run launches, and the configuration home that it reads.
+pub struct Launch {
+    /// Mode to pass to [`launch`](crate::launch).
+    pub mode: LaunchMode,
+    /// Configuration home of the run. `None` reads and writes no user state.
+    pub home: Option<ConfigHome>,
+}
+
+/// The launch arguments that every Canopy application takes. Flatten them into
+/// the arguments of the application.
+///
+/// The application answers `api` and `default_config` itself, before
+/// [`resolve`](Self::resolve): both print and exit, and neither reads the
+/// user's configuration.
+#[derive(Clone, Debug, Default)]
+pub struct LaunchArgs {
+    /// Print the generated Luau API and exit.
+    #[arg(long, conflicts_with = "mcp")]
+    pub api: bool,
+    /// Print the default Luau configuration and exit.
+    #[arg(long, conflicts_with_all = ["api", "mcp"])]
+    pub default_config: bool,
+    /// Serve live MCP automation over this Unix-domain socket.
+    #[arg(long)]
+    pub mcp: Option<PathBuf>,
+    /// Do not read or create the user's configuration, or what is kept with
+    /// it.
+    #[arg(long, global = true, conflicts_with = "config_home")]
+    pub no_config: bool,
+    /// Directory that holds `init.luau`, in place of `<APP>_CONFIG_HOME` or
+    /// `~/.<app>`.
+    #[arg(long, global = true)]
+    pub config_home: Option<PathBuf>,
+}
+
+impl LaunchArgs {
+    /// Resolve the launch of `app`. `headless` is true under the `mcp`
+    /// subcommand of the application.
+    ///
+    /// Headless MCP is hermetic: it resolves to no home, and refuses
+    /// `--config-home` and `--mcp` with [`Error::Config`]. `--no-config` also
+    /// resolves to no home. Otherwise the home is `--config-home`, then the
+    /// environment variable `<APP>_CONFIG_HOME`, then `$HOME/.<app>`. The
+    /// variable of an app such as `my-app` is `MY_APP_CONFIG_HOME`.
+    ///
+    /// An interactive run takes the default [`RunOptions`]. This touches no
+    /// file.
+    pub fn resolve(self, app: &str, headless: bool) -> crate::Result<Launch>;
+}
+
+impl Args for LaunchArgs {}
+
+impl FromArgMatches for LaunchArgs {}
 
 /// Launcher mode for a Canopy application.
 pub enum LaunchMode {

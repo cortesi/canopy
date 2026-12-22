@@ -50,7 +50,7 @@ the versions off:
 [dependencies]
 anyhow = "1.0"
 canopy = { path = "../../../canopy/crates/canopy" }
-canopy-mcp = { path = "../../../canopy/crates/canopy-mcp" }
+canopy-mcp = { path = "../../../canopy/crates/canopy-mcp", features = ["clap"] }
 canopy-widgets = { path = "../../../canopy/crates/canopy-widgets", default-features = false }
 clap = { version = "4.5", features = ["derive"] }
 
@@ -195,7 +195,8 @@ preparation runs startup scripts, calculates geometry, and then calls
 
 One `AppFactory` serves every launch mode. It pairs `AppMetadata` with a
 closure that builds a fresh application on demand. The library builds it, so
-`src/main.rs` and the tests share one factory:
+`src/main.rs` and the tests share one factory. The constant `APP` is the name
+`"hello"`, which the metadata and the configuration home share:
 
 ```rust
 /// Return the factory that builds the application for each run, with the
@@ -206,7 +207,7 @@ closure that builds a fresh application on demand. The library builds it, so
 pub fn factory(home: Option<ConfigHome>) -> AppFactory {
     AppFactory::new(
         AppMetadata {
-            app: "hello".into(),
+            app: APP.into(),
             reset: ResetPolicy::Isolated,
         },
         move || create_app(home.as_ref()).map_err(McpError::app),
@@ -214,14 +215,15 @@ pub fn factory(home: Option<ConfigHome>) -> AppFactory {
 }
 ```
 
-`src/main.rs` only has to parse arguments and choose a mode:
+`src/main.rs` parses the arguments and launches. `LaunchArgs`, from the `clap`
+feature of `canopy-mcp`, holds the arguments that every application takes, and
+`resolve` turns them into a mode and a configuration home:
 
 ```rust
-use std::{path::PathBuf, process::ExitCode};
+use std::process::ExitCode;
 
 use anyhow::{Context, Result};
-use canopy::terminal::RunOptions;
-use canopy_mcp::{ConfigHome, LaunchMode, launch};
+use canopy_mcp::{Launch, LaunchArgs, launch};
 use clap::{Parser, Subcommand};
 
 /// Minimal Canopy application.
@@ -232,22 +234,9 @@ struct Args {
     #[command(subcommand)]
     command: Option<Command>,
 
-    /// Print the generated Luau API and exit.
-    #[arg(long)]
-    api: bool,
-
-    /// Serve live MCP automation over this Unix-domain socket.
-    #[arg(long)]
-    mcp: Option<PathBuf>,
-
-    /// Do not read or create the user Luau configuration.
-    #[arg(long)]
-    no_config: bool,
-
-    /// Directory holding `init.luau`, in place of `HELLO_CONFIG_HOME` or
-    /// `~/.hello`.
-    #[arg(long)]
-    config_home: Option<PathBuf>,
+    /// The arguments of every Canopy application.
+    #[command(flatten)]
+    launch: LaunchArgs,
 }
 
 /// Headless command modes.
@@ -260,24 +249,21 @@ enum Command {
 fn main() -> Result<ExitCode> {
     let args = Args::parse();
 
-    // The API is a property of the application itself, so it is rendered
-    // without user state.
-    if args.api {
+    // The API and the defaults are properties of the application itself, so
+    // they are printed without user state.
+    if args.launch.api {
         print!("{}", hello::create_app(None)?.script_api()?);
         return Ok(ExitCode::SUCCESS);
     }
-
-    let mode = match args.command {
-        Some(Command::Mcp) => LaunchMode::HeadlessMcp,
-        None => LaunchMode::Run {
-            mcp_socket: args.mcp,
-            options: RunOptions::default(),
-        },
-    };
+    if args.launch.default_config {
+        print!("{}", hello::DEFAULT_CONFIG);
+        return Ok(ExitCode::SUCCESS);
+    }
 
     // Headless mode resolves no home, so automation runs stay hermetic. An
     // interactive first run writes the defaults for the user to edit.
-    let home = ConfigHome::resolve("hello", args.config_home, args.no_config, &mode)?;
+    let headless = matches!(args.command, Some(Command::Mcp));
+    let Launch { mode, home } = args.launch.resolve(hello::APP, headless)?;
     if let Some(home) = &home {
         home.write_defaults(hello::DEFAULT_CONFIG)
             .with_context(|| format!("write default config to {}", home.path().display()))?;
@@ -301,10 +287,14 @@ declares `External` and registers a reset fixture with
 fixture to return the application to a known state between evaluations.
 
 The command line chooses a `LaunchMode`, and nothing else changes between modes.
-`Run` starts the interactive terminal UI, and an optional socket path adds live
-MCP automation, and its `RunOptions` set the terminal input behavior.
-`HeadlessMcp` serves automation over stdio. The binary prints the generated
-Luau API itself, for `--api`, before it chooses a mode.
+`Run` starts the interactive terminal UI. `--mcp SOCKET` adds live MCP
+automation to it, and its `RunOptions` set the terminal input behavior. An
+application that needs other options than the default builds the mode itself.
+`HeadlessMcp` serves automation over stdio, and refuses `--mcp` and
+`--config-home`. The binary answers `--api` and `--default-config` itself, before
+it resolves the launch, because each application builds and prints them in its
+own way. It also declares the `mcp` subcommand itself, which can take arguments
+of its own.
 
 At this point `cargo run -p hello` renders the application.
 
@@ -396,11 +386,11 @@ fn luau_smoke_suite_passes() -> Result<()> {
 ## 5. User configuration
 
 A user's Luau configuration lives in a configuration home: a directory that may
-hold `init.luau`. `canopy_mcp::ConfigHome::resolve` finds it: an explicit
-`--config-home`, then the `{APP}_CONFIG_HOME` environment variable, then
-`$HOME/.{app}`. The variable of an app such as `my-app` is
-`MY_APP_CONFIG_HOME`. Headless MCP resolves no home, so automation runs are
-hermetic by construction, and `--no-config` opts out anywhere else.
+hold `init.luau`. `LaunchArgs::resolve` finds it: an explicit `--config-home`,
+then the `<APP>_CONFIG_HOME` environment variable, then `$HOME/.<app>`. The
+variable of an app such as `my-app` is `MY_APP_CONFIG_HOME`. Headless MCP
+resolves no home, so automation runs are hermetic by construction, and
+`--no-config` opts out anywhere else.
 
 `CanopyBuilder::user_config(home, defaults)` mounts the home as the trusted
 `@user` root when it holds `init.luau`, and otherwise runs `defaults` as the
@@ -434,6 +424,7 @@ end
 Nothing writes to the home unless the application opts in. Hello writes the
 defaults on its first interactive run with `ConfigHome::write_defaults`, which
 creates the file only when none exists, so an edited file is never replaced.
+`--default-config` prints the defaults without a home.
 
 Give tests a temporary home so they never touch the developer's real
 configuration:

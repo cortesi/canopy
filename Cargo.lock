@@ -423,6 +423,7 @@ name = "canopy-mcp"
 version = "0.1.0"
 dependencies = [
  "canopy",
+ "clap",
  "futures",
  "ruau-script-api",
  "schemars",

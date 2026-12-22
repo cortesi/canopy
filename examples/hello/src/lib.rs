@@ -16,6 +16,9 @@ use canopy::{
 use canopy_mcp::{AppFactory, AppMetadata, ConfigHome, Error as McpError, ResetPolicy, UserConfig};
 use canopy_widgets::{KeyHint, Root, StatusBar, Text};
 
+/// Name of the application, which its configuration home is named after.
+pub const APP: &str = "hello";
+
 /// Default configuration: the startup script that runs when the user has no
 /// `init.luau`, and the file a first run writes for them to edit.
 pub const DEFAULT_CONFIG: &str = include_str!("default_config.luau");
@@ -107,7 +110,7 @@ pub fn create_app(home: Option<&ConfigHome>) -> Result<Canopy> {
 pub fn factory(home: Option<ConfigHome>) -> AppFactory {
     AppFactory::new(
         AppMetadata {
-            app: "hello".into(),
+            app: APP.into(),
             reset: ResetPolicy::Isolated,
         },
         move || create_app(home.as_ref()).map_err(McpError::app),

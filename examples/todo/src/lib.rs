@@ -456,6 +456,9 @@ impl Register for Todo {
     }
 }
 
+/// Name of the application, which its configuration home is named after.
+pub const APP: &str = "todo";
+
 /// Default configuration: the startup script that runs when the user has no
 /// `init.luau`.
 pub const DEFAULT_CONFIG: &str = include_str!("default_config.luau");
@@ -560,7 +563,7 @@ pub fn factory(path: String, home: Option<ConfigHome>) -> AppFactory {
     };
     AppFactory::new(
         AppMetadata {
-            app: "todo".into(),
+            app: APP.into(),
             reset,
         },
         move || {

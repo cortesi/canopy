@@ -1,11 +1,10 @@
 #![deny(unsafe_code)]
 //! Command-line entry point for the Todo example application.
 
-use std::{path::PathBuf, process::ExitCode};
+use std::process::ExitCode;
 
 use anyhow::{Result, bail};
-use canopy::terminal::RunOptions;
-use canopy_mcp::{ConfigHome, LaunchMode, launch};
+use canopy_mcp::{Launch, LaunchArgs, launch};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser, Debug)]
@@ -16,22 +15,9 @@ struct Args {
     #[command(subcommand)]
     command: Option<Command>,
 
-    /// Print the Luau API definition and exit
-    #[clap(long)]
-    api: bool,
-
-    /// Do not read the user Luau configuration.
-    #[clap(long)]
-    no_config: bool,
-
-    /// Directory holding `init.luau`, in place of `TODO_CONFIG_HOME` or
-    /// `~/.todo`.
-    #[clap(long)]
-    config_home: Option<PathBuf>,
-
-    /// Serve live MCP automation over the given Unix-domain socket path.
-    #[clap(long)]
-    mcp: Option<PathBuf>,
+    /// The arguments of every Canopy application.
+    #[command(flatten)]
+    launch: LaunchArgs,
 
     /// SQLite database path for interactive mode.
     path: Option<String>,
@@ -50,24 +36,38 @@ enum Command {
 fn main() -> Result<ExitCode> {
     let args = Args::parse();
 
-    if args.api {
+    if args.launch.api {
         print!("{}", todo::api_app()?.script_api()?);
         return Ok(ExitCode::SUCCESS);
     }
-    let (path, mode) = match args.command {
-        Some(Command::Mcp { path }) => (path, LaunchMode::HeadlessMcp),
+    if args.launch.default_config {
+        print!("{}", todo::DEFAULT_CONFIG);
+        return Ok(ExitCode::SUCCESS);
+    }
+    let (path, headless) = match args.command {
+        Some(Command::Mcp { path }) => (path, true),
         None => {
             let Some(path) = args.path else {
-                bail!("specify a SQLite database path, --api, or the mcp subcommand");
+                bail!(
+                    "specify a SQLite database path, --api, --default-config, or the mcp \
+                     subcommand"
+                );
             };
-            let mode = LaunchMode::Run {
-                mcp_socket: args.mcp,
-                options: RunOptions::default(),
-            };
-            (path, mode)
+            (path, false)
         }
     };
-    let home = ConfigHome::resolve("todo", args.config_home, args.no_config, &mode)?;
-    let code = launch(todo::factory(path, home), mode)?;
-    Ok(code)
+    let Launch { mode, home } = args.launch.resolve(todo::APP, headless)?;
+    Ok(launch(todo::factory(path, home), mode)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    #[test]
+    fn the_arguments_are_sound() {
+        Args::command().debug_assert();
+    }
 }

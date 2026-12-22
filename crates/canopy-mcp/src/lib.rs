@@ -6,6 +6,9 @@
 
 //! MCP and smoke-test helpers for canopy applications.
 
+/// Launch arguments shared by the command lines of applications.
+#[cfg(feature = "clap")]
+mod args;
 /// User configuration homes.
 mod config;
 /// Error types shared across the automation helpers.
@@ -21,6 +24,8 @@ mod server;
 /// Smoke-suite discovery and execution helpers.
 mod smoke;
 
+#[cfg(feature = "clap")]
+pub use args::{Launch, LaunchArgs};
 pub use config::{ConfigHome, INIT_SCRIPT, UserConfig};
 pub use error::{Error, Result};
 pub use launch::{LOG_DESKTOP_ENV, LaunchMode, READY_LINE, READY_SOCKET_ENV, launch};

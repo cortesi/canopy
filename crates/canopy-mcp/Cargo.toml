@@ -9,8 +9,13 @@ description = "Launch Canopy applications and drive them through MCP and smoke s
 [lib]
 doctest = false
 
+[features]
+# The launch arguments of a command line that clap parses.
+clap = ["dep:clap"]
+
 [dependencies]
 canopy.workspace = true
+clap = { workspace = true, optional = true }
 ruau-script-api = { workspace = true, features = ["schema"] }
 schemars.workspace = true
 serde.workspace = true

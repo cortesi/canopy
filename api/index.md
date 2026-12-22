@@ -42,10 +42,11 @@ Canopy: A terminal UI library.
 MCP and smoke-test helpers for canopy applications.
 
 - Publish: crates.io
+- Declared features: clap
 - Workspace dependencies: canopy
 - Workspace dependents: canopy-term, canopyctl, gyms, hello, todo
-- Items: 60
-- Exposes: canopy, ruau-script-api, schemars, serde_core, serde_json, tmcp
+- Items: 62
+- Exposes: canopy, clap_builder, ruau-script-api, schemars, serde_core, serde_json, tmcp
 
 ## canopy-mosaic
 
@@ -128,7 +129,7 @@ Minimal Canopy application, and the reference for building one outside the Canop
 - Binaries: hello
 - Workspace dependencies: canopy, canopy-mcp, canopy-widgets
 - Workspace dependents: none
-- Items: 8
+- Items: 9
 - Exposes: canopy, canopy-mcp
 
 ## todo
@@ -139,7 +140,7 @@ Todo application used as Canopy's end-to-end example and smoke-test target.
 - Binaries: todo
 - Workspace dependencies: canopy, canopy-mcp, canopy-options, canopy-widgets
 - Workspace dependents: none
-- Items: 18
+- Items: 19
 - Exposes: anyhow, canopy, canopy-mcp, canopy-options, canopy-widgets, musq
 
 ## Binary-only packages

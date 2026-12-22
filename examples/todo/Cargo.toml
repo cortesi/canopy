@@ -12,7 +12,7 @@ doctest = false
 [dependencies]
 anyhow.workspace = true
 canopy.workspace = true
-canopy-mcp.workspace = true
+canopy-mcp = { workspace = true, features = ["clap"] }
 canopy-options.workspace = true
 canopy-widgets.workspace = true
 clap.workspace = true
