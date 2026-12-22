@@ -4,7 +4,7 @@
 use std::process::ExitCode;
 
 use anyhow::{Result, bail};
-use canopy_mcp::{Launch, LaunchArgs, launch};
+use canopy_mcp::{LaunchArgs, launch};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser, Debug)]
@@ -56,8 +56,9 @@ fn main() -> Result<ExitCode> {
             (path, false)
         }
     };
-    let Launch { mode, home } = args.launch.resolve(todo::APP, headless)?;
-    Ok(launch(todo::factory(path, home), mode)?)
+    let run = args.launch.resolve(todo::APP, headless)?;
+    run.write_stub(todo::APP);
+    Ok(launch(todo::factory(path, run.home), run.mode)?)
 }
 
 #[cfg(test)]

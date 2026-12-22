@@ -19,8 +19,8 @@ use canopy_widgets::{KeyHint, Root, StatusBar, Text};
 /// Name of the application, which its configuration home is named after.
 pub const APP: &str = "hello";
 
-/// Default configuration: the startup script that runs when the user has no
-/// `init.luau`, and the file a first run writes for them to edit.
+/// Default configuration, which binds the default keys. The user's `init.luau`
+/// runs it as `canopy.default_config()`, and it runs alone without that file.
 pub const DEFAULT_CONFIG: &str = include_str!("default_config.luau");
 
 /// A greeting and a counter driven by one command.
@@ -84,8 +84,8 @@ impl Register for Hello {
 /// Create the full Canopy application.
 ///
 /// A `home` holding `init.luau` is mounted as the trusted user configuration;
-/// otherwise the application runs [`DEFAULT_CONFIG`]. Headless and API launch
-/// modes pass `None` so they never read user state.
+/// otherwise the application runs [`DEFAULT_CONFIG`] alone. Headless and API
+/// launch modes pass `None` so they never read user state.
 pub fn create_app(home: Option<&ConfigHome>) -> Result<Canopy> {
     CanopyBuilder::new()
         .configure(|setup| {
@@ -147,10 +147,10 @@ mod tests {
     }
 
     #[test]
-    fn a_written_home_loads_the_default_bindings() -> anyhow::Result<()> {
+    fn the_file_of_a_first_run_loads_the_default_bindings() -> anyhow::Result<()> {
         let directory = tempdir()?;
         let home = ConfigHome::new(directory.path());
-        assert!(home.write_defaults(DEFAULT_CONFIG)?);
+        assert!(home.write_stub("hello --default-config")?);
         let canopy = create_app(Some(&home))?;
         let mut harness = Harness::from_canopy(canopy, Size::new(40, 6))?;
         harness.render()?;

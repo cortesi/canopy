@@ -27,13 +27,26 @@ use crate::{
     script,
 };
 
-/// Registered default binding script metadata.
-struct DefaultBindingsScript {
-    /// Source text evaluated for this owner.
+/// Script that the application registered for other scripts to run.
+struct RegisteredScript {
+    /// Source text of the script.
     source: String,
     /// The compiled script, once `finalize_api()` has run.
     compiled: Option<script::ScriptId>,
 }
+
+impl RegisteredScript {
+    /// Hold `source` until `finalize_api()` compiles it.
+    fn new(source: &str) -> Self {
+        Self {
+            source: source.to_owned(),
+            compiled: None,
+        }
+    }
+}
+
+/// Name of the default configuration as a startup source.
+const DEFAULT_CONFIG_NAME: &str = "default_config";
 
 /// Registered app startup script metadata.
 pub(super) struct StartupScript {
@@ -98,7 +111,13 @@ pub struct ScriptState {
     /// commits.
     pub(super) deferred_binding_releases: Option<Vec<script::LuauFunctionId>>,
     /// Registered default binding scripts keyed by owner name.
-    default_bindings: HashMap<String, DefaultBindingsScript>,
+    default_bindings: HashMap<String, RegisteredScript>,
+    /// Registered default configuration, which scripts run with
+    /// `canopy.default_config()`.
+    default_config: Option<RegisteredScript>,
+    /// Whether the default configuration is running, so that it cannot run
+    /// itself.
+    default_config_running: bool,
     /// Registered named fixtures keyed by fixture name.
     fixtures: HashMap<String, Fixture>,
 }
@@ -113,6 +132,8 @@ impl Default for ScriptState {
             startup_scripts: Vec::new(),
             deferred_binding_releases: None,
             default_bindings: HashMap::new(),
+            default_config: None,
+            default_config_running: false,
             fixtures: HashMap::new(),
         }
     }
@@ -139,14 +160,23 @@ impl ScriptState {
                 "conflicting default bindings already registered for owner {owner}"
             )));
         }
-        self.default_bindings.insert(
-            owner.to_string(),
-            DefaultBindingsScript {
-                source: script.to_string(),
-                compiled: None,
-            },
-        );
+        self.default_bindings
+            .insert(owner.to_string(), RegisteredScript::new(script));
         Ok(())
+    }
+
+    /// Register the default configuration of the application.
+    pub(super) fn register_default_config(&mut self, source: &str) -> Result<()> {
+        match &self.default_config {
+            Some(existing) if existing.source == source => Ok(()),
+            Some(_) => Err(error::Error::Invalid(
+                "another default configuration is already registered".into(),
+            )),
+            None => {
+                self.default_config = Some(RegisteredScript::new(source));
+                Ok(())
+            }
+        }
     }
 
     /// Register an application startup script.
@@ -259,17 +289,19 @@ pub struct ScriptJournalBaseline {
     assertions: usize,
 }
 
-/// Data needed to run a default-bindings script after dropping the Canopy
-/// borrow.
-pub struct DefaultBindingsRun {
+/// Data needed to run a registered script inside another one, after dropping
+/// the Canopy borrow.
+pub struct NestedRun {
     /// Script host that owns the retained runtime.
     pub(crate) host: script::LuauHost,
-    /// Node origin for the nested default-bindings run.
+    /// Node origin of the nested run.
     pub(crate) root_id: NodeId,
-    /// Compiled default-bindings script id.
+    /// Compiled script id.
     pub(crate) script_id: script::ScriptId,
+    /// Origin recorded in the script journal.
+    origin: ScriptOrigin,
     /// Source text recorded in the script journal.
-    pub(crate) source: String,
+    source: String,
     /// Journal baseline captured before the nested run.
     baseline: ScriptJournalBaseline,
 }
@@ -557,6 +589,7 @@ impl Canopy {
         )?;
         self.validate_script_module_declarations(module_source.as_ref())?;
         self.compile_registered_default_bindings()?;
+        self.compile_default_config()?;
         self.compile_registered_startup_scripts()?;
         self.script.host.publish_finalize()?;
         self.script.finalized = Some(Finalized {
@@ -575,45 +608,58 @@ impl Canopy {
             .ok_or_else(not_finalized)
     }
 
-    /// Prepare a registered default binding script for a nested scoped run.
-    pub(crate) fn prepare_registered_default_bindings(
-        &self,
-        owner: &str,
-    ) -> Result<DefaultBindingsRun> {
+    /// Prepare the default bindings of `owner` for a nested run, which
+    /// [`Self::end_nested_run`] ends.
+    pub(crate) fn begin_default_bindings(&self, owner: &str) -> Result<NestedRun> {
         let script = self.script.default_bindings.get(owner).ok_or_else(|| {
             error::Error::NotFound(format!("default bindings not registered for owner {owner}"))
         })?;
+        self.nested_run(script, ScriptOrigin::DefaultBindings(owner.to_owned()))
+    }
+
+    /// Prepare the default configuration for a nested run, which
+    /// [`Self::end_default_config`] ends. It cannot begin again before then.
+    pub(crate) fn begin_default_config(&mut self) -> Result<NestedRun> {
+        let script = self.script.default_config.as_ref().ok_or_else(|| {
+            error::Error::Invalid("this application registers no default configuration".into())
+        })?;
+        if self.script.default_config_running {
+            return Err(error::Error::Invalid(
+                "the default configuration cannot run itself".into(),
+            ));
+        }
+        let origin = ScriptOrigin::Startup(DEFAULT_CONFIG_NAME.to_owned());
+        let run = self.nested_run(script, origin)?;
+        self.script.default_config_running = true;
+        Ok(run)
+    }
+
+    /// Prepare `script` for a run inside the current one.
+    fn nested_run(&self, script: &RegisteredScript, origin: ScriptOrigin) -> Result<NestedRun> {
         let script_id = script
             .compiled
             .filter(|_| self.script.finalized.is_some())
-            .ok_or_else(|| {
-                error::Error::NotFound(format!("default bindings not compiled for owner {owner}"))
-            })?;
-        let source = script.source.clone();
-        let host = self.script.host.clone();
-        let baseline = self.begin_script_journal();
-        Ok(DefaultBindingsRun {
-            host,
+            .ok_or_else(not_finalized)?;
+        Ok(NestedRun {
+            host: self.script.host.clone(),
             root_id: self.core.root,
             script_id,
-            source,
-            baseline,
+            origin,
+            source: script.source.clone(),
+            baseline: self.begin_script_journal(),
         })
     }
 
-    /// Record a nested default-bindings run after it completes.
-    pub(crate) fn record_registered_default_bindings(
-        &mut self,
-        owner: &str,
-        run: &DefaultBindingsRun,
-        result: &Result<()>,
-    ) {
-        self.record_script_journal(
-            ScriptOrigin::DefaultBindings(owner.to_owned()),
-            &run.source,
-            run.baseline,
-            result,
-        );
+    /// Record a nested run in the journal once it completes.
+    pub(crate) fn end_nested_run(&mut self, run: NestedRun, result: &Result<()>) {
+        self.record_script_journal(run.origin, &run.source, run.baseline, result);
+    }
+
+    /// Record a run of the default configuration once it completes, so that it
+    /// can run again.
+    pub(crate) fn end_default_config(&mut self, run: NestedRun, result: &Result<()>) {
+        self.script.default_config_running = false;
+        self.end_nested_run(run, result);
     }
 
     /// Validate paired `.luau`/`.d.luau` modules under persistent roots.
@@ -786,6 +832,18 @@ impl Canopy {
         scripts.sort_by_key(|(owner, _)| owner.as_str());
         for (_, script) in scripts {
             script.compiled = Some(host.compile(&script.source)?);
+        }
+        Ok(())
+    }
+
+    /// Compile the default configuration under the contract of a startup
+    /// script. An error in it fails the build, also when no script runs it.
+    fn compile_default_config(&mut self) -> Result<()> {
+        if let Some(script) = &mut self.script.default_config {
+            script.compiled = Some(self.script.host.compile_startup_named(
+                &script.source,
+                format!("startup/{DEFAULT_CONFIG_NAME}").as_bytes(),
+            )?);
         }
         Ok(())
     }

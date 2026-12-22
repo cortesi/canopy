@@ -1418,6 +1418,185 @@ mod tests {
         Ok(())
     }
 
+    /// A default configuration that binds two keys, one through a global
+    /// function of its own.
+    const DEFAULTS: &str = r#"
+        function step()
+            api_leaf.add(1)
+        end
+
+        function setup()
+            canopy.log("defaults")
+            canopy.keymap({
+                { key = "a", description = "Add", action = command.api_leaf.add(10) },
+                { key = "s", description = "Step", action = step },
+            })
+        end
+    "#;
+
+    /// Build an application over `defaults`, and prepare its first frame with
+    /// `init` as the configuration of the user. Return the failure of that
+    /// frame too.
+    fn configured(defaults: &'static str, init: &str) -> Result<(Canopy, Result<()>)> {
+        let dir = test_dir();
+        write_script(&dir.path().join("init.luau"), init);
+        let mut canopy = leaf_builder()
+            .configure(move |setup| setup.register_default_config(defaults))
+            .user_script_root(dir.path().to_owned(), ScriptTrust::TrustedLocal)
+            .build()?;
+        let prepared = canopy.turn(TurnInput::Prepare).map(|_| ());
+        Ok((canopy, prepared.map_err(Error::from)))
+    }
+
+    /// Return the input and the description of each binding, in one text.
+    fn bound_keys(canopy: &mut Canopy) -> Result<ArgValue> {
+        canopy.eval_script(
+            r#"
+            local keys = {}
+            for _, binding in canopy.bindings() do
+                table.insert(keys, `{binding.input} {binding.description}`)
+            end
+            table.sort(keys)
+            return table.concat(keys, ", ")
+            "#,
+        )
+    }
+
+    #[test]
+    fn the_configuration_of_the_user_runs_the_defaults_and_then_changes_them() -> Result<()> {
+        // Both scripts have a global function `step`, and each keeps its own.
+        let (mut canopy, prepared) = configured(
+            DEFAULTS,
+            r#"
+            function step()
+                api_leaf.add(100)
+            end
+
+            function setup()
+                canopy.default_config()
+                canopy.rebind("a", "b")
+                canopy.bind({ key = "c", description = "Leap", action = step })
+            end
+            "#,
+        )?;
+        prepared?;
+        assert_eq!(
+            bound_keys(&mut canopy)?,
+            ArgValue::String("b Add, c Leap, s Step".into())
+        );
+        let journal = canopy.script_journal();
+        assert_eq!(journal[0].origin.to_string(), "startup:default_config");
+        assert_eq!(journal[0].source, DEFAULTS);
+        assert_eq!(journal[0].logs, ["defaults"]);
+        assert_eq!(journal[1].origin.to_string(), "startup:@user");
+
+        // The defaults run in a live evaluation too. They bind their keys
+        // again, a moved one included, and leave the others alone.
+        canopy.eval_script("canopy.default_config(); canopy.default_config()")?;
+        assert_eq!(
+            bound_keys(&mut canopy)?,
+            ArgValue::String("a Add, b Add, c Leap, s Step".into())
+        );
+
+        canopy.eval_script(r#"canopy.send_key("s"); canopy.send_key("c")"#)?;
+        assert_eq!(
+            canopy.eval_script("return api_leaf.get()")?,
+            ArgValue::Int(101)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_configuration_that_does_not_run_the_defaults_binds_nothing() -> Result<()> {
+        let (mut canopy, prepared) = configured(DEFAULTS, "function setup() end")?;
+        prepared?;
+        assert_eq!(bound_keys(&mut canopy)?, ArgValue::String(String::new()));
+        Ok(())
+    }
+
+    #[test]
+    fn an_error_in_the_defaults_fails_the_configuration_that_runs_them() -> Result<()> {
+        const FAILING: &str = r#"
+            function setup()
+                canopy.bind({ key = "a", action = command.api_leaf.add(1) })
+                error("no such key")
+            end
+        "#;
+        let (mut canopy, prepared) = configured(
+            FAILING,
+            r#"
+            function setup()
+                canopy.bind({ key = "b", action = command.api_leaf.add(1) })
+                canopy.default_config()
+            end
+            "#,
+        )?;
+        let error = prepared.expect_err("the defaults fail").to_string();
+        assert!(error.contains("no such key"), "{error}");
+        assert_eq!(bound_keys(&mut canopy)?, ArgValue::String(String::new()));
+
+        // The failure ended the run, so the defaults can run again.
+        for _ in 0..2 {
+            let error = canopy
+                .eval_script("canopy.default_config()")
+                .expect_err("the defaults fail again")
+                .to_string();
+            assert!(error.contains("no such key"), "{error}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_defaults_cannot_run_themselves() -> Result<()> {
+        const CYCLE: &str = "function setup() canopy.default_config() end";
+        let (_, prepared) = configured(CYCLE, CYCLE)?;
+        let error = prepared.expect_err("the cycle is refused").to_string();
+        assert!(
+            error.contains("the default configuration cannot run itself"),
+            "{error}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_application_has_one_default_configuration_or_none() -> Result<()> {
+        let error = raw_canopy_with_leaf()?
+            .eval_script("canopy.default_config()")
+            .expect_err("the application registers none")
+            .to_string();
+        assert!(
+            error.contains("this application registers no default configuration"),
+            "{error}"
+        );
+
+        let register = |second: &'static str| {
+            leaf_builder()
+                .configure(|setup| setup.register_default_config(DEFAULTS))
+                .configure(move |setup| setup.register_default_config(second))
+                .build()
+                .map(|_| ())
+        };
+        register(DEFAULTS)?;
+        let error = register("function setup() end").expect_err("the sources differ");
+        assert!(error.to_string().contains("already registered"), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn an_invalid_default_configuration_fails_the_build_although_nothing_runs_it() {
+        for (source, message) in [
+            ("function setup() canopy.no_such() end", "no_such"),
+            ("api_leaf.set(1)", "Required global 'setup'"),
+        ] {
+            let Err(error) = configured(source, "function setup() end") else {
+                panic!("the build accepted {source}");
+            };
+            let error = error.to_string();
+            assert!(error.contains("startup/default_config"), "{error}");
+            assert!(error.contains(message), "{error}");
+        }
+    }
+
     #[test]
     fn startup_scripts_require_setup_global() -> Result<()> {
         let Err(error) = leaf_builder()

@@ -59,9 +59,9 @@ types by their public path, and a test fails when a capture in `api/` shows a
 private `crate::core::` path.
 
 An application runs in two phases. `CanopyBuilder::configure` passes a `Setup`
-handle, which owns every registration: commands, bindings, intents,
-startup scripts, fixtures, mode hooks, render limits, the starting theme, and
-the style rules widgets derive from its palette.
+handle, which owns every registration: commands, bindings, intents, the default
+configuration, startup scripts, fixtures, mode hooks, render limits, the starting
+theme, and the style rules widgets derive from its palette.
 Each type registers what it needs in a `Register` impl. The builder then
 finalizes the API and returns a `Canopy`, which has no registration methods.
 

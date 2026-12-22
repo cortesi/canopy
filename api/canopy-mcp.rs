@@ -51,10 +51,12 @@ pub const READY_SOCKET_ENV: &str = "CANOPY_READY_SOCKET";
 /// Mount a user configuration on a [`CanopyBuilder`].
 // Not dyn-compatible.
 pub trait UserConfig {
-    /// Mount `home` as the trusted `@user` root when it holds
-    /// [`INIT_SCRIPT`], and otherwise run `defaults` as the startup script.
+    /// Register `defaults` as the default configuration, which scripts run as
+    /// `canopy.default_config()`. Then mount `home` as the trusted `@user` root
+    /// when it holds [`INIT_SCRIPT`], and otherwise run the defaults alone.
     ///
-    /// `defaults` follows the startup-script contract: it defines `setup()`.
+    /// `defaults` follows the startup-script contract: it defines `setup()`. An
+    /// error in it fails the build, also when the user has a file.
     #[must_use]
     fn user_config(self, home: Option<&ConfigHome>, defaults: &'static str) -> Self;
 }
@@ -208,12 +210,15 @@ impl ConfigHome {
     /// Return the home directory.
     pub fn path(&self) -> &Path;
 
-    /// Write `defaults` as the home's [`INIT_SCRIPT`] unless one exists,
-    /// creating the directory. Return whether it wrote.
+    /// Write a first [`INIT_SCRIPT`], which runs the defaults, unless one
+    /// exists. Create the directory, and return whether it wrote.
     ///
-    /// This is opt-in. An existing file, including one a concurrent first run
-    /// just created, is never replaced.
-    pub fn write_defaults(&self, defaults: &str) -> std::io::Result<bool>;
+    /// `print_defaults` is the command that prints the defaults, such as
+    /// `fh --default-config`, which a comment of the file names. The file keeps
+    /// the user on the defaults of each release, because it holds no copy of
+    /// them. This is opt-in. An existing file, including one a concurrent first
+    /// run just created, is never replaced. A failed write leaves no file.
+    pub fn write_stub(&self, print_defaults: &str) -> std::io::Result<bool>;
 }
 
 /// Errors returned by `canopy-mcp`.
@@ -346,6 +351,16 @@ pub struct Launch {
     pub mode: LaunchMode,
     /// Configuration home of the run. `None` reads and writes no user state.
     pub home: Option<ConfigHome>,
+}
+
+impl Launch {
+    /// Write the first `init.luau` of the user, unless one exists. A comment in
+    /// it names `<app> --default-config` as the command that prints the
+    /// defaults.
+    ///
+    /// Does nothing for a headless run or without a home. A failure is a
+    /// warning on stderr, because a run without the file acts the same.
+    pub fn write_stub(&self, app: &str);
 }
 
 /// The launch arguments that every Canopy application takes. Flatten them into

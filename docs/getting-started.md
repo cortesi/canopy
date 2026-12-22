@@ -156,8 +156,8 @@ next. `assemble` then creates the widget tree on the finalized `Canopy`:
 /// Create the full Canopy application.
 ///
 /// A `home` holding `init.luau` is mounted as the trusted user configuration;
-/// otherwise the application runs [`DEFAULT_CONFIG`]. Headless and API launch
-/// modes pass `None` so they never read user state.
+/// otherwise the application runs [`DEFAULT_CONFIG`] alone. Headless and API
+/// launch modes pass `None` so they never read user state.
 pub fn create_app(home: Option<&ConfigHome>) -> Result<Canopy> {
     CanopyBuilder::new()
         .configure(|setup| {
@@ -175,12 +175,12 @@ pub fn create_app(home: Option<&ConfigHome>) -> Result<Canopy> {
 }
 ```
 
-`user_config` comes from `canopy_mcp::UserConfig`. The defaults it falls back
-to are compiled into the binary:
+`user_config` comes from `canopy_mcp::UserConfig`. The defaults that it takes
+are compiled into the binary:
 
 ```rust
-/// Default configuration: the startup script that runs when the user has no
-/// `init.luau`, and the file a first run writes for them to edit.
+/// Default configuration, which binds the default keys. The user's `init.luau`
+/// runs it as `canopy.default_config()`, and it runs alone without that file.
 pub const DEFAULT_CONFIG: &str = include_str!("default_config.luau");
 ```
 
@@ -222,8 +222,8 @@ feature of `canopy-mcp`, holds the arguments that every application takes, and
 ```rust
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
-use canopy_mcp::{Launch, LaunchArgs, launch};
+use anyhow::Result;
+use canopy_mcp::{LaunchArgs, launch};
 use clap::{Parser, Subcommand};
 
 /// Minimal Canopy application.
@@ -261,15 +261,12 @@ fn main() -> Result<ExitCode> {
     }
 
     // Headless mode resolves no home, so automation runs stay hermetic. An
-    // interactive first run writes the defaults for the user to edit.
+    // interactive first run writes a file for the user's own changes.
     let headless = matches!(args.command, Some(Command::Mcp));
-    let Launch { mode, home } = args.launch.resolve(hello::APP, headless)?;
-    if let Some(home) = &home {
-        home.write_defaults(hello::DEFAULT_CONFIG)
-            .with_context(|| format!("write default config to {}", home.path().display()))?;
-    }
+    let run = args.launch.resolve(hello::APP, headless)?;
+    run.write_stub(hello::APP);
 
-    Ok(launch(hello::factory(home), mode)?)
+    Ok(launch(hello::factory(run.home), run.mode)?)
 }
 ```
 
@@ -392,24 +389,28 @@ empty variable counts as unset. The variable of an app such as `my-app` is
 `MY_APP_CONFIG_HOME`. Headless MCP resolves no home, so automation runs are
 hermetic by construction, and `--no-config` opts out anywhere else.
 
-`CanopyBuilder::user_config(home, defaults)` mounts the home as the trusted
-`@user` root when it holds `init.luau`, and otherwise runs `defaults` as the
-startup script. Both follow the startup-script contract: they define `setup()`
-and keep every effect inside it. `TrustedLocal` scripts run with the
-application's full native authority. See [Scripting](./scripting.md) for the
-mount, trust, and module resolution rules.
+The configuration of a user is a layer over the defaults of the application.
+`CanopyBuilder::user_config(home, defaults)` registers `defaults`, which any
+script then runs as `canopy.default_config()`. When the home holds `init.luau`,
+`user_config` mounts the home as the trusted `@user` root, and that file alone
+decides what runs. Without the file, the application runs the defaults alone.
 
-`src/default_config.luau` is the shipped configuration. `root.default_bindings()`
+Both scripts follow the startup-script contract: they define `setup()` and keep
+every effect inside it. A mounted script runs with the application's full native
+authority. See [Scripting](./scripting.md) for the mount, trust, and module
+resolution rules.
+
+`src/default_config.luau` is the default configuration. `root.default_bindings()`
 installs the framework defaults, including `Ctrl+g` for contextual help.
 `canopy.keymap` binds each entry's keys to an action, and
 `command.hello.bump(1)` is a typed command value with its arguments:
 
 ```luau
--- Hello's default configuration.
+-- Hello's default configuration, which canopy.default_config() runs.
 --
--- Hello reads ~/.hello/init.luau when that file exists, and uses these defaults
--- otherwise. The first interactive run writes them there for you to edit. Set
--- HELLO_CONFIG_HOME to read the file from another directory.
+-- Your own configuration is ~/.hello/init.luau. The first interactive run writes
+-- one that calls canopy.default_config(), and your changes go after that call.
+-- Set HELLO_CONFIG_HOME to read the file from another directory.
 
 function setup()
     root.default_bindings()
@@ -421,20 +422,24 @@ function setup()
 end
 ```
 
-Nothing writes to the home unless the application opts in. Hello writes the
-defaults on its first interactive run with `ConfigHome::write_defaults`, which
-creates the file only when none exists, so an edited file is never replaced.
-`--default-config` prints the defaults without a home.
+Nothing writes to the home unless the application opts in. Hello opts in with
+`Launch::write_stub`, which writes a first `init.luau` on an interactive run when
+none exists. An edited file is never replaced. The first file calls
+`canopy.default_config()` in its `setup()`, so it acts as no file does, and
+comments show how to move a key after that call. It holds no copy of the defaults,
+so the user gets the keys that a later release adds. A comment names the command
+that prints the defaults, `hello --default-config`. When the file cannot be
+written, the run warns on stderr and goes on.
 
 Give tests a temporary home so they never touch the developer's real
 configuration:
 
 ```rust
 #[test]
-fn a_written_home_loads_the_default_bindings() -> anyhow::Result<()> {
+fn the_file_of_a_first_run_loads_the_default_bindings() -> anyhow::Result<()> {
     let directory = tempdir()?;
     let home = ConfigHome::new(directory.path());
-    assert!(home.write_defaults(DEFAULT_CONFIG)?);
+    assert!(home.write_stub("hello --default-config")?);
     let canopy = create_app(Some(&home))?;
     let mut harness = Harness::from_canopy(canopy, Size::new(40, 6))?;
     harness.render()?;

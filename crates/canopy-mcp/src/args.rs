@@ -46,6 +46,26 @@ pub struct Launch {
     pub home: Option<ConfigHome>,
 }
 
+impl Launch {
+    /// Write the first `init.luau` of the user, unless one exists. A comment in
+    /// it names `<app> --default-config` as the command that prints the
+    /// defaults.
+    ///
+    /// Does nothing for a headless run or without a home. A failure is a
+    /// warning on stderr, because a run without the file acts the same.
+    pub fn write_stub(&self, app: &str) {
+        let (LaunchMode::Run { .. }, Some(home)) = (&self.mode, &self.home) else {
+            return;
+        };
+        if let Err(error) = home.write_stub(&format!("{app} --default-config")) {
+            eprintln!(
+                "warning: cannot write {}: {error}",
+                home.init_path().display()
+            );
+        }
+    }
+}
+
 impl LaunchArgs {
     /// Resolve the launch of `app`. `headless` is true under the `mcp`
     /// subcommand of the application.
@@ -129,9 +149,10 @@ fn home_variable(app: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{iter, path::Path, result::Result as StdResult};
+    use std::{fs, iter, path::Path, result::Result as StdResult};
 
     use clap::{CommandFactory, Parser, Subcommand, error::ErrorKind};
+    use tempfile::tempdir;
 
     use super::*;
 
@@ -265,6 +286,45 @@ mod tests {
                 "{line}: {error}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn only_an_interactive_run_with_a_home_writes_a_stub() -> Result<()> {
+        let directory = tempdir()?;
+        let home = ConfigHome::new(directory.path().join("home"));
+        let run = || LaunchMode::Run {
+            mcp_socket: None,
+            options: RunOptions::default(),
+        };
+        for (mode, home) in [(LaunchMode::HeadlessMcp, Some(home.clone())), (run(), None)] {
+            Launch { mode, home }.write_stub("app");
+        }
+        assert!(!home.path().exists());
+
+        let launch = Launch {
+            mode: run(),
+            home: Some(home.clone()),
+        };
+        launch.write_stub("app");
+        let stub = fs::read_to_string(home.init_path())?;
+        assert!(stub.contains("app --default-config\n"), "{stub}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_home_that_it_cannot_write_does_not_stop_a_run() -> Result<()> {
+        let directory = tempdir()?;
+        let file = directory.path().join("file");
+        fs::write(&file, "kept")?;
+        let launch = LaunchArgs {
+            config_home: Some(file.clone()),
+            ..LaunchArgs::default()
+        }
+        .resolve("app", false)?;
+        launch.write_stub("app");
+        assert_eq!(fs::read_to_string(&file)?, "kept");
+        assert!(launch.home.is_some_and(|home| !home.has_init()));
         Ok(())
     }
 
