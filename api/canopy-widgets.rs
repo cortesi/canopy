@@ -4750,8 +4750,8 @@ impl Tabs {
     ///
     /// When the tab was active, the tab that takes its index becomes active, or
     /// the last tab when there is none. Focus moves into that page when the
-    /// removed page held it. Tabs without a tab show an empty bar, and
-    /// [`Tabs::active`] is zero.
+    /// removed page held it, or would get it back as an open modal closes.
+    /// Tabs without a tab show an empty bar, and [`Tabs::active`] is zero.
     ///
     /// # Errors
     ///
