@@ -259,8 +259,6 @@ pub enum CopyInput {
         /// Pinned object identity within the document.
         object_id: u64,
     },
-    /// A small already-owned immutable payload, such as a host-provided URL.
-    Text(Arc<str>),
 }
 
 impl CopyInput {
@@ -269,7 +267,7 @@ impl CopyInput {
     fn retained_bytes(&self) -> usize {
         let arc_header = 2 * size_of::<usize>();
         match self {
-            Self::Source { text, .. } | Self::Text(text) => text.len().saturating_add(arc_header),
+            Self::Source { text, .. } => text.len().saturating_add(arc_header),
             Self::Reading { document, .. } | Self::Object { document, .. } => document
                 .source
                 .retained_bytes()
@@ -1232,12 +1230,6 @@ fn prepare(shared: &Shared, id: u64, request: WorkRequest) -> Result<PreparedWor
 fn serialize_copy(input: CopyInput, max_bytes: usize) -> Result<String, WorkError> {
     let too_large = || WorkError::Failed(format!("Copy exceeds {max_bytes} bytes"));
     match input {
-        CopyInput::Text(text) => {
-            if text.len() > max_bytes {
-                return Err(too_large());
-            }
-            Ok(text.to_string())
-        }
         CopyInput::Source { text, range } => {
             let selected = text
                 .get(range)
@@ -1343,6 +1335,14 @@ mod tests {
             generation,
             search: None,
             supplied: Arc::default(),
+        }
+    }
+
+    /// Return the input that copies the whole of `text`.
+    fn whole(text: &str) -> CopyInput {
+        CopyInput::Source {
+            text: text.into(),
+            range: 0..text.len(),
         }
     }
 
@@ -1461,11 +1461,9 @@ mod tests {
                 5,
             )
             .unwrap();
-        handle
-            .submit_copy(8, CopyInput::Text("second".into()), 6)
-            .unwrap();
+        handle.submit_copy(8, whole("second"), 6).unwrap();
         assert_eq!(
-            handle.submit_copy(9, CopyInput::Text("third".into()), 5),
+            handle.submit_copy(9, whole("third"), 5),
             Err(SubmitError::Capacity)
         );
         handle.submit(request(1)).unwrap();
@@ -1522,9 +1520,7 @@ mod tests {
         let (executor, driver) = manual(1, 1);
         let handle = executor.register(None).unwrap();
         for id in 1..=3 {
-            handle
-                .submit_copy(id, CopyInput::Text("copy".into()), 4)
-                .unwrap();
+            handle.submit_copy(id, whole("copy"), 4).unwrap();
         }
         let held = driver.start_next().unwrap();
         assert_eq!(held.copy_id(), Some(1));
@@ -1918,9 +1914,7 @@ mod tests {
             }
             // A newer preparation waits for the result, but a copy runs.
             handle.submit(request(2)).unwrap();
-            handle
-                .submit_copy(1, CopyInput::Text("copy".into()), 4)
-                .unwrap();
+            handle.submit_copy(1, whole("copy"), 4).unwrap();
             let copy = driver.start_next().expect("the copy runs");
             assert_eq!(copy.copy_id(), Some(1));
             copy.finish();

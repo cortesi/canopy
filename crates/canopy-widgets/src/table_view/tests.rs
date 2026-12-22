@@ -1,4 +1,5 @@
 use canopy::{
+    desktop::Clip,
     geom::{PointI32, Size},
     input::key::{self, Key},
     runtime::TurnInput,
@@ -58,6 +59,11 @@ fn with<R>(
     f: impl FnOnce(&mut TableView, &mut dyn Context) -> Result<R>,
 ) -> Result<R> {
     h.with_root_widget_context(f)
+}
+/// Return each text copied so far, oldest first.
+fn copied(h: &Harness) -> Vec<&str> {
+    let log = h.canopy.desktop_log();
+    log.copied.iter().filter_map(Clip::text).collect()
 }
 fn mouse(action: mouse::Action, x: i32, y: i32) -> mouse::MouseEvent {
     mouse::MouseEvent {
@@ -147,26 +153,14 @@ fn shift_rectangles_both_directions_copy_full_displayed_snapshot() -> Result<()>
     with(&mut h, |v, c| {
         assert_eq!(v.selection().rows().len(), 2);
         assert_eq!(v.selection().columns().len(), 2);
-        v.copy_selection(c, false)?;
-        let events = v.take_events(1);
-        let TableEvent::Copy { text, revision, .. } = &events[0] else {
-            panic!("copy")
-        };
-        assert_eq!(text, "a0\tb0\na1\tb1\n");
-        assert_eq!(*revision, 1);
-        Ok(())
+        v.copy_selection(c, false)
     })?;
+    assert_eq!(copied(&h), ["a0\tb0\na1\tb1\n"]);
     h.key(KeyCode::End)?;
     h.key(key::Shift + KeyCode::Left)?;
     h.key(key::Shift + KeyCode::Up)?;
-    with(&mut h, |v, c| {
-        v.copy_selection(c, false)?;
-        let TableEvent::Copy { text, .. } = v.take_events(1).remove(0) else {
-            panic!("copy")
-        };
-        assert_eq!(text, "b0\tc0\nb1\tc1\n");
-        Ok(())
-    })?;
+    with(&mut h, |v, c| v.copy_selection(c, false))?;
+    assert_eq!(copied(&h)[1..], ["b0\tc0\nb1\tc1\n"]);
     Ok(())
 }
 #[test]
@@ -218,11 +212,6 @@ fn publishing_reconciles_keys_selection_top_row_and_rejects_stale_data() -> Resu
         let top = c.view_of(v.body.unwrap()).unwrap().scroll.y;
         assert_eq!(v.table.data().rows()[top as usize].key, old_key);
         v.copy_selection(c, false)?;
-        let TableEvent::Copy { text, revision, .. } = v.take_events(1).remove(0) else {
-            panic!("copy")
-        };
-        assert_eq!(revision, 2);
-        assert!(text.starts_with("new19\n"));
         assert!(v.publish(c, table("d", 1, 20)).is_err());
         assert_eq!(v.table.data().revision(), 2);
         v.publish(c, table("other", 0, 2))?;
@@ -230,6 +219,8 @@ fn publishing_reconciles_keys_selection_top_row_and_rejects_stale_data() -> Resu
         assert!(v.selection.is_empty());
         Ok(())
     })?;
+    let copied = copied(&h);
+    assert!(copied[0].starts_with("new19\n"), "{copied:?}");
     Ok(())
 }
 #[test]
@@ -251,19 +242,17 @@ fn queue_and_copy_limits_are_atomic_and_activation_is_revision_addressed() -> Re
         v.activate(c)?;
         assert!(v.activate(c).is_err());
         assert_eq!(v.pending_events().0, 1);
-        let TableEvent::Activate { revision, cell, .. } = v.take_events(1).remove(0) else {
-            panic!("activate")
-        };
+        let TableEvent::Activate { revision, cell, .. } = v.take_events(1).remove(0);
         assert_eq!(revision, 7);
         assert_eq!(cell.row.as_ref(), "r0");
-        assert_eq!(v.pending_events(), (0, 0));
         v.copy_cell(c)?;
-        let TableEvent::Copy { text, .. } = v.take_events(1).remove(0) else {
-            panic!("copy")
-        };
-        assert_eq!(text, "a0");
+        assert_eq!(v.pending_events(), (0, 0), "a copy waits in no queue");
         Ok(())
     })?;
+    assert_eq!(copied(&h), ["a0"], "a copy over the limit copies nothing");
+    let notices = h.canopy.notices();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].message, "copied 1 line");
     Ok(())
 }
 #[test]
@@ -325,13 +314,11 @@ fn narrow_and_empty_axes_keep_navigation_and_header_copy() -> Result<()> {
         v.publish(c, prepared)?;
         v.move_cursor(c, i32::MAX, i32::MIN, true)?;
         assert!(v.cursor().is_none());
-        v.copy_all(c)?;
-        let TableEvent::Copy { text, .. } = v.take_events(1).remove(0) else {
-            panic!("copy")
-        };
-        assert_eq!(text, "Only\n");
-        Ok(())
+        v.copy_current(c)?;
+        v.copy_rows(c, true)?;
+        v.copy_all(c)
     })?;
+    assert_eq!(copied(&h), ["Only\n"], "a copy of no cell copies nothing");
     Ok(())
 }
 #[test]
@@ -729,14 +716,11 @@ fn styled_wide_graphemes_controls_and_clipped_hits_preserve_full_copy() -> Resul
     );
     with(&mut h, |v, c| {
         v.copy_cell(c)?;
-        let TableEvent::Copy { text, .. } = v.take_events(1).remove(0) else {
-            panic!("copy")
-        };
-        assert_eq!(text, value);
         c.scroll_node(v.body.unwrap(), ScrollOp::To(Point { x: 1, y: 0 }))?;
         Ok(())
     })?;
     h.render()?;
+    assert_eq!(copied(&h), [value]);
     Ok(())
 }
 #[test]
@@ -768,30 +752,18 @@ fn geometry_publication_can_preserve_top_key_beyond_old_canvas_extent() -> Resul
 }
 
 #[test]
-fn copy_capability_agrees_with_keys_commands_and_direct_calls() -> Result<()> {
+fn each_copy_key_copies_at_once_and_says_so() -> Result<()> {
     let mut h = harness(2, 20, 5)?;
-    with(&mut h, |v, c| {
-        v.set_copy_enabled(false);
-        assert!(matches!(v.copy_status(c)?, CommandStatus::Disabled(_)));
-        assert!(v.copy_all(c).is_err());
-        Ok(())
-    })?;
-    let copy_keys = [key::Empty + 'y', key::Empty + 'Y', key::Ctrl + 'c'];
-    for key in copy_keys {
+    for key in [key::Empty + 'y', key::Empty + 'Y', key::Ctrl + 'c'] {
         h.key(key)?;
     }
-    with(&mut h, |v, _| {
-        assert_eq!(v.pending_events(), (0, 0), "a disabled copy queues nothing");
-        v.set_copy_enabled(true);
-        Ok(())
-    })?;
-    for key in copy_keys {
-        h.key(key)?;
-    }
-    with(&mut h, |v, _| {
-        assert_eq!(v.pending_events().0, copy_keys.len());
-        Ok(())
-    })?;
+    assert_eq!(copied(&h), ["a0", "a0\tb0\tc0\n", "a0"]);
+    h.key(key::Shift + KeyCode::Down)?;
+    h.key('y')?;
+    assert_eq!(copied(&h)[3..], ["a0\na1\n"]);
+    let notices = h.canopy.notices();
+    let messages: Vec<_> = notices.iter().map(|n| n.message.as_str()).collect();
+    assert_eq!(messages, ["copied 1 line", "copied 2 lines"]);
     Ok(())
 }
 #[test]
@@ -933,14 +905,12 @@ fn header_and_gutter_selection_focus_the_view_for_keyboard_actions() -> Result<(
             Ok(())
         })?;
         h.key('y')?;
-        h.with_unique(|v: &mut TableView, _| {
-            assert!(matches!(
-                v.take_events(1).as_slice(),
-                [TableEvent::Copy { .. }]
-            ));
-            Ok(())
-        })?;
     }
+    assert_eq!(
+        copied(&h),
+        ["a0\na1\na2\na3\na4\n", "a1\tb1\tc1\n"],
+        "the keys copy what the pointer selected"
+    );
     Ok(())
 }
 

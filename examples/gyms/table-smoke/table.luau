@@ -3,8 +3,14 @@ local function gym(name: string, ...: any)
     if not node then error("the table gym is not mounted") end
     return canopy.call_exact(node, "table_gym::" .. name, ...)
 end
+-- Return the last text that the table copied. This headless run keeps it from
+-- the clipboard.
+local function last_copy(): string?
+    local copied = canopy.desktop_log().copied
+    return copied[#copied]
+end
 -- A standalone table host: input, exact copies, and publications are observable
--- without a clipboard or background timer.
+-- without a background timer.
 canopy.prepare()
 local first = gym("state")
 canopy.assert(first.rows == 64 and first.revision == 1, "the deterministic table starts at revision one")
@@ -41,7 +47,9 @@ canopy.send_key("Shift+Down")
 canopy.send_key("y")
 canopy.prepare()
 local copied = gym("state")
-canopy.assert(copied.copy == "0\tAlpha 界\n1\tBeta é\n", "rectangle copy preserves exact Unicode and final LF")
+canopy.assert(last_copy() == "0\tAlpha 界\n1\tBeta é\n", "rectangle copy preserves exact Unicode and final LF")
+local notices = canopy.notices()
+canopy.assert(notices[#notices].message == "copied 2 lines", "the table says what it copied")
 canopy.assert(copied.selected_rows == 2 and copied.selected_columns == 2, "selection records axis membership")
 
 canopy.send_key("a")
@@ -53,7 +61,7 @@ canopy.assert(reordered.row_key == copied.row_key and reordered.column_key == co
 canopy.assert(reordered.selected_rows == 2 and reordered.selected_columns == 2, "keyed membership survives reorder")
 canopy.send_key("y")
 canopy.prepare()
-canopy.assert(gym("state").copy == "1\tBeta é\n0\tAlpha 界\n", "copy follows displayed row order")
+canopy.assert(last_copy() == "1\tBeta é\n0\tAlpha 界\n", "copy follows displayed row order")
 
 -- Geometry publications retain the data revision and selected keys.
 canopy.send_key("p")
@@ -84,5 +92,5 @@ canopy.send_key("y")
 canopy.prepare()
 local detail = gym("state")
 canopy.assert(detail.activations == 1 and #detail.detail > 2000, "activation records the complete long cell")
-canopy.assert(detail.copy == detail.detail, "copy cell preserves every full-value byte")
+canopy.assert(last_copy() == detail.detail, "copy cell preserves every full-value byte")
 canopy.assert(detail.detail:find("tabs\tand newlines\n", 1, true) ~= nil, "tabs and newlines remain unmodified")

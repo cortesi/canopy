@@ -22,6 +22,8 @@ mod columns;
 mod confirm;
 /// Layout-only container.
 mod container;
+/// The notice of a copy.
+mod copied;
 /// Framed panel centred over the view.
 mod dialog;
 pub mod diff;
@@ -120,6 +122,7 @@ pub use column_chart::ColumnChart;
 pub use columns::Columns;
 pub use confirm::{Closing, Confirm, ConfirmRequest, Tone};
 pub use container::Container;
+pub use copied::copied_notice;
 pub use dialog::Dialog;
 pub use diff_view::DiffView;
 pub use dropdown::Dropdown;

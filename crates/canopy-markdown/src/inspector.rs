@@ -89,8 +89,6 @@ pub enum InspectorContent {
 pub enum InspectorEvent {
     /// Dismiss the inspector and restore document focus.
     Close,
-    /// Copy these complete immutable bytes through the host.
-    CopyText(String),
     /// Serialize this exact frozen selection on the owning document's lane.
     CopySource {
         /// Immutable source retained until the controller admits the copy.
@@ -139,7 +137,6 @@ impl Mailbox {
 /// Return the immutable text bytes charged to one pending host action.
 fn event_bytes(event: &InspectorEvent) -> usize {
     match event {
-        InspectorEvent::CopyText(text) => text.len(),
         InspectorEvent::CopySource { text, .. } => text.len(),
         _ => 0,
     }
@@ -173,9 +170,7 @@ impl InspectorHandle {
     /// scan document text or table cells and excludes executor-owned jobs.
     pub fn resource_bytes(&self, ctx: &dyn ViewContext) -> Result<usize> {
         ctx.with_widget(self.node, |inspector: &Inspector| {
-            let mut bytes = size_of::<Inspector>()
-                .saturating_add(inspector.mailbox.borrow().bytes)
-                .saturating_add(inspector.pending_copy.as_ref().map_or(0, String::capacity));
+            let mut bytes = size_of::<Inspector>().saturating_add(inspector.mailbox.borrow().bytes);
             bytes = bytes.saturating_add(match inspector.stage.snapshot() {
                 Some(snapshot) => snapshot.len(),
                 None => inspector.full_copy.as_ref().map_or(0, |text| text.len()),
@@ -205,38 +200,7 @@ impl InspectorHandle {
     }
     /// Drain a bounded action batch for the owning controller.
     pub fn take_events(&self, limit: usize) -> Vec<InspectorEvent> {
-        let events = self.mailbox.borrow_mut().take(limit);
-        if !events.is_empty() {
-            // Released capacity lets a retained copy continue without a timer.
-            drop(self.wake.wake());
-        }
-        events
-    }
-    /// Transfer accepted actions before normal dismissal reclaims the modal.
-    /// Deferred table copies follow the already queued actions; table
-    /// activation is superseded by dismissal.
-    pub(crate) fn take_closing_events(&self, ctx: &mut dyn Context) -> Result<Vec<InspectorEvent>> {
-        let mut events = self.take_events(EVENT_COUNT);
-        ctx.with_widget_mut(self.node, |inspector: &mut Inspector, ctx| {
-            if let Some(text) = inspector.pending_copy.take() {
-                events.push(InspectorEvent::CopyText(text));
-            }
-            if let Some(table) = inspector.stage.table() {
-                let pending = ctx.update(table, |table: &mut TableView| {
-                    table.take_events(EVENT_COUNT)
-                })?;
-                for event in pending {
-                    if let TableEvent::Copy { text, .. } = event
-                        && inspector.allow_copy
-                        && text.len() <= inspector.copy_limit
-                    {
-                        events.push(InspectorEvent::CopyText(text));
-                    }
-                }
-            }
-            Ok(())
-        })?;
-        Ok(events)
+        self.mailbox.borrow_mut().take(limit)
     }
     /// Publish a newer prepared table without replacing the surrounding modal.
     pub fn publish_table(&self, ctx: &mut dyn Context, table: Arc<PreparedTable>) -> Result<()> {
@@ -254,7 +218,6 @@ impl InspectorHandle {
         ctx.with_widget_mut(self.node, |inspector: &mut Inspector, ctx| {
             if let Some(table) = inspector.stage.table() {
                 ctx.update(table, |table: &mut TableView| {
-                    table.set_copy_enabled(allow_copy);
                     table.set_copy_limit(copy_limit.min(EVENT_BYTES));
                 })?;
             }
@@ -507,12 +470,11 @@ pub struct MarkdownInspector {
     generation: u64,
     /// The search of the shown source.
     search: Search,
-    /// Whether the host admits clipboard actions from this inspector.
+    /// Whether the host admits copies of a source. A table copies through the
+    /// runtime, whatever the host admits.
     allow_copy: bool,
     /// Maximum bytes in one accepted complete copy payload.
     copy_limit: usize,
-    /// One accepted table copy awaiting capacity in the owner's action mailbox.
-    pending_copy: Option<String>,
     /// Source location retained until its asynchronous reader is ready.
     reveal: Option<InspectorReveal>,
     /// Whether a table shows its row-number gutter.
@@ -524,7 +486,7 @@ pub struct MarkdownInspector {
 /// Host capabilities and preparation bounds for one inspector.
 #[derive(Clone, Copy, Debug)]
 pub struct InspectorOptions {
-    /// Whether the host admits clipboard actions.
+    /// Whether the host admits copies of a source.
     pub allow_copy: bool,
     /// Maximum bytes in one accepted complete copy payload.
     pub copy_limit: usize,
@@ -639,7 +601,6 @@ impl MarkdownInspector {
             search: Search::Idle,
             allow_copy: options.allow_copy,
             copy_limit: options.copy_limit.min(EVENT_BYTES),
-            pending_copy: None,
             reveal: None,
             row_numbers: options.row_numbers,
             centered: options.centered,
@@ -691,15 +652,6 @@ impl MarkdownInspector {
         self.mailbox.borrow_mut().push(event)?;
         let _ = self.owner.wake()?;
         Ok(())
-    }
-    /// Retain accepted copy output until the owner drains enough mailbox space.
-    fn emit_copy(&mut self, text: String) -> Result<bool> {
-        if !self.mailbox.borrow().has_capacity(text.len()) {
-            self.pending_copy = Some(text);
-            return Ok(false);
-        }
-        self.emit(InspectorEvent::CopyText(text))?;
-        Ok(true)
     }
     /// Clear the status row, and report an outcome or a failure as a notice,
     /// which shows as a toast.
@@ -858,20 +810,20 @@ impl MarkdownInspector {
         }
         self.emit(InspectorEvent::CopySource { text, range })
     }
-    /// Describe whether this reader offers host clipboard actions.
+    /// Describe whether the inspector shows something to copy, which the host
+    /// must admit unless it is a table.
     fn copy_status(&self, _ctx: &dyn ViewContext) -> Result<CommandStatus> {
-        Ok(
-            if self.allow_copy
-                && !matches!(self.stage, Stage::Failed { .. })
-                && (self.full_copy.is_some()
-                    || self.source_reader().is_some()
-                    || self.stage.table().is_some())
-            {
-                CommandStatus::Enabled
-            } else {
-                CommandStatus::Disabled("clipboard actions are disabled".into())
-            },
-        )
+        let source = self.full_copy.is_some() || self.source_reader().is_some();
+        let copies = if source {
+            self.allow_copy && !matches!(self.stage, Stage::Failed { .. })
+        } else {
+            self.stage.table().is_some()
+        };
+        Ok(if copies {
+            CommandStatus::Enabled
+        } else {
+            CommandStatus::Disabled("clipboard actions are disabled".into())
+        })
     }
     /// Describe whether a prepared source can accept a search query.
     fn search_status(&self, _ctx: &dyn ViewContext) -> Result<CommandStatus> {
@@ -899,7 +851,7 @@ impl MarkdownInspector {
     }
     /// Copy the current selection or keyed table cell.
     #[command(enabled = "copy_status")]
-    pub fn copy_selection(&mut self, ctx: &mut dyn Context) -> Result<()> {
+    pub fn copy_selection(&self, ctx: &mut dyn Context) -> Result<()> {
         let source = self.source_reader();
         if let Some(source) = source {
             let input = ctx.with_widget(source, |source: &MarkdownSource| {
@@ -915,14 +867,14 @@ impl MarkdownInspector {
             return self.request_source_copy(input.0, input.1);
         }
         if let Some(table) = self.stage.table() {
-            ctx.with_widget_mut(table, |table: &mut TableView, ctx| table.copy_current(ctx))?;
-            return self.drain_table(ctx);
+            return ctx
+                .with_widget_mut(table, |table: &mut TableView, ctx| table.copy_current(ctx));
         }
         self.copy_all(ctx)
     }
     /// Copy complete immutable content, preserving its bytes.
     #[command(enabled = "copy_status")]
-    pub fn copy_all(&mut self, ctx: &mut dyn Context) -> Result<()> {
+    pub fn copy_all(&self, ctx: &mut dyn Context) -> Result<()> {
         if let Some(text) = &self.full_copy {
             return self.request_source_copy(text.clone(), 0..text.len());
         }
@@ -933,9 +885,8 @@ impl MarkdownInspector {
             let range = 0..text.len();
             return self.request_source_copy(text, range);
         }
-        if let Some(id) = self.stage.table() {
-            ctx.with_widget_mut(id, |table: &mut TableView, ctx| table.copy_all(ctx))?;
-            return self.drain_table(ctx);
+        if let Some(table) = self.stage.table() {
+            return ctx.with_widget_mut(table, |table: &mut TableView, ctx| table.copy_all(ctx));
         }
         Ok(())
     }
@@ -1001,36 +952,25 @@ impl MarkdownInspector {
         }
         Ok(())
     }
-    /// Forward immutable table copies and prepare explicitly activated cell
-    /// details.
+    /// Prepare the detail of each cell that the table activated.
     fn drain_table(&mut self, ctx: &mut dyn Context) -> Result<()> {
-        if self.pending_copy.is_some() {
-            return Ok(());
-        }
         let Some(table) = self.stage.table() else {
             return Ok(());
         };
         for _ in 0..EVENT_COUNT {
             let event = ctx.update(table, |table: &mut TableView| table.take_events(1).pop())?;
-            let Some(event) = event else { break };
-            match event {
-                TableEvent::Copy { text, .. } => {
-                    if self.allow_copy && text.len() <= self.copy_limit && !self.emit_copy(text)? {
-                        break;
-                    }
-                }
-                TableEvent::Activate { cell, .. } => {
-                    let text = ctx.with_widget(table, |table: &TableView| {
-                        Ok(table
-                            .table()
-                            .data()
-                            .cell(&cell)
-                            .map(|cell| cell.shared_text()))
-                    })?;
-                    if let Some(text) = text {
-                        self.open_detail(ctx, text)?;
-                    }
-                }
+            let Some(TableEvent::Activate { cell, .. }) = event else {
+                break;
+            };
+            let text = ctx.with_widget(table, |table: &TableView| {
+                Ok(table
+                    .table()
+                    .data()
+                    .cell(&cell)
+                    .map(|cell| cell.shared_text()))
+            })?;
+            if let Some(text) = text {
+                self.open_detail(ctx, text)?;
             }
         }
         Ok(())
@@ -1232,16 +1172,12 @@ impl Widget for Inspector {
                         table,
                         TableViewOptions {
                             copy_bytes: self.copy_limit,
-                            // The default queue bound would reject any
-                            // admitted copy larger than itself.
-                            event_bytes: EVENT_BYTES,
                             ..TableViewOptions::default()
                         },
                     ),
                 )?;
                 ctx.update(table, |table: &mut TableView| {
                     table.set_event_wake(self.wake.clone().expect("mounted wake"));
-                    table.set_copy_enabled(self.allow_copy);
                     table.set_row_numbers(self.row_numbers);
                 })?;
                 self.stage = Stage::Table {
@@ -1290,11 +1226,6 @@ impl Widget for Inspector {
             self.lane = None;
             ctx.remove_after_dispatch(ctx.node_id())?;
             return Ok(None);
-        }
-        // A retained copy keeps later table events queued in order, but it
-        // does not hold back source preparation.
-        if let Some(text) = self.pending_copy.take() {
-            self.emit_copy(text)?;
         }
         self.drain_table(ctx)?;
         if let Some(result) = self.lane.as_ref().and_then(WorkHandle::take_completed) {
@@ -1774,12 +1705,6 @@ mod tests {
                     })
                 })?;
             }
-            harness.canopy.with_root_context(|ctx| {
-                ctx.with_widget(handle.node, |inspector: &Inspector| {
-                    assert!(inspector.pending_copy.is_none());
-                    Ok(())
-                })
-            })?;
         }
         Ok(())
     }
@@ -1801,7 +1726,10 @@ mod tests {
         let mut mailbox = Mailbox::default();
         assert!(
             mailbox
-                .push(InspectorEvent::CopyText("x".repeat(EVENT_BYTES + 1)))
+                .push(InspectorEvent::CopySource {
+                    text: "x".repeat(EVENT_BYTES + 1).into(),
+                    range: 0..1,
+                })
                 .is_err()
         );
         assert!(mailbox.events.is_empty());
@@ -2248,11 +2176,10 @@ mod table_tests {
         harness.key(Key::parse_spec("shift-Down")?)?;
         harness.key('y')?;
         assert_eq!(
-            handle.take_events(4),
-            vec![InspectorEvent::CopyText(
-                "Source\tready\nParse\tready\n".into()
-            )]
+            harness.canopy.desktop_log().copied,
+            ["Source\tready\nParse\tready\n".into()]
         );
+        assert!(handle.take_events(4).is_empty(), "the owner has no part");
         Ok(())
     }
 
@@ -2292,50 +2219,45 @@ mod table_tests {
     }
 
     #[test]
-    fn table_copy_above_the_default_table_queue_bound_reaches_the_owner() -> Result<()> {
+    fn a_table_copy_takes_the_limit_of_the_inspector() -> Result<()> {
+        // Twice the limit of a table with the default options.
         let value = "x".repeat(2 * 1024 * 1024);
         let (mut harness, _, handle, _) = fixture(InspectorContent::Table {
             table: prepared("table", 1, &value),
         })?;
         harness.key('y')?;
-        assert_eq!(handle.take_events(4), vec![InspectorEvent::CopyText(value)]);
+        assert_eq!(harness.canopy.desktop_log().copied, [value.into()]);
+        harness
+            .canopy
+            .with_root_context(|ctx| handle.set_capabilities(ctx, true, 10))?;
+        harness.key('y')?;
+        assert_eq!(harness.canopy.desktop_log().copied.len(), 1);
+        let notice = harness.canopy.notices().last().cloned().expect("a notice");
+        assert!(notice.failure.is_some(), "{notice:?}");
         Ok(())
     }
 
     #[test]
-    fn table_copies_wait_for_mailbox_capacity_without_dropping_events() -> Result<()> {
-        let (mut harness, _, handle, _) = fixture(InspectorContent::Table {
+    fn a_table_copies_while_the_host_admits_no_source_copy() -> Result<()> {
+        let (mut harness, _, handle, manual) = fixture(InspectorContent::Table {
             table: prepared("table", 1, "cell"),
         })?;
-        harness.canopy.with_context(handle.node, |ctx| {
-            ctx.with_widget_mut(handle.node, |inspector: &mut Inspector, ctx| {
-                for _ in 0..EVENT_COUNT {
-                    inspector.mailbox.borrow_mut().push(InspectorEvent::Close)?;
-                }
-                let Some(table) = inspector.stage.table() else {
-                    panic!("table reader")
-                };
-                ctx.with_widget_mut(table, |table: &mut TableView, ctx| {
-                    table.copy_cell(ctx)?;
-                    table.copy_cell(ctx)
-                })?;
-                inspector.drain_table(ctx)?;
-                assert_eq!(inspector.pending_copy.as_deref(), Some("cell"));
-                ctx.with_widget(table, |table: &TableView| {
-                    assert_eq!(table.pending_events().0, 1);
-                    Ok(())
-                })
-            })
-        })?;
-        assert_eq!(handle.take_events(EVENT_COUNT).len(), EVENT_COUNT);
+        harness
+            .canopy
+            .with_root_context(|ctx| handle.set_capabilities(ctx, false, 100))?;
+        let can_copy =
+            |harness: &mut Harness| harness.canopy.with_root_context(|ctx| handle.can_copy(ctx));
+        assert!(can_copy(&mut harness)?);
+        harness
+            .canopy
+            .with_root_context(|ctx| handle.copy_selection(ctx))?;
+        assert_eq!(harness.canopy.desktop_log().copied, ["cell".into()]);
+        // The detail of a cell is a source.
+        harness.key(KeyCode::Enter)?;
         harness.canopy.turn(TurnInput::Prepare)?;
-        assert_eq!(
-            handle.take_events(EVENT_COUNT),
-            vec![
-                InspectorEvent::CopyText("cell".into()),
-                InspectorEvent::CopyText("cell".into()),
-            ]
-        );
+        assert!(manual.run_next());
+        harness.canopy.turn(TurnInput::Prepare)?;
+        assert!(!can_copy(&mut harness)?);
         Ok(())
     }
 
@@ -2401,10 +2323,7 @@ mod table_tests {
         let notice = harness.canopy.notices().last().cloned().expect("a notice");
         assert!(notice.message.contains("boom"), "{}", notice.message);
         harness.key('y')?;
-        assert_eq!(
-            handle.take_events(4),
-            vec![InspectorEvent::CopyText("cell".into())]
-        );
+        assert_eq!(harness.canopy.desktop_log().copied, ["cell".into()]);
         harness.key(KeyCode::Esc)?;
         assert_eq!(handle.take_events(4), vec![InspectorEvent::Close]);
         Ok(())

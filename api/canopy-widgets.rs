@@ -30,7 +30,7 @@ use canopy::{
         Align, Edges, Layout, RevealAlign, ScrollAxis, ScrollDirection, ScrollMark, ScrollOp,
     },
     render::{Glyphs, Render},
-    runtime::NodeWakeHandle,
+    runtime::{NodeWakeHandle, NoticePost},
     status::StatusItem,
     style::{Style, StyleRules, themes::Palette},
     text::{Span, SpanLine, Truncate, WrapOptions},
@@ -4110,25 +4110,25 @@ impl TableView {
     pub fn coordinate_prompt(&mut self, _ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Copy all labels and body rows as exact TSV.
-    pub fn copy_all(&mut self, _ctx: &mut dyn Context) -> canopy::error::Result<()>;
+    pub fn copy_all(&self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Copy the full current value, with no TSV framing.
-    pub fn copy_cell(&mut self, _ctx: &mut dyn Context) -> canopy::error::Result<()>;
+    pub fn copy_cell(&self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Copy the selection as exact TSV, or the cursor's cell without one.
-    pub fn copy_current(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
+    pub fn copy_current(&self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Copy selected rows, or the cursor row, across every column.
     pub fn copy_rows(
-        &mut self,
-        _ctx: &mut dyn Context,
+        &self,
+        ctx: &mut dyn Context,
         include_header: bool,
     ) -> canopy::error::Result<()>;
 
     /// Copy selected body fields as exact TSV.
     pub fn copy_selection(
-        &mut self,
-        _ctx: &mut dyn Context,
+        &self,
+        ctx: &mut dyn Context,
         include_header: bool,
     ) -> canopy::error::Result<()>;
 
@@ -4187,7 +4187,7 @@ impl TableView {
     /// size.
     pub fn paint_stats(&self) -> TablePaintStats;
 
-    /// Pending host event count and aggregate text/key bytes.
+    /// Pending host event count and aggregate key bytes.
     pub fn pending_events(&self) -> (usize, usize);
 
     /// Display one coherent snapshot. Older revisions of the same dataset
@@ -4214,10 +4214,8 @@ impl TableView {
     /// Explicit selection membership, independent of cursor and clipping.
     pub fn selection(&self) -> &TableSelection;
 
-    /// Enable copy admission when the host provides a clipboard or copy sink.
-    pub fn set_copy_enabled(&mut self, enabled: bool);
-
-    /// Set the host's maximum complete copy payload size in UTF-8 bytes.
+    /// Set the most bytes of UTF-8 text that one copy takes. A longer copy is
+    /// refused whole.
     pub fn set_copy_limit(&mut self, bytes: usize);
 
     /// Move to an existing keyed cell and reveal it.
@@ -4468,6 +4466,14 @@ impl ScriptEnum for ZoomDirection {
     const TYPE_NAME: &'static str = ZoomDirection;
     const VARIANTS: &'static [Variant] = _;
 }
+
+/// Return the notice that says how many lines of `text` were copied, such as
+/// `copied 1 line` or `copied 3 lines`.
+///
+/// [`Context::copy`](canopy::Context) posts no notice of its own, so a widget
+/// posts this one after a copy. A caller that can name what it copied, such as
+/// a path, writes its own.
+pub fn copied_notice(text: &str) -> NoticePost;
 
 /// Match `image` to a box of `size` cells in `tier`, fitted and centred, over
 /// a `ground` that shows through its transparent pixels and around it. Cells
@@ -6394,7 +6400,7 @@ pub mod table {
         pub fn rows(&self) -> &[TableRow];
     }
 
-    /// Host-facing events. Clipboard access belongs to the host.
+    /// Host-facing events.
     #[derive(Clone, Debug)]
     pub enum TableEvent {
         /// One activation of a full cell value.
@@ -6405,15 +6411,6 @@ pub mod table {
             revision: u64,
             /// Activated keys.
             cell: CellKey,
-        },
-        /// One complete payload; never a truncated prefix.
-        Copy {
-            /// Dataset identity.
-            dataset: TableKey,
-            /// Displayed revision.
-            revision: u64,
-            /// Exact requested bytes.
-            text: String,
         },
     }
 
@@ -6588,7 +6585,7 @@ pub mod table {
         pub header: bool,
         /// Maximum pending host events.
         pub event_capacity: usize,
-        /// Maximum aggregate pending event text bytes.
+        /// Maximum aggregate pending event key bytes.
         pub event_bytes: usize,
         /// Maximum bytes in one copy.
         pub copy_bytes: usize,

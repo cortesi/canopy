@@ -1,5 +1,4 @@
-//! A deterministic standalone table host. No clipboard, worker, or timer is
-//! required.
+//! A deterministic standalone table host. It needs no worker or timer.
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
@@ -26,7 +25,7 @@ use canopy_widgets::{
 const FIRST_ROWS: usize = 64;
 /// Bound on synchronous gym data preparation.
 const MAX_ROWS: usize = 256;
-/// Maximum bytes recorded in one complete copy payload.
+/// Maximum bytes of one copy.
 const COPY_LIMIT: usize = 64 * 1024;
 /// Table events queued and drained per poll.
 const EVENT_CAPACITY: usize = 8;
@@ -50,8 +49,8 @@ canopy.keymap({
 })
 "#;
 
-/// Recorded host events make the public surface testable without touching a
-/// clipboard.
+/// The host records the cells that the table activates, so a script can read
+/// them. The table copies through the runtime, without the host.
 pub struct TableGym {
     /// Mounted public table widget.
     table: Option<TypedId<TableView>>,
@@ -67,12 +66,8 @@ pub struct TableGym {
     compact: bool,
     /// Whether the live palette uses the light theme.
     light: bool,
-    /// Number of complete copy events recorded.
-    copies: usize,
     /// Number of cell activation events recorded.
     activations: usize,
-    /// Most recent exact bounded copy payload.
-    last_copy: String,
     /// Shared full value of the most recently activated cell.
     last_detail: Arc<str>,
     /// Bounded host feedback painted below the table.
@@ -97,9 +92,7 @@ impl TableGym {
             ascii: false,
             compact: false,
             light: false,
-            copies: 0,
             activations: 0,
-            last_copy: String::new(),
             last_detail: "".into(),
             status: String::new(),
         }
@@ -173,7 +166,7 @@ impl TableGym {
         let table = self.table_id()?;
         c.with_widget_mut(table, |table: &mut TableView, c| table.goto(c, row, column))
     }
-    /// Read bounded revision-addressed state and exact recorded copy bytes.
+    /// Read bounded revision-addressed state and the last activated value.
     #[command]
     pub fn state(&mut self, c: &mut dyn Context) -> Result<ArgValue> {
         self.record(c)?;
@@ -232,12 +225,10 @@ impl TableGym {
         })?;
         map.insert("ascii".into(), ArgValue::Bool(self.ascii));
         map.insert("compact".into(), ArgValue::Bool(self.compact));
-        map.insert("copies".into(), ArgValue::UInt(self.copies as u64));
         map.insert(
             "activations".into(),
             ArgValue::UInt(self.activations as u64),
         );
-        map.insert("copy".into(), ArgValue::String(self.last_copy.clone()));
         map.insert(
             "detail".into(),
             ArgValue::String(self.last_detail.to_string()),
@@ -300,37 +291,22 @@ impl TableGym {
                 .take_events(EVENT_CAPACITY)
                 .into_iter()
                 .map(|event| {
-                    let detail = match &event {
-                        TableEvent::Activate { cell, .. } => table.table().data().cell(cell),
-                        TableEvent::Copy { .. } => None,
-                    }
-                    .map_or_else(|| Arc::from(""), TableCell::shared_text);
+                    let TableEvent::Activate { cell, .. } = &event;
+                    let value = table.table().data().cell(cell);
+                    let detail = value.map_or_else(|| Arc::from(""), TableCell::shared_text);
                     (event, detail)
                 })
                 .collect::<Vec<_>>()
         })?;
-        for (event, detail) in events {
-            match event {
-                TableEvent::Copy { revision, text, .. } => {
-                    self.copies += 1;
-                    self.status = format!(
-                        "Recorded copy {}: {} exact bytes at revision {revision}",
-                        self.copies,
-                        text.len()
-                    );
-                    self.last_copy = text;
-                }
-                TableEvent::Activate { revision, cell, .. } => {
-                    self.activations += 1;
-                    self.last_detail = detail;
-                    self.status = format!(
-                        "Cell detail {} / {}: {} full bytes at revision {revision}",
-                        cell.row,
-                        cell.column,
-                        self.last_detail.len()
-                    );
-                }
-            }
+        for (TableEvent::Activate { revision, cell, .. }, detail) in events {
+            self.activations += 1;
+            self.last_detail = detail;
+            self.status = format!(
+                "Cell detail {} / {}: {} full bytes at revision {revision}",
+                cell.row,
+                cell.column,
+                self.last_detail.len()
+            );
         }
         Ok(())
     }
@@ -372,7 +348,6 @@ impl Widget for TableGym {
             self.prepared()?,
             TableViewOptions {
                 event_capacity: EVENT_CAPACITY,
-                event_bytes: COPY_LIMIT * 2,
                 copy_bytes: COPY_LIMIT,
                 ..Default::default()
             },

@@ -1,4 +1,7 @@
-use canopy::{Register, commands::ArgValue, error::Result, geom::Size, testing::harness::Harness};
+use canopy::{
+    Register, commands::ArgValue, desktop::Clip, error::Result, geom::Size,
+    testing::harness::Harness,
+};
 
 use super::{Mount, root_harness};
 use crate::table::{TableGym, binding_setup};
@@ -52,7 +55,7 @@ fn help_lists_the_keys_of_the_table() -> Result<()> {
     Ok(())
 }
 #[test]
-fn activation_records_full_value_without_using_the_clipboard() -> Result<()> {
+fn activation_records_full_value_without_a_copy() -> Result<()> {
     let mut harness = gym()?;
     harness.script("local gym = canopy.find_node('**/table_gym')\nif not gym then error('table gym missing') end\ncanopy.call_exact(gym, 'table_gym::cursor', 1, 6)\ncanopy.send_key('Enter')\ncanopy.prepare()")?;
     harness.with_unique(|gym: &mut TableGym, ctx| {
@@ -67,5 +70,10 @@ fn activation_records_full_value_without_using_the_clipboard() -> Result<()> {
         assert!(detail.contains("tabs\tand newlines\n"));
         Ok(())
     })?;
+    assert!(harness.canopy.desktop_log().copied.is_empty());
+    harness.key('y')?;
+    let copied = harness.canopy.desktop_log().copied.last();
+    let copied = copied.and_then(Clip::text).expect("a copied text");
+    assert!(copied.contains("tabs\tand newlines\n"), "{copied}");
     Ok(())
 }

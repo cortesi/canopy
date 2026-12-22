@@ -1,4 +1,4 @@
-//! The Markdown gym driven through a real terminal, as a person drives it.
+//! Gyms driven through a real terminal, as a person drives them.
 //! Keys reach the app as a terminal's bytes, so these tests cover what
 //! headless input skips: terminal key parsing and input timing.
 
@@ -7,7 +7,7 @@ mod tests {
     use anyhow::Result;
     use canopy_mcp::ScreenSize;
     use canopy_term::{TermCommand, TermHost};
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     /// Start the Markdown gym, and wait until its reader has prepared the
     /// document.
@@ -46,6 +46,26 @@ mod tests {
             .eval(r#"return canopy.find_node("**/markdown_inspector") ~= nil"#)
             .await?;
         Ok(open == Value::Bool(true))
+    }
+
+    /// The terminal here belongs to the test, so a copy must not reach the
+    /// clipboard of the person who runs it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_copy_in_a_hosted_terminal_stays_in_the_desktop_log() -> Result<()> {
+        let command =
+            TermCommand::new(env!("CARGO_BIN_EXE_gyms")).args(["--mcp={socket}", "table"]);
+        let mut app = TermHost::start(
+            command,
+            ScreenSize {
+                width: 80,
+                height: 24,
+            },
+        )
+        .await?;
+        app.keys(&["shift+down", "y"]).await?;
+        let copied = app.eval("return canopy.desktop_log().copied").await?;
+        assert_eq!(copied, json!(["0\n1\n"]));
+        app.stop().await
     }
 
     #[tokio::test(flavor = "multi_thread")]

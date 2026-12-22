@@ -1,6 +1,7 @@
 use std::{
     mem,
     path::PathBuf,
+    result::Result as StdResult,
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -19,14 +20,14 @@ use canopy::{
         cursor::{self, CursorRequest},
     },
     rgb,
-    runtime::{NodeWakeHandle, PollLifetime},
+    runtime::{NodeWakeHandle, NoticePost, PollLifetime},
     style::{AttrSet, Color, ResolvedStyle, Style},
     text,
 };
 use itty_core::{
     SelectionSnapshot, SelectionSpec, Session,
     backend::event_loop::RepaintNotifier,
-    clipboard::{ClipboardHandler, SystemClipboard},
+    clipboard::ClipboardHandler,
     config::{EguiTTYConfig, EguiTTYConfigBuilder, Hex, PaletteConfig, PaletteKind, PaletteMeta},
     inspect::{StyledRunPublic, TerminalState},
     key::{Key as IttyKey, KeyCode as IttyKeyCode, Modifiers as IttyModifiers},
@@ -206,6 +207,29 @@ impl RepaintNotifier for WakeSlot {
     }
 }
 
+/// The text that the process last copied with OSC 52, until the terminal's
+/// poll takes it. A clipboard holds one value, so the last text wins.
+#[derive(Clone, Default)]
+struct CopySlot(Arc<Mutex<Option<String>>>);
+
+impl CopySlot {
+    /// Take the text that waits.
+    fn take(&self) -> Option<String> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
+impl ClipboardHandler for CopySlot {
+    fn set_text(&self, text: &str) -> StdResult<(), String> {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(text.to_owned());
+        Ok(())
+    }
+
+    fn get_text(&self) -> StdResult<String, String> {
+        Err("a program in the terminal cannot read the clipboard".into())
+    }
+}
+
 /// The life of a terminal's process.
 enum Life {
     /// The terminal has not mounted, so it has no session.
@@ -276,6 +300,8 @@ pub struct Terminal {
     /// The wake that the session's output uses once the terminal stops
     /// polling.
     wake: WakeSlot,
+    /// What the process copied, on its way to the clipboard.
+    copied: CopySlot,
 }
 
 impl Terminal {
@@ -292,6 +318,7 @@ impl Terminal {
             selection_drag: None,
             last_click: ClickTracker::default(),
             wake: WakeSlot::default(),
+            copied: CopySlot::default(),
         }
     }
 
@@ -319,20 +346,21 @@ impl Terminal {
 
         let cfg = terminal_config(&self.config, self.last_size);
         let mut session = Session::from_config(&cfg).map_err(Error::app)?;
-        session.set_clipboard_handler(Arc::new(SystemClipboard));
-        self.watch_output(&session);
+        self.attach(&mut session);
 
         self.life = Life::Running(session);
         Ok(())
     }
 
-    /// Let the session's event loop wake the terminal when it has parsed
-    /// output, once the slot is armed.
+    /// Let the session's event loop hand over what the process copies, and
+    /// wake the terminal when it has parsed output, once the slot is armed.
     ///
     /// The terminal stops polling once it reports the exit, but the event loop
     /// reads the last output after it marks the process exited, so that
-    /// output can come after the report, and draws on this wake.
-    fn watch_output(&self, session: &Session) {
+    /// output, or a copy in it, can come after the report, and reaches the
+    /// terminal on this wake.
+    fn attach(&self, session: &mut Session) {
+        session.set_clipboard_handler(Arc::new(self.copied.clone()));
         session
             .proxy_loop
             .add_repaint_notifier(Arc::new(self.wake.clone()));
@@ -523,14 +551,6 @@ impl Terminal {
         drop(session.send_input_bytes(bytes, "mouse"));
     }
 
-    /// Copy the selection to the system clipboard.
-    fn copy_selection(&self) {
-        let Some(text) = self.session().and_then(Session::copy_selection) else {
-            return;
-        };
-        drop(SystemClipboard.set_text(&text));
-    }
-
     /// Send pasted content to a running process, and return whether one
     /// took it.
     fn handle_paste(&mut self, content: &str) -> bool {
@@ -699,7 +719,7 @@ impl Widget for Terminal {
         self.classify_key(key).is_some()
     }
 
-    fn on_key(&mut self, key: key::Key, _context: &mut dyn Context) -> Result<()> {
+    fn on_key(&mut self, key: key::Key, context: &mut dyn Context) -> Result<()> {
         match self.classify_key(key) {
             Some(TerminalKey::ScrollPageUp) => {
                 if let Some(session) = self.session_mut() {
@@ -711,7 +731,11 @@ impl Widget for Terminal {
                     session.scroll_page_down();
                 }
             }
-            Some(TerminalKey::CopySelection) => self.copy_selection(),
+            Some(TerminalKey::CopySelection) => {
+                if let Some(text) = self.session().and_then(Session::copy_selection) {
+                    context.copy(text)?;
+                }
+            }
             Some(TerminalKey::Forward(mapped)) => {
                 self.clear_selection();
                 if let Some(session) = self.life.running() {
@@ -741,6 +765,14 @@ impl Widget for Terminal {
         }
         if matches!(self.life, Life::Exited(_)) {
             self.wake.update(|wake| wake.armed = true);
+        }
+        // After the wake is armed, so a copy that comes later wakes the
+        // terminal.
+        if let Some(text) = self.copied.take()
+            && let Err(error) = ctx.copy(text)
+        {
+            // A failed poll would drop the exit call that this one posts.
+            ctx.notify(NoticePost::warning(format!("copy failed: {error}")))?;
         }
         // An exited terminal's last output wakes it rather than a timer, and
         // an unmounted terminal has none to drain.
@@ -791,7 +823,7 @@ enum TerminalKey {
     ScrollPageUp,
     /// Scroll the scrollback down one page.
     ScrollPageDown,
-    /// Copy the current selection to the system clipboard.
+    /// Copy the current selection to the clipboard.
     CopySelection,
     /// Forward an encoded key to the process.
     Forward(IttyKey),
@@ -1040,10 +1072,12 @@ mod tests {
 
     use canopy::{
         CanopyBuilder,
+        desktop::{Clip, Desktop},
         error::ScriptErrorKind,
         input::{key, mouse},
         layout::{Layout, LayoutOverride},
         render::TermBuf,
+        runtime::NoticeLevel,
         style::{
             GradientSpec, GradientStop, Paint, effects,
             effects::{Effect, StyleEffect},
@@ -1095,13 +1129,19 @@ mod tests {
     }
 
     fn stream_terminal() -> (Terminal, itty_core::StreamInputReceiver) {
-        let (session, receiver) =
+        let (mut session, receiver) =
             Session::new_stream(DEFAULT_COLUMNS, DEFAULT_LINES, builtin::one_dark())
                 .expect("stream terminal");
         let mut terminal = Terminal::new(TerminalConfig::default());
-        terminal.watch_output(&session);
+        terminal.attach(&mut session);
         terminal.life = Life::Running(session);
         (terminal, receiver)
+    }
+
+    /// Give `bytes` to the terminal as output of its process.
+    fn feed(terminal: &Terminal, bytes: &[u8]) {
+        let session = terminal.session().expect("session");
+        session.feed_stream_output(bytes).expect("feed output");
     }
 
     /// A viewport larger than the screen that holds one terminal.
@@ -1721,6 +1761,101 @@ mod tests {
             Some("hello"),
             "the left-on mouse reporting of a dead process does not take the mouse"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_copy_key_copies_the_selection_through_the_runtime() -> Result<()> {
+        let mut app = CanopyBuilder::new().build()?;
+        let (mut terminal, _receiver) = stream_terminal();
+        feed(&terminal, b"hello world");
+        let copy = key::Ctrl + key::Shift + 'c';
+        app.with_root_context(|ctx| terminal.on_key(copy, ctx))?;
+        assert!(
+            app.desktop_log().copied.is_empty(),
+            "no selection, so the clipboard keeps what it holds"
+        );
+        app.with_root_context(|ctx| {
+            for event in [
+                left(mouse::Action::Down, 0, 0),
+                left(mouse::Action::Drag, 4, 0),
+                left(mouse::Action::Up, 4, 0),
+            ] {
+                terminal.on_event(&event, ctx)?;
+            }
+            terminal.on_key(copy, ctx)
+        })?;
+        assert_eq!(app.desktop_log().copied, ["hello".into()]);
+        assert!(app.notices().is_empty(), "a selection copy is silent");
+        Ok(())
+    }
+
+    #[test]
+    fn a_copy_of_the_program_goes_through_the_runtime() -> Result<()> {
+        for exited in [false, true] {
+            let (terminal, _receiver) = stream_terminal();
+            let mut harness = Harness::builder(TerminalHost(Some(terminal)))
+                .size(20, 4)
+                .build()?;
+            harness.render()?;
+            if exited {
+                harness.with_unique(|terminal: &mut Terminal, ctx| {
+                    terminal.life = match mem::replace(&mut terminal.life, Life::Unmounted) {
+                        Life::Running(session) => Life::Exited(session),
+                        life => life,
+                    };
+                    // The poll that finds the exit reported is the last.
+                    assert_eq!(terminal.poll(ctx)?, None);
+                    Ok(())
+                })?;
+            }
+            harness.with_unique(|terminal: &mut Terminal, _| {
+                // Two copies before one poll leave the last.
+                feed(terminal, b"\x1b]52;c;b25l\x07\x1b]52;c;dHdv\x07");
+                Ok(())
+            })?;
+            harness.wait_until(Duration::from_secs(10), |harness| {
+                let log = harness.canopy.desktop_log();
+                Ok(log.copied.last() == Some(&"two".into()))
+            })?;
+            assert!(harness.canopy.notices().is_empty());
+        }
+        Ok(())
+    }
+
+    /// A desktop without a clipboard or a browser.
+    struct NoDesktop;
+
+    impl Desktop for NoDesktop {
+        fn copy(&mut self, _clip: Clip) -> Result<()> {
+            Err(Error::app("no clipboard"))
+        }
+
+        fn open_url(&mut self, _url: &str) -> Result<()> {
+            Err(Error::app("no browser"))
+        }
+    }
+
+    #[test]
+    fn a_failed_copy_of_the_program_warns_and_keeps_the_poll() -> Result<()> {
+        let (mut terminal, _receiver) = stream_terminal();
+        let mut app = CanopyBuilder::new()
+            .configure(|setup| {
+                setup.set_desktop(NoDesktop);
+                Ok(())
+            })
+            .build()?;
+        terminal
+            .copied
+            .set_text("text")
+            .expect("the slot takes text");
+        let next = app.with_root_context(|ctx| terminal.poll(ctx))?;
+        assert!(next.is_some(), "a running terminal polls on");
+        let notices = app.notices();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert_eq!(notices[0].message, "copy failed: no clipboard");
+        assert_eq!(notices[0].level, NoticeLevel::Warning);
+        assert!(notices[0].failure.is_none(), "{notices:?}");
         Ok(())
     }
 

@@ -1540,7 +1540,7 @@ pub(crate) enum TableCopy {
     /// All rows, with labels exactly once.
     All,
 }
-/// Host-facing events. Clipboard access belongs to the host.
+/// Host-facing events.
 #[derive(Clone, Debug)]
 pub enum TableEvent {
     /// One activation of a full cell value.
@@ -1551,15 +1551,6 @@ pub enum TableEvent {
         revision: u64,
         /// Activated keys.
         cell: CellKey,
-    },
-    /// One complete payload; never a truncated prefix.
-    Copy {
-        /// Dataset identity.
-        dataset: TableKey,
-        /// Displayed revision.
-        revision: u64,
-        /// Exact requested bytes.
-        text: String,
     },
 }
 /// Interactive behavior and resource limits.
@@ -1573,7 +1564,7 @@ pub struct TableViewOptions {
     pub header: bool,
     /// Maximum pending host events.
     pub event_capacity: usize,
-    /// Maximum aggregate pending event text bytes.
+    /// Maximum aggregate pending event key bytes.
     pub event_bytes: usize,
     /// Maximum bytes in one copy.
     pub copy_bytes: usize,

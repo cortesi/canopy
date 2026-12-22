@@ -1778,7 +1778,7 @@ impl Markdown {
     pub fn dismiss_inspector(&mut self, ctx: &mut dyn Context) -> Result<()> {
         if let Some(open) = self.inspector.take() {
             let mut failure = None;
-            for event in open.handle.take_closing_events(ctx)? {
+            for event in open.handle.take_events(usize::MAX) {
                 if let Err(error) = self.apply_inspector_event(ctx, event, &open) {
                     failure = Some(error.to_string());
                 }
@@ -1803,9 +1803,6 @@ impl Markdown {
         }
         match event {
             InspectorEvent::Close => self.dismiss_inspector(ctx)?,
-            InspectorEvent::CopyText(text) => {
-                self.queue_copy(ctx, CopyInput::Text(text.into()), None, revision)?;
-            }
             InspectorEvent::CopySource { text, range } => {
                 self.queue_copy(ctx, CopyInput::Source { text, range }, None, revision)?;
             }
@@ -2170,11 +2167,14 @@ impl Markdown {
     /// object cursor's object, the unit the block cursor marks, or what an
     /// open inspector selects.
     pub fn has_item(&self, ctx: &dyn ViewContext) -> Result<bool> {
-        if !self.options.clipboard || self.displayed.is_none() {
+        if self.displayed.is_none() {
             return Ok(false);
         }
         if let Some(open) = &self.inspector {
             return open.handle.can_copy(ctx);
+        }
+        if !self.options.clipboard {
+            return Ok(false);
         }
         if self.active == ViewType::Source {
             return match self.navigation_node() {

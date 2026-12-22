@@ -1426,8 +1426,6 @@ pub mod executor {
             /// Pinned object identity within the document.
             object_id: u64,
         },
-        /// A small already-owned immutable payload, such as a host-provided URL.
-        Text(Arc<str>),
     }
 
     /// One FIFO copy completion awaiting owner disposition.

@@ -3,9 +3,7 @@
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::Arc};
 
 use canopy::{
-    Context, EventOutcome, NodeId, Register, Setup, TypedId, ViewContext, Widget,
-    commands::CommandStatus,
-    derive_commands,
+    Context, EventOutcome, NodeId, Register, Setup, TypedId, ViewContext, Widget, derive_commands,
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
     input::{
@@ -22,7 +20,7 @@ use canopy::{
 };
 
 use crate::{
-    CLEAR_INTENT, register_clear_intent,
+    CLEAR_INTENT, copied_notice, register_clear_intent,
     scrollbar::Scrollbar,
     table::{
         CellKey, PreparedTable, TableCopy, TableData, TableEvent, TableGlyphs, TableHit,
@@ -216,10 +214,8 @@ pub struct TableView {
     horizontal: Scrollbar,
     /// Bounded queue of complete host actions.
     events: VecDeque<TableEvent>,
-    /// Aggregate key and text bytes retained by the action queue.
+    /// Aggregate key bytes retained by the action queue.
     event_bytes: usize,
-    /// Whether the host admits copy actions.
-    copy_enabled: bool,
     /// Optional host wake endpoint for queued actions.
     event_wake: Option<NodeWakeHandle>,
 }
@@ -253,7 +249,6 @@ impl TableView {
             horizontal,
             events: VecDeque::new(),
             event_bytes: 0,
-            copy_enabled: true,
             event_wake: None,
         }
     }
@@ -327,11 +322,8 @@ impl TableView {
     pub fn body(&self) -> Option<NodeId> {
         self.body.map(Into::into)
     }
-    /// Enable copy admission when the host provides a clipboard or copy sink.
-    pub fn set_copy_enabled(&mut self, enabled: bool) {
-        self.copy_enabled = enabled;
-    }
-    /// Set the host's maximum complete copy payload size in UTF-8 bytes.
+    /// Set the most bytes of UTF-8 text that one copy takes. A longer copy is
+    /// refused whole.
     pub fn set_copy_limit(&mut self, bytes: usize) {
         self.options.copy_bytes = bytes;
     }
@@ -397,7 +389,7 @@ impl TableView {
     pub fn set_event_wake(&mut self, wake: NodeWakeHandle) {
         self.event_wake = Some(wake);
     }
-    /// Pending host event count and aggregate text/key bytes.
+    /// Pending host event count and aggregate key bytes.
     pub fn pending_events(&self) -> (usize, usize) {
         (self.events.len(), self.event_bytes)
     }
@@ -543,13 +535,13 @@ impl TableView {
         Ok(())
     }
     /// Copy the full current value, with no TSV framing.
-    #[command(enabled = "copy_status")]
-    pub fn copy_cell(&mut self, _ctx: &mut dyn Context) -> Result<()> {
-        self.copy(TableCopy::Cell, false)
+    #[command]
+    pub fn copy_cell(&self, ctx: &mut dyn Context) -> Result<()> {
+        self.copy(ctx, TableCopy::Cell, false)
     }
     /// Copy the selection as exact TSV, or the cursor's cell without one.
-    #[command(enabled = "copy_status")]
-    pub fn copy_current(&mut self, ctx: &mut dyn Context) -> Result<()> {
+    #[command]
+    pub fn copy_current(&self, ctx: &mut dyn Context) -> Result<()> {
         if self.selection.is_empty() {
             self.copy_cell(ctx)
         } else {
@@ -557,19 +549,19 @@ impl TableView {
         }
     }
     /// Copy selected body fields as exact TSV.
-    #[command(enabled = "copy_status")]
-    pub fn copy_selection(&mut self, _ctx: &mut dyn Context, include_header: bool) -> Result<()> {
-        self.copy(TableCopy::Selection, include_header)
+    #[command]
+    pub fn copy_selection(&self, ctx: &mut dyn Context, include_header: bool) -> Result<()> {
+        self.copy(ctx, TableCopy::Selection, include_header)
     }
     /// Copy selected rows, or the cursor row, across every column.
-    #[command(enabled = "copy_status")]
-    pub fn copy_rows(&mut self, _ctx: &mut dyn Context, include_header: bool) -> Result<()> {
-        self.copy(TableCopy::Rows, include_header)
+    #[command]
+    pub fn copy_rows(&self, ctx: &mut dyn Context, include_header: bool) -> Result<()> {
+        self.copy(ctx, TableCopy::Rows, include_header)
     }
     /// Copy all labels and body rows as exact TSV.
-    #[command(enabled = "copy_status")]
-    pub fn copy_all(&mut self, _ctx: &mut dyn Context) -> Result<()> {
-        self.copy(TableCopy::All, true)
+    #[command]
+    pub fn copy_all(&self, ctx: &mut dyn Context) -> Result<()> {
+        self.copy(ctx, TableCopy::All, true)
     }
     /// Start a one-based `row,column` coordinate prompt. The view reads it
     /// from the keys while it has focus.
@@ -583,19 +575,15 @@ impl TableView {
     fn clears(&self) -> bool {
         self.gesture != Gesture::Idle || !self.selection.is_empty()
     }
-    /// Report the host copy capability to command discovery.
-    fn copy_status(&self, _ctx: &dyn ViewContext) -> Result<CommandStatus> {
-        Ok(if self.copy_enabled {
-            CommandStatus::Enabled
-        } else {
-            CommandStatus::Disabled("Host copy is unavailable".into())
-        })
-    }
-    /// Serialize one displayed operation and queue its complete host payload.
-    fn copy(&mut self, operation: TableCopy, include_header: bool) -> Result<()> {
-        if !self.copy_enabled {
-            return Err(Error::Invalid("host copy is unavailable".into()));
-        }
+    /// Copy what `operation` names of the displayed snapshot, whole, and say
+    /// so in a notice. An operation that names no cell does nothing, so the
+    /// clipboard keeps what it holds.
+    fn copy(
+        &self,
+        ctx: &mut dyn Context,
+        operation: TableCopy,
+        include_header: bool,
+    ) -> Result<()> {
         let data = self.table.data();
         let text = if operation == TableCopy::Cell {
             let Some(cell) = self.cursor().and_then(|key| data.cell(&key)) else {
@@ -622,14 +610,15 @@ impl TableView {
                 ),
                 _ => self.selection.clone(),
             };
+            if operation != TableCopy::All && selection.is_empty() {
+                return Ok(());
+            }
             self.table
                 .tsv(&selection, include_header, self.options.copy_bytes)?
         };
-        self.push_event(TableEvent::Copy {
-            dataset: data.dataset().clone(),
-            revision: data.revision(),
-            text,
-        })
+        let notice = copied_notice(&text);
+        ctx.copy(text)?;
+        ctx.notify(notice)
     }
     /// Admit one complete event under both queue limits and wake its host.
     fn push_event(&mut self, event: TableEvent) -> Result<()> {
@@ -845,15 +834,13 @@ fn row_or_above(geometry: &PreparedTable, y: u32) -> Option<usize> {
 fn initial_cursor(data: &TableData) -> Option<(usize, usize)> {
     (!data.rows().is_empty() && !data.columns().is_empty()).then_some((0, 0))
 }
-/// Count retained action key and payload bytes for queue admission.
+/// Count retained action key bytes for queue admission.
 fn event_size(event: &TableEvent) -> usize {
-    match event {
-        TableEvent::Copy { dataset, text, .. } => dataset.len().saturating_add(text.len()),
-        TableEvent::Activate { dataset, cell, .. } => dataset
-            .len()
-            .saturating_add(cell.row.len())
-            .saturating_add(cell.column.len()),
-    }
+    let TableEvent::Activate { dataset, cell, .. } = event;
+    dataset
+        .len()
+        .saturating_add(cell.row.len())
+        .saturating_add(cell.column.len())
 }
 impl Register for TableView {
     fn register(setup: &mut Setup) -> Result<()> {

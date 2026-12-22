@@ -171,7 +171,10 @@ substitutes unsafe terminal controls, but exact copy uses accepted source ranges
 thread and publish it without resetting the current selection or paused viewport.
 A standalone host must prepare new geometry when `requested_width()` changes.
 
-Copy and Open require explicit host capabilities. Drain `take_requests(limit)`,
+The table inspector copies cells through `Context::copy`, as a `TableView` on its
+own does, and says so in a notice. It asks the host for nothing.
+
+Every other Copy, and Open, require explicit host capabilities. Drain `take_requests(limit)`,
 perform each immutable action once, and call `complete_request` with success,
 rejection, or failure. Keep the request ID through asynchronous host work. The
 reader ignores duplicate replies and replies for replaced documents. Parsing,

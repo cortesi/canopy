@@ -1252,6 +1252,11 @@ host sets the environment variable `CANOPY_LOG_DESKTOP`, and
 `canopy_mcp::launch` then turns `RunOptions::desktop` off. An application that
 calls `runloop` itself sets the option.
 
+A `TableView` copies cells this way, and posts `canopy_widgets::copied_notice`,
+which counts the lines of a text that has no name. A `Terminal` copies its
+selection without a notice, and what its program copies with OSC 52 goes the
+same way. No program in it can read the clipboard.
+
 The stock service copies text to two places: to the terminal, as an OSC 52
 write, and to the system clipboard. OSC 52 reaches the user's own clipboard over
 SSH, but the terminal does not answer it. So a system clipboard that fails is
