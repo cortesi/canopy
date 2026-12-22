@@ -565,7 +565,7 @@ impl Widget for Settings {
     }
 
     fn name(&self) -> NodeName {
-        NodeName::convert("big_gym_settings")
+        NodeName::new("big_gym_settings")
     }
 }
 

@@ -401,7 +401,7 @@ impl Widget for RootContainer {
     }
 
     fn name(&self) -> NodeName {
-        NodeName::convert("root")
+        NodeName::new("root")
     }
 }
 

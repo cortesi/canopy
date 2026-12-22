@@ -34,7 +34,7 @@ impl Widget for TerminalStack {
     }
 
     fn name(&self) -> NodeName {
-        NodeName::convert("term_stack")
+        NodeName::new("term_stack")
     }
 }
 

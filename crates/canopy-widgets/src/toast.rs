@@ -137,7 +137,7 @@ impl Widget for ToastLayer {
     }
 
     fn name(&self) -> NodeName {
-        NodeName::convert("toasts")
+        NodeName::new("toasts")
     }
 }
 
@@ -302,7 +302,7 @@ impl Widget for ToastBox {
     }
 
     fn name(&self) -> NodeName {
-        NodeName::convert("toast")
+        NodeName::new("toast")
     }
 }
 

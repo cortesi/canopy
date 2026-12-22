@@ -121,7 +121,7 @@ end)
         }
 
         fn name(&self) -> NodeName {
-            NodeName::convert("inner")
+            NodeName::new("inner")
         }
     }
 

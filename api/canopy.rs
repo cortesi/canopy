@@ -171,6 +171,11 @@ pub trait Widget: Any {
 
     /// Name of the node, which is its segment in paths.
     ///
+    /// The default is the name of the type in snake case, without its path
+    /// and its type arguments, so the node of a `Picker<String>` is `picker`.
+    /// The commands of the type have the same owner. Override this method only
+    /// to give the node another name, with [`NodeName::new`].
+    ///
     /// The name does not decide which commands the node takes: it takes those
     /// that the widget's type registered, under any name.
     fn name(&self) -> NodeName {}
@@ -754,10 +759,10 @@ impl FromArgValue for NodeId {}
 
 impl ToArgValue for NodeId {}
 
-/// A node name, which consists of lowercase ASCII alphanumeric characters, plus
-/// underscores. A clone shares the name's text.
+/// A node name: lower case ASCII letters, digits, and underscores. Two names
+/// are equal when their text is. A clone shares the text.
 #[derive(Clone, Debug, Display, Eq, Hash, PartialEq, PartialEq<&str>)]
-pub struct NodeName {/* private fields */}
+pub struct NodeName(_);
 
 impl NodeName {
     /// Return the name's text.
@@ -768,9 +773,12 @@ impl NodeName {
     /// characters.
     pub fn convert(name: &str) -> Self;
 
-    /// Create a new NodeName, returning an error if the string contains invalid
-    /// characters.
-    pub fn new(name: &str) -> crate::error::Result<Self>;
+    /// Name a node by a literal.
+    ///
+    /// Panics when `name` is empty or holds a character other than a lower
+    /// case ASCII letter, a digit, or an underscore. In a `const`, that is a
+    /// compile error.
+    pub const fn new(name: &'static str) -> Self;
 }
 
 /// Registration handle for an application that is not yet finalized.

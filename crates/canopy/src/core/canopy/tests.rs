@@ -245,7 +245,7 @@ impl Widget for FailRenderWidget {
     }
 
     fn name(&self) -> NodeName {
-        NodeName::convert("fail_render")
+        NodeName::new("fail_render")
     }
 }
 

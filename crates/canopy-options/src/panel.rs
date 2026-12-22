@@ -1578,7 +1578,7 @@ impl Widget for PanelBody {
     }
 
     fn name(&self) -> NodeName {
-        NodeName::convert("options_body")
+        NodeName::new("options_body")
     }
 }
 

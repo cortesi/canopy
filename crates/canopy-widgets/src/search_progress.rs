@@ -50,7 +50,7 @@ impl SearchProgress {
     /// Construct an empty row for a search that does not run.
     pub fn new() -> Self {
         Self {
-            name: NodeName::convert("search_progress"),
+            name: NodeName::new("search_progress"),
             text: String::new(),
             run: SpinnerRun::Idle,
             wake: None,

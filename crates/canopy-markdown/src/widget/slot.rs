@@ -293,7 +293,7 @@ struct EditRows {
 
 impl Widget for EditRows {
     fn name(&self) -> NodeName {
-        NodeName::convert(match self.part {
+        NodeName::new(match self.part {
             Part::Above => "markdown_edit_above",
             Part::Below => "markdown_edit_below",
         })
@@ -340,7 +340,7 @@ struct SlotBar {
 
 impl Widget for SlotBar {
     fn name(&self) -> NodeName {
-        NodeName::convert("markdown_slot_bar")
+        NodeName::new("markdown_slot_bar")
     }
     fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
         let view = ctx.view();
@@ -365,7 +365,7 @@ struct EditColumn;
 
 impl Widget for EditColumn {
     fn name(&self) -> NodeName {
-        NodeName::convert("markdown_edit")
+        NodeName::new("markdown_edit")
     }
     fn layout(&self) -> Layout {
         Layout::fill()

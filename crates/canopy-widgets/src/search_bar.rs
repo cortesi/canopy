@@ -77,7 +77,7 @@ impl SearchBar {
     /// Construct a closed bar with the prompt ` / `.
     pub fn new() -> Self {
         Self {
-            name: NodeName::convert("search_bar"),
+            name: NodeName::new("search_bar"),
             parts: Mount::new(FieldSpec {
                 prompt: PROMPT.to_owned(),
                 label: LABEL.to_owned(),
@@ -283,7 +283,7 @@ impl Widget for Status {
     }
 
     fn name(&self) -> NodeName {
-        NodeName::convert("search_status")
+        NodeName::new("search_status")
     }
 }
 

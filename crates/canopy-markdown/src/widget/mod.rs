@@ -3704,7 +3704,7 @@ impl Widget for Chrome {
         })
     }
     fn name(&self) -> NodeName {
-        NodeName::convert("markdown_status")
+        NodeName::new("markdown_status")
     }
 }
 

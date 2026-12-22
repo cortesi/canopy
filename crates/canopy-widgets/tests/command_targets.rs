@@ -6,7 +6,7 @@ mod tests {
 
     use canopy::{
         Canopy, CanopyBuilder, Context, NodeId, NodeName, Register, TypedId, ViewContext, Widget,
-        commands::{CommandStatus, CommandTarget},
+        commands::{CommandNode, CommandStatus, CommandTarget},
         derive_commands,
         error::Result,
         geom::Size,
@@ -14,7 +14,9 @@ mod tests {
         layout::{Direction, Layout},
         testing::harness::Harness,
     };
-    use canopy_widgets::{Button, List, Root, Selectable, Selector, Text};
+    use canopy_widgets::{
+        Button, Dropdown, List, Picker, PickerList, Root, Selectable, Selector, Text,
+    };
 
     struct App;
 
@@ -222,6 +224,23 @@ mod tests {
 
     impl<const KIND: usize> Selectable for Row<KIND> {
         fn set_selected(&mut self, _selected: bool) {}
+    }
+
+    #[test]
+    fn a_generic_widget_has_the_name_that_owns_its_commands() -> Result<()> {
+        /// Compare the name of `widget` with the owner of each of its commands.
+        fn check<W: Widget + CommandNode>(widget: &W) {
+            assert!(!W::commands().is_empty());
+            for command in W::commands() {
+                assert_eq!(widget.name(), command.owner);
+            }
+        }
+        check(&Selector::new(vec![String::new()]));
+        check(&Dropdown::new(vec![String::new()])?);
+        check(&List::<Row<0>>::new());
+        check(&Picker::<String>::new());
+        check(&PickerList::<String>::new());
+        Ok(())
     }
 
     /// Mount a list with three rows of one type.

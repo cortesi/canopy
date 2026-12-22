@@ -1192,7 +1192,7 @@ impl Register for Inspector {
 
 impl Widget for Inspector {
     fn name(&self) -> NodeName {
-        NodeName::convert("markdown_inspector")
+        NodeName::new("markdown_inspector")
     }
     fn layout(&self) -> Layout {
         Layout::fill()
@@ -1473,7 +1473,7 @@ mod tests {
             Layout::fill().direction(Direction::Stack)
         }
         fn name(&self) -> NodeName {
-            NodeName::convert("inspector_owner")
+            NodeName::new("inspector_owner")
         }
         fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
             true

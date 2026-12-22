@@ -1,4 +1,9 @@
-use std::{fmt, str::FromStr, sync::Arc};
+use std::{
+    fmt,
+    hash::{Hash, Hasher},
+    str::FromStr,
+    sync::Arc,
+};
 
 use convert_case::{Case, Casing};
 
@@ -128,7 +133,9 @@ impl PathFilter {
                 "*" => Segment::Any,
                 "**" => Segment::AnyDeep,
                 _ => {
-                    NodeName::new(part)?;
+                    if !valid_nodename(part) {
+                        return Err(error::Error::Invalid(part.into()));
+                    }
                     literals += 1;
                     Segment::Lit(part.to_string())
                 }
@@ -306,36 +313,90 @@ mod tests {
 }
 
 /// Return true if the character is valid in a node name.
-fn valid_nodename_char(c: char) -> bool {
-    (c.is_ascii_lowercase() || c.is_ascii_digit()) || c == '_'
+const fn valid_nodename_char(c: char) -> bool {
+    c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'
 }
 
 /// Return true if the full name is valid.
-fn valid_nodename(name: &str) -> bool {
-    !name.is_empty() && name.chars().all(valid_nodename_char)
+const fn valid_nodename(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        // A byte of a character beyond ASCII maps to one that is not ASCII.
+        if !valid_nodename_char(bytes[at] as char) {
+            return false;
+        }
+        at += 1;
+    }
+    !bytes.is_empty()
 }
 
-/// A node name, which consists of lowercase ASCII alphanumeric characters, plus
-/// underscores. A clone shares the name's text.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct NodeName {
-    /// Stored node name string.
-    name: Arc<str>,
+/// Return the bare name of a type, given the text of
+/// [`type_name`](std::any::type_name): no path and no type arguments.
+pub(crate) fn short_type_name(name: &str) -> &str {
+    let name = match generic_arguments(name) {
+        Some(start) => &name[..start],
+        None => name,
+    };
+    name.rsplit("::").next().unwrap_or(name)
+}
+
+/// Return the byte offset of the bracketed arguments that end `name`, or
+/// `None` when it does not end with a balanced group.
+fn generic_arguments(name: &str) -> Option<usize> {
+    if !name.ends_with('>') {
+        return None;
+    }
+    let bytes = name.as_bytes();
+    let mut depth = 0usize;
+    for at in (0..bytes.len()).rev() {
+        match bytes[at] {
+            // The `>` of an arrow, as in `fn(u8) -> u8`, closes nothing.
+            b'>' if at > 0 && bytes[at - 1] == b'-' => {}
+            b'>' => depth += 1,
+            b'<' if depth <= 1 => return (depth == 1).then_some(at),
+            b'<' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A node name: lower case ASCII letters, digits, and underscores. Two names
+/// are equal when their text is. A clone shares the text.
+#[derive(Debug, Clone)]
+pub struct NodeName(NameText);
+
+/// The text of a node name.
+#[derive(Debug, Clone)]
+enum NameText {
+    /// Text of a literal.
+    Literal(&'static str),
+    /// Text made at run time.
+    Shared(Arc<str>),
 }
 
 impl NodeName {
-    /// Create a new NodeName, returning an error if the string contains invalid
-    /// characters.
-    pub fn new(name: &str) -> Result<Self> {
-        if !valid_nodename(name) {
-            return Err(error::Error::Invalid(name.into()));
-        }
-        Ok(Self { name: name.into() })
+    /// Name a node by a literal.
+    ///
+    /// Panics when `name` is empty or holds a character other than a lower
+    /// case ASCII letter, a digit, or an underscore. In a `const`, that is a
+    /// compile error.
+    #[track_caller]
+    pub const fn new(name: &'static str) -> Self {
+        assert!(
+            valid_nodename(name),
+            "a node name holds lower case ASCII letters, digits, and underscores, and at least one"
+        );
+        Self(NameText::Literal(name))
     }
 
     /// Return the name's text.
     pub fn as_str(&self) -> &str {
-        &self.name
+        match &self.0 {
+            NameText::Literal(name) => name,
+            NameText::Shared(name) => name,
+        }
     }
 
     /// Takes a string and munges it into a valid node name. It does this by
@@ -344,30 +405,46 @@ impl NodeName {
     pub fn convert(name: &str) -> Self {
         let raw = name.to_case(Case::Snake);
         let filtered: String = raw.chars().filter(|x| valid_nodename_char(*x)).collect();
-        let name = if filtered.is_empty() {
-            "node".into()
+        if filtered.is_empty() {
+            Self(NameText::Literal("node"))
         } else {
-            filtered.into()
-        };
-        Self { name }
+            Self(NameText::Shared(filtered.into()))
+        }
+    }
+}
+
+impl PartialEq for NodeName {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for NodeName {}
+
+impl Hash for NodeName {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
     }
 }
 
 impl fmt::Display for NodeName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.name)
+        f.write_str(self.as_str())
     }
 }
 
 impl PartialEq<&str> for NodeName {
     fn eq(&self, other: &&str) -> bool {
-        &*self.name == *other
+        self.as_str() == *other
     }
 }
 
 #[cfg(test)]
 mod name_tests {
+    use std::{any::type_name, collections::HashSet, marker::PhantomData, panic};
+
     use super::*;
+    use crate::Widget;
 
     #[test]
     fn valid_nodename_char_is_ascii() {
@@ -377,16 +454,91 @@ mod name_tests {
         assert!(!valid_nodename_char('A'));
         assert!(!valid_nodename_char('-'));
         assert!(!valid_nodename(""));
+        assert!(!valid_nodename("caf\u{e9}"));
     }
 
     #[test]
     fn nodename_convert() {
-        assert_eq!(NodeName::new("foo").unwrap(), "foo");
-        assert!(NodeName::new("Foo").is_err());
         assert_eq!(NodeName::convert("Foo"), "foo");
         assert_eq!(NodeName::convert("FooBar"), "foo_bar");
         assert_eq!(NodeName::convert("FooBar Voing"), "foo_bar_voing");
         assert_eq!(NodeName::convert(""), "node");
         assert_eq!(NodeName::convert("!!!"), "node");
+    }
+
+    #[test]
+    fn a_literal_name_is_checked() {
+        const NAME: NodeName = NodeName::new("foo_2");
+        assert_eq!(NAME, "foo_2");
+        for bad in ["", "A", "a-b", "a b", "\u{e9}"] {
+            assert!(
+                panic::catch_unwind(|| NodeName::new(bad)).is_err(),
+                "{bad:?} is not a node name"
+            );
+        }
+    }
+
+    #[test]
+    fn names_compare_and_hash_by_text() {
+        let (literal, made) = (NodeName::new("foo_bar"), NodeName::convert("FooBar"));
+        assert_eq!(literal, made);
+        assert_ne!(literal, NodeName::new("foo"));
+        assert!(HashSet::from([literal]).contains(&made));
+    }
+
+    /// A widget without type arguments.
+    struct Plain;
+
+    impl Widget for Plain {}
+
+    /// A widget with a type argument.
+    struct Chooser<T>(PhantomData<T>);
+
+    impl<T: 'static> Widget for Chooser<T> {}
+
+    /// Makes a widget of a type that is local to a trait method.
+    trait Local {
+        /// Return the widget.
+        fn local() -> Box<dyn Widget>;
+    }
+
+    impl Local for Chooser<String> {
+        fn local() -> Box<dyn Widget> {
+            /// A widget local to a method of a trait.
+            struct Inner<T>(PhantomData<T>);
+            impl<T: 'static> Widget for Inner<T> {}
+            Box::new(Inner(PhantomData::<Self>))
+        }
+    }
+
+    #[test]
+    fn a_default_name_has_no_path_and_no_type_arguments() {
+        assert_eq!(Plain.name(), "plain");
+        assert_eq!(Chooser::<String>(PhantomData).name(), "chooser");
+        assert_eq!(
+            Chooser::<fn(u8) -> Chooser<u8>>(PhantomData).name(),
+            "chooser"
+        );
+        assert_eq!(
+            Chooser::<(Plain, Option<Vec<Plain>>)>(PhantomData).name(),
+            "chooser"
+        );
+        assert_eq!(Chooser::<String>::local().name(), "inner");
+    }
+
+    #[test]
+    fn a_short_type_name_drops_one_balanced_group() {
+        assert_eq!(short_type_name(type_name::<Plain>()), "Plain");
+        for (name, short) in [
+            ("Bare", "Bare"),
+            ("a::b::Foo<c::D<e::F>>", "Foo"),
+            ("a::Foo<fn(u8) -> b::Bar<u8>>", "Foo"),
+            ("<a::B<c::D> as e::F<g::H>>::method::Local", "Local"),
+            ("<a::B as c::D>::method::Local<e::F>", "Local"),
+            ("a::Foo>", "Foo>"),
+            ("", ""),
+        ] {
+            assert_eq!(short_type_name(name), short, "{name}");
+        }
     }
 }

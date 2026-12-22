@@ -302,7 +302,7 @@ impl Input {
             on_change: None,
             on_submit: None,
             on_cancel: None,
-            name: NodeName::convert("input"),
+            name: NodeName::new("input"),
         }
     }
 

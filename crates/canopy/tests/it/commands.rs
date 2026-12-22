@@ -486,7 +486,7 @@ mod tests {
 
     impl Widget for Impostor {
         fn name(&self) -> NodeName {
-            NodeName::convert("named_counter")
+            NodeName::new("named_counter")
         }
     }
 

@@ -76,7 +76,11 @@ expose only what the stable surface above needs.
 
 Path-oriented APIs use `Path`, `PathFilter`, and `NodeName`. Literal path
 components must be valid node names. Raw script path strings are validated at the
-Luau boundary before matching.
+Luau boundary before matching. A node takes the name of its widget type in snake
+case, without type arguments, unless the widget overrides `Widget::name`.
+`NodeName::new` names a node by a literal. It panics on an invalid name, which is
+a compile error in a `const`. `NodeName::convert` makes a valid name from text
+that is known only at run time.
 
 Two rules keep the surface small. `Canopy` holds the operations that cannot
 live on a context or on `Setup`, and the facade that tests and tools drive an

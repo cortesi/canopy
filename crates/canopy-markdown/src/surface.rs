@@ -1371,7 +1371,7 @@ impl RenderedSurface {
 
 impl Widget for RenderedSurface {
     fn name(&self) -> NodeName {
-        NodeName::convert("markdown_rendered")
+        NodeName::new("markdown_rendered")
     }
     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
         true

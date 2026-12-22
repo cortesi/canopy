@@ -1526,7 +1526,7 @@ mod tests {
         })?;
         assert_eq!(count, 4);
         let read = ctx.with_widget_dyn(child, |widget| Ok(widget.name()))?;
-        assert_eq!(read, NodeName::convert("counter"));
+        assert_eq!(read, NodeName::new("counter"));
         hide_own_node(ctx)?;
         assert!(core.nodes[child.into()].hidden);
         assert!(core.nodes[root].hidden);

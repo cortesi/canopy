@@ -7,7 +7,7 @@ use std::{
 
 use crate::{
     Context, NodeId, NodeName,
-    core::context::ViewContext,
+    core::{context::ViewContext, path::short_type_name},
     error::{Error, Result},
     geom::{Rect, Size},
     input::{Event, Intent, NavIntent, key::Key},
@@ -301,12 +301,15 @@ pub trait Widget: Any {
 
     /// Name of the node, which is its segment in paths.
     ///
+    /// The default is the name of the type in snake case, without its path
+    /// and its type arguments, so the node of a `Picker<String>` is `picker`.
+    /// The commands of the type have the same owner. Override this method only
+    /// to give the node another name, with [`NodeName::new`].
+    ///
     /// The name does not decide which commands the node takes: it takes those
     /// that the widget's type registered, under any name.
     fn name(&self) -> NodeName {
-        let name = type_name::<Self>();
-        let short = name.rsplit("::").next().unwrap_or(name);
-        NodeName::convert(short)
+        NodeName::convert(short_type_name(type_name::<Self>()))
     }
 }
 

@@ -34,7 +34,7 @@ impl Container {
     pub fn new(layout: Layout) -> Self {
         Self {
             layout,
-            name: NodeName::convert("container"),
+            name: NodeName::new("container"),
             focusable: false,
             filled: false,
         }
