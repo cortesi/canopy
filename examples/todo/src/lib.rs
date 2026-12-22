@@ -237,11 +237,10 @@ impl Todo {
             let frame = c.add_child(modal, Frame::new())?;
             c.set_layout_override(
                 frame,
-                LayoutOverride {
-                    min_width: Some(Some(30)),
-                    max_width: Some(Some(50)),
-                    ..LayoutOverride::new().fixed_height(3)
-                },
+                LayoutOverride::new()
+                    .min_width(30)
+                    .max_width(50)
+                    .fixed_height(3),
             )?;
             let input = c.add_child(
                 frame,

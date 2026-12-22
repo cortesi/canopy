@@ -735,13 +735,7 @@ impl MarkdownInspector {
         let Some(parent) = self.reader_parent else {
             return Ok(());
         };
-        ctx.set_layout_override(
-            parent,
-            LayoutOverride {
-                center_natural: Some(self.centered),
-                ..LayoutOverride::default()
-            },
-        )
+        ctx.set_layout_override(parent, LayoutOverride::new().center_natural(self.centered))
     }
     /// Show or hide a table's row-number gutter.
     fn set_row_numbers(&mut self, ctx: &mut dyn Context, show: bool) -> Result<()> {

@@ -3040,20 +3040,6 @@ pub mod layout {
         pub width: Sizing,
         /// Height sizing strategy (outer size).
         pub height: Sizing,
-        /// Minimum outer width constraint (cells).
-        pub min_width: Option<u32>,
-        /// Maximum outer width constraint (cells).
-        pub max_width: Option<u32>,
-        /// Maximum outer width as a fraction of the parent's width budget.
-        ///
-        /// The budget is the parent's content width less the gaps between its
-        /// displayed children in a row, or the screen width at the root. The bound
-        /// joins `max_width` by taking the smaller, and `min_width` still wins.
-        pub max_width_fraction: Option<Fraction>,
-        /// Minimum outer height constraint (cells).
-        pub min_height: Option<u32>,
-        /// Maximum outer height constraint (cells).
-        pub max_height: Option<u32>,
         /// Allow horizontal overflow during measurement.
         pub overflow_x: MeasureOverflow,
         /// Allow vertical overflow during measurement.
@@ -3082,6 +3068,20 @@ pub mod layout {
         /// width, and a child at least as wide as the content area fill it. This
         /// replaces `align_horizontal` in columns and stacks, and a row rejects it.
         pub center_natural: bool,
+        /// Minimum outer width constraint (cells).
+        pub min_width: Option<u32>,
+        /// Maximum outer width constraint (cells).
+        pub max_width: Option<u32>,
+        /// Maximum outer width as a fraction of the parent's width budget.
+        ///
+        /// The budget is the parent's content width less the gaps between its
+        /// displayed children in a row, or the screen width at the root. The bound
+        /// joins `max_width` by taking the smaller, and `min_width` still wins.
+        pub max_width_fraction: Option<Fraction>,
+        /// Minimum outer height constraint (cells).
+        pub min_height: Option<u32>,
+        /// Maximum outer height constraint (cells).
+        pub max_height: Option<u32>,
     }
 
     impl Layout {
@@ -3089,42 +3089,19 @@ pub mod layout {
         #[must_use]
         pub fn align_center(self) -> Self;
 
-        /// Set horizontal alignment of children within content area.
-        #[must_use]
-        pub fn align_horizontal(self, align: Align) -> Self;
-
-        /// Set vertical alignment of children within content area.
-        #[must_use]
-        pub fn align_vertical(self, align: Align) -> Self;
-
-        /// Set whether each child starts where its natural width would sit
-        /// centered, and extends to the end, as the field of that name says.
-        #[must_use]
-        pub fn center_natural(self, center: bool) -> Self;
-
-        /// Column layout with measured sizing on both axes.
-        pub fn column() -> Self;
-
-        /// Set the layout direction.
-        #[must_use]
-        pub fn direction(self, direction: Direction) -> Self;
-
-        /// Fill available space with flex sizing on both axes.
-        pub fn fill() -> Self;
-
-        /// Fix the outer height at `n`: set both height bounds, and measure the
-        /// height.
+        /// Fix the outer height at `n`: set both height bounds, and measure
+        /// the height.
         ///
-        /// A fixed axis is never a flex axis, so a flex parent gives it exactly
-        /// `n`.
+        /// A fixed axis is never a flex axis, so a flex parent gives it
+        /// exactly `n`.
         #[must_use]
         pub fn fixed_height(self, n: u32) -> Self;
 
-        /// Fix the outer width at `n`: set both width bounds, and measure the
-        /// width.
+        /// Fix the outer width at `n`: set both width bounds, and measure
+        /// the width.
         ///
-        /// A fixed axis is never a flex axis, so a flex parent gives it exactly
-        /// `n`.
+        /// A fixed axis is never a flex axis, so a flex parent gives it
+        /// exactly `n`.
         #[must_use]
         pub fn fixed_width(self, n: u32) -> Self;
 
@@ -3139,134 +3116,194 @@ pub mod layout {
         /// A zero weight is rejected when the layout is applied.
         #[must_use]
         pub fn flex_vertical(self, weight: u32) -> Self;
+    }
 
-        /// Set the main-axis gap between children.
-        #[must_use]
-        pub fn gap(self, n: u32) -> Self;
+    impl Layout {
+        /// Column layout with measured sizing on both axes.
+        pub fn column() -> Self;
 
-        /// Set height sizing strategy directly.
-        #[must_use]
-        pub fn height(self, sizing: Sizing) -> Self;
-
-        /// Set the maximum outer height.
-        #[must_use]
-        pub fn max_height(self, n: u32) -> Self;
-
-        /// Set the maximum outer width.
-        #[must_use]
-        pub fn max_width(self, n: u32) -> Self;
-
-        /// Bound the outer width by a fraction of the parent's width budget.
-        #[must_use]
-        pub fn max_width_fraction(self, fraction: Fraction) -> Self;
-
-        /// Set the minimum outer height.
-        #[must_use]
-        pub fn min_height(self, n: u32) -> Self;
-
-        /// Set the minimum outer width.
-        #[must_use]
-        pub fn min_width(self, n: u32) -> Self;
-
-        /// Set the horizontal measurement overflow policy.
-        #[must_use]
-        pub fn overflow_x(self, policy: MeasureOverflow) -> Self;
-
-        /// Set the vertical measurement overflow policy.
-        #[must_use]
-        pub fn overflow_y(self, policy: MeasureOverflow) -> Self;
-
-        /// Set padding edges.
-        #[must_use]
-        pub fn padding(self, edges: Edges) -> Self;
+        /// Fill available space with flex sizing on both axes.
+        pub fn fill() -> Self;
 
         /// Row layout with measured sizing on both axes.
         pub fn row() -> Self;
 
         /// Validate this layout configuration.
         pub fn validate(&self) -> Result<(), LayoutValidationError>;
+    }
 
-        /// Set width sizing strategy directly.
+    impl Layout {
+        /// Set the field `align_horizontal`.
         #[must_use]
-        pub fn width(self, sizing: Sizing) -> Self;
+        pub fn align_horizontal(self, value: Align) -> Self;
+
+        /// Set the field `align_vertical`.
+        #[must_use]
+        pub fn align_vertical(self, value: Align) -> Self;
+
+        /// Set the field `center_natural`.
+        #[must_use]
+        pub fn center_natural(self, value: bool) -> Self;
+
+        /// Set the field `direction`.
+        #[must_use]
+        pub fn direction(self, value: Direction) -> Self;
+
+        /// Set the field `gap`.
+        #[must_use]
+        pub fn gap(self, value: u32) -> Self;
+
+        /// Set the field `height`.
+        #[must_use]
+        pub fn height(self, value: Sizing) -> Self;
+
+        /// Set the bound `max_height`.
+        #[must_use]
+        pub fn max_height(self, value: u32) -> Self;
+
+        /// Set the bound `max_width`.
+        #[must_use]
+        pub fn max_width(self, value: u32) -> Self;
+
+        /// Set the bound `max_width_fraction`.
+        #[must_use]
+        pub fn max_width_fraction(self, value: Fraction) -> Self;
+
+        /// Set the bound `min_height`.
+        #[must_use]
+        pub fn min_height(self, value: u32) -> Self;
+
+        /// Set the bound `min_width`.
+        #[must_use]
+        pub fn min_width(self, value: u32) -> Self;
+
+        /// Set the field `overflow_x`.
+        #[must_use]
+        pub fn overflow_x(self, value: MeasureOverflow) -> Self;
+
+        /// Set the field `overflow_y`.
+        #[must_use]
+        pub fn overflow_y(self, value: MeasureOverflow) -> Self;
+
+        /// Set the field `padding`.
+        #[must_use]
+        pub fn padding(self, value: Edges) -> Self;
+
+        /// Set the field `width`.
+        #[must_use]
+        pub fn width(self, value: Sizing) -> Self;
     }
 
     /// Persistent parent constraints applied after the widget's base layout.
     ///
-    /// `None` inherits a field. For optional bounds, `Some(None)` clears the bound.
+    /// Each setter sets one field of the widget's [`Layout`]. The widget
+    /// keeps every field that is not set. A bound can be set, but not
+    /// lifted.
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-    pub struct LayoutOverride {
-        /// Override for [`Layout::direction`].
-        pub direction: Option<Direction>,
-        /// Override for [`Layout::width`].
-        pub width: Option<Sizing>,
-        /// Override for [`Layout::height`].
-        pub height: Option<Sizing>,
-        /// Override for [`Layout::min_width`].
-        pub min_width: Option<Option<u32>>,
-        /// Override for [`Layout::max_width`].
-        pub max_width: Option<Option<u32>>,
-        /// Override for [`Layout::max_width_fraction`].
-        pub max_width_fraction: Option<Option<Fraction>>,
-        /// Override for [`Layout::min_height`].
-        pub min_height: Option<Option<u32>>,
-        /// Override for [`Layout::max_height`].
-        pub max_height: Option<Option<u32>>,
-        /// Override for [`Layout::overflow_x`].
-        pub overflow_x: Option<MeasureOverflow>,
-        /// Override for [`Layout::overflow_y`].
-        pub overflow_y: Option<MeasureOverflow>,
-        /// Override for [`Layout::padding`].
-        pub padding: Option<Edges>,
-        /// Override for [`Layout::gap`].
-        pub gap: Option<u32>,
-        /// Override for [`Layout::align_horizontal`].
-        pub align_horizontal: Option<Align>,
-        /// Override for [`Layout::align_vertical`].
-        pub align_vertical: Option<Align>,
-        /// Override for [`Layout::center_natural`].
-        pub center_natural: Option<bool>,
-    }
+    pub struct LayoutOverride {/* private fields */}
 
     impl LayoutOverride {
         /// Apply constraints and validate both the widget and resulting layout.
         pub fn apply(self, base: Layout) -> Result<Layout, LayoutValidationError>;
 
-        /// Set whether each child starts where its natural width would sit
-        /// centered, as [`Layout::center_natural`] does.
-        #[must_use]
-        pub fn center_natural(self, center: bool) -> Self;
+        /// Inherit every field from the widget.
+        pub fn new() -> Self;
+    }
 
-        /// Fix the outer height at `value`: set both height bounds, and measure the
-        /// height.
-        ///
-        /// A fixed axis is never a flex axis, so a flex parent gives it exactly
-        /// `value`.
+    impl LayoutOverride {
+        /// Center children both horizontally and vertically.
         #[must_use]
-        pub fn fixed_height(self, value: u32) -> Self;
+        pub fn align_center(self) -> Self;
 
-        /// Fix the outer width at `value`: set both width bounds, and measure the
-        /// width.
+        /// Fix the outer height at `n`: set both height bounds, and measure
+        /// the height.
         ///
-        /// A fixed axis is never a flex axis, so a flex parent gives it exactly
-        /// `value`.
+        /// A fixed axis is never a flex axis, so a flex parent gives it
+        /// exactly `n`.
         #[must_use]
-        pub fn fixed_width(self, value: u32) -> Self;
+        pub fn fixed_height(self, n: u32) -> Self;
+
+        /// Fix the outer width at `n`: set both width bounds, and measure
+        /// the width.
+        ///
+        /// A fixed axis is never a flex axis, so a flex parent gives it
+        /// exactly `n`.
+        #[must_use]
+        pub fn fixed_width(self, n: u32) -> Self;
 
         /// Set width to flex with the provided weight.
         ///
-        /// A zero weight is rejected when the override is applied.
+        /// A zero weight is rejected when the layout is applied.
         #[must_use]
         pub fn flex_horizontal(self, weight: u32) -> Self;
 
         /// Set height to flex with the provided weight.
         ///
-        /// A zero weight is rejected when the override is applied.
+        /// A zero weight is rejected when the layout is applied.
         #[must_use]
         pub fn flex_vertical(self, weight: u32) -> Self;
+    }
 
-        /// Inherit every widget field.
-        pub fn new() -> Self;
+    impl LayoutOverride {
+        /// Set the field `align_horizontal`.
+        #[must_use]
+        pub fn align_horizontal(self, value: Align) -> Self;
+
+        /// Set the field `align_vertical`.
+        #[must_use]
+        pub fn align_vertical(self, value: Align) -> Self;
+
+        /// Set the field `center_natural`.
+        #[must_use]
+        pub fn center_natural(self, value: bool) -> Self;
+
+        /// Set the field `direction`.
+        #[must_use]
+        pub fn direction(self, value: Direction) -> Self;
+
+        /// Set the field `gap`.
+        #[must_use]
+        pub fn gap(self, value: u32) -> Self;
+
+        /// Set the field `height`.
+        #[must_use]
+        pub fn height(self, value: Sizing) -> Self;
+
+        /// Set the bound `max_height`.
+        #[must_use]
+        pub fn max_height(self, value: u32) -> Self;
+
+        /// Set the bound `max_width`.
+        #[must_use]
+        pub fn max_width(self, value: u32) -> Self;
+
+        /// Set the bound `max_width_fraction`.
+        #[must_use]
+        pub fn max_width_fraction(self, value: Fraction) -> Self;
+
+        /// Set the bound `min_height`.
+        #[must_use]
+        pub fn min_height(self, value: u32) -> Self;
+
+        /// Set the bound `min_width`.
+        #[must_use]
+        pub fn min_width(self, value: u32) -> Self;
+
+        /// Set the field `overflow_x`.
+        #[must_use]
+        pub fn overflow_x(self, value: MeasureOverflow) -> Self;
+
+        /// Set the field `overflow_y`.
+        #[must_use]
+        pub fn overflow_y(self, value: MeasureOverflow) -> Self;
+
+        /// Set the field `padding`.
+        #[must_use]
+        pub fn padding(self, value: Edges) -> Self;
+
+        /// Set the field `width`.
+        #[must_use]
+        pub fn width(self, value: Sizing) -> Self;
     }
 
     impl From<Layout> for LayoutOverride {}

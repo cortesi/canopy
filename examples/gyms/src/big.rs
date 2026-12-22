@@ -18,7 +18,7 @@ use canopy::{
     derive_commands,
     error::{Error, Result},
     geom::{Line, Rect, Size},
-    layout::{Align, Direction, Edges, Layout, LayoutOverride, ScrollOp, Sizing},
+    layout::{Align, Direction, Edges, Layout, LayoutOverride, ScrollOp},
     render::Render,
     style::{Attr, Color, Drift, GradientSpec, GradientStop, Paint, StyleRules, themes::Palette},
 };
@@ -710,17 +710,11 @@ impl BigGym {
         // extent takes no share of the flexible space.
         let mut area = LayoutOverride::new();
         area = match state.width {
-            Some(width) => LayoutOverride {
-                width: Some(Sizing::Measure),
-                ..area.fixed_width(width + 2)
-            },
+            Some(width) => area.fixed_width(width + 2),
             None => area.flex_horizontal(1),
         };
         area = match state.height {
-            Some(height) => LayoutOverride {
-                height: Some(Sizing::Measure),
-                ..area.fixed_height(height + 2)
-            },
+            Some(height) => area.fixed_height(height + 2),
             None => area.flex_vertical(1),
         };
         c.set_layout_override(nodes.frame, area)?;
@@ -790,12 +784,9 @@ impl Widget for BigGym {
         // width.
         c.set_layout_override(
             panel,
-            LayoutOverride {
-                width: Some(Sizing::Measure),
-                ..LayoutOverride::new()
-                    .fixed_width(SETTINGS_WIDTH)
-                    .flex_vertical(1)
-            },
+            LayoutOverride::new()
+                .fixed_width(SETTINGS_WIDTH)
+                .flex_vertical(1),
         )?;
         let settings = c.add_child(
             panel,

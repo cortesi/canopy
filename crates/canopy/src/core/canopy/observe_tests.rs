@@ -392,10 +392,10 @@ fn a_change_of_the_content_alone_polls() -> Result<()> {
     let surface = resized.surface;
     resized.canopy.core.set_layout_override(
         surface,
-        LayoutOverride {
-            padding: Some(Edges::all(1)),
-            ..LayoutOverride::new().flex_horizontal(1).fixed_height(3)
-        },
+        LayoutOverride::new()
+            .flex_horizontal(1)
+            .fixed_height(3)
+            .padding(Edges::all(1)),
     )?;
     assert_eq!(resized.turn(TurnInput::Prepare)?, 1);
     Ok(())

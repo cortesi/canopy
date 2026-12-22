@@ -85,18 +85,15 @@ impl Dialog {
             Some(title) => Frame::new().with_title(title.clone()),
             None => Frame::new(),
         };
-        let max_width = self.max_width;
+        let mut size = LayoutOverride::new()
+            .width(Sizing::Measure)
+            .height(Sizing::Measure);
+        if let Some(width) = self.max_width {
+            size = size.max_width(width);
+        }
         let dialog = ctx.add_child(parent, self)?;
         let frame = ctx.add_slot::<FrameSlot>(dialog, frame)?;
-        ctx.set_layout_override(
-            frame,
-            LayoutOverride {
-                width: Some(Sizing::Measure),
-                height: Some(Sizing::Measure),
-                max_width: max_width.map(Some),
-                ..LayoutOverride::new()
-            },
-        )?;
+        ctx.set_layout_override(frame, size)?;
         let body = ctx.add_child(frame, body)?;
         Ok((dialog, body))
     }

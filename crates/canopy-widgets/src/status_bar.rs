@@ -91,28 +91,12 @@ impl Widget for StatusBar {
         // The left zone gives up columns first; the right zone keeps what its
         // widgets measure.
         let left = context.add_child(root, Container::new(Layout::row()).with_name("left"))?;
-        context.set_layout_override(
-            left,
-            LayoutOverride {
-                width: Some(Sizing::Flex(1)),
-                min_width: Some(None),
-                max_width: Some(None),
-                ..LayoutOverride::new()
-            },
-        )?;
+        context.set_layout_override(left, LayoutOverride::new().flex_horizontal(1))?;
         let right = context.add_child(
             root,
             Container::new(Layout::row().gap(HINT_GAP)).with_name("right"),
         )?;
-        context.set_layout_override(
-            right,
-            LayoutOverride {
-                width: Some(Sizing::Measure),
-                min_width: Some(None),
-                max_width: Some(None),
-                ..LayoutOverride::new()
-            },
-        )?;
+        context.set_layout_override(right, LayoutOverride::new().width(Sizing::Measure))?;
         for widget in mem::take(&mut self.left) {
             let child = context.create_detached_boxed(widget)?;
             context.attach(left, child)?;

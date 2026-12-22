@@ -349,10 +349,10 @@ impl Widget for Padded {
     fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
         let child = self.0.take().expect("child");
         let node = ctx.add_child(ctx.node_id(), child)?;
-        let padded = LayoutOverride {
-            padding: Some(Edges::all(1)),
-            ..LayoutOverride::new().flex_horizontal(1).flex_vertical(1)
-        };
+        let padded = LayoutOverride::new()
+            .flex_horizontal(1)
+            .flex_vertical(1)
+            .padding(Edges::all(1));
         ctx.set_layout_override(node, padded)
     }
 }

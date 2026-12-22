@@ -111,15 +111,12 @@ impl DemoShell {
         })?;
         // The cap sits on the root, so help, notices, and modals such as
         // inspectors share the simulated terminal with the gym.
-        let root = c.root_id();
-        c.set_layout_override(
-            root,
-            LayoutOverride {
-                max_width: Some((self.view == 1).then_some(40)),
-                max_height: Some((self.view == 2).then_some(12)),
-                ..LayoutOverride::new()
-            },
-        )?;
+        let cap = match self.view {
+            1 => LayoutOverride::new().max_width(40),
+            2 => LayoutOverride::new().max_height(12),
+            _ => LayoutOverride::new(),
+        };
+        c.set_layout_override(c.root_id(), cap)?;
         self.close_view(c)
     }
 
@@ -151,14 +148,7 @@ impl Widget for DemoShell {
             let content = c.add_child(c.node_id(), Container::column().with_name("gym_content"))?;
             let node = c.create_detached_boxed(app)?;
             c.attach(content, node)?;
-            c.set_layout_override(
-                node,
-                LayoutOverride {
-                    min_width: Some(None),
-                    max_width: Some(None),
-                    ..flex_row(1)
-                },
-            )?;
+            c.set_layout_override(node, flex_row(1))?;
             c.add_child(
                 content,
                 StatusBar::new()

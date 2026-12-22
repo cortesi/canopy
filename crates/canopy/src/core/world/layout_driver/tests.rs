@@ -552,10 +552,7 @@ fn no_overlaps_with_min_expansion() -> Result<()> {
     core.set_children(parent, vec![child1, child2])?;
     attach_root_child(&mut core, parent)?;
     core.set_layout_of(parent, Layout::row().flex_horizontal(1))?;
-    let flex_min = LayoutOverride {
-        min_width: Some(Some(10)),
-        ..LayoutOverride::new().flex_horizontal(1)
-    };
+    let flex_min = LayoutOverride::new().flex_horizontal(1).min_width(10);
     core.set_layout_override(child1, flex_min)?;
     core.set_layout_override(child2, flex_min)?;
     core.update_layout(Size::new(5, 5))?;
@@ -1103,37 +1100,16 @@ fn invalid_override_merge_and_refresh_preserve_previous_layout() -> Result<()> {
     let mut core = Core::new();
     let node = core.create_detached(LayoutWidget(Layout::column().max_height(4)))?;
     let before = core.nodes[node].layout;
-    assert!(
-        core.set_layout_override(
-            node,
-            LayoutOverride {
-                min_height: Some(Some(5)),
-                ..LayoutOverride::new()
-            }
-        )
-        .is_err()
-    );
+    let too_tall = LayoutOverride::new().min_height(5);
+    assert!(core.set_layout_override(node, too_tall).is_err());
     assert_eq!(core.nodes[node].layout, before);
     assert_eq!(core.nodes[node].layout_override, LayoutOverride::new());
-    core.set_layout_override(
-        node,
-        LayoutOverride {
-            min_height: Some(Some(5)),
-            max_height: Some(None),
-            ..LayoutOverride::new()
-        },
-    )?;
-    assert_eq!(core.nodes[node].layout.max_height, None);
-    core.set_layout_override(
-        node,
-        LayoutOverride {
-            min_height: Some(Some(5)),
-            max_height: Some(None),
-            gap: Some(2),
-            ..LayoutOverride::new()
-        },
-    )?;
-    assert_eq!(core.nodes[node].layout_override.padding, None);
+    let taller = LayoutOverride::new().min_height(5).max_height(6);
+    core.set_layout_override(node, taller)?;
+    assert_eq!(core.nodes[node].layout.max_height, Some(6));
+    // The next override replaces the last one, so the widget's bound returns.
+    core.set_layout_override(node, LayoutOverride::new().gap(2))?;
+    assert_eq!(core.nodes[node].layout, before.gap(2));
     let before = core.nodes[node].layout;
     let base = core.nodes[node].base_layout;
     let mut slot = core.nodes[node].widget.borrow_mut();
@@ -1202,13 +1178,7 @@ fn structural_failure_restores_layout_base_and_override() -> Result<()> {
 fn refreshed_base_must_remain_valid_after_parent_constraints() -> Result<()> {
     let mut core = Core::new();
     let node = core.create_detached(LayoutWidget(Layout::column().max_height(10)))?;
-    core.set_layout_override(
-        node,
-        LayoutOverride {
-            min_height: Some(Some(5)),
-            ..LayoutOverride::new()
-        },
-    )?;
+    core.set_layout_override(node, LayoutOverride::new().min_height(5))?;
     let base = core.nodes[node].base_layout;
     let layout = core.nodes[node].layout;
     let mut slot = core.nodes[node].widget.borrow_mut();

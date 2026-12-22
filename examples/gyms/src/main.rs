@@ -10,7 +10,7 @@ use canopy::{
     Canopy, CanopyBuilder, Register, Widget,
     error::{Error, Result},
     input::key::Key,
-    layout::{LayoutOverride, Sizing},
+    layout::LayoutOverride,
     style::{AttrSet, PartialStyle, StyleRules, themes::Palette},
     terminal::{InterruptPolicy, RunOptions},
 };
@@ -130,24 +130,17 @@ mod tests;
 
 /// Override a column child to fill the width at a fixed outer height.
 pub(crate) fn fixed_row(height: u32) -> LayoutOverride {
-    LayoutOverride {
-        height: Some(Sizing::Measure),
-        ..LayoutOverride::new()
-            .flex_horizontal(1)
-            .fixed_height(height)
-    }
+    LayoutOverride::new()
+        .flex_horizontal(1)
+        .fixed_height(height)
 }
 
 /// Override a column child to fill the width and share the remaining height by
-/// `weight`, without height bounds.
+/// `weight`.
 pub(crate) fn flex_row(weight: u32) -> LayoutOverride {
-    LayoutOverride {
-        min_height: Some(None),
-        max_height: Some(None),
-        ..LayoutOverride::new()
-            .flex_horizontal(1)
-            .flex_vertical(weight)
-    }
+    LayoutOverride::new()
+        .flex_horizontal(1)
+        .flex_vertical(weight)
 }
 
 /// Shared CLI flags for every demo.

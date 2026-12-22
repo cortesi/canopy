@@ -234,13 +234,7 @@ impl Widget for SearchBar {
             // two query cells, and the caret before the status takes the
             // remainder.
             let field_min_width = text::width(&spec.prompt).saturating_add(3);
-            ctx.set_layout_override(
-                field,
-                LayoutOverride {
-                    min_width: Some(Some(field_min_width)),
-                    ..LayoutOverride::new()
-                },
-            )?;
+            ctx.set_layout_override(field, LayoutOverride::new().min_width(field_min_width))?;
             let status = ctx.add_child(node, Status::default())?;
             ctx.set_hidden(node, true)?;
             Ok(Parts { field, status })
