@@ -12,8 +12,7 @@ mod tests;
 
 pub use binding_list::BindingList;
 use canopy::{
-    Context, ContextExt, EventOutcome, NodeId, NodeName, TypedId, ViewContext, ViewContextExt,
-    Widget,
+    Context, EventOutcome, NodeId, NodeName, TypedId, ViewContext, Widget,
     commands::CommandTarget,
     derive_commands,
     error::{Error, Result},
@@ -153,7 +152,7 @@ impl Help {
             return self.search_cancelled(context);
         }
         let list = self.parts()?.list;
-        context.set_focus(list.into())?;
+        context.set_focus(list)?;
         Ok(())
     }
 
@@ -162,7 +161,7 @@ impl Help {
     pub fn search_cancelled(&mut self, context: &mut dyn Context) -> Result<()> {
         self.close_search(context)?;
         let list = self.parts()?.list;
-        context.set_focus(list.into())?;
+        context.set_focus(list)?;
         Ok(())
     }
 

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use canopy::{ContextExt, Register, error::Result, geom::Size, testing::harness::Harness};
+use canopy::{Register, error::Result, geom::Size, testing::harness::Harness};
 use canopy_markdown::{Markdown, ViewType};
 
 use super::{Mount, root_harness};

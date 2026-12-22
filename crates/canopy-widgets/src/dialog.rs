@@ -1,7 +1,7 @@
 //! A framed panel centred over the view.
 
 use canopy::{
-    Context, ContextExt, EventOutcome, NodeId, NodeName, TypedId, ViewContext, Widget,
+    Context, EventOutcome, NodeId, NodeName, TypedId, ViewContext, Widget,
     error::Result,
     input::Event,
     layout::{Direction, Edges, Layout, LayoutOverride, Sizing},
@@ -89,7 +89,7 @@ impl Dialog {
         let dialog = ctx.add_child(parent, self)?;
         let frame = ctx.add_slot::<FrameSlot>(dialog, frame)?;
         ctx.set_layout_override(
-            frame.into(),
+            frame,
             LayoutOverride {
                 width: Some(Sizing::Measure),
                 height: Some(Sizing::Measure),

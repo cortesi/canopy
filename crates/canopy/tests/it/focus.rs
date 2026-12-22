@@ -5,7 +5,7 @@ mod tests {
     use std::{cell::Cell, rc::Rc};
 
     use canopy::{
-        Canopy, CanopyBuilder, ContextExt, NodeId, NodeName, ViewContext, Widget,
+        Canopy, CanopyBuilder, NodeId, NodeName, ViewContext, Widget,
         error::Result,
         geom::Size,
         layout::Layout,
@@ -197,11 +197,11 @@ mod tests {
                 Layout::column().flex_horizontal(1).flex_vertical(1).into(),
             )?;
             context.set_layout_override(
-                first.into(),
+                first,
                 Layout::column().fixed_width(10).fixed_height(5).into(),
             )?;
-            context.set_layout_override(second.into(), Layout::fill().into())?;
-            context.set_focus(first.into())?;
+            context.set_layout_override(second, Layout::fill().into())?;
+            context.set_focus(first)?;
             Ok((first, second))
         })?;
 
@@ -209,7 +209,7 @@ mod tests {
         canopy.turn(TurnInput::Prepare)?;
         canopy.with_root_context(|context| {
             context.set_layout_override(
-                first.into(),
+                first,
                 Layout::column().fixed_width(10).fixed_height(0).into(),
             )
         })?;

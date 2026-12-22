@@ -1,5 +1,5 @@
 use canopy::{
-    CanopyBuilder, Context, ContextExt, ViewContext, Widget,
+    CanopyBuilder, Context, ViewContext, Widget,
     error::Result,
     geom::{Line, Size},
     layout::{CanvasContext, Layout, MeasureConstraints, Measurement},
@@ -126,7 +126,7 @@ impl Widget for FrameGym {
         let pattern_id = c.add_slot::<PatternSlot>(frame_id, TestPattern::new())?;
 
         c.set_layout_override(c.node_id(), Layout::fill().into())?;
-        c.set_layout_override(pattern_id.into(), Layout::fill().into())?;
+        c.set_layout_override(pattern_id, Layout::fill().into())?;
         Ok(())
     }
 }

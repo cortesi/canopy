@@ -142,7 +142,7 @@ mod tests {
     use std::{cell::RefCell, rc::Rc};
 
     use canopy::{
-        Context, ContextExt,
+        Context,
         geom::{Point, Rect},
         style::Color,
         testing::harness::Harness,

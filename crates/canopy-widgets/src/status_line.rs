@@ -240,7 +240,7 @@ impl Widget for StatusLine {
 mod tests {
     use std::{cell::Cell, rc::Rc};
 
-    use canopy::{Context, ContextExt, geom::Size, testing::harness::Harness};
+    use canopy::{Context, geom::Size, testing::harness::Harness};
 
     use super::*;
 

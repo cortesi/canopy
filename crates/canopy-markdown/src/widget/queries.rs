@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use canopy::{ViewContext, ViewContextExt, commands::ArgValue, error::Result};
+use canopy::{ViewContext, commands::ArgValue, error::Result};
 
 use super::{Markdown, ReaderPosition};
 use crate::{

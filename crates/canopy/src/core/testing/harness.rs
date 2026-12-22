@@ -12,7 +12,7 @@ use tokio::time::sleep_until;
 
 use super::buf::BufTest;
 use crate::{
-    Canopy, CanopyBuilder, Context, ContextExt, NodeId, Register, Setup, TypedId, ViewContextExt,
+    Canopy, CanopyBuilder, Context, NodeId, Register, Setup, TypedId,
     core::{canopy::TurnSelector, termbuf::TermBuf},
     error::{Error, Result},
     geom::Size,
@@ -75,9 +75,7 @@ impl<W: Widget + 'static> HarnessBuilder<W> {
     }
 
     /// Turn motion on, as a terminal adapter does. The harness keeps every
-    /// cell at rest otherwise, and
-    /// [`ViewContext::motion_active`](crate::ViewContext::motion_active) is
-    /// false.
+    /// cell at rest otherwise, and `ViewContext::motion_active` is false.
     #[must_use]
     pub fn motion(mut self, motion: bool) -> Self {
         self.motion = motion;

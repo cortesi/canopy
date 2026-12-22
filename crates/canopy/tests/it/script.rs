@@ -5,8 +5,8 @@ mod tests {
     use std::{cell::Cell, fs, path::Path, rc::Rc};
 
     use canopy::{
-        Canopy, CanopyBuilder, CommandArg, Context, ContextExt, EventOutcome, NodeId, Register,
-        Setup, ViewContext, Widget,
+        Canopy, CanopyBuilder, CommandArg, Context, EventOutcome, NodeId, Register, Setup,
+        ViewContext, Widget,
         commands::ArgValue,
         derive_commands,
         error::{Error, Result, ScriptErrorKind},
@@ -107,9 +107,9 @@ mod tests {
         fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
             let left = ctx.add_child(ctx.node_id(), ApiLeaf::new())?;
             let right = ctx.add_child(ctx.node_id(), ApiLeaf::new())?;
-            ctx.set_layout_override(left.into(), Layout::fill().into())?;
-            ctx.set_layout_override(right.into(), Layout::fill().into())?;
-            ctx.set_focus(left.into())?;
+            ctx.set_layout_override(left, Layout::fill().into())?;
+            ctx.set_layout_override(right, Layout::fill().into())?;
+            ctx.set_focus(left)?;
             Ok(())
         }
     }

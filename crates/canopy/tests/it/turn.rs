@@ -6,8 +6,7 @@ mod tests {
     use std::{sync::Arc, time::Duration};
 
     use canopy::{
-        Canopy, CanopyBuilder, Context, ContextExt, EventOutcome, TypedId, ViewContext,
-        ViewContextExt, Widget,
+        Canopy, CanopyBuilder, Context, EventOutcome, TypedId, ViewContext, Widget,
         commands::ArgValue,
         error::{Error, Result},
         geom::{Line, PointI32, Size},
@@ -108,7 +107,7 @@ mod tests {
         canopy.set_screen_size(Size::new(8, 3))?;
         assert!(canopy.turn(TurnInput::Prepare)?.frame.is_some());
         canopy.with_root_view(|ctx| {
-            assert!(ctx.view_of(widget.into()).is_some());
+            assert!(ctx.view_of(widget).is_some());
             ctx.with_widget(widget, |widget: &TextWidget| {
                 assert_eq!(widget.text, "visible");
                 Ok(())
@@ -286,7 +285,7 @@ mod tests {
                 return Ok(EventOutcome::Ignore);
             };
             if *pressed == 'h' {
-                ctx.set_hidden(self.top.expect("mounted").into(), true)?;
+                ctx.set_hidden(self.top.expect("mounted"), true)?;
             } else if *pressed == 'c' {
                 self.keys += 1;
             } else {

@@ -10,7 +10,7 @@
 use std::{cell::RefCell, iter, mem, ops::Range, rc::Rc};
 
 use canopy::{
-    Context, ContextExt, NodeId, NodeName, TypedId, ViewContext, ViewContextExt, Widget,
+    Context, NodeId, NodeName, TypedId, ViewContext, Widget,
     commands::CommandTarget,
     error::Result,
     geom::Rect,
@@ -630,7 +630,7 @@ pub(super) fn open(reader: &mut Markdown, ctx: &mut dyn Context, opening: Openin
         }
         Ok(())
     })?;
-    ctx.set_focus(editor.into())?;
+    ctx.set_focus(editor)?;
     reader.update_chrome(ctx)
 }
 
@@ -716,7 +716,7 @@ pub(super) fn layout_parts(reader: &Markdown, ctx: &mut dyn Context) -> Result<(
         || Layout::column().flex_horizontal(1),
         |width| Layout::column().fixed_width(width.saturating_add(1)),
     );
-    ctx.set_layout_override(slot.editor.into(), editor.into())?;
+    ctx.set_layout_override(slot.editor, editor.into())?;
     ctx.set_layout_override(bar, Layout::fill().fixed_width(inset).into())?;
     ctx.set_hidden(bar, inset == 0)?;
     Ok(())

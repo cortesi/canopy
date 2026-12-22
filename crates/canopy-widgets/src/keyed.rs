@@ -7,7 +7,7 @@ use std::{
 };
 
 use canopy::{
-    Context, ContextExt, NodeId, TypedId, Widget,
+    Context, NodeId, TypedId, Widget,
     error::{Error, Result},
 };
 
@@ -81,7 +81,7 @@ where
     ///
     /// Errors restore structure and leave this collection unchanged. Mutations
     /// performed by `create` and `update` have the rollback limits documented
-    /// by [`Context::edit_structure`], including retained widget state and
+    /// by `Context::edit_structure`, including retained widget state and
     /// external effects.
     pub fn reconcile<I, C, U>(
         &mut self,
@@ -147,12 +147,8 @@ where
                 (!seen.contains(key)).then(|| key.clone())
             })
             .collect();
-        let mut input = Some((planned_map, candidates));
-        let mut output = None;
-        ctx.edit_structure(&mut |ctx| {
-            let (mut working_map, candidates) = input
-                .take()
-                .ok_or_else(|| Error::Internal("reconcile edit ran twice".into()))?;
+        let (map, ordered) = ctx.edit_structure(|ctx| {
+            let mut working_map = planned_map;
             for (key, widget) in candidates {
                 let typed_id = ctx.create_detached(widget)?;
                 working_map.insert(key, typed_id);
@@ -164,8 +160,7 @@ where
                     .get(key)
                     .copied()
                     .ok_or_else(|| Error::Internal("reconcile candidate missing".into()))?;
-                let node_id = NodeId::from(typed_id);
-                if ctx.type_id_of(node_id) != Some(expected_type) {
+                if ctx.type_id_of(typed_id) != Some(expected_type) {
                     return Err(Error::Invalid(
                         "keyed child became stale during update".into(),
                     ));
@@ -178,15 +173,13 @@ where
                 let Some(typed_id) = working_map.remove(key) else {
                     continue;
                 };
-                let node_id = NodeId::from(typed_id);
-                if ctx.type_id_of(node_id).is_some() {
-                    ctx.remove_subtree(node_id)?;
+                if ctx.type_id_of(typed_id).is_some() {
+                    ctx.remove_subtree(typed_id)?;
                 }
             }
 
             for typed_id in &ordered {
-                let node_id = NodeId::from(*typed_id);
-                if ctx.type_id_of(node_id) != Some(expected_type) {
+                if ctx.type_id_of(*typed_id) != Some(expected_type) {
                     return Err(Error::Invalid(
                         "keyed child became stale before commit".into(),
                     ));
@@ -206,12 +199,9 @@ where
             }
             let ordered_nodes = ordered.iter().map(|id| NodeId::from(*id)).collect();
             ctx.set_children(parent, ordered_nodes)?;
-            output = Some((working_map, ordered));
-            Ok(())
+            Ok((working_map, ordered))
         })?;
 
-        let (map, ordered) =
-            output.ok_or_else(|| Error::Internal("reconcile edit never ran".into()))?;
         self.map = map;
         self.order = desired;
         Ok(ordered)
@@ -352,7 +342,7 @@ mod tests {
                     |key| Ok(Leaf::new(key, &log)),
                     |key, id, ctx| {
                         if *key == "a" {
-                            ctx.set_hidden(id.into(), true).map(|_| ())
+                            ctx.set_hidden(id, true).map(|_| ())
                         } else {
                             Err(Error::Invalid("update failure".into()))
                         }

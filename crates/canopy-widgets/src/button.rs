@@ -88,7 +88,7 @@ impl ButtonLook {
 /// however an application prefers. A modal that admits only its own framework
 /// group must bind activation in that group.
 ///
-/// The button posts its action with [`Context::post`], so the action runs once
+/// The button posts its action with `Context::post`, so the action runs once
 /// the press has returned. It can then close a modal around the button, or
 /// remove the button. User activation of a disabled action is consumed without
 /// posting. Calling [`Button::press`] directly posts the action as well: the
@@ -407,7 +407,7 @@ fn names_grapheme(grapheme: &str, accelerator: char) -> bool {
 #[cfg(test)]
 mod tests {
     use canopy::{
-        ContextExt, NodeId, Register, Setup, ViewContextExt,
+        NodeId, Register, Setup,
         commands::{CommandError, CommandTarget},
         error::Error,
         geom::PointI32,

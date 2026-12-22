@@ -2,7 +2,7 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use canopy::{ContextExt, error::Result, geom::Size, input::key::Key, testing::harness::Harness};
+use canopy::{error::Result, geom::Size, input::key::Key, testing::harness::Harness};
 use canopy_markdown::Markdown;
 use canopy_widgets::Root;
 

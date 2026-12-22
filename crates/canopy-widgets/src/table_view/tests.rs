@@ -79,7 +79,7 @@ fn mounted_default_keys_scroll_one_body_and_keep_chrome_fixed() -> Result<()> {
     h.render()?;
     with(&mut h, |v, c| {
         assert_eq!(v.cursor_index(), Some((12, 2)));
-        let body = c.view_of(v.body.unwrap().into()).unwrap();
+        let body = c.view_of(v.body.unwrap()).unwrap();
         assert!(body.scroll.x > 0);
         assert!(body.scroll.y > 0);
         assert_eq!(c.children_of(c.node_id()).len(), 1);
@@ -95,10 +95,7 @@ fn mounted_default_keys_scroll_one_body_and_keep_chrome_fixed() -> Result<()> {
     h.render()?;
     with(&mut h, |v, c| {
         assert_eq!(v.cursor_index(), Some((0, 0)));
-        assert_eq!(
-            c.view_of(v.body.unwrap().into()).unwrap().scroll,
-            Point::ZERO
-        );
+        assert_eq!(c.view_of(v.body.unwrap()).unwrap().scroll, Point::ZERO);
         Ok(())
     })?;
     Ok(())
@@ -208,7 +205,7 @@ fn publishing_reconciles_keys_selection_top_row_and_rejects_stale_data() -> Resu
         .unwrap(),
     );
     with(&mut h, |v, c| {
-        let old_top = c.view_of(v.body.unwrap().into()).unwrap().scroll.y;
+        let old_top = c.view_of(v.body.unwrap()).unwrap().scroll.y;
         let old_key = v.table.data().rows()[old_top as usize].key.clone();
         v.publish(c, replacement)?;
         assert_eq!(
@@ -218,7 +215,7 @@ fn publishing_reconciles_keys_selection_top_row_and_rejects_stale_data() -> Resu
                 column: "b".into()
             })
         );
-        let top = c.view_of(v.body.unwrap().into()).unwrap().scroll.y;
+        let top = c.view_of(v.body.unwrap()).unwrap().scroll.y;
         assert_eq!(v.table.data().rows()[top as usize].key, old_key);
         v.copy_selection(c, false)?;
         let TableEvent::Copy { text, revision, .. } = v.take_events(1).remove(0) else {
@@ -299,7 +296,7 @@ fn wheel_moves_view_without_moving_cursor() -> Result<()> {
     h.render()?;
     with(&mut h, |v, c| {
         assert_eq!(v.cursor_index(), Some((0, 0)));
-        assert_eq!(c.view_of(v.body.unwrap().into()).unwrap().scroll.y, 3);
+        assert_eq!(c.view_of(v.body.unwrap()).unwrap().scroll.y, 3);
         Ok(())
     })?;
     Ok(())
@@ -736,7 +733,7 @@ fn styled_wide_graphemes_controls_and_clipped_hits_preserve_full_copy() -> Resul
             panic!("copy")
         };
         assert_eq!(text, value);
-        c.scroll_node(v.body.unwrap().into(), ScrollOp::To(Point { x: 1, y: 0 }))?;
+        c.scroll_node(v.body.unwrap(), ScrollOp::To(Point { x: 1, y: 0 }))?;
         Ok(())
     })?;
     h.render()?;
@@ -759,7 +756,7 @@ fn geometry_publication_can_preserve_top_key_beyond_old_canvas_extent() -> Resul
     with(&mut h, |v, c| v.publish(c, prepared))?;
     h.render()?;
     with(&mut h, |v, c| {
-        let body = c.view_of(v.body.unwrap().into()).unwrap();
+        let body = c.view_of(v.body.unwrap()).unwrap();
         assert_eq!(
             v.table.data().rows()[body.scroll.y as usize].key.as_ref(),
             "r2",

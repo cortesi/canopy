@@ -5,8 +5,8 @@ mod tests {
     use std::{any::Any, cell::RefCell, collections::BTreeMap, marker::PhantomData};
 
     use canopy::{
-        Canopy, CanopyBuilder, CommandEnum, Context, ContextExt, NodeId, NodeName, Setup, TypedId,
-        ViewContext, ViewContextExt, Widget,
+        Canopy, CanopyBuilder, CommandEnum, Context, NodeId, NodeName, Setup, TypedId, ViewContext,
+        Widget,
         commands::{
             ArgValue, CommandArgs, CommandError, CommandNode, CommandResolution, CommandStatus,
             CommandTarget, CommandType, FromArgValue, ToArgValue,
@@ -77,7 +77,7 @@ mod tests {
         let branch_id = canopy.with_root_context(|context| {
             let leaf_id = context.create_detached(TestLeaf)?;
             let branch_id = context.create_detached(TestBranch)?;
-            context.set_children(branch_id.into(), vec![leaf_id.into()])?;
+            context.set_children(branch_id, vec![leaf_id.into()])?;
             context.set_children(context.node_id(), vec![branch_id.into()])?;
             Ok(branch_id)
         })?;
@@ -105,7 +105,7 @@ mod tests {
         let branch_id = canopy.with_root_context(|context| {
             let leaf_id = context.create_detached(TestLeaf)?;
             let branch_id = context.create_detached(TestBranch)?;
-            context.set_children(branch_id.into(), vec![leaf_id.into()])?;
+            context.set_children(branch_id, vec![leaf_id.into()])?;
             context.set_children(context.node_id(), vec![branch_id.into()])?;
             Ok(branch_id)
         })?;
@@ -151,10 +151,7 @@ mod tests {
             let first_leaf = context.create_detached(TestLeaf)?;
             let second_leaf = context.create_detached(TestLeaf)?;
             let branch_id = context.create_detached(TestBranch)?;
-            context.set_children(
-                branch_id.into(),
-                vec![first_leaf.into(), second_leaf.into()],
-            )?;
+            context.set_children(branch_id, vec![first_leaf.into(), second_leaf.into()])?;
             context.set_children(context.node_id(), vec![branch_id.into()])?;
             Ok((first_leaf, branch_id))
         })?;
@@ -385,7 +382,7 @@ mod tests {
                     enabled: true,
                 },
             )?;
-            ctx.set_focus(second.into())?;
+            ctx.set_focus(second)?;
             Ok((first, second))
         })?;
         let call = TargetCounter::call_increment(2);
@@ -436,7 +433,7 @@ mod tests {
             .with_root_context(|ctx| Ok(ctx.dispatch_exact(ctx.root_id(), &call)))?
             .unwrap_err();
         assert!(matches!(err, CommandError::WrongOwner { .. }));
-        app.with_root_context(|ctx| ctx.remove_subtree(second.into()))?;
+        app.with_root_context(|ctx| ctx.remove_subtree(second))?;
         let err = app
             .with_root_context(|ctx| Ok(ctx.dispatch(&exact)))?
             .unwrap_err();
@@ -508,7 +505,7 @@ mod tests {
         let mut app = named_app()?;
         let counter = app.with_root_context(|ctx| {
             let counter = ctx.add_child(ctx.node_id(), NamedCounter::new("renamed"))?;
-            ctx.set_focus(counter.into())?;
+            ctx.set_focus(counter)?;
             Ok(counter)
         })?;
         let call = NamedCounter::call_bump();
@@ -555,13 +552,13 @@ mod tests {
         let call = NamedCounter::call_bump();
         app.with_root_context(|ctx| {
             let counter = ctx.add_child(ctx.node_id(), NamedCounter::new("renamed"))?;
-            ctx.set_hidden(counter.into(), true)?;
+            ctx.set_hidden(counter, true)?;
             assert!(matches!(
                 ctx.dispatch(&call),
                 Err(CommandError::NoTarget { .. })
             ));
             // An exact target names its node outright.
-            assert_eq!(ctx.dispatch_exact(counter.into(), &call)?, ArgValue::Int(1));
+            assert_eq!(ctx.dispatch_exact(counter, &call)?, ArgValue::Int(1));
             Ok(())
         })
     }
@@ -574,11 +571,11 @@ mod tests {
             let impostor = ctx.add_child(ctx.node_id(), Impostor)?;
             ctx.add_child(ctx.node_id(), NamedCounter::new("renamed"))?;
             assert!(matches!(
-                ctx.dispatch_exact(impostor.into(), &call),
+                ctx.dispatch_exact(impostor, &call),
                 Err(CommandError::WrongOwner { .. })
             ));
             assert_eq!(ctx.dispatch(&call)?, ArgValue::Int(1));
-            ctx.dispatch_exact(impostor.into(), &Impostor::call_idle())?;
+            ctx.dispatch_exact(impostor, &Impostor::call_idle())?;
             Ok(())
         })
     }
@@ -665,7 +662,7 @@ mod tests {
         let (cups, plates) = app.with_root_context(|ctx| {
             let cups = ctx.add_child(ctx.node_id(), Tray::<Cup>::new())?;
             let plates = ctx.add_child(ctx.node_id(), Tray::<Plate>::new())?;
-            ctx.set_focus(plates.into())?;
+            ctx.set_focus(plates)?;
             Ok((cups, plates))
         })?;
         let (cups, plates) = (NodeId::from(cups), NodeId::from(plates));
@@ -752,7 +749,7 @@ mod tests {
         assert_eq!(taken(&harness.canopy, plates)?, 2);
 
         harness.canopy.with_root_context(|ctx| {
-            ctx.set_focus(plates.into())?;
+            ctx.set_focus(plates)?;
             Ok(())
         })?;
         harness.key('u')?;
@@ -849,7 +846,7 @@ mod tests {
             .build()?;
         let plates = harness.canopy.with_root_context(|ctx| {
             let plates = ctx.add_child(ctx.node_id(), Tray::<Plate>::new())?;
-            ctx.set_focus(plates.into())?;
+            ctx.set_focus(plates)?;
             Ok(plates)
         })?;
         // The binding matches at the plates, and its command goes to the cups.
@@ -1045,7 +1042,7 @@ mod tests {
         let error = app
             .with_root_context(|ctx| {
                 let refused = ctx.add_child(ctx.node_id(), other::documentation::Tray)?;
-                Ok(ctx.dispatch_exact(refused.into(), &Tray::<Cup>::call_take(1)))
+                Ok(ctx.dispatch_exact(refused, &Tray::<Cup>::call_take(1)))
             })?
             .unwrap_err();
         assert!(matches!(error, CommandError::UnregisteredType { .. }));

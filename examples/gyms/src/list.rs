@@ -1,6 +1,6 @@
 use canopy::{
-    CanopyBuilder, Context, ContextExt, NodeId, NodeName, Register, Setup, ViewContext,
-    ViewContextExt, Widget, derive_commands,
+    CanopyBuilder, Context, NodeId, NodeName, Register, Setup, ViewContext, Widget,
+    derive_commands,
     error::{Error, Result},
     geom::Size,
     layout::{CanvasContext, MeasureConstraints, Measurement},
@@ -167,7 +167,7 @@ impl ListGym {
         let list_id = lists
             .iter()
             .copied()
-            .find(|id| c.is_on_focus_path((*id).into()))
+            .find(|id| c.is_on_focus_path(*id))
             .or_else(|| lists.first().copied())
             .ok_or_else(|| Error::Invalid("list not initialized".into()))?;
         c.with_widget_mut(list_id, f)
@@ -234,7 +234,7 @@ impl Widget for ListGym {
     fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
         let root = c.node_id();
         let layout = c.add_child(root, Container::column())?;
-        let columns: NodeId = c.add_child(layout, Columns::new())?.into();
+        let columns = c.add_child(layout, Columns::new())?;
         c.set_layout_override(columns, flex_row(1))?;
         let list = Self::create_column(c)?;
         c.set_children(columns, vec![list])

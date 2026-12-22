@@ -1,5 +1,5 @@
 use canopy::{
-    Context, NodeId, Register, ViewContext, ViewContextExt,
+    Context, NodeId, Register, ViewContext,
     error::{Error, Result},
     geom::{Point, RectI32, Size},
     layout::{Layout, Sizing},

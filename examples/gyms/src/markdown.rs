@@ -3,8 +3,8 @@
 use std::{sync::Arc, time::Duration};
 
 use canopy::{
-    CanopyBuilder, Context, ContextExt, NodeName, Register, Setup, Widget, derive_commands,
-    error::Result, layout::Layout, style::themes, tree::ChildSlot,
+    CanopyBuilder, Context, NodeName, Register, Setup, Widget, derive_commands, error::Result,
+    layout::Layout, style::themes, tree::ChildSlot,
 };
 use canopy_markdown::{
     DocumentInput, FinishOutcome, Markdown, MarkdownOptions, Mode, ViewType,
@@ -214,7 +214,7 @@ impl MarkdownGym {
             ctx.node_id(),
             Markdown::new(FIXTURE.into(), self.options())?,
         )?;
-        ctx.set_layout_override(node.into(), flex_row(1))
+        ctx.set_layout_override(node, flex_row(1))
     }
     /// Return the most recent recorded action that `pick` accepts.
     fn last_action(&self, pick: impl Fn(&HostAction) -> Option<&String>) -> String {
@@ -547,7 +547,7 @@ impl Widget for MarkdownGym {
     fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
         let status =
             ctx.add_slot::<StatusSlot>(ctx.node_id(), Text::new("").with_style("markdown/status"))?;
-        ctx.set_layout_override(status.into(), fixed_row(1))?;
+        ctx.set_layout_override(status, fixed_row(1))?;
         self.mount_reader(ctx)?;
         self.show_status(ctx)
     }

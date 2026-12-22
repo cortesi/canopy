@@ -1,5 +1,5 @@
 use canopy::{
-    ContextExt, NodeId, ViewContextExt,
+    NodeId,
     error::{Error, Result},
     testing::harness::Harness,
     tree::FocusScope,
@@ -45,7 +45,7 @@ fn focused_list_index(harness: &mut Harness) -> Result<Option<usize>> {
     harness.with_root_widget_context(|_root: &mut ListGym, ctx| {
         Ok(ctx
             .descendants::<List<ListEntry>>(ctx.node_id())
-            .position(|id| ctx.is_on_focus_path(id.into())))
+            .position(|id| ctx.is_on_focus_path(id)))
     })
 }
 

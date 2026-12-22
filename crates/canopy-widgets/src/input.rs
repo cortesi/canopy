@@ -247,7 +247,7 @@ fn masked(text: &str) -> String {
 /// the field through stored command calls: [`Input::with_on_change`] runs with
 /// the new value appended after every edit, and [`Input::with_on_submit`] and
 /// [`Input::with_on_cancel`] take Enter and Esc. The field posts each call with
-/// [`Context::post`], so the call runs once the field's handler has returned,
+/// `Context::post`, so the call runs once the field's handler has returned,
 /// and the owner may read, change, or remove the field.
 pub struct Input {
     /// Text buffer for the input.
@@ -667,7 +667,7 @@ impl Widget for Input {
 #[cfg(test)]
 mod tests {
     use canopy::{
-        CanopyBuilder, EventOutcome, NodeId, Setup, ViewContextExt, Widget,
+        CanopyBuilder, EventOutcome, NodeId, Setup, Widget,
         error::Result,
         geom::Point,
         input::{Event, key},
@@ -917,7 +917,7 @@ mod tests {
 
     impl Widget for Owner {
         fn on_mount(&mut self, c: &mut dyn canopy::Context) -> Result<()> {
-            use canopy::{ContextExt, commands::CommandTarget};
+            use canopy::commands::CommandTarget;
             let owner = CommandTarget::Exact(c.node_id());
             let field = c.add_child(
                 c.node_id(),
@@ -926,7 +926,7 @@ mod tests {
                     .with_on_submit(Self::call_submit().with_target(owner))
                     .with_on_cancel(Self::call_cancel().with_target(owner)),
             )?;
-            c.set_focus(field.into())?;
+            c.set_focus(field)?;
             Ok(())
         }
     }
@@ -983,7 +983,6 @@ mod tests {
 
     #[test]
     fn edits_in_one_dispatch_arrive_in_order_with_their_own_values() -> Result<()> {
-        use canopy::{ContextExt, ViewContextExt};
         let mut harness = owned(Owner::default(), |setup| setup.add_commands::<Owner>())?;
         let field = the_field(&harness);
         let root = harness.canopy.root_id();
@@ -1038,13 +1037,13 @@ mod tests {
 
     impl Widget for Closer {
         fn on_mount(&mut self, c: &mut dyn canopy::Context) -> Result<()> {
-            use canopy::{ContextExt, commands::CommandTarget};
+            use canopy::commands::CommandTarget;
             let owner = CommandTarget::Exact(c.node_id());
             let field = c.add_child(
                 c.node_id(),
                 Input::new("").with_on_submit(Self::call_submit().with_target(owner)),
             )?;
-            c.set_focus(field.into())?;
+            c.set_focus(field)?;
             self.field = Some(field.into());
             Ok(())
         }
@@ -1068,7 +1067,6 @@ mod tests {
 
     impl Widget for Form {
         fn on_mount(&mut self, c: &mut dyn canopy::Context) -> Result<()> {
-            use canopy::ContextExt;
             for name in ["find_field", "replace_field"] {
                 c.add_child(c.node_id(), Input::new("abc").with_name(name))?;
             }

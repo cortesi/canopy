@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod tests {
-    use canopy::{CanopyBuilder, ContextExt, NodeId, Widget, commands::ArgValue, error::Result};
+    use canopy::{CanopyBuilder, NodeId, Widget, commands::ArgValue, error::Result};
 
     struct Marker;
     impl Widget for Marker {}
@@ -38,8 +38,8 @@ mod tests {
         "#;
         assert_eq!(canopy.eval_script(source)?, ArgValue::Bool(true));
         canopy.with_root_context(|ctx| {
-            ctx.edit_structure(&mut |ctx| {
-                let wrapper = NodeId::from(ctx.create_detached(Marker)?);
+            ctx.edit_structure(|ctx| {
+                let wrapper = ctx.create_detached(Marker)?;
                 ctx.detach(first_item)?;
                 ctx.attach(wrapper, first_item)?;
                 ctx.attach(first, wrapper)

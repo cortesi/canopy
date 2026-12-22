@@ -7,7 +7,7 @@
 //! configuration directory, and a factory that every launch mode shares.
 
 use canopy::{
-    Canopy, CanopyBuilder, Context, ContextExt, NodeName, Register, Setup, ViewContext, Widget,
+    Canopy, CanopyBuilder, Context, NodeName, Register, Setup, ViewContext, Widget,
     derive_commands,
     error::Result,
     layout::{Align, Direction, Layout},

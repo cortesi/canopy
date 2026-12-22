@@ -17,7 +17,7 @@ use super::{
     *,
 };
 use crate::{
-    Context, ContextExt, ViewContext, ViewContextExt,
+    Context, ViewContext,
     core::{
         context::{CoreContext, CoreViewContext},
         node::Lifecycle,

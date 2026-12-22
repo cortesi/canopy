@@ -8,7 +8,7 @@ use std::{
 };
 
 use canopy::{
-    Context, ContextExt, Widget,
+    Context, Widget,
     error::{Error, Result},
     runtime::{NoticePost, PollLifetime},
 };
@@ -27,7 +27,7 @@ use crate::{
 /// A change reaches the widget through a subscription. A widget can be busy
 /// when the store changes, such as when a host calls it and the call writes
 /// an option. The change then waits until the outermost dispatch completes,
-/// as [`ContextExt::with_widget_mut_or_post`] describes. An error of an
+/// as `Context::with_widget_mut_or_post` describes. An error of an
 /// apply that runs at once reaches the store, which shows it as a notice
 /// with the errors of the other subscribers. A waiting apply shows its own
 /// error as a notice.
@@ -163,8 +163,7 @@ mod tests {
     use std::{mem, time::Duration};
 
     use canopy::{
-        Context, ContextExt, NodeId, NodeName, Register, Setup, ViewContextExt, Widget,
-        derive_commands,
+        Context, NodeId, NodeName, Register, Setup, Widget, derive_commands,
         error::{Error, Result},
         input::key::KeyCode,
         runtime::{NoticeLevel, NoticePost, TurnInput},
@@ -355,7 +354,7 @@ mod tests {
                 .with_root_context(|context| {
                     let root = context.root_id();
                     let shower = context.add_child(root, Shower::new(&store))?;
-                    context.remove_subtree(shower.into())
+                    context.remove_subtree(shower)
                 })
                 .unwrap();
             // The newest follower's wake and subscriber wait for the next

@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use canopy::{
-    CanopyBuilder, Context, ContextExt, NodeName, Register, Setup, Widget, derive_commands,
-    error::Result, layout::Layout,
+    CanopyBuilder, Context, NodeName, Register, Setup, Widget, derive_commands, error::Result,
+    layout::Layout,
 };
 use canopy_markdown::{Markdown, MarkdownOptions, Mode};
 use canopy_widgets::{
@@ -152,7 +152,7 @@ impl Widget for BlocksGym {
     fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
         let status =
             ctx.add_slot::<StatusSlot>(ctx.node_id(), Text::new("").with_style("markdown/status"))?;
-        ctx.set_layout_override(status.into(), fixed_row(1))?;
+        ctx.set_layout_override(status, fixed_row(1))?;
         let options = MarkdownOptions {
             resting_mode: Mode::Interact,
             block_editor: Some(EditorConfig::new().with_mode(EditMode::Vi)),
@@ -161,7 +161,7 @@ impl Widget for BlocksGym {
         };
         let node =
             ctx.add_slot::<ReaderSlot>(ctx.node_id(), Markdown::new(self.text.clone(), options)?)?;
-        ctx.set_layout_override(node.into(), flex_row(1))?;
+        ctx.set_layout_override(node, flex_row(1))?;
         self.show_status(ctx)
     }
     fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {

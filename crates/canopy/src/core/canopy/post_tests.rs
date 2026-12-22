@@ -13,7 +13,7 @@ use super::*;
 use crate::{
     Context, Delivery, NodeName, ViewContext, WidgetStamp,
     commands::{self, CommandCall, CommandTarget},
-    core::{context::ContextExt, world::MAX_POSTED_CALLS},
+    core::world::MAX_POSTED_CALLS,
     derive_commands,
     error::{Error, NodeOperationKind, Result},
     geom::Size,
@@ -219,7 +219,7 @@ impl Host {
     #[command]
     fn catch_edit(&mut self, ctx: &mut dyn Context) -> Result<()> {
         self.log.push("catcher".into());
-        let _ignored = ctx.edit_structure(&mut |ctx| {
+        let _ignored: Result<()> = ctx.edit_structure(|ctx| {
             ctx.post(&Self::call_note("dropped".to_owned()))?;
             Err(Error::app("edit failed"))
         });

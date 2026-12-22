@@ -119,12 +119,12 @@ struct Roll {
 /// `big_text` layer, and a plain run paints the `text` part. The `text` part
 /// also paints the rest of the area. Gradients span the whole block of text.
 ///
-/// When the text changes and [`ViewContext::motion_active`] is true, the
+/// When the text changes and `ViewContext::motion_active` is true, the
 /// changed characters roll over 200 ms: the old glyph moves up out of its
 /// cells, and the new glyph moves in from below. Text rolls only when the old
 /// and the new text share a face, weight, scale, and line box; any other
 /// change shows at once. The position of the roll comes from
-/// [`ViewContext::now`], so a slow repaint skips frames and never slows the
+/// `ViewContext::now`, so a slow repaint skips frames and never slows the
 /// roll. A change during a roll starts a new roll from the glyphs on screen.
 /// Old and new text align on the right, so a number that gains a digit rolls
 /// it in on the left. A hidden widget, or motion that turns off, ends the

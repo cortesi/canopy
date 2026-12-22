@@ -12,8 +12,7 @@ use std::{
 };
 
 use canopy::{
-    Context, ContextExt, EventOutcome, NodeId, NodeName, Register, Setup, TypedId, ViewContext,
-    ViewContextExt, Widget,
+    Context, EventOutcome, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
     commands::CommandStatus,
     derive_commands,
     error::{Error, Result},
@@ -326,7 +325,7 @@ impl InspectorHandle {
     /// Defer modal closure and subtree reclamation until the dispatch finishes.
     pub fn close(&self, ctx: &mut dyn Context) -> Result<()> {
         ctx.close_modal(self.token)?;
-        ctx.remove_after_dispatch(self.node.into())
+        ctx.remove_after_dispatch(self.node)
     }
 }
 
@@ -604,7 +603,7 @@ impl MarkdownInspector {
         }) {
             Ok(token) => token,
             Err(error) => {
-                ctx.remove_subtree(node.into())?;
+                ctx.remove_subtree(node)?;
                 return Err(error);
             }
         };
@@ -720,7 +719,7 @@ impl MarkdownInspector {
     fn show_status(&self, ctx: &mut dyn Context, value: impl Into<String>) -> Result<()> {
         if let Some(status) = self.status {
             let value = value.into();
-            ctx.set_hidden(status.into(), value.is_empty())?;
+            ctx.set_hidden(status, value.is_empty())?;
             ctx.update(status, |text: &mut Text| text.set_text(value))?;
         }
         Ok(())
@@ -806,8 +805,8 @@ impl MarkdownInspector {
                     let table = *table;
                     self.generation += 1;
                     self.search = Search::Idle;
-                    ctx.remove_after_dispatch(reader.into())?;
-                    ctx.set_hidden(table.into(), false)?;
+                    ctx.remove_after_dispatch(reader)?;
+                    ctx.set_hidden(table, false)?;
                     return self.restore_focus(ctx);
                 }
                 Detail::None => {}
@@ -1249,10 +1248,10 @@ impl Widget for Inspector {
         // hides otherwise.
         let status = ctx.add_child(body, Text::new(""))?;
         ctx.set_layout_override(
-            status.into(),
+            status,
             Layout::column().flex_horizontal(1).fixed_height(1).into(),
         )?;
-        ctx.set_hidden(status.into(), true)?;
+        ctx.set_hidden(status, true)?;
         self.status = Some(status);
         Ok(())
     }
@@ -1352,7 +1351,7 @@ impl Widget for Inspector {
                         Replaced::None => {}
                     }
                     if was_focused {
-                        ctx.set_focus(reader.into())?;
+                        ctx.set_focus(reader)?;
                     }
                     self.apply_reveal(ctx)?;
                     self.show_status(
@@ -1552,7 +1551,7 @@ mod tests {
         let (owner, inspector) = harness.canopy.with_root_context(|ctx| {
             Ok((
                 ctx.view_of(owner).unwrap().outer,
-                ctx.view_of(handle.node.into()).unwrap().outer,
+                ctx.view_of(handle.node).unwrap().outer,
             ))
         })?;
         assert_eq!(
@@ -1582,8 +1581,8 @@ mod tests {
     #[test]
     fn rolled_back_owner_removal_keeps_the_modal_alive() -> Result<()> {
         let (mut harness, owner, handle, _) = fixture(source())?;
-        let result = harness.canopy.with_root_context(|ctx| {
-            ctx.edit_structure(&mut |ctx| {
+        let result: Result<()> = harness.canopy.with_root_context(|ctx| {
+            ctx.edit_structure(|ctx| {
                 ctx.remove_subtree(owner)?;
                 Err(Error::Invalid("rollback fixture".into()))
             })
@@ -2221,7 +2220,7 @@ mod table_tests {
                         NodeId::from(inspector.status.unwrap()),
                     ))
                 })?;
-                let inspector = ctx.view_of(handle.node.into()).unwrap().outer;
+                let inspector = ctx.view_of(handle.node).unwrap().outer;
                 let reader = ctx.view_of(reader).unwrap().outer;
                 let status = ctx.view_of(status).map(|view| view.outer);
                 Ok((inspector, reader, status))

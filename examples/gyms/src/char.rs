@@ -1,6 +1,6 @@
 //! Chargym: A Unicode width and wide character demo.
 
-use canopy::{CanopyBuilder, Context, ContextExt, Widget, error::Result, layout::Layout};
+use canopy::{CanopyBuilder, Context, Widget, error::Result, layout::Layout};
 use canopy_widgets::{CanvasWidth, Frame, Text};
 use unicode_width::UnicodeWidthStr;
 

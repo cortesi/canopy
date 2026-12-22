@@ -1,6 +1,5 @@
 use canopy::{
-    CanopyBuilder, Context, ContextExt, Register, Setup, ViewContext, ViewContextExt, Widget,
-    derive_commands,
+    CanopyBuilder, Context, Register, Setup, ViewContext, Widget, derive_commands,
     error::Result,
     geom::Size,
     layout::{Direction, Layout, Sizing},

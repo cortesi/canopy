@@ -5,8 +5,7 @@ use std::collections::HashMap;
 
 use anyhow::Result as AnyResult;
 use canopy::{
-    Canopy, CanopyBuilder, Context, ContextExt, NodeId, NodeName, Register, Setup, ViewContext,
-    ViewContextExt, Widget,
+    Canopy, CanopyBuilder, Context, NodeId, NodeName, Register, Setup, ViewContext, Widget,
     commands::CommandStatus,
     derive_commands,
     error::{Error, Result},
@@ -208,12 +207,12 @@ impl Todo {
         }
 
         let scope = c.node_id();
-        c.edit_structure(&mut |c| {
+        c.edit_structure(|c| {
             let main = c.add_slot::<MainSlot>(scope, MainContent)?;
-            c.set_layout_override(main.into(), LayoutOverride::from(Layout::fill()))?;
+            c.set_layout_override(main, LayoutOverride::from(Layout::fill()))?;
             let frame = c.add_child(main, Frame::new())?;
             let list = c.add_child(frame, List::<TodoEntry, i64>::new())?;
-            c.set_identity(list.into(), scope, "todo.list")?;
+            c.set_identity(list, scope, "todo.list")?;
             c.add_child(
                 main,
                 StatusBar::new()
@@ -236,11 +235,11 @@ impl Todo {
         }
 
         let scope = c.node_id();
-        c.edit_structure(&mut |c| {
+        c.edit_structure(|c| {
             let modal = c.add_slot::<ModalSlot>(scope, Container::center())?;
             let frame = c.add_child(modal, Frame::new())?;
             c.set_layout_override(
-                frame.into(),
+                frame,
                 LayoutOverride {
                     min_width: Some(Some(30)),
                     max_width: Some(Some(50)),
@@ -253,8 +252,8 @@ impl Todo {
                     .with_label("New todo item")
                     .with_value_exposure(ValueExposure::Public),
             )?;
-            c.set_layout_override(input.into(), LayoutOverride::from(Layout::fill()))?;
-            c.set_identity(input.into(), scope, "todo.input")
+            c.set_layout_override(input, LayoutOverride::from(Layout::fill()))?;
+            c.set_identity(input, scope, "todo.input")
         })
     }
 
@@ -591,7 +590,6 @@ pub fn factory(path: String, home: Option<ConfigHome>) -> AppFactory {
 #[cfg(test)]
 mod tests {
     use canopy::{
-        ContextExt,
         geom::Point,
         layout::Constraint,
         style::{ResolvedStyle, effects},
@@ -673,11 +671,11 @@ mod tests {
             let scope = ctx.node_id();
             let list = ctx.find_identity(scope, "todo.list")?.expect("keyed list");
             let frame = ctx.parent_of(list).expect("list frame");
-            ctx.edit_structure(&mut |ctx| {
+            ctx.edit_structure(|ctx| {
                 let wrapper = ctx.create_detached(Frame::new())?;
                 ctx.detach(list)?;
-                ctx.attach(wrapper.into(), list)?;
-                ctx.attach(frame, wrapper.into())
+                ctx.attach(wrapper, list)?;
+                ctx.attach(frame, wrapper)
             })?;
             assert_eq!(ctx.find_identity(scope, "todo.list")?, Some(list));
             let first_node = todo.with_list(ctx, |list, ctx| {
@@ -717,7 +715,7 @@ mod tests {
         let mut harness = Harness::from_canopy(create_app(store, None)?, Size::new(80, 24))?;
         with_todo(&mut harness.canopy, |_, ctx| {
             let main = ctx.get_slot::<MainSlot>(ctx.node_id())?;
-            ctx.push_effect(main.into(), effects::brightness(0.8))?;
+            ctx.push_effect(main, effects::brightness(0.8))?;
             Ok(())
         })?;
         harness.render()?;

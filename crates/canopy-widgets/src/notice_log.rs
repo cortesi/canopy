@@ -8,8 +8,7 @@
 use std::time::{Duration, Instant};
 
 use canopy::{
-    Context, ContextExt, EventOutcome, NodeId, NodeName, TypedId, ViewContext, ViewContextExt,
-    Widget,
+    Context, EventOutcome, NodeId, NodeName, TypedId, ViewContext, Widget,
     error::{Error, Result},
     geom::{Line, Size},
     input::Event,

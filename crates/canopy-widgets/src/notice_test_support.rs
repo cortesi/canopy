@@ -3,8 +3,8 @@
 use std::{sync::Arc, time::Duration};
 
 use canopy::{
-    Canopy, CanopyBuilder, Context, ContextExt, EventOutcome, NodeId, NodeName, Register, Setup,
-    ViewContext, Widget, derive_commands,
+    Canopy, CanopyBuilder, Context, EventOutcome, NodeId, NodeName, Register, Setup, ViewContext,
+    Widget, derive_commands,
     error::Result,
     geom::{PointI32, Size},
     input::{Event, ModalBindings, ModalOptions, ModalToken, key, mouse},

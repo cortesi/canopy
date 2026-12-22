@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests {
     use canopy::{
-        Context, ContextExt, EventOutcome, NodeId, NodeName, Register, Setup, ViewContext, Widget,
+        Context, EventOutcome, NodeId, NodeName, Register, Setup, ViewContext, Widget,
         derive_commands,
         error::Result,
         geom::{Line, Point, PointI32, Size},
@@ -147,7 +147,7 @@ end)
                 },
             )?;
             c.set_layout_override(
-                inner.into(),
+                inner,
                 Layout::column().fixed_width(10).fixed_height(4).into(),
             )
         }

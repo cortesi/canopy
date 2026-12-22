@@ -24,8 +24,7 @@
 use std::{collections::VecDeque, f64::consts::TAU, time::Duration};
 
 use canopy::{
-    CanopyBuilder, Context, ContextExt, NodeId, NodeName, Register, Setup, TypedId, ViewContext,
-    Widget,
+    CanopyBuilder, Context, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
     commands::CommandTarget,
     derive_commands,
     error::{Error, Result},
@@ -717,7 +716,7 @@ impl ChartGym {
     /// from the ones on other pages.
     fn widgets_page(c: &mut dyn Context, page: NodeId) -> Result<WidgetsPage> {
         let row = c.add_child(page, Container::row().with_name("tiles"))?;
-        c.set_layout_override(row.into(), fixed_row(TILE_ROWS))?;
+        c.set_layout_override(row, fixed_row(TILE_ROWS))?;
         let tokens = tile(c, row.into(), "tokens", Sparkline::bars())?;
         let cache = tile(
             c,
@@ -787,9 +786,9 @@ impl ChartGym {
         let rows = LayoutOverride::new()
             .flex_horizontal(1)
             .fixed_height(TIMELINE_ROWS);
-        c.set_layout_override(chart.into(), rows)?;
+        c.set_layout_override(chart, rows)?;
         let inspector = c.add_child(page, Text::new(""))?;
-        c.set_layout_override(inspector.into(), fixed_row(2))?;
+        c.set_layout_override(inspector, fixed_row(2))?;
         Ok((chart, inspector))
     }
 
@@ -824,7 +823,7 @@ impl ChartGym {
             .with_align(Align::Center)
             .with_vertical_align(Align::Center);
         let node = c.add_child(page, fitted)?;
-        c.set_layout_override(node.into(), fixed_row(9))?;
+        c.set_layout_override(node, fixed_row(9))?;
         heading(c, page, "runs in their own styles")?;
         let runs = BigText::new("").with_runs([
             ("text", "4.40"),
@@ -835,10 +834,10 @@ impl ChartGym {
             ("unit", "K"),
         ]);
         let node = c.add_child(page, runs)?;
-        c.set_layout_override(node.into(), fixed_row(3))?;
+        c.set_layout_override(node, fixed_row(3))?;
         heading(c, page, "a live clock, centered")?;
         let clock = c.add_child(page, BigText::new("00:00:00").with_align(Align::Center))?;
-        c.set_layout_override(clock.into(), fixed_row(3))?;
+        c.set_layout_override(clock, fixed_row(3))?;
         Ok(clock)
     }
 }
@@ -873,9 +872,9 @@ impl Widget for ChartGym {
     fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
         let node = c.node_id();
         let title = c.add_child(node, Text::new(""))?;
-        c.set_layout_override(title.into(), fixed_row(1))?;
+        c.set_layout_override(title, fixed_row(1))?;
         let tabs = c.add_child(node, Tabs::new())?;
-        c.set_layout_override(tabs.into(), flex_row(1))?;
+        c.set_layout_override(tabs, flex_row(1))?;
         // Each page scrolls, so a short terminal reaches all of it. The page
         // inside takes focus, which puts its scroll on the focus route of the
         // navigation keys.
@@ -928,7 +927,7 @@ impl Widget for ChartGym {
         self.fill(c)?;
         self.timeline(c)?;
         self.show(c)?;
-        c.set_focus(widgets.into())?;
+        c.set_focus(widgets)?;
         Ok(())
     }
 
@@ -980,14 +979,14 @@ fn composition([read, write, fresh]: [f64; 3]) -> Vec<Segment> {
 /// Adds a heading below `page`.
 fn heading(c: &mut dyn Context, page: NodeId, text: &str) -> Result<()> {
     let heading = c.add_child(page, Text::new(text))?;
-    c.set_layout_override(heading.into(), fixed_row(1))
+    c.set_layout_override(heading, fixed_row(1))
 }
 
 /// Adds big text of an exact size below `page`, as tall as its lines.
 fn big(c: &mut dyn Context, page: NodeId, text: BigText) -> Result<TypedId<BigText>> {
     let rows = text.size_in(Size::new(u32::MAX, u32::MAX)).h;
     let node = c.add_child(page, text)?;
-    c.set_layout_override(node.into(), fixed_row(rows))?;
+    c.set_layout_override(node, fixed_row(rows))?;
     Ok(node)
 }
 
@@ -1001,15 +1000,15 @@ fn labeled<W: Widget + 'static>(
     rows: u32,
 ) -> Result<TypedId<W>> {
     let row = c.add_child(page, Container::row())?;
-    c.set_layout_override(row.into(), fixed_row(rows))?;
+    c.set_layout_override(row, fixed_row(rows))?;
     let text = c.add_child(row, Text::new(label))?;
     let fixed = LayoutOverride::new()
         .fixed_width(LABEL_WIDTH)
         .fixed_height(rows);
-    c.set_layout_override(text.into(), fixed)?;
+    c.set_layout_override(text, fixed)?;
     let widget = c.add_child(row, widget)?;
     let flex = LayoutOverride::new().flex_horizontal(1).fixed_height(rows);
-    c.set_layout_override(widget.into(), flex)?;
+    c.set_layout_override(widget, flex)?;
     Ok(widget)
 }
 
@@ -1021,7 +1020,7 @@ fn tile(c: &mut dyn Context, row: NodeId, title: &str, spark: Sparkline) -> Resu
         Frame::new().with_glyphs(BoxGlyphs::ROUND).with_title(title),
     )?;
     c.set_layout_override(
-        frame.into(),
+        frame,
         LayoutOverride::new().flex_horizontal(1).flex_vertical(1),
     )?;
     let column = c.add_child(
@@ -1033,11 +1032,11 @@ fn tile(c: &mut dyn Context, row: NodeId, title: &str, spark: Sparkline) -> Resu
         ),
     )?;
     let value = c.add_child(column, BigText::new(""))?;
-    c.set_layout_override(value.into(), fixed_row(3))?;
+    c.set_layout_override(value, fixed_row(3))?;
     let meter = c.add_child(column, Meter::new())?;
-    c.set_layout_override(meter.into(), fixed_row(1))?;
+    c.set_layout_override(meter, fixed_row(1))?;
     let spark = c.add_child(column, spark)?;
-    c.set_layout_override(spark.into(), fixed_row(1))?;
+    c.set_layout_override(spark, fixed_row(1))?;
     Ok(Tile {
         value,
         meter,

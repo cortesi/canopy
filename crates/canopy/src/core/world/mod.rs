@@ -20,7 +20,7 @@ use super::{
     widget_access::{WidgetCellGuard, WidgetMutGuard, WidgetReadGuard},
 };
 use crate::{
-    ChangeOutcome, NodeId, NodeName,
+    ChangeOutcome, Context, NodeId, NodeName,
     commands::CommandSet,
     core::{context::CoreContext, id::NodeArena, node::Node, path::Path},
     error::{Error, NodeOperationKind, Result},
@@ -113,7 +113,7 @@ pub struct Core {
     event_scope: Vec<Event>,
     /// Recoverable failures and the one the application shows.
     pub(crate) notices: NoticeLog,
-    /// Driver clock that widgets read through [`crate::ViewContext::now`].
+    /// Driver clock that widgets read through `ViewContext::now`.
     pub(crate) clock: Arc<dyn Clock>,
     /// Whether cells move: the motion settings allow it, and the adapter
     /// shows it.
@@ -318,11 +318,10 @@ impl Core {
     pub(crate) fn with_widget_ctx<R>(
         &mut self,
         node_id: NodeId,
-        f: impl FnOnce(&mut dyn Widget, &mut CoreContext<'_>) -> R,
+        f: impl FnOnce(&mut dyn Widget, &mut dyn Context) -> R,
     ) -> Result<R> {
         self.with_widget_dyn_mut(node_id, |widget, core| {
-            let mut ctx = CoreContext::new(core, node_id);
-            f(widget, &mut ctx)
+            f(widget, &mut CoreContext::new(core, node_id))
         })
     }
 

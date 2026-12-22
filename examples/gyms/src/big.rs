@@ -13,8 +13,7 @@
 use std::time::Duration;
 
 use canopy::{
-    CanopyBuilder, Context, ContextExt, NodeId, NodeName, Register, Setup, TypedId, ViewContext,
-    Widget,
+    CanopyBuilder, Context, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
     commands::CommandTarget,
     derive_commands,
     error::{Error, Result},
@@ -486,7 +485,7 @@ impl Settings {
         }
         let Some(area) = self
             .preview
-            .and_then(|preview| ctx.view_of(preview.into()))
+            .and_then(|preview| ctx.view_of(preview))
             .map(|view| view.content_size())
         else {
             return Vec::new();
@@ -664,7 +663,7 @@ impl BigGym {
     #[command]
     pub fn focus_text(&self, c: &mut dyn Context) -> Result<()> {
         let input = self.nodes()?.input;
-        c.set_focus(input.into())?;
+        c.set_focus(input)?;
         Ok(())
     }
 
@@ -672,7 +671,7 @@ impl BigGym {
     #[command]
     pub fn focus_settings(&self, c: &mut dyn Context) -> Result<()> {
         let settings = self.nodes()?.settings;
-        c.set_focus(settings.into())?;
+        c.set_focus(settings)?;
         Ok(())
     }
 
@@ -700,7 +699,7 @@ impl BigGym {
         let state = &self.state;
         let nodes = self.nodes()?;
         let preview = state.view == View::Preview;
-        c.set_hidden(nodes.frame.into(), !preview)?;
+        c.set_hidden(nodes.frame, !preview)?;
         c.set_hidden(nodes.ladder, preview)?;
         c.update(nodes.preview, |big: &mut BigText| {
             state.configure(big);
@@ -724,7 +723,7 @@ impl BigGym {
             },
             None => area.flex_vertical(1),
         };
-        c.set_layout_override(nodes.frame.into(), area)?;
+        c.set_layout_override(nodes.frame, area)?;
         for (step, face) in nodes.steps.iter().zip(BigFace::ALL) {
             let size = BigSize::Exact {
                 face,
@@ -735,7 +734,7 @@ impl BigGym {
                 state.configure(big);
                 big.set_size(size);
             })?;
-            c.set_layout_override(step.big.into(), fixed_row(drawn.h.max(1)))?;
+            c.set_layout_override(step.big, fixed_row(drawn.h.max(1)))?;
             let heading = format!(
                 "{} · {} · ×{} · {}×{}",
                 face_name(face),
@@ -769,7 +768,7 @@ impl Widget for BigGym {
                 .with_glyphs(BoxGlyphs::ROUND)
                 .with_title("text: \\n starts a line"),
         )?;
-        c.set_layout_override(field.into(), fixed_row(3))?;
+        c.set_layout_override(field, fixed_row(3))?;
         let input = c.add_child(
             field,
             Input::new(self.state.text.clone())
@@ -780,7 +779,7 @@ impl Widget for BigGym {
             node,
             Container::new(Layout::fill().direction(Direction::Row).gap(1)),
         )?;
-        c.set_layout_override(body.into(), flex_row(1))?;
+        c.set_layout_override(body, flex_row(1))?;
         let panel = c.add_child(
             body,
             Frame::new()
@@ -790,7 +789,7 @@ impl Widget for BigGym {
         // The panel keeps its width, and takes no share of the flexible
         // width.
         c.set_layout_override(
-            panel.into(),
+            panel,
             LayoutOverride {
                 width: Some(Sizing::Measure),
                 ..LayoutOverride::new()
@@ -811,7 +810,7 @@ impl Widget for BigGym {
             Container::new(Layout::fill().direction(Direction::Column)),
         )?;
         c.set_layout_override(
-            stage.into(),
+            stage,
             LayoutOverride::new().flex_horizontal(1).flex_vertical(1),
         )?;
         let frame = c.add_child(
@@ -822,12 +821,12 @@ impl Widget for BigGym {
         )?;
         let preview = c.add_child(frame, BigText::new(""))?;
         c.set_layout_override(
-            preview.into(),
+            preview,
             LayoutOverride::new().flex_horizontal(1).flex_vertical(1),
         )?;
         let ladder = c.add_child(stage, Scroll::vertical())?;
         c.set_layout_override(
-            ladder.into(),
+            ladder,
             LayoutOverride::new().flex_horizontal(1).flex_vertical(1),
         )?;
         let page = c.add_child(
@@ -843,7 +842,7 @@ impl Widget for BigGym {
         let mut steps = Vec::new();
         for _ in BigFace::ALL {
             let heading = c.add_child(page, Text::new("").with_style("heading"))?;
-            c.set_layout_override(heading.into(), fixed_row(1))?;
+            c.set_layout_override(heading, fixed_row(1))?;
             let big = c.add_child(page, BigText::new(""))?;
             steps.push(Step { heading, big });
         }
@@ -860,7 +859,7 @@ impl Widget for BigGym {
             steps,
         });
         self.apply(c)?;
-        c.set_focus(input.into())?;
+        c.set_focus(input)?;
         Ok(())
     }
 
@@ -966,7 +965,7 @@ pub fn binding_setup(builder: CanopyBuilder) -> CanopyBuilder {
 
 #[cfg(test)]
 mod tests {
-    use canopy::{ViewContextExt, input::key::Key, testing::harness::Harness};
+    use canopy::{input::key::Key, testing::harness::Harness};
 
     use super::*;
     use crate::tests::{Mount, root_harness};

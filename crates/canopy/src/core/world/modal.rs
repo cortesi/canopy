@@ -520,7 +520,7 @@ mod tests {
         core::world::CoreOwner,
         input::{Event, key, mouse},
         runtime::PollLifetime,
-        testing::ttree::{Bb, TestTree, get_state, reset_state, run_ttree},
+        testing::ttree::{Bb, BbLa, TestTree, get_state, reset_state, run_ttree},
         widget::EventOutcome,
     };
 
@@ -618,8 +618,8 @@ mod tests {
         run_ttree(|canopy, _, tree| {
             let (picker, _) = open_overlay_over_a(&mut canopy.core, &tree)?;
             // A failed edit that closes nothing leaves the stack as it was.
-            let failed = canopy.with_root_context(|context| {
-                context.edit_structure(&mut |context| {
+            let failed: Result<()> = canopy.with_root_context(|context| {
+                context.edit_structure(|context| {
                     context.set_hidden(tree.a, true)?;
                     Err(Error::Invalid("abandoned".into()))
                 })
@@ -941,10 +941,9 @@ mod tests {
             let stamp = core.widget_stamp(tree.b_a)?;
             let mut scope = core.enter_dispatch();
             let ran = scope.with_widget_ctx(tree.b_a, |_widget, ctx| -> Result<()> {
-                ctx.with_widget_dyn_mut_or_post(
-                    stamp,
-                    Box::new(|_, _| Err(Error::Invalid("posted call failed".into()))),
-                )?;
+                ctx.with_widget_mut_or_post(stamp, |_: &mut BbLa, _| {
+                    Err(Error::Invalid("posted call failed".into()))
+                })?;
                 ctx.close_modal(token)?;
                 assert!(!ctx.modal_is_open(token));
                 Ok(())

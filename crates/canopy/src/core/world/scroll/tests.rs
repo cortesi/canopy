@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use super::{super::test_support::*, *};
 use crate::{
-    Context, ViewContext,
+    ViewContext,
     core::{context::CoreContext, error::Error},
     geom::Size,
     input::{ModalBindings, ModalOptions},
@@ -372,7 +372,7 @@ fn structural_rollback_restores_a_request_with_its_node() -> Result<()> {
 
     let mut ctx = CoreContext::new(&mut core, viewport);
     ctx.reveal_area(Rect::new(0, 30, 1, 1), RevealAlign::Nearest);
-    let failed = ctx.edit_structure(&mut |ctx| {
+    let failed: Result<()> = ctx.edit_structure(|ctx| {
         ctx.scroll(ScrollOp::To(Point { x: 0, y: 2 }));
         Err(Error::Internal("abandon the edit".into()))
     });

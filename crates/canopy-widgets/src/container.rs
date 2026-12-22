@@ -138,7 +138,7 @@ mod tests {
     use std::{cell::RefCell, rc::Rc};
 
     use canopy::{
-        Context, ContextExt, NodeId, ViewContext, Widget,
+        Context, NodeId, ViewContext, Widget,
         error::Result,
         input::{ModalBindings, ModalOptions},
         layout::Layout,
@@ -187,21 +187,21 @@ mod tests {
 
         fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
             let region = c.add_child(c.node_id(), Container::column().with_focusable(true))?;
-            c.set_layout_override(region.into(), Layout::fill().into())?;
+            c.set_layout_override(region, Layout::fill().into())?;
             let plain = c.add_child(region, Plain)?;
-            c.set_layout_override(plain.into(), Layout::fill().into())?;
+            c.set_layout_override(plain, Layout::fill().into())?;
             let pane = c.add_child(region, Pane)?;
-            c.set_layout_override(pane.into(), Layout::fill().into())?;
-            c.set_hidden(pane.into(), true)?;
+            c.set_layout_override(pane, Layout::fill().into())?;
+            c.set_hidden(pane, true)?;
             let dialog = c.add_child(c.node_id(), Pane)?;
-            c.set_hidden(dialog.into(), true)?;
+            c.set_hidden(dialog, true)?;
             *self.nodes.borrow_mut() = Some(Nodes {
                 region: region.into(),
                 plain: plain.into(),
                 pane: pane.into(),
                 dialog: dialog.into(),
             });
-            c.set_focus(region.into()).map(|_| ())
+            c.set_focus(region).map(|_| ())
         }
     }
 

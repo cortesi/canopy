@@ -12,8 +12,7 @@ use std::{
 };
 
 use canopy::{
-    Context, ContextExt, EventOutcome, NodeId, NodeName, Register, Setup, TypedId, ViewContext,
-    ViewContextExt, Widget,
+    Context, EventOutcome, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
     commands::{ArgValue, CommandStatus, CommandTarget},
     derive_commands,
     error::{Error, Result},
@@ -947,7 +946,7 @@ impl Markdown {
     #[command]
     pub fn focus_block(&mut self, ctx: &mut dyn Context) -> Result<()> {
         if let Some(slot) = self.slot.open() {
-            ctx.set_focus(slot.editor.into())?;
+            ctx.set_focus(slot.editor)?;
         }
         Ok(())
     }
@@ -3249,12 +3248,12 @@ impl Widget for Markdown {
                 .with_on_submit(Self::call_submit_search().with_target(target))
                 .with_on_cancel(Self::call_clear_search().with_target(target)),
         )?;
-        ctx.set_hidden(search.into(), true)?;
+        ctx.set_hidden(search, true)?;
         let body = ctx.add_child(reader, Container::stack().with_name("markdown_body"))?;
         // The override replaces the container's own layout, so it names the
         // stack again: the source surface lies over the rendered one.
         ctx.set_layout_override(
-            body.into(),
+            body,
             Layout::fill()
                 .direction(Direction::Stack)
                 .padding(Edges {
@@ -3273,7 +3272,7 @@ impl Widget for Markdown {
                 owner,
             },
         )?;
-        ctx.set_hidden(chrome.into(), !self.options.status_row)?;
+        ctx.set_hidden(chrome, !self.options.status_row)?;
         self.nodes = Some(Nodes {
             layers: layers.into(),
             body: body.into(),

@@ -1,7 +1,7 @@
 //! A one-row search field, with what the search found beside it.
 
 use canopy::{
-    Context, ContextExt, Mount, NodeName, TypedId, ViewContext, ViewContextExt, Widget,
+    Context, Mount, NodeName, TypedId, ViewContext, Widget,
     commands::CommandCall,
     error::Result,
     geom::{Line, Size},
@@ -156,7 +156,7 @@ impl SearchBar {
     pub fn open(&mut self, ctx: &mut dyn Context, query: &str) -> Result<()> {
         let field = self.field()?;
         self.show(ctx, query)?;
-        ctx.set_focus(field.into())?;
+        ctx.set_focus(field)?;
         Ok(())
     }
 
@@ -206,7 +206,7 @@ impl Widget for SearchBar {
         if self
             .parts
             .mounted()
-            .is_ok_and(|parts| ctx.is_on_focus_path(parts.field.into()))
+            .is_ok_and(|parts| ctx.is_on_focus_path(parts.field))
         {
             render.push_layer(WidgetState::Focused.layer());
         }
@@ -235,7 +235,7 @@ impl Widget for SearchBar {
             // remainder.
             let field_min_width = text::width(&spec.prompt).saturating_add(3);
             ctx.set_layout_override(
-                field.into(),
+                field,
                 LayoutOverride {
                     min_width: Some(Some(field_min_width)),
                     ..LayoutOverride::new()
@@ -519,7 +519,7 @@ mod tests {
                 bar.show(ctx, "a.c")?;
                 bar.field()
             })?;
-            Ok(ctx.is_on_focus_path(field.into()))
+            Ok(ctx.is_on_focus_path(field))
         })?;
         assert!(!shown, "the field does not take the keyboard");
         harness.render()?;

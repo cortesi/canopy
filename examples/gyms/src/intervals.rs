@@ -1,8 +1,7 @@
 use std::time::Duration;
 
 use canopy::{
-    CanopyBuilder, Context, ContextExt, NodeName, Register, Setup, ViewContext, ViewContextExt,
-    Widget, derive_commands,
+    CanopyBuilder, Context, NodeName, Register, Setup, ViewContext, Widget, derive_commands,
     error::Result,
     geom::Size,
     layout::{Edges, Layout, MeasureConstraints, Measurement},
@@ -104,7 +103,7 @@ impl CounterItem {
         let desired_height = ENTRY_HEIGHT;
 
         ctx.set_layout_override(
-            box_id.into(),
+            box_id,
             Layout::column()
                 .fixed_width(desired_width)
                 .fixed_height(desired_height)
@@ -208,7 +207,7 @@ impl Widget for Intervals {
         let column = c.add_child(root, Container::column())?;
         let frame_id = c.add_child(column, Frame::new())?;
         c.add_child(frame_id, List::<CounterItem>::new())?;
-        c.set_layout_override(frame_id.into(), flex_row(1))
+        c.set_layout_override(frame_id, flex_row(1))
     }
 
     fn render(&mut self, r: &mut Render, _ctx: &dyn ViewContext) -> Result<()> {

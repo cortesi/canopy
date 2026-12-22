@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests {
     use canopy::{
-        CanopyBuilder, ContextExt, Register, Widget,
+        CanopyBuilder, Register, Widget,
         error::Result,
         geom::{Point, Size},
         layout::LayoutOverride,
@@ -17,8 +17,8 @@ mod tests {
         let frame = Root::new().install(&mut canopy, Frame::new())?;
         canopy.with_context(frame, |ctx| {
             let text = ctx.create_detached(Text::new("retained"))?;
-            ctx.attach(frame.into(), text.into())?;
-            ctx.set_layout_override(frame.into(), LayoutOverride::new().fixed_height(3))
+            ctx.attach(frame, text)?;
+            ctx.set_layout_override(frame, LayoutOverride::new().fixed_height(3))
         })?;
         let mut harness = Harness::from_canopy(canopy, Size::new(20, 8))?;
         harness.render()?;
@@ -28,11 +28,11 @@ mod tests {
             harness.with_widget(frame, |_: &mut Frame| ());
             harness.render()?;
             harness.canopy.with_root_view(|ctx| {
-                let layout = ctx.layout_of(frame.into()).expect("frame layout");
+                let layout = ctx.layout_of(frame).expect("frame layout");
                 assert_eq!(layout.min_height, Some(3));
                 assert_eq!(layout.max_height, Some(3));
                 assert_eq!(layout.padding, Frame::new().layout().padding);
-                let view = ctx.view_of(frame.into()).expect("frame view");
+                let view = ctx.view_of(frame).expect("frame view");
                 assert_eq!(view.outer_size(), Size::new(20, 3));
                 assert_eq!(view.content_size(), Size::new(18, 1));
                 assert_eq!(view.content_origin(), Point { x: 1, y: 1 });
@@ -41,13 +41,13 @@ mod tests {
             assert!(harness.tbuf().contains_text("╰──────────────────╯"));
         }
 
-        harness.canopy.with_root_context(|ctx| {
-            ctx.set_layout_override(frame.into(), LayoutOverride::default())
-        })?;
+        harness
+            .canopy
+            .with_root_context(|ctx| ctx.set_layout_override(frame, LayoutOverride::default()))?;
         harness.render()?;
         harness.canopy.with_root_view(|ctx| {
-            assert_eq!(ctx.layout_of(frame.into()), Some(Frame::new().layout()));
-            let view = ctx.view_of(frame.into()).expect("frame view");
+            assert_eq!(ctx.layout_of(frame), Some(Frame::new().layout()));
+            let view = ctx.view_of(frame).expect("frame view");
             assert_eq!(view.outer_size(), Size::new(20, 8));
             assert_eq!(view.content_size(), Size::new(18, 6));
         });

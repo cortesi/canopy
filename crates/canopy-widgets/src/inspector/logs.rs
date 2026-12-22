@@ -11,7 +11,7 @@ use std::{
 };
 
 use canopy::{
-    Context, ContextExt, NodeName, Register, Setup, ViewContext, Widget, derive_commands,
+    Context, NodeName, Register, Setup, ViewContext, Widget, derive_commands,
     error::{Error, Result},
     geom::Size,
     layout::{CanvasContext, Layout, MeasureConstraints, Measurement},
@@ -292,7 +292,7 @@ mod tests {
         sync::{Arc, Mutex},
     };
 
-    use canopy::{ContextExt, error::Result, testing::harness::Harness};
+    use canopy::{error::Result, testing::harness::Harness};
 
     use super::{InstallState, ListSlot, LogWriter, Logs, after_install};
     use crate::List;
@@ -393,7 +393,7 @@ mod tests {
         .build()?;
         harness.with_root_widget_context(|logs: &mut Logs, ctx| {
             let list = ctx.get_slot::<ListSlot>(ctx.node_id())?;
-            ctx.remove_subtree(list.into())?;
+            ctx.remove_subtree(list)?;
             LogWriter {
                 buf: logs.buf.clone(),
             }

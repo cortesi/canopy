@@ -8,8 +8,8 @@
 //! | `Open`, `Closing` | `reconcile`, scope gone | `Closed` |
 //!
 //! A close is queued. Canopy reports the modal closed as soon as its close
-//! is queued ([`ViewContext::modal_is_open`]), but the scope stays until the
-//! queue drains ([`ViewContext::modal_retired`]), and a reopen in that window
+//! is queued (`ViewContext::modal_is_open`), but the scope stays until the
+//! queue drains (`ViewContext::modal_retired`), and a reopen in that window
 //! fails. So a closed modal passes through `Closing`. Reconcile on command
 //! entry and in queries, not only in a poll: a modal can close by a route
 //! other than the owner's own commands, such as the close of a modal below
@@ -53,7 +53,7 @@ impl<K> Default for ModalSession<K> {
 impl<K> ModalSession<K> {
     /// Return to `Closed` when the modal's scope is gone, and move an open
     /// session whose close another route queued to `Closing`.
-    pub fn reconcile(&mut self, ctx: &(impl ViewContext + ?Sized)) {
+    pub fn reconcile(&mut self, ctx: &dyn ViewContext) {
         let token = match self {
             Self::Closed => return,
             Self::Open { token, .. } | Self::Closing { token } => *token,
@@ -66,7 +66,7 @@ impl<K> ModalSession<K> {
     }
 
     /// Reconcile, then return whether a new modal may open.
-    pub fn can_open(&mut self, ctx: &(impl ViewContext + ?Sized)) -> bool {
+    pub fn can_open(&mut self, ctx: &dyn ViewContext) -> bool {
         self.reconcile(ctx);
         matches!(self, Self::Closed)
     }
@@ -115,7 +115,7 @@ impl<K> ModalSession<K> {
 
     /// Queue the close of the open modal. On success the session is
     /// `Closing`, and the kind is returned; on failure it stays `Open`.
-    pub fn close(&mut self, ctx: &mut (impl Context + ?Sized)) -> Result<Option<K>> {
+    pub fn close(&mut self, ctx: &mut dyn Context) -> Result<Option<K>> {
         let Self::Open { token, .. } = self else {
             return Ok(None);
         };

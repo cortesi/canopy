@@ -4,8 +4,7 @@
 use std::{rc::Rc, result::Result as StdResult};
 
 use canopy::{
-    Context, ContextExt, EventOutcome, Mount, NodeId, NodeName, Setup, TypedId, ViewContext,
-    Widget,
+    Context, EventOutcome, Mount, NodeId, NodeName, Setup, TypedId, ViewContext, Widget,
     error::Result,
     geom::{Line, Rect, Size},
     input::{

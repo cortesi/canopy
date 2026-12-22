@@ -1,7 +1,7 @@
 //! Common viewport selector and footer for every gym.
 
 use canopy::{
-    Context, ContextExt, Mount, NodeName, Register, Setup, TypedId, Widget, derive_commands,
+    Context, Mount, NodeName, Register, Setup, TypedId, Widget, derive_commands,
     error::{Error, Result},
     input::{
         BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup,
@@ -79,7 +79,7 @@ impl DemoShell {
                     parent,
                     Selector::new(VIEW_LABELS.to_vec()).with_label("Gym view"),
                 )?;
-                c.set_hidden(nodes.0.into(), true)?;
+                c.set_hidden(nodes.0, true)?;
                 parts.selector = Some(nodes);
                 nodes
             }
@@ -150,7 +150,7 @@ impl Widget for DemoShell {
                 .ok_or_else(|| Error::Internal("the demo mounted once already".into()))?;
             let content = c.add_child(c.node_id(), Container::column().with_name("gym_content"))?;
             let node = c.create_detached_boxed(app)?;
-            c.attach(content.into(), node)?;
+            c.attach(content, node)?;
             c.set_layout_override(
                 node,
                 LayoutOverride {

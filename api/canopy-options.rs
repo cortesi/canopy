@@ -271,7 +271,7 @@ pub struct FileSearch<'a> {
 /// A change reaches the widget through a subscription. A widget can be busy
 /// when the store changes, such as when a host calls it and the call writes
 /// an option. The change then waits until the outermost dispatch completes,
-/// as [`ContextExt::with_widget_mut_or_post`] describes. An error of an
+/// as `Context::with_widget_mut_or_post` describes. An error of an
 /// apply that runs at once reaches the store, which shows it as a notice
 /// with the errors of the other subscribers. A waiting apply shows its own
 /// error as a notice.

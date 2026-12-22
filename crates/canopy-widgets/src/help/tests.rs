@@ -1,7 +1,7 @@
 use std::mem;
 
 use canopy::{
-    CanopyBuilder, Context, ContextExt, NodeId, ViewContext, Widget, buf,
+    CanopyBuilder, Context, NodeId, Widget, buf,
     commands::{CommandArgs, CommandAvailability, CommandCall, CommandId, CommandStatus},
     error::Result,
     geom::{Point, PointI32, Size},
@@ -692,8 +692,8 @@ fn scroll_thumb_spans_the_visible_fraction() -> Result<()> {
 
     harness.canopy.with_root_context(|context| {
         let root = context.node_id();
-        let frame = ViewContext::children_of(context, root)[0];
-        let list = ViewContext::children_of(context, frame)[0];
+        let frame = context.children_of(root)[0];
+        let list = context.children_of(frame)[0];
         context.with_widget_mut(list, |_list: &mut BindingList, context| {
             let _ = context.scroll(ScrollOp::To(Point { x: 0, y: u32::MAX }));
             Ok(())

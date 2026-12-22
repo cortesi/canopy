@@ -66,8 +66,7 @@ pub struct Node {
     pub(crate) layout_override: LayoutOverride,
 
     /// Node whose top edge bounds this node's content from below while it
-    /// shows. See
-    /// [`Context::set_layout_floor`](crate::Context::set_layout_floor).
+    /// shows. See `Context::set_layout_floor`.
     pub(crate) floor: Option<NodeId>,
     /// Bottom padding that the floor asks for, from the last layout.
     pub(crate) floor_inset: u32,

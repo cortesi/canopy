@@ -142,9 +142,8 @@ impl Setup {
     /// when a toast ends early. A toast that ends on its time changes nothing
     /// here; its widget polls the clock.
     ///
-    /// A hook reads the notices with
-    /// [`ViewContext::notice_log`](crate::ViewContext::notice_log). Registering
-    /// a name again replaces its hook. Hooks run in name order.
+    /// A hook reads the notices with `ViewContext::notice_log`. Registering a
+    /// name again replaces its hook. Hooks run in name order.
     pub fn register_notice_hook(&mut self, name: &'static str, hook: Hook) {
         self.canopy.notice_hooks.insert(name, hook);
     }

@@ -3,8 +3,7 @@
 #[cfg(test)]
 mod tests {
     use canopy::{
-        CanopyBuilder, Context, ContextExt, NodeId, NodeName, Register, ViewContext,
-        ViewContextExt, Widget, buf,
+        CanopyBuilder, Context, NodeId, NodeName, Register, TypedId, ViewContext, Widget, buf,
         commands::{CommandNode, CommandSpec},
         error::Result,
         geom::{Point, PointI32, Size},
@@ -248,7 +247,7 @@ mod tests {
                     .unique_descendant::<Text>(ctx.node_id())
                     .expect("text lookup")
                     .expect("text node");
-                ctx.view_of(text.into()).expect("text view").scroll.y
+                ctx.view_of(text).expect("text view").scroll.y
             })
         };
 
@@ -291,10 +290,10 @@ mod tests {
                 ctx.add_child(ctx.node_id(), crate::Input::new(""))
             })?;
         harness.with_root_widget_context(|_: &mut SnapshotRoot<crate::Input>, ctx| {
-            ctx.set_focus(first.into()).map(|_| ())
+            ctx.set_focus(first).map(|_| ())
         })?;
         harness.render()?;
-        let point = |harness: &Harness, node, x| {
+        let point = |harness: &Harness, node: TypedId<crate::Input>, x| {
             let origin = harness
                 .canopy
                 .with_root_view(|ctx| ctx.view_of(node).unwrap().outer.tl);
@@ -303,8 +302,8 @@ mod tests {
                 y: u32::try_from(origin.y).unwrap(),
             }
         };
-        let prompt = point(&harness, first.into(), 1);
-        let tail = point(&harness, first.into(), 19);
+        let prompt = point(&harness, first, 1);
+        let tail = point(&harness, first, 19);
         let active = harness.buf().get(tail).unwrap().style;
         assert!(harness.buf().get(prompt).unwrap().style.attrs.bold);
         assert!(
@@ -320,12 +319,12 @@ mod tests {
             .cursors
             .first()
             .map(|cursor| cursor.location);
-        assert_eq!(caret, Some(point(&harness, first.into(), 10)));
+        assert_eq!(caret, Some(point(&harness, first, 10)));
         harness.with_root_widget_context(|_: &mut SnapshotRoot<crate::Input>, ctx| {
             ctx.update(first, |input: &mut crate::Input| {
                 assert_eq!(input.value(), "hello")
             })?;
-            ctx.set_focus(second.into()).map(|_| ())
+            ctx.set_focus(second).map(|_| ())
         })?;
         harness.render()?;
         assert_ne!(harness.buf().get(tail).unwrap().style.bg, active.bg);
@@ -333,7 +332,7 @@ mod tests {
         assert_eq!(
             harness
                 .buf()
-                .get(point(&harness, second.into(), 19))
+                .get(point(&harness, second, 19))
                 .unwrap()
                 .style
                 .bg,

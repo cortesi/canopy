@@ -15,7 +15,7 @@ use futures::{StreamExt, executor::block_on};
 
 use super::*;
 use crate::{
-    Context, ContextExt, NodeName, ViewContext,
+    Context, NodeName, ViewContext,
     commands::{CommandNode, CommandSpec, CommandStatus},
     core::{
         context::CoreViewContext, keyroute::BindingVerdict,

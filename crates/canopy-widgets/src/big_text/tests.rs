@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use canopy::{
-    ContextExt, NodeId,
+    NodeId,
     geom::Point,
     layout::{Constraint, Edges, LayoutOverride},
     render::Glyphs,
@@ -353,7 +353,7 @@ impl Widget for Padded {
             padding: Some(Edges::all(1)),
             ..LayoutOverride::new().flex_horizontal(1).flex_vertical(1)
         };
-        ctx.set_layout_override(node.into(), padded)
+        ctx.set_layout_override(node, padded)
     }
 }
 

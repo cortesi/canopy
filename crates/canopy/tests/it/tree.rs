@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests {
     use canopy::{
-        Canopy, CanopyBuilder, Context, ContextExt, NodeId, NodeName, ViewContext, Widget,
+        Canopy, CanopyBuilder, Context, NodeId, NodeName, ViewContext, Widget,
         error::{Error, Result},
         path::Path,
     };
@@ -44,10 +44,10 @@ mod tests {
         canopy.with_root_context(|ctx| {
             let child = ctx.create_detached(MountCounter::default())?;
             for expected_attempts in 1..=2 {
-                let error = ctx.edit_structure(&mut |ctx| ctx.attach(ctx.node_id(), child.into()));
+                let error = ctx.edit_structure(|ctx| ctx.attach(ctx.node_id(), child));
                 assert!(matches!(error, Err(Error::Invalid(_))));
                 assert!(ctx.children_of(ctx.node_id()).is_empty());
-                assert!(ctx.type_id_of(child.into()).is_some());
+                assert!(ctx.type_id_of(child).is_some());
                 ctx.update(child, |widget: &mut MountCounter| {
                     assert_eq!(widget.attempts, expected_attempts)
                 })?;
@@ -79,10 +79,10 @@ mod tests {
         canopy.with_root_context(|ctx| {
             let child = ctx.create_detached(FirstMountFails::default())?;
             let root = ctx.node_id();
-            let error = ctx.edit_structure(&mut |ctx| ctx.attach(root, child.into()));
+            let error = ctx.edit_structure(|ctx| ctx.attach(root, child));
             assert!(matches!(error, Err(Error::Invalid(_))));
             assert!(ctx.children_of(root).is_empty());
-            ctx.edit_structure(&mut |ctx| ctx.attach(root, child.into()))?;
+            ctx.edit_structure(|ctx| ctx.attach(root, child))?;
             assert_eq!(ctx.children_of(root), vec![child.into()]);
             ctx.update(child, |widget: &mut FirstMountFails| {
                 assert_eq!(widget.attempts, 2)
@@ -97,13 +97,13 @@ mod tests {
         canopy.with_root_context(|ctx| {
             let child = ctx.create_detached(TreeWidget::new("original"))?;
             let root = ctx.node_id();
-            ctx.edit_structure(&mut |ctx| {
-                ctx.attach(root, child.into())?;
-                let error = ctx.edit_structure(&mut |ctx| {
+            ctx.edit_structure(|ctx| {
+                ctx.attach(root, child)?;
+                let error: Result<()> = ctx.edit_structure(|ctx| {
                     ctx.update(child, |widget: &mut TreeWidget| {
                         widget.name = "changed".into()
                     })?;
-                    ctx.detach(child.into())?;
+                    ctx.detach(child)?;
                     Err(Error::Invalid("nested edit rejected".into()))
                 });
                 assert!(matches!(error, Err(Error::Invalid(_))));

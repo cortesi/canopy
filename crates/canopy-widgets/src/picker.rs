@@ -9,15 +9,14 @@
 //! or writes what it shows, so a host can back it with bookmarks, a history, or
 //! anything else that renders as one line. A host that needs more than
 //! choosing, such as a question before a row is removed, opens its own modal
-//! in the overlay layer (`ContextExt::add_modal`) with the picker as its
+//! in the overlay layer (`Context::add_modal`) with the picker as its
 //! owner: the list keeps its filter and selection under it, and takes the
 //! keyboard back when the overlay closes.
 
 use std::{iter, mem, ops::Range};
 
 use canopy::{
-    Context, ContextExt, EventOutcome, Mount, NodeId, NodeName, Register, Setup, TypedId,
-    ViewContext, ViewContextExt, Widget,
+    Context, EventOutcome, Mount, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
     commands::CommandCall,
     derive_commands,
     error::Result,
@@ -60,7 +59,7 @@ const FILTER_PROMPT: &str = " / ";
 ///
 /// The widget draws nothing of its own. It centres its dialog and swallows
 /// mouse input that lands on the margin around it. The root is a stack, so an
-/// overlay a host opens with `ContextExt::add_modal`, with the picker as its
+/// overlay a host opens with `Context::add_modal`, with the picker as its
 /// owner, draws over the dialog within the same margin.
 pub struct Picker<T>
 where
@@ -199,7 +198,7 @@ where
     ///
     /// The call, and the one of [`Self::set_on_cancel`], usually target the
     /// host, which reads the selection and closes the modal. The picker posts
-    /// them with [`Context::post`], so they run once the picker's command has
+    /// them with `Context::post`, so they run once the picker's command has
     /// returned, and the host may read, change, or close the picker. The
     /// accept call carries no selection: the host reads the list as it is
     /// when the call runs.
@@ -286,11 +285,9 @@ where
             // The list takes whatever height is left, and the field keeps its
             // one measured row, so a list too tall to fit scrolls instead of
             // pushing the field off the bottom.
-            let rows: NodeId = list.into();
-            let field: NodeId = filter.into();
-            context.set_layout_override(rows, Layout::fill().into())?;
+            context.set_layout_override(list, Layout::fill().into())?;
             context.set_layout_override(
-                field,
+                filter,
                 Layout::fill()
                     .height(Sizing::Measure)
                     .fixed_height(FILTER_ROWS)
@@ -298,7 +295,10 @@ where
             )?;
             context.update(list, |list: &mut PickerList<T>| {
                 list.truncate = truncate;
-                list.chrome = Some(Chrome { frame, field });
+                list.chrome = Some(Chrome {
+                    frame,
+                    field: filter.into(),
+                });
             })?;
             Ok(Parts {
                 list,
@@ -1381,7 +1381,7 @@ mod tests {
                 Ok(picker.list().is_err() && picker.field().is_err())
             })?;
             assert!(unmounted, "a rolled-back picker has no list and no field");
-            ctx.attach(ctx.node_id(), picker.into())?;
+            ctx.attach(ctx.node_id(), picker)?;
             ctx.with_widget_mut(picker, |picker: &mut Picker<String>, ctx| {
                 let items = ["/x", "/y"].map(str::to_owned).to_vec();
                 picker.set_items(ctx, "Again", "<none>", items)?;
@@ -2270,7 +2270,7 @@ mod tests {
         assert!(
             harness
                 .canopy
-                .with_root_view(|context| context.focused_within(overlay.into()))
+                .with_root_view(|context| context.focused_within(overlay))
                 .is_some(),
             "the overlay takes the keyboard"
         );

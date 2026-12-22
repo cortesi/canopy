@@ -3,8 +3,7 @@
 use std::time::Duration;
 
 use canopy::{
-    Context, ContextExt, Mount, NodeId, NodeName, Register, Setup, TypedId, ViewContext,
-    ViewContextExt, Widget,
+    Context, Mount, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
     commands::{CommandCall, CommandStatus, CommandTarget},
     derive_commands,
     error::{Error, Result},
@@ -244,15 +243,10 @@ impl Confirm {
         request: ConfirmRequest,
     ) -> Result<ModalToken> {
         ctx.with_widget(confirm, |dialog: &Self| dialog.check(ctx, &request))?;
-        let mut request = Some(request);
         let mut replaced = None;
-        let mut opened = None;
         // The answers and the modal change in one tree edit, so a failure
         // gives the row back the buttons of the earlier question.
-        let edit = ctx.edit_structure(&mut |ctx| {
-            let request = request
-                .take()
-                .ok_or_else(|| Error::Invalid("a question opens once".into()))?;
+        let edit = ctx.edit_structure(|ctx| {
             let focus = ctx.with_widget_mut(confirm, |dialog: &mut Self, ctx| {
                 replaced = Some(dialog.answers_shown(ctx)?);
                 dialog.show(ctx, &request)
@@ -270,21 +264,19 @@ impl Confirm {
             ctx.update(confirm, |dialog: &mut Self| {
                 dialog.question = Some(Question { request, token })
             })?;
-            opened = Some(token);
-            Ok(())
-        });
-        if let Err(error) = edit {
             // A question that opened stays open with its parts, whatever
-            // failed after it. One that did not open rolled back the buttons,
-            // and the dialog shows the earlier question again.
-            if opened.is_none()
-                && let Some(shown) = replaced
-            {
-                ctx.with_widget_mut(confirm, |dialog: &mut Self, ctx| dialog.restore(ctx, shown))?;
-            }
-            return Err(error);
+            // fails after it.
+            replaced = None;
+            Ok(token)
+        });
+        // One that did not open rolled back the buttons, and the dialog shows
+        // the earlier question again.
+        if edit.is_err()
+            && let Some(shown) = replaced
+        {
+            ctx.with_widget_mut(confirm, |dialog: &mut Self, ctx| dialog.restore(ctx, shown))?;
         }
-        opened.ok_or_else(|| Error::Invalid("the question did not open".into()))
+        edit
     }
 
     /// Return whether the dialog is open. A dialog that a call closed reads as
@@ -734,7 +726,7 @@ mod tests {
 
         fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
             let dialog = ctx.add_child(ctx.node_id(), Confirm::new().with_look(self.look))?;
-            ctx.set_hidden(dialog.into(), true)?;
+            ctx.set_hidden(dialog, true)?;
             self.dialog = Some(dialog);
             Ok(())
         }
@@ -1537,8 +1529,8 @@ mod tests {
             let unmounted =
                 ctx.with_widget(dialog, |dialog: &Confirm| Ok(dialog.row().is_err()))?;
             assert!(unmounted, "a rolled-back dialog has no answers");
-            ctx.attach(ctx.node_id(), dialog.into())?;
-            ctx.set_hidden(dialog.into(), true)?;
+            ctx.attach(ctx.node_id(), dialog)?;
+            ctx.set_hidden(dialog, true)?;
             host.dialog = Some(dialog);
             Ok(())
         })?;
@@ -1745,7 +1737,7 @@ mod tests {
         assert!(
             harness
                 .canopy
-                .with_root_view(|ctx| ctx.focused_within(confirm.into()))
+                .with_root_view(|ctx| ctx.focused_within(confirm))
                 .is_some(),
             "the question takes the keyboard"
         );
@@ -1773,7 +1765,7 @@ mod tests {
             harness.with_root_widget_context(|host: &mut Host, ctx| {
                 let dialog = host.dialog()?;
                 let owner = CommandTarget::Exact(ctx.node_id());
-                ctx.set_hidden(dialog.into(), false)?;
+                ctx.set_hidden(dialog, false)?;
                 let request = ConfirmRequest::yes_no(
                     "Bookmark",
                     "/tmp/a",

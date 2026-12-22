@@ -20,11 +20,11 @@ use ruau::{
 };
 
 use super::{
-    ArgValue, Canopy, ChangeOutcome, CommandSet, Context, CoreContext, CoreViewContext, FocusScope,
-    NodeId, PathFilter, Point, RectI32, ReentrantCanopyGuard, Result, ScriptCommandCall,
-    ScriptMenu, available_bindings_to_arg, base_api, binding_id_arg, binding_info_to_arg,
-    command_info_to_arg, commands, defs, dispatch_command, dispatch_explicit, display_type, error,
-    fixtures_to_arg, host_return, host_unit, host_value, inputmap, key, key_explanation_to_arg,
+    ArgValue, Canopy, ChangeOutcome, CommandSet, CoreContext, CoreViewContext, FocusScope, NodeId,
+    PathFilter, Point, RectI32, ReentrantCanopyGuard, Result, ScriptCommandCall, ScriptMenu,
+    available_bindings_to_arg, base_api, binding_id_arg, binding_info_to_arg, command_info_to_arg,
+    commands, defs, dispatch_command, dispatch_explicit, display_type, error, fixtures_to_arg,
+    host_return, host_unit, host_value, inputmap, key, key_explanation_to_arg,
     luau_global_owner_name, menu_bindings_to_arg, mouse, node_handle_type, node_id_from_value,
     node_info_to_arg, node_list_to_arg, notices_to_arg, owned_truthy, ret_arg, route_trace_to_arg,
     screen_capture, screen_text, screen_text_for_rect, script_callback_label,
@@ -32,10 +32,7 @@ use super::{
     with_current_canopy,
 };
 use crate::{
-    core::{
-        context::{ViewContext, matching_nodes},
-        inputmap::IntentCatalog,
-    },
+    core::{context::matching_nodes, inputmap::IntentCatalog},
     geom::PointI32,
     input::{BindingId, BindingTarget, KeyExpectation},
     render::Glyphs,

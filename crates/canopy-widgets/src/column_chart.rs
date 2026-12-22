@@ -773,7 +773,6 @@ impl Widget for ColumnChart {
 #[cfg(test)]
 mod tests {
     use canopy::{
-        ContextExt,
         commands::CommandTarget,
         geom::{Point, PointI32},
         input::key,
@@ -824,7 +823,7 @@ mod tests {
                 .expect("chart")
                 .with_on_change(Self::spec_moved().call().with_target(owner));
             let chart = c.add_child(c.node_id(), chart)?;
-            c.set_layout_override(chart.into(), Layout::fill().into())
+            c.set_layout_override(chart, Layout::fill().into())
         }
 
         fn name(&self) -> NodeName {

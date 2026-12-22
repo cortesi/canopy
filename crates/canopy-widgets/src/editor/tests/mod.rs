@@ -8,7 +8,7 @@ use std::{
 };
 
 use canopy::{
-    CanopyBuilder, Context, ContextExt, NodeName, Register, Setup, Widget, buf, derive_commands,
+    CanopyBuilder, Context, NodeName, Register, Setup, Widget, buf, derive_commands,
     error::Result,
     geom::{Point, PointI32, Rect, Size},
     input::{Event, key, mouse},
@@ -82,7 +82,7 @@ impl Widget for EditorHost {
         let editor = Editor::new(self.text.clone(), self.config.clone());
         let editor_id = c.add_slot::<EditorSlot>(c.node_id(), editor)?;
         c.set_layout_override(c.node_id(), Layout::fill().into())?;
-        c.set_layout_override(editor_id.into(), Layout::fill().into())?;
+        c.set_layout_override(editor_id, Layout::fill().into())?;
         Ok(())
     }
 

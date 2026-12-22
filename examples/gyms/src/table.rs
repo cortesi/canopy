@@ -4,7 +4,7 @@
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use canopy::{
-    CanopyBuilder, Context, ContextExt, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    CanopyBuilder, Context, NodeName, Register, Setup, TypedId, ViewContext, Widget,
     commands::ArgValue,
     derive_commands,
     error::{Error, Result},

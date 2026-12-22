@@ -186,7 +186,7 @@ impl Widget for Todo {
 - A widget can be busy when an option changes, such as when its own command
   writes an option through another handle. The change then applies as the
   outermost dispatch completes, through
-  `ContextExt::with_widget_mut_or_post`. The widget needs no poll for it.
+  `Context::with_widget_mut_or_post`. The widget needs no poll for it.
 - A widget that changes its own options calls `Follower::write`, then
   applies the change itself. `Follower::revert` removes live values in the
   same way.

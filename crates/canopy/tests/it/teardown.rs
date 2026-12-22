@@ -5,7 +5,7 @@ mod tests {
     use std::{cell::RefCell, rc::Rc};
 
     use canopy::{
-        CanopyBuilder, Context, ContextExt, NodeId, NodeName, Widget, derive_commands,
+        CanopyBuilder, Context, NodeId, NodeName, Widget, derive_commands,
         error::{Error, Result},
     };
 
@@ -29,7 +29,7 @@ mod tests {
 
         fn pre_remove(&mut self, ctx: &mut dyn Context) -> Result<()> {
             for child in ctx.children_of(ctx.node_id()) {
-                ctx.with_widget_dyn(child, &mut |_| Ok(()))?;
+                ctx.with_widget_dyn(child, |_| Ok(()))?;
             }
             self.log.borrow_mut().push("pre_remove");
             Ok(())
@@ -99,14 +99,14 @@ mod tests {
                     canopy.eval_script("trigger.press()").map(|_| ())
                 } else {
                     canopy.with_root_context(|ctx| {
-                        ctx.dispatch_exact(trigger.into(), &Trigger::call_press())?;
+                        ctx.dispatch_exact(trigger, &Trigger::call_press())?;
                         Ok(())
                     })
                 };
                 assert_eq!(outcome.is_err(), fail);
                 canopy.with_root_view(|ctx| {
-                    assert_eq!(ctx.type_id_of(dialog.into()).is_some(), fail);
-                    assert_eq!(ctx.type_id_of(trigger.into()).is_some(), fail);
+                    assert_eq!(ctx.type_id_of(dialog).is_some(), fail);
+                    assert_eq!(ctx.type_id_of(trigger).is_some(), fail);
                 });
                 if fail {
                     assert_eq!(*log.borrow(), ["close", "press returned"]);

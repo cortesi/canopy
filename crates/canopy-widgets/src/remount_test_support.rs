@@ -2,7 +2,7 @@
 //! mount again.
 
 use canopy::{
-    Context, ContextExt, NodeId, Widget,
+    Context, NodeId, Widget,
     error::{Error, Result},
 };
 
@@ -19,10 +19,9 @@ impl Widget for MountFails {
 /// failing sibling rolls back, so `node` mounts and then unmounts.
 pub fn attach_and_roll_back(ctx: &mut dyn Context, node: NodeId) {
     let parent = ctx.node_id();
-    let failed = ctx.edit_structure(&mut |ctx| {
+    let failed = ctx.edit_structure(|ctx| {
         ctx.attach(parent, node)?;
-        ctx.add_child(parent, MountFails)?;
-        Ok(())
+        ctx.add_child(parent, MountFails)
     });
     assert!(failed.is_err(), "the sibling's mount fails the edit");
 }

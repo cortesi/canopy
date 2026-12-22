@@ -9,7 +9,7 @@
 use std::{env, fs, io, ops::Range, path::Path, sync::Arc, time::Duration};
 
 use canopy::{
-    Context, NodeId, ViewContextExt,
+    Context, NodeId,
     error::Result as CanopyResult,
     runtime::TurnInput,
     testing::{ManualClock, harness::Harness},

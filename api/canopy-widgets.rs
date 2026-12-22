@@ -325,12 +325,12 @@ pub enum BigSize {
 /// `big_text` layer, and a plain run paints the `text` part. The `text` part
 /// also paints the rest of the area. Gradients span the whole block of text.
 ///
-/// When the text changes and [`ViewContext::motion_active`] is true, the
+/// When the text changes and `ViewContext::motion_active` is true, the
 /// changed characters roll over 200 ms: the old glyph moves up out of its
 /// cells, and the new glyph moves in from below. Text rolls only when the old
 /// and the new text share a face, weight, scale, and line box; any other
 /// change shows at once. The position of the roll comes from
-/// [`ViewContext::now`], so a slow repaint skips frames and never slows the
+/// `ViewContext::now`, so a slow repaint skips frames and never slows the
 /// roll. A change during a roll starts a new roll from the glyphs on screen.
 /// Old and new text align on the right, so a number that gains a digit rolls
 /// it in on the left. A hidden widget, or motion that turns off, ends the
@@ -508,7 +508,7 @@ impl BoxGlyphs {
 /// however an application prefers. A modal that admits only its own framework
 /// group must bind activation in that group.
 ///
-/// The button posts its action with [`Context::post`], so the action runs once
+/// The button posts its action with `Context::post`, so the action runs once
 /// the press has returned. It can then close a modal around the button, or
 /// remove the button. User activation of a disabled action is consumed without
 /// posting. Calling [`Button::press`] directly posts the action as well: the
@@ -2026,7 +2026,7 @@ impl Widget for ImageView {}
 /// the field through stored command calls: [`Input::with_on_change`] runs with
 /// the new value appended after every edit, and [`Input::with_on_submit`] and
 /// [`Input::with_on_cancel`] take Enter and Esc. The field posts each call with
-/// [`Context::post`], so the call runs once the field's handler has returned,
+/// `Context::post`, so the call runs once the field's handler has returned,
 /// and the owner may read, change, or remove the field.
 pub struct Input {/* private fields */}
 
@@ -2258,7 +2258,7 @@ where
     ///
     /// Errors restore structure and leave this collection unchanged. Mutations
     /// performed by `create` and `update` have the rollback limits documented
-    /// by [`Context::edit_structure`], including retained widget state and
+    /// by `Context::edit_structure`, including retained widget state and
     /// external effects.
     pub fn reconcile<I, C, U>(
         &mut self,
@@ -2470,7 +2470,7 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
 
     /// Build a list that posts a command when a row is activated.
     ///
-    /// The list posts the command with [`Context::post`] and the row's index
+    /// The list posts the command with `Context::post` and the row's index
     /// appended, so it runs once the list's handler has returned. The index
     /// names a position, not a row: a list that changes its rows before the
     /// command runs can put another row at that index.
@@ -2795,7 +2795,7 @@ pub enum PaneKeys {
 ///
 /// The widget draws nothing of its own. It centres its dialog and swallows
 /// mouse input that lands on the margin around it. The root is a stack, so an
-/// overlay a host opens with `ContextExt::add_modal`, with the picker as its
+/// overlay a host opens with `Context::add_modal`, with the picker as its
 /// owner, draws over the dialog within the same margin.
 #[derive(Default)]
 pub struct Picker<T>
@@ -2888,7 +2888,7 @@ where
     ///
     /// The call, and the one of [`Self::set_on_cancel`], usually target the
     /// host, which reads the selection and closes the modal. The picker posts
-    /// them with [`Context::post`], so they run once the picker's command has
+    /// them with `Context::post`, so they run once the picker's command has
     /// returned, and the host may read, change, or close the picker. The
     /// accept call carries no selection: the host reads the list as it is
     /// when the call runs.
@@ -6663,7 +6663,7 @@ pub mod terminal {
         ///
         /// The terminal already watches its process, so a host learns of the exit
         /// here rather than by polling [`Terminal::exited`]. The terminal posts the
-        /// call with [`Context::post`], so it runs once the terminal's poll has
+        /// call with `Context::post`, so it runs once the terminal's poll has
         /// returned, and the host may remove the terminal.
         #[must_use]
         pub fn with_on_exit(self, call: CommandCall) -> Self;

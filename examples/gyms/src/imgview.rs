@@ -10,8 +10,8 @@
 //! its row. Runs of one glyph should join into seamless bars.
 
 use canopy::{
-    CanopyBuilder, Context, ContextExt, Mount, NodeName, Register, Setup, TypedId, ViewContext,
-    Widget, derive_commands,
+    CanopyBuilder, Context, Mount, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    derive_commands,
     error::{Error, Result},
     geom::Line,
     layout::{Direction, Layout, LayoutOverride},
@@ -178,10 +178,10 @@ impl ImgGym {
         };
         let label = self.label();
         ctx.update(nodes.label, |text: &mut Text| text.set_text(label))?;
-        ctx.set_hidden(nodes.view.into(), self.chart)?;
-        ctx.set_hidden(nodes.chart.into(), !self.chart)?;
+        ctx.set_hidden(nodes.view, self.chart)?;
+        ctx.set_hidden(nodes.chart, !self.chart)?;
         // The stage that shows holds the focus, so the gym's keys apply.
-        let stage = if self.chart {
+        let stage: NodeId = if self.chart {
             nodes.chart.into()
         } else {
             nodes.view.into()
@@ -222,12 +222,12 @@ impl Widget for ImgGym {
                 .ok_or_else(|| Error::Internal("the image view mounted once already".into()))?;
             let label = ctx.add_child(ctx.node_id(), Text::new(text))?;
             ctx.set_layout_override(
-                label.into(),
+                label,
                 LayoutOverride::new().flex_horizontal(1).fixed_height(1),
             )?;
             let view = ctx.add_child(ctx.node_id(), view)?;
             let chart = ctx.add_child(ctx.node_id(), GlyphChart)?;
-            for node in [view.into(), chart.into()] {
+            for node in [NodeId::from(view), NodeId::from(chart)] {
                 ctx.set_layout_override(
                     node,
                     LayoutOverride::new().flex_horizontal(1).flex_vertical(1),

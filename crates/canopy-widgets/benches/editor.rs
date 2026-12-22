@@ -3,7 +3,7 @@
 use std::hint::black_box;
 
 use canopy::{
-    Context, ContextExt, Register, Setup, Widget, derive_commands,
+    Context, Register, Setup, Widget, derive_commands,
     error::Result,
     geom::{Point, Size},
     layout::{Layout, ScrollOp},
@@ -54,7 +54,7 @@ impl Widget for BenchmarkEditorWrapper {
         c.set_layout_override(c.node_id(), Layout::fill().into())
             .expect("Failed to style root");
 
-        c.set_layout_override(editor_id.into(), Layout::fill().into())
+        c.set_layout_override(editor_id, Layout::fill().into())
             .expect("Failed to style editor");
         Ok(())
     }

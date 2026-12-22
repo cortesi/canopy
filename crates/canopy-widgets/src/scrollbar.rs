@@ -168,12 +168,7 @@ fn resolve(
     let Some(viewport) = visible(view.content, clip) else {
         return Ok(Resolution::Absent);
     };
-    let mut owns_scrollbars = false;
-    ctx.with_widget_dyn(node, &mut |widget| {
-        owns_scrollbars = widget.owns_scrollbars();
-        Ok(())
-    })?;
-    if owns_scrollbars {
+    if ctx.with_widget_dyn(node, |widget| Ok(widget.owns_scrollbars()))? {
         return Ok(Resolution::Absent);
     }
     let overflows = match axis {
@@ -423,10 +418,8 @@ impl Scrollbar {
         track: Rect,
         thumb: Rect,
     ) -> Result<()> {
-        let mut marks = Vec::new();
-        ctx.with_widget_dyn(target, &mut |widget| {
-            marks = widget.scroll_marks(self.axis, Size::new(view.content.w, view.content.h));
-            Ok(())
+        let marks = ctx.with_widget_dyn(target, |widget| {
+            Ok(widget.scroll_marks(self.axis, Size::new(view.content.w, view.content.h)))
         })?;
         if marks.is_empty() {
             return Ok(());

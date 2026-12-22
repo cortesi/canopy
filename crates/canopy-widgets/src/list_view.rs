@@ -7,7 +7,7 @@
 use std::{collections::HashSet, hash::Hash};
 
 use canopy::{
-    Context, ContextExt, EventOutcome, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    Context, EventOutcome, NodeName, Register, Setup, TypedId, ViewContext, Widget,
     commands::{ArgValue, CommandCall, CommandStatus, ToArgValue},
     derive_commands,
     error::{Error, Result},
@@ -266,7 +266,7 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
 
     /// Build a list that posts a command when a row is activated.
     ///
-    /// The list posts the command with [`Context::post`] and the row's index
+    /// The list posts the command with `Context::post` and the row's index
     /// appended, so it runs once the list's handler has returned. The index
     /// names a position, not a row: a list that changes its rows before the
     /// command runs can put another row at that index.
@@ -531,7 +531,7 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
         self.select(c, index)?;
         self.focus_selected(c)?;
         if let Some(item) = self.selected_item() {
-            c.reveal_node(item.into(), RevealAlign::Nearest)?;
+            c.reveal_node(item, RevealAlign::Nearest)?;
         }
         Ok(())
     }
@@ -614,9 +614,9 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
     /// Set focus on the currently selected item.
     fn focus_selected(&self, c: &mut dyn Context) -> Result<()> {
         if let Some(id) = self.selected_item()
-            && c.is_attached(id.into())
+            && c.is_attached(id)
         {
-            c.set_focus(id.into())?;
+            c.set_focus(id)?;
         }
         Ok(())
     }
@@ -686,7 +686,7 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
         let mut y_offset = 0u32;
 
         for id in self.items.iter_ids() {
-            let height = c.view_of(id.into()).map(|v| v.outer.h).unwrap_or(1);
+            let height = c.view_of(id).map(|v| v.outer.h).unwrap_or(1);
             metrics.push((y_offset, height));
             y_offset = y_offset.saturating_add(height);
         }

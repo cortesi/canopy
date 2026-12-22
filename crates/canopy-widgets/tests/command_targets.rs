@@ -5,8 +5,7 @@ mod tests {
     use std::any::Any;
 
     use canopy::{
-        Canopy, CanopyBuilder, Context, ContextExt, NodeId, NodeName, Register, TypedId,
-        ViewContext, ViewContextExt, Widget,
+        Canopy, CanopyBuilder, Context, NodeId, NodeName, Register, TypedId, ViewContext, Widget,
         commands::{CommandStatus, CommandTarget},
         derive_commands,
         error::Result,
@@ -120,17 +119,17 @@ mod tests {
             )
         })?;
         canopy.with_root_context(|ctx| {
-            ctx.dispatch_exact(button.into(), &Button::call_press())?;
+            ctx.dispatch_exact(button, &Button::call_press())?;
             Ok(())
         })?;
         let extra = insert_owner(&mut canopy, app, first, second)?;
         canopy.with_root_context(|ctx| {
-            ctx.dispatch_exact(button.into(), &Button::call_press())?;
-            ctx.detach(button.into())?;
-            ctx.attach(second.into(), button.into())?;
+            ctx.dispatch_exact(button, &Button::call_press())?;
+            ctx.detach(button)?;
+            ctx.attach(second, button)?;
             // The button is active while its containing owner checks
             // eligibility.
-            ctx.dispatch_exact(button.into(), &Button::call_press())?;
+            ctx.dispatch_exact(button, &Button::call_press())?;
             Ok(())
         })?;
         canopy.with_root_view(|ctx| {
@@ -176,7 +175,7 @@ mod tests {
             }
             harness.render()?;
             let location = harness.canopy.with_root_view(|ctx| {
-                let view = ctx.view_of(row.into()).expect("row view");
+                let view = ctx.view_of(row).expect("row view");
                 view.outer.tl
             });
             for action in [mouse::Action::Down, mouse::Action::Up] {
@@ -189,8 +188,8 @@ mod tests {
             }
         }
         harness.canopy.with_root_view(|ctx| {
-            for child in ctx.children_of(app.into()) {
-                ctx.with_widget_dyn(child, &mut |widget| {
+            for child in ctx.children_of(app) {
+                ctx.with_widget_dyn(child, |widget| {
                     let counter = (widget as &dyn Any).downcast_ref::<Counter>().unwrap();
                     if child == NodeId::from(second) {
                         assert_eq!(counter.rows, vec![0, 0]);

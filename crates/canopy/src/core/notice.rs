@@ -7,7 +7,7 @@
 //!
 //! The runtime records a failure from an input binding, a widget handler, or
 //! a poll as an error when [`Error::is_notice`] says so. A widget posts any
-//! notice with [`Context::notify`](crate::Context::notify).
+//! notice with `Context::notify`.
 
 use std::time::{Duration, Instant};
 

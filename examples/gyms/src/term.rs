@@ -1,8 +1,8 @@
 use std::env;
 
 use canopy::{
-    CanopyBuilder, Context, ContextExt, NodeId, NodeName, Register, Setup, ViewContext,
-    ViewContextExt, Widget, derive_commands,
+    CanopyBuilder, Context, NodeId, NodeName, Register, Setup, ViewContext, Widget,
+    derive_commands,
     error::{Error, Result},
     geom::Size,
     layout::{Direction, Layout, MeasureConstraints, Measurement},
@@ -209,7 +209,7 @@ impl TermGym {
                 ctx.node_id(),
                 Terminal::new(TerminalConfig::new().with_cwd(cwd)),
             )?;
-            ctx.set_layout_override(terminal_id.into(), Layout::fill().into())?;
+            ctx.set_layout_override(terminal_id, Layout::fill().into())?;
             Ok(())
         })?;
 
@@ -307,7 +307,7 @@ impl TermGym {
     fn focus_sidebar_list(&self, c: &mut dyn Context) -> Result<()> {
         self.with_list(c, |list, ctx| {
             if let Some(selected) = list.selected_item() {
-                ctx.set_focus(NodeId::from(selected))?;
+                ctx.set_focus(selected)?;
             } else {
                 ctx.focus_first(FocusScope::Current)?;
             }
@@ -412,9 +412,9 @@ impl Widget for TermGym {
             Button::new("+ New terminal").with_command(Self::call_new_terminal()),
         )?;
         let sidebar_id = c.add_child(c.node_id(), Container::column())?;
-        c.set_children(sidebar_id.into(), vec![button_id.into(), list_id.into()])?;
-        c.set_layout_override(button_id.into(), fixed_row(1))?;
-        c.set_layout_override(list_id.into(), flex_row(1))?;
+        c.set_children(sidebar_id, vec![button_id.into(), list_id.into()])?;
+        c.set_layout_override(button_id, fixed_row(1))?;
+        c.set_layout_override(list_id, flex_row(1))?;
 
         let term_frame_id = c.add_child(
             c.node_id(),
@@ -425,7 +425,7 @@ impl Widget for TermGym {
         c.add_child(term_frame_id, TerminalStack::new())?;
 
         c.set_layout_override(
-            sidebar_id.into(),
+            sidebar_id,
             Layout::column().fixed_width(24).flex_vertical(1).into(),
         )?;
 

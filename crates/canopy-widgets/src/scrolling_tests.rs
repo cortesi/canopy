@@ -6,7 +6,7 @@ use std::{
 };
 
 use canopy::{
-    Context, ContextExt, EventOutcome, NodeId, NodeName, ViewContext, Widget,
+    Context, EventOutcome, NodeId, NodeName, ViewContext, Widget,
     error::Result,
     geom::{Point, PointI32, Rect, Size},
     input::{Event, key, mouse},
@@ -130,7 +130,7 @@ fn scene(
 /// Add a fill-sized surface with `canvas` under `parent`.
 fn surface(c: &mut dyn Context, parent: NodeId, canvas: Size) -> Result<NodeId> {
     let node = c.add_child(parent, Surface { canvas })?;
-    c.set_layout_override(node.into(), Layout::fill().into())?;
+    c.set_layout_override(node, Layout::fill().into())?;
     Ok(node.into())
 }
 
@@ -345,7 +345,7 @@ fn oversized_surface(c: &mut dyn Context, parent: NodeId) -> Result<NodeId> {
         },
     )?;
     c.set_layout_override(
-        node.into(),
+        node,
         Layout::column().fixed_width(30).fixed_height(30).into(),
     )?;
     Ok(node.into())
@@ -438,7 +438,7 @@ fn marks_keep_their_color_as_the_thumb_slides_over_them() -> Result<()> {
                 marks,
             },
         )?;
-        c.set_layout_override(body.into(), Layout::fill().into())?;
+        c.set_layout_override(body, Layout::fill().into())?;
         Ok(vec![frame, body.into()])
     })?;
     harness

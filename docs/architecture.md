@@ -3,7 +3,7 @@
 Canopy is a terminal UI runtime. `Core` owns the node arena, layout, focus, mouse
 capture, commands, and input bindings. `Canopy` owns `Core`, the style map,
 rendering, polling, scripting, and fixtures. Widgets own local state. They use
-context traits; they do not keep arena references.
+the context that a call passes to them; they do not keep arena references.
 
 Treat this file as the current contract. If it disagrees with code, fix one before
 adding behavior.
@@ -16,9 +16,9 @@ canonical location, and there is no prelude.
 
 The root holds the application, the widget, the contexts, and node handles:
 `Canopy`, `CanopyBuilder`, `Setup`, `Register`, `Widget`, `Mount`, `Context`,
-`ContextExt`, `ViewContext`, `ViewContextExt`, `NodeId`, `TypedId`, `NodeName`,
-`EventOutcome`, `ChangeOutcome`, the command derive macros, `slot!`, and
-`rgb!`. Everything else lives in the module that owns its concept:
+`ViewContext`, `NodeId`, `TypedId`, `NodeName`, `EventOutcome`,
+`ChangeOutcome`, the command derive macros, `slot!`, and `rgb!`. Everything
+else lives in the module that owns its concept:
 
 | Module | Holds |
 | --- | --- |
@@ -45,6 +45,12 @@ With `graphics`, `canopy_widgets::image` re-exports the `image` crate, so a
 caller of the image views needs no dependency of its own. Glyph sets are
 associated constants (`BoxGlyphs::ROUND`, `ScrollbarGlyphs::THIN`), and a widget that runs inside modals ships its
 framework group as an associated constant (`Confirm::BINDINGS`).
+
+A widget gets its context as `&dyn ViewContext` or `&mut dyn Context`. The
+methods belong to these two types, not to the traits, so code calls them without
+an import. `dyn Context` also has every method of `dyn ViewContext`. Only Canopy
+implements the traits. A parameter of these methods that is one node takes a
+`NodeId` or a `TypedId`.
 
 The `testing` feature adds `canopy::testing`. A public signature names its
 types by their public path, and a test fails when a capture in `api/` shows a
@@ -158,9 +164,10 @@ at direct children.
 
 ## Structural Edits
 
-`Context::edit_structure` runs its closure immediately. If the closure returns
-an error, the runtime restores its structural checkpoint. A failed nested edit
-restores its own checkpoint, even when the enclosing edit handles the error.
+`Context::edit_structure` runs its closure immediately and returns the value of
+the closure. If the closure returns an error, the runtime restores its
+structural checkpoint. A failed nested edit restores its own checkpoint, even
+when the enclosing edit handles the error.
 
 The checkpoint captures every arena node, including detached nodes. It restores
 node metadata, topology, slots, layout and view caches, and lifecycle flags.
@@ -292,12 +299,13 @@ passes `&mut Core` to the callback. Event, mount, unmount, poll, command, and
 test helper callbacks use this mode. Nested access to the same widget fails
 instead of aliasing the widget.
 
-`ViewContextExt::with_widget` is the typed read path. It borrows in place and
-does not invalidate. `ContextExt::with_widget_mut` takes the widget cell for a
-mutation callback and invalidates layout. `ContextExt::update` is the same call
+`ViewContext::with_widget` is the typed read path. It borrows in place and
+does not invalidate. `Context::with_widget_mut` takes the widget cell for a
+mutation callback and invalidates layout. `Context::update` is the same call
 for a setter, whose closure takes only the widget and cannot fail. All three
 check the node's widget type at runtime and fail with `NodeTypeMismatch` for
-another type.
+another type. `with_widget_dyn` and `with_widget_dyn_mut` give the closure a
+widget of any type.
 
 All widget access failures include the operation, node ID, node path, and source
 error. Cell take and restore are safe code through `WidgetCellGuard`. The only
@@ -946,7 +954,7 @@ groups admits none of them, so a widget used there ships activation in its own
 group, as `Answers` does.
 
 A modal normally opens inside its owner. A modal in the overlay layer, a
-child of the root that `ContextExt::add_modal` adds hidden, may instead open
+child of the root that `Context::add_modal` adds hidden, may instead open
 over any owner the current top modal admits, even an owner that is itself
 modal, such as a question over a picker. Its route ends at the modal rather
 than climbing to the root, closing the owner's scope closes it, and removing

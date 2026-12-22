@@ -6,7 +6,6 @@ mod tests {
 
     use anyhow::{Context as _, Result as AnyResult};
     use canopy::{
-        ContextExt,
         error::{Error, Result, ScriptErrorKind},
         geom::Size,
         input::key::KeyCode,

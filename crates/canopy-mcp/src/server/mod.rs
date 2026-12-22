@@ -418,7 +418,7 @@ mod tests {
     };
 
     use canopy::{
-        CanopyBuilder, ContextExt, NodeName, Register, Setup, Widget, derive_commands,
+        CanopyBuilder, NodeName, Register, Setup, Widget, derive_commands,
         error::Result as CanopyResult, geom::Size, runtime::TurnInput, script::Fixture,
         testing::contracts,
     };

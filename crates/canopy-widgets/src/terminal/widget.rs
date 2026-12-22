@@ -157,7 +157,7 @@ impl TerminalConfig {
     ///
     /// The terminal already watches its process, so a host learns of the exit
     /// here rather than by polling [`Terminal::exited`]. The terminal posts the
-    /// call with [`Context::post`], so it runs once the terminal's poll has
+    /// call with `Context::post`, so it runs once the terminal's poll has
     /// returned, and the host may remove the terminal.
     #[must_use]
     pub fn with_on_exit(mut self, call: CommandCall) -> Self {
@@ -1071,7 +1071,7 @@ mod tests {
     use std::{path::Path, sync::Arc, time::Instant};
 
     use canopy::{
-        CanopyBuilder, ContextExt,
+        CanopyBuilder,
         input::{key, mouse},
         layout::Layout,
         render::TermBuf,
@@ -1166,7 +1166,7 @@ mod tests {
         fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
             let terminal = self.0.take().expect("terminal mounts once");
             let terminal = ctx.add_child(ctx.node_id(), terminal)?;
-            ctx.set_layout_override(terminal.into(), Layout::fill().into())
+            ctx.set_layout_override(terminal, Layout::fill().into())
         }
     }
 
@@ -1532,7 +1532,7 @@ mod tests {
 
     impl Widget for ExitHost {
         fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
-            use canopy::{ContextExt, commands::CommandTarget};
+            use canopy::commands::CommandTarget;
             let owner = CommandTarget::Exact(c.node_id());
             c.add_child(
                 c.node_id(),
@@ -1588,7 +1588,7 @@ mod tests {
 
     impl Widget for ReapHost {
         fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
-            use canopy::{ContextExt, commands::CommandTarget};
+            use canopy::commands::CommandTarget;
             let owner = CommandTarget::Exact(c.node_id());
             self.terminal = Some(
                 c.add_child(

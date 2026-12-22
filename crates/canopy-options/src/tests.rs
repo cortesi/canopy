@@ -10,7 +10,7 @@ use std::{
 };
 
 use canopy::{
-    Context, ContextExt, Widget,
+    Context, Widget,
     commands::ArgValue,
     error::{Error, Result},
     geom::Point,

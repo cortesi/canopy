@@ -147,7 +147,7 @@ mod tests {
     use std::sync::Arc;
 
     use canopy::{
-        ContextExt, TypedId,
+        TypedId,
         layout::Direction,
         testing::{ManualClock, harness::Harness},
     };

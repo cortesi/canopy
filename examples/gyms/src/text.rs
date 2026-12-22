@@ -1,5 +1,5 @@
 use canopy::{
-    CanopyBuilder, Context, ContextExt, NodeId, ViewContext, Widget,
+    CanopyBuilder, Context, NodeId, ViewContext, Widget,
     error::Result,
     layout::{Edges, Layout, LayoutOverride},
 };
@@ -91,10 +91,7 @@ impl Widget for TextGym {
         let fixed_id = section(c, "Fixed canvas 40 + selected", fixed_text, 26, 6)?;
 
         let stack_id = c.add_child(c.node_id(), Container::column())?;
-        c.set_children(
-            stack_id.into(),
-            vec![default_id, wrap_id, intrinsic_id, fixed_id],
-        )?;
+        c.set_children(stack_id, vec![default_id, wrap_id, intrinsic_id, fixed_id])?;
         c.set_layout_override(c.node_id(), Layout::fill().into())?;
         Ok(())
     }
@@ -110,11 +107,11 @@ fn section(
     height: u32,
 ) -> Result<NodeId> {
     let text_id = c.create_detached(text)?;
-    c.set_layout_override(text_id.into(), Layout::fill().into())?;
+    c.set_layout_override(text_id, Layout::fill().into())?;
     let frame_id = c.wrap_node(text_id, Frame::new().with_title(title))?;
     let pad_id = c.wrap_node(frame_id, Container::padded(Edges::all(OUTER_PADDING)))?;
     c.set_layout_override(
-        pad_id.into(),
+        pad_id,
         LayoutOverride::from(
             Layout::column()
                 .flex_horizontal(1)

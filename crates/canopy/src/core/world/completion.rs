@@ -19,10 +19,10 @@ use std::{collections::VecDeque, result::Result as StdResult};
 
 use super::{Core, CoreOwner, scope};
 use crate::{
-    NodeId, WidgetStamp,
+    Context, NodeId, Widget, WidgetStamp,
     commands::{self, CommandCall, CommandTarget},
     core::{
-        context::{Delivery, WidgetCall},
+        context::Delivery,
         notice::{NoticePost, NoticeSource},
         wake::PollOwner,
     },
@@ -38,6 +38,10 @@ const MAX_COMPLETION_REQUESTS: usize = 1024;
 /// Maximum posted calls one drain runs. A posted command that posts itself
 /// again would otherwise never let the drain end.
 pub const MAX_POSTED_CALLS: usize = 1024;
+
+/// A call on a widget and its context, which [`Core::call_widget`] runs now or
+/// later.
+type WidgetCall = Box<dyn FnOnce(&mut dyn Widget, &mut dyn Context) -> Result<()>>;
 
 /// The work of a posted call.
 pub(super) enum PostedWork {

@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use canopy::{
-    Context, ContextExt, EventOutcome, NodeId, NodeName, Register, Setup, ViewContext, Widget,
+    Context, EventOutcome, NodeId, NodeName, Register, Setup, ViewContext, Widget,
     commands::{CommandCall, CommandStatus, CommandTarget},
     derive_commands,
     error::{Error, Result},
@@ -194,11 +194,11 @@ impl Answers {
         let row = ctx.node_id();
         let look = self.look;
         let old = &self.buttons;
-        let mut buttons = Vec::with_capacity(answers.len());
-        ctx.edit_structure(&mut |ctx| {
+        self.buttons = ctx.edit_structure(|ctx| {
             for button in old {
                 ctx.remove_subtree(*button)?;
             }
+            let mut buttons = Vec::with_capacity(answers.len());
             for (index, answer) in answers.iter().enumerate() {
                 let call = Self::call_give(index).with_target(CommandTarget::Exact(row));
                 let mut button = Button::new(answer.label.as_str())
@@ -209,9 +209,8 @@ impl Answers {
                 }
                 buttons.push(ctx.add_child(row, button)?.into());
             }
-            Ok(())
+            Ok(buttons)
         })?;
-        self.buttons = buttons;
         self.answers = answers;
         self.arming = Arming::Armed;
         Ok(())

@@ -6,8 +6,7 @@
 //! modal overlay shows how the pane dims.
 
 use canopy::{
-    CanopyBuilder, Context, ContextExt, NodeId, NodeName, Register, Setup, TypedId, ViewContext,
-    ViewContextExt, Widget,
+    CanopyBuilder, Context, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
     commands::{CommandStatus, CommandTarget},
     derive_commands,
     error::Result,
@@ -744,7 +743,7 @@ fn add_widget_samples(c: &mut dyn Context, parent: NodeId, owner: NodeId) -> Res
         .unwrap_or(0)
         .saturating_sub(1);
     c.set_layout_override(
-        buttons.into(),
+        buttons,
         Layout::column()
             .fixed_height(rows + gaps + 2)
             .flex_horizontal(1)
@@ -756,7 +755,7 @@ fn add_widget_samples(c: &mut dyn Context, parent: NodeId, owner: NodeId) -> Res
     for (name, look) in BUTTON_LOOKS {
         let row = c.add_child(buttons, Container::row())?;
         c.set_layout_override(
-            row.into(),
+            row,
             Layout::fill()
                 .direction(Direction::Row)
                 .gap(2)
@@ -788,7 +787,7 @@ fn add_widget_samples(c: &mut dyn Context, parent: NodeId, owner: NodeId) -> Res
         let frame = c.add_child(parent, Frame::new().with_title(title))?;
         c.add_child(frame, Input::new(value))?;
         c.set_layout_override(
-            frame.into(),
+            frame,
             Layout::column()
                 .fixed_height(3)
                 .flex_horizontal(1)
@@ -801,7 +800,7 @@ fn add_widget_samples(c: &mut dyn Context, parent: NodeId, owner: NodeId) -> Res
     let items = ["Chosen", "Also offered", "Unchosen"].map(String::from);
     c.add_child(frame, Selector::new(items.to_vec()).with_chosen(0))?;
     c.set_layout_override(
-        frame.into(),
+        frame,
         Layout::column()
             .fixed_height(5)
             .flex_horizontal(1)
@@ -826,7 +825,7 @@ fn add_syntax_samples(c: &mut dyn Context, parent: NodeId) -> Result<()> {
         editor.set_highlighter(Some(Box::new(SyntectHighlighter::new(extension))));
         let frame = c.add_child(parent, Frame::new().with_title(title))?;
         let editor = c.add_child(frame, editor)?;
-        c.set_layout_override(editor.into(), Layout::fill().into())?;
+        c.set_layout_override(editor, Layout::fill().into())?;
         c.with_widget_mut(editor, |editor: &mut Editor, ctx| {
             editor.search(ctx, query.to_string());
             Ok(())
@@ -941,7 +940,7 @@ impl Stylegym {
             layout.max_width = Some(40);
             layout.min_height = Some(5);
             layout.max_height = Some(7);
-            ctx.set_layout_override(frame_id.into(), layout.into())?;
+            ctx.set_layout_override(frame_id, layout.into())?;
             Ok(())
         })?;
 
@@ -1025,7 +1024,7 @@ impl Widget for Stylegym {
         let left_frame_id =
             c.add_slot::<ControlsSlot>(c.node_id(), Frame::new().with_title("Styles"))?;
         c.set_layout_override(
-            left_frame_id.into(),
+            left_frame_id,
             Layout::column()
                 .fixed_width(32)
                 .flex_vertical(1)
@@ -1039,7 +1038,7 @@ impl Widget for Stylegym {
             c.add_slot::<ThemeFrameSlot>(left_frame_id, Frame::new().with_title("Theme"))?;
         c.add_slot::<ThemeDropdownSlot>(theme_frame_id, Dropdown::new(available_themes())?)?;
         c.set_layout_override(
-            theme_frame_id.into(),
+            theme_frame_id,
             Layout::column()
                 .flex_horizontal(1)
                 .padding(Edges::all(1))
@@ -1054,7 +1053,7 @@ impl Widget for Stylegym {
             Selector::new(available_effects()).with_chosen(0),
         )?;
         c.set_layout_override(
-            effects_frame_id.into(),
+            effects_frame_id,
             Layout::fill().padding(Edges::all(1)).into(),
         )?;
 
@@ -1078,7 +1077,7 @@ impl Widget for Stylegym {
         })?;
         self.rules = Some(rules);
         // Start in the main pane so the scroll keys reach the palette.
-        c.set_focus(palette.into())?;
+        c.set_focus(palette)?;
         self.install_theme(c, available_themes()[self.current_theme].builder)
     }
 }

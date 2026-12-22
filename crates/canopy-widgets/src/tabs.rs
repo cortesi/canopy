@@ -2,8 +2,7 @@
 //! shows its own pages.
 
 use canopy::{
-    Context, ContextExt, EventOutcome, NodeId, NodeName, Register, Setup, TypedId, ViewContext,
-    Widget,
+    Context, EventOutcome, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
     commands::CommandCall,
     derive_commands,
     error::Result,
@@ -226,14 +225,13 @@ impl Tabs {
         page: W,
     ) -> Result<TypedId<W>> {
         let id = c.add_child(c.node_id(), page)?;
-        let node = NodeId::from(id);
         c.set_layout_override(
-            node,
+            id,
             LayoutOverride::new().flex_horizontal(1).flex_vertical(1),
         )?;
         self.tabs.push(Tab {
             label: label.into(),
-            page: node,
+            page: id.into(),
             focus: None,
         });
         self.sync(c, None)?;
@@ -487,7 +485,7 @@ mod tests {
 
         fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
             let tabs = c.add_child(c.node_id(), Tabs::new())?;
-            c.set_layout_override(tabs.into(), Layout::fill().into())?;
+            c.set_layout_override(tabs, Layout::fill().into())?;
             let pages = c.with_widget_mut(tabs, |tabs: &mut Tabs, c| {
                 let one = tabs.add_tab(c, "One", Page)?;
                 let two = tabs.add_tab(c, "Two", Page)?;
@@ -544,14 +542,14 @@ mod tests {
 
         fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
             let tabs = c.add_child(c.node_id(), Tabs::new())?;
-            c.set_layout_override(tabs.into(), Layout::fill().into())?;
+            c.set_layout_override(tabs, Layout::fill().into())?;
             let nodes = c.with_widget_mut(tabs, |tabs: &mut Tabs, c| {
                 let one = tabs.add_tab(c, "One", Container::new(Layout::column()))?;
-                let first = c.add_child(NodeId::from(one), Page)?;
-                let second = c.add_child(NodeId::from(one), Page)?;
+                let first = c.add_child(one, Page)?;
+                let second = c.add_child(one, Page)?;
                 // Each field takes a row, so each has a view to keep focus.
                 for field in [first, second] {
-                    c.set_layout_override(field.into(), Layout::fill().into())?;
+                    c.set_layout_override(field, Layout::fill().into())?;
                 }
                 let two = tabs.add_tab(c, "Two", Page)?;
                 Ok([first.into(), second.into(), two.into()])
@@ -631,7 +629,7 @@ mod tests {
                     .with_look(self.look)
                     .with_on_change(Self::spec_changed().call().with_target(owner)),
             )?;
-            c.set_layout_override(tabs.into(), Layout::fill().into())?;
+            c.set_layout_override(tabs, Layout::fill().into())?;
             c.with_widget_mut(tabs, |tabs: &mut Tabs, c| {
                 tabs.add_tab(c, "One", Page)?;
                 tabs.add_tab(c, "Two", Page)?;
@@ -754,7 +752,7 @@ mod tests {
             let bar = c.add_child(c.node_id(), bar)?;
             c.set_children(c.node_id(), vec![bar.into(), scope.into(), other.into()])?;
             for page in [scope, other] {
-                c.set_layout_override(page.into(), LayoutOverride::new().fixed_height(1))?;
+                c.set_layout_override(page, LayoutOverride::new().fixed_height(1))?;
             }
             self.nodes = vec![bar.into(), scope.into(), other.into()];
             Ok(())

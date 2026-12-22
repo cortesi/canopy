@@ -43,7 +43,7 @@ use crate::{
     commands::{ArgValue, CommandArgs, CommandSet, CommandSpec},
     core::{
         Core,
-        context::{Context, CoreContext, CoreViewContext, FocusScope, ViewContext},
+        context::{CoreContext, CoreViewContext, FocusScope},
         inputmap,
         termbuf::Cell,
     },

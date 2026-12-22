@@ -5,7 +5,7 @@ mod tests {
     use std::{cell::Cell, rc::Rc, time::Duration};
 
     use canopy::{
-        CanopyBuilder, Context, ContextExt, NodeId, NodeName, TypedId, Widget,
+        CanopyBuilder, Context, NodeId, NodeName, TypedId, Widget,
         error::{Error, Result},
         geom::Size,
         runtime::TurnInput,

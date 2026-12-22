@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::{Canopy, CanopyBuilder};
 use crate::{
-    ContextExt, ViewContext, Widget,
+    ViewContext, Widget,
     commands::ArgValue,
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},

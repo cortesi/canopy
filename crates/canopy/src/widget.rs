@@ -186,7 +186,7 @@ pub trait Widget: Any {
     }
 
     /// Return the rectangle of this widget's canvas that
-    /// [`Context::reveal_anchor`] shows, given the final `content` size.
+    /// `Context::reveal_anchor` shows, given the final `content` size.
     ///
     /// Layout calls this after it settles geometry, so the anchor reflects
     /// changes made earlier in the turn. The hook reads widget state and cannot
@@ -254,7 +254,7 @@ pub trait Widget: Any {
     /// Called when the widget is mounted in the tree, before its first render.
     ///
     /// A failed hook restores the structural state listed by
-    /// [`Context::edit_structure`]. Widget state, binding registration, and
+    /// `Context::edit_structure`. Widget state, binding registration, and
     /// external effects survive. Compensate those effects or make them safe
     /// to repeat, because a later mount attempt may call this hook again.
     fn on_mount(&mut self, _ctx: &mut dyn Context) -> Result<()> {

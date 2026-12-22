@@ -3,8 +3,7 @@
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::Arc};
 
 use canopy::{
-    Context, ContextExt, EventOutcome, NodeId, NodeName, Register, Setup, TypedId, ViewContext,
-    Widget,
+    Context, EventOutcome, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
     commands::CommandStatus,
     derive_commands,
     error::{Error, Result},
@@ -275,7 +274,7 @@ impl TableView {
         let old_index = self.cursor;
         let offset = self
             .body
-            .and_then(|id| ctx.view_of(id.into()))
+            .and_then(|id| ctx.view_of(id))
             .map(|view| view.scroll)
             .unwrap_or(Point::ZERO);
         let top = row_or_above(&self.geometry(), offset.y)
@@ -318,7 +317,7 @@ impl TableView {
             } else {
                 Point::ZERO
             };
-            ctx.scroll_node(body.into(), ScrollOp::To(origin))?;
+            ctx.scroll_node(body, ScrollOp::To(origin))?;
             ctx.with_widget_mut(body, |_: &mut TableBody, ctx| {
                 let width = ctx.view().content.w.max(1);
                 ctx.reveal_area(Rect::new(origin.x, origin.y, width, 1), RevealAlign::Top(0));
@@ -447,7 +446,7 @@ impl TableView {
         };
         let lines = self
             .body
-            .and_then(|id| ctx.view_of(id.into()))
+            .and_then(|id| ctx.view_of(id))
             .map_or(1, |view| view.content.h.max(1));
         let geometry = self.geometry();
         let last = self.table.data().rows().len() - 1;
@@ -744,7 +743,7 @@ impl TableView {
             return (vec![], vec![]);
         };
         let outer = ctx.view().outer_rect_local();
-        let Some(view) = ctx.view_of(body.into()) else {
+        let Some(view) = ctx.view_of(body) else {
             return (vec![], vec![]);
         };
         if self.narrow(ctx) {
@@ -942,7 +941,7 @@ impl Widget for TableView {
                     "Empty table",
                 )?;
             }
-        } else if let Some(body) = self.body.and_then(|id| ctx.view_of(id.into())) {
+        } else if let Some(body) = self.body.and_then(|id| ctx.view_of(id)) {
             let geometry = self.geometry();
             let header = self.header_lines();
             let window = TableWindow {
@@ -1062,7 +1061,7 @@ impl Widget for TableView {
         let Some(body) = self.body else {
             return Ok(EventOutcome::Ignore);
         };
-        let Some(view) = ctx.view_of(body.into()) else {
+        let Some(view) = ctx.view_of(body) else {
             return Ok(EventOutcome::Ignore);
         };
         // Header, gutter, and body hits share the painted grid area, which

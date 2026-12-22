@@ -1,5 +1,5 @@
 use canopy::{
-    Context, ContextExt, Register, TypedId, ViewContextExt, Widget,
+    Context, Register, TypedId, Widget,
     error::Result,
     geom::{Point, PointI32, Size},
     input::{key, key::KeyCode, mouse},
@@ -108,7 +108,7 @@ fn installed_stylegym_keeps_controls_beside_styles() -> Result<()> {
         .expect("stylegym node");
 
     harness.canopy.with_root_view(|context| {
-        let children = context.children_of(app.into());
+        let children = context.children_of(app);
         let [controls, styles] = children.as_slice() else {
             panic!("stylegym must have controls and styles children");
         };
@@ -225,7 +225,7 @@ fn focus_unique<W: Widget + 'static>(ctx: &mut dyn Context) -> Result<TypedId<W>
     let node = ctx
         .unique_descendant::<W>(ctx.node_id())?
         .expect("the widget is mounted");
-    ctx.set_focus(node.into())?;
+    ctx.set_focus(node)?;
     Ok(node)
 }
 
@@ -393,7 +393,7 @@ fn focusing_an_offscreen_control_scrolls_the_widgets_page() -> Result<()> {
         let selector = ctx
             .unique_descendant::<Selector<String>>(ctx.node_id())?
             .expect("the widgets page has a selector");
-        ctx.set_focus(selector.into()).map(|_| ())
+        ctx.set_focus(selector).map(|_| ())
     })?;
     harness.render()?;
     assert_on_screen(&harness, "Also offered");

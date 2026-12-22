@@ -1,5 +1,5 @@
 use canopy::{
-    Canopy, Context, ContextExt, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    Canopy, Context, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
     derive_commands,
     error::{Error, Result},
     geom::Point,
@@ -416,17 +416,16 @@ impl Root {
     {
         #[cfg(feature = "devtools")]
         let inspector_at_start = self.inspector_at_start;
-        let root_id: NodeId = canopy.replace_root(self)?.into();
+        let root_id = canopy.replace_root(self)?;
         canopy.with_root_context(|context| {
             let app_id = context.create_detached(app)?;
-            let app_node = NodeId::from(app_id);
             // Main pane holds the app beside the inspector. It paints its
             // ground, so the dim behind a modal reaches the cells the app
             // leaves blank.
             let main_pane: NodeId = context
                 .create_detached(Container::row().with_name("main_pane").with_fill())?
                 .into();
-            context.attach_slot(main_pane, KEY_APP, app_node)?;
+            context.attach_slot(main_pane, KEY_APP, app_id)?;
             #[cfg(feature = "devtools")]
             let inspector: NodeId = {
                 let inspector = Inspector::install(context)?;
@@ -453,7 +452,7 @@ impl Root {
             #[cfg(feature = "devtools")]
             context.set_hidden(inspector, !inspector_at_start)?;
             context.set_layout_override(
-                app_node,
+                app_id,
                 LayoutOverride::new().flex_horizontal(1).flex_vertical(1),
             )?;
             Ok(app_id)
@@ -885,13 +884,10 @@ mod tests {
         let (left, right) = canopy.with_root_context(|context| {
             let left = context.create_detached(FocusLeaf::new("left"))?;
             let right = context.create_detached(FocusLeaf::new("right"))?;
-            context.set_children(app_id.into(), vec![left.into(), right.into()])?;
-            context.set_layout_override(
-                app_id.into(),
-                Layout::fill().direction(Direction::Row).into(),
-            )?;
-            context.set_layout_override(left.into(), Layout::fill().into())?;
-            context.set_layout_override(right.into(), Layout::fill().into())?;
+            context.set_children(app_id, vec![left.into(), right.into()])?;
+            context.set_layout_override(app_id, Layout::fill().direction(Direction::Row).into())?;
+            context.set_layout_override(left, Layout::fill().into())?;
+            context.set_layout_override(right, Layout::fill().into())?;
             Ok((left, right))
         })?;
         canopy.set_screen_size(Size::new(60, 14))?;
@@ -952,7 +948,7 @@ mod tests {
         let mut canopy = CanopyBuilder::new().configure(Root::register).build()?;
 
         let app = Root::new().install(&mut canopy, RowApp)?;
-        let layout = canopy.with_root_view(|context| context.layout_of(app.into()));
+        let layout = canopy.with_root_view(|context| context.layout_of(app));
 
         assert_eq!(layout.map(|layout| layout.direction), Some(Direction::Row));
         Ok(())

@@ -4,7 +4,7 @@
 use std::{fmt::Display, mem, rc::Rc, result::Result as StdResult, time::Duration};
 
 use canopy::{
-    Context, ContextExt, Mount, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    Context, Mount, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
     commands::ArgValue,
     derive_commands,
     error::{Error, Result},
@@ -278,7 +278,7 @@ impl Options {
         if let PanelState::Open(token) = self.panel
             && context.modal_is_open(token)
         {
-            context.set_focus(body.into())?;
+            context.set_focus(body)?;
             return Ok(());
         }
         let options = |owner| ModalOptions {
@@ -769,7 +769,7 @@ mod tests {
         let result = harness.with_root_widget_context(|_: &mut Pane, context| {
             let options = context.create_detached(Options::new(&store, Failing))?;
             let root = context.root_id();
-            let attached = context.attach(root, options.into());
+            let attached = context.attach(root, options);
             assert!(attached.is_err(), "the application's mount fails");
             context.update(options, |options: &mut Options| {
                 assert!(!options.mount.is_mounted(), "the mount is pending");
@@ -777,7 +777,7 @@ mod tests {
             })?;
             // The failed mount took the application, so the widget mounts
             // once only.
-            let again = context.attach(root, options.into());
+            let again = context.attach(root, options);
             let error = again.expect_err("a second mount fails").to_string();
             assert!(error.contains("mounted once already"), "{error}");
             Ok(())

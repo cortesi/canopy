@@ -766,7 +766,7 @@ mod tests {
 
     use base64::{Engine, engine::general_purpose::STANDARD};
     use canopy::{
-        Canopy, CanopyBuilder, ContextExt,
+        Canopy, CanopyBuilder,
         render::{Glyphs, TermBuf},
         style::{
             AttrSet, Color, GradientSpec, GradientStop, Paint, Style,

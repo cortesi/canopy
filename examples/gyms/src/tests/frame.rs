@@ -1,5 +1,5 @@
 use canopy::{
-    ContextExt, ViewContext,
+    ViewContext,
     error::Result,
     geom::{self, Size},
     input::key::KeyCode,

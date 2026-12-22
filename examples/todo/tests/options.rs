@@ -5,7 +5,7 @@ mod tests {
     use std::fs;
 
     use anyhow::Result as AnyResult;
-    use canopy::{ContextExt, ViewContextExt, geom::Size, testing::harness::Harness};
+    use canopy::{geom::Size, testing::harness::Harness};
     use canopy_mcp::ConfigHome;
     use canopy_widgets::List;
     use todo::{TodoEntry, create_app, store::Store};
@@ -33,7 +33,7 @@ mod tests {
                     (0..list.len())
                         .filter_map(|index| list.item(index))
                         .map(|entry| {
-                            let rows = ctx.view_of(entry.into()).map_or(0, |view| view.outer.h);
+                            let rows = ctx.view_of(entry).map_or(0, |view| view.outer.h);
                             ctx.with_widget(entry, |entry: &TodoEntry| {
                                 Ok((entry.text().to_owned(), rows))
                             })

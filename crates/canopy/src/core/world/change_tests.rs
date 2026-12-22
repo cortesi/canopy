@@ -2,7 +2,7 @@
 
 use super::Core;
 use crate::{
-    ChangeOutcome, ChangeSet, Context, Invalidation, Widget,
+    ChangeOutcome, ChangeSet, Invalidation, Widget,
     core::context::CoreContext,
     error::Result,
     geom::Point,

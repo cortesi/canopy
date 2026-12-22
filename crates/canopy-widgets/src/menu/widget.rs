@@ -1,6 +1,5 @@
 use canopy::{
-    Context, ContextExt, EventOutcome, Mount, NodeId, NodeName, Register, Setup, TypedId,
-    ViewContext, Widget,
+    Context, EventOutcome, Mount, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
     commands::CommandCall,
     derive_commands,
     error::Result,
@@ -606,7 +605,7 @@ impl Widget for MenuList {
 #[cfg(test)]
 mod tests {
     use canopy::{
-        Context, ContextExt, NodeId, ViewContextExt, Widget,
+        Context, NodeId, Widget,
         commands::CommandTarget,
         error::Result,
         input::{ModalBindings, ModalOptions, key::Key},
@@ -825,7 +824,7 @@ mod tests {
             attach_and_roll_back(ctx, menu.into());
             let unmounted = ctx.with_widget(menu, |menu: &Menu| Ok(menu.list().is_err()))?;
             assert!(unmounted, "a rolled-back menu has no list");
-            ctx.attach(ctx.node_id(), menu.into())?;
+            ctx.attach(ctx.node_id(), menu)?;
             let list = ctx.with_widget_mut(menu, |menu: &mut Menu, ctx| {
                 let item = MenuItem::note(MenuRow::new(None, "a note"));
                 menu.set_items(ctx, "Again", vec![item], 0, MenuHost::call_closed())?;

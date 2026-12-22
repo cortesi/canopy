@@ -3,7 +3,7 @@
 use std::mem;
 
 use canopy::{
-    Context, ContextExt, NodeName, Register, Setup, ViewContext, ViewContextExt, Widget,
+    Context, NodeName, Register, Setup, ViewContext, Widget,
     commands::CommandCall,
     error::Result,
     geom::{Line, Size},
@@ -92,7 +92,7 @@ impl Widget for StatusBar {
         // widgets measure.
         let left = context.add_child(root, Container::new(Layout::row()).with_name("left"))?;
         context.set_layout_override(
-            left.into(),
+            left,
             LayoutOverride {
                 width: Some(Sizing::Flex(1)),
                 min_width: Some(None),
@@ -105,7 +105,7 @@ impl Widget for StatusBar {
             Container::new(Layout::row().gap(HINT_GAP)).with_name("right"),
         )?;
         context.set_layout_override(
-            right.into(),
+            right,
             LayoutOverride {
                 width: Some(Sizing::Measure),
                 min_width: Some(None),
@@ -115,11 +115,11 @@ impl Widget for StatusBar {
         )?;
         for widget in mem::take(&mut self.left) {
             let child = context.create_detached_boxed(widget)?;
-            context.attach(left.into(), child)?;
+            context.attach(left, child)?;
         }
         for widget in mem::take(&mut self.right) {
             let child = context.create_detached_boxed(widget)?;
-            context.attach(right.into(), child)?;
+            context.attach(right, child)?;
         }
         Ok(())
     }

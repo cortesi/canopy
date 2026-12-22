@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 use canopy::{
-    Context, ContextExt, EventOutcome, NodeId, NodeName, TypedId, ViewContext, Widget,
+    Context, EventOutcome, NodeId, NodeName, TypedId, ViewContext, Widget,
     error::Result,
     geom::{Line, Rect, Size},
     input::{Event, mouse},
@@ -50,7 +50,7 @@ impl ToastLayer {
         let mut boxes = Vec::with_capacity(TOAST_LIMIT);
         for _ in 0..TOAST_LIMIT {
             let toast = context.add_child(layer, ToastBox::default())?;
-            context.set_hidden(toast.into(), true)?;
+            context.set_hidden(toast, true)?;
             boxes.push(toast);
         }
         context.update(layer, |layer: &mut Self| layer.boxes = boxes)?;
@@ -109,7 +109,7 @@ impl ToastLayer {
             let shown = live.get(index).cloned();
             let hidden = shown.is_none();
             context.update(*toast, |toast: &mut ToastBox| toast.shown = shown)?;
-            context.set_hidden((*toast).into(), hidden)?;
+            context.set_hidden(*toast, hidden)?;
         }
         Ok(next)
     }

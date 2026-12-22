@@ -3,7 +3,7 @@
 use std::hint::black_box;
 
 use canopy::{
-    Canopy, CanopyBuilder, Context, ContextExt, NodeId, NodeName, ViewContext, Widget,
+    Canopy, CanopyBuilder, Context, NodeId, NodeName, ViewContext, Widget,
     commands::CommandTarget,
     derive_commands,
     error::Result,
@@ -439,7 +439,7 @@ fn bench_tree_edit(c: &mut Criterion) {
             |(mut app, child)| {
                 let root = app.root_id();
                 app.with_root_context(|context| {
-                    context.edit_structure(&mut |context| context.attach(root, child.into()))
+                    context.edit_structure(|context| context.attach(root, child))
                 })
                 .expect("tree edit should succeed");
                 black_box(app)

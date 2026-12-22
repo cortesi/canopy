@@ -127,7 +127,7 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Context, ViewContext, core::context::CoreContext, widget::Widget};
+    use crate::{core::context::CoreContext, widget::Widget};
 
     struct Leaf;
     impl Widget for Leaf {}

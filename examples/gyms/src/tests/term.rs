@@ -1,5 +1,5 @@
 use canopy::{
-    ContextExt, NodeId, Register, ViewContextExt,
+    NodeId, Register,
     error::Result,
     geom::Size,
     input::{BindingPhase, RouteTraceKind, key::Key},
@@ -28,7 +28,7 @@ fn terminal_has_focus(harness: &Harness) -> bool {
     harness.canopy.with_root_view(|context| {
         context
             .descendants::<Terminal>(context.root_id())
-            .any(|id| context.is_on_focus_path(id.into()))
+            .any(|id| context.is_on_focus_path(id))
     })
 }
 

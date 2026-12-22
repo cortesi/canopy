@@ -4,7 +4,7 @@
 //! moves; every other row shows a steady secondary cursor.
 
 use canopy::{
-    CanopyBuilder, Context, ContextExt, NodeName, ViewContext, Widget,
+    CanopyBuilder, Context, NodeName, ViewContext, Widget,
     error::Result,
     geom::{Line, Point},
     layout::Layout,

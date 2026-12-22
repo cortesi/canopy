@@ -1,7 +1,7 @@
 //! Grid test utility for creating configurable grid layouts.
 
 use crate::{
-    Canopy, Context, ContextExt, NodeId, NodeName, ViewContext,
+    Canopy, Context, NodeId, NodeName, ViewContext,
     error::Result,
     geom::Size,
     layout::{Layout, LayoutOverride},
@@ -170,7 +170,7 @@ fn build_node(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Canopy, CanopyBuilder, ViewContext, core::context::CoreViewContext, geom::Point};
+    use crate::{Canopy, CanopyBuilder, core::context::CoreViewContext, geom::Point};
 
     /// Name the deepest node under `point`, as a pointer event would find it.
     fn locate_name(canopy: &Canopy, root: NodeId, point: Point) -> Result<Option<String>> {

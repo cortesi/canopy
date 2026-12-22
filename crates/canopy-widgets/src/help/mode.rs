@@ -6,7 +6,7 @@
 //! panel takes no focus and no keys, so the mode still receives the next key.
 
 use canopy::{
-    Context, ContextExt, NodeId, NodeName, ViewContext, ViewContextExt, Widget,
+    Context, NodeId, NodeName, ViewContext, Widget,
     error::{Error, Result},
     geom::Point,
     layout::{Layout, ScrollOp},
@@ -74,7 +74,7 @@ impl ModeHelp {
         }
         // More keys than rows scroll under the wheel, and each mode opens at
         // the top of its keys.
-        context.scroll_node(list.into(), ScrollOp::To(Point::ZERO))?;
+        context.scroll_node(list, ScrollOp::To(Point::ZERO))?;
         Ok(Shown::Opened)
     }
 }

@@ -656,7 +656,7 @@ impl Canopy {
     /// [`Error::is_notice`](crate::error::Error::is_notice) classifies as a
     /// notice is recorded here as an error while the application keeps
     /// running, and shows as a toast. A widget posts other notices with
-    /// [`Context::notify`](crate::Context::notify).
+    /// `Context::notify`.
     pub fn notices(&self) -> &[Notice] {
         self.core.notices.entries()
     }
