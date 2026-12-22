@@ -1468,8 +1468,6 @@ pub mod executor {
         pub completed: usize,
         /// Reader lanes queued for fair worker selection.
         pub ready: usize,
-        /// Maximum jobs that may run concurrently.
-        pub worker_limit: usize,
         /// Whether admission and queued execution have stopped.
         pub stopped: bool,
         /// Accepted copies, including queued, running, and undisposed results.

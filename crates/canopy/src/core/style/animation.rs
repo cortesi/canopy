@@ -39,10 +39,6 @@ pub enum Easing {
 pub enum AnimationStart {
     /// The shared motion epoch, which keeps loops in step with each other.
     Epoch,
-    /// A fixed time on the driver clock.
-    At(Instant),
-    /// The last input event, so the motion restarts whenever the operator acts.
-    LastInput,
     /// The first published frame that shows the animation. Clones share the
     /// bound time, so a paint that renders again keeps its start.
     Shown,
@@ -196,11 +192,6 @@ impl Animation {
         }
     }
 
-    /// The stops in offset order. An animation always has at least one.
-    pub fn stops(&self) -> &[GradientStop] {
-        &self.stops
-    }
-
     /// Fade once from `from` to `to`, from the first frame that shows it.
     pub fn fade(from: Color, to: Color, duration: Duration) -> Self {
         Self::new(
@@ -317,8 +308,6 @@ impl Animation {
     fn start_time(&self, clocks: &MotionClocks) -> Instant {
         match self.start {
             AnimationStart::Epoch => clocks.epoch,
-            AnimationStart::At(at) => at,
-            AnimationStart::LastInput => clocks.last_input,
             AnimationStart::Shown => self.shown.get().unwrap_or(clocks.now),
         }
     }

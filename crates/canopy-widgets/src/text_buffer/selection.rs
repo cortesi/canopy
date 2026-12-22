@@ -33,11 +33,6 @@ impl Selection {
         self.head
     }
 
-    /// Update the head position.
-    pub fn set_head(&mut self, head: TextPosition) {
-        self.head = head;
-    }
-
     /// Return the selection range as a normalized text range.
     pub fn range(self) -> TextRange {
         TextRange::new(self.anchor, self.head).normalized()

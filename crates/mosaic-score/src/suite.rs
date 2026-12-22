@@ -65,8 +65,7 @@ const FONTS: [(&str, &str); 4] = [
 const TEXT_ROWS: [usize; 4] = [2, 3, 5, 8];
 
 /// The heights of the text items drawn on square cells, in cell rows. A font
-/// banner draws this way unless it asks for tall cells: each glyph at twice
-/// its height.
+/// banner draws this way: each glyph at twice its height.
 const SQUARE_ROWS: [usize; 3] = [4, 8, 16];
 
 /// Light text on a dark ground, as in a dark theme.
@@ -468,8 +467,7 @@ fn generated(cols: usize, rows: usize, f: Generator) -> Item {
 
 /// Text in a font: a line for each phase, its line box `rows` cells high,
 /// with a margin of one cell around each. Square text takes a cell as
-/// square, as a font banner does by default, and so draws at twice its
-/// height.
+/// square, as a font banner does, and so draws at twice its height.
 fn text(spec: &Text) -> Item {
     let Text {
         words,

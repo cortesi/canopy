@@ -253,11 +253,6 @@ impl GradientSpec {
         }
     }
 
-    /// The stops in offset order. A gradient always has at least one.
-    pub fn stops(&self) -> &[GradientStop] {
-        &self.stops
-    }
-
     /// Replace the mixing space.
     #[must_use]
     pub fn with_mix(mut self, mix: Mix) -> Self {

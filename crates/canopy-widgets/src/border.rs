@@ -83,12 +83,11 @@ impl BoxGlyphs {
     }
 }
 
-/// A simple box container around its children.
+/// A simple box container around its children. Its frame paints in the `border`
+/// style.
 pub struct Border {
     /// Glyph set for rendering.
     glyphs: BoxGlyphs,
-    /// Style name for the box border.
-    border_style: String,
     /// Optional style name for filling the box interior.
     fill_style: Option<String>,
 }
@@ -98,7 +97,6 @@ impl Border {
     pub fn new() -> Self {
         Self {
             glyphs: BoxGlyphs::SINGLE,
-            border_style: "border".to_string(),
             fill_style: None,
         }
     }
@@ -114,13 +112,6 @@ impl Border {
     #[must_use]
     pub fn with_fill(mut self) -> Self {
         self.fill_style = Some("fill".to_string());
-        self
-    }
-
-    /// Set the border paint role while preserving inherited component layers.
-    #[must_use]
-    pub fn with_border_style(mut self, style: impl Into<String>) -> Self {
-        self.border_style = style.into();
         self
     }
 }
@@ -141,7 +132,7 @@ impl Widget for Border {
                 rndr.fill(style, inner, ' ')?;
             }
         }
-        self.glyphs.draw(rndr, &self.border_style, frame)?;
+        self.glyphs.draw(rndr, "border", frame)?;
         Ok(())
     }
 

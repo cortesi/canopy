@@ -15,18 +15,6 @@ use fontdue::{Font as FontdueFont, FontSettings, LineMetrics, Metrics};
 /// Supersampling scale factor used to rasterize glyphs before downsampling.
 const COVERAGE_SCALE: u32 = 8;
 
-/// What the height of a font layout fits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Fit {
-    /// The line box of the font, its ascent and descent, so lines of any
-    /// text stand alike.
-    #[default]
-    Line,
-    /// The ink of the text, from its highest mark to its lowest, so a short
-    /// word fills the height.
-    Ink,
-}
-
 /// Layout configuration for font layouts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LayoutOptions {
@@ -34,16 +22,10 @@ pub struct LayoutOptions {
     pub h_align: Align,
     /// Vertical alignment within the target canvas.
     pub v_align: Align,
-    /// What the height fits.
-    pub fit: Fit,
     /// Draw each quadrant of a cell fully or not at all, instead of blending
     /// partial coverage into the colors of the cell. Crisp text has hard
     /// edges and no shades between the text and the ground.
     pub crisp: bool,
-    /// Treat a cell as twice as tall as it is wide, as terminal fonts draw
-    /// it, so glyphs keep their proportions. Otherwise a cell is square, and
-    /// a glyph draws at twice its height.
-    pub tall_cells: bool,
 }
 
 /// Rendering effects applied to font output.
@@ -195,7 +177,6 @@ impl FontRenderer {
             };
         }
 
-        let (scale_x, scale_y) = cell_scale(options);
         let lines: Vec<&str> = text.split('\n').collect();
         let Placed {
             ascent,
@@ -204,18 +185,18 @@ impl FontRenderer {
             lines: layout_lines,
             width_px: content_width_px,
             height_px: content_height_px,
-        } = self.place(&lines, size, options, effects);
+        } = self.place(&lines, size, effects);
 
-        let content_width = content_width_px.div_ceil(scale_x);
-        let content_height = content_height_px.div_ceil(scale_y);
+        let content_width = content_width_px.div_ceil(COVERAGE_SCALE);
+        let content_height = content_height_px.div_ceil(COVERAGE_SCALE);
         let offset_x = options.h_align.offset(content_width, size.w) as i32;
         let offset_y = options.v_align.offset(content_height, size.h) as i32;
 
-        let buffer_width = size.w.saturating_mul(scale_x);
-        let buffer_height = size.h.saturating_mul(scale_y);
+        let buffer_width = size.w.saturating_mul(COVERAGE_SCALE);
+        let buffer_height = size.h.saturating_mul(COVERAGE_SCALE);
         let mut buffer = vec![0u8; (buffer_width * buffer_height) as usize];
-        let offset_x_px = offset_x * scale_x as i32;
-        let offset_y_px = offset_y * scale_y as i32;
+        let offset_x_px = offset_x * COVERAGE_SCALE as i32;
+        let offset_y_px = offset_y * COVERAGE_SCALE as i32;
 
         for (line_idx, line) in layout_lines.iter().enumerate() {
             let line_y = offset_y_px + line_idx as i32 * line_advance;
@@ -277,7 +258,6 @@ impl FontRenderer {
                 ascent,
                 descent,
                 effects,
-                thickness: max((scale_y / 4) as i32, 1),
             };
             draw_effect_lines(&mut line_ctx);
         }
@@ -286,7 +266,7 @@ impl FontRenderer {
             apply_dim(&mut buffer, 0.6);
         }
 
-        let cells = match_cells(&buffer, size, scale_y, options.crisp, tier);
+        let cells = match_cells(&buffer, size, options.crisp, tier);
 
         FontLayout {
             size,
@@ -297,80 +277,47 @@ impl FontRenderer {
 
     /// Return the size of `text` laid out in `size`, in cells, without
     /// drawing it.
-    pub(crate) fn content_size(
-        &mut self,
-        text: &str,
-        size: Size,
-        options: LayoutOptions,
-        effects: FontEffects,
-    ) -> Size {
-        let (scale_x, scale_y) = cell_scale(options);
+    pub(crate) fn content_size(&mut self, text: &str, size: Size, effects: FontEffects) -> Size {
         let lines: Vec<&str> = text.split('\n').collect();
-        let placed = self.place(&lines, size, options, effects);
+        let placed = self.place(&lines, size, effects);
         Size::new(
-            placed.width_px.div_ceil(scale_x),
-            placed.height_px.div_ceil(scale_y),
+            placed.width_px.div_ceil(COVERAGE_SCALE),
+            placed.height_px.div_ceil(COVERAGE_SCALE),
         )
     }
 
     /// Place `lines` at the scale that fits the height of `size`, shrunk
     /// until the text fits its width too, so wide text shrinks rather than
     /// clips.
-    fn place(
-        &mut self,
-        lines: &[&str],
-        size: Size,
-        options: LayoutOptions,
-        effects: FontEffects,
-    ) -> Placed {
+    fn place(&mut self, lines: &[&str], size: Size, effects: FontEffects) -> Placed {
         /// Most shrinks before the text settles; each one aims at the room
         /// left, so rounding is all that remains after the first.
         const SHRINKS: usize = 4;
-        let (scale_x, scale_y) = cell_scale(options);
-        let mut px = match options.fit {
-            Fit::Line => self.scale_for_height(size.h, lines.len(), scale_y),
-            Fit::Ink => self.scale_for_ink(lines, size.h, scale_y),
-        };
-        let room = size.w.saturating_mul(scale_x);
-        let mut placed = self.place_at(lines, px, options, effects);
+        let mut px = self.scale_for_height(size.h, lines.len());
+        let room = size.w.saturating_mul(COVERAGE_SCALE);
+        let mut placed = self.place_at(lines, px, effects);
         for _ in 0..SHRINKS {
             if placed.width_px <= room || placed.width_px == 0 {
                 break;
             }
             px = (px * room as f32 / placed.width_px as f32 * 0.99).max(1.0);
-            placed = self.place_at(lines, px, options, effects);
+            placed = self.place_at(lines, px, effects);
         }
         placed
     }
 
     /// Place `lines` at a scale of `px`.
-    fn place_at(
-        &mut self,
-        lines: &[&str],
-        px: f32,
-        options: LayoutOptions,
-        effects: FontEffects,
-    ) -> Placed {
+    fn place_at(&mut self, lines: &[&str], px: f32, effects: FontEffects) -> Placed {
         let metrics = self.line_metrics(px);
         let ascent = metrics.ascent.round() as i32;
         let descent = metrics.descent.abs().round() as i32;
-        let baseline = ascent;
-        // A line that fits its ink is as tall as its ink, so the line box
-        // of the font adds nothing to it.
-        let (line_ascent, line_descent, mut line_advance) = match options.fit {
-            Fit::Line => (
-                ascent,
-                descent,
-                metrics.new_line_size.max(1.0).round() as i32,
-            ),
-            Fit::Ink => (0, 0, 0),
-        };
+        let mut line_advance = metrics.new_line_size.max(1.0).round() as i32;
 
         let mut layout_lines = Vec::with_capacity(lines.len());
         let mut width_px = 0u32;
         let mut max_line_height_px = 0u32;
         for line in lines {
-            let layout = self.layout_line(line, px, baseline, line_ascent, line_descent);
+            let layout = self.layout_line(line, px, ascent, descent);
             width_px = width_px.max(layout.width);
             max_line_height_px = max_line_height_px.max(layout.height);
             layout_lines.push(layout);
@@ -400,15 +347,10 @@ impl FontRenderer {
         }
     }
 
-    /// Rasterize a single line into glyph placements.
-    fn layout_line(
-        &mut self,
-        text: &str,
-        px: f32,
-        baseline: i32,
-        ascent: i32,
-        descent: i32,
-    ) -> LineLayout {
+    /// Rasterize a single line into glyph placements. The line is at least as
+    /// tall as the line box of the font, its `ascent` and `descent`, so lines
+    /// of any text stand alike.
+    fn layout_line(&mut self, text: &str, px: f32, ascent: i32, descent: i32) -> LineLayout {
         let mut placements = Vec::new();
         let mut cursor_x: f32 = 0.0;
 
@@ -421,7 +363,7 @@ impl FontRenderer {
             let glyph = self.glyph_for(ch, px);
             let advance = glyph.advance;
             let x = cursor_x.round() as i32 + glyph.bearing_left;
-            let y = baseline - (glyph.bearing_bottom + glyph.height as i32);
+            let y = ascent - (glyph.bearing_bottom + glyph.height as i32);
 
             if glyph.width > 0 && glyph.height > 0 {
                 min_x = min(min_x, x);
@@ -446,14 +388,14 @@ impl FontRenderer {
             max_y = 0;
         }
 
-        let line_top = min(min_y, baseline - ascent);
-        let line_bottom = max(max_y, baseline + descent);
+        let line_top = min(min_y, 0);
+        let line_bottom = max(max_y, ascent + descent);
 
         let width = max(max_x, cursor_end).saturating_sub(min_x);
         let height = max(line_bottom - line_top, 0);
         let x_shift = -min_x;
         let y_shift = -line_top;
-        let baseline_offset = baseline + y_shift;
+        let baseline_offset = ascent + y_shift;
 
         for placement in &mut placements {
             placement.x += x_shift;
@@ -489,41 +431,12 @@ impl FontRenderer {
     }
 
     /// Compute a scale in pixels that fits the target height.
-    fn scale_for_height(&self, height: u32, lines: usize, sample_scale: u32) -> f32 {
+    fn scale_for_height(&self, height: u32, lines: usize) -> f32 {
         let line_count = max(lines, 1) as f32;
-        let target_height = max(height, 1) as f32 * sample_scale as f32;
+        let target_height = max(height, 1) as f32 * COVERAGE_SCALE as f32;
         let base = self.line_metrics(1.0);
         let per_px = base.new_line_size.max(1.0);
         let px = target_height / (per_px * line_count);
-        px.max(1.0)
-    }
-
-    /// Compute a scale in pixels that fits the ink of `lines` to the target
-    /// height, each line as tall as the tallest ink of any line. Text with
-    /// no ink fits the line box instead.
-    fn scale_for_ink(&self, lines: &[&str], height: u32, sample_scale: u32) -> f32 {
-        /// Scale at which the ink is measured. Ink scales with the font, so
-        /// any scale gives the same proportion.
-        const PROBE: f32 = 64.0;
-        let ink = lines
-            .iter()
-            .map(|line| {
-                let (top, bottom) = line
-                    .chars()
-                    .map(|ch| self.font.font.metrics(ch, PROBE))
-                    .filter(|metrics| metrics.height > 0)
-                    .fold((f32::MIN, f32::MAX), |(top, bottom), metrics| {
-                        let low = metrics.ymin as f32;
-                        (top.max(low + metrics.height as f32), bottom.min(low))
-                    });
-                (top - bottom).max(0.0)
-            })
-            .fold(0.0, f32::max);
-        if ink <= 0.0 {
-            return self.scale_for_height(height, lines.len(), sample_scale);
-        }
-        let target_height = max(height, 1) as f32 * sample_scale as f32;
-        let px = target_height / (ink / PROBE * max(lines.len(), 1) as f32);
         px.max(1.0)
     }
 
@@ -545,16 +458,6 @@ impl FontRenderer {
             new_line_size: metrics.height as f32,
         }
     }
-}
-
-/// Return how many pixels wide and tall each cell rasterizes.
-fn cell_scale(options: LayoutOptions) -> (u32, u32) {
-    let scale_y = if options.tall_cells {
-        COVERAGE_SCALE * 2
-    } else {
-        COVERAGE_SCALE
-    };
-    (COVERAGE_SCALE, scale_y)
 }
 
 /// Lines of text placed at one scale, before they are drawn.
@@ -585,30 +488,12 @@ fn rasterize_glyph(metrics: Metrics, bitmap: Vec<u8>) -> Glyph {
     }
 }
 
-/// Match the coverage buffer of a layout, `scale_y` pixel rows to each cell
-/// row, to the symbols of `tier`. Crisp text draws each pixel at full ink or
-/// bare ground.
-fn match_cells(
-    buffer: &[u8],
-    size: Size,
-    scale_y: u32,
-    crisp: bool,
-    tier: Tier,
-) -> Vec<Vec<FontCell>> {
+/// Match the coverage buffer of a layout to the symbols of `tier`. Crisp text
+/// draws each pixel at full ink or bare ground.
+fn match_cells(buffer: &[u8], size: Size, crisp: bool, tier: Tier) -> Vec<Vec<FontCell>> {
     let width = size.w as usize * COVERAGE_SCALE as usize;
     let height = size.h as usize * COVERAGE_SCALE as usize;
-    // Each matrix pixel averages the buffer rows it spans.
-    let rows_per_pixel = (scale_y / COVERAGE_SCALE).max(1) as usize;
-    let mut matrix = vec![0u8; width * height];
-    for (y, row) in matrix.chunks_mut(width).enumerate() {
-        for (x, pixel) in row.iter_mut().enumerate() {
-            let sum: u32 = (0..rows_per_pixel)
-                .map(|dy| u32::from(buffer[(y * rows_per_pixel + dy) * width + x]))
-                .sum();
-            *pixel = ((sum + rows_per_pixel as u32 / 2) / rows_per_pixel as u32) as u8;
-        }
-    }
-    let Ok(raster) = RasterView::new(&matrix, width, height, width) else {
+    let Ok(raster) = RasterView::new(buffer, width, height, width) else {
         return Vec::new();
     };
     let set = SymbolSet::tier(tier);
@@ -741,8 +626,6 @@ struct EffectLineContext<'a> {
     descent: i32,
     /// Active font effects.
     effects: FontEffects,
-    /// Thickness of each line in pixels.
-    thickness: i32,
 }
 
 /// Draw underline, overline, and strike-through lines into the buffer.
@@ -751,7 +634,7 @@ fn draw_effect_lines(ctx: &mut EffectLineContext<'_>) {
         return;
     }
     let line_height = ctx.line_advance.max(1);
-    let thickness = ctx.thickness;
+    let thickness = (COVERAGE_SCALE / 4) as i32;
     let slant = if ctx.effects.italic {
         italic_slant(line_height)
     } else {

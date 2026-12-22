@@ -452,17 +452,14 @@ pub enum BigWeight {
     Regular,
 }
 
-/// A simple box container around its children.
+/// A simple box container around its children. Its frame paints in the `border`
+/// style.
 #[derive(Default)]
 pub struct Border {/* private fields */}
 
 impl Border {
     /// Construct a box.
     pub fn new() -> Self;
-
-    /// Set the border paint role while preserving inherited component layers.
-    #[must_use]
-    pub fn with_border_style(self, style: impl Into<String>) -> Self;
 
     /// Enable interior fill using the default fill style name.
     #[must_use]
@@ -1814,9 +1811,6 @@ impl FontBanner {
 
     /// Update rendering effects for the banner.
     pub fn set_effects(&mut self, effects: FontEffects);
-
-    /// Update the banner renderer.
-    pub fn set_renderer(&mut self, renderer: FontRenderer);
 
     /// Update the banner text.
     pub fn set_text(&mut self, text: impl Into<String>);
@@ -5062,9 +5056,6 @@ pub mod editor {
 
         /// Return the selection range as a normalized text range.
         pub fn range(self) -> TextRange;
-
-        /// Update the head position.
-        pub fn set_head(&mut self, head: TextPosition);
     }
 
     /// A position in the text buffer expressed as a logical line and a char index.
@@ -5173,18 +5164,6 @@ pub mod editor {
 pub mod font {
     //! ASCII font rasterization helpers.
 
-    /// What the height of a font layout fits.
-    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-    pub enum Fit {
-        /// The line box of the font, its ascent and descent, so lines of any
-        /// text stand alike.
-        #[default]
-        Line,
-        /// The ink of the text, from its highest mark to its lowest, so a short
-        /// word fills the height.
-        Ink,
-    }
-
     /// Rasterized font data for terminal rendering.
     #[derive(Clone)]
     pub struct Font {/* private fields */}
@@ -5229,16 +5208,10 @@ pub mod font {
         pub h_align: Align,
         /// Vertical alignment within the target canvas.
         pub v_align: Align,
-        /// What the height fits.
-        pub fit: Fit,
         /// Draw each quadrant of a cell fully or not at all, instead of blending
         /// partial coverage into the colors of the cell. Crisp text has hard
         /// edges and no shades between the text and the ground.
         pub crisp: bool,
-        /// Treat a cell as twice as tall as it is wide, as terminal fonts draw
-        /// it, so glyphs keep their proportions. Otherwise a cell is square, and
-        /// a glyph draws at twice its height.
-        pub tall_cells: bool,
     }
 }
 

@@ -5629,9 +5629,6 @@ pub mod style {
         /// run, and the first stop of a repeating one.
         pub fn rest(&self) -> Color;
 
-        /// The stops in offset order. An animation always has at least one.
-        pub fn stops(&self) -> &[GradientStop];
-
         /// Replace the easing.
         #[must_use]
         pub fn with_easing(self, easing: Easing) -> Self;
@@ -5658,10 +5655,6 @@ pub mod style {
     pub enum AnimationStart {
         /// The shared motion epoch, which keeps loops in step with each other.
         Epoch,
-        /// A fixed time on the driver clock.
-        At(Instant),
-        /// The last input event, so the motion restarts whenever the operator acts.
-        LastInput,
         /// The first published frame that shows the animation. Clones share the
         /// bound time, so a paint that renders again keeps its start.
         Shown,
@@ -5885,9 +5878,6 @@ pub mod style {
         /// Map all colors in this gradient through a transform.
         #[must_use]
         pub fn map_colors(&self, f: impl Fn(Color) -> Color) -> Self;
-
-        /// The stops in offset order. A gradient always has at least one.
-        pub fn stops(&self) -> &[GradientStop];
 
         /// Move the gradient across its rectangle.
         #[must_use]

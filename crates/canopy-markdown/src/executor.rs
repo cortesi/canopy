@@ -227,8 +227,6 @@ pub struct ExecutorStats {
     pub completed: usize,
     /// Reader lanes queued for fair worker selection.
     pub ready: usize,
-    /// Maximum jobs that may run concurrently.
-    pub worker_limit: usize,
     /// Whether admission and queued execution have stopped.
     pub stopped: bool,
     /// Accepted copies, including queued, running, and undisposed results.
@@ -779,7 +777,6 @@ impl MarkdownExecutor {
                 .filter(|lane| matches!(lane.prep, Prep::Completed(_)))
                 .count(),
             ready: state.ready.len(),
-            worker_limit: self.service.shared.options.worker_count,
             stopped: state.stopped,
             copy_jobs: state.copy_jobs,
             copy_bytes: state.copy_bytes,

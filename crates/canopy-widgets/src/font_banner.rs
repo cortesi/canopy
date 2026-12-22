@@ -72,12 +72,6 @@ impl FontBanner {
         self.text = text.into();
     }
 
-    /// Update the banner renderer.
-    pub fn set_renderer(&mut self, renderer: FontRenderer) {
-        self.renderer = RefCell::new(renderer);
-        self.cache = None;
-    }
-
     /// Configure the banner style path.
     #[must_use]
     pub fn with_style(mut self, style: impl Into<String>) -> Self {
@@ -171,7 +165,6 @@ impl Widget for FontBanner {
         let content = self.renderer.borrow_mut().content_size(
             &self.text,
             Size::new(width, height),
-            self.options,
             self.effects,
         );
         c.clamp(Size::new(content.w, height))

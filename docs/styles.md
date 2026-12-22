@@ -68,7 +68,8 @@ theme.
 
 `Paint::Animated` holds an `Animation`: colors at stops over one run, like the
 stops of a gradient over space. `Repeat` sets what follows a run, `Easing` how
-time maps to the stops, and `AnimationStart` when the first run starts.
+time maps to the stops, and `AnimationStart` when the first run starts: at the
+epoch that all animations share, or at the first frame that shows the animation.
 `Easing::Hold` keeps each stop until the next one. `Animation::fade`,
 `Animation::pulse`, and `Animation::blink` build the common cases.
 
@@ -385,21 +386,16 @@ every face.
 
 ## Font banners
 
-`FontBanner` draws text from a font in block mosaics, scaled to its height,
-and shrinks the text to its width when the text is wider. Each cell is an 8×8
-matrix of the text's coverage, matched to the symbol whose shape fits it best,
-so curves and diagonals take the octants and smooth mosaics of the full tier
-where the glyph setting allows them. `LayoutOptions` sets how the text draws:
-
-- `fit: Fit::Ink` fits the ink of the text to the height instead of the font's
-  line box, so a short word fills its rows.
-- `crisp: true` draws each pixel at full ink or bare ground, so edges are hard
-  and there are no shades between the text and the ground.
-- `tall_cells: true` keeps the glyphs in their proportions on cells twice as
-  tall as wide. Without it a glyph draws at twice its height.
-
-A wordmark reads clearest with all three. A banner whose width a layout
-override measures is as wide as its text at its height.
+`FontBanner` draws text from a font in block mosaics. It scales the line box of
+the font to its height, and shrinks the text to its width when the text is
+wider. A cell counts as square, so on cells twice as tall as wide a glyph draws
+at twice its height. Each cell is an 8×8 matrix of the text's coverage, matched
+to the symbol whose shape fits it best, so curves and diagonals take the octants
+and smooth mosaics of the full tier where the glyph setting allows them.
+`LayoutOptions` aligns the text in its area. Its `crisp` option draws each pixel
+at full ink or bare ground, so edges are hard and there are no shades between
+the text and the ground. A banner whose width a layout override measures is as
+wide as its text at its height.
 
 ## Frames
 

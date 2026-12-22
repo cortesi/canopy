@@ -625,7 +625,7 @@ tier, of fidelity and of stray, and fails when either drops.
 `mosaic-score` measures the drawing as a person sees it, to guide work on the
 matcher. Its suite holds photographs, generated images, and text in four fonts
 at seven sizes, antialiased and crisp, on tall cells and on the square cells
-that font banners use by default. A banner item sets one word at several
+that font banners use. A banner item sets one word at several
 offsets within a cell, since where a stroke ends in a cell decides which
 symbol draws it. A display model draws each cell from its Unicode geometry at
 16 by 32 device pixels, and mixes the two colors of a pixel in linear light.
