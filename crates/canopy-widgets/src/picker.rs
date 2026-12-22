@@ -347,6 +347,7 @@ where
             context.update(list, |list: &mut PickerList<T>| {
                 list.truncate = truncate;
                 list.chrome = Some(Chrome {
+                    picker: root,
                     frame,
                     field: filter.into(),
                 });
@@ -506,8 +507,8 @@ where
     label: String,
     /// Text shown in place of an empty list.
     placeholder: Cow<'static, str>,
-    /// The frame this list titles and the field it writes, once the picker
-    /// that holds the list gives them.
+    /// The picker that holds the list, and the parts of it that the list
+    /// writes, once the picker gives them.
     chrome: Option<Chrome>,
     /// Which end a row drops when it does not fit.
     truncate: Truncate,
@@ -519,10 +520,12 @@ where
     note: String,
 }
 
-/// The parts of a picker that its list writes: the frame it titles and the
-/// field that shows its filter.
+/// The picker of a list, and the parts of it that the list writes: the frame it
+/// titles and the field that shows its filter.
 #[derive(Clone, Copy)]
 struct Chrome {
+    /// The picker, which activates the items.
+    picker: NodeId,
     /// The frame around the dialog.
     frame: NodeId,
     /// The filter field under the list.
@@ -797,7 +800,7 @@ where
     /// Write the current state into the frame's title and the filter field.
     fn republish(&self, context: &mut dyn Context) -> Result<()> {
         // A list outside a picker has nothing to write.
-        let Some(Chrome { frame, field }) = self.chrome else {
+        let Some(Chrome { frame, field, .. }) = self.chrome else {
             return Ok(());
         };
         {
@@ -1038,8 +1041,14 @@ where
                     return Ok(EventOutcome::Ignore);
                 };
                 // A second press activates as Enter does. A list outside a
-                // picker has nobody to take its items.
-                if press == Press::Again && self.chrome.is_some() {
+                // picker, or in one without an activation, has nobody to take
+                // its items.
+                if press == Press::Again
+                    && let Some(chrome) = self.chrome
+                    && context.with_widget(chrome.picker, |picker: &Picker<T>| {
+                        Ok(picker.on_activate.is_some())
+                    })?
+                {
                     context.post(&Picker::<T>::call_activate())?;
                 }
                 Ok(EventOutcome::Handle)
@@ -1500,6 +1509,27 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_second_click_without_an_activation_posts_nothing() -> Result<()> {
+        let mut harness = Harness::builder(Picker::<String>::new())
+            .register::<PickerList<String>>()
+            .size(40, 12)
+            .build()?;
+        harness.with_root_widget_context(|picker: &mut Picker<String>, ctx| {
+            let items = ["/a", "/b"].map(str::to_owned).to_vec();
+            picker.set_items(ctx, "Pick", "<none>", items)
+        })?;
+        harness.render()?;
+        for _ in 0..2 {
+            harness.click_text("/b")?;
+        }
+        assert_eq!(harness.canopy.notices(), []);
+        on_list(&mut harness, |list, _| {
+            assert_eq!(list.selected_key(), Some("/b"));
+            Ok(())
+        })
     }
 
     #[test]

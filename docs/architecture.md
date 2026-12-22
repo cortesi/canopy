@@ -387,8 +387,8 @@ joins the same FIFO batch. It runs when the outermost dispatch completes, after
 every callback that led to it has returned. The host can then read, change, or
 remove the widget that posted. The stock widgets post every host call. These
 are a button's action, an input's change, submit, and cancel, a picker's
-activation and cancel, a list's activation, a selector's choice, the selection of a
-tab, a move in a column chart, and a terminal's exit.
+activation and cancel, a list's activation, a selector's choice, the selection
+of a tab, a move in a column chart, and a terminal's exit.
 
 `Context::dispatch` stays synchronous. A command that needs a result, or that
 must see its effect at once, dispatches. A notification posts.
