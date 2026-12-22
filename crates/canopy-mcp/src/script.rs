@@ -21,7 +21,7 @@ use ruau_script_api::{
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use serde_json::Value as JsonValue;
-use tmcp::{TOOL_ERROR_INTERNAL, schema::CallToolResult, tool_params};
+use tmcp::{schema::CallToolResult, tool_params};
 use tokio::{sync::oneshot, task::spawn_blocking};
 
 #[cfg(test)]
@@ -394,10 +394,9 @@ impl EvalReport {
                 }
                 result
             }
-            Err(error) => CallToolResult::error(
-                TOOL_ERROR_INTERNAL,
-                format!("failed to serialize script result: {error}"),
-            ),
+            Err(error) => {
+                CallToolResult::error(format!("failed to serialize script result: {error}"))
+            }
         }
     }
 

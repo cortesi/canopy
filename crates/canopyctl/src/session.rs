@@ -169,7 +169,8 @@ impl Session {
     pub async fn bootstrap(&self, request: BootstrapRequest) -> Result<BootstrapResponse> {
         Ok(self
             .client
-            .call_tool_structured("bootstrap", request)
+            .call_tool("bootstrap", request)
+            .structured()
             .await?)
     }
 
@@ -616,9 +617,8 @@ pub mod tests {
         #[tool]
         async fn bootstrap(&self, request: BootstrapRequest) -> ToolResult<CallToolResult> {
             let response = block_in_place(|| self.factory.bootstrap(&request))
-                .map_err(|error| ToolError::internal(error.to_string()))?;
-            CallToolResult::structured(response)
-                .map_err(|error| ToolError::internal(error.to_string()))
+                .map_err(|error| ToolError::new(error.to_string()))?;
+            CallToolResult::structured(response).map_err(|error| ToolError::new(error.to_string()))
         }
     }
 
@@ -731,7 +731,7 @@ pub mod tests {
                 CallToolResult::structured(ApplyFixtureResponse {
                     applied: request.name,
                 })
-                .map_err(|error| ToolError::internal(error.to_string()))?
+                .map_err(|error| ToolError::new(error.to_string()))?
             })
         }
     }

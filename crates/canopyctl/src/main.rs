@@ -994,7 +994,7 @@ fn read_eval_script(file: Option<&Path>, inline: Option<&str>) -> Result<String>
 
 /// Convert an arbitrary error into a tmcp tool error.
 fn tool_error(error: impl Display) -> ToolError {
-    ToolError::internal(error.to_string())
+    ToolError::new(error.to_string())
 }
 
 /// Press `keys` in the launched app's terminal, then return what `read`
