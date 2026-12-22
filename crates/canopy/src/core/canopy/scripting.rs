@@ -65,8 +65,8 @@ pub(super) enum Startup {
 
 /// Reversible callback and binding state for one startup script attempt.
 struct StartupAttempt {
-    /// Application-owned input state before the script ran.
-    application_bindings: inputmap::ApplicationBindingSnapshot,
+    /// Bindings and modes before the script ran.
+    bindings: inputmap::BindingsSnapshot,
     /// Deferred hook queue before the script ran.
     hooks: Vec<script::LuauFunctionId>,
 }
@@ -407,7 +407,7 @@ impl Canopy {
     fn begin_startup_attempt(&mut self) -> StartupAttempt {
         debug_assert!(self.script.deferred_binding_releases.is_none());
         let attempt = StartupAttempt {
-            application_bindings: self.core.input_map.snapshot_application(),
+            bindings: self.core.input_map.snapshot(),
             hooks: self.script.host.on_start_hooks(),
         };
         self.script.deferred_binding_releases = Some(Vec::new());
@@ -422,23 +422,25 @@ impl Canopy {
             .take()
             .unwrap_or_default();
         for id in releases {
-            self.script.host.release_function(id);
+            self.release_binding_target(id);
         }
     }
 
     /// Restore registries after a failed startup attempt and release only its
     /// callbacks.
     fn rollback_startup_attempt(&mut self, attempt: StartupAttempt) {
-        let new_targets = self
-            .core
-            .input_map
-            .targets_not_in(&attempt.application_bindings);
-        self.core
-            .input_map
-            .restore_application(attempt.application_bindings);
-        self.script.deferred_binding_releases = None;
-        for id in new_targets {
-            self.script.host.release_function(id);
+        // The attempt still binds a callback, or it removed the last binding
+        // of one, whose release then waits for a commit. The restored bindings
+        // keep theirs.
+        let mut callbacks = self
+            .script
+            .deferred_binding_releases
+            .take()
+            .unwrap_or_default();
+        callbacks.extend(self.core.input_map.callbacks());
+        self.core.input_map.restore(attempt.bindings);
+        for id in callbacks {
+            self.release_binding_target(id);
         }
 
         let baseline_hooks = attempt.hooks.iter().copied().collect::<HashSet<_>>();

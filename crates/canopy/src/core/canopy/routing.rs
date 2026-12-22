@@ -898,8 +898,8 @@ impl Canopy {
         }
     }
 
-    /// Release removed script closures and return the count of all removed
-    /// bindings.
+    /// Release the closures that only the removed bindings ran, and return the
+    /// count of all removed bindings.
     pub(crate) fn release_removed_bindings(
         &mut self,
         removed: Vec<(inputmap::BindingId, inputmap::BindingAction)>,
@@ -913,8 +913,18 @@ impl Canopy {
         removed_count
     }
 
-    /// Release the script host's reference to a bound closure.
+    /// Release the script host's reference to a bound closure, unless a binding
+    /// still runs it. Bindings can share a closure, so the last one releases
+    /// it. A second release of a closure changes nothing.
     pub(crate) fn release_binding_target(&mut self, binding: LuauFunctionId) {
+        if self
+            .core
+            .input_map
+            .callbacks()
+            .any(|callback| callback == binding)
+        {
+            return;
+        }
         if let Some(releases) = &mut self.script.deferred_binding_releases {
             releases.push(binding);
         } else {

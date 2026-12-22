@@ -633,14 +633,15 @@ struct ModeHold {
     holders: Vec<ModeHolder>,
 }
 
-/// Application-owned state restored after a failed startup script.
+/// Bindings of every tier and the mode stack at one moment, which a failed
+/// startup script restores.
 #[derive(Clone, Debug)]
-pub struct ApplicationBindingSnapshot {
-    /// Application records captured at the start of an attempt.
+pub struct BindingsSnapshot {
+    /// Application and framework records.
     records: Vec<BindingRecord>,
-    /// Application mode stack captured at the start of an attempt.
+    /// Active application modes and the waiting menu.
     mode_stack: ModeStack,
-    /// Held modes captured at the start of an attempt.
+    /// Held modes.
     holds: Vec<ModeHold>,
 }
 
@@ -1354,25 +1355,20 @@ impl InputMap {
         }
     }
 
-    /// Snapshot only application-owned registry state.
-    pub(crate) fn snapshot_application(&self) -> ApplicationBindingSnapshot {
-        ApplicationBindingSnapshot {
-            records: self
-                .records
-                .iter()
-                .filter(|record| !record.tier.is_framework())
-                .cloned()
-                .collect(),
+    /// Copy the bindings of every tier and the mode stack.
+    pub(crate) fn snapshot(&self) -> BindingsSnapshot {
+        BindingsSnapshot {
+            records: self.records.clone(),
             mode_stack: self.mode_stack.clone(),
             holds: self.holds.clone(),
         }
     }
 
-    /// Restore application records without changing framework state.
-    pub(crate) fn restore_application(&mut self, snapshot: ApplicationBindingSnapshot) {
-        self.records.retain(|record| record.tier.is_framework());
-        self.records.extend(snapshot.records);
-        self.records.sort_by_key(|record| record.id);
+    /// Put back the bindings of every tier and the mode stack.
+    ///
+    /// The admission of the open modal is not part of a snapshot, so it stays.
+    pub(crate) fn restore(&mut self, snapshot: BindingsSnapshot) {
+        self.records = snapshot.records;
         self.mode_stack = snapshot.mode_stack;
         self.holds = snapshot.holds;
         self.derive_modes();
@@ -1380,24 +1376,17 @@ impl InputMap {
         self.touch_bindings();
     }
 
-    /// Return script targets added after an application snapshot was captured.
-    pub(crate) fn targets_not_in(
-        &self,
-        baseline: &ApplicationBindingSnapshot,
-    ) -> Vec<LuauFunctionId> {
-        let baseline: HashSet<BindingId> =
-            baseline.records.iter().map(|record| record.id).collect();
+    /// Return the callback of each binding that runs one. Bindings can share a
+    /// callback, which then comes more than once.
+    pub(crate) fn callbacks(&self) -> impl Iterator<Item = LuauFunctionId> {
         self.records
             .iter()
-            .filter(|record| !record.tier.is_framework())
-            .filter(|record| !baseline.contains(&record.id))
             .filter_map(|record| match record.action {
-                BindingAction::Script(target) => Some(target),
+                BindingAction::Script(callback) => Some(callback),
                 BindingAction::Command(_) | BindingAction::Intent(_) | BindingAction::Menu(_) => {
                     None
                 }
             })
-            .collect()
     }
 
     /// Replace the next binding identifier for deterministic exhaustion tests.

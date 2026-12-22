@@ -500,27 +500,39 @@ fn application_mutation_cannot_remove_framework_records() -> Result<()> {
 }
 
 #[test]
-fn startup_restore_preserves_framework_records_and_modal_bindings() -> Result<()> {
+fn a_restore_puts_back_the_records_of_every_tier_and_keeps_the_open_modal() -> Result<()> {
+    let down = |map: &mut InputMap, key: char| {
+        bind_framework(
+            map,
+            HELP,
+            InputSpec::Key(key.into()),
+            "/root/help/**/",
+            "Help down",
+            command("binding_list::scroll_down"),
+        )
+    };
     let mut map = InputMap::new();
-    bind(&mut map, BindingTier::Default, 'a', "", "Before", 1)?;
-    let snapshot = map.snapshot_application();
-    bind(&mut map, BindingTier::Default, 'b', "", "After", 2)?;
-    bind_framework(
-        &mut map,
-        HELP,
-        InputSpec::Key('j'.into()),
-        "/root/help/**/",
-        "Help down",
-        command("binding_list::scroll_down"),
-    )?;
+    let framework = down(&mut map, 'j')?;
+    let application = bind(&mut map, BindingTier::Default, 'a', "", "Before", 1)?;
+    let snapshot = map.snapshot();
+    bind(&mut map, BindingTier::Default, 'a', "", "After", 2)?;
+    down(&mut map, 'n')?;
     map.set_modal_bindings(Some(ModalBindings {
         groups: vec![HELP],
         ..ModalBindings::default()
     }));
+    let generation = map.input_generation();
 
-    map.restore_application(snapshot);
-    assert_eq!(map.bindings().len(), 2);
+    map.restore(snapshot);
+    let ids = map
+        .bindings()
+        .iter()
+        .map(|record| record.id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [framework, application]);
+    assert_eq!(map.bindings()[1].description, "Before");
     assert_eq!(map.active_framework_group(), Some(HELP));
+    assert_ne!(map.input_generation(), generation, "observers resync");
     Ok(())
 }
 
@@ -868,9 +880,9 @@ fn application_snapshot_and_clear_include_commands() -> Result<()> {
         options("", BindingPhase::BeforeWidget),
         action.clone(),
     )?;
-    let snapshot = map.snapshot_application();
+    let snapshot = map.snapshot();
     let script_id = bind(&mut map, BindingTier::Default, 'y', "", "Script", 1)?;
-    assert_eq!(map.targets_not_in(&snapshot), [script(1)]);
+    assert_eq!(map.callbacks().collect::<Vec<_>>(), [script(1)]);
     let removed = map.clear_application();
     assert_eq!(
         removed,
@@ -880,7 +892,7 @@ fn application_snapshot_and_clear_include_commands() -> Result<()> {
         ]
     );
     assert!(map.bindings().is_empty());
-    map.restore_application(snapshot);
+    map.restore(snapshot);
     assert_eq!(map.bindings().len(), 1);
     assert_eq!(target(&map, "/root", 'x'), Some(action));
     assert_eq!(
@@ -1332,10 +1344,10 @@ fn a_mode_enters_under_a_menu_that_a_framework_modal_suspends() -> Result<()> {
     map.set_modal_bindings(None);
     assert_eq!(map.active_modes(), vec!["go", "insert"]);
     assert_eq!(map.menu(), Some("go"), "the menu still waits");
-    let snapshot = map.snapshot_application();
+    let snapshot = map.snapshot();
     map.clear_application();
     assert!(map.active_modes().is_empty());
-    map.restore_application(snapshot);
+    map.restore(snapshot);
     assert_eq!(map.active_modes(), vec!["go", "insert"]);
     assert_eq!(map.mode(), "go", "a restore keeps the menu newest");
     Ok(())
@@ -1514,12 +1526,12 @@ proptest! {
                     true
                 }
                 ModeOp::Snapshot => {
-                    saved_map = Some(map.snapshot_application());
+                    saved_map = Some(map.snapshot());
                     true
                 }
                 ModeOp::Restore => {
                     if let Some(saved) = &saved_map {
-                        map.restore_application(saved.clone());
+                        map.restore(saved.clone());
                     }
                     true
                 }

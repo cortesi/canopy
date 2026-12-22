@@ -18,6 +18,7 @@ use crate::{
     core::{id::testing_node_id, inputmap::IntentCatalog, testing::model::trace_result},
     derive_commands,
     error::Result,
+    runtime::TurnInput,
     testing::ttree::{get_state, run_ttree},
 };
 
@@ -713,6 +714,79 @@ fn binding_replacement_releases_old_and_failed_callbacks() -> Result<()> {
         assert_eq!(host.state.borrow().closures.functions.len(), 1);
         Ok(())
     })
+}
+
+/// Return how many closures the script host holds.
+fn stored_closures(canopy: &Canopy) -> usize {
+    canopy.script.host.state.borrow().closures.functions.len()
+}
+
+#[test]
+fn a_shared_callback_lives_until_its_last_binding_goes() -> Result<()> {
+    let mut canopy = CanopyBuilder::new().build()?;
+    let share = |canopy: &mut Canopy| -> Result<()> {
+        canopy.eval_script(
+            r#"canopy.bind({ key = "a", description = "Shared", action = function() canopy.log("ran") end })"#,
+        )?;
+        let action = canopy.core.input_map.bindings()[0].action.clone();
+        canopy.core.input_map.bind(
+            inputmap::InputSpec::from('b'),
+            inputmap::BindingOptions::new(inputmap::BindingTier::Default, "Shared"),
+            action,
+        )?;
+        assert_eq!(stored_closures(canopy), 1);
+        Ok(())
+    };
+
+    share(&mut canopy)?;
+    canopy.eval_script(r#"canopy.assert(canopy.unbind_key("a") == 1)"#)?;
+    assert_eq!(stored_closures(&canopy), 1, "b still runs it");
+    canopy.key(None, 'b')?;
+    assert_eq!(canopy.take_script_logs(), ["ran"]);
+    canopy.eval_script(r#"canopy.assert(canopy.unbind_key("b") == 1)"#)?;
+    assert_eq!(stored_closures(&canopy), 0);
+
+    share(&mut canopy)?;
+    canopy.eval_script("canopy.clear_bindings()")?;
+    assert_eq!(stored_closures(&canopy), 0, "both bindings went at once");
+    Ok(())
+}
+
+#[test]
+fn a_failed_startup_releases_every_callback_that_it_stored() -> Result<()> {
+    let mut canopy = CanopyBuilder::new()
+        .configure(|setup| {
+            setup.register_startup_script(
+                "kept",
+                r#"
+                function setup()
+                    canopy.bind({ key = "a", description = "Kept", action = function() canopy.log("kept") end })
+                end
+                "#,
+            )?;
+            setup.register_startup_script(
+                "failing",
+                r#"
+                function setup()
+                    canopy.bind({ key = "a", description = "New", action = function() end })
+                    canopy.bind({ key = "b", description = "Replaced", action = function() end })
+                    canopy.bind({ key = "b", description = "Removed", action = function() end })
+                    canopy.unbind_key("b")
+                    canopy.bind({ key = "c", description = "Bound", action = function() end })
+                    error("startup failed")
+                end
+                "#,
+            )
+        })
+        .build()?;
+    assert!(
+        canopy.turn(TurnInput::Prepare).is_err(),
+        "the second script should fail"
+    );
+    assert_eq!(stored_closures(&canopy), 1);
+    canopy.key(None, 'a')?;
+    assert_eq!(canopy.take_script_logs(), ["kept"]);
+    Ok(())
 }
 
 #[test]
