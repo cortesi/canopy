@@ -1798,7 +1798,8 @@ fn read_intent<'s>(
 }
 
 /// Convert one script value into a binding action: a `CommandCall`, a
-/// `MenuAction`, a function, or an intent name.
+/// `MenuAction`, a function, or an intent name. An error reads on from the
+/// label of the entry that holds the value.
 fn action_from_value<'s>(
     scope: &Scope<'s>,
     value: ScopedValue<'s>,
@@ -1813,9 +1814,15 @@ fn action_from_value<'s>(
     }
     match value {
         ScopedValue::Function(function) => Ok(ScriptAction::Function(function)),
-        ScopedValue::String(_) => Ok(ScriptAction::Target(inputmap::BindingAction::Intent(
-            read_intent(scope, value)?,
-        ))),
+        ScopedValue::String(_) => {
+            let name = String::from_lua(value, scope)?;
+            let intent = registered_intent(scope, &name)?.ok_or_else(|| {
+                RuntimeError::runtime(format!("uses unregistered intent `{name}`"))
+            })?;
+            Ok(ScriptAction::Target(inputmap::BindingAction::Intent(
+                intent,
+            )))
+        }
         other => Err(RuntimeError::runtime(format!(
             "`action` must be a CommandCall, a MenuAction, a function, or an intent name, got {}",
             other.type_name()
@@ -2010,13 +2017,6 @@ fn plan_entry<'s>(
     }
     let action = match entry.get::<_, ScopedValue<'_>>(scope, "action")? {
         ScopedValue::Nil => return Err(entry_error("has no `action`".to_string())),
-        value @ ScopedValue::String(_) => {
-            let name =
-                String::from_lua(value, scope).map_err(|err| entry_error(err.to_string()))?;
-            let intent = registered_intent(scope, &name)?
-                .ok_or_else(|| entry_error(format!("uses unregistered intent `{name}`")))?;
-            ScriptAction::Target(inputmap::BindingAction::Intent(intent))
-        }
         value => action_from_value(scope, value).map_err(|err| entry_error(err.to_string()))?,
     };
     let description = match optional_string_field(scope, entry, "description")? {
