@@ -227,7 +227,7 @@ fn a_current_search_match_moves_the_cursor_to_its_unit() {
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.set_search(ctx, "omega".into(), false)
+            reader.set_search(ctx, SearchQuery::literal("omega"), Keep::Nothing)
         })
         .unwrap();
     settle(&mut harness, &manual);
@@ -1284,7 +1284,7 @@ fn step(
             };
             harness
                 .with_root_widget_context(|reader: &mut Markdown, ctx| {
-                    reader.set_search(ctx, word, false)
+                    reader.set_search(ctx, SearchQuery::literal(word), Keep::Nothing)
                 })
                 .unwrap();
             settle(harness, manual);
@@ -1299,7 +1299,7 @@ fn step(
             }
             harness
                 .with_root_widget_context(|reader: &mut Markdown, ctx| {
-                    reader.set_search(ctx, String::new(), false)
+                    reader.set_search(ctx, SearchQuery::default(), Keep::Nothing)
                 })
                 .unwrap();
             settle(harness, manual);

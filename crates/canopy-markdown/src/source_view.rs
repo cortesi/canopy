@@ -767,7 +767,7 @@ impl MarkdownSource {
             }
             ranges.push(TextRange::new(start, end));
         }
-        self.editor.set_matches_preserving_position(ranges);
+        self.editor.set_matches(ranges);
         self.search_bytes = self
             .editor
             .search_matches()
@@ -775,22 +775,21 @@ impl MarkdownSource {
         Ok(())
     }
     /// Navigate the current match window and reveal the activated result.
-    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) {
+    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> UiResult<()> {
         self.retained_selection = None;
-        self.editor.search_next(ctx, delta);
+        self.editor.search_next(ctx, delta)
     }
     /// Activate an explicit zero-based result without depending on Editor's
     /// retained match cursor. Out-of-range indices are ignored.
-    pub fn activate_match(&mut self, ctx: &mut dyn Context, index: usize) {
+    pub fn activate_match(&mut self, ctx: &mut dyn Context, index: usize) -> UiResult<()> {
         if index >= self.editor.search_matches() {
-            return;
+            return Ok(());
         }
         let current = self.editor.search_position().saturating_sub(1);
         let Ok(delta) = i32::try_from(index as i64 - current as i64) else {
-            return;
+            return Ok(());
         };
-        self.retained_selection = None;
-        self.editor.search_next(ctx, delta);
+        self.search_next(ctx, delta)
     }
     /// Return the stored match count.
     pub fn search_matches(&self) -> usize {
@@ -801,9 +800,9 @@ impl MarkdownSource {
         self.editor.search_position()
     }
     /// Clear stored search results without moving the reader.
-    pub fn clear_search(&mut self, ctx: &mut dyn Context) {
+    pub fn clear_search(&mut self, ctx: &mut dyn Context) -> UiResult<()> {
         self.search_bytes = 0;
-        self.editor.clear_search(ctx);
+        self.editor.clear_search(ctx)
     }
 
     /// Request preparation at a newly allocated width, or withdraw the request
@@ -1266,8 +1265,7 @@ mod tests {
             .with_root_widget_context(|source: &mut MarkdownSource, ctx| {
                 source.publish_matches(found).unwrap();
                 assert_eq!(ctx.view().scroll.y, 0);
-                source.activate_match(ctx, 0);
-                Ok(())
+                source.activate_match(ctx, 0)
             })
             .unwrap();
         harness.render().unwrap();

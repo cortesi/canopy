@@ -50,9 +50,10 @@ use crate::{
         layout::{LineLayout, Wrap, WrapSegment, layout_line},
     },
     highlight::{HighlightSpan, Highlighter, SpanWalk},
+    regex_search::{CompiledQuery, SearchQuery, match_ranges},
     run_paint::{self, column},
     spinner::SpinnerRun,
-    view_search,
+    view_search::{self, Keep, SearchStatus, Searchable},
 };
 
 /// Tab stop a model built from texts assumes.
@@ -211,9 +212,23 @@ struct SearchMatch {
     line: usize,
     /// Character columns containing the matched text.
     columns: Range<usize>,
+    /// Row in the section's body in the unified rows, whatever the layout.
+    text_row: usize,
     /// Logical row in the section's body in the active layout, before
     /// wrapping.
     row: usize,
+}
+
+/// Where a match starts, in the order of [`DiffView::search_text`]: its
+/// section, its unified row in the section's body, and its first column. The
+/// rows of another section do not move it.
+type Place = (usize, usize, usize);
+
+impl SearchMatch {
+    /// Return where the match starts.
+    fn place(&self) -> Place {
+        (self.section, self.text_row, self.columns.start)
+    }
 }
 
 /// What a section shows.
@@ -513,6 +528,11 @@ pub struct DiffView {
     match_lines: BTreeMap<(usize, Side, usize), Vec<usize>>,
     /// Match index selected for navigation and stronger highlighting.
     current_match: Option<usize>,
+    /// Where the match that was current started, once a change of what the view
+    /// shows dropped it. The next search takes it.
+    place: Option<Place>,
+    /// Why the last query cannot run, until the next search.
+    error: Option<String>,
 }
 
 #[derive_commands]
@@ -534,6 +554,8 @@ impl DiffView {
             matches: Vec::new(),
             match_lines: BTreeMap::new(),
             current_match: None,
+            place: None,
+            error: None,
         }
     }
 
@@ -615,7 +637,7 @@ impl DiffView {
         self.stack.get_mut().take();
         self.loading.set(false);
         self.change = None;
-        self.clear_matches();
+        self.drop_matches();
     }
 
     /// Return the model of the first section, or a model with no lines for
@@ -693,8 +715,7 @@ impl DiffView {
     /// section's body contribute empty lines, and a message or text
     /// contributes none. In a view of one diff, each text line then has the
     /// same index as its unified display row.
-    #[must_use]
-    pub fn search_text(&self) -> String {
+    fn search_text(&self) -> String {
         let mut lines = Vec::new();
         for (index, section) in self.sections.iter().enumerate() {
             let (gap, title) = self.lead(index);
@@ -727,17 +748,13 @@ impl DiffView {
         None
     }
 
-    /// Highlight matches over [`Self::search_text`] and reveal the first at
-    /// or below the top of the view. Ranges use character columns and must
-    /// stay within one source line. Side-by-side layout maps them to its rows.
-    pub fn set_matches(&mut self, ctx: &mut dyn Context, ranges: Vec<TextRange>) {
-        self.clear_matches();
+    /// Hold the matches that lie at `ranges` of [`Self::search_text`], in the
+    /// order of their rows in a view `width` columns wide. Side-by-side layout
+    /// pairs a row of each side, so the matches of the two alternate.
+    fn place_matches(&mut self, ranges: Vec<TextRange>, width: u32) {
         // The paired row of each source line, for each section with a match.
         let mut paired: HashMap<usize, BTreeMap<(Side, usize), usize>> = HashMap::new();
         for range in ranges {
-            if range.start.line != range.end.line || range.start.column >= range.end.column {
-                continue;
-            }
             let Some((section, body_row)) = self.search_row(range.start.line) else {
                 continue;
             };
@@ -762,14 +779,14 @@ impl DiffView {
                 side: source.0,
                 line: source.1,
                 columns: range.start.column..range.end.column,
+                text_row: body_row,
                 row,
             });
         }
-        let view = ctx.view().view_rect();
         let mut matches = mem::take(&mut self.matches);
         matches.sort_by_cached_key(|found| {
             (
-                self.match_area(found, view.w).tl.y,
+                self.match_area(found, width).tl.y,
                 found.side,
                 found.columns.start,
             )
@@ -795,27 +812,18 @@ impl DiffView {
                     .push(index);
             }
         }
-        self.current_match = view_search::first_at_or_below(
-            self.matches
-                .iter()
-                .map(|found| self.match_area(found, view.w).tl.y),
-            view.tl.y,
-        );
-        self.reveal_match(ctx);
     }
 
     /// Move between matches, wrapping at either end, and reveal the match.
-    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) {
-        if self.matches.is_empty() {
-            return;
-        }
+    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> Result<()> {
         self.current_match = view_search::step(self.current_match, self.matches.len(), delta);
         self.reveal_match(ctx);
+        Ok(())
     }
 
     /// Remove the search and its highlights without moving the view.
-    pub fn clear_search(&mut self, _ctx: &mut dyn Context) {
-        self.clear_matches();
+    pub fn clear_search(&mut self, ctx: &mut dyn Context) -> Result<()> {
+        self.set_search(ctx, SearchQuery::default(), Keep::Nothing)
     }
 
     /// Return the number of displayed search matches.
@@ -830,8 +838,19 @@ impl DiffView {
         self.current_match.map_or(0, |index| index + 1)
     }
 
-    /// Drop cached matches and their current position.
-    fn clear_matches(&mut self) {
+    /// Return where the current match starts, or else where the one that a
+    /// change dropped did.
+    fn search_place(&self) -> Option<Place> {
+        self.current_match
+            .and_then(|index| self.matches.get(index))
+            .map(SearchMatch::place)
+            .or(self.place)
+    }
+
+    /// Drop the matches, as the rows that they lie in change. The place of the
+    /// current one and an error wait for the next search.
+    fn drop_matches(&mut self) {
+        self.place = self.search_place();
         self.matches.clear();
         self.match_lines.clear();
         self.current_match = None;
@@ -945,7 +964,7 @@ impl DiffView {
         self.stack.get_mut().take();
         self.change = None;
         self.revision = self.revision.wrapping_add(1);
-        self.clear_matches();
+        self.drop_matches();
     }
 
     /// Return the current display layout.
@@ -1073,7 +1092,7 @@ impl DiffView {
         }
         self.stack.get_mut().take();
         self.revision = self.revision.wrapping_add(1);
-        self.clear_matches();
+        self.drop_matches();
     }
 
     /// Return the digits of the widest line number, and the width of the
@@ -1567,6 +1586,57 @@ impl DiffView {
     }
 }
 
+impl Searchable for DiffView {
+    fn set_search(&mut self, ctx: &mut dyn Context, query: SearchQuery, keep: Keep) -> Result<()> {
+        self.drop_matches();
+        let place = self.place.take();
+        self.error = None;
+        let query = match CompiledQuery::new(&query) {
+            Ok(query) => query,
+            Err(error) => {
+                self.error = Some(error.to_string());
+                return Ok(());
+            }
+        };
+        let view = ctx.view().view_rect();
+        self.place_matches(match_ranges(&query, &self.search_text()), view.w);
+        match keep {
+            Keep::Nothing => {
+                self.current_match = view_search::first_at_or_below(
+                    self.matches
+                        .iter()
+                        .map(|found| self.match_area(found, view.w).tl.y),
+                    view.tl.y,
+                );
+                self.reveal_match(ctx);
+            }
+            Keep::Place => {
+                self.current_match = place.and_then(|place| {
+                    view_search::first_at_or_after(
+                        self.matches.iter().map(SearchMatch::place),
+                        &place,
+                    )
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> Result<()> {
+        // The method of the widget, which its command runs too.
+        Self::search_next(self, ctx, delta)
+    }
+
+    fn search_status(&self) -> SearchStatus {
+        SearchStatus {
+            count: self.search_matches(),
+            position: self.search_position(),
+            pending: false,
+            error: self.error.clone(),
+        }
+    }
+}
+
 impl Register for DiffView {
     fn register(setup: &mut Setup) -> Result<()> {
         setup.add_commands::<Self>()
@@ -1803,8 +1873,8 @@ mod tests {
     };
     use crate::{
         Spinner,
-        editor::{TextPosition, TextRange},
-        view_search,
+        regex_search::SearchQuery,
+        view_search::{self, Keep, Searchable},
     };
 
     /// Return the spinner frame of the loading label, if it shows.
@@ -1923,15 +1993,8 @@ mod tests {
         let mut harness = Harness::builder(view).size(33, 4).build()?;
         harness.render()?;
         harness.with_root_widget_context(|view: &mut DiffView, ctx| {
-            view.set_matches(
-                ctx,
-                vec![
-                    TextRange::new(TextPosition::new(0, 52), TextPosition::new(0, 58)),
-                    TextRange::new(TextPosition::new(1, 52), TextPosition::new(1, 58)),
-                ],
-            );
-            view.search_next(ctx, 1);
-            Ok(())
+            view.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)?;
+            view.search_next(ctx, 1)
         })?;
         harness.render()?;
         assert!(harness.tbuf().contains_text("needle"));
@@ -1949,7 +2012,7 @@ mod tests {
         harness.canopy.set_screen_size(Size::new(25, 4))?;
         harness.render()?;
         harness.with_root_widget_context(|view: &mut DiffView, ctx| {
-            view.search_next(ctx, 0);
+            view.search_next(ctx, 0)?;
             assert_eq!(view.change_heads(25), [0, 9]);
             Ok(())
         })?;
@@ -2003,12 +2066,8 @@ mod tests {
             .build()?;
         harness.render()?;
         harness.with_root_widget_context(|view: &mut DiffView, ctx| {
-            let ranges = vec![
-                TextRange::new(TextPosition::new(0, 4), TextPosition::new(0, 10)),
-                TextRange::new(TextPosition::new(1, 4), TextPosition::new(1, 10)),
-            ];
-            view.set_matches(ctx, ranges.clone());
-            view.search_next(ctx, 1);
+            view.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)?;
+            view.search_next(ctx, 1)?;
             view.set_loading();
             view.set_layout(DiffLayout::Unified);
             assert_eq!(view.revision(), 0, "the current layout is a no-op");
@@ -2021,7 +2080,7 @@ mod tests {
             assert!(view.loading.running());
             assert_eq!(view.revision(), 1);
             assert_eq!(view.search_matches(), 0, "the host refreshes its query");
-            view.set_matches(ctx, ranges);
+            view.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)?;
             assert_eq!((view.search_matches(), view.search_position()), (2, 1));
             assert!(view.matches.iter().all(|found| found.row == 0));
 
@@ -2245,18 +2304,11 @@ mod tests {
         second.render()?;
         for harness in [&mut first, &mut second] {
             harness.with_root_widget_context(|view: &mut DiffView, ctx| {
-                view.set_matches(
-                    ctx,
-                    vec![
-                        TextRange::new(TextPosition::new(0, 4), TextPosition::new(0, 10)),
-                        TextRange::new(TextPosition::new(1, 4), TextPosition::new(1, 10)),
-                    ],
-                );
-                Ok(())
+                view.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
             })?;
         }
         first.with_root_widget_context(|view: &mut DiffView, ctx| {
-            view.search_next(ctx, 1);
+            view.search_next(ctx, 1)?;
             view.set_loading();
             assert_eq!((view.search_matches(), view.search_position()), (2, 2));
             view.set_model(model.clone());
@@ -2295,14 +2347,7 @@ mod tests {
                     view.search_text(),
                     "alpha\nold needle\nnew needle\nsame needle"
                 );
-                view.set_matches(
-                    ctx,
-                    vec![
-                        TextRange::new(TextPosition::new(1, 4), TextPosition::new(1, 10)),
-                        TextRange::new(TextPosition::new(2, 4), TextPosition::new(2, 10)),
-                        TextRange::new(TextPosition::new(3, 5), TextPosition::new(3, 11)),
-                    ],
-                );
+                view.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)?;
                 assert_eq!((view.search_matches(), view.search_position()), (3, 1));
                 Ok(())
             })?;
@@ -2315,7 +2360,7 @@ mod tests {
                 "the removed text is highlighted"
             );
             harness.with_root_widget_context(|view: &mut DiffView, ctx| {
-                view.search_next(ctx, 1);
+                view.search_next(ctx, 1)?;
                 assert_eq!(view.search_position(), 2);
                 Ok(())
             })?;
@@ -2329,7 +2374,7 @@ mod tests {
                 current.bg.solid_color().unwrap()
             );
             harness.with_root_widget_context(|view: &mut DiffView, ctx| {
-                view.search_next(ctx, -2);
+                view.search_next(ctx, -2)?;
                 assert_eq!(view.search_position(), 3, "backwards navigation wraps");
                 let revision = view.revision();
                 view.set_model(DiffModel::from_texts("", "replacement\n"));
@@ -2593,18 +2638,11 @@ mod tests {
                     heads,
                     "a change, a message's title, and the title over a first change"
                 );
-                view.set_matches(
-                    ctx,
-                    vec![
-                        TextRange::new(TextPosition::new(8, 6), TextPosition::new(8, 12)),
-                        TextRange::new(TextPosition::new(2, 4), TextPosition::new(2, 10)),
-                        // A range in a title matches nothing.
-                        TextRange::new(TextPosition::new(5, 0), TextPosition::new(5, 1)),
-                    ],
-                );
+                view.set_search(ctx, SearchQuery::literal("bin"), Keep::Nothing)?;
+                assert_eq!(view.search_matches(), 0, "a title holds no match");
+                view.set_search(ctx, SearchQuery::regex("(old|added) needle"), Keep::Nothing)?;
                 assert_eq!((view.search_matches(), view.search_position()), (2, 1));
-                view.search_next(ctx, 1);
-                Ok(())
+                view.search_next(ctx, 1)
             })?;
             harness.render()?;
             let current = harness.canopy.style().resolve(view_search::CURRENT);
@@ -2616,6 +2654,40 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_kept_match_stays_through_a_layout_and_an_earlier_section() -> Result<()> {
+        let texts = |old: &str, new: &str| DiffModel::from_texts(old, new);
+        let mut harness = Harness::builder(DiffView::new(texts("", "")))
+            .size(50, 8)
+            .build()?;
+        harness.render()?;
+        harness.with_root_widget_context(|view: &mut DiffView, ctx| {
+            let needle = || SearchQuery::literal("needle");
+            view.set_sections(vec![
+                DiffSection::message("waits").with_title("a"),
+                DiffSection::new(texts("needle 1\nneedle 2\n", "needle one\nneedle two\n"))
+                    .with_title("b"),
+            ]);
+            view.set_search(ctx, needle(), Keep::Nothing)?;
+            // Unified rows show the two removed lines before the two added.
+            view.search_next(ctx, 2)?;
+            assert_eq!((view.search_matches(), view.search_position()), (4, 3));
+
+            // Side by side, the added line pairs with the first removed one.
+            view.set_layout(DiffLayout::SideBySide);
+            view.set_search(ctx, needle(), Keep::Place)?;
+            assert_eq!(view.search_position(), 2, "the match on the same line");
+
+            // The diff of the section above arrives with matches of its own,
+            // and a second change comes before the host searches again.
+            assert!(view.set_section(0, DiffSection::new(texts("", "needle\nneedle\n"))));
+            view.set_layout(DiffLayout::Unified);
+            view.set_search(ctx, needle(), Keep::Place)?;
+            assert_eq!((view.search_matches(), view.search_position()), (6, 5));
+            Ok(())
+        })
     }
 
     #[test]

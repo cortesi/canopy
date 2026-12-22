@@ -37,6 +37,7 @@ use canopy_widgets::{
     mosaic::Tier,
     regex_search::{CompiledQuery, SearchQuery},
     table::PreparedTable,
+    view_search::Searchable,
 };
 use canopy_xmark::BlockQuoteKind;
 
@@ -284,7 +285,7 @@ impl Markdown {
 
     /// Cancel the reveal that the held query's next matches would make, as
     /// when a host reloads the document and restores its own position. Call
-    /// it after [`Self::set_search`], which drops a kept place.
+    /// it after a search of another query, which drops a kept place.
     ///
     /// The match at `place`, which [`Self::search_place`] gave before the
     /// reload, is the match of that rank among those at its byte, or else
@@ -455,23 +456,6 @@ impl Markdown {
     /// view, with a block editor open, or with an inspector over the reader
     /// for `Interact`, it changes nothing.
     pub fn set_mode(&mut self, ctx: &mut dyn Context, mode: Mode) -> canopy::error::Result<()>;
-
-    /// Retain a literal or fh-compatible smart-case regex query. One that
-    /// cannot run finds nothing, and [`Self::search_error`] says why once the
-    /// reader has tried it.
-    ///
-    /// Once the Rendered matches publish, the first match at or below the
-    /// top of the view becomes current and the reader reveals it, as a text
-    /// view does. Reader navigation before then, a followed tail, or
-    /// [`Self::keep_search_position`] leaves the reader where it is. Then no
-    /// match is current until the next step, except the one that a kept
-    /// position names.
-    pub fn set_search(
-        &mut self,
-        ctx: &mut dyn Context,
-        query: String,
-        regex: bool,
-    ) -> canopy::error::Result<()>;
 
     /// Restrict a partial document to its exact retained source range.
     pub fn set_source_only(
@@ -988,6 +972,11 @@ impl Markdown {
 impl CommandNode for Markdown {}
 
 impl Register for Markdown {}
+
+/// The reader holds its query, and searches each new text and each view that
+/// it switches to by itself. A worker finds the matches, so a search is pending
+/// until they publish, and a query that cannot run shows its error then.
+impl Searchable for Markdown {}
 
 impl Widget for Markdown {}
 
@@ -2413,14 +2402,18 @@ pub mod source_view {
     impl MarkdownSource {
         /// Activate an explicit zero-based result without depending on Editor's
         /// retained match cursor. Out-of-range indices are ignored.
-        pub fn activate_match(&mut self, ctx: &mut dyn Context, index: usize);
+        pub fn activate_match(
+            &mut self,
+            ctx: &mut dyn Context,
+            index: usize,
+        ) -> canopy::error::Result<()>;
 
         /// Cancel a pointer gesture and release its capture before replacement or
         /// dismissal.
         pub fn cancel_drag(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
         /// Clear stored search results without moving the reader.
-        pub fn clear_search(&mut self, ctx: &mut dyn Context);
+        pub fn clear_search(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
         /// Copy an exact byte range only when its full output fits the budget.
         pub fn copy_range(&self, range: Range<usize>, limit: usize) -> Result<String, SourceError>;
@@ -2495,7 +2488,11 @@ pub mod source_view {
         pub fn search_matches(&self) -> usize;
 
         /// Navigate the current match window and reveal the activated result.
-        pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32);
+        pub fn search_next(
+            &mut self,
+            ctx: &mut dyn Context,
+            delta: i32,
+        ) -> canopy::error::Result<()>;
 
         /// Return the current one-based match index, or zero when there is none.
         pub fn search_position(&self) -> usize;

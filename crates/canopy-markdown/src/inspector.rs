@@ -739,8 +739,7 @@ impl MarkdownInspector {
                 )?;
             if matches > 0 {
                 ctx.with_widget_mut(source, |source: &mut MarkdownSource, ctx| {
-                    source.clear_search(ctx);
-                    Ok(())
+                    source.clear_search(ctx)
                 })?;
                 self.search = Search::Idle;
                 self.generation += 1;
@@ -897,8 +896,7 @@ impl MarkdownInspector {
                 delta
             };
             ctx.with_widget_mut(source, |source: &mut MarkdownSource, ctx| {
-                source.search_next(ctx, delta);
-                Ok(())
+                source.search_next(ctx, delta)
             })?;
             if matches!(self.search, Search::Fresh) {
                 self.search = Search::Idle;

@@ -196,32 +196,36 @@ follow it. Parsing, painting, switching, and link inspection never copy or
 follow anything.
 
 The built-in search field matches case-sensitive literal text. A host with its
-own search field, such as fh, sets `external_search` and calls
-`set_search(query, regex)`: `true` matches a smart-case regular expression, and
-`false` a case-sensitive literal. Both run as a `SearchQuery` of
-`canopy_widgets::regex_search`, the one engine that the editor, the diff view,
-the table reader, and a file search can share, so one query finds the same text
-in each. A match lies in one line. A query that does not compile, is longer than
-4096 bytes, or has a line break finds nothing, and `search_error` gives the
-reason in one line.
+own search field, such as fh, sets `external_search` and drives the reader as
+any `Searchable` view: `set_search`, `search_next`, and `search_status` of
+`canopy_widgets::view_search`. A query is a `SearchQuery` of
+`canopy_widgets::regex_search`, the one engine of the editor, the diff view, the
+table reader, and a file search, so one query finds the same text in each. A
+match lies in one line. A query that does not compile, is longer than 4096
+bytes, or has a line break finds nothing, and the status gives the reason in one
+line.
 
-Rendered searches readable text, including
-omitted code and table cells; Source searches raw Markdown. Rendered search
-follows the conventions of `canopy_widgets::view_search`, as the editor and the
-diff view do: when a new query's matches publish, the first match at or below
+Rendered searches readable text, including omitted code and table cells; Source
+searches raw Markdown. A worker finds the matches, so a search is pending until
+they publish. The reader holds the query, and searches each new text and each
+view that it switches to by itself.
+
+When the matches of a new query publish in Rendered, the first match at or below
 the top of the view becomes current, and the reader centres it, unless the
-reader has moved or follows its tail since the query. `keep_search_position`
-cancels that reveal, for a host that restores its own position after a
-reload. It takes the `MatchPlace` that `search_place` gave before the reload,
-shifted through the edit as a `ReaderPosition` is, and makes that match, or
-the next one, current. The editor and `TableReader` keep their current match
-through `restore_matches`.
+reader has moved or follows its tail since the query. With `Keep::Place`, a new
+query does not move the reader, and the match that was current stays current, or
+the next one does. `keep_search_position` cancels the reveal, for a host that
+restores its own position after a reload. It takes the `MatchPlace` that
+`search_place` gave before the reload, shifted through the edit as a
+`ReaderPosition` is, and makes that match, or the next one, current.
+
 The current match paints apart from the others, and the scrollbar
 marks every row that holds a match. A match in a code line or a table cell
 marks only the text it found, a match in a column the preview cuts marks the
 margin that stands for it, and a table inspector opened on a match shows
-the table's matches too. Source does not jump until the reader
-activates a match. Local fragment and footnote jumps keep a return position.
+the table's matches too. Source keeps no place, and does not jump until the
+reader activates a match. Local fragment and footnote jumps keep a return
+position.
 
 Hosts with a separate search or status bar can set `publication_wake` to their
 node's wake handle. Accepted publications and view changes then refresh host

@@ -1,13 +1,12 @@
 //! One engine that finds a query in text as ripgrep does, and the ranges that
 //! its matches highlight.
 //!
-//! An application that searches files or documents, and then highlights what it
-//! found in an [`Editor`](crate::Editor) or a [`DiffView`](crate::DiffView),
-//! compiles its [`SearchQuery`] once into a [`CompiledQuery`]. The
-//! [matcher](CompiledQuery::matcher) of the query can drive `grep-searcher`
-//! over files, so a result list and the text that shows a result match alike.
-//! [`match_ranges`] turns the matches in shown text into the ranges that
-//! [`Editor::set_matches`](crate::Editor::set_matches) takes.
+//! A view that searches what it shows takes a [`SearchQuery`], as
+//! [`view_search`](crate::view_search) describes. An application that searches
+//! files compiles the same query into a [`CompiledQuery`], and runs its
+//! [matcher](CompiledQuery::matcher) in `grep-searcher`, so a result list and
+//! the view that shows a result match alike. [`match_ranges`] finds the matches
+//! in a text of its own.
 
 use std::{error::Error as StdError, fmt, iter, ops::Range};
 
@@ -246,9 +245,8 @@ pub fn match_ranges(query: &CompiledQuery, text: &str) -> Vec<TextRange> {
 /// cells, then each row's, from left to right.
 ///
 /// A value matches one line at a time, as text does. Each match names its cell
-/// and its bytes in the cell's value, as a
-/// [`TableReader`](crate::TableReader) takes them.
-pub fn cell_matches(query: &CompiledQuery, data: &TableData) -> Vec<CellRange> {
+/// and its bytes in the cell's value.
+pub(crate) fn cell_matches(query: &CompiledQuery, data: &TableData) -> Vec<CellRange> {
     let header = (
         None,
         data.columns().iter().map(|column| &column.label).collect(),

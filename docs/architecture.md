@@ -113,14 +113,23 @@ changing the contract.
 `canopy-widgets` enables its complete bundle by default. Basic forms can set
 `default-features = false`; Input, List, Root, Help, and Editor remain
 available. Input and Editor share a crate-private text buffer; `editor`
-re-exports only `TextPosition` and `TextRange`, which `Editor::set_matches`
-and `Editor::set_marks` take. Every widget is exported at the crate root
+re-exports only `TextPosition` and `TextRange`, which `Editor::set_marks`
+takes. Every widget is exported at the crate root
 once, and a module is public only when it carries a family of supporting
 types: `chart`, `diff`, `editor`, `font`, `fuzzy`, `highlight`, `list`, `menu`,
 `mosaic`, `paged`, `regex_search`, `rows`, `scrollbar`, `table`, `terminal`, and
 `view_search`. Every widget measures
 text with `canopy::text::width`, and tab-aware cells with
 `canopy::text::cell_width`, so measurement and painting agree.
+
+Editor, TableReader, DiffView, and the Markdown reader are `Searchable`, in
+`canopy_widgets::view_search`. Each finds a `SearchQuery` in what it shows, so a
+host passes the query and never the matches. `Keep` says what a search does to
+the reader: `Keep::Nothing` goes to the first match in view, and `Keep::Place`
+leaves the view and the current match where they are. A view remembers the place
+of its current match when its content changes, so a host that loads a text again
+runs the query again with `Keep::Place`. A `SearchTarget` names a searchable node
+whatever its widget.
 
 Editor and DiffView highlight through any `canopy_widgets::highlight::Highlighter` a
 host supplies; neither needs a feature for that. `syntax` adds the built-in
@@ -422,6 +431,14 @@ when the cursor or the hover moved. One input can move both, so the event
 carries nothing, and the host reads them from the chart. `Terminal` posts its own
 node to `on_exit`, once, in the poll that sees the process end. No input or
 command causes that event.
+
+A `SearchBar` with a target searches it after each edit, shows what it found,
+and then posts `on_change`. `SearchBar::set_target` takes the `SearchTarget` of a
+`Searchable` view. The host runs a search of its own through `SearchBar::search`,
+steps with `search_next`, and calls `refresh` when the view may have changed
+without the bar. Without a target, the bar runs no search, and its host sets the
+status. The bar owns a command, so an app that mounts one calls
+`SearchBar::register`. `Root` and the Markdown reader register it.
 
 `remove_after_dispatch` and `close_modal` remain the tools for a callback that
 ends its own subtree. A posted command borrows its target while it runs. It can
