@@ -43,6 +43,7 @@ impl Core {
         if self.apply_reveals()? {
             LayoutPass::new(self).update_views(root, screen_view)?;
         }
+        self.layout_unobserved = true;
         // The full check walks every node's ancestors, so release builds
         // leave it to the tests.
         if cfg!(debug_assertions) {

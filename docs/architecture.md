@@ -219,6 +219,17 @@ current widget incarnation. Attachment handles require an attached owner.
 Producers keep results in their own bounded channels. The runtime coalesces wakes
 per owner and stores no producer-result queue.
 
+A widget can also poll when another node changes. `Context::observe_scroll(node)`
+polls it soon after the scroll offset of the node changes.
+`Context::observe_layout(node)` polls it after a layout that changes the size of
+the node's outer rectangle or content, and before the frame paints, so the frame
+shows what the poll does with the size. Use it for work that depends on a width,
+such as wrapping text, in place of a measurement in `Widget::render`. A move, a
+scroll, and a change of the canvas do not count as a change of size. The first
+layout after the call always counts. A hidden node has an empty size, and a
+detached node has no layout. Each observation ends when either node is removed,
+or when the widget that observes is replaced.
+
 Structural success commits lifetime expiration and cancels obsolete polling.
 Provisional registrations allow workers started by mount hooks to wake before
 commit. Rollback removes provisional registrations and preserves valid earlier
@@ -744,11 +755,15 @@ ordered: layout includes paint, paint includes the snapshot, and semantics
 republishes the snapshot only. A mutation raises the level to what it needs and
 never lowers it. Settling layout between batched events runs only when layout is
 pending. Frame preparation runs when any level is pending, and it lays out and
-paints the whole tree. Failed mutations retain invalidation for state they
-changed. Read-only automation does not request a redraw. `Canopy::render`
-prepares a frame and emits it to a given backend; headless MCP evaluation and
-rendering tests use it. Scripts prepare pending changes with `canopy.prepare()`
-when they need snapshots or geometry before the next turn.
+paints the whole tree. Between the two it polls the widgets that observe a node
+that layout resized, once each, and settles layout once more. If that layout
+resizes an observed node again, the observers poll in the next frame, so a poll
+that changes the size each time repaints without end. Failed mutations retain
+invalidation for state they changed. Read-only automation does not request a
+redraw. `Canopy::render` prepares a frame and emits it to a given backend;
+headless MCP evaluation and rendering tests use it. Scripts prepare pending
+changes with `canopy.prepare()` when they need snapshots or geometry before the
+next turn.
 
 Every mutable widget callback invalidates layout before it runs, so any
 mutable callback repaints the whole frame. There is no per-node damage

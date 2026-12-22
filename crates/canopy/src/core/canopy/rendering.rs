@@ -19,6 +19,7 @@ use crate::{
     error::Result,
     geom::{Point, Rect, Size},
     render::{Render, RenderBackend},
+    runtime::NodeWakeHandle,
     style::{AttrSet, Color, MotionClocks, Paint, Style, StyleManager, effects::Effect},
 };
 
@@ -146,6 +147,20 @@ impl Canopy {
         }
 
         Ok(layout_dirty)
+    }
+
+    /// Run the due state hooks and mount what shows, before a layout of the
+    /// frame. Return whether a node mounted or had its first poll.
+    fn sync_tree(&mut self) -> Result<bool> {
+        self.run_state_hooks()?;
+        let mut mounted = self.mount_pending()?;
+        // A first poll during the sweep can record a notice, which its hooks
+        // show in this frame.
+        if self.state_hooks_pending() {
+            self.run_state_hooks()?;
+            mounted |= self.mount_pending()?;
+        }
+        Ok(mounted)
     }
 
     /// Render a single node (without children).
@@ -343,6 +358,25 @@ impl Canopy {
         self.core.update_layout(screen_size)
     }
 
+    /// Poll the observers of the nodes that layout resized since the last
+    /// frame, and lay out what the polls changed.
+    ///
+    /// The polls run once in a frame. An observer of a node that the second
+    /// layout resizes is woken, so it polls in the next frame.
+    fn poll_resized(&mut self, screen_size: Size) -> Result<()> {
+        let resized = self.core.take_resized();
+        if resized.is_empty() {
+            return Ok(());
+        }
+        self.poll_owners(resized.iter().map(NodeWakeHandle::owner).collect())?;
+        self.sync_tree()?;
+        self.core.update_layout(screen_size)?;
+        for observer in self.core.take_resized() {
+            observer.wake()?;
+        }
+        Ok(())
+    }
+
     /// Prepare and publish pending state without writing to a backend.
     pub(super) fn prepare_frame(&mut self, force: bool) -> Result<()> {
         if self.driver.startup == Startup::Pending {
@@ -361,14 +395,7 @@ impl Canopy {
         if let Some(palette) = self.core.pending_theme.take() {
             self.set_theme(palette);
         }
-        self.run_state_hooks()?;
-        let mut mounted = self.mount_pending()?;
-        // A first poll during the sweep can record a notice, which its hooks
-        // show in this frame.
-        if self.state_hooks_pending() {
-            self.run_state_hooks()?;
-            mounted |= self.mount_pending()?;
-        }
+        let mounted = self.sync_tree()?;
         // Only a change that invalidates layout moves geometry, so a frame
         // that repaints alone keeps the views it has.
         if mounted || self.core.changes.layout_pending() {
@@ -378,6 +405,7 @@ impl Canopy {
             self.mount_pending()?;
             self.core.update_layout(screen_size)?;
         }
+        self.poll_resized(screen_size)?;
         let clocks = self.motion_clocks();
         let spare = self.frame.spare_buf.take();
         let (next, cursors) = self.render_pass(screen_size, clocks, spare)?;

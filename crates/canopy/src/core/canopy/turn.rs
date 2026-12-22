@@ -592,7 +592,7 @@ impl Canopy {
     }
 
     /// Poll each live owner in `owners` once.
-    fn poll_owners(&mut self, mut owners: Vec<PollOwner>) -> Result<()> {
+    pub(super) fn poll_owners(&mut self, mut owners: Vec<PollOwner>) -> Result<()> {
         owners.sort_unstable();
         owners.dedup_by_key(|stamp| stamp.widget);
         for stamp in owners {

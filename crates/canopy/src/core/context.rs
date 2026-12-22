@@ -1052,6 +1052,29 @@ impl dyn Context + '_ {
         this.core.observe_scroll(this.node_id, node.into())
     }
 
+    /// Poll this widget after a layout that changes the size of `node`, before
+    /// the frame paints, so the frame shows what the poll does with the size.
+    ///
+    /// The size is that of the node's outer rectangle and of its content, and
+    /// the poll reads it from `ViewContext::view_of`. A move, a scroll, and a
+    /// change of the canvas do not count. The first layout after this call
+    /// always counts. A hidden node has an empty size. A detached node has no
+    /// layout, so nothing counts until it is attached.
+    ///
+    /// The poll runs once in a frame, however many nodes changed, and may
+    /// change the layout, which then runs once more. A size that this second
+    /// layout changes polls in the next frame, so a poll that never settles
+    /// repaints without end. The result of the poll sets the interval of the
+    /// widget, as that of each poll does.
+    ///
+    /// The observation ends when either node is removed, or when this
+    /// node's widget is replaced. Observing the same node again has no
+    /// effect. Fails when `node` does not exist.
+    pub fn observe_layout(&mut self, node: impl Into<NodeId>) -> Result<()> {
+        let this = self.reborrow_mut();
+        this.core.observe_layout(this.node_id, node.into())
+    }
+
     /// Replace the children list for a parent node.
     ///
     /// The list reorders the current children and may add new ones. Omitting

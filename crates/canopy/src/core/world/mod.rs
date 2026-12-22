@@ -45,6 +45,8 @@ mod focus;
 pub mod layout_driver;
 /// Open modals, their input admission, and retirement.
 pub mod modal;
+/// Observation of node sizes.
+pub mod resize;
 /// Guards for the core state that a call holds for its length.
 mod scope;
 /// Viewport scroll mutation and default input actions.
@@ -97,6 +99,8 @@ pub struct Core {
     next_generation: u64,
     /// Last call-order stamp given to a scroll or reveal, outside rollback.
     scroll_stamp: u64,
+    /// Whether a layout ran since the last read of the resized nodes.
+    layout_unobserved: bool,
     /// Widget cells currently extracted by mutation callbacks.
     pub(crate) callback_depth: usize,
     /// Completion-boundary removal queue and dispatch nesting.
@@ -240,6 +244,7 @@ impl Core {
             tree_edit: None,
             next_generation: 2,
             scroll_stamp: 0,
+            layout_unobserved: false,
             callback_depth: 0,
             completion: completion::CompletionBatch::default(),
             wake_registry: WakeRegistry::default(),

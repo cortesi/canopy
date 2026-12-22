@@ -5,7 +5,10 @@ use crate::{
     core::{
         style::effects::Effect,
         view::View,
-        world::scroll::{LocalReveal, NodeReveal},
+        world::{
+            resize::LayoutObserver,
+            scroll::{LocalReveal, NodeReveal},
+        },
     },
     geom::{Point, Rect, Size},
     layout::{Layout, LayoutOverride, LayoutValidationError},
@@ -85,6 +88,8 @@ pub struct Node {
     pub(crate) scroll: Point,
     /// Wake handles of the widgets that observe this node's scroll.
     pub(crate) scroll_observers: Vec<NodeWakeHandle>,
+    /// The widgets that observe this node's size.
+    pub(crate) layout_observers: Vec<LayoutObserver>,
     /// Reveal pending in this node's own viewport.
     pub(crate) reveal: Option<LocalReveal>,
     /// Reveal of this node pending in its ancestor viewports.
@@ -165,6 +170,7 @@ impl Node {
             canvas: Size::default(),
             scroll: Point::ZERO,
             scroll_observers: Vec::new(),
+            layout_observers: Vec::new(),
             reveal: None,
             reveal_in_ancestors: None,
             scroll_order: 0,
@@ -226,8 +232,8 @@ impl Node {
     /// The widget's identity, cached configuration, lifecycle, attachment,
     /// and reveals start fresh, as for a new node. The node keeps its place
     /// in the tree, its geometry and view, its visibility, its layout floor,
-    /// its scroll and its observers, and its effects. The caller clears the
-    /// node's identity and children first.
+    /// its scroll, the observers of its scroll and its size, and its effects.
+    /// The caller clears the node's identity and children first.
     pub(crate) fn replace(&mut self, widget: Box<dyn Widget>, incarnation: u64) {
         let fresh = Self::new(widget, incarnation);
         *self = Self {
@@ -241,6 +247,7 @@ impl Node {
             canvas: self.canvas,
             scroll: self.scroll,
             scroll_observers: mem::take(&mut self.scroll_observers),
+            layout_observers: mem::take(&mut self.layout_observers),
             view: self.view,
             hidden: self.hidden,
             layout_dirty: self.layout_dirty,
