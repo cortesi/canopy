@@ -2,7 +2,11 @@ use canopy::{
     NodeId, Register,
     error::Result,
     geom::Size,
-    input::{BindingPhase, RouteTraceKind, key::Key},
+    input::{
+        BindingPhase, RouteTraceKind,
+        key::{self, Key},
+        mouse,
+    },
     path::Path,
     testing::harness::Harness,
 };
@@ -157,5 +161,44 @@ fn f6_toggles_terminal_focus_without_stealing_shell_shortcuts() -> Result<()> {
     assert!(!terminal_has_focus(&harness));
     harness.key(Key::parse_spec("Enter").expect("valid key"))?;
     assert!(terminal_has_focus(&harness));
+    Ok(())
+}
+
+#[test]
+fn a_click_on_a_sidebar_row_shows_its_terminal() -> Result<()> {
+    let (mut harness, app) = termgym_harness()?;
+    harness.key(Key::parse_spec("F6").expect("valid key"))?;
+    harness.key('n')?;
+    harness.render()?;
+    // The terminal that shows, by its place among the terminals.
+    let shown = |harness: &Harness| {
+        harness.canopy.with_root_view(|context| {
+            context.descendants::<Terminal>(app).position(|terminal| {
+                // A hidden node has an empty size.
+                let view = context.view_of(terminal);
+                view.is_some_and(|view| !view.outer.is_empty())
+            })
+        })
+    };
+    assert_eq!(shown(&harness), Some(1), "a new terminal shows");
+
+    let rows = harness.find_nodes("**/list/term_entry")?;
+    for (row, terminal) in [(0, 0), (1, 1), (0, 0)] {
+        let row = harness
+            .canopy
+            .with_root_view(|context| context.view_of(rows[row]).expect("a row in view").outer.tl);
+        for action in [mouse::Action::Down, mouse::Action::Up] {
+            harness.mouse(mouse::MouseEvent {
+                action,
+                button: mouse::Button::Left,
+                modifiers: key::Empty,
+                location: row,
+            })?;
+        }
+        harness.render()?;
+        assert_eq!(shown(&harness), Some(terminal));
+        assert!(!terminal_has_focus(&harness), "the sidebar keeps the focus");
+    }
+    assert_eq!(harness.canopy.notices(), []);
     Ok(())
 }

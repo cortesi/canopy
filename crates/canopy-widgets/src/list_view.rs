@@ -8,7 +8,7 @@ use std::{collections::HashSet, hash::Hash};
 
 use canopy::{
     Context, EventOutcome, NodeId, Register, Setup, TypedId, ViewContext, Widget,
-    commands::{ArgValue, CommandCall, CommandStatus, ToArgValue},
+    commands::{ArgValue, Callback, CommandStatus, ToArgValue},
     derive_commands,
     error::{Error, Result},
     geom::{Line, PointI32, Size},
@@ -87,6 +87,10 @@ pub trait Selectable: Widget {
 /// items holds it itself, so the keys that are bound on its path still work,
 /// and the first item that arrives takes it. A list that does not have the
 /// focus takes none when its items change.
+///
+/// A host that acts on a row sets [`List::with_on_activate`]. A click on a row
+/// activates it, and so does [`List::activate`], which Enter runs in a modal
+/// that admits [`List::BINDINGS`].
 pub struct List<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static = AutoKey> {
     /// Keyed list items in order.
     items: KeyedChildren<K, W>,
@@ -98,8 +102,8 @@ pub struct List<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static = Aut
     checks: Option<HashSet<K>>,
     /// Optional list-level selection indicator.
     selection_indicator: Option<SelectionIndicator>,
-    /// Optional activation command call.
-    on_activate: Option<CommandCall>,
+    /// Takes the key of an activated row.
+    on_activate: Option<Callback<K>>,
     /// Pending activation state while handling clicks.
     pending_activate: Option<PendingActivate<K>>,
     /// Optional semantic label for the collection.
@@ -118,7 +122,9 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
     ///
     /// The arrows, `j` and `k`, the page keys and Space, Home and `g`, and End
     /// and `G` offer the navigation intents, which the list answers by moving
-    /// its selection. The list's [`Register`] implementation installs it.
+    /// its selection. Enter runs [`List::activate`], after the widget. A host
+    /// with an Enter of its own admits its group before this one. The list's
+    /// [`Register`] implementation installs it.
     pub const BINDINGS: FrameworkBindingGroup = FrameworkBindingGroup::new("list");
 
     /// Construct an empty list.
@@ -209,20 +215,6 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
         Ok(())
     }
 
-    /// Inspect the selected row's configured activation command.
-    fn command_status(&self, ctx: &dyn ViewContext) -> Result<Option<CommandStatus>> {
-        let Some(call) = self.on_activate.as_ref() else {
-            return Ok(None);
-        };
-        if !ctx.is_attached(ctx.node_id()) {
-            return Ok(Some(CommandStatus::Disabled("List is detached".into())));
-        }
-        let Some(index) = self.selected_index() else {
-            return Ok(Some(CommandStatus::Disabled("No item selected".into())));
-        };
-        ctx.command_status(&call.with_arg("index", index)).map(Some)
-    }
-
     /// Build a list with a list-level selection indicator.
     /// Repeat controls whether the indicator renders on every visible line.
     #[must_use]
@@ -243,16 +235,20 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
         self
     }
 
-    /// Build a list that posts a command when a row is activated.
+    /// Post the key of a row to `callback` each time a press and a release on
+    /// that row, or [`List::activate`], activates it.
     ///
-    /// The list posts the command with `Context::post` and the row's index
-    /// appended, so it runs once the list's handler has returned. The index
-    /// names a position, not a row: a list that changes its rows before the
-    /// command runs can put another row at that index.
+    /// The key names the row that was activated, also when the rows change
+    /// before the callback runs. The host does nothing for a key that is gone.
     #[must_use]
-    pub fn with_on_activate(mut self, command: CommandCall) -> Self {
-        self.on_activate = Some(command);
+    pub fn with_on_activate(mut self, callback: Callback<K>) -> Self {
+        self.set_on_activate(callback);
         self
+    }
+
+    /// Replace what [`List::with_on_activate`] sets.
+    pub fn set_on_activate(&mut self, callback: Callback<K>) {
+        self.on_activate = Some(callback);
     }
 
     /// Returns true if the list is empty.
@@ -539,6 +535,31 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
         self.select_and_reveal(c, next)
     }
 
+    /// Activate the selected row: post its key to the host of the list.
+    #[command(enabled = "activate_status")]
+    pub fn activate(&mut self, c: &mut dyn Context) -> Result<()> {
+        match self.selected.clone() {
+            Some(key) => self.post_activate(c, key),
+            None => Ok(()),
+        }
+    }
+
+    /// Report the status of the host's command for the selected row as that of
+    /// `activate`, or why the list cannot post it.
+    fn activate_status(&self, ctx: &dyn ViewContext) -> Result<CommandStatus> {
+        let disabled = |reason: &str| Ok(CommandStatus::Disabled(reason.into()));
+        let Some(callback) = self.on_activate.as_ref() else {
+            return disabled("the list has no activation");
+        };
+        if !ctx.is_attached(ctx.node_id()) {
+            return disabled("the list is detached");
+        }
+        match self.selected.clone() {
+            Some(key) => ctx.command_status(&callback.call(key)),
+            None => disabled("no row is selected"),
+        }
+    }
+
     /// Handle a mouse click within the list.
     fn handle_click(&mut self, c: &mut dyn Context, event: mouse::MouseEvent) -> Result<bool> {
         match event.action {
@@ -576,13 +597,11 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
                 let pending = self.pending_activate.take();
                 if let Some(pending) = pending {
                     c.release_mouse()?;
-                    if !pending.dragged {
-                        let index = self.index_at_location(c, event.location);
-                        if let Some(index) = index
-                            && self.items.keys().get(index) == Some(&pending.key)
-                        {
-                            self.post_activate(c, index)?;
-                        }
+                    if !pending.dragged
+                        && let Some(index) = self.index_at_location(c, event.location)
+                        && self.items.keys().get(index) == Some(&pending.key)
+                    {
+                        self.post_activate(c, pending.key)?;
                     }
                     return Ok(true);
                 }
@@ -602,12 +621,12 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
         Ok(())
     }
 
-    /// Post the activation command for a selected row.
-    fn post_activate(&self, c: &mut dyn Context, index: usize) -> Result<()> {
-        let Some(call) = self.on_activate.as_ref() else {
-            return Ok(());
-        };
-        c.post(&call.with_arg("index", index))
+    /// Post the key of an activated row, when the host takes it.
+    fn post_activate(&self, c: &mut dyn Context, key: K) -> Result<()> {
+        match self.on_activate.as_ref() {
+            Some(callback) => c.post(&callback.call(key)),
+            None => Ok(()),
+        }
     }
 
     /// Move selection by one page.
@@ -734,7 +753,12 @@ impl<W: Selectable> List<W, AutoKey> {
 impl<W: Selectable + 'static, K: Eq + Hash + Clone + ToArgValue + 'static> Register for List<W, K> {
     fn register(setup: &mut Setup) -> Result<()> {
         setup.add_commands::<Self>()?;
-        setup.keys(Self::BINDINGS, "**/list/**/").nav("row").bind()
+        // Enter runs after the widgets, so a row that takes it keeps it.
+        setup
+            .keys(Self::BINDINGS, "**/list/**/")
+            .nav("row")
+            .key("Enter", "Activate the row", Self::call_activate())
+            .bind()
     }
 }
 
@@ -771,7 +795,11 @@ impl<W: Selectable + 'static, K: Eq + Hash + Clone + ToArgValue + 'static> Widge
                 .cloned()
                 .map(ToArgValue::to_arg_value)
                 .collect(),
-            activation_status: self.command_status(ctx)?,
+            activation_status: self
+                .on_activate
+                .as_ref()
+                .map(|_| self.activate_status(ctx))
+                .transpose()?,
             ..WidgetSemantics::default()
         })
     }
@@ -885,7 +913,7 @@ fn drag_exceeded(origin: PointI32, current: PointI32, threshold: u32) -> bool {
 mod tests {
     use canopy::{
         Register, Setup, ViewContext,
-        commands::{CommandNode, CommandSpec, CommandTarget},
+        commands::{CommandNode, CommandSpec},
         derive_commands,
         input::{ModalOptions, key},
         layout::{Edges, LayoutOverride},
@@ -903,8 +931,7 @@ mod tests {
     #[derive_commands]
     impl ActivationRoot {
         #[command]
-        fn activate(&mut self, index: usize) -> Result<()> {
-            assert_eq!(index, 0);
+        fn activate(&mut self) -> Result<()> {
             self.activations += 1;
             if self.fail {
                 Err(Error::Invalid("activation failed".into()))
@@ -918,7 +945,7 @@ mod tests {
         fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
             let list = ctx.add_child(
                 ctx.node_id(),
-                List::<Text>::new().with_on_activate(Self::spec_activate().call()),
+                List::<Text>::new().with_on_activate(Self::callback_activate(ctx).without_value()),
             )?;
             ctx.with_widget_mut::<List<Text>, _>(list, |list, ctx| {
                 list.append(ctx, Text::new("First row"))?;
@@ -935,7 +962,8 @@ mod tests {
 
     #[test]
     fn list_activation_reports_errors_as_notices_after_releasing_capture() -> Result<()> {
-        for (fail, drag) in [(false, false), (true, false), (true, true)] {
+        // A press can move four cells before it stops being a click.
+        for (fail, drag, activations) in [(false, 0, 1), (true, 0, 1), (true, 4, 1), (true, 5, 0)] {
             let mut harness = Harness::builder(ActivationRoot {
                 fail,
                 activations: 0,
@@ -951,9 +979,9 @@ mod tests {
                 location: PointI32 { x: 0, y: 0 },
             };
             harness.mouse(event)?;
-            if drag {
+            if drag > 0 {
                 event.action = mouse::Action::Drag;
-                event.location.x = 8;
+                event.location.x = drag;
                 harness.mouse(event)?;
             }
             event.action = mouse::Action::Up;
@@ -961,11 +989,11 @@ mod tests {
             harness.mouse(event)?;
             assert_eq!(
                 harness.canopy.notices().len(),
-                usize::from(fail && !drag),
+                if fail { activations } else { 0 },
                 "a failed activation is a notice"
             );
             harness.with_root_widget_context(|root: &mut ActivationRoot, ctx| {
-                assert_eq!(root.activations, usize::from(!drag));
+                assert_eq!(root.activations, activations, "a drag of {drag} cells");
                 assert!(!ctx.with_unique_descendant::<List<Text>, _>(|_, ctx| {
                     Ok(ctx.has_mouse_capture())
                 })?);
@@ -1340,71 +1368,54 @@ mod tests {
         })
     }
 
-    /// Receives domain-keyed row activation by its current index.
-    #[derive(Default)]
-    struct KeyedActivationRoot {
-        /// Last delivered activation index.
-        activation: Option<usize>,
-    }
-
-    #[derive_commands]
-    impl KeyedActivationRoot {
-        #[command]
-        fn activate(&mut self, index: usize) {
-            self.activation = Some(index);
-        }
-    }
-
-    impl Widget for KeyedActivationRoot {
-        fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
-            let list = ctx.add_child(
-                ctx.node_id(),
-                List::<Text, i64>::new().with_on_activate(
-                    Self::spec_activate()
-                        .call()
-                        .with_target(CommandTarget::Exact(ctx.node_id())),
-                ),
-            )?;
-            ctx.with_widget_mut(list, |list: &mut List<Text, i64>, ctx| {
-                list.reconcile(
-                    ctx,
-                    [10, 20],
-                    |key| Ok(Text::new(key.to_string())),
-                    |_, _, _| Ok(()),
-                )?;
-                Ok(())
-            })
-        }
-    }
-
-    impl Register for KeyedActivationRoot {
-        fn register(setup: &mut Setup) -> Result<()> {
-            setup.add_commands::<Self>()
-        }
-    }
-
-    /// Holds a keyed list, and records each activation with the key at its
-    /// index when the activation runs.
+    /// Holds a keyed list, and records the key of each activation.
     #[derive(Default)]
     struct KeyedHost {
-        /// Index and key of each activation.
-        activated: Vec<(usize, Option<i64>)>,
+        /// Key of each activated row.
+        activated: Vec<i64>,
+        /// Keys that the second command took.
+        replaced: Vec<i64>,
+        /// How often the host's own Enter ran.
+        entered: usize,
         /// Whether an activation removes the list.
         remove_on_activate: bool,
+        /// Whether the host refuses activations.
+        refuse: bool,
     }
 
     #[derive_commands]
     impl KeyedHost {
-        #[command]
-        fn activate(&mut self, ctx: &mut dyn Context, index: usize) -> Result<()> {
-            let (list, key) = ctx.with_unique_descendant::<List<Text, i64>, _>(|list, ctx| {
-                Ok((ctx.node_id(), list.keys().get(index).copied()))
-            })?;
-            self.activated.push((index, key));
+        /// Keys of the host, which bind Enter as the list does.
+        const KEYS: FrameworkBindingGroup = FrameworkBindingGroup::new("test.keyed_host");
+
+        #[command(enabled = "admits")]
+        fn activate(&mut self, ctx: &mut dyn Context, key: i64) -> Result<()> {
+            self.activated.push(key);
             if self.remove_on_activate {
+                let list =
+                    ctx.with_unique_descendant::<List<Row, i64>, _>(|_, ctx| Ok(ctx.node_id()))?;
                 ctx.remove_subtree(list)?;
             }
             Ok(())
+        }
+
+        /// Refuse activations when the host is told to.
+        fn admits(&self, _ctx: &dyn ViewContext) -> Result<CommandStatus> {
+            Ok(if self.refuse {
+                CommandStatus::Disabled("the host refuses".into())
+            } else {
+                CommandStatus::Enabled
+            })
+        }
+
+        #[command]
+        fn replaced(&mut self, key: i64) {
+            self.replaced.push(key);
+        }
+
+        #[command]
+        fn enter(&mut self) {
+            self.entered += 1;
         }
     }
 
@@ -1412,49 +1423,64 @@ mod tests {
         fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
             let list = ctx.add_child(
                 ctx.node_id(),
-                List::<Text, i64>::new().with_on_activate(
-                    Self::spec_activate()
-                        .call()
-                        .with_target(CommandTarget::Exact(ctx.node_id())),
-                ),
+                List::<Row, i64>::new().with_on_activate(Self::callback_activate(ctx)),
             )?;
-            ctx.with_widget_mut(list, |list: &mut List<Text, i64>, ctx| {
-                list.reconcile(
-                    ctx,
-                    [10, 20],
-                    |key| Ok(Text::new(key.to_string())),
-                    |_, _, _| Ok(()),
-                )?;
-                Ok(())
+            ctx.with_widget_mut(list, |list: &mut List<Row, i64>, ctx| {
+                reconcile_rows(list, ctx, &[10, 20])
             })
         }
     }
 
     impl Register for KeyedHost {
         fn register(setup: &mut Setup) -> Result<()> {
-            setup.add_commands::<Self>()
+            setup.add_commands::<Self>()?;
+            setup
+                .keys(Self::KEYS, "**/keyed_host/**/")
+                .key("Enter", "Enter the host", Self::call_enter())
+                .bind()
         }
     }
 
-    /// Build a keyed host, rendered once, and return its list.
-    fn keyed_host(remove_on_activate: bool) -> Result<(Harness, NodeId)> {
-        let mut harness = Harness::builder(KeyedHost {
-            remove_on_activate,
-            ..KeyedHost::default()
-        })
-        .register::<KeyedHost>()
-        .size(20, 4)
-        .build()?;
+    /// Return a keyed host, rendered once.
+    fn keyed_harness(host: KeyedHost) -> Result<Harness> {
+        let mut harness = Harness::builder(host)
+            .register::<KeyedHost>()
+            .register::<List<Row, i64>>()
+            .size(20, 5)
+            .build()?;
         harness.render()?;
-        let list = harness.with_root_widget_context(|_: &mut KeyedHost, ctx| {
-            ctx.with_unique_descendant::<List<Text, i64>, _>(|_, ctx| Ok(ctx.node_id()))
-        })?;
-        Ok((harness, list))
+        Ok(harness)
+    }
+
+    /// Return the keyed list of a host.
+    fn keyed_list(harness: &Harness) -> TypedId<List<Row, i64>> {
+        harness
+            .canopy
+            .with_root_view(|ctx| ctx.unique_descendant::<List<Row, i64>>(ctx.root_id()))
+            .expect("one list")
+            .expect("a list")
+    }
+
+    /// Run `edit` on a list, outside the callbacks of its host.
+    fn edit_list<R>(
+        harness: &mut Harness,
+        list: TypedId<List<Row, i64>>,
+        edit: impl FnOnce(&mut List<Row, i64>, &mut dyn Context) -> Result<R>,
+    ) -> Result<R> {
+        harness
+            .canopy
+            .with_context(list, |ctx| ctx.with_widget_mut(list, edit))
+    }
+
+    /// Return the keys that a host's activation took.
+    fn activated(harness: &mut Harness) -> Vec<i64> {
+        harness.with_root_widget(|host: &mut KeyedHost| host.activated.clone())
     }
 
     #[test]
-    fn an_activation_index_names_a_position_not_a_row() -> Result<()> {
-        let (mut harness, list) = keyed_host(false)?;
+    fn an_activation_names_the_pressed_row_after_the_rows_move() -> Result<()> {
+        let mut harness = keyed_harness(KeyedHost::default())?;
+        let list = keyed_list(&harness);
         let press = |action| {
             Event::Mouse(mouse::MouseEvent {
                 action,
@@ -1463,32 +1489,23 @@ mod tests {
                 location: PointI32 { x: 0, y: 0 },
             })
         };
-        harness.canopy.with_context(list, |ctx| {
-            ctx.with_widget_mut(list, |list: &mut List<Text, i64>, ctx| {
-                list.on_event(&press(mouse::Action::Down), ctx)?;
-                list.on_event(&press(mouse::Action::Up), ctx)?;
-                // The rows change before the posted activation runs.
-                list.reconcile(
-                    ctx,
-                    [20, 10],
-                    |key| Ok(Text::new(key.to_string())),
-                    |_, _, _| Ok(()),
-                )?;
-                Ok(())
-            })
+        edit_list(&mut harness, list, |list, ctx| {
+            list.on_event(&press(mouse::Action::Down), ctx)?;
+            list.on_event(&press(mouse::Action::Up), ctx)?;
+            // The rows change before the posted activation runs.
+            reconcile_rows(list, ctx, &[20, 10])
         })?;
-        let activated = harness.with_root_widget(|host: &mut KeyedHost| host.activated.clone());
-        assert_eq!(
-            activated,
-            [(0, Some(20))],
-            "index 0 now holds the other row"
-        );
+        assert_eq!(activated(&mut harness), [10]);
         Ok(())
     }
 
     #[test]
     fn a_host_can_remove_the_list_from_its_activation() -> Result<()> {
-        let (mut harness, list) = keyed_host(true)?;
+        let mut harness = keyed_harness(KeyedHost {
+            remove_on_activate: true,
+            ..KeyedHost::default()
+        })?;
+        let list = keyed_list(&harness);
         let mut event = mouse::MouseEvent {
             action: mouse::Action::Down,
             button: mouse::Button::Left,
@@ -1498,8 +1515,7 @@ mod tests {
         harness.mouse(event)?;
         event.action = mouse::Action::Up;
         harness.mouse(event)?;
-        let activated = harness.with_root_widget(|host: &mut KeyedHost| host.activated.clone());
-        assert_eq!(activated, [(0, Some(10))]);
+        assert_eq!(activated(&mut harness), [10]);
         let gone = harness
             .canopy
             .with_root_view(|ctx| ctx.type_id_of(list).is_none());
@@ -1509,13 +1525,119 @@ mod tests {
     }
 
     #[test]
+    fn a_list_posts_for_its_command_and_not_for_its_host() -> Result<()> {
+        let mut harness = keyed_harness(KeyedHost::default())?;
+        let list = keyed_list(&harness);
+        edit_list(&mut harness, list, |list, ctx| {
+            list.select_key(ctx, &20)?;
+            list.select(ctx, 0)?;
+            reconcile_rows(list, ctx, &[20, 10])
+        })?;
+        assert!(
+            activated(&mut harness).is_empty(),
+            "the host changed the list"
+        );
+        edit_list(&mut harness, list, List::activate)?;
+        assert_eq!(activated(&mut harness), [10]);
+
+        harness.with_root_widget_context(|_: &mut KeyedHost, ctx| {
+            let replaced = KeyedHost::callback_replaced(ctx);
+            ctx.update(list, |list: &mut List<Row, i64>| {
+                list.set_on_activate(replaced);
+            })
+        })?;
+        edit_list(&mut harness, list, List::activate)?;
+        harness.with_root_widget(|host: &mut KeyedHost| {
+            assert_eq!(host.activated, [10], "a new callback replaces the old one");
+            assert_eq!(host.replaced, [10]);
+        });
+
+        edit_list(&mut harness, list, |list, ctx| {
+            list.clear(ctx)?;
+            list.activate(ctx)
+        })?;
+        harness.with_root_widget(|host: &mut KeyedHost| {
+            assert_eq!(host.replaced, [10], "a list without rows posts nothing");
+        });
+        Ok(())
+    }
+
+    #[test]
+    fn the_status_of_an_activation_is_that_of_the_host() -> Result<()> {
+        let mut harness = keyed_harness(KeyedHost::default())?;
+        let list = keyed_list(&harness);
+        let status = |harness: &mut Harness| {
+            edit_list(harness, list, |list, ctx| {
+                let status = list.activate_status(ctx)?;
+                assert_eq!(list.semantics(ctx)?.activation_status, Some(status.clone()));
+                Ok(status)
+            })
+        };
+        let disabled = |reason: &str| CommandStatus::Disabled(reason.into());
+        assert_eq!(status(&mut harness)?, CommandStatus::Enabled);
+        harness.with_root_widget(|host: &mut KeyedHost| host.refuse = true);
+        assert_eq!(status(&mut harness)?, disabled("the host refuses"));
+        edit_list(&mut harness, list, List::clear)?;
+        assert_eq!(status(&mut harness)?, disabled("no row is selected"));
+
+        let plain = List::<Row, i64>::new();
+        harness.canopy.with_root_view(|ctx| {
+            let status = plain.activate_status(ctx)?;
+            assert_eq!(status, disabled("the list has no activation"));
+            assert_eq!(plain.semantics(ctx)?.activation_status, None);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn enter_activates_the_selected_row_unless_an_earlier_group_binds_it() -> Result<()> {
+        let list_keys = List::<Row, i64>::BINDINGS;
+        for host_registers_first in [false, true] {
+            for (groups, keys, entered) in [
+                ([list_keys, KeyedHost::KEYS], &[20][..], 0),
+                ([KeyedHost::KEYS, list_keys], &[], 1),
+            ] {
+                let mut harness = Harness::builder(KeyedHost::default())
+                    .configure(move |setup| {
+                        if host_registers_first {
+                            KeyedHost::register(setup)?;
+                            List::<Row, i64>::register(setup)
+                        } else {
+                            List::<Row, i64>::register(setup)?;
+                            KeyedHost::register(setup)
+                        }
+                    })
+                    .size(20, 5)
+                    .build()?;
+                harness.render()?;
+                let (list, root) = (keyed_list(&harness), harness.root);
+                let row = edit_list(&mut harness, list, |list, ctx| {
+                    list.select_key(ctx, &20)?;
+                    Ok(list.selected_item().expect("a selected row"))
+                })?;
+                harness.canopy.with_root_context(|ctx| {
+                    ctx.open_modal(ModalOptions::new(root, list, row).with_groups(groups))
+                        .map(drop)
+                })?;
+                edit_list(&mut harness, list, |list, ctx| {
+                    reconcile_rows(list, ctx, &[20, 10])
+                })?;
+                harness.render()?;
+                harness.key(key::KeyCode::Enter)?;
+                harness.with_root_widget(|host: &mut KeyedHost| {
+                    assert_eq!(host.activated, keys, "{groups:?}");
+                    assert_eq!(host.entered, entered, "{groups:?}");
+                });
+                assert!(harness.canopy.notices().is_empty());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn blank_space_below_rows_neither_selects_nor_activates() -> Result<()> {
         for press_y in [1, 2, 4] {
-            let mut harness = Harness::builder(KeyedActivationRoot::default())
-                .register::<KeyedActivationRoot>()
-                .size(20, 5)
-                .build()?;
-            harness.render()?;
+            let mut harness = keyed_harness(KeyedHost::default())?;
             let mut event = mouse::MouseEvent {
                 action: mouse::Action::Down,
                 button: mouse::Button::Left,
@@ -1524,8 +1646,8 @@ mod tests {
             };
             harness.mouse(event)?;
             if press_y >= 2 {
-                harness.with_root_widget_context(|_: &mut KeyedActivationRoot, ctx| {
-                    ctx.with_unique_descendant::<List<Text, i64>, _>(|_, ctx| {
+                harness.with_root_widget_context(|_: &mut KeyedHost, ctx| {
+                    ctx.with_unique_descendant::<List<Row, i64>, _>(|_, ctx| {
                         assert!(!ctx.has_mouse_capture(), "blank space cannot capture");
                         Ok(())
                     })
@@ -1534,12 +1656,12 @@ mod tests {
             event.action = mouse::Action::Up;
             event.location.y = 4;
             harness.mouse(event)?;
-            harness.with_root_widget_context(|root: &mut KeyedActivationRoot, ctx| {
-                assert_eq!(
-                    root.activation, None,
+            harness.with_root_widget_context(|host: &mut KeyedHost, ctx| {
+                assert!(
+                    host.activated.is_empty(),
                     "release outside a row cannot activate"
                 );
-                ctx.with_unique_descendant::<List<Text, i64>, _>(|list, ctx| {
+                ctx.with_unique_descendant::<List<Row, i64>, _>(|list, ctx| {
                     assert!(!ctx.has_mouse_capture());
                     let expected = if press_y == 1 { 20 } else { 10 };
                     assert_eq!(list.selected_key(), Some(&expected));
@@ -1552,12 +1674,9 @@ mod tests {
 
     #[test]
     fn release_in_padding_above_rows_does_not_activate() -> Result<()> {
-        let mut harness = Harness::builder(KeyedActivationRoot::default())
-            .register::<KeyedActivationRoot>()
-            .size(20, 5)
-            .build()?;
-        harness.with_root_widget_context(|_: &mut KeyedActivationRoot, ctx| {
-            ctx.with_unique_descendant::<List<Text, i64>, _>(|_, ctx| {
+        let mut harness = keyed_harness(KeyedHost::default())?;
+        harness.with_root_widget_context(|_: &mut KeyedHost, ctx| {
+            ctx.with_unique_descendant::<List<Row, i64>, _>(|_, ctx| {
                 ctx.set_layout_override(
                     ctx.node_id(),
                     LayoutOverride::fill().padding(Edges::new(1, 0, 0, 0)),
@@ -1575,24 +1694,18 @@ mod tests {
         event.action = mouse::Action::Up;
         event.location.y = 0;
         harness.mouse(event)?;
-        harness.with_root_widget::<KeyedActivationRoot, _>(|root| {
-            assert_eq!(
-                root.activation, None,
-                "a release in the padding above the rows is outside every row"
-            );
-        });
+        assert!(
+            activated(&mut harness).is_empty(),
+            "a release in the padding above the rows is outside every row"
+        );
         Ok(())
     }
 
     #[test]
     fn paging_beyond_short_list_clamps_to_first_and_last_rows() -> Result<()> {
-        let mut harness = Harness::builder(KeyedActivationRoot::default())
-            .register::<KeyedActivationRoot>()
-            .size(20, 5)
-            .build()?;
-        harness.render()?;
-        harness.with_root_widget_context(|_: &mut KeyedActivationRoot, ctx| {
-            ctx.with_unique_descendant::<List<Text, i64>, _>(|list, ctx| {
+        let mut harness = keyed_harness(KeyedHost::default())?;
+        harness.with_root_widget_context(|_: &mut KeyedHost, ctx| {
+            ctx.with_unique_descendant::<List<Row, i64>, _>(|list, ctx| {
                 list.page(ctx, 0)?;
                 assert_eq!(list.selected_key(), Some(&10));
                 list.page(ctx, 1)?;
@@ -1610,11 +1723,7 @@ mod tests {
 
     #[test]
     fn pending_activation_follows_key_through_reorder() -> Result<()> {
-        let mut harness = Harness::builder(KeyedActivationRoot::default())
-            .register::<KeyedActivationRoot>()
-            .size(20, 4)
-            .build()?;
-        harness.render()?;
+        let mut harness = keyed_harness(KeyedHost::default())?;
         let mut event = mouse::MouseEvent {
             action: mouse::Action::Down,
             button: mouse::Button::Left,
@@ -1622,8 +1731,8 @@ mod tests {
             location: PointI32 { x: 0, y: 0 },
         };
         harness.mouse(event)?;
-        harness.with_root_widget_context(|_: &mut KeyedActivationRoot, ctx| {
-            ctx.with_unique_descendant::<List<Text, i64>, _>(|list, ctx| {
+        harness.with_root_widget_context(|_: &mut KeyedHost, ctx| {
+            ctx.with_unique_descendant::<List<Row, i64>, _>(|list, ctx| {
                 list.reconcile(
                     ctx,
                     [20, 10],
@@ -1637,31 +1746,25 @@ mod tests {
         event.action = mouse::Action::Up;
         event.location.y = 1;
         harness.mouse(event)?;
-        harness.with_root_widget::<KeyedActivationRoot, _>(|root| {
-            assert_eq!(
-                root.activation,
-                Some(1),
-                "the row keyed 10 moved to index 1 while pressed"
-            );
-        });
+        assert_eq!(
+            activated(&mut harness),
+            [10],
+            "the row keyed 10 moved to index 1 while pressed"
+        );
         Ok(())
     }
 
     #[test]
     fn removing_pressed_key_cancels_activation_and_capture() -> Result<()> {
-        let mut harness = Harness::builder(KeyedActivationRoot::default())
-            .register::<KeyedActivationRoot>()
-            .size(20, 4)
-            .build()?;
-        harness.render()?;
+        let mut harness = keyed_harness(KeyedHost::default())?;
         harness.mouse(mouse::MouseEvent {
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,
             location: PointI32 { x: 0, y: 0 },
         })?;
-        harness.with_root_widget_context(|root: &mut KeyedActivationRoot, ctx| {
-            ctx.with_unique_descendant::<List<Text, i64>, _>(|list, ctx| {
+        harness.with_root_widget_context(|host: &mut KeyedHost, ctx| {
+            ctx.with_unique_descendant::<List<Row, i64>, _>(|list, ctx| {
                 list.reconcile(
                     ctx,
                     [20],
@@ -1672,7 +1775,7 @@ mod tests {
                 assert!(!ctx.has_mouse_capture());
                 Ok(())
             })?;
-            assert_eq!(root.activation, None);
+            assert!(host.activated.is_empty());
             Ok(())
         })
     }

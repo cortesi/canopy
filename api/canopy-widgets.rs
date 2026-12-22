@@ -2426,10 +2426,17 @@ where
 /// items holds it itself, so the keys that are bound on its path still work,
 /// and the first item that arrives takes it. A list that does not have the
 /// focus takes none when its items change.
+///
+/// A host that acts on a row sets [`List::with_on_activate`]. A click on a row
+/// activates it, and so does [`List::activate`], which Enter runs in a modal
+/// that admits [`List::BINDINGS`].
 #[derive(Default)]
 pub struct List<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue = AutoKey> {/* private fields */}
 
 impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
+    /// Build a positional call with typed user arguments.
+    pub fn call_activate() -> CommandCall;
+
     /// Build a positional call with typed user arguments.
     pub fn call_check_all() -> CommandCall;
 
@@ -2458,6 +2465,9 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
     pub fn call_toggle() -> CommandCall;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_activate(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_check_all(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
@@ -2483,6 +2493,9 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_toggle(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Return the command spec for this command.
+    pub fn spec_activate() -> &'static CommandSpec;
 
     /// Return the command spec for this command.
     pub fn spec_check_all() -> &'static CommandSpec;
@@ -2517,8 +2530,13 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
     ///
     /// The arrows, `j` and `k`, the page keys and Space, Home and `g`, and End
     /// and `G` offer the navigation intents, which the list answers by moving
-    /// its selection. The list's [`Register`] implementation installs it.
+    /// its selection. Enter runs [`List::activate`], after the widget. A host
+    /// with an Enter of its own admits its group before this one. The list's
+    /// [`Register`] implementation installs it.
     pub const BINDINGS: FrameworkBindingGroup = _;
+    /// Activate the selected row: post its key to the host of the list.
+    pub fn activate(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
+
     /// Check every row.
     pub fn check_all(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
@@ -2621,6 +2639,9 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
         checked: bool,
     ) -> canopy::error::Result<()>;
 
+    /// Replace what [`List::with_on_activate`] sets.
+    pub fn set_on_activate(&mut self, callback: Callback<K>);
+
     /// Toggle the checked state of the selected row.
     ///
     /// Returns the new state, or false when the list has no selection.
@@ -2638,14 +2659,13 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
     #[must_use]
     pub fn with_label(self, label: impl Into<String>) -> Self;
 
-    /// Build a list that posts a command when a row is activated.
+    /// Post the key of a row to `callback` each time a press and a release on
+    /// that row, or [`List::activate`], activates it.
     ///
-    /// The list posts the command with `Context::post` and the row's index
-    /// appended, so it runs once the list's handler has returned. The index
-    /// names a position, not a row: a list that changes its rows before the
-    /// command runs can put another row at that index.
+    /// The key names the row that was activated, also when the rows change
+    /// before the callback runs. The host does nothing for a key that is gone.
     #[must_use]
-    pub fn with_on_activate(self, command: CommandCall) -> Self;
+    pub fn with_on_activate(self, callback: Callback<K>) -> Self;
 
     /// Build a list with a list-level selection indicator.
     /// Repeat controls whether the indicator renders on every visible line.

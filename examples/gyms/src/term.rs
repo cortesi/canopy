@@ -385,10 +385,13 @@ impl TermGym {
     }
 
     #[command]
-    /// Activate a terminal from a sidebar row selection.
-    pub(crate) fn activate_terminal(&mut self, c: &mut dyn Context, index: usize) -> Result<()> {
-        self.set_active(c, index)?;
-        self.focus_sidebar_list(c)?;
+    /// Show the terminal of the selected sidebar row and keep focus on the
+    /// sidebar.
+    pub(crate) fn activate_terminal(&mut self, c: &mut dyn Context) -> Result<()> {
+        if let Some(index) = self.with_list(c, |list, _| Ok(list.selected_index()))? {
+            self.set_active(c, index)?;
+            self.focus_sidebar_list(c)?;
+        }
         Ok(())
     }
 }
@@ -404,7 +407,8 @@ impl Widget for TermGym {
 
     fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
         let list_id = c.create_detached(
-            List::<TermEntry>::new().with_on_activate(Self::spec_activate_terminal().call()),
+            List::<TermEntry>::new()
+                .with_on_activate(Self::callback_activate_terminal(c).without_value()),
         )?;
         let button_id = c.create_detached(
             Button::new("+ New terminal").with_command(Self::call_new_terminal()),

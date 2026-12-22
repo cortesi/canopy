@@ -44,8 +44,8 @@ mod tests {
         }
 
         #[command]
-        fn activate(&mut self, index: usize) {
-            self.rows.push(index);
+        fn activate(&mut self, row: usize) {
+            self.rows.push(row);
         }
     }
 
@@ -145,26 +145,22 @@ mod tests {
     }
 
     #[test]
-    fn list_retains_exact_target_and_row_index_after_owner_insertion() -> Result<()> {
+    fn list_retains_exact_target_and_row_key_after_owner_insertion() -> Result<()> {
         let Setup {
             mut canopy,
             app,
             first,
             second,
         } = setup()?;
-        let row = canopy.with_context(first, |ctx| {
+        let on_activate = canopy.with_context(second, |ctx| Ok(Counter::callback_activate(ctx)))?;
+        let rows = canopy.with_context(first, |ctx| {
             let list = ctx.add_child(
                 ctx.node_id(),
-                List::<Text>::new().with_on_activate(
-                    Counter::spec_activate()
-                        .call()
-                        .with_target(CommandTarget::Exact(second.into())),
-                ),
+                List::<Text, usize>::new().with_on_activate(on_activate),
             )?;
-            let row = ctx.with_widget_mut(list, |list: &mut List<Text>, ctx| {
-                list.append(ctx, Text::new("Activate"))
-            })?;
-            Ok(row)
+            ctx.with_widget_mut(list, |list: &mut List<Text, usize>, ctx| {
+                list.reconcile(ctx, [7], |_| Ok(Text::new("Activate")), |_, _, _| Ok(()))
+            })
         })?;
         let mut harness = Harness::from_canopy(canopy, Size::new(60, 8))?;
         for insert in [false, true] {
@@ -173,7 +169,7 @@ mod tests {
             }
             harness.render()?;
             let location = harness.canopy.with_root_view(|ctx| {
-                let view = ctx.view_of(row).expect("row view");
+                let view = ctx.view_of(rows[0]).expect("row view");
                 view.outer.tl
             });
             for action in [mouse::Action::Down, mouse::Action::Up] {
@@ -190,7 +186,7 @@ mod tests {
                 ctx.with_widget_dyn(child, |widget| {
                     let counter = (widget as &dyn Any).downcast_ref::<Counter>().unwrap();
                     if child == NodeId::from(second) {
-                        assert_eq!(counter.rows, vec![0, 0]);
+                        assert_eq!(counter.rows, vec![7, 7]);
                     } else {
                         assert!(counter.rows.is_empty());
                     }

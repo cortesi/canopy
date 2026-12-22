@@ -426,11 +426,20 @@ takes `on_submit` without the value and reads the field.
 
 `Tabs` posts the index of a tab to `on_select` when a click, `Tabs::select`, or
 `Tabs::cycle` makes it active. `TabBar` posts the index of a clicked tab that is
-not active, and leaves the change to its host. `ColumnChart` posts to `on_move`
-when the cursor or the hover moved. One input can move both, so the event
-carries nothing, and the host reads them from the chart. `Terminal` posts its own
-node to `on_exit`, once, in the poll that sees the process end. No input or
-command causes that event.
+not active, and leaves the change to its host.
+
+`List` posts the key of a row to `on_activate` when a click, `List::activate`,
+or Enter in a modal that admits `List::BINDINGS` activates it. The key names the
+row that the user acted on, also when the rows change before the host's command
+runs, and a host does nothing for a key that is gone. The command `activate` is
+disabled while no row is selected, while no callback is set, and while the
+host's command is disabled. A list with automatic keys gives a key that no
+command can take, so its host drops the value and reads the selected row.
+
+`ColumnChart` posts to `on_move` when the cursor or the hover moved. One input
+can move both, so the event carries nothing, and the host reads them from the
+chart. `Terminal` posts its own node to `on_exit`, once, in the poll that sees
+the process end. No input or command causes that event.
 
 A `SearchBar` with a target searches it after each edit, shows what it found,
 and then posts `on_change`. `SearchBar::set_target` takes the `SearchTarget` of a
@@ -968,11 +977,12 @@ groups of the widgets inside the modal, so it never re-declares their keys.
 `Setup::keys(group, path)` starts such a group as a `KeyTable`, a chain of `key`
 and `mouse` entries that `bind` installs together or not at all. `nav(item)` adds
 the shared keys of a list: the arrows, `j` and `k`, the page keys and Space, Home
-and `g`, and End and `G`. `scroll(item)` adds the same keys for a view without a
-selection. A later entry replaces an earlier one for the same key, so a table
-can give Space another action. The commands of a table run after the widget,
-unless the table has `before_widget()`. A table that binds Escape binds it to the
-action that closes the modal, declines it, or goes back.
+and `g`, and End and `G`. The table of `List` adds Enter, which activates the
+selected row. `scroll(item)` adds the same keys for a view without a selection. A
+later entry replaces an earlier one for the same key, so a table can give Space
+another action. The commands of a table run after the widget, unless the table
+has `before_widget()`. A table that binds Escape binds it to the action that
+closes the modal, declines it, or goes back.
 
 An inline widget, such as Button or Root, keeps a default-binding script at the
 application tier instead. `Confirm::open` asks a question in a modal of a named
