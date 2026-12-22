@@ -473,7 +473,7 @@ impl FontGym {
         let text = Self::control_row(c, rows, "Text")?;
         let input = c.add_child(
             text,
-            Input::new(&self.text).with_on_change(Self::spec_set_text().call()),
+            Input::new(&self.text).with_on_change(Self::callback_set_text(c)),
         )?;
         c.set_layout_override(input, LayoutOverride::fill())?;
 

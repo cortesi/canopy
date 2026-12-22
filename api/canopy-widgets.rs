@@ -2136,9 +2136,9 @@ impl Widget for ImageView {}
 /// The field edits itself: text and paste insert, and Left, Right, Home, End,
 /// Backspace, and Delete move and delete. It consumes [`CLEAR_INTENT`]. Other
 /// keys reach its owner and the application's bindings. An owner learns of
-/// the field through stored command calls: [`Input::with_on_change`] runs with
-/// the new value appended after every edit, and [`Input::with_on_submit`] and
-/// [`Input::with_on_cancel`] take Enter and Esc. The field posts each call with
+/// the field through callbacks: [`Input::with_on_change`] takes the new value
+/// after every edit, [`Input::with_on_submit`] takes the value at Enter, and
+/// [`Input::with_on_cancel`] takes Esc. The field posts each call with
 /// `Context::post`, so the call runs once the field's handler has returned,
 /// and the owner may read, change, or remove the field.
 pub struct Input {/* private fields */}
@@ -2252,13 +2252,22 @@ impl Input {
     /// Replace the semantic label.
     pub fn set_label(&mut self, label: impl Into<String>);
 
+    /// Replace what [`Input::with_on_cancel`] sets.
+    pub fn set_on_cancel(&mut self, callback: Callback<()>);
+
+    /// Replace what [`Input::with_on_change`] sets.
+    pub fn set_on_change(&mut self, callback: Callback<String>);
+
+    /// Replace what [`Input::with_on_submit`] sets.
+    pub fn set_on_submit(&mut self, callback: Callback<String>);
+
     /// Replace the visible prompt, keeping the value and caret.
     pub fn set_prompt(&mut self, prompt: impl Into<String>);
 
     /// Replace the input value.
     ///
     /// The cursor goes to the end of the new value, where typing continues.
-    /// This is not an edit, so the change call does not run.
+    /// This is not an edit, so the owner gets no change.
     pub fn set_value(&mut self, value: impl Into<String>);
 
     /// Return the raw input value without padding.
@@ -2268,23 +2277,30 @@ impl Input {
     #[must_use]
     pub fn with_label(self, label: impl Into<String>) -> Self;
 
-    /// Post `call` when Esc is pressed in the field.
+    /// Post to `callback` when Esc is pressed in the field. A field without
+    /// this callback leaves Esc to other bindings.
     #[must_use]
-    pub fn with_on_cancel(self, call: CommandCall) -> Self;
+    pub fn with_on_cancel(self, callback: Callback<()>) -> Self;
 
-    /// Post `call` with the new value appended after every edit.
+    /// Post the value to `callback` after every edit that changes it: a key, a
+    /// paste, a command, or the clear intent.
     ///
-    /// The value is appended as the last positional argument, or as `value`
-    /// among named ones. [`Input::set_value`] is not an edit. Each call carries
-    /// the value of its own edit, so several edits in one dispatch arrive in
-    /// order, each with its value. An owner that reads the field instead sees
-    /// its latest value.
+    /// [`Input::set_value`] is not an edit. Each call carries the value of its
+    /// own edit, so several edits in one dispatch arrive in order, each with
+    /// its value. An owner that reads the field instead sees its latest value.
     #[must_use]
-    pub fn with_on_change(self, call: CommandCall) -> Self;
+    pub fn with_on_change(self, callback: Callback<String>) -> Self;
 
-    /// Post `call` when Enter is pressed in the field.
+    /// Post the value to `callback` when Enter is pressed in the field.
+    ///
+    /// The value is the text as it stands, with its spaces. A field without
+    /// this callback leaves Enter to other bindings.
+    ///
+    /// An owner of a [sensitive](ValueExposure::Sensitive) field that needs no
+    /// value takes the event with [`Callback::without_value`]. The text then
+    /// stays in the field, and out of what shows a call.
     #[must_use]
-    pub fn with_on_submit(self, call: CommandCall) -> Self;
+    pub fn with_on_submit(self, callback: Callback<String>) -> Self;
 
     /// Add a visible prompt before the editable value, for example `" Glob: "`.
     /// Its width participates in measurement, scrolling, and cursor placement.
@@ -3603,9 +3619,9 @@ impl Widget for Scroll {}
 /// The bar runs no search. Its owner runs the query on what it searches, such
 /// as the text of an [`Editor`](crate::Editor) or the rows of a list,
 /// and says what it found with [`SearchBar::set_status`]. The bar posts the
-/// query after each edit through [`SearchBar::with_on_change`]. Enter and Esc
-/// post the calls set by [`SearchBar::with_on_submit`] and
-/// [`SearchBar::with_on_cancel`].
+/// query after each edit to the callback of [`SearchBar::with_on_change`], and
+/// at Enter to the one of [`SearchBar::with_on_submit`]. Esc posts to the one
+/// of [`SearchBar::with_on_cancel`].
 ///
 /// [`SearchBar::open`] shows the bar with a field that takes the keyboard,
 /// and [`SearchBar::close`] hides it. An owner that keeps a query
@@ -3638,6 +3654,30 @@ impl SearchBar {
     /// Return the query.
     pub fn query(&self, ctx: &dyn ViewContext) -> canopy::error::Result<String>;
 
+    /// Replace what [`SearchBar::with_on_cancel`] sets, before or after the bar
+    /// mounts.
+    pub fn set_on_cancel(
+        &mut self,
+        ctx: &mut dyn Context,
+        callback: Callback<()>,
+    ) -> canopy::error::Result<()>;
+
+    /// Replace what [`SearchBar::with_on_change`] sets, before or after the bar
+    /// mounts.
+    pub fn set_on_change(
+        &mut self,
+        ctx: &mut dyn Context,
+        callback: Callback<String>,
+    ) -> canopy::error::Result<()>;
+
+    /// Replace what [`SearchBar::with_on_submit`] sets, before or after the bar
+    /// mounts.
+    pub fn set_on_submit(
+        &mut self,
+        ctx: &mut dyn Context,
+        callback: Callback<String>,
+    ) -> canopy::error::Result<()>;
+
     /// Put `query` in the field without posting a change, as an owner does
     /// when the query comes from elsewhere.
     pub fn set_query(&mut self, ctx: &mut dyn Context, query: &str) -> canopy::error::Result<()>;
@@ -3663,18 +3703,20 @@ impl SearchBar {
     #[must_use]
     pub fn with_label(self, label: impl Into<String>) -> Self;
 
-    /// Post `call` when Esc is pressed in the field.
+    /// Post to `callback` when Esc is pressed in the field, as
+    /// [`Input::with_on_cancel`] does.
     #[must_use]
-    pub fn with_on_cancel(self, call: CommandCall) -> Self;
+    pub fn with_on_cancel(self, callback: Callback<()>) -> Self;
 
-    /// Post `call` with the query appended after each edit, as
+    /// Post the query to `callback` after each edit, as
     /// [`Input::with_on_change`] does.
     #[must_use]
-    pub fn with_on_change(self, call: CommandCall) -> Self;
+    pub fn with_on_change(self, callback: Callback<String>) -> Self;
 
-    /// Post `call` when Enter is pressed in the field.
+    /// Post the query to `callback` when Enter is pressed in the field, as
+    /// [`Input::with_on_submit`] does.
     #[must_use]
-    pub fn with_on_submit(self, call: CommandCall) -> Self;
+    pub fn with_on_submit(self, callback: Callback<String>) -> Self;
 
     /// Replace the text before the query.
     #[must_use]

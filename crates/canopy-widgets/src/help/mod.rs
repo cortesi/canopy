@@ -12,9 +12,7 @@ mod tests;
 
 pub use binding_list::BindingList;
 use canopy::{
-    Context, EventOutcome, NodeId, TypedId, ViewContext, Widget,
-    commands::CommandTarget,
-    derive_commands,
+    Context, EventOutcome, NodeId, TypedId, ViewContext, Widget, derive_commands,
     error::{Error, Result},
     geom::Point,
     input::Event,
@@ -65,7 +63,13 @@ impl Help {
     /// Build the complete help subtree and return its root.
     pub(crate) fn install(context: &mut dyn Context) -> Result<NodeId> {
         let help = context.create_detached(Self::new())?;
-        let owner = CommandTarget::Exact(help.into());
+        context.with_widget_mut(help, Self::build)?;
+        Ok(help.into())
+    }
+
+    /// Build the panel under the overlay, which `context` serves.
+    fn build(&mut self, context: &mut dyn Context) -> Result<()> {
+        let overlay = context.node_id();
         // Two rows above and below keep the frame clear of the screen edges,
         // so a tall modal never fills the window, and the list scrolls only
         // once the content outgrows the room that leaves.
@@ -76,21 +80,19 @@ impl Help {
             .with_title("Keyboard shortcuts")
             .with_max_width(72)
             .with_margin(Edges::symmetric(2, 1))
-            .add(context, help.into(), Container::column().named("help_body"))?;
+            .add(context, overlay, Container::column().named("help_body"))?;
         let list = context.add_child(body, BindingList::new())?;
         let bar = context.add_child(
             body,
             SearchBar::new()
                 .with_label("Search key bindings")
-                .with_on_change(Self::spec_search_changed().call().with_target(owner))
-                .with_on_submit(Self::call_search_submitted().with_target(owner))
-                .with_on_cancel(Self::call_search_cancelled().with_target(owner))
+                .with_on_change(Self::callback_search_changed(context))
+                .with_on_submit(Self::callback_search_submitted(context).without_value())
+                .with_on_cancel(Self::callback_search_cancelled(context))
                 .named(SEARCH_NAME),
         )?;
-        context.update(help, |help: &mut Self| {
-            help.parts = Some(Parts { list, bar })
-        })?;
-        Ok(help.into())
+        self.parts = Some(Parts { list, bar });
+        Ok(())
     }
 
     /// Return the binding-list node within an installed help subtree.

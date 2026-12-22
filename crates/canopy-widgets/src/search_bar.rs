@@ -2,7 +2,7 @@
 
 use canopy::{
     Context, Mount, NodeName, TypedId, ViewContext, Widget,
-    commands::CommandCall,
+    commands::Callback,
     error::Result,
     geom::{Line, Size},
     layout::{Layout, LayoutOverride, MeasureConstraints, Measurement},
@@ -24,9 +24,9 @@ const LABEL: &str = "Search";
 /// The bar runs no search. Its owner runs the query on what it searches, such
 /// as the text of an [`Editor`](crate::Editor) or the rows of a list,
 /// and says what it found with [`SearchBar::set_status`]. The bar posts the
-/// query after each edit through [`SearchBar::with_on_change`]. Enter and Esc
-/// post the calls set by [`SearchBar::with_on_submit`] and
-/// [`SearchBar::with_on_cancel`].
+/// query after each edit to the callback of [`SearchBar::with_on_change`], and
+/// at Enter to the one of [`SearchBar::with_on_submit`]. Esc posts to the one
+/// of [`SearchBar::with_on_cancel`].
 ///
 /// [`SearchBar::open`] shows the bar with a field that takes the keyboard,
 /// and [`SearchBar::close`] hides it. An owner that keeps a query
@@ -49,12 +49,12 @@ struct FieldSpec {
     prompt: String,
     /// Label of the field in semantic snapshots.
     label: String,
-    /// Call posted with the query after each edit.
-    on_change: Option<CommandCall>,
-    /// Call posted by Enter.
-    on_submit: Option<CommandCall>,
-    /// Call posted by Esc.
-    on_cancel: Option<CommandCall>,
+    /// Takes the query after each edit.
+    on_change: Option<Callback<String>>,
+    /// Takes the query at Enter.
+    on_submit: Option<Callback<String>>,
+    /// Takes Esc.
+    on_cancel: Option<Callback<()>>,
 }
 
 /// The children a search bar builds when it mounts.
@@ -100,26 +100,66 @@ impl SearchBar {
         self
     }
 
-    /// Post `call` with the query appended after each edit, as
+    /// Post the query to `callback` after each edit, as
     /// [`Input::with_on_change`] does.
     #[must_use]
-    pub fn with_on_change(mut self, call: CommandCall) -> Self {
-        self.parts.pending_mut().on_change = Some(call);
+    pub fn with_on_change(mut self, callback: Callback<String>) -> Self {
+        self.parts.pending_mut().on_change = Some(callback);
         self
     }
 
-    /// Post `call` when Enter is pressed in the field.
+    /// Replace what [`SearchBar::with_on_change`] sets, before or after the bar
+    /// mounts.
+    pub fn set_on_change(
+        &mut self,
+        ctx: &mut dyn Context,
+        callback: Callback<String>,
+    ) -> Result<()> {
+        self.parts.pending_mut().on_change = Some(callback.clone());
+        self.update_field(ctx, |field| field.set_on_change(callback))
+    }
+
+    /// Post the query to `callback` when Enter is pressed in the field, as
+    /// [`Input::with_on_submit`] does.
     #[must_use]
-    pub fn with_on_submit(mut self, call: CommandCall) -> Self {
-        self.parts.pending_mut().on_submit = Some(call);
+    pub fn with_on_submit(mut self, callback: Callback<String>) -> Self {
+        self.parts.pending_mut().on_submit = Some(callback);
         self
     }
 
-    /// Post `call` when Esc is pressed in the field.
+    /// Replace what [`SearchBar::with_on_submit`] sets, before or after the bar
+    /// mounts.
+    pub fn set_on_submit(
+        &mut self,
+        ctx: &mut dyn Context,
+        callback: Callback<String>,
+    ) -> Result<()> {
+        self.parts.pending_mut().on_submit = Some(callback.clone());
+        self.update_field(ctx, |field| field.set_on_submit(callback))
+    }
+
+    /// Post to `callback` when Esc is pressed in the field, as
+    /// [`Input::with_on_cancel`] does.
     #[must_use]
-    pub fn with_on_cancel(mut self, call: CommandCall) -> Self {
-        self.parts.pending_mut().on_cancel = Some(call);
+    pub fn with_on_cancel(mut self, callback: Callback<()>) -> Self {
+        self.parts.pending_mut().on_cancel = Some(callback);
         self
+    }
+
+    /// Replace what [`SearchBar::with_on_cancel`] sets, before or after the bar
+    /// mounts.
+    pub fn set_on_cancel(&mut self, ctx: &mut dyn Context, callback: Callback<()>) -> Result<()> {
+        self.parts.pending_mut().on_cancel = Some(callback.clone());
+        self.update_field(ctx, |field| field.set_on_cancel(callback))
+    }
+
+    /// Change the field, if the bar has mounted it. The next mount builds it
+    /// from the pending value.
+    fn update_field(&self, ctx: &mut dyn Context, change: impl FnOnce(&mut Input)) -> Result<()> {
+        match self.parts.mounted() {
+            Ok(parts) => ctx.update(parts.field, change),
+            Err(_) => Ok(()),
+        }
     }
 
     /// Return the query field, or an error before the bar mounts.
@@ -209,14 +249,14 @@ impl Widget for SearchBar {
                 .with_prompt(spec.prompt.clone())
                 .with_label(spec.label.clone())
                 .with_value_exposure(ValueExposure::Public);
-            if let Some(call) = &spec.on_change {
-                field = field.with_on_change(call.clone());
+            if let Some(callback) = &spec.on_change {
+                field.set_on_change(callback.clone());
             }
-            if let Some(call) = &spec.on_submit {
-                field = field.with_on_submit(call.clone());
+            if let Some(callback) = &spec.on_submit {
+                field.set_on_submit(callback.clone());
             }
-            if let Some(call) = &spec.on_cancel {
-                field = field.with_on_cancel(call.clone());
+            if let Some(callback) = &spec.on_cancel {
+                field.set_on_cancel(callback.clone());
             }
             let field = ctx.add_child(node, field)?;
             // The status measures at its natural width. Reserve the prompt,
@@ -275,8 +315,8 @@ impl Widget for Status {
 #[cfg(test)]
 mod tests {
     use canopy::{
-        Register, Setup, commands::CommandTarget, derive_commands, input::key::KeyCode,
-        layout::Direction, testing::harness::Harness,
+        Register, Setup, derive_commands, error::Error, input::key::KeyCode, layout::Direction,
+        testing::harness::Harness,
     };
 
     use super::*;
@@ -302,9 +342,19 @@ mod tests {
         }
 
         /// Records Enter.
+        /// @param query The query.
         #[command]
-        fn submitted(&mut self) {
-            self.events.push("submit".to_owned());
+        fn submitted(&mut self, mut query: String) {
+            query.insert_str(0, "submit ");
+            self.events.push(query);
+        }
+
+        /// Records a query that a later callback takes.
+        /// @param query The query.
+        #[command]
+        fn changed_again(&mut self, mut query: String) {
+            query.insert_str(0, "again ");
+            self.events.push(query);
         }
 
         /// Records Esc.
@@ -320,13 +370,12 @@ mod tests {
         }
 
         fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
-            let owner = CommandTarget::Exact(ctx.node_id());
             let bar = ctx.add_child(
                 ctx.node_id(),
                 SearchBar::new()
-                    .with_on_change(Self::spec_changed().call().with_target(owner))
-                    .with_on_submit(Self::call_submitted().with_target(owner))
-                    .with_on_cancel(Self::call_cancelled().with_target(owner))
+                    .with_on_change(Self::callback_changed(ctx))
+                    .with_on_submit(Self::callback_submitted(ctx))
+                    .with_on_cancel(Self::callback_cancelled(ctx))
                     .named("find_bar"),
             )?;
             self.bar = Some(bar);
@@ -372,7 +421,7 @@ mod tests {
         harness.key(KeyCode::Enter)?;
         harness.key(KeyCode::Esc)?;
         let events = harness.with_root_widget(|host: &mut Host| host.events.clone());
-        assert_eq!(events, ["change a", "change ab", "submit", "cancel"]);
+        assert_eq!(events, ["change a", "change ab", "submit ab", "cancel"]);
         let query = harness.with_root_widget_context(|host: &mut Host, ctx| {
             let bar = host.bar.expect("mounted");
             ctx.with_widget(bar, |bar: &SearchBar| bar.query(ctx))
@@ -446,6 +495,71 @@ mod tests {
     }
 
     #[test]
+    fn a_bar_takes_a_callback_before_and_after_it_mounts() -> Result<()> {
+        let mut harness = Harness::builder(Host::default())
+            .register::<Host>()
+            .size(30, 3)
+            .build()?;
+        harness.render()?;
+        let bar = harness.with_root_widget_context(|_: &mut Host, ctx| {
+            let bar = ctx.create_detached(SearchBar::new().named("later_bar"))?;
+            let changed = Host::callback_changed(ctx);
+            let submitted = Host::callback_submitted(ctx);
+            ctx.with_widget_mut(bar, |bar: &mut SearchBar, ctx| {
+                bar.set_on_change(ctx, changed)?;
+                bar.set_on_submit(ctx, submitted)
+            })?;
+            attach_after_rollback(ctx, bar.into())?;
+            ctx.with_widget_mut(bar, |bar: &mut SearchBar, ctx| bar.open(ctx, ""))?;
+            Ok(bar)
+        })?;
+        harness.type_text("x")?;
+        harness.key(KeyCode::Enter)?;
+
+        harness.with_root_widget_context(|_: &mut Host, ctx| {
+            let changed = Host::callback_changed_again(ctx);
+            let cancelled = Host::callback_cancelled(ctx);
+            ctx.with_widget_mut(bar, |bar: &mut SearchBar, ctx| {
+                bar.set_on_change(ctx, changed)?;
+                bar.set_on_cancel(ctx, cancelled)
+            })
+        })?;
+        harness.type_text("y")?;
+        harness.key(KeyCode::Esc)?;
+        let events = harness.with_root_widget(|host: &mut Host| host.events.clone());
+        assert_eq!(events, ["change x", "submit x", "again xy", "cancel"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_callback_set_in_a_mount_that_rolls_back_is_there_at_the_next_one() -> Result<()> {
+        let mut harness = Harness::builder(Host::default())
+            .register::<Host>()
+            .size(30, 3)
+            .build()?;
+        harness.render()?;
+        harness.with_root_widget_context(|_: &mut Host, ctx| {
+            let parent = ctx.node_id();
+            let bar = ctx.create_detached(SearchBar::new().named("retried_bar"))?;
+            let changed = Host::callback_changed(ctx);
+            let failed: Result<()> = ctx.edit_structure(|ctx| {
+                ctx.attach(parent, bar)?;
+                ctx.with_widget_mut(bar, |bar: &mut SearchBar, ctx| {
+                    bar.set_on_change(ctx, changed)
+                })?;
+                Err(Error::Invalid("the edit fails".into()))
+            });
+            assert!(failed.is_err());
+            ctx.attach(parent, bar)?;
+            ctx.with_widget_mut(bar, |bar: &mut SearchBar, ctx| bar.open(ctx, ""))
+        })?;
+        harness.type_text("x")?;
+        let events = harness.with_root_widget(|host: &mut Host| host.events.clone());
+        assert_eq!(events, ["change x"]);
+        Ok(())
+    }
+
+    #[test]
     fn regression_a_bar_that_mounts_again_after_a_rollback_keeps_its_calls() -> Result<()> {
         let mut harness = Harness::builder(Host::default())
             .register::<Host>()
@@ -453,11 +567,10 @@ mod tests {
             .build()?;
         harness.render()?;
         harness.with_root_widget_context(|host: &mut Host, ctx| {
-            let owner = CommandTarget::Exact(ctx.node_id());
             let bar = ctx.create_detached(
                 SearchBar::new()
-                    .with_on_change(Host::spec_changed().call().with_target(owner))
-                    .with_on_submit(Host::call_submitted().with_target(owner))
+                    .with_on_change(Host::callback_changed(ctx))
+                    .with_on_submit(Host::callback_submitted(ctx))
                     .named("retried_bar"),
             )?;
             attach_after_rollback(ctx, bar.into())?;
@@ -469,7 +582,7 @@ mod tests {
         harness.type_text("x")?;
         harness.key(KeyCode::Enter)?;
         let events = harness.with_root_widget(|host: &mut Host| host.events.clone());
-        assert_eq!(events, ["change x", "submit"], "the second mount posts");
+        assert_eq!(events, ["change x", "submit x"], "the second mount posts");
         Ok(())
     }
 

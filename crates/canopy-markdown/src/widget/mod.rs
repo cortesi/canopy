@@ -3017,7 +3017,6 @@ impl Widget for Markdown {
                 .register(Some(wake))
                 .map_err(invalid)?,
         );
-        let target = CommandTarget::Exact(owner);
         // The reader column, and over it an open inspector. The stack is a
         // child of its own, so a host's layout override on the reader leaves
         // it whole.
@@ -3032,9 +3031,9 @@ impl Widget for Markdown {
         let search = ctx.add_child(
             reader,
             SearchBar::new()
-                .with_on_change(Self::spec_search_changed().call().with_target(target))
-                .with_on_submit(Self::call_submit_search().with_target(target))
-                .with_on_cancel(Self::call_clear_search().with_target(target)),
+                .with_on_change(Self::callback_search_changed(ctx))
+                .with_on_submit(Self::callback_submit_search(ctx).without_value())
+                .with_on_cancel(Self::callback_clear_search(ctx)),
         )?;
         ctx.set_hidden(search, true)?;
         // The source surface lies over the rendered one.

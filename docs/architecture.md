@@ -401,6 +401,15 @@ belongs to the widget that it changes, so a host makes the callback before the
 call. A debug build panics where a callback is made in the wrong context, and
 names both nodes. In a release build, `post` refuses its calls.
 
+`Input` and `SearchBar` take callbacks for three events. `on_change` and
+`on_submit` carry the text, and `on_cancel` carries nothing. Each event has two
+setters: `with_on_submit` for a new widget, and `set_on_submit`, which replaces
+the callback. An edit from a key, a paste, a command, or the clear intent posts
+`on_change` when it changed the text. A method that sets the text for the host,
+such as `Input::set_value`, posts nothing. A posted value shows wherever its call
+does, so the host of a credential takes `on_submit` without the value and reads
+the field.
+
 `remove_after_dispatch` and `close_modal` remain the tools for a callback that
 ends its own subtree. A posted command borrows its target while it runs. It can
 remove the child that notified it, but not itself or an ancestor. A

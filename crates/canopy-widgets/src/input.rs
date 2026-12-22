@@ -2,7 +2,7 @@ use std::iter::repeat_n;
 
 use canopy::{
     Context, EventOutcome, Register, Setup, ViewContext, Widget,
-    commands::CommandCall,
+    commands::Callback,
     derive_commands,
     error::Result,
     geom::{Line, Point, Size},
@@ -247,9 +247,9 @@ fn masked(text: &str) -> String {
 /// The field edits itself: text and paste insert, and Left, Right, Home, End,
 /// Backspace, and Delete move and delete. It consumes [`CLEAR_INTENT`]. Other
 /// keys reach its owner and the application's bindings. An owner learns of
-/// the field through stored command calls: [`Input::with_on_change`] runs with
-/// the new value appended after every edit, and [`Input::with_on_submit`] and
-/// [`Input::with_on_cancel`] take Enter and Esc. The field posts each call with
+/// the field through callbacks: [`Input::with_on_change`] takes the new value
+/// after every edit, [`Input::with_on_submit`] takes the value at Enter, and
+/// [`Input::with_on_cancel`] takes Esc. The field posts each call with
 /// `Context::post`, so the call runs once the field's handler has returned,
 /// and the owner may read, change, or remove the field.
 pub struct Input {
@@ -265,12 +265,12 @@ pub struct Input {
     active: Option<bool>,
     /// Whether the owner marked the value unusable.
     invalid: bool,
-    /// Call posted with the value appended after every edit.
-    on_change: Option<CommandCall>,
-    /// Call posted by Enter.
-    on_submit: Option<CommandCall>,
-    /// Call posted by Esc.
-    on_cancel: Option<CommandCall>,
+    /// Takes the value after every edit.
+    on_change: Option<Callback<String>>,
+    /// Takes the value at Enter.
+    on_submit: Option<Callback<String>>,
+    /// Takes Esc.
+    on_cancel: Option<Callback<()>>,
 }
 
 /// Policy for publishing an input value in semantic snapshots.
@@ -303,31 +303,53 @@ impl Input {
         }
     }
 
-    /// Post `call` with the new value appended after every edit.
+    /// Post the value to `callback` after every edit that changes it: a key, a
+    /// paste, a command, or the clear intent.
     ///
-    /// The value is appended as the last positional argument, or as `value`
-    /// among named ones. [`Input::set_value`] is not an edit. Each call carries
-    /// the value of its own edit, so several edits in one dispatch arrive in
-    /// order, each with its value. An owner that reads the field instead sees
-    /// its latest value.
+    /// [`Input::set_value`] is not an edit. Each call carries the value of its
+    /// own edit, so several edits in one dispatch arrive in order, each with
+    /// its value. An owner that reads the field instead sees its latest value.
     #[must_use]
-    pub fn with_on_change(mut self, call: CommandCall) -> Self {
-        self.on_change = Some(call);
+    pub fn with_on_change(mut self, callback: Callback<String>) -> Self {
+        self.set_on_change(callback);
         self
     }
 
-    /// Post `call` when Enter is pressed in the field.
+    /// Replace what [`Input::with_on_change`] sets.
+    pub fn set_on_change(&mut self, callback: Callback<String>) {
+        self.on_change = Some(callback);
+    }
+
+    /// Post the value to `callback` when Enter is pressed in the field.
+    ///
+    /// The value is the text as it stands, with its spaces. A field without
+    /// this callback leaves Enter to other bindings.
+    ///
+    /// An owner of a [sensitive](ValueExposure::Sensitive) field that needs no
+    /// value takes the event with [`Callback::without_value`]. The text then
+    /// stays in the field, and out of what shows a call.
     #[must_use]
-    pub fn with_on_submit(mut self, call: CommandCall) -> Self {
-        self.on_submit = Some(call);
+    pub fn with_on_submit(mut self, callback: Callback<String>) -> Self {
+        self.set_on_submit(callback);
         self
     }
 
-    /// Post `call` when Esc is pressed in the field.
+    /// Replace what [`Input::with_on_submit`] sets.
+    pub fn set_on_submit(&mut self, callback: Callback<String>) {
+        self.on_submit = Some(callback);
+    }
+
+    /// Post to `callback` when Esc is pressed in the field. A field without
+    /// this callback leaves Esc to other bindings.
     #[must_use]
-    pub fn with_on_cancel(mut self, call: CommandCall) -> Self {
-        self.on_cancel = Some(call);
+    pub fn with_on_cancel(mut self, callback: Callback<()>) -> Self {
+        self.set_on_cancel(callback);
         self
+    }
+
+    /// Replace what [`Input::with_on_cancel`] sets.
+    pub fn set_on_cancel(&mut self, callback: Callback<()>) {
+        self.on_cancel = Some(callback);
     }
 
     /// Replace the visible prompt, keeping the value and caret.
@@ -367,10 +389,10 @@ impl Input {
         self.active.unwrap_or_else(|| ctx.is_focused())
     }
 
-    /// Post the change call with the current value.
+    /// Post the current value to the owner that takes changes.
     fn changed(&self, ctx: &mut dyn Context) -> Result<()> {
-        if let Some(call) = &self.on_change {
-            ctx.post(&call.with_arg("value", self.value()))?;
+        if let Some(callback) = &self.on_change {
+            ctx.post(&callback.call(self.value().to_owned()))?;
         }
         Ok(())
     }
@@ -411,7 +433,7 @@ impl Input {
     /// Replace the input value.
     ///
     /// The cursor goes to the end of the new value, where typing continues.
-    /// This is not an edit, so the change call does not run.
+    /// This is not an edit, so the owner gets no change.
     pub fn set_value(&mut self, value: impl Into<String>) {
         let value = value.into();
         if value == self.value() {
@@ -603,13 +625,13 @@ impl Widget for Input {
             InputKey::Backspace => self.edit(ctx, InputBuffer::backspace)?,
             InputKey::Delete => self.edit(ctx, InputBuffer::delete)?,
             InputKey::Submit => {
-                if let Some(call) = &self.on_submit {
-                    ctx.post(call)?;
+                if let Some(callback) = &self.on_submit {
+                    ctx.post(&callback.call(self.value().to_owned()))?;
                 }
             }
             InputKey::Cancel => {
-                if let Some(call) = &self.on_cancel {
-                    ctx.post(call)?;
+                if let Some(callback) = &self.on_cancel {
+                    ctx.post(&callback.call(()))?;
                 }
             }
         }
@@ -774,11 +796,12 @@ mod tests {
 
     #[test]
     fn a_field_accepts_its_own_keys() -> Result<()> {
-        let mut plain = Input::new("");
-        let mut calling = Input::new("")
-            .with_on_submit(Owner::call_submit())
-            .with_on_cancel(Owner::call_cancel());
-        CanopyBuilder::new().build()?.with_root_context(|ctx| {
+        let mut harness = owned(Owner::default(), |setup| setup.add_commands::<Owner>())?;
+        harness.with_root_widget_context(|_: &mut Owner, ctx| {
+            let mut plain = Input::new("");
+            let mut calling = Input::new("")
+                .with_on_submit(Owner::callback_submit(ctx))
+                .with_on_cancel(Owner::callback_cancel(ctx));
             for (spec, accepts, accepts_with_calls) in [
                 ("a", true, true),
                 ("Z", true, true),
@@ -850,10 +873,10 @@ mod tests {
     /// Records what its field tells it.
     #[derive(Default)]
     struct Owner {
-        /// Values the change call carried, in order.
+        /// Values of the changes, in order.
         values: Vec<String>,
-        /// Submit and cancel calls, in order.
-        calls: Vec<&'static str>,
+        /// The name of each other event with its value, in order.
+        calls: Vec<String>,
     }
 
     #[canopy::derive_commands]
@@ -866,27 +889,37 @@ mod tests {
 
         /// Record a submit.
         #[command]
-        fn submit(&mut self, _c: &mut dyn canopy::Context) {
-            self.calls.push("submit");
+        fn submit(&mut self, _c: &mut dyn canopy::Context, value: String) {
+            self.calls.extend(["submit".to_owned(), value]);
         }
 
         /// Record a cancel.
         #[command]
         fn cancel(&mut self, _c: &mut dyn canopy::Context) {
-            self.calls.push("cancel");
+            self.calls.push("cancel".to_owned());
+        }
+
+        /// Record an event by the name that the owner gave it.
+        #[command]
+        fn note(&mut self, event: String, value: String) {
+            self.calls.extend([event, value]);
+        }
+
+        /// Record a cancel that another command takes.
+        #[command]
+        fn leave(&mut self) {
+            self.calls.push("leave".to_owned());
         }
     }
 
     impl Widget for Owner {
         fn on_mount(&mut self, c: &mut dyn canopy::Context) -> Result<()> {
-            use canopy::commands::CommandTarget;
-            let owner = CommandTarget::Exact(c.node_id());
             let field = c.add_child(
                 c.node_id(),
                 Input::new("")
-                    .with_on_change(Self::spec_changed().call().with_target(owner))
-                    .with_on_submit(Self::call_submit().with_target(owner))
-                    .with_on_cancel(Self::call_cancel().with_target(owner)),
+                    .with_on_change(Self::callback_changed(c))
+                    .with_on_submit(Self::callback_submit(c))
+                    .with_on_cancel(Self::callback_cancel(c)),
             )?;
             c.set_focus(field)?;
             Ok(())
@@ -915,7 +948,55 @@ mod tests {
         let (values, calls) = harness
             .with_root_widget(|owner: &mut Owner| (owner.values.clone(), owner.calls.clone()));
         assert_eq!(values, ["a", "ab", "abc", "bc", "b", "bx y"]);
-        assert_eq!(calls, ["submit", "cancel"]);
+        assert_eq!(calls, ["submit", "bx y", "cancel"]);
+        Ok(())
+    }
+
+    #[test]
+    fn only_an_edit_that_changes_the_value_reaches_the_owner() -> Result<()> {
+        let mut harness = owned(Owner::default(), |setup| setup.add_commands::<Owner>())?;
+        let field = the_field(&harness);
+        harness.canopy.with_context(field, |ctx| {
+            ctx.update(field, |input: &mut Input| input.set_value("set"))?;
+            ctx.dispatch_exact(field, &Input::call_insert(" cut".to_owned()))?;
+            ctx.dispatch_exact(field, &Input::call_delete())?;
+            ctx.with_widget_mut(field, |input: &mut Input, ctx| {
+                input.on_intent(CLEAR_INTENT, ctx)?;
+                input.on_intent(CLEAR_INTENT, ctx)
+            })?;
+            ctx.dispatch_exact(field, &Input::call_backspace())?;
+            Ok(())
+        })?;
+        let values = harness.with_root_widget(|owner: &mut Owner| owner.values.clone());
+        assert_eq!(values, ["set cut", ""]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_set_callback_replaces_the_one_before_it() -> Result<()> {
+        let mut harness = owned(Owner::default(), |setup| setup.add_commands::<Owner>())?;
+        let field = the_field(&harness);
+        harness.with_root_widget_context(|_: &mut Owner, ctx| {
+            let change = Owner::callback_note(ctx, "change".to_owned());
+            let submit = Owner::callback_note(ctx, "sent".to_owned());
+            let cancel = Owner::callback_leave(ctx);
+            ctx.update(field, |input: &mut Input| {
+                input.set_on_change(change);
+                input.set_on_submit(submit);
+                input.set_on_cancel(cancel);
+            })
+        })?;
+        harness.type_text(" ")?;
+        harness.key(key::KeyCode::Enter)?;
+        harness.key(key::KeyCode::Esc)?;
+        let (values, calls) = harness
+            .with_root_widget(|owner: &mut Owner| (owner.values.clone(), owner.calls.clone()));
+        assert!(values.is_empty(), "{values:?}");
+        assert_eq!(
+            calls,
+            ["change", " ", "sent", " ", "leave"],
+            "the text is whole"
+        );
         Ok(())
     }
 
@@ -974,7 +1055,7 @@ mod tests {
             ["a", "ab"],
             "each change carries its own edit's value"
         );
-        assert_eq!(calls, ["submit"]);
+        assert_eq!(calls, ["submit", "ab"]);
         Ok(())
     }
 
@@ -999,12 +1080,8 @@ mod tests {
 
     impl Widget for Closer {
         fn on_mount(&mut self, c: &mut dyn canopy::Context) -> Result<()> {
-            use canopy::commands::CommandTarget;
-            let owner = CommandTarget::Exact(c.node_id());
-            let field = c.add_child(
-                c.node_id(),
-                Input::new("").with_on_submit(Self::call_submit().with_target(owner)),
-            )?;
+            let submit = Self::callback_submit(c).without_value();
+            let field = c.add_child(c.node_id(), Input::new("").with_on_submit(submit))?;
             c.set_focus(field)?;
             self.field = Some(field.into());
             Ok(())

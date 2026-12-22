@@ -14,7 +14,6 @@ use std::time::Duration;
 
 use canopy::{
     CanopyBuilder, Context, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
-    commands::CommandTarget,
     derive_commands,
     error::{Error, Result},
     geom::{Line, Rect, Size},
@@ -756,7 +755,6 @@ impl Widget for BigGym {
 
     fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
         let node = c.node_id();
-        let owner = CommandTarget::Exact(node);
         let field = c.add_child(
             node,
             Frame::new()
@@ -767,7 +765,7 @@ impl Widget for BigGym {
         let input = c.add_child(
             field,
             Input::new(self.state.text.clone())
-                .with_on_change(Self::spec_set_text().call().with_target(owner))
+                .with_on_change(Self::callback_set_text(c))
                 .named("big_gym_text"),
         )?;
         let body = c.add_child(
