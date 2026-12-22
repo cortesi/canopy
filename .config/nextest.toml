@@ -1,7 +1,8 @@
-# Compile fixtures build an isolated dependency graph on a cold cache.
+# Compile fixtures build an isolated dependency graph on a cold cache, which
+# takes minutes on a loaded host.
 [[profile.default.overrides]]
 filter = '(package(canopy-derive) | package(canopy-options)) & binary(compile)'
-slow-timeout = { period = "60s", terminate-after = 3 }
+slow-timeout = { period = "60s", terminate-after = 10 }
 
 # Tests that drive an app through a real terminal open a pseudo-terminal
 # each. On macOS, a terminal's child can die just after it starts while
