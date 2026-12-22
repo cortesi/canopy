@@ -866,7 +866,7 @@ impl LuauHost {
             let prepared = match prepared {
                 Some(prepared) => prepared,
                 None => surface
-                    .prepare_graph_ready(source)
+                    .prepare_graph_ready(source, PrepareOptions::new())
                     .map_err(|error| prepare_graph_error_to_canopy(&error))?,
             };
             let root = runtime.load_prepared(&prepared).map_err(|error| {
@@ -930,7 +930,7 @@ impl LuauHost {
         let prepared = if let Some(surface) = self.surface() {
             Some(
                 surface
-                    .prepare_graph_ready(runtime_source.clone())
+                    .prepare_graph_ready(runtime_source.clone(), PrepareOptions::new())
                     .map_err(|error| CompileFailure::Prepare(prepare(&error)))?,
             )
         } else {
@@ -981,7 +981,7 @@ impl LuauHost {
         let prepared = self
             .staged_surfaces("compile startup scripts")?
             .script
-            .prepare_graph_ready(runtime_source.clone())
+            .prepare_graph_ready(runtime_source.clone(), PrepareOptions::new())
             .map_err(|error| prepare_graph_error_to_canopy(&error))?;
         let sid = self
             .state
@@ -1024,6 +1024,7 @@ impl LuauHost {
         let prepared = match prepared {
             Some(prepared) => prepared,
             None => runtime
+                .surface()
                 .prepare_graph_ready(source, PrepareOptions::new())
                 .map_err(|error| prepare_graph_error_to_canopy(&error))?,
         };
