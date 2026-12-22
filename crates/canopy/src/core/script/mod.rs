@@ -215,8 +215,7 @@ enum ScriptLoad {
 
 /// Cached compiled script and its retained root once the host is finalized.
 struct Script {
-    /// Strict source executed at runtime, including identity and diagnostic
-    /// metadata.
+    /// Source executed at runtime, including identity and diagnostic metadata.
     runtime_source: Source,
     /// How far the script has come toward the retained runtime.
     load: ScriptLoad,
@@ -535,30 +534,19 @@ fn invocation_options(print_lines: &Arc<Mutex<Vec<String>>>) -> CallOptions {
         )
 }
 
-/// Prefix scripts with strict mode unless they already declare a mode.
-fn strict_source(source: &str) -> String {
-    let trimmed = source.trim_start();
-    if trimmed.starts_with("--!") {
-        source.to_string()
-    } else {
-        format!("--!strict\n{source}")
-    }
-}
-
 /// Replace source text while retaining module identity and diagnostic metadata.
 fn source_with_text(source: &Source, text: String) -> Source {
     Source::text(source.id().clone(), text).with_metadata(source.metadata().clone())
 }
 
-/// Apply Canopy strict mode to a source while preserving its full identity.
-fn strict_named_source(source: &Source) -> Result<Source> {
-    let text = source.as_str().ok_or_else(|| {
+/// Return the text of a script source, or an error for one that is not UTF-8.
+fn source_text(source: &Source) -> Result<&str> {
+    source.as_str().ok_or_else(|| {
         error::Error::Invalid(format!(
             "script source {} is not valid UTF-8",
             source.display_name()
         ))
-    })?;
-    Ok(source_with_text(source, strict_source(text)))
+    })
 }
 
 /// Runtime source for a startup script: evaluate the root, then call its
@@ -709,8 +697,6 @@ impl LuauHost {
     /// Type-check a named Luau source against the finalized canopy API.
     pub fn check_script(&self, source_name: &str, source: &str) -> Result<ScriptCheckResult> {
         let surfaces = self.staged_surfaces("type-check scripts")?;
-        // The surface already enforces strict mode. A synthetic directive
-        // would move diagnostics down one line in the caller's source.
         let source = Source::text(ModuleId::new(source_name), source);
         Ok(check_source_with_surface(&surfaces.script, &source))
     }
@@ -926,26 +912,27 @@ impl LuauHost {
         prepare: &mut dyn FnMut(&PrepareGraphError) -> E,
     ) -> StdResult<ScriptId, CompileFailure<E>> {
         self.ensure_eval_idle().map_err(CompileFailure::Other)?;
-        let runtime_source = strict_named_source(source).map_err(CompileFailure::Other)?;
+        // The surface checks each script in strict mode, so the source goes in
+        // as it is, and each reported position is the caller's.
+        let text = source_text(source).map_err(CompileFailure::Other)?;
         let prepared = if let Some(surface) = self.surface() {
             Some(
                 surface
-                    .prepare_graph_ready(runtime_source.clone())
+                    .prepare_graph_ready(source.clone())
                     .map_err(|error| CompileFailure::Prepare(prepare(&error)))?,
             )
         } else {
             // Compiling before finalization proves the source is well formed;
             // the retained runtime recompiles it from the prepared
             // graph.
-            compile_chunk(runtime_source.as_str().expect("strict source is UTF-8"))
-                .map_err(CompileFailure::Other)?;
+            compile_chunk(text).map_err(CompileFailure::Other)?;
             None
         };
         let sid = self
             .state
             .borrow_mut()
             .scripts
-            .insert(runtime_source, prepared)
+            .insert(source.clone(), prepared)
             .map_err(CompileFailure::Other)?;
         if self.is_finalized() {
             self.load_script(sid).map_err(CompileFailure::Other)?;
@@ -969,15 +956,9 @@ impl LuauHost {
     /// metadata.
     pub(crate) fn compile_startup_source(&self, source: &Source) -> Result<ScriptId> {
         self.ensure_eval_idle()?;
-        let original = source.as_str().ok_or_else(|| {
-            error::Error::Invalid(format!(
-                "startup source {} is not valid UTF-8",
-                source.display_name()
-            ))
-        })?;
+        let original = source_text(source)?;
         self.typecheck_startup_source(source)?;
         let runtime_source = source_with_text(source, startup_runtime_source(original));
-        let runtime_source = strict_named_source(&runtime_source)?;
         let prepared = self
             .staged_surfaces("compile startup scripts")?
             .script

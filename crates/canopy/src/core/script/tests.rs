@@ -563,10 +563,9 @@ fn tcompile_error_reports_details() {
     let error::Error::Parse(parse) = err else {
         panic!("expected a parse error");
     };
-    // The strict-mode prefix occupies line 1, so the fault is on line 2,
-    // carried as a structured position from the compiler.
+    // The compiler carries the position as a structured field.
     assert!(
-        parse.to_string().contains("(line 2"),
+        parse.to_string().contains("(line 1"),
         "parse error should carry the source line: {parse}"
     );
 }
@@ -874,6 +873,26 @@ fn script_check_positions_refer_to_the_callers_source() -> Result<()> {
                 (diagnostic.line, diagnostic.column),
                 (line, 8),
                 "{source:?}"
+            );
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn regression_an_eval_reports_faults_at_the_callers_lines() -> Result<()> {
+    run_ttree(|c, _, _| {
+        for (directive, line) in [("", 2), ("--!strict\n", 3)] {
+            let typed = format!("{directive}local one = 1\nlocal text: string = one");
+            let outcome = c.eval(EvalRequest::new(typed))?;
+            let lines: Vec<usize> = outcome.diagnostics.iter().map(|d| d.line).collect();
+            assert_eq!(lines, [line], "{:?}", outcome.diagnostics);
+
+            let raises = format!("{directive}local one = 1\nerror(\"boom\")");
+            let error = c.eval(EvalRequest::new(raises))?.result.unwrap_err();
+            assert!(
+                error.to_string().contains(&format!("canopy:{line}: boom")),
+                "{error}"
             );
         }
         Ok(())
