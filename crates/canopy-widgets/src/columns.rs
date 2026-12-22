@@ -17,6 +17,15 @@ use crate::{
     scrollbar::{Scrollbar, ScrollbarGlyphs, edge_track, pane_target},
 };
 
+/// Default bindings exposed through `columns.default_bindings()`.
+const DEFAULT_BINDINGS: &str = r#"
+canopy.keymap({
+    path = "**/columns/**/",
+    { key = "Tab", description = "Next column", action = command.columns.focus_column(1) },
+    { key = "BackTab", description = "Previous column", action = command.columns.focus_column(-1) },
+})
+"#;
+
 /// Panes side by side, each followed by a divider.
 ///
 /// Children are panes with normal child sizing. `Columns` places them in a
@@ -42,6 +51,9 @@ use crate::{
 /// `Columns` owns the scrollbars of its panes, so an enclosing frame draws none
 /// for them. Dividers use `columns/divider`, thumbs `columns/thumb`, and a
 /// thumb a drag holds `columns/thumb/active`.
+///
+/// `columns.default_bindings()` binds Tab and Shift+Tab to the next and the
+/// previous pane.
 pub struct Columns {
     /// Glyph set the divider and thumb below draw with.
     glyphs: ScrollbarGlyphs,
@@ -410,7 +422,8 @@ impl Default for Columns {
 
 impl Register for Columns {
     fn register(setup: &mut Setup) -> Result<()> {
-        setup.add_commands::<Self>()
+        setup.add_commands::<Self>()?;
+        setup.register_default_bindings("columns", DEFAULT_BINDINGS)
     }
 }
 

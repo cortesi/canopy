@@ -48,11 +48,13 @@ fn harness(rows: usize, width: u32, height: u32) -> Result<Harness> {
         .size(width, height)
         .build()
 }
+/// Bind the shared navigation keys and the table's own.
+const KEYS: &str = "nav.default_bindings()\ntable_view.default_bindings()";
 /// Build a harness of `view` that takes the view's default keys.
 fn bound(view: TableView) -> HarnessBuilder<TableView> {
     Harness::builder(view)
         .register::<TableView>()
-        .script("table-keys", "table_view.default_bindings()")
+        .script("table-keys", KEYS)
 }
 fn with<R>(
     h: &mut Harness,
@@ -288,9 +290,7 @@ fn publishing_reconciles_keys_selection_top_row_and_rejects_stale_data() -> Resu
 }
 #[test]
 fn enter_posts_the_keys_of_the_cell_under_the_cursor() -> Result<()> {
-    let mut h = cell_host(4)
-        .script("table-keys", "table_view.default_bindings()")
-        .build()?;
+    let mut h = cell_host(4).script("table-keys", KEYS).build()?;
     for key in ["j", "j", "Right", "Enter"] {
         h.key(Key::parse_spec(key)?)?;
     }
@@ -1024,7 +1024,7 @@ fn missing_keys_clamp_axes_and_clear_empty_selection_membership() -> Result<()> 
 fn header_and_gutter_selection_focus_the_view_for_keyboard_actions() -> Result<()> {
     let mut h = Harness::builder(crate::Container::stack().with_focusable(true))
         .register::<TableView>()
-        .script("table-keys", "table_view.default_bindings()")
+        .script("table-keys", KEYS)
         .size(25, 7)
         .build()?;
     h.canopy.with_root_context(|c| {

@@ -1643,6 +1643,63 @@ fn register_default_bindings_is_idempotent_for_identical_scripts() -> Result<()>
 }
 
 #[test]
+fn every_application_offers_the_shared_navigation_keys() -> Result<()> {
+    let mut canopy = app();
+    assert!(
+        canopy.core.input_map.bindings().is_empty(),
+        "an application takes the keys when it asks for them"
+    );
+    canopy.eval_script("nav.default_bindings()")?;
+    let bound = |canopy: &Canopy| {
+        let bindings = canopy.core.input_map.bindings().iter();
+        bindings
+            .map(|binding| {
+                assert_eq!(binding.tier, BindingTier::Default);
+                assert_eq!(binding.path_filter(), "", "a key applies at every path");
+                (
+                    binding.input.to_string(),
+                    binding.description.clone(),
+                    binding.action.clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = [
+        ("Up", "Up", NavIntent::Up),
+        ("k", "Up", NavIntent::Up),
+        ("Down", "Down", NavIntent::Down),
+        ("j", "Down", NavIntent::Down),
+        ("Left", "Left", NavIntent::Left),
+        ("h", "Left", NavIntent::Left),
+        ("Right", "Right", NavIntent::Right),
+        ("l", "Right", NavIntent::Right),
+        ("PageUp", "Page up", NavIntent::PageUp),
+        ("PageDown", "Page down", NavIntent::PageDown),
+        ("Space", "Page down", NavIntent::PageDown),
+        ("Home", "First", NavIntent::First),
+        ("g", "First", NavIntent::First),
+        ("End", "Last", NavIntent::Last),
+        ("G", "Last", NavIntent::Last),
+    ]
+    .map(|(key, description, nav)| {
+        let key = key::Key::parse_spec(key).expect("a valid key");
+        (
+            key.to_string(),
+            description.to_string(),
+            inputmap::BindingAction::from(nav),
+        )
+    });
+    assert_eq!(bound(&canopy), expected);
+    canopy.eval_script("nav.default_bindings()")?;
+    assert_eq!(
+        bound(&canopy),
+        expected,
+        "a second call binds the same keys"
+    );
+    Ok(())
+}
+
+#[test]
 fn bind_rejects_an_unknown_option_field() {
     let mut canopy = app();
     let error = canopy

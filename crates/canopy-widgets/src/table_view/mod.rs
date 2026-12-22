@@ -34,11 +34,12 @@ use crate::{
 /// Default bindings exposed through `table_view.default_bindings()`.
 ///
 /// They bind at the view's own node, which takes the focus, so they reach a
-/// table wherever it is mounted. The keys that move the cursor alone offer the
-/// navigation intents, and Escape offers [`CLEAR_INTENT`], which a view with
-/// nothing to clear leaves to the nodes around it. The rest run the view's
-/// commands. The bindings are ordinary application records, so an application
-/// can rebind or unbind them like any other.
+/// table wherever it is mounted. The keys that move the cursor as every widget
+/// moves come from `nav.default_bindings()`, except that Home and End here
+/// stay in the row. Escape offers [`CLEAR_INTENT`], which a view with nothing
+/// to clear leaves to the nodes around it. The bindings are ordinary
+/// application records, so an application can rebind or unbind them like any
+/// other.
 const DEFAULT_BINDINGS: &str = r#"
 local cells = command.table_view
 
@@ -47,14 +48,8 @@ local far = 2147483647
 
 canopy.keymap({
     path = "**/table_view/",
-    { key = { "Up", "k" }, description = "Up", action = "canopy.nav.up" },
-    { key = { "Down", "j" }, description = "Down", action = "canopy.nav.down" },
-    { key = { "Left", "h" }, description = "Left", action = "canopy.nav.left" },
-    { key = { "Right", "l" }, description = "Right", action = "canopy.nav.right" },
-    { key = "PageUp", description = "Page up", action = "canopy.nav.page_up" },
-    { key = { "PageDown", "Space" }, description = "Page down", action = "canopy.nav.page_down" },
-    { key = { "g", "ctrl-Home" }, description = "First row", action = "canopy.nav.first" },
-    { key = { "G", "ctrl-End" }, description = "Last row", action = "canopy.nav.last" },
+    { key = "ctrl-Home", description = "First row", action = "canopy.nav.first" },
+    { key = "ctrl-End", description = "Last row", action = "canopy.nav.last" },
     { key = { "0", "Home" }, description = "First column", action = cells.move_cursor(0, -far, false) },
     { key = { "$", "End" }, description = "Last column", action = cells.move_cursor(0, far, false) },
     { key = "Tab", description = "Next cell", action = cells.next_cell(1) },
@@ -188,9 +183,10 @@ impl Widget for TableBody {
 ///
 /// The view itself takes the focus, and the navigation intents move its
 /// cursor. Its keys are bindings, which a host takes with
-/// `table_view.default_bindings()` or replaces with its own. The view reads
-/// keys only while its coordinate prompt is open: the prompt then takes every
-/// key but the Ctrl and Alt chords.
+/// `nav.default_bindings()` for the moves that every widget shares and
+/// `table_view.default_bindings()` for the table's own keys, or replaces with
+/// its own. The view reads keys only while its coordinate prompt is open: the
+/// prompt then takes every key but the Ctrl and Alt chords.
 ///
 /// A host that acts on a cell sets [`TableView::with_on_activate`]. Enter in
 /// those bindings runs [`TableView::activate`].

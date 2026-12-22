@@ -1194,7 +1194,7 @@ mod tests {
 
 declare script_target: {
     choose: (direction: FocusDirection, count: number?) -> number,
-    --- Register this widget's default bindings.
+    --- Bind the default keys of this owner.
     default_bindings: () -> (),
     get: () -> number,
     set: (value: number) -> (),

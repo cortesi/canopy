@@ -452,6 +452,10 @@ mod tests {
         Ok(())
     }
 
+    /// Bind the shared navigation keys, letters and Space among them, on every
+    /// route.
+    const NAVIGATION: &str = "nav.default_bindings()";
+
     #[test]
     fn navigation_intents_scroll_a_view_that_can_move_and_decline_otherwise() -> Result<()> {
         let lines = (0..10)
@@ -460,13 +464,7 @@ mod tests {
             .join("\n");
         let mut harness =
             Harness::builder(SnapshotRoot::new(Text::new(lines).with_focusable(true)))
-                .script(
-                    "nav",
-                    r#"canopy.keymap({
-                    { key = "j", description = "Down", action = "canopy.nav.down" },
-                    { key = "G", description = "Last", action = "canopy.nav.last" },
-                })"#,
-                )
+                .script("nav", NAVIGATION)
                 .size(10, 3)
                 .build()?;
         harness.render()?;
@@ -484,13 +482,6 @@ mod tests {
         assert_eq!(scroll_y(&harness), 7, "a view at its end declines");
         Ok(())
     }
-
-    /// Navigation keys, letters among them, that apply on every route.
-    const NAVIGATION: &str = r#"canopy.keymap({
-        { key = { "j", "Down" }, description = "Down", action = "canopy.nav.down" },
-        { key = { "l", "Right" }, description = "Right", action = "canopy.nav.right" },
-        { key = { "G", "End" }, description = "Last", action = "canopy.nav.last" },
-    })"#;
 
     /// Return the node that would take `key`, and check that a widget takes it.
     fn widget_taking(harness: &Harness, key: impl Into<key::Key>) -> Result<NodeId> {
@@ -517,17 +508,17 @@ mod tests {
             .build()?;
         harness.render()?;
         let editor = harness.find_nodes("**/editor")?[0];
-        for letter in ['j', 'l', 'G'] {
+        for letter in ['j', ' ', 'l', 'G'] {
             assert_eq!(widget_taking(&harness, letter)?, editor);
             harness.key(letter)?;
         }
         harness.render()?;
         assert_eq!(
             harness.with_widget(editor, |editor: &mut Editor| editor.cursor()),
-            TextPosition::new(0, 3),
+            TextPosition::new(0, 4),
         );
         harness.with_widget(editor, |editor: &mut Editor| {
-            assert!(editor.text().starts_with("jlGline number 0\n"));
+            assert!(editor.text().starts_with("j lGline number 0\n"));
         });
         let down = key::Key::from(key::KeyCode::Down);
         assert_eq!(widget_taking(&harness, down)?, editor);
@@ -535,7 +526,7 @@ mod tests {
         harness.render()?;
         assert_eq!(
             harness.with_widget(editor, |editor: &mut Editor| editor.cursor()),
-            TextPosition::new(1, 3),
+            TextPosition::new(1, 4),
             "the arrow moves the caret"
         );
         let scroll = harness
@@ -554,7 +545,7 @@ mod tests {
             .build()?;
         harness.render()?;
         let input = harness.find_nodes("**/input")?[0];
-        for letter in ['j', 'l', 'G'] {
+        for letter in ['j', ' ', 'l', 'G'] {
             assert_eq!(widget_taking(&harness, letter)?, input);
             harness.key(letter)?;
         }
@@ -563,7 +554,7 @@ mod tests {
         harness.key(key::KeyCode::Left)?;
         harness.key('!')?;
         harness.with_widget(input, |input: &mut Input| {
-            assert_eq!(input.value(), "a longer valuejl!G");
+            assert_eq!(input.value(), "a longer valuej l!G");
         });
         Ok(())
     }
@@ -604,14 +595,7 @@ mod tests {
     #[test]
     fn a_scroll_target_takes_the_navigation_its_pane_declines() -> Result<()> {
         let mut harness = Harness::builder(SnapshotRoot::new(ForwardingPane { text: None }))
-            .script(
-                "nav",
-                r#"canopy.keymap({
-                    { key = "j", description = "Down", action = "canopy.nav.down" },
-                    { key = "G", description = "Last", action = "canopy.nav.last" },
-                    { key = "g", description = "First", action = "canopy.nav.first" },
-                })"#,
-            )
+            .script("nav", NAVIGATION)
             .size(10, 3)
             .build()?;
         harness.render()?;

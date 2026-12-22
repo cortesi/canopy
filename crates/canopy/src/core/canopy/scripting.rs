@@ -45,6 +45,29 @@ impl RegisteredScript {
     }
 }
 
+/// Owner name of the shared navigation keys, which every application offers as
+/// `nav.default_bindings()`.
+const NAV_OWNER: &str = "nav";
+
+/// Default bindings of the navigation intents, one set for every widget that
+/// moves.
+///
+/// The bindings have no path, so a binding with a path outranks them at the
+/// same node. A text field keeps its own keys, because the runtime scrolls for
+/// a navigation intent only where the widget would leave the key.
+const NAV_BINDINGS: &str = r#"
+canopy.keymap({
+    { key = { "Up", "k" }, description = "Up", action = "canopy.nav.up" },
+    { key = { "Down", "j" }, description = "Down", action = "canopy.nav.down" },
+    { key = { "Left", "h" }, description = "Left", action = "canopy.nav.left" },
+    { key = { "Right", "l" }, description = "Right", action = "canopy.nav.right" },
+    { key = "PageUp", description = "Page up", action = "canopy.nav.page_up" },
+    { key = { "PageDown", "Space" }, description = "Page down", action = "canopy.nav.page_down" },
+    { key = { "Home", "g" }, description = "First", action = "canopy.nav.first" },
+    { key = { "End", "G" }, description = "Last", action = "canopy.nav.last" },
+})
+"#;
+
 /// Name of the default configuration as a startup source.
 const DEFAULT_CONFIG_NAME: &str = "default_config";
 
@@ -110,7 +133,8 @@ pub struct ScriptState {
     /// Binding targets whose release is deferred until a startup attempt
     /// commits.
     pub(super) deferred_binding_releases: Option<Vec<script::LuauFunctionId>>,
-    /// Registered default binding scripts keyed by owner name.
+    /// Registered default binding scripts keyed by owner name, the shared
+    /// navigation keys among them.
     default_bindings: HashMap<String, RegisteredScript>,
     /// Registered default configuration, which scripts run with
     /// `canopy.default_config()`.
@@ -131,7 +155,10 @@ impl Default for ScriptState {
             module_roots: script::ScriptModuleRoots::default(),
             startup_scripts: Vec::new(),
             deferred_binding_releases: None,
-            default_bindings: HashMap::new(),
+            default_bindings: HashMap::from([(
+                NAV_OWNER.to_string(),
+                RegisteredScript::new(NAV_BINDINGS),
+            )]),
             default_config: None,
             default_config_running: false,
             fixtures: HashMap::new(),

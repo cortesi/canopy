@@ -82,7 +82,8 @@ impl Setup {
     ///
     /// Scripts reach it as `<owner>.default_bindings()`. Registering the same
     /// source again is a no-op; different source for the same owner is an
-    /// error.
+    /// error. Canopy itself registers the owner `nav`, whose script binds the
+    /// shared navigation keys.
     pub fn register_default_bindings(&mut self, owner: &str, script: &str) -> Result<()> {
         if self
             .canopy

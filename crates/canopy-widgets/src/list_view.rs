@@ -1083,14 +1083,7 @@ mod tests {
     fn navigation_intents_move_the_selection() -> Result<()> {
         let mut harness = Harness::builder(List::<Row, i64>::new())
             .register::<List<Row, i64>>()
-            .script(
-                "nav",
-                r#"canopy.keymap({
-                    { key = "j", description = "Down", action = "canopy.nav.down" },
-                    { key = "G", description = "Last", action = "canopy.nav.last" },
-                    { key = "g", description = "First", action = "canopy.nav.first" },
-                })"#,
-            )
+            .script("nav", "nav.default_bindings()")
             .size(20, 10)
             .build()?;
         harness.with_root_widget_context(|list: &mut List<Row, i64>, ctx| {

@@ -11,6 +11,7 @@
 --- - Widget globals such as `root`, `list`, or `editor` are rendered from registered Rust
 ---   commands and expose the command surface for that widget owner.
 --- - `default_bindings()` is rendered on widget globals that registered built-in bindings.
+---   `nav.default_bindings()` binds the shared navigation keys, which move every widget.
 --- - `canopy.fixtures()` lists named reproducible app states that can be applied by automation
 ---   tooling before evaluation.
 --- - `canopy.log()` and `canopy.assert()` support script-driven diagnostics and testing.

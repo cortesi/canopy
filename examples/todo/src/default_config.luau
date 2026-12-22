@@ -11,17 +11,13 @@
 
 function setup()
     root.default_bindings()
+    nav.default_bindings()
 
     canopy.keymap({
         { key = "ctrl-x", description = "Clear text", action = "canopy.clear" },
         { key = "d", description = "Delete item", action = command.todo.delete_item() },
         { key = "a", description = "Add item", action = command.todo.enter_item() },
-        { key = "g", description = "First item", action = command.todo.select_first() },
         { key = "o", description = "Options", action = command.options.open() },
-        { key = { "j", "Down" }, description = "Next item", action = command.todo.select_by(1) },
-        { key = { "k", "Up" }, description = "Previous item", action = command.todo.select_by(-1) },
-        { key = { "Space", "PageDown" }, description = "Page down", action = command.todo.page(1) },
-        { key = "PageUp", description = "Page up", action = command.todo.page(-1) },
         {
             mouse = "ScrollUp",
             description = "Previous item",

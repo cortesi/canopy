@@ -1,12 +1,15 @@
 use canopy::{
-    NodeId,
+    NodeId, Register,
     error::{Error, Result},
+    geom::Size,
+    input::key::Key,
     testing::harness::Harness,
     tree::FocusScope,
 };
 use canopy_widgets::{Columns, List};
 
-use crate::list::{ListEntry, ListGym};
+use super::{Mount, root_harness};
+use crate::list::{ListEntry, ListGym, binding_setup};
 
 /// Build a harness around a registered list gym.
 fn listgym() -> Result<Harness> {
@@ -85,6 +88,43 @@ fn test_harness_script_with_list_navigation() -> Result<()> {
 
     assert!(selected > initial_selected);
 
+    Ok(())
+}
+
+#[test]
+fn the_shared_keys_move_in_a_list_and_between_the_columns() -> Result<()> {
+    let mut harness = root_harness(
+        ListGym::new(),
+        |builder| binding_setup(builder.configure(ListGym::register)),
+        Size::new(80, 24),
+        Mount::Wrap,
+    )?;
+    let state = |harness: &mut Harness| {
+        harness.with_unique(|_: &mut ListGym, ctx| {
+            let lists: Vec<_> = ctx.descendants::<List<ListEntry>>(ctx.node_id()).collect();
+            let focused = lists.iter().position(|list| ctx.is_on_focus_path(*list));
+            let focused = focused.expect("a list has the focus");
+            let row = ctx.with_widget(lists[focused], |list: &List<ListEntry>| {
+                Ok(list.selected_index())
+            })?;
+            Ok((focused, row))
+        })
+    };
+    // The keys reach the list without a click or a Tab.
+    for (key, expected) in [
+        ("j", (0, Some(1))),
+        ("G", (0, Some(9))),
+        ("k", (0, Some(8))),
+        ("g", (0, Some(0))),
+        ("s", (1, Some(0))),
+        ("Down", (1, Some(1))),
+        ("Tab", (0, Some(0))),
+        ("BackTab", (1, Some(1))),
+    ] {
+        harness.key(Key::parse_spec(key)?)?;
+        harness.render()?;
+        assert_eq!(state(&mut harness)?, expected, "after {key}");
+    }
     Ok(())
 }
 

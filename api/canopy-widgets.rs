@@ -866,6 +866,9 @@ impl !Sync for ColumnChart {}
 /// `Columns` owns the scrollbars of its panes, so an enclosing frame draws none
 /// for them. Dividers use `columns/divider`, thumbs `columns/thumb`, and a
 /// thumb a drag holds `columns/thumb/active`.
+///
+/// `columns.default_bindings()` binds Tab and Shift+Tab to the next and the
+/// previous pane.
 #[derive(Default)]
 pub struct Columns {/* private fields */}
 
@@ -1285,6 +1288,9 @@ impl Widget for Dialog {}
 
 /// A line diff with a display layout, a scope, and optional highlighting, or
 /// several such diffs in sections.
+///
+/// `diff_view.default_bindings()` binds `]` and `[` to the next and the
+/// previous change.
 pub struct DiffView {/* private fields */}
 
 impl DiffView {
@@ -1460,8 +1466,9 @@ impl !Sync for DiffView {}
 /// room. In the popup, the arrows, `j` and `k`, and the page keys move the
 /// selection, Enter, Space, or a click on an item chooses it, and Esc or a
 /// press outside the popup closes it and keeps the choice. While the popup is
-/// closed, the dropdown binds no key: an application binds a key to `open`.
-/// A host that acts on a choice sets [`Dropdown::with_on_choose`].
+/// closed, the dropdown takes no key of its own: `dropdown.default_bindings()`
+/// binds Enter and Space to `open`. A host that acts on a choice sets
+/// [`Dropdown::with_on_choose`].
 ///
 /// The dropdown is as wide as its widest label needs, so a choice moves nothing
 /// beside it. A label too wide for the line is cut.
@@ -3918,6 +3925,9 @@ impl Widget for SearchProgress {}
 /// Navigation scrolls the selected row into view after layout. A label too wide
 /// for the view is cut. A host that changes its item set calls
 /// [`Selector::set_items`], which reinstalls both the items and the choice.
+///
+/// `selector.default_bindings()` binds Enter and Space to the choice, and
+/// `nav.default_bindings()` binds the keys that move the selection.
 pub struct Selector<T>
 where
     T: ItemLabel, {/* private fields */}
@@ -4291,6 +4301,11 @@ impl TabBar {
 impl Widget for TabBar {}
 
 /// A read-only, searchable table that flows into its width.
+///
+/// `table_reader.default_bindings()` binds `i`, which selects a cell or ends
+/// the selection, and `L` and `H`, which move over the columns.
+/// `nav.default_bindings()` binds the keys that scroll the reader, or move the
+/// selected cell. The keys of a search belong to the host.
 pub struct TableReader {/* private fields */}
 
 impl TableReader {
@@ -4483,9 +4498,10 @@ impl !Sync for TableReader {}
 ///
 /// The view itself takes the focus, and the navigation intents move its
 /// cursor. Its keys are bindings, which a host takes with
-/// `table_view.default_bindings()` or replaces with its own. The view reads
-/// keys only while its coordinate prompt is open: the prompt then takes every
-/// key but the Ctrl and Alt chords.
+/// `nav.default_bindings()` for the moves that every widget shares and
+/// `table_view.default_bindings()` for the table's own keys, or replaces with
+/// its own. The view reads keys only while its coordinate prompt is open: the
+/// prompt then takes every key but the Ctrl and Alt chords.
 ///
 /// A host that acts on a cell sets [`TableView::with_on_activate`]. Enter in
 /// those bindings runs [`TableView::activate`].
@@ -4812,6 +4828,9 @@ impl !Sync for TableView {}
 ///
 /// An owner that follows the active tab, whether a command or a click changes
 /// it, sets [`Tabs::with_on_select`].
+///
+/// `tabs.default_bindings()` binds Ctrl with Page Down and Page Up to the next
+/// and the previous tab, while focus is within the tabs.
 #[derive(Default)]
 pub struct Tabs {/* private fields */}
 

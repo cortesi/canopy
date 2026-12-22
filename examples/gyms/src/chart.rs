@@ -1388,6 +1388,7 @@ fn styles(p: &Palette, rules: StyleRules<'_>) {
 /// Bindings of the chart gym.
 const DEFAULT_BINDINGS: &str = r#"
 root.default_bindings()
+nav.default_bindings()
 canopy.keymap({
     path = "chart_gym",
     { key = "Tab", description = "Next page", action = command.chart_gym.next_page() },
@@ -1401,12 +1402,6 @@ canopy.keymap({
     { key = "[", description = "First attempt", action = command.chart_gym.timeline_first() },
     { key = "]", description = "Newest attempt", action = command.chart_gym.timeline_newest() },
     { key = "z", description = "Fit the attempts or show one a cell", action = command.chart_gym.toggle_fit() },
-    { key = { "j", "Down" }, description = "Scroll down", action = "canopy.nav.down" },
-    { key = { "k", "Up" }, description = "Scroll up", action = "canopy.nav.up" },
-    { key = { "PageDown", "Space" }, description = "Page down", action = "canopy.nav.page_down" },
-    { key = "PageUp", description = "Page up", action = "canopy.nav.page_up" },
-    { key = { "g", "Home" }, description = "Top", action = "canopy.nav.first" },
-    { key = { "G", "End" }, description = "Bottom", action = "canopy.nav.last" },
 })
 "#;
 

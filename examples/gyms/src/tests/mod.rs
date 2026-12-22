@@ -3,6 +3,7 @@ mod cli;
 mod focus;
 mod frame;
 mod help;
+mod intervals;
 mod list;
 mod markdown;
 mod names;

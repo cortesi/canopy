@@ -206,14 +206,23 @@ widget (List, Selector, PickerList, TableView) moves its selection. Any other
 node on the route whose view can move scrolls, as the wheel does, and a view
 that cannot move declines. A widget that takes the key itself, such as an Editor
 or an Input, keeps it: a letter stays text, and an arrow moves the caret. One
-keymap entry serves every scrollable and cursor widget on the focus route:
+keymap serves every scrollable and cursor widget on the focus route, and
+`nav.default_bindings()` binds it in every application:
 
-```luau
-canopy.keymap({
-    { key = { "j", "Down" }, description = "Down", action = "canopy.nav.down" },
-    { key = "PageDown", description = "Page down", action = "canopy.nav.page_down" },
-})
-```
+| Keys | Intent |
+| --- | --- |
+| Up, `k` | `canopy.nav.up` |
+| Down, `j` | `canopy.nav.down` |
+| Left, `h` | `canopy.nav.left` |
+| Right, `l` | `canopy.nav.right` |
+| Page Up | `canopy.nav.page_up` |
+| Page Down, Space | `canopy.nav.page_down` |
+| Home, `g` | `canopy.nav.first` |
+| End, `G` | `canopy.nav.last` |
+
+These bindings have no path, so a binding with a path wins at the same node. A
+modal that is scoped to its owner admits only bindings with a path inside the
+owner, so a host that wants the keys there binds the intents at such a path.
 
 Scripts and buttons move a List, a Selector, and a PickerList with their commands
 `select_by`, `select_first`, `select_last`, and `page`. `list.activate()`,
@@ -505,7 +514,28 @@ one to another key.
 
 Registered widget default bindings appear as `owner.default_bindings()` in the
 generated API. Calling that helper installs the Rust-registered default binding
-script for that owner.
+script for that owner. The inline widgets register these scripts:
+
+| Script | Keys |
+| --- | --- |
+| `button.default_bindings()` | Enter, Space, and a click activate the button |
+| `selector.default_bindings()` | Enter and Space choose the selected item |
+| `dropdown.default_bindings()` | Enter and Space show the items |
+| `tabs.default_bindings()` | Ctrl+Page Down and Ctrl+Page Up go to the next and the previous tab |
+| `columns.default_bindings()` | Tab and Shift+Tab go to the next and the previous pane |
+| `diff_view.default_bindings()` | `]` and `[` go to the next and the previous change |
+| `table_reader.default_bindings()` | `i` starts or ends the selection of a cell, `L` and `H` move over the columns |
+| `table_view.default_bindings()` | The keys that select, copy, open a cell, and move within a row |
+
+Each script binds under the name of its widget, such as `**/tabs/**/`, so a
+widget that its host mounts under another name does not get the keys. The scripts
+leave out the navigation keys, so a host also calls `nav.default_bindings()`.
+Only `button.default_bindings()` is part of `root.default_bindings()`.
+
+Where two of these paths match the same node with the same key, the later call
+wins. Call the script of an inner widget after that of the widget around it. For
+example, a table in a column keeps its Tab when `table_view.default_bindings()`
+runs after `columns.default_bindings()`.
 
 ### Moving keys
 

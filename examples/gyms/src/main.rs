@@ -95,15 +95,7 @@ pub(crate) fn selectable_entry_styles<'a>(
 /// focus route can move. The wheel scrolls by default.
 pub(crate) const TEXT_SCROLL_BINDINGS: &str = r#"
 root.default_bindings()
-canopy.keymap({
-    { key = "g", description = "Top", action = "canopy.nav.first" },
-    { key = { "j", "Down" }, description = "Scroll down", action = "canopy.nav.down" },
-    { key = { "k", "Up" }, description = "Scroll up", action = "canopy.nav.up" },
-    { key = { "h", "Left" }, description = "Scroll left", action = "canopy.nav.left" },
-    { key = { "l", "Right" }, description = "Scroll right", action = "canopy.nav.right" },
-    { key = { "PageDown", "Space" }, description = "Page down", action = "canopy.nav.page_down" },
-    { key = "PageUp", description = "Page up", action = "canopy.nav.page_up" },
-})
+nav.default_bindings()
 "#;
 
 /// Start demo registration with Root, whose default bindings every gym's

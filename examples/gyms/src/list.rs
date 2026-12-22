@@ -21,6 +21,8 @@ const COLORS: &[&str] = &["red", "blue"];
 /// Default bindings for the list gym demo.
 const DEFAULT_BINDINGS: &str = r#"
 root.default_bindings()
+nav.default_bindings()
+columns.default_bindings()
 
 canopy.keymap({
     path = "list_gym",
@@ -34,23 +36,9 @@ canopy.keymap({
     { key = "a", description = "Add item", action = command.list_gym.add_item() },
     { key = "A", description = "Append item", action = command.list_gym.append_item() },
     { key = "C", description = "Clear list", action = command.list_gym.clear() },
-    { key = "g", description = "First item", action = command.list.select_first() },
-    { key = "G", description = "Last item", action = command.list.select_last() },
     { key = "d", description = "Delete item", action = command.list.delete_selected() },
-    { key = { "j", "Down" }, description = "Next item", action = command.list.select_by(1) },
-    { key = { "k", "Up" }, description = "Previous item", action = command.list.select_by(-1) },
-    { key = { "h", "Left" }, description = "Scroll left", action = "canopy.nav.left" },
-    {
-        key = { "l", "Right" },
-        description = "Scroll right",
-        action = "canopy.nav.right",
-    },
     { key = "s", description = "Add column", action = command.list_gym.add_column() },
     { key = "x", description = "Delete column", action = command.list_gym.delete_column() },
-    { key = "Tab", description = "Next column", action = command.columns.focus_column(1) },
-    { key = "BackTab", description = "Previous column", action = command.columns.focus_column(-1) },
-    { key = { "PageDown", "Space" }, description = "Page down", action = command.list.page(1) },
-    { key = "PageUp", description = "Page up", action = command.list.page(-1) },
 })
 "#;
 
@@ -232,7 +220,10 @@ impl Widget for ListGym {
         let columns = c.add_child(layout, Columns::new())?;
         c.set_layout_override(columns, flex_row(1))?;
         let list = Self::create_column(c)?;
-        c.set_children(columns, vec![list])
+        c.set_children(columns, vec![list])?;
+        // The navigation keys act on the route of the focus, so it starts here.
+        c.focus_first(FocusScope::Node(list))?;
+        Ok(())
     }
 }
 

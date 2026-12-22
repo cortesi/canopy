@@ -26,11 +26,12 @@ const FIRST_ROWS: usize = 64;
 const MAX_ROWS: usize = 256;
 /// Maximum bytes of one copy.
 const COPY_LIMIT: usize = 64 * 1024;
-/// The table's default keys, and the publication controls, scoped to the gym so
-/// plain letters stay local.
+/// The navigation keys, the table's default keys, and the publication controls,
+/// scoped to the gym so plain letters stay local.
 /// Presentation toggles share one which-key menu, as in the Markdown gym.
 const BINDINGS: &str = r#"
 root.default_bindings()
+nav.default_bindings()
 table_view.default_bindings()
 canopy.keymap({
     path = "table_gym",

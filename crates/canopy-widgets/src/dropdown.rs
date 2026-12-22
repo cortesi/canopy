@@ -31,6 +31,21 @@ const GLYPHS: (&str, &str) = ("  ", "✓ ");
 /// The keys of the popup.
 const BINDINGS: FrameworkBindingGroup = FrameworkBindingGroup::new("dropdown");
 
+/// Default bindings exposed through `dropdown.default_bindings()`.
+///
+/// They open the closed dropdown, and the popup binds its own keys. Escape has
+/// no binding here, so it reaches the host while the popup is closed.
+const DEFAULT_BINDINGS: &str = r#"
+canopy.keymap({
+    path = "**/dropdown/**/",
+    {
+        key = { "Enter", "Space" },
+        description = "Show the items",
+        action = command.dropdown.open(),
+    },
+})
+"#;
+
 /// A choice of one item, which shows on one line.
 ///
 /// The line shows the chosen item, and [`Dropdown::open`] or a click shows all
@@ -38,8 +53,9 @@ const BINDINGS: FrameworkBindingGroup = FrameworkBindingGroup::new("dropdown");
 /// room. In the popup, the arrows, `j` and `k`, and the page keys move the
 /// selection, Enter, Space, or a click on an item chooses it, and Esc or a
 /// press outside the popup closes it and keeps the choice. While the popup is
-/// closed, the dropdown binds no key: an application binds a key to `open`.
-/// A host that acts on a choice sets [`Dropdown::with_on_choose`].
+/// closed, the dropdown takes no key of its own: `dropdown.default_bindings()`
+/// binds Enter and Space to `open`. A host that acts on a choice sets
+/// [`Dropdown::with_on_choose`].
 ///
 /// The dropdown is as wide as its widest label needs, so a choice moves nothing
 /// beside it. A label too wide for the line is cut.
@@ -250,6 +266,7 @@ where
 {
     fn register(setup: &mut Setup) -> Result<()> {
         setup.add_commands::<Self>()?;
+        setup.register_default_bindings("dropdown", DEFAULT_BINDINGS)?;
         DropdownPopup::register(setup)
     }
 }
@@ -513,12 +530,7 @@ mod tests {
                     { mouse = { "LeftDown", "RightDown" }, description = "Click", action = command.host.click() },
                     { key = "Esc", description = "Leave", action = command.host.escape() },
                 })
-                canopy.bind({
-                    path = "dropdown",
-                    key = "Enter",
-                    description = "Open",
-                    action = command.dropdown.open(),
-                })
+                dropdown.default_bindings()
                 "#,
             )
             .size(16, 8)
@@ -681,7 +693,8 @@ mod tests {
         assert_eq!(posted(&mut harness), ["three", "one"]);
         assert_eq!(chosen(&mut harness), Some(0));
 
-        harness.key(KeyCode::Enter)?;
+        harness.key(' ')?;
+        assert!(is_open(&harness));
         harness.key(' ')?;
         assert!(!is_open(&harness));
         assert_eq!(
@@ -1046,20 +1059,7 @@ mod tests {
             .register::<Dropdown<&'static str>>()
             .script(
                 "keys",
-                r#"
-                canopy.bind({
-                    path = "selector",
-                    key = "Enter",
-                    description = "Choose",
-                    action = command.selector.choose(),
-                })
-                canopy.bind({
-                    path = "dropdown",
-                    key = "Enter",
-                    description = "Open",
-                    action = command.dropdown.open(),
-                })
-                "#,
+                "selector.default_bindings()\ndropdown.default_bindings()",
             )
             .size(16, 8)
             .build()?;

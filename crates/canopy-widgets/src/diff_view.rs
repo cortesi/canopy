@@ -501,8 +501,20 @@ impl Stack {
     }
 }
 
+/// Default bindings exposed through `diff_view.default_bindings()`.
+const DEFAULT_BINDINGS: &str = r#"
+canopy.keymap({
+    path = "**/diff_view/**/",
+    { key = "]", description = "Next change", action = command.diff_view.next_change() },
+    { key = "[", description = "Previous change", action = command.diff_view.prev_change() },
+})
+"#;
+
 /// A line diff with a display layout, a scope, and optional highlighting, or
 /// several such diffs in sections.
+///
+/// `diff_view.default_bindings()` binds `]` and `[` to the next and the
+/// previous change.
 pub struct DiffView {
     /// What the view shows, in display order. A view of one diff holds one
     /// untitled section.
@@ -1636,7 +1648,8 @@ impl Searchable for DiffView {
 
 impl Register for DiffView {
     fn register(setup: &mut Setup) -> Result<()> {
-        setup.add_commands::<Self>()
+        setup.add_commands::<Self>()?;
+        setup.register_default_bindings("diff_view", DEFAULT_BINDINGS)
     }
 }
 

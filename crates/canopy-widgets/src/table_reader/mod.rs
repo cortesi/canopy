@@ -125,10 +125,38 @@ enum Reveal {
     Row(usize),
 }
 
+/// Default bindings exposed through `table_reader.default_bindings()`.
+///
+/// Escape has no binding here, so it reaches the host whether or not the
+/// reader selects a cell.
+const DEFAULT_BINDINGS: &str = r#"
+canopy.keymap({
+    path = "**/table_reader/**/",
+    {
+        key = "i",
+        description = "Cell cursor",
+        action = function()
+            if table_reader.interacting() then
+                table_reader.leave_interact()
+            else
+                table_reader.interact()
+            end
+        end,
+    },
+    { key = "L", description = "Next column", action = command.table_reader.shift_columns(1) },
+    { key = "H", description = "Previous column", action = command.table_reader.shift_columns(-1) },
+})
+"#;
+
 /// Style role of the selected cell.
 const CURSOR: &str = "table/cursor";
 
 /// A read-only, searchable table that flows into its width.
+///
+/// `table_reader.default_bindings()` binds `i`, which selects a cell or ends
+/// the selection, and `L` and `H`, which move over the columns.
+/// `nav.default_bindings()` binds the keys that scroll the reader, or move the
+/// selected cell. The keys of a search belong to the host.
 pub struct TableReader {
     /// The table shown.
     data: Arc<TableData>,
@@ -753,7 +781,8 @@ impl Searchable for TableReader {
 impl Register for TableReader {
     fn register(setup: &mut Setup) -> Result<()> {
         setup.widget_styles(style_rules);
-        setup.add_commands::<Self>()
+        setup.add_commands::<Self>()?;
+        setup.register_default_bindings("table_reader", DEFAULT_BINDINGS)
     }
 }
 

@@ -50,17 +50,26 @@ canopy.keymap({
     { key = "s", description = "source", action = command.markdown.copy_source() },
 })
 
--- Navigation of the reader and its rendered view.
+-- Navigation of the reader, its rendered view, and the table that an inspector
+-- shows. An inspector is a scoped modal, which admits only bindings with a path,
+-- so the keys of nav.default_bindings() do not reach its table.
 canopy.keymap({
-    path = { "**/markdown/", "**/markdown_rendered/" },
+    path = { "**/markdown/", "**/markdown_rendered/", "**/markdown_inspector/**/table_view/**/" },
     { key = { "Up", "k" }, description = "Up", action = "canopy.nav.up" },
     { key = { "Down", "j" }, description = "Down", action = "canopy.nav.down" },
     { key = { "Left", "h" }, description = "Left", action = "canopy.nav.left" },
     { key = { "Right", "l" }, description = "Right", action = "canopy.nav.right" },
     { key = "PageUp", description = "Page up", action = "canopy.nav.page_up" },
     { key = { "PageDown", "Space" }, description = "Page down", action = "canopy.nav.page_down" },
-    { key = { "Home", "g" }, description = "First", action = "canopy.nav.first" },
-    { key = { "End", "G" }, description = "Last", action = "canopy.nav.last" },
+    { key = "g", description = "First", action = "canopy.nav.first" },
+    { key = "G", description = "Last", action = "canopy.nav.last" },
+})
+-- The path of the inspector's table would outrank the table's own Home and End,
+-- which go to the ends of a row, so only the reader takes these two.
+canopy.keymap({
+    path = { "**/markdown/", "**/markdown_rendered/" },
+    { key = "Home", description = "First", action = "canopy.nav.first" },
+    { key = "End", description = "Last", action = "canopy.nav.last" },
 })
 
 -- The block editor's ctrl-x drops the edit before the editor reads the key,

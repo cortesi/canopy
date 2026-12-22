@@ -15,8 +15,8 @@ use canopy_widgets::image;
 use super::{
     resources::RESOURCE_TOTAL,
     test_support::{
-        Readers, answer, builder, drain_resources, reader, serve, service, settle, take_follows,
-        take_jumps, take_resources,
+        Readers, answer, builder, drain_resources, press, reader, serve, service, settle,
+        take_follows, take_jumps, take_resources,
     },
     *,
 };
@@ -3487,6 +3487,37 @@ fn a_table_inspector_keeps_the_matches_across_publications() {
     settle(&mut harness, &manual);
     assert!(harness.with_root_widget(|reader: &mut Markdown| reader.inspector.is_some()));
     assert!(harness.tbuf().contains_text_style("needle", &current));
+}
+
+#[test]
+fn the_reader_binds_the_keys_of_the_table_that_it_inspects() {
+    let text = "| A | B | C |\n| --- | --- | --- |\n| a | b | c |\n| d | e | f |\n| g | h | i |\n";
+    let (mut harness, manual) = fixture(text, ViewType::Rendered, false);
+    harness.canopy.set_screen_size(Size::new(60, 20)).unwrap();
+    settle(&mut harness, &manual);
+    harness
+        .with_root_widget_context(|reader: &mut Markdown, ctx| reader.activate(ctx))
+        .unwrap();
+    service(&mut harness);
+    for (key, cell) in [
+        ("j", (1, 0)),
+        ("l", (1, 1)),
+        ("G", (2, 1)),
+        // The table's own keys take the ends of a row.
+        ("End", (2, 2)),
+        ("Home", (2, 0)),
+        ("Up", (1, 0)),
+        ("Right", (1, 1)),
+        ("g", (0, 1)),
+        ("Space", (2, 1)),
+        ("ctrl-Home", (0, 1)),
+    ] {
+        press(&mut harness, key);
+        let cursor = harness
+            .with_unique(|table: &mut TableView, _| Ok(table.cursor_index()))
+            .unwrap();
+        assert_eq!(cursor, Some(cell), "after {key}");
+    }
 }
 
 #[test]

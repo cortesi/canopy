@@ -57,6 +57,15 @@ impl TabsLook {
     }
 }
 
+/// Default bindings exposed through `tabs.default_bindings()`.
+const DEFAULT_BINDINGS: &str = r#"
+canopy.keymap({
+    path = "**/tabs/**/",
+    { key = "ctrl-PageDown", description = "Next tab", action = command.tabs.cycle(1) },
+    { key = "ctrl-PageUp", description = "Previous tab", action = command.tabs.cycle(-1) },
+})
+"#;
+
 /// A row of tabs over a set of pages, one page visible at a time.
 ///
 /// Each page is a child node. Tabs hides every page but the active one. When a
@@ -74,6 +83,9 @@ impl TabsLook {
 ///
 /// An owner that follows the active tab, whether a command or a click changes
 /// it, sets [`Tabs::with_on_select`].
+///
+/// `tabs.default_bindings()` binds Ctrl with Page Down and Page Up to the next
+/// and the previous tab, while focus is within the tabs.
 pub struct Tabs {
     /// The tabs, in bar order.
     tabs: Vec<Tab>,
@@ -409,7 +421,8 @@ impl Default for Tabs {
 
 impl Register for Tabs {
     fn register(setup: &mut Setup) -> Result<()> {
-        setup.add_commands::<Self>()
+        setup.add_commands::<Self>()?;
+        setup.register_default_bindings("tabs", DEFAULT_BINDINGS)
     }
 }
 

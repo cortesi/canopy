@@ -31,6 +31,10 @@ use canopy_widgets::{
 /// Default bindings for the style gym demo.
 const DEFAULT_BINDINGS: &str = r#"
 root.default_bindings()
+nav.default_bindings()
+selector.default_bindings()
+dropdown.default_bindings()
+tabs.default_bindings()
 
 canopy.keymap({
     path = "stylegym/",
@@ -43,12 +47,6 @@ canopy.keymap({
     path = "stylegym/",
     { key = "m", description = "Show modal", action = command.stylegym.show_modal() },
     { key = "Esc", description = "Hide modal", action = command.stylegym.hide_modal() },
-    { key = { "l", "Right", "]" }, description = "Next tab", action = command.stylegym.next_tab(1) },
-    {
-        key = { "h", "Left", "[" },
-        description = "Previous tab",
-        action = command.stylegym.next_tab(-1),
-    },
     { key = "1", description = "Palette tab", action = command.stylegym.show_tab(0) },
     { key = "2", description = "Rules tab", action = command.stylegym.show_tab(1) },
     { key = "3", description = "Widgets tab", action = command.stylegym.show_tab(2) },
@@ -56,39 +54,22 @@ canopy.keymap({
     { key = "5", description = "Text tab", action = command.stylegym.show_tab(4) },
 })
 
+-- These bind at every node of the gym, so that a page wider than its pane
+-- changes the tab with h and l too, and does not scroll sideways.
+canopy.keymap({
+    path = "stylegym/**/",
+    { key = { "l", "Right", "]" }, description = "Next tab", action = command.stylegym.next_tab(1) },
+    {
+        key = { "h", "Left", "[" },
+        description = "Previous tab",
+        action = command.stylegym.next_tab(-1),
+    },
+})
+
 canopy.keymap({
     path = "style_sheet",
-    { key = { "j", "Down" }, description = "Scroll down", action = "canopy.nav.down" },
-    { key = { "k", "Up" }, description = "Scroll up", action = "canopy.nav.up" },
     { key = { "H", "shift-Left" }, description = "Scroll left", action = "canopy.nav.left" },
     { key = { "L", "shift-Right" }, description = "Scroll right", action = "canopy.nav.right" },
-    { key = { "PageDown", "Space" }, description = "Page down", action = "canopy.nav.page_down" },
-    { key = "PageUp", description = "Page up", action = "canopy.nav.page_up" },
-})
-
-canopy.keymap({
-    path = "text_samples",
-    { key = { "j", "Down" }, description = "Scroll down", action = "canopy.nav.down" },
-    { key = { "k", "Up" }, description = "Scroll up", action = "canopy.nav.up" },
-    { key = { "PageDown", "Space" }, description = "Page down", action = "canopy.nav.page_down" },
-    { key = "PageUp", description = "Page up", action = "canopy.nav.page_up" },
-})
-
-canopy.keymap({
-    path = "dropdown",
-    { key = { "Enter", "Space" }, description = "Choose theme", action = command.dropdown.open() },
-})
-
-canopy.keymap({
-    path = "selector",
-    phase = "before_widget",
-    {
-        key = { "Space", "Enter" },
-        description = "Choose effect",
-        action = command.selector.choose(),
-    },
-    { key = { "j", "Down" }, description = "Next effect", action = command.selector.select_by(1) },
-    { key = { "k", "Up" }, description = "Previous effect", action = command.selector.select_by(-1) },
 })
 "#;
 

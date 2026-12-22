@@ -1,7 +1,8 @@
 use canopy::{
-    Register, commands::ArgValue, desktop::Clip, error::Result, geom::Size,
+    Register, commands::ArgValue, desktop::Clip, error::Result, geom::Size, input::key::Key,
     testing::harness::Harness,
 };
+use canopy_widgets::TableView;
 
 use super::{Mount, root_harness};
 use crate::table::{TableGym, binding_setup};
@@ -36,6 +37,31 @@ fn table_gym_has_no_per_cell_nodes_and_survives_tiny_layouts() -> Result<()> {
     ] {
         harness.canopy.set_screen_size(size)?;
         harness.render()?;
+    }
+    Ok(())
+}
+#[test]
+fn the_shared_keys_move_the_cursor_of_the_table() -> Result<()> {
+    let mut harness = gym()?;
+    let cursor = |harness: &mut Harness| {
+        harness.with_unique(|table: &mut TableView, _| Ok(table.cursor_index()))
+    };
+    let last = harness
+        .with_unique(|table: &mut TableView, _| Ok(table.table().data().columns().len()))?
+        - 1;
+    for (key, expected) in [
+        ("j", (1, 0)),
+        ("Right", (1, 1)),
+        ("k", (0, 1)),
+        ("Down", (1, 1)),
+        ("g", (0, 1)),
+        // The table's own keys take the ends of a row.
+        ("End", (0, last)),
+        ("Home", (0, 0)),
+    ] {
+        harness.key(Key::parse_spec(key)?)?;
+        harness.render()?;
+        assert_eq!(cursor(&mut harness)?, Some(expected), "after {key}");
     }
     Ok(())
 }

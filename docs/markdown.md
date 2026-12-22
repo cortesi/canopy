@@ -18,13 +18,20 @@ it prepares nothing when it shows again at the same width.
 Registration binds no keys. The reader's keys are a Luau script, which a host's
 configuration runs with `markdown.default_bindings()`, or replaces with keymaps
 of its own. The script is `crates/canopy-markdown/src/widget/bindings.luau`, and
-it lists every key that this document names. It also runs
-`table_view.default_bindings()`, which binds the keys of every TableView, in an
-inspector or on its own. A host that writes its own keymaps calls that script
-itself, and calls it before it binds a key of an inspector: at a table, the later
-of the two bindings wins. For the same reason, a host that runs
-`markdown.default_bindings()` does not run the table's script again, which would
-take `y` from the inspector's copy menu. The other keys of an inspector, apart
+it lists every key that this document names. It binds the navigation keys of the
+reader and of the table that an inspector shows, because an inspector does not
+admit the keys of `nav.default_bindings()`, which have no path. A TableView that
+a host mounts on its own takes them from `nav.default_bindings()`.
+
+The script also runs `table_view.default_bindings()`, which binds the other keys
+of every TableView, in an inspector or on its own. A host that writes its own
+keymaps calls that script itself, and calls it before it binds a key of an
+inspector: at a table, the later of the two bindings wins. For the same reason, a
+host that runs `markdown.default_bindings()` does not run the table's script
+again, which would take `y` from the inspector's copy menu. A host with its own
+keymaps also binds the navigation intents at
+`**/markdown_inspector/**/table_view/**/`, but not for Home and End, which the
+table's script gives to the ends of a row. The other keys of an inspector, apart
 from its `y` and its copy menu, belong to its framework group, and bind at
 registration. `ready()` reports whether the active view has caught up with
 accepted input, geometry, and search. The outgoing view remains usable during

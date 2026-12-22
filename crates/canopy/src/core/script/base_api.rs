@@ -2614,7 +2614,7 @@ pub(super) fn build_owner_modules(
                         commands::declaration::FunctionSignature::new(),
                     ),
                 )
-                .doc("Register this widget's default bindings."),
+                .doc("Bind the default keys of this owner."),
                 move |scope: &Scope<'_>, _args: MultiValue<'_>| {
                     run_default_bindings_in_scope(scope, &owner)?;
                     Ok(MultiValue::new())

@@ -21,11 +21,10 @@ const ENTRY_HEIGHT: u32 = 1 + ENTRY_PADDING * 2;
 /// Default bindings for the intervals demo.
 const DEFAULT_BINDINGS: &str = r#"
 root.default_bindings()
+nav.default_bindings()
 canopy.keymap({
     path = "intervals",
     { key = "a", description = "Add item", action = command.intervals.add_item() },
-    { key = "g", description = "First item", action = command.list.select_first() },
-    { key = { "j", "Down" }, description = "Next item", action = command.list.select_by(1) },
     {
         mouse = "ScrollDown",
         description = "Next item",
@@ -33,7 +32,6 @@ canopy.keymap({
             list.select_by(1)
         end,
     },
-    { key = { "k", "Up" }, description = "Previous item", action = command.list.select_by(-1) },
     {
         mouse = "ScrollUp",
         description = "Previous item",
@@ -42,8 +40,6 @@ canopy.keymap({
         end,
     },
     { key = "d", description = "Delete item", action = command.list.delete_selected() },
-    { key = { "PageDown", "Space" }, description = "Page down", action = command.list.page(1) },
-    { key = "PageUp", description = "Page up", action = command.list.page(-1) },
 })
 "#;
 

@@ -1032,10 +1032,14 @@ another action. The commands of a table run after the widget, unless the table
 has `before_widget()`. A table that binds Escape binds it to the action that
 closes the modal, declines it, or goes back.
 
-An inline widget, such as Button or Root, keeps a default-binding script at the
-application tier instead. The keys of the answers of an `Answers` row depend on
-their labels, so the row accepts them itself rather than as bindings, and help
-does not list them.
+An inline widget, such as Button, Selector, or TableView, keeps a default-binding
+script at the application tier instead, as Root does. Its script binds the keys
+that are its own, and `nav.default_bindings()` binds the shared navigation keys
+for all of them. The script of a widget leaves out a key whose command would be
+disabled in a common state, such as Escape on a closed Dropdown: a disabled
+command keeps its key, so the host would not get it. The keys of the answers of
+an `Answers` row depend on their labels, so the row accepts them itself rather
+than as bindings, and help does not list them.
 
 `Confirm`, `Menu`, and `Picker` open their own modal. Each has an `open` function
 that takes the widget, the owner of the modal, and a request, and returns the
@@ -1171,12 +1175,14 @@ notice, unless it is fatal; see [Notices](#notices).
 
 Widget activation is a command like any other. `Button::activate` posts the
 action of the button, and `button.default_bindings()` binds unmodified
-`LeftDown`, `Enter`, and `Space` to it under `**/button/**/`, so a click
-anywhere on a button resolves to it. The records are
-ordinary application bindings that a configuration can replace or unbind.
-`root.default_bindings()` installs them. A modal that admits only framework
-groups admits none of them, so a widget used there ships activation in its own
-group, as `Answers` does.
+`LeftDown`, `Enter`, and `Space` to it under `**/button/**/`, so a click anywhere
+on a button resolves to it. The records are ordinary application bindings that a
+configuration can replace or unbind. `root.default_bindings()` installs them.
+Selector, Dropdown, Tabs, Columns, DiffView, TableReader, and TableView each have
+such a script for their own keys, which a host calls. `nav.default_bindings()`,
+which core registers, binds the keys of the navigation intents that all of them
+share. A modal that admits only framework groups admits none of them, so a widget
+used there ships activation in its own group, as `Answers` does.
 
 A modal normally opens inside its owner. A modal in the overlay layer, a
 child of the root that `Context::add_modal` adds hidden, may instead open

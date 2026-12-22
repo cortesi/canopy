@@ -24,6 +24,18 @@ use crate::{
 /// The glyphs a selector draws before an unchosen and the chosen item.
 const CHOICE_GLYPHS: (&str, &str) = ("( ) ", "(•) ");
 
+/// Default bindings exposed through `selector.default_bindings()`.
+const DEFAULT_BINDINGS: &str = r#"
+canopy.keymap({
+    path = "**/selector/**/",
+    {
+        key = { "Enter", "Space" },
+        description = "Choose the selected item",
+        action = command.selector.choose(),
+    },
+})
+"#;
+
 /// A single-choice widget that shows every item.
 ///
 /// The selection is the cursor that navigation moves; [`Selector::choose`]
@@ -35,6 +47,9 @@ const CHOICE_GLYPHS: (&str, &str) = ("( ) ", "(•) ");
 /// Navigation scrolls the selected row into view after layout. A label too wide
 /// for the view is cut. A host that changes its item set calls
 /// [`Selector::set_items`], which reinstalls both the items and the choice.
+///
+/// `selector.default_bindings()` binds Enter and Space to the choice, and
+/// `nav.default_bindings()` binds the keys that move the selection.
 pub struct Selector<T>
 where
     T: ItemLabel,
@@ -228,7 +243,8 @@ where
     T: ItemLabel + 'static,
 {
     fn register(setup: &mut Setup) -> Result<()> {
-        setup.add_commands::<Self>()
+        setup.add_commands::<Self>()?;
+        setup.register_default_bindings("selector", DEFAULT_BINDINGS)
     }
 }
 
