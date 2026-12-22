@@ -662,6 +662,49 @@ impl CommandMeta {
         }
     }
 
+    /// Render the constructor of a callback of this command.
+    ///
+    /// The event gives the last user parameter, and the host binds the ones
+    /// before it. A command that takes none makes a callback of an event that
+    /// carries nothing.
+    fn callback_builder_tokens(&self) -> proc_macro2::TokenStream {
+        let builder_ident = syn::Ident::new(
+            &format!("callback_{}", self.name),
+            proc_macro2::Span::call_site(),
+        );
+        let accessor = self.accessor_ident();
+        let mut bound = self.user_params();
+        let (value, event) = match bound.pop() {
+            Some(ParamMeta { ty, name, .. }) => (
+                quote! { #ty },
+                quote! {
+                    |value: #ty| Some((#name, ::canopy::commands::ToArgValue::to_arg_value(value)))
+                },
+            ),
+            None => (quote! { () }, quote! { |()| None }),
+        };
+        let names = bound.iter().map(|param| &param.name);
+        let idents: Vec<&syn::Ident> = bound.iter().map(|param| &param.user_ident).collect();
+        let types = bound.iter().map(|param| &param.ty);
+        // A name of its own scope, which a parameter of the command can share.
+        let ctx = syn::Ident::new("ctx", Span::mixed_site());
+        let vis = self.generated_vis();
+        quote! {
+            #[doc = "Build a callback on the node of `ctx`. The event gives the last user argument."]
+            #vis fn #builder_ident(
+                #ctx: &dyn ::canopy::ViewContext,
+                #(#idents: #types),*
+            ) -> ::canopy::commands::Callback<#value> {
+                ::canopy::commands::Callback::new(
+                    #ctx,
+                    Self::#accessor(),
+                    [#((#names, ::canopy::commands::ToArgValue::to_arg_value(#idents))),*],
+                    #event,
+                )
+            }
+        }
+    }
+
     /// Render the checked immutable target adapter for an eligibility method.
     ///
     /// A hook that takes the command's user parameters gets them decoded from
@@ -723,6 +766,7 @@ impl CommandMeta {
             self.spec_const_tokens(),
             self.accessor_tokens(),
             self.call_builder_tokens(),
+            self.callback_builder_tokens(),
             self.status_tokens(),
         ]
         .into_iter()

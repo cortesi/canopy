@@ -14,8 +14,8 @@
 //! configuration directory, and a factory that every launch mode shares.
 
 use canopy::{
-    Canopy, Register, Widget,
-    commands::{CommandCall, CommandNode, CommandSpec},
+    Canopy, Register, ViewContext, Widget,
+    commands::{Callback, CommandCall, CommandNode, CommandSpec},
 };
 use canopy_mcp::{AppFactory, ConfigHome};
 
@@ -35,6 +35,9 @@ impl Hello {
 impl Hello {
     /// Build a positional call with typed user arguments.
     pub fn call_bump(delta: i32) -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_bump(ctx: &dyn ViewContext) -> Callback<i32>;
 
     /// Return the command spec for this command.
     pub fn spec_bump() -> &'static CommandSpec;

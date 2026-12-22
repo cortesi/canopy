@@ -24,7 +24,7 @@ use std::{
 
 use canopy::{
     Context, NodeId, Point, Rect, Register, Setup, TypedId, ViewContext, Widget,
-    commands::{ArgValue, CommandCall, CommandNode, CommandSpec, ScriptEnum, Variant},
+    commands::{ArgValue, Callback, CommandCall, CommandNode, CommandSpec, ScriptEnum, Variant},
     input::NavIntent,
     layout::ScrollOp,
     render::Render,
@@ -692,6 +692,152 @@ impl Markdown {
 
     /// Build a positional call with typed user arguments.
     pub fn call_view_type() -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_accepted_revision(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_action_status(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_activate(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_append_block(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_apply_edit(
+        ctx: &dyn ViewContext,
+        epoch: u64,
+        from: usize,
+        to: usize,
+    ) -> Callback<String>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_block_open(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_blocks_locked(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_checkpoint_block(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_clear_search(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_commit_block(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_copy_item(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_copy_source(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_delete_block(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_discard_block(ctx: &dyn ViewContext) -> Callback<bool>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_dismiss_inspector(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_displayed_revision(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_edit_block(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_epoch(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_escape(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_focus_block(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_follow(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_follow_state(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_inspect_source(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_interact(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_lock_blocks(ctx: &dyn ViewContext) -> Callback<Option<String>>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_next_object(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_object_window(ctx: &dyn ViewContext, offset: usize) -> Callback<usize>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_ready(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_requested_view_type(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_resources_pending(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_retry(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_return_from_jump(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_search_changed(ctx: &dyn ViewContext) -> Callback<String>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_search_matches(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_search_next(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_search_pending(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_search_position(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_search_window(ctx: &dyn ViewContext, offset: usize) -> Callback<usize>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_block_at(ctx: &dyn ViewContext) -> Callback<usize>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_text(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_set_mode(ctx: &dyn ViewContext) -> Callback<Mode>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_set_view_type(ctx: &dyn ViewContext) -> Callback<ViewType>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_start_search(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_state(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_submit_search(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_toggle_view_type(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_view_type(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Return the command spec for this command.
     pub fn spec_accepted_revision() -> &'static CommandSpec;

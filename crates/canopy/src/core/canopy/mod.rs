@@ -24,6 +24,8 @@ use super::{
 
 mod builder;
 pub use builder::{CanopyBuilder, ScriptTrust};
+#[cfg(test)]
+mod callback_tests;
 mod motion;
 pub use motion::MotionSettings;
 #[cfg(test)]

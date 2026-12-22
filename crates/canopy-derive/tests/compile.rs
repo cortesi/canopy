@@ -1,5 +1,5 @@
-//! Compile-time contracts for generated command calls, eligibility hooks,
-//! script records and enums, and intent names.
+//! Compile-time contracts for generated command calls and callbacks,
+//! eligibility hooks, script records and enums, and intent names.
 
 #[cfg(test)]
 mod tests {
@@ -7,6 +7,7 @@ mod tests {
     fn command_value_and_intent_types() {
         let cases = trybuild::TestCases::new();
         cases.compile_fail("tests/ui/typed_call_wrong_type.rs");
+        cases.compile_fail("tests/ui/callback_wrong_type.rs");
         cases.compile_fail("tests/ui/status_mutable_receiver.rs");
         cases.compile_fail("tests/ui/status_wrong_return.rs");
         cases.compile_fail("tests/ui/status_wrong_params.rs");

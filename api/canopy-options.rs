@@ -28,7 +28,7 @@ use std::{
 
 use canopy::{
     Context, Register, ViewContext, Widget,
-    commands::{ArgValue, CommandCall, CommandNode, CommandSpec, ScriptEnum, Variant},
+    commands::{ArgValue, Callback, CommandCall, CommandNode, CommandSpec, ScriptEnum, Variant},
     render::Glyphs,
     runtime::NodeWakeHandle,
 };
@@ -478,6 +478,42 @@ impl Options {
 
     /// Build a positional call with typed user arguments.
     pub fn call_toggle(path: String) -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_clear(ctx: &dyn ViewContext) -> Callback<String>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_close(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_cycle(ctx: &dyn ViewContext, path: String) -> Callback<Option<i64>>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_get(ctx: &dyn ViewContext) -> Callback<String>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_is_open(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_open(ctx: &dyn ViewContext, path: Option<String>) -> Callback<Option<bool>>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_revert(ctx: &dyn ViewContext) -> Callback<Option<String>>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_save(ctx: &dyn ViewContext) -> Callback<Scope>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_set(ctx: &dyn ViewContext, path: String) -> Callback<ArgValue>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_set_default(ctx: &dyn ViewContext, path: String) -> Callback<ArgValue>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_source(ctx: &dyn ViewContext) -> Callback<String>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_toggle(ctx: &dyn ViewContext) -> Callback<String>;
 
     /// Return the command spec for this command.
     pub fn spec_clear() -> &'static CommandSpec;

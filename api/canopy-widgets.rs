@@ -24,7 +24,7 @@ use std::{
 use canopy::{
     Canopy, ChangeOutcome, Child, Context, EventOutcome, Line, NodeId, Point, Rect, Register,
     Setup, Size, TypedId, ViewContext, Widget,
-    commands::{CommandCall, CommandNode, CommandSpec, ScriptEnum, ToArgValue, Variant},
+    commands::{Callback, CommandCall, CommandNode, CommandSpec, ScriptEnum, ToArgValue, Variant},
     input::{FrameworkBindingGroup, Intent, ModalToken, NavIntent, mouse::MouseEvent},
     layout::{
         Align, Edges, Layout, RevealAlign, ScrollAxis, ScrollDirection, ScrollMark, ScrollOp, View,
@@ -164,6 +164,12 @@ impl Answers {
 
     /// Build a positional call with typed user arguments.
     pub fn call_give(index: usize) -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_focus(ctx: &dyn ViewContext) -> Callback<FocusDirection>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_give(ctx: &dyn ViewContext) -> Callback<usize>;
 
     /// Return the command spec for this command.
     pub fn spec_focus() -> &'static CommandSpec;
@@ -532,6 +538,9 @@ impl Button {
     /// Build a positional call with typed user arguments.
     pub fn call_press() -> CommandCall;
 
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_press(ctx: &dyn ViewContext) -> Callback<()>;
+
     /// Return the command spec for this command.
     pub fn spec_press() -> &'static CommandSpec;
 }
@@ -689,6 +698,21 @@ impl ColumnChart {
     /// Build a positional call with typed user arguments.
     pub fn call_cursor_to(column: usize) -> CommandCall;
 
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_cursor_by(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_cursor_first(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_cursor_label(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_cursor_newest(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_cursor_to(ctx: &dyn ViewContext) -> Callback<usize>;
+
     /// Return the command spec for this command.
     pub fn spec_cursor_by() -> &'static CommandSpec;
 
@@ -838,6 +862,9 @@ impl Columns {
     /// Build a positional call with typed user arguments.
     pub fn call_focus_column(delta: i32) -> CommandCall;
 
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_focus_column(ctx: &dyn ViewContext) -> Callback<i32>;
+
     /// Return the command spec for this command.
     pub fn spec_focus_column() -> &'static CommandSpec;
 }
@@ -951,6 +978,15 @@ impl Confirm {
 
     /// Build a positional call with typed user arguments.
     pub fn call_focus(direction: FocusDirection) -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_answer(ctx: &dyn ViewContext) -> Callback<usize>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_decline(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_focus(ctx: &dyn ViewContext) -> Callback<FocusDirection>;
 
     /// Return the command spec for this command.
     pub fn spec_answer() -> &'static CommandSpec;
@@ -1247,6 +1283,12 @@ impl DiffView {
     /// Build a positional call with typed user arguments.
     pub fn call_prev_change() -> CommandCall;
 
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_next_change(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_prev_change(ctx: &dyn ViewContext) -> Callback<()>;
+
     /// Return the command spec for this command.
     pub fn spec_next_change() -> &'static CommandSpec;
 
@@ -1446,6 +1488,27 @@ where
     /// Build a positional call with typed user arguments.
     pub fn call_toggle() -> CommandCall;
 
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_cancel(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_confirm(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_page(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_by(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_first(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_last(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_toggle(ctx: &dyn ViewContext) -> Callback<()>;
+
     /// Return the command spec for this command.
     pub fn spec_cancel() -> &'static CommandSpec;
 
@@ -1547,6 +1610,33 @@ impl Editor {
 
     /// Build a positional call with typed user arguments.
     pub fn call_undo() -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_clear_search(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_insert(ctx: &dyn ViewContext) -> Callback<String>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_move_cursor(ctx: &dyn ViewContext) -> Callback<FocusDirection>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_redo(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_search(ctx: &dyn ViewContext) -> Callback<String>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_search_matches(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_search_next(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_search_position(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_undo(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Return the command spec for this command.
     pub fn spec_clear_search() -> &'static CommandSpec;
@@ -1925,6 +2015,18 @@ impl ImageView {
     /// Build a positional call with typed user arguments.
     pub fn call_zoom(dir: ZoomDirection) -> CommandCall;
 
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_cycle_tier(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_fit(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_pan(ctx: &dyn ViewContext) -> Callback<ScrollDirection>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_zoom(ctx: &dyn ViewContext) -> Callback<ZoomDirection>;
+
     /// Return the command spec for this command.
     pub fn spec_cycle_tier() -> &'static CommandSpec;
 
@@ -2062,6 +2164,27 @@ impl Input {
 
     /// Build a positional call with typed user arguments.
     pub fn call_right() -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_backspace(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_delete(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_end(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_home(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_insert(ctx: &dyn ViewContext) -> Callback<String>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_left(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_right(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Return the command spec for this command.
     pub fn spec_backspace() -> &'static CommandSpec;
@@ -2320,6 +2443,33 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
 
     /// Build a positional call with typed user arguments.
     pub fn call_toggle() -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_check_all(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_clear(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_clear_checks(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_delete_selected(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_page(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_by(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_first(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_last(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_toggle(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Return the command spec for this command.
     pub fn spec_check_all() -> &'static CommandSpec;
@@ -2624,6 +2774,12 @@ impl MenuList {
     /// Build a positional call with typed user arguments.
     pub fn call_cancel() -> CommandCall;
 
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_activate(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_cancel(ctx: &dyn ViewContext) -> Callback<()>;
+
     /// Return the command spec for this command.
     pub fn spec_activate() -> &'static CommandSpec;
 
@@ -2824,6 +2980,12 @@ where
     /// Build a positional call with typed user arguments.
     pub fn call_cancel() -> CommandCall;
 
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_accept(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_cancel(ctx: &dyn ViewContext) -> Callback<()>;
+
     /// Return the command spec for this command.
     pub fn spec_accept() -> &'static CommandSpec;
 
@@ -3015,6 +3177,36 @@ where
 
     /// Build a positional call with typed user arguments.
     pub fn call_start_filter() -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_clear_filter(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_filter(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_page(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_by(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_first(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_last(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_selected_name(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_set_filter(ctx: &dyn ViewContext) -> Callback<String>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_shown_count(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_start_filter(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Return the command spec for this command.
     pub fn spec_clear_filter() -> &'static CommandSpec;
@@ -3220,6 +3412,45 @@ impl Root {
 
     /// Build a positional call with typed user arguments.
     pub fn call_toggle_notices() -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_focus(ctx: &dyn ViewContext) -> Callback<FocusDirection>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_focus_app(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_help_escape(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_hide_help(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_hide_inspector(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_hide_notices(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_quit(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_show_help(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_show_inspector(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_show_notices(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_toggle_help(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_toggle_inspector(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_toggle_notices(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Return the command spec for this command.
     pub fn spec_focus() -> &'static CommandSpec;
@@ -3512,6 +3743,21 @@ where
 
     /// Build a positional call with typed user arguments.
     pub fn call_select_last() -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_choose(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_page(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_by(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_first(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_last(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Return the command spec for this command.
     pub fn spec_choose() -> &'static CommandSpec;
@@ -3863,6 +4109,36 @@ impl TableReader {
     /// Build a positional call with typed user arguments.
     pub fn call_shift_columns(delta: i32) -> CommandCall;
 
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_clear_search(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_interact(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_interacting(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_leave_interact(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_move_cursor(ctx: &dyn ViewContext, rows: i32) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_search_matches(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_search_next(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_search_position(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_selected_text(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_shift_columns(ctx: &dyn ViewContext) -> Callback<i32>;
+
     /// Return the command spec for this command.
     pub fn spec_clear_search() -> &'static CommandSpec;
 
@@ -4059,6 +4335,54 @@ impl TableView {
 
     /// Build a positional call with typed user arguments.
     pub fn call_select_row() -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_activate(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_clear_selection(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_coordinate_prompt(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_copy_all(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_copy_cell(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_copy_current(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_copy_rows(ctx: &dyn ViewContext) -> Callback<bool>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_copy_selection(ctx: &dyn ViewContext) -> Callback<bool>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_cursor_position(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_goto(ctx: &dyn ViewContext, row: usize) -> Callback<usize>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_move_cursor(ctx: &dyn ViewContext, rows: i32, columns: i32) -> Callback<bool>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_next_cell(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_page(ctx: &dyn ViewContext, delta: i32) -> Callback<bool>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_all(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_column(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_row(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Return the command spec for this command.
     pub fn spec_activate() -> &'static CommandSpec;
@@ -4289,6 +4613,12 @@ impl Tabs {
 
     /// Build a positional call with typed user arguments.
     pub fn call_select(index: usize) -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_cycle(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select(ctx: &dyn ViewContext) -> Callback<usize>;
 
     /// Return the command spec for this command.
     pub fn spec_cycle() -> &'static CommandSpec;

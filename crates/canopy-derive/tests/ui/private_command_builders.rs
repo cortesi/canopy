@@ -13,4 +13,5 @@ mod app {
 fn main() {
     let _ = app::App::call_secret();
     let _ = app::App::spec_secret();
+    let _ = app::App::callback_secret;
 }

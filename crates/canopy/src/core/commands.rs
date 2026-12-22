@@ -941,6 +941,130 @@ impl CommandCall {
     }
 }
 
+/// A command of a host that takes the event of a widget.
+///
+/// A widget holds one for each event that it reports. The event carries one
+/// value of type `T`, or nothing for `Callback<()>`.
+/// [`derive_commands`](macro@crate::derive_commands) makes the constructor
+/// `callback_<command>`, so a command that takes another value does not
+/// compile. The command runs on exactly the node whose context made the
+/// callback.
+pub struct Callback<T> {
+    /// The command.
+    id: CommandId,
+    /// The node that made the callback, which takes the calls.
+    host: NodeId,
+    /// The arguments that the host gave, by parameter name.
+    bound: BTreeMap<String, ArgValue>,
+    /// Encode the value of an event under the name of the parameter that takes
+    /// it. `None` leaves it out.
+    event: EventArg<T>,
+}
+
+/// How a callback makes an argument of the value of an event.
+type EventArg<T> = fn(T) -> Option<(&'static str, ArgValue)>;
+
+impl<T> Clone for Callback<T> {
+    fn clone(&self) -> Self {
+        Self {
+            id: self.id,
+            host: self.host,
+            bound: self.bound.clone(),
+            event: self.event,
+        }
+    }
+}
+
+impl<T> fmt::Debug for Callback<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Callback")
+            .field("id", &self.id)
+            .field("host", &self.host)
+            .field("bound", &self.bound)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<T> Callback<T> {
+    /// Make a callback of `command` on the node of `ctx`. The derived
+    /// constructors call this.
+    ///
+    /// Debug builds panic when that node does not own the command, which is a
+    /// mistake of the host. In release builds `Context::post` refuses the calls
+    /// of such a callback.
+    #[doc(hidden)]
+    pub fn new<const N: usize>(
+        ctx: &dyn ViewContext,
+        command: &'static CommandSpec,
+        bound: [(&str, ArgValue); N],
+        event: EventArg<T>,
+    ) -> Self {
+        let host = ctx.node_id();
+        debug_assert!(
+            CommandResolver::for_target(ctx.core(), CommandTarget::Exact(host)).has_target(command),
+            "{}",
+            misplaced_callback(ctx.core(), host, command)
+        );
+        Self {
+            id: command.id,
+            host,
+            bound: bound
+                .into_iter()
+                .map(|(name, value)| (name.to_string(), value))
+                .collect(),
+            event,
+        }
+    }
+
+    /// Return the call that delivers `value` to the host. The widget posts it,
+    /// asks for its status, or dispatches it.
+    #[must_use]
+    pub fn call(&self, value: T) -> CommandCall {
+        let mut args = self.bound.clone();
+        args.extend((self.event)(value).map(|(name, value)| (name.to_string(), value)));
+        CommandCall {
+            id: self.id,
+            args: CommandArgs::Named(args),
+            target: Some(CommandTarget::Exact(self.host)),
+        }
+    }
+}
+
+impl Callback<()> {
+    /// Take an event of any type for a command that does not need its value.
+    /// The value is dropped, and no call carries it.
+    #[must_use]
+    pub fn without_value<T>(self) -> Callback<T> {
+        Callback {
+            id: self.id,
+            host: self.host,
+            bound: self.bound,
+            event: |_| None,
+        }
+    }
+}
+
+/// Say why the calls of a callback of `command` would not run on `node`, and
+/// what to do about it.
+fn misplaced_callback(core: &Core, node: NodeId, command: &CommandSpec) -> String {
+    let made = format!(
+        "callback {} made in the context of {}",
+        command.id,
+        core.node_path_label(node)
+    );
+    let exact = CommandResolver::for_target(core, CommandTarget::Exact(node));
+    if let Err(error @ CommandError::UnregisteredType { .. }) = checked_resolution(&exact, command)
+    {
+        return format!("{made}: {error}");
+    }
+    let host = CommandResolver::for_target(core, CommandTarget::From(node))
+        .resolve(command)
+        .map(|owner| core.node_path_label(owner.resolution.target()))
+        .map(|path| format!(", {path}"))
+        .unwrap_or_default();
+    format!("{made}, which does not own it; make it with the context of its host{host}")
+}
+
 /// Static metadata for a command return type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandReturnSpec {

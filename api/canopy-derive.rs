@@ -48,11 +48,18 @@ pub fn command(
 /// Generate command metadata and wrappers for `#[command]` methods in an impl
 /// block.
 ///
-/// Each command gets a `spec_*` accessor for its `CommandSpec` and a `call_*`
-/// builder with typed user parameters. Both have the method's visibility.
-/// Builders omit context and injected parameters. A context parameter is
-/// `&dyn canopy::Context`, `&mut dyn canopy::Context`, or, for a read,
-/// `&dyn canopy::ViewContext`.
+/// Each command gets a `spec_*` accessor for its `CommandSpec`, a `call_*`
+/// builder with typed user parameters, and a `callback_*` builder. All have the
+/// method's visibility. Builders omit context and injected parameters. A
+/// context parameter is `&dyn canopy::Context`, `&mut dyn canopy::Context`, or,
+/// for a read, `&dyn canopy::ViewContext`.
+///
+/// The `callback_*` builder makes a `canopy::commands::Callback`, which a host
+/// gives to a widget for one of its events. The event gives the last user
+/// parameter, whose type is the type of the callback, or `()` for a command
+/// without one. The builder takes the context of the host, as
+/// `&dyn canopy::ViewContext`, and then the other user parameters.
+///
 /// `#[command(enabled = "method")]` adds a read-only eligibility hook. The
 /// method takes `&self` and `&dyn canopy::ViewContext`, then either nothing or
 /// every user parameter of the command in order, and returns

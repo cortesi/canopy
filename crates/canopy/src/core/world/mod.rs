@@ -384,7 +384,7 @@ impl Core {
     }
 
     /// Return a path label suitable for diagnostics.
-    fn node_path_label(&self, node_id: NodeId) -> String {
+    pub(crate) fn node_path_label(&self, node_id: NodeId) -> String {
         if !self.nodes.contains_key(node_id) {
             return "<missing>".into();
         }

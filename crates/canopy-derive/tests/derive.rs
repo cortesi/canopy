@@ -7,8 +7,9 @@ mod tests {
     use canopy::{
         self, Canopy, CanopyBuilder, Context, ViewContext, Widget,
         commands::{
-            ArgValue, CommandArgs, CommandError, CommandNode, CommandParamKind, CommandRequirement,
-            CommandReturnSpec, CommandStatus,
+            ArgValue, Callback, CommandArgs, CommandError, CommandNode, CommandParamKind,
+            CommandRequirement, CommandReturnSpec, CommandStatus, CommandType, FromArgValue,
+            ToArgValue,
         },
         error::{Error, Result},
         input::{Event, mouse::MouseEvent},
@@ -43,8 +44,6 @@ mod tests {
 
     #[test]
     fn a_record_encodes_a_recursive_value() {
-        use canopy::commands::ToArgValue;
-
         let tree = TreeRecord {
             label: "root".into(),
             children: vec![TreeRecord {
@@ -422,6 +421,36 @@ mod tests {
 
     impl<N> Widget for Bar<N> where N: Widget {}
 
+    /// A widget whose command takes a value of its type parameter.
+    struct Holder<T> {
+        value: Option<T>,
+    }
+
+    #[derive_commands]
+    impl<T> Holder<T>
+    where
+        T: ToArgValue + FromArgValue + CommandType + 'static,
+    {
+        /// Takes parameters of the names that the generated code uses.
+        #[command]
+        fn hold(&mut self, ctx: bool, value: T) {
+            self.value = ctx.then_some(value);
+        }
+    }
+
+    #[test]
+    fn a_callback_takes_the_type_of_the_last_user_parameter() {
+        let _: fn(&dyn ViewContext) -> Callback<()> = Foo::callback_a;
+        let _: fn(&dyn ViewContext) -> Callback<isize> = Foo::callback_f_core_isize;
+        // The runtime gives the injected parameters, wherever they stand.
+        let _: fn(&dyn ViewContext) -> Callback<Option<String>> = Eligible::callback_update;
+        let _: fn(&dyn ViewContext, usize) -> Callback<Option<String>> = Rows::callback_pick;
+        let _: fn(&dyn ViewContext, String, String, String) -> Callback<String> =
+            Collision::callback_bindings;
+        let _: fn(&dyn ViewContext) -> Callback<()> = Bar::<Foo>::callback_a;
+        let _: fn(&dyn ViewContext, bool) -> Callback<u32> = Holder::<u32>::callback_hold;
+    }
+
     fn assert_spec_a_metadata() {
         let spec_a = Foo::spec_a();
         assert_eq!(spec_a.id.0, "foo::a");
@@ -528,6 +557,7 @@ mod tests {
     fn conditional_commands_drop_absent_methods() {
         assert_eq!(ConditionalApp::commands().len(), 1);
         let _ = ConditionalApp::call_present(3);
+        let _ = ConditionalApp::callback_present;
         let _ = ConditionalApp::spec_present();
     }
 

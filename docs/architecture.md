@@ -29,7 +29,7 @@ and `rgb!`. Everything else lives in the module that owns its concept:
 | `canopy::render` | `Render` (including `Render::spans` and `Render::spans_over`), `RenderBackend`, `NopBackend`, `TermBuf`, `Cell`, `RenderLimits`, and `cursor` |
 | `canopy::runtime` | `TurnInput`, `TurnOutcome`, `TurnError`, published frames (`FrameId`, `FrameSnapshot`, `NodeSnapshot`, `WidgetSemantics`), polls and wakes (`PollLifetime`, `NodeWakeHandle`), background work (`Watch`, `wake_channel`, `request_slot`), and notices |
 | `canopy::script` | Evaluation (`EvalRequest`, `EvalTicket`, `EvalOutcome`), automation, the script journal, trust, and fixtures |
-| `canopy::commands` | Command metadata, calls (`CommandCall::with_arg`), and arguments |
+| `canopy::commands` | Command metadata, calls (`CommandCall::with_arg`), typed callbacks (`Callback`), and arguments |
 | `canopy::style` | Style maps, `PartialStyle`, colors, effects, shared part `roles`, and `themes` with its `Palette` |
 | `canopy::desktop` | The clipboard and the browser: `Clip`, the `Desktop` service, and the `DesktopLog` |
 | `canopy::text` | Styled text (`Span`, `SpanLine`), `width`, `cell_width`, truncation (`Truncate`), word wrapping (`wrap`, `wrap_with`, `WrapOptions`), grapheme slicing, and grapheme iteration (`graphemes`, `grapheme_indices`), which skips Unicode segmentation between ASCII characters |
@@ -382,6 +382,24 @@ accept and cancel, a list's activation, and a terminal's exit.
 
 `Context::dispatch` stays synchronous. A command that needs a result, or that
 must see its effect at once, dispatches. A notification posts.
+
+A `Callback<T>` is a command of a host that takes an event which carries a `T`.
+The host gives it to the widget, and the widget posts `callback.call(value)`.
+`derive_commands` makes a constructor `callback_<command>` for each command,
+beside `call_<command>`. The event gives the last user argument of the command,
+so the type of that parameter is `T`, and a command that takes another type does
+not compile. The constructor takes the context of the host and the arguments
+before the last. A command without a user parameter makes a `Callback<()>`.
+`Callback::without_value` turns that into a callback for any event, and drops
+the value.
+
+The calls of a callback name each argument as the command does, so a widget
+never states a name. They run on exactly the node whose context made the
+callback, also when the node is hidden or outside the open modal. That node must
+own the command. The context that `with_widget_mut` passes to its closure
+belongs to the widget that it changes, so a host makes the callback before the
+call. A debug build panics where a callback is made in the wrong context, and
+names both nodes. In a release build, `post` refuses its calls.
 
 `remove_after_dispatch` and `close_modal` remain the tools for a callback that
 ends its own subtree. A posted command borrows its target while it runs. It can

@@ -15,3 +15,12 @@ error[E0624]: associated function `spec_secret` is private
 ...
 15 |     let _ = app::App::spec_secret();
    |                       ^^^^^^^^^^^ private associated function
+
+error[E0624]: associated function `callback_secret` is private
+  --> tests/ui/private_command_builders.rs:16:23
+   |
+ 6 |     #[derive_commands]
+   |     ------------------ private associated function defined here
+...
+16 |     let _ = app::App::callback_secret;
+   |                       ^^^^^^^^^^^^^^^ private associated function

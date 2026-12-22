@@ -77,7 +77,7 @@ pub struct CommandMeta {
     /// Command name (snake_case).
     pub(crate) name: String,
     /// Visibility of the command method, which the generated accessor and
-    /// call builder share.
+    /// builders share.
     pub(crate) vis: syn::Visibility,
     /// Owner type name.
     pub(crate) owner: String,

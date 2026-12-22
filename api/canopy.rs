@@ -1260,6 +1260,45 @@ pub mod commands {
 
     impl ToArgValue for ArgValue {}
 
+    /// A command of a host that takes the event of a widget.
+    ///
+    /// A widget holds one for each event that it reports. The event carries one
+    /// value of type `T`, or nothing for `Callback<()>`.
+    /// [`derive_commands`](macro@crate::derive_commands) makes the constructor
+    /// `callback_<command>`, so a command that takes another value does not
+    /// compile. The command runs on exactly the node whose context made the
+    /// callback.
+    #[derive(Clone, Debug)]
+    pub struct Callback<T> {/* private fields */}
+
+    impl Callback<()> {
+        /// Take an event of any type for a command that does not need its value.
+        /// The value is dropped, and no call carries it.
+        #[must_use]
+        pub fn without_value<T>(self) -> Callback<T>;
+    }
+
+    impl<T> Callback<T> {
+        /// Return the call that delivers `value` to the host. The widget posts it,
+        /// asks for its status, or dispatches it.
+        #[must_use]
+        pub fn call(&self, value: T) -> CommandCall;
+
+        /// Make a callback of `command` on the node of `ctx`. The derived
+        /// constructors call this.
+        ///
+        /// Debug builds panic when that node does not own the command, which is a
+        /// mistake of the host. In release builds `Context::post` refuses the calls
+        /// of such a callback.
+        #[doc(hidden)]
+        pub fn new<const N: usize>(
+            ctx: &dyn ViewContext,
+            command: &'static CommandSpec,
+            bound: [(&str, ArgValue); N],
+            event: fn(_: T) -> Option<(&'static str, ArgValue)>,
+        ) -> Self;
+    }
+
     /// Erased argument check signature.
     ///
     /// The check applies the arity bounds and parameter conversions of the
