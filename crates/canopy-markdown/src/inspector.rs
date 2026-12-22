@@ -29,7 +29,7 @@ use canopy_widgets::{
     Container, TableView, Text,
     editor::{LineNumbers, WrapMode},
     regex_search::SearchQuery,
-    table::{CellKey, PreparedTable, TableEvent, TableOverlay, TableViewOptions},
+    table::{CellKey, PreparedTable, TableCell, TableOverlay, TableViewOptions},
 };
 
 use crate::{
@@ -917,28 +917,30 @@ impl MarkdownInspector {
         }
         Ok(())
     }
-    /// Prepare the detail of each cell that the table activated.
-    fn drain_table(&mut self, ctx: &mut dyn Context) -> Result<()> {
-        let Some(table) = self.stage.table() else {
+    /// Open the detail of an activated table cell. The table calls this.
+    ///
+    /// It does nothing for a cell that the table does not have, or while a
+    /// detail shows in place of the table.
+    #[command]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "command arguments are owned values"
+    )]
+    pub fn open_cell(&mut self, ctx: &mut dyn Context, cell: CellKey) -> Result<()> {
+        let Stage::Table {
+            table,
+            detail: Detail::None | Detail::Loading(_),
+        } = self.stage
+        else {
             return Ok(());
         };
-        for _ in 0..EVENT_COUNT {
-            let event = ctx.update(table, |table: &mut TableView| table.take_events(1).pop())?;
-            let Some(TableEvent::Activate { cell, .. }) = event else {
-                break;
-            };
-            let text = ctx.with_widget(table, |table: &TableView| {
-                Ok(table
-                    .table()
-                    .data()
-                    .cell(&cell)
-                    .map(|cell| cell.shared_text()))
-            })?;
-            if let Some(text) = text {
-                self.open_detail(ctx, text)?;
-            }
+        let text = ctx.with_widget(table, |table: &TableView| {
+            Ok(table.table().data().cell(&cell).map(TableCell::shared_text))
+        })?;
+        match text {
+            Some(text) => self.open_detail(ctx, text),
+            None => Ok(()),
         }
-        Ok(())
     }
     /// Submit a pinned cell value for asynchronous source-reader preparation.
     fn open_detail(&mut self, ctx: &mut dyn Context, text: Arc<str>) -> Result<()> {
@@ -1063,20 +1065,14 @@ impl Widget for Inspector {
             }
             InspectorContent::Source { snapshot } => Some(snapshot),
             InspectorContent::Table { table } => {
-                let table = ctx.add_child(
-                    reader_parent,
-                    TableView::new(
-                        table,
-                        TableViewOptions {
-                            copy_bytes: self.copy_limit,
-                            ..TableViewOptions::default()
-                        },
-                    ),
-                )?;
-                ctx.update(table, |table: &mut TableView| {
-                    table.set_event_wake(self.wake.clone().expect("mounted wake"));
-                    table.set_row_numbers(self.row_numbers);
-                })?;
+                let options = TableViewOptions {
+                    row_numbers: self.row_numbers,
+                    copy_bytes: self.copy_limit,
+                    ..TableViewOptions::default()
+                };
+                let table =
+                    TableView::new(table, options).with_on_activate(Self::callback_open_cell(ctx));
+                let table = ctx.add_child(reader_parent, table)?;
                 self.stage = Stage::Table {
                     table,
                     detail: Detail::None,
@@ -1124,7 +1120,6 @@ impl Widget for Inspector {
             ctx.remove_after_dispatch(ctx.node_id())?;
             return Ok(None);
         }
-        self.drain_table(ctx)?;
         if let Some(result) = self.lane.as_ref().and_then(WorkHandle::take_completed) {
             if let Some(lane) = &self.lane {
                 lane.acknowledge(None);
@@ -2177,6 +2172,45 @@ mod table_tests {
         harness.canopy.turn(TurnInput::Prepare)?;
         harness.key(KeyCode::Esc)?;
         assert!(handle.take_events(4).is_empty());
+        manual.run_until_idle();
+        harness.canopy.turn(TurnInput::Prepare)?;
+        assert!(harness.find_nodes("**/markdown_source/")?.is_empty());
+        harness.key(KeyCode::Esc)?;
+        assert_eq!(handle.take_events(4), vec![InspectorEvent::Close]);
+        Ok(())
+    }
+    #[test]
+    fn only_a_cell_of_a_shown_table_opens_a_detail() -> Result<()> {
+        let (mut harness, _, handle, manual) = fixture(InspectorContent::Table {
+            table: prepared("table", 1, "cell"),
+        })?;
+        let gone = CellKey {
+            row: "gone".into(),
+            column: "column".into(),
+        };
+        harness.with_unique(|inspector: &mut Inspector, ctx| inspector.open_cell(ctx, gone))?;
+        assert!(harness.canopy.with_root_context(|ctx| handle.ready(ctx))?);
+        assert!(!manual.run_next(), "the table has no such cell");
+
+        harness.key(KeyCode::Enter)?;
+        assert!(manual.run_next());
+        harness.canopy.turn(TurnInput::Prepare)?;
+        harness.with_unique(|table: &mut TableView, ctx| table.activate(ctx))?;
+        assert!(harness.canopy.with_root_context(|ctx| handle.ready(ctx))?);
+        assert!(!manual.run_next(), "the detail hides the table");
+        assert_eq!(harness.find_nodes("**/markdown_source/")?.len(), 1);
+        Ok(())
+    }
+    #[test]
+    fn escape_in_the_turn_of_enter_cancels_the_detail_and_keeps_the_table() -> Result<()> {
+        let (mut harness, _, handle, manual) = fixture(InspectorContent::Table {
+            table: prepared("table", 1, "cell"),
+        })?;
+        harness.script("canopy.send_key('Enter')\ncanopy.send_key('Escape')")?;
+        assert!(
+            handle.take_events(4).is_empty(),
+            "the detail takes the first escape"
+        );
         manual.run_until_idle();
         harness.canopy.turn(TurnInput::Prepare)?;
         assert!(harness.find_nodes("**/markdown_source/")?.is_empty());

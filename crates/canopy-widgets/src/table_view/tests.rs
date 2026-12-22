@@ -60,6 +60,69 @@ fn with<R>(
 ) -> Result<R> {
     h.with_root_widget_context(f)
 }
+/// Holds a table, and records the keys of each activated cell.
+struct CellHost {
+    /// The table to mount.
+    table: Arc<PreparedTable>,
+    /// Keys of each activated cell.
+    opened: Vec<CellKey>,
+    /// Keys that the second command took.
+    replaced: Vec<CellKey>,
+    /// Whether the host refuses activations.
+    refuse: bool,
+}
+#[derive_commands]
+impl CellHost {
+    /// Record the keys of an activated cell.
+    #[command(enabled = "admits")]
+    fn open(&mut self, cell: CellKey) {
+        self.opened.push(cell);
+    }
+    /// Refuse activations when the host is told to.
+    fn admits(&self, _ctx: &dyn ViewContext) -> Result<CommandStatus> {
+        Ok(if self.refuse {
+            CommandStatus::Disabled("the host refuses".into())
+        } else {
+            CommandStatus::Enabled
+        })
+    }
+    /// Take the keys of an activated cell in place of the first command.
+    #[command]
+    fn replaced(&mut self, cell: CellKey) {
+        self.replaced.push(cell);
+    }
+}
+impl Widget for CellHost {
+    fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
+        let table = TableView::new(self.table.clone(), Default::default())
+            .with_on_activate(Self::callback_open(ctx));
+        ctx.add_child(ctx.node_id(), table)?;
+        Ok(())
+    }
+}
+/// Build a host of a table of `rows` rows, which binds no keys.
+fn cell_host(rows: usize) -> HarnessBuilder<CellHost> {
+    Harness::builder(CellHost {
+        table: table("d", 1, rows),
+        opened: Vec::new(),
+        replaced: Vec::new(),
+        refuse: false,
+    })
+    .configure(|setup| setup.add_commands::<CellHost>())
+    .register::<TableView>()
+    .size(25, 7)
+}
+/// Return the keys of the cells that the host's first command took.
+fn opened(h: &mut Harness) -> Vec<CellKey> {
+    h.with_root_widget(|host: &mut CellHost| host.opened.clone())
+}
+/// Return the keys of a cell.
+fn cell(row: &str, column: &str) -> CellKey {
+    CellKey {
+        row: row.into(),
+        column: column.into(),
+    }
+}
 /// Return each text copied so far, oldest first.
 fn copied(h: &Harness) -> Vec<&str> {
     let log = h.canopy.desktop_log();
@@ -224,12 +287,99 @@ fn publishing_reconciles_keys_selection_top_row_and_rejects_stale_data() -> Resu
     Ok(())
 }
 #[test]
-fn queue_and_copy_limits_are_atomic_and_activation_is_revision_addressed() -> Result<()> {
+fn enter_posts_the_keys_of_the_cell_under_the_cursor() -> Result<()> {
+    let mut h = cell_host(4)
+        .script("table-keys", "table_view.default_bindings()")
+        .build()?;
+    for key in ["j", "j", "Right", "Enter"] {
+        h.key(Key::parse_spec(key)?)?;
+    }
+    assert_eq!(opened(&mut h), [cell("r2", "b")]);
+    for key in [":", "4", ",", "1", "Enter"] {
+        h.key(Key::parse_spec(key)?)?;
+    }
+    assert_eq!(opened(&mut h).len(), 1, "the open prompt takes its Enter");
+    h.key(KeyCode::Enter)?;
+    assert_eq!(opened(&mut h)[1..], [cell("r3", "a")]);
+    Ok(())
+}
+#[test]
+fn an_activation_names_the_cell_that_was_under_the_cursor() -> Result<()> {
+    let mut h = cell_host(4).build()?;
+    h.with_unique(|v: &mut TableView, c| {
+        v.goto(c, 4, 3)?;
+        v.activate(c)?;
+        // The rows change before the posted activation runs.
+        v.publish(c, table("d", 2, 1))
+    })?;
+    assert_eq!(opened(&mut h), [cell("r3", "c")]);
+    Ok(())
+}
+#[test]
+fn a_table_posts_for_its_command_and_not_for_its_host() -> Result<()> {
+    let mut h = cell_host(4).build()?;
+    h.with_unique(|v: &mut TableView, c| {
+        v.set_cursor(c, &cell("r1", "b"))?;
+        v.publish(c, table("d", 2, 4))
+    })?;
+    assert_eq!(opened(&mut h), [], "the host changed the table");
+    h.with_unique(|v: &mut TableView, c| v.activate(c))?;
+    assert_eq!(opened(&mut h), [cell("r1", "b")]);
+
+    h.with_root_widget_context(|_: &mut CellHost, c| {
+        let replaced = CellHost::callback_replaced(c);
+        c.with_unique_descendant(|v: &mut TableView, _| {
+            v.set_on_activate(replaced);
+            Ok(())
+        })
+    })?;
+    h.with_unique(|v: &mut TableView, c| v.activate(c))?;
+    h.with_unique(|v: &mut TableView, c| {
+        v.publish(c, table("d", 3, 0))?;
+        v.activate(c)
+    })?;
+    h.with_root_widget(|host: &mut CellHost| {
+        assert_eq!(host.opened.len(), 1, "a new callback replaces the old one");
+        assert_eq!(
+            host.replaced,
+            [cell("r1", "b")],
+            "a table without cells posts nothing"
+        );
+    });
+    Ok(())
+}
+#[test]
+fn the_status_of_an_activation_is_that_of_the_host() -> Result<()> {
+    let mut h = cell_host(4).build()?;
+    let disabled = |reason: &str| CommandStatus::Disabled(reason.into());
+    let status = |h: &mut Harness| {
+        h.with_unique(|v: &mut TableView, c| {
+            let status = v.activate_status(c)?;
+            assert_eq!(v.semantics(c)?.activation_status, Some(status.clone()));
+            Ok(status)
+        })
+    };
+    assert_eq!(status(&mut h)?, CommandStatus::Enabled);
+    h.with_root_widget(|host: &mut CellHost| host.refuse = true);
+    assert_eq!(status(&mut h)?, disabled("the host refuses"));
+    h.with_unique(|v: &mut TableView, c| v.publish(c, table("d", 2, 0)))?;
+    assert_eq!(status(&mut h)?, disabled("the table has no cells"));
+
+    let plain = TableView::new(table("d", 1, 4), Default::default());
+    h.canopy.with_root_view(|c| {
+        assert_eq!(
+            plain.activate_status(c)?,
+            disabled("the table has no activation")
+        );
+        assert_eq!(plain.semantics(c)?.activation_status, None);
+        Ok(())
+    })
+}
+#[test]
+fn a_copy_over_the_limit_fails_and_copies_nothing() -> Result<()> {
     let mut h = Harness::builder(TableView::new(
         table("d", 7, 2),
         TableViewOptions {
-            event_capacity: 1,
-            event_bytes: 100,
             copy_bytes: 3,
             ..Default::default()
         },
@@ -238,18 +388,9 @@ fn queue_and_copy_limits_are_atomic_and_activation_is_revision_addressed() -> Re
     .build()?;
     with(&mut h, |v, c| {
         assert!(v.copy_all(c).is_err());
-        assert_eq!(v.pending_events(), (0, 0));
-        v.activate(c)?;
-        assert!(v.activate(c).is_err());
-        assert_eq!(v.pending_events().0, 1);
-        let TableEvent::Activate { revision, cell, .. } = v.take_events(1).remove(0);
-        assert_eq!(revision, 7);
-        assert_eq!(cell.row.as_ref(), "r0");
-        v.copy_cell(c)?;
-        assert_eq!(v.pending_events(), (0, 0), "a copy waits in no queue");
-        Ok(())
+        v.copy_cell(c)
     })?;
-    assert_eq!(copied(&h), ["a0"], "a copy over the limit copies nothing");
+    assert_eq!(copied(&h), ["a0"]);
     let notices = h.canopy.notices();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].message, "copied 1 line");
@@ -468,20 +609,20 @@ fn an_open_prompt_takes_the_keys_that_are_bound_to_the_table() -> Result<()> {
 }
 #[test]
 fn a_view_without_default_bindings_leaves_its_keys_to_the_host() -> Result<()> {
-    let mut h = Harness::builder(TableView::new(table("d", 1, 4), Default::default()))
-        .register::<TableView>()
-        .size(25, 7)
-        .build()?;
+    let mut h = cell_host(4).build()?;
     for key in ["j", "Down", "Enter", "y", "v", ":", "Escape"] {
         h.key(Key::parse_spec(key)?)?;
     }
-    with(&mut h, |v, _| {
+    h.with_unique(|v: &mut TableView, c| {
+        assert!(c.is_focused(), "the keys reach the table");
         assert_eq!(v.cursor_index(), Some((0, 0)));
         assert!(v.selection().is_empty());
         assert!(v.prompt.is_none());
-        assert_eq!(v.pending_events(), (0, 0));
         Ok(())
-    })
+    })?;
+    assert_eq!(opened(&mut h), []);
+    assert!(copied(&h).is_empty());
+    Ok(())
 }
 #[test]
 fn escape_reaches_the_host_once_nothing_is_selected() -> Result<()> {

@@ -3,6 +3,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     error::Error as StdError,
     fmt,
+    sync::Arc,
 };
 
 pub use ruau::declaration;
@@ -139,6 +140,12 @@ impl ToArgValue for &str {
     }
 }
 
+impl ToArgValue for Arc<str> {
+    fn to_arg_value(self) -> ArgValue {
+        ArgValue::String(self.to_string())
+    }
+}
+
 impl ToArgValue for f32 {
     fn to_arg_value(self) -> ArgValue {
         ArgValue::Float(f64::from(self))
@@ -233,6 +240,15 @@ impl FromArgValue for String {
     fn from_arg_value(v: &ArgValue) -> Result<Self, CommandError> {
         match v {
             ArgValue::String(value) => Ok(value.clone()),
+            other => Err(CommandError::type_mismatch("String", other)),
+        }
+    }
+}
+
+impl FromArgValue for Arc<str> {
+    fn from_arg_value(v: &ArgValue) -> Result<Self, CommandError> {
+        match v {
+            ArgValue::String(value) => Ok(value.as_str().into()),
             other => Err(CommandError::type_mismatch("String", other)),
         }
     }
@@ -371,6 +387,12 @@ impl CommandType for String {
 }
 
 impl CommandType for &str {
+    fn luau_ty() -> declaration::Type {
+        declaration::Type::String
+    }
+}
+
+impl CommandType for Arc<str> {
     fn luau_ty() -> declaration::Type {
         declaration::Type::String
     }
@@ -2354,6 +2376,22 @@ mod tests {
         let json = value.to_external_json_value().unwrap();
         assert_eq!(json["type"], JsonValue::String("NodeId".to_string()));
         assert!(json["token"].is_string());
+    }
+
+    #[test]
+    fn a_shared_string_crosses_as_a_string_does() {
+        let shared: Arc<str> = "row 界".into();
+        let value = shared.clone().to_arg_value();
+        assert_eq!(value, "row 界".to_arg_value());
+        assert_eq!(Arc::<str>::from_arg_value(&value).unwrap(), shared);
+        let refused = |error: CommandError| error.to_string();
+        assert_eq!(
+            Arc::<str>::from_arg_value(&ArgValue::Int(1)).map_err(refused),
+            Err(refused(
+                String::from_arg_value(&ArgValue::Int(1)).unwrap_err()
+            ))
+        );
+        assert_eq!(Arc::<str>::luau_ty(), String::luau_ty());
     }
 
     #[test]

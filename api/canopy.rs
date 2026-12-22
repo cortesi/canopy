@@ -1054,6 +1054,8 @@ pub mod commands {
 
     impl CommandType for &str {}
 
+    impl CommandType for Arc<str> {}
+
     impl CommandType for String {}
 
     impl CommandType for bool {}
@@ -1102,6 +1104,8 @@ pub mod commands {
         /// names its place, which [`CommandError::at`] adds.
         fn from_arg_value(v: &ArgValue) -> Result<Self, CommandError>;
     }
+
+    impl FromArgValue for Arc<str> {}
 
     impl FromArgValue for String {}
 
@@ -1194,6 +1198,8 @@ pub mod commands {
     }
 
     impl ToArgValue for &str {}
+
+    impl ToArgValue for Arc<str> {}
 
     impl ToArgValue for String {}
 

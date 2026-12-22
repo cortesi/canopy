@@ -1,4 +1,9 @@
-use canopy::style::{Attr, AttrSet, Color, Paint, themes};
+use std::collections::BTreeMap;
+
+use canopy::{
+    commands::{ArgValue, FromArgValue, ToArgValue},
+    style::{Attr, AttrSet, Color, Paint, themes},
+};
 
 use super::*;
 
@@ -47,6 +52,22 @@ fn validates_axes_shape_and_utf8_styles() {
     assert!(TableCell::styled("abcd", vec![span(1..3), span(2..4)]).is_err());
     assert!(TableCell::styled("界", vec![span(0..3)]).is_ok());
     assert_eq!(fixture().columns().len(), 2, "labels need not be unique");
+}
+#[test]
+fn a_cell_key_crosses_to_a_command_and_back() {
+    let key = CellKey {
+        row: "row 界".into(),
+        column: "".into(),
+    };
+    let value = key.clone().to_arg_value();
+    assert_eq!(
+        value,
+        ArgValue::Map(BTreeMap::from([
+            ("row".to_owned(), "row 界".to_arg_value()),
+            ("column".to_owned(), "".to_arg_value()),
+        ]))
+    );
+    assert_eq!(CellKey::from_arg_value(&value).unwrap(), key);
 }
 /// The cursor row shares its ground with a selection, so its underline and its
 /// weight both mark it.

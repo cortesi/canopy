@@ -1,9 +1,11 @@
 //! A keyed read-only table with one scrolling body and fixed chrome.
 
-use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use canopy::{
-    Context, EventOutcome, NodeId, Register, Setup, TypedId, ViewContext, Widget, derive_commands,
+    Context, EventOutcome, NodeId, Register, Setup, TypedId, ViewContext, Widget,
+    commands::{Callback, CommandStatus},
+    derive_commands,
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
     input::{
@@ -16,16 +18,16 @@ use canopy::{
         ScrollAxis, ScrollOp,
     },
     render::Render,
-    runtime::{NodeWakeHandle, WidgetSemantics},
+    runtime::WidgetSemantics,
 };
 
 use crate::{
     CLEAR_INTENT, copied_notice, register_clear_intent,
     scrollbar::Scrollbar,
     table::{
-        CellKey, PreparedTable, TableCopy, TableData, TableEvent, TableGlyphs, TableHit,
-        TableOverlay, TablePaintStats, TableSelection, TableViewOptions, TableWindow,
-        display_control, style_rules,
+        CellKey, PreparedTable, TableCopy, TableData, TableGlyphs, TableHit, TableOverlay,
+        TablePaintStats, TableSelection, TableViewOptions, TableWindow, display_control,
+        style_rules,
     },
 };
 
@@ -189,6 +191,9 @@ impl Widget for TableBody {
 /// `table_view.default_bindings()` or replaces with its own. The view reads
 /// keys only while its coordinate prompt is open: the prompt then takes every
 /// key but the Ctrl and Alt chords.
+///
+/// A host that acts on a cell sets [`TableView::with_on_activate`]. Enter in
+/// those bindings runs [`TableView::activate`].
 pub struct TableView {
     /// Current atomic data and geometry publication.
     table: Arc<PreparedTable>,
@@ -212,12 +217,8 @@ pub struct TableView {
     vertical: Scrollbar,
     /// Horizontal scrollbar track and capture state.
     horizontal: Scrollbar,
-    /// Bounded queue of complete host actions.
-    events: VecDeque<TableEvent>,
-    /// Aggregate key bytes retained by the action queue.
-    event_bytes: usize,
-    /// Optional host wake endpoint for queued actions.
-    event_wake: Option<NodeWakeHandle>,
+    /// Takes the keys of an activated cell.
+    on_activate: Option<Callback<CellKey>>,
 }
 
 #[derive_commands]
@@ -247,10 +248,23 @@ impl TableView {
             body: None,
             vertical,
             horizontal,
-            events: VecDeque::new(),
-            event_bytes: 0,
-            event_wake: None,
+            on_activate: None,
         }
+    }
+    /// Post the keys of a cell to `callback` each time [`TableView::activate`]
+    /// activates it.
+    ///
+    /// The callback runs in the dispatch that activated the cell, so the table
+    /// still shows the revision that the user saw, unless the host published
+    /// another in that dispatch. The host does nothing for a cell that is gone.
+    #[must_use]
+    pub fn with_on_activate(mut self, callback: Callback<CellKey>) -> Self {
+        self.set_on_activate(callback);
+        self
+    }
+    /// Replace what [`TableView::with_on_activate`] sets.
+    pub fn set_on_activate(&mut self, callback: Callback<CellKey>) {
+        self.on_activate = Some(callback);
     }
     /// Display one coherent snapshot. Older revisions of the same dataset
     /// reject without changing data, geometry, cursor, selection, or
@@ -371,22 +385,6 @@ impl TableView {
     /// publication drops them.
     pub fn set_overlay(&mut self, overlay: TableOverlay) {
         self.paint.borrow_mut().overlay = overlay;
-    }
-    /// Drain at most `limit` pending host actions.
-    pub fn take_events(&mut self, limit: usize) -> Vec<TableEvent> {
-        let events: Vec<_> = self.events.drain(..limit.min(self.events.len())).collect();
-        for event in &events {
-            self.event_bytes = self.event_bytes.saturating_sub(event_size(event));
-        }
-        events
-    }
-    /// Wake an owner whenever a complete host event enters the queue.
-    pub fn set_event_wake(&mut self, wake: NodeWakeHandle) {
-        self.event_wake = Some(wake);
-    }
-    /// Pending host event count and aggregate key bytes.
-    pub fn pending_events(&self) -> (usize, usize) {
-        (self.events.len(), self.event_bytes)
     }
     /// Return the cursor's one-based coordinates, for automation.
     /// @return "row,column", or "" when the table is empty.
@@ -517,15 +515,14 @@ impl TableView {
         self.sync_paint();
         Ok(clears)
     }
-    /// Emit one activation carrying the displayed revision and stable keys.
-    #[command]
-    pub fn activate(&mut self, _ctx: &mut dyn Context) -> Result<()> {
-        if let Some(cell) = self.cursor() {
-            self.push_event(TableEvent::Activate {
-                dataset: self.table.data().dataset().clone(),
-                revision: self.table.data().revision(),
-                cell,
-            })?;
+    /// Activate the cell under the cursor: post its keys to the host of the
+    /// table.
+    #[command(enabled = "activate_status")]
+    pub fn activate(&mut self, ctx: &mut dyn Context) -> Result<()> {
+        if let Some(callback) = &self.on_activate
+            && let Some(cell) = self.cursor()
+        {
+            ctx.post(&callback.call(cell))?;
         }
         Ok(())
     }
@@ -566,6 +563,21 @@ impl TableView {
         Ok(())
     }
 
+    /// Report the status of the host's command for the cell under the cursor as
+    /// that of `activate`, or why the table cannot post it.
+    fn activate_status(&self, ctx: &dyn ViewContext) -> Result<CommandStatus> {
+        let disabled = |reason: &str| Ok(CommandStatus::Disabled(reason.into()));
+        let Some(callback) = &self.on_activate else {
+            return disabled("the table has no activation");
+        };
+        if !ctx.is_attached(ctx.node_id()) {
+            return disabled("the table is detached");
+        }
+        match self.cursor() {
+            Some(cell) => ctx.command_status(&callback.call(cell)),
+            None => disabled("the table has no cells"),
+        }
+    }
     /// Return whether a selection or a pointer gesture waits to be cleared.
     fn clears(&self) -> bool {
         self.gesture != Gesture::Idle || !self.selection.is_empty()
@@ -614,21 +626,6 @@ impl TableView {
         let notice = copied_notice(&text);
         ctx.copy(text)?;
         ctx.notify(notice)
-    }
-    /// Admit one complete event under both queue limits and wake its host.
-    fn push_event(&mut self, event: TableEvent) -> Result<()> {
-        let bytes = event_size(&event);
-        if self.events.len() >= self.options.event_capacity
-            || bytes > self.options.event_bytes.saturating_sub(self.event_bytes)
-        {
-            return Err(Error::Invalid("table host event queue is full".into()));
-        }
-        self.event_bytes += bytes;
-        self.events.push_back(event);
-        if let Some(wake) = &self.event_wake {
-            wake.wake()?;
-        }
-        Ok(())
     }
     /// Return the geometry that shows, which a wrapping table refits to the
     /// body's width.
@@ -829,14 +826,6 @@ fn row_or_above(geometry: &PreparedTable, y: u32) -> Option<usize> {
 fn initial_cursor(data: &TableData) -> Option<(usize, usize)> {
     (!data.rows().is_empty() && !data.columns().is_empty()).then_some((0, 0))
 }
-/// Count retained action key bytes for queue admission.
-fn event_size(event: &TableEvent) -> usize {
-    let TableEvent::Activate { dataset, cell, .. } = event;
-    dataset
-        .len()
-        .saturating_add(cell.row.len())
-        .saturating_add(cell.column.len())
-}
 impl Register for TableView {
     fn register(setup: &mut Setup) -> Result<()> {
         setup.widget_styles(style_rules);
@@ -846,7 +835,7 @@ impl Register for TableView {
     }
 }
 impl Widget for TableView {
-    fn semantics(&self, _ctx: &dyn ViewContext) -> Result<WidgetSemantics> {
+    fn semantics(&self, ctx: &dyn ViewContext) -> Result<WidgetSemantics> {
         Ok(WidgetSemantics {
             role: Some("table".into()),
             label: Some("Read-only table".into()),
@@ -858,6 +847,11 @@ impl Widget for TableView {
                 self.cursor
                     .map_or_else(|| "none".into(), |(r, c)| format!("{},{}", r + 1, c + 1))
             )),
+            activation_status: self
+                .on_activate
+                .as_ref()
+                .map(|_| self.activate_status(ctx))
+                .transpose()?,
             ..Default::default()
         })
     }
@@ -1094,8 +1088,6 @@ impl Widget for TableView {
     fn on_unmount(&mut self, _ctx: &mut dyn Context) {
         self.body = None;
         self.gesture = Gesture::Idle;
-        self.events.clear();
-        self.event_bytes = 0;
     }
 }
 

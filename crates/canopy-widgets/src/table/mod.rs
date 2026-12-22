@@ -9,6 +9,7 @@ use std::{
 };
 
 use canopy::{
+    ScriptRecord,
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
     render::Render,
@@ -457,8 +458,8 @@ impl TableBuilder {
     }
 }
 
-/// A body cell's stable keys.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The stable keys of a body cell of a table.
+#[derive(Clone, Debug, PartialEq, Eq, ScriptRecord)]
 pub struct CellKey {
     /// Row identity.
     pub row: TableKey,
@@ -1540,19 +1541,6 @@ pub(crate) enum TableCopy {
     /// All rows, with labels exactly once.
     All,
 }
-/// Host-facing events.
-#[derive(Clone, Debug)]
-pub enum TableEvent {
-    /// One activation of a full cell value.
-    Activate {
-        /// Dataset identity.
-        dataset: TableKey,
-        /// Displayed revision.
-        revision: u64,
-        /// Activated keys.
-        cell: CellKey,
-    },
-}
 /// Interactive behavior and resource limits.
 #[derive(Clone, Debug)]
 pub struct TableViewOptions {
@@ -1562,10 +1550,6 @@ pub struct TableViewOptions {
     pub row_numbers: bool,
     /// Fixed header row.
     pub header: bool,
-    /// Maximum pending host events.
-    pub event_capacity: usize,
-    /// Maximum aggregate pending event key bytes.
-    pub event_bytes: usize,
     /// Maximum bytes in one copy.
     pub copy_bytes: usize,
 }
@@ -1575,8 +1559,6 @@ impl Default for TableViewOptions {
             interactive: true,
             row_numbers: true,
             header: true,
-            event_capacity: 32,
-            event_bytes: 1024 * 1024,
             copy_bytes: 1024 * 1024,
         }
     }

@@ -1,6 +1,6 @@
 //! A deterministic standalone table host. It needs no worker or timer.
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc};
 
 use canopy::{
     CanopyBuilder, Context, Register, Setup, TypedId, ViewContext, Widget,
@@ -10,13 +10,12 @@ use canopy::{
     geom::Line,
     layout::{Edges, Layout},
     render::Render,
-    runtime::PollLifetime,
     style::themes,
 };
 use canopy_widgets::{
     TableView,
     table::{
-        self, PreparedTable, TableCell, TableColumn, TableData, TableEvent, TableGlyphs,
+        self, CellKey, PreparedTable, TableCell, TableColumn, TableData, TableGlyphs,
         TableLayoutOptions, TableRow, TableViewOptions,
     },
 };
@@ -27,8 +26,6 @@ const FIRST_ROWS: usize = 64;
 const MAX_ROWS: usize = 256;
 /// Maximum bytes of one copy.
 const COPY_LIMIT: usize = 64 * 1024;
-/// Table events queued and drained per poll.
-const EVENT_CAPACITY: usize = 8;
 /// The table's default keys, and the publication controls, scoped to the gym so
 /// plain letters stay local.
 /// Presentation toggles share one which-key menu, as in the Markdown gym.
@@ -66,7 +63,7 @@ pub struct TableGym {
     compact: bool,
     /// Whether the live palette uses the light theme.
     light: bool,
-    /// Number of cell activation events recorded.
+    /// Number of cell activations recorded.
     activations: usize,
     /// Shared full value of the most recently activated cell.
     last_detail: Arc<str>,
@@ -168,10 +165,9 @@ impl TableGym {
     }
     /// Read bounded revision-addressed state and the last activated value.
     #[command]
-    pub fn state(&mut self, c: &mut dyn Context) -> Result<ArgValue> {
-        self.record(c)?;
+    pub fn state(&self, c: &dyn ViewContext) -> Result<ArgValue> {
         let table = self.table_id()?;
-        let mut map = c.with_widget_mut(table, |table: &mut TableView, c| {
+        let mut map = c.with_widget(table, |table: &TableView| {
             let mut map = BTreeMap::new();
             let cursor = table.cursor();
             let index = table.cursor_index();
@@ -235,6 +231,31 @@ impl TableGym {
         );
         Ok(ArgValue::Map(map))
     }
+    /// Record the full value of an activated cell. The table calls this.
+    ///
+    /// It does nothing for a cell that the published data does not have.
+    #[command]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "command arguments are owned values"
+    )]
+    pub fn cell_activated(&mut self, c: &dyn ViewContext, cell: CellKey) -> Result<()> {
+        let detail = c.with_widget(self.table_id()?, |table: &TableView| {
+            Ok(table.table().data().cell(&cell).map(TableCell::shared_text))
+        })?;
+        if let Some(detail) = detail {
+            self.activations += 1;
+            self.status = format!(
+                "Cell detail {} / {}: {} full bytes at revision {}",
+                cell.row,
+                cell.column,
+                detail.len(),
+                self.revision
+            );
+            self.last_detail = detail;
+        }
+        Ok(())
+    }
     /// Return the mounted table node or a clear lifecycle error.
     fn table_id(&self) -> Result<TypedId<TableView>> {
         self.table
@@ -283,33 +304,6 @@ impl TableGym {
             table.publish(c, prepared)
         })
     }
-    /// Drain bounded public table events into the recording host, resolving
-    /// each activated cell's full value against the published data.
-    fn record(&mut self, c: &mut dyn Context) -> Result<()> {
-        let events = c.update(self.table_id()?, |table: &mut TableView| {
-            table
-                .take_events(EVENT_CAPACITY)
-                .into_iter()
-                .map(|event| {
-                    let TableEvent::Activate { cell, .. } = &event;
-                    let value = table.table().data().cell(cell);
-                    let detail = value.map_or_else(|| Arc::from(""), TableCell::shared_text);
-                    (event, detail)
-                })
-                .collect::<Vec<_>>()
-        })?;
-        for (TableEvent::Activate { revision, cell, .. }, detail) in events {
-            self.activations += 1;
-            self.last_detail = detail;
-            self.status = format!(
-                "Cell detail {} / {}: {} full bytes at revision {revision}",
-                cell.row,
-                cell.column,
-                self.last_detail.len()
-            );
-        }
-        Ok(())
-    }
 }
 /// Generate one deterministic row, including the long-cell fixture.
 fn values(row: usize) -> Vec<TableCell> {
@@ -344,15 +338,14 @@ impl Widget for TableGym {
         Layout::fill().padding(Edges::new(1, 0, 1, 0))
     }
     fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
-        let mut table = TableView::new(
+        let table = TableView::new(
             self.prepared()?,
             TableViewOptions {
-                event_capacity: EVENT_CAPACITY,
                 copy_bytes: COPY_LIMIT,
                 ..Default::default()
             },
-        );
-        table.set_event_wake(c.wake_handle(PollLifetime::Node)?);
+        )
+        .with_on_activate(Self::callback_cell_activated(c));
         self.table = Some(c.add_child(c.node_id(), table)?);
         Ok(())
     }
@@ -377,10 +370,6 @@ impl Widget for TableGym {
             )?;
         }
         Ok(())
-    }
-    fn poll(&mut self, c: &mut dyn Context) -> Result<Option<Duration>> {
-        self.record(c)?;
-        Ok(None)
     }
 }
 

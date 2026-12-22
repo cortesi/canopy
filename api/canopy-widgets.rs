@@ -25,13 +25,16 @@ use std::{
 use canopy::{
     Canopy, ChangeOutcome, Child, Context, EventOutcome, Line, NodeId, Point, Rect, Register,
     Setup, Size, TypedId, ViewContext, Widget,
-    commands::{Callback, CommandCall, CommandNode, CommandSpec, ScriptEnum, ToArgValue, Variant},
+    commands::{
+        Callback, CommandCall, CommandNode, CommandSpec, CommandType, FromArgValue, ScriptEnum,
+        ToArgValue, Variant,
+    },
     input::{FrameworkBindingGroup, Intent, ModalToken, NavIntent, mouse::MouseEvent},
     layout::{
         Align, Edges, Layout, RevealAlign, ScrollAxis, ScrollDirection, ScrollMark, ScrollOp, View,
     },
     render::{Glyphs, Render},
-    runtime::{NodeWakeHandle, NoticePost},
+    runtime::NoticePost,
     status::StatusItem,
     style::{Style, StyleRules, themes::Palette},
     text::{Span, SpanLine, Truncate, WrapOptions},
@@ -4419,7 +4422,159 @@ impl !Sync for TableReader {}
 /// `table_view.default_bindings()` or replaces with its own. The view reads
 /// keys only while its coordinate prompt is open: the prompt then takes every
 /// key but the Ctrl and Alt chords.
+///
+/// A host that acts on a cell sets [`TableView::with_on_activate`]. Enter in
+/// those bindings runs [`TableView::activate`].
 pub struct TableView {/* private fields */}
+
+impl TableView {
+    /// Activate the cell under the cursor: post its keys to the host of the
+    /// table.
+    pub fn activate(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
+
+    /// Mounted body node, which owns both scroll offsets.
+    pub fn body(&self) -> Option<NodeId>;
+
+    /// Clear explicit membership, and end a pointer gesture.
+    /// @return Whether there was a selection or a gesture.
+    pub fn clear_selection(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<bool>;
+
+    /// Start a one-based `row,column` coordinate prompt. The view reads it
+    /// from the keys while it has focus.
+    pub fn coordinate_prompt(&mut self, _ctx: &mut dyn Context) -> canopy::error::Result<()>;
+
+    /// Copy all labels and body rows as exact TSV.
+    pub fn copy_all(&self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
+
+    /// Copy the full current value, with no TSV framing.
+    pub fn copy_cell(&self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
+
+    /// Copy the selection as exact TSV, or the cursor's cell without one.
+    pub fn copy_current(&self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
+
+    /// Copy selected rows, or the cursor row, across every column.
+    pub fn copy_rows(
+        &self,
+        ctx: &mut dyn Context,
+        include_header: bool,
+    ) -> canopy::error::Result<()>;
+
+    /// Copy selected body fields as exact TSV.
+    pub fn copy_selection(
+        &self,
+        ctx: &mut dyn Context,
+        include_header: bool,
+    ) -> canopy::error::Result<()>;
+
+    /// Current stable cell keys, or no cursor for an empty axis.
+    pub fn cursor(&self) -> Option<CellKey>;
+
+    /// Indexed cursor position, useful for bounded status reporting.
+    pub fn cursor_index(&self) -> Option<(usize, usize)>;
+
+    /// Return the cursor's one-based coordinates, for automation.
+    /// @return "row,column", or "" when the table is empty.
+    #[must_use]
+    pub fn cursor_position(&self) -> String;
+
+    /// Jump to one-based coordinates. Coordinates beyond the data clamp.
+    pub fn goto(
+        &mut self,
+        ctx: &mut dyn Context,
+        row: usize,
+        column: usize,
+    ) -> canopy::error::Result<()>;
+
+    /// Move by cells, clamping at every edge. Empty data consumes a no-op.
+    /// @param rows Rows to move; negative values move up.
+    /// @param columns Columns to move; negative values move left.
+    /// @param extend Extend the selection to the new cell, rather than clear
+    /// it.
+    pub fn move_cursor(
+        &mut self,
+        ctx: &mut dyn Context,
+        rows: i32,
+        columns: i32,
+        extend: bool,
+    ) -> canopy::error::Result<()>;
+
+    /// Construct a view around one atomic prepared publication.
+    pub fn new(table: Arc<PreparedTable>, options: TableViewOptions) -> Self;
+
+    /// Move by cells in reading order, from the end of one row to the start of
+    /// the next, clamping at the first and the last cell.
+    /// @param delta Cells to move; negative values move back.
+    pub fn next_cell(&mut self, ctx: &mut dyn Context, delta: i32) -> canopy::error::Result<()>;
+
+    /// Move by pages of the rows that fit in the view, clamping at either end.
+    /// @param delta Pages to move; negative values move up.
+    /// @param extend Extend the selection to the new cell, rather than clear
+    /// it.
+    pub fn page(
+        &mut self,
+        ctx: &mut dyn Context,
+        delta: i32,
+        extend: bool,
+    ) -> canopy::error::Result<()>;
+
+    /// Work performed by the most recent body paint, independent of dataset
+    /// size.
+    pub fn paint_stats(&self) -> TablePaintStats;
+
+    /// Display one coherent snapshot. Older revisions of the same dataset
+    /// reject without changing data, geometry, cursor, selection, or
+    /// offsets.
+    pub fn publish(
+        &mut self,
+        ctx: &mut dyn Context,
+        table: Arc<PreparedTable>,
+    ) -> canopy::error::Result<()>;
+
+    /// Return whether the row-number gutter shows.
+    pub fn row_numbers(&self) -> bool;
+
+    /// Select all axis keys without allocating a record for each cell.
+    pub fn select_all(&mut self, _ctx: &mut dyn Context) -> canopy::error::Result<()>;
+
+    /// Select the current column across all rows.
+    pub fn select_column(&mut self, _ctx: &mut dyn Context) -> canopy::error::Result<()>;
+
+    /// Select the current row across all columns.
+    pub fn select_row(&mut self, _ctx: &mut dyn Context) -> canopy::error::Result<()>;
+
+    /// Explicit selection membership, independent of cursor and clipping.
+    pub fn selection(&self) -> &TableSelection;
+
+    /// Move to an existing keyed cell and reveal it.
+    pub fn set_cursor(
+        &mut self,
+        ctx: &mut dyn Context,
+        cell: &CellKey,
+    ) -> canopy::error::Result<()>;
+
+    /// Replace what [`TableView::with_on_activate`] sets.
+    pub fn set_on_activate(&mut self, callback: Callback<CellKey>);
+
+    /// Paint `overlay` over the table's own styles, such as the matches of a
+    /// search. Its marks address rows of the current publication, so a
+    /// publication drops them.
+    pub fn set_overlay(&mut self, overlay: TableOverlay);
+
+    /// Show or hide the fixed row-number gutter.
+    pub fn set_row_numbers(&mut self, show: bool);
+
+    /// Displayed geometry and data.
+    pub fn table(&self) -> &Arc<PreparedTable>;
+
+    /// Post the keys of a cell to `callback` each time [`TableView::activate`]
+    /// activates it.
+    ///
+    /// The callback runs in the dispatch that activated the cell, so the table
+    /// still shows the revision that the user saw, unless the host published
+    /// another in that dispatch. The host does nothing for a cell that is gone.
+    #[must_use]
+    pub fn with_on_activate(self, callback: Callback<CellKey>) -> Self;
+}
 
 impl TableView {
     /// Build a positional call with typed user arguments.
@@ -4565,151 +4720,6 @@ impl TableView {
 
     /// Return the command spec for this command.
     pub fn spec_select_row() -> &'static CommandSpec;
-}
-
-impl TableView {
-    /// Emit one activation carrying the displayed revision and stable keys.
-    pub fn activate(&mut self, _ctx: &mut dyn Context) -> canopy::error::Result<()>;
-
-    /// Mounted body node, which owns both scroll offsets.
-    pub fn body(&self) -> Option<NodeId>;
-
-    /// Clear explicit membership, and end a pointer gesture.
-    /// @return Whether there was a selection or a gesture.
-    pub fn clear_selection(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<bool>;
-
-    /// Start a one-based `row,column` coordinate prompt. The view reads it
-    /// from the keys while it has focus.
-    pub fn coordinate_prompt(&mut self, _ctx: &mut dyn Context) -> canopy::error::Result<()>;
-
-    /// Copy all labels and body rows as exact TSV.
-    pub fn copy_all(&self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
-
-    /// Copy the full current value, with no TSV framing.
-    pub fn copy_cell(&self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
-
-    /// Copy the selection as exact TSV, or the cursor's cell without one.
-    pub fn copy_current(&self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
-
-    /// Copy selected rows, or the cursor row, across every column.
-    pub fn copy_rows(
-        &self,
-        ctx: &mut dyn Context,
-        include_header: bool,
-    ) -> canopy::error::Result<()>;
-
-    /// Copy selected body fields as exact TSV.
-    pub fn copy_selection(
-        &self,
-        ctx: &mut dyn Context,
-        include_header: bool,
-    ) -> canopy::error::Result<()>;
-
-    /// Current stable cell keys, or no cursor for an empty axis.
-    pub fn cursor(&self) -> Option<CellKey>;
-
-    /// Indexed cursor position, useful for bounded status reporting.
-    pub fn cursor_index(&self) -> Option<(usize, usize)>;
-
-    /// Return the cursor's one-based coordinates, for automation.
-    /// @return "row,column", or "" when the table is empty.
-    #[must_use]
-    pub fn cursor_position(&self) -> String;
-
-    /// Jump to one-based coordinates. Coordinates beyond the data clamp.
-    pub fn goto(
-        &mut self,
-        ctx: &mut dyn Context,
-        row: usize,
-        column: usize,
-    ) -> canopy::error::Result<()>;
-
-    /// Move by cells, clamping at every edge. Empty data consumes a no-op.
-    /// @param rows Rows to move; negative values move up.
-    /// @param columns Columns to move; negative values move left.
-    /// @param extend Extend the selection to the new cell, rather than clear
-    /// it.
-    pub fn move_cursor(
-        &mut self,
-        ctx: &mut dyn Context,
-        rows: i32,
-        columns: i32,
-        extend: bool,
-    ) -> canopy::error::Result<()>;
-
-    /// Construct a view around one atomic prepared publication.
-    pub fn new(table: Arc<PreparedTable>, options: TableViewOptions) -> Self;
-
-    /// Move by cells in reading order, from the end of one row to the start of
-    /// the next, clamping at the first and the last cell.
-    /// @param delta Cells to move; negative values move back.
-    pub fn next_cell(&mut self, ctx: &mut dyn Context, delta: i32) -> canopy::error::Result<()>;
-
-    /// Move by pages of the rows that fit in the view, clamping at either end.
-    /// @param delta Pages to move; negative values move up.
-    /// @param extend Extend the selection to the new cell, rather than clear
-    /// it.
-    pub fn page(
-        &mut self,
-        ctx: &mut dyn Context,
-        delta: i32,
-        extend: bool,
-    ) -> canopy::error::Result<()>;
-
-    /// Work performed by the most recent body paint, independent of dataset
-    /// size.
-    pub fn paint_stats(&self) -> TablePaintStats;
-
-    /// Pending host event count and aggregate key bytes.
-    pub fn pending_events(&self) -> (usize, usize);
-
-    /// Display one coherent snapshot. Older revisions of the same dataset
-    /// reject without changing data, geometry, cursor, selection, or
-    /// offsets.
-    pub fn publish(
-        &mut self,
-        ctx: &mut dyn Context,
-        table: Arc<PreparedTable>,
-    ) -> canopy::error::Result<()>;
-
-    /// Return whether the row-number gutter shows.
-    pub fn row_numbers(&self) -> bool;
-
-    /// Select all axis keys without allocating a record for each cell.
-    pub fn select_all(&mut self, _ctx: &mut dyn Context) -> canopy::error::Result<()>;
-
-    /// Select the current column across all rows.
-    pub fn select_column(&mut self, _ctx: &mut dyn Context) -> canopy::error::Result<()>;
-
-    /// Select the current row across all columns.
-    pub fn select_row(&mut self, _ctx: &mut dyn Context) -> canopy::error::Result<()>;
-
-    /// Explicit selection membership, independent of cursor and clipping.
-    pub fn selection(&self) -> &TableSelection;
-
-    /// Move to an existing keyed cell and reveal it.
-    pub fn set_cursor(
-        &mut self,
-        ctx: &mut dyn Context,
-        cell: &CellKey,
-    ) -> canopy::error::Result<()>;
-
-    /// Wake an owner whenever a complete host event enters the queue.
-    pub fn set_event_wake(&mut self, wake: NodeWakeHandle);
-
-    /// Paint `overlay` over the table's own styles, such as the matches of a
-    /// search. Its marks address rows of the current publication, so a
-    /// publication drops them.
-    pub fn set_overlay(&mut self, overlay: TableOverlay);
-
-    /// Show or hide the fixed row-number gutter.
-    pub fn set_row_numbers(&mut self, show: bool);
-
-    /// Displayed geometry and data.
-    pub fn table(&self) -> &Arc<PreparedTable>;
-
-    /// Drain at most `limit` pending host actions.
-    pub fn take_events(&mut self, limit: usize) -> Vec<TableEvent>;
 }
 
 impl CommandNode for TableView {}
@@ -6996,7 +7006,7 @@ pub mod scrollbar {
 pub mod table {
     //! Immutable keyed table snapshots and their shared, clipped grid renderer.
 
-    /// A body cell's stable keys.
+    /// The stable keys of a body cell of a table.
     #[derive(Clone, Debug, Eq, PartialEq)]
     pub struct CellKey {
         /// Row identity.
@@ -7004,6 +7014,12 @@ pub mod table {
         /// Column identity.
         pub column: TableKey,
     }
+
+    impl CommandType for CellKey {}
+
+    impl FromArgValue for CellKey {}
+
+    impl ToArgValue for CellKey {}
 
     /// A role over a cell range, such as a search match.
     #[derive(Clone, Debug, Eq, PartialEq)]
@@ -7288,20 +7304,6 @@ pub mod table {
         pub fn rows(&self) -> &[TableRow];
     }
 
-    /// Host-facing events.
-    #[derive(Clone, Debug)]
-    pub enum TableEvent {
-        /// One activation of a full cell value.
-        Activate {
-            /// Dataset identity.
-            dataset: TableKey,
-            /// Displayed revision.
-            revision: u64,
-            /// Activated keys.
-            cell: CellKey,
-        },
-    }
-
     /// Separator and control-substitution glyphs.
     #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
     pub struct TableGlyphs {
@@ -7471,10 +7473,6 @@ pub mod table {
         pub row_numbers: bool,
         /// Fixed header row.
         pub header: bool,
-        /// Maximum pending host events.
-        pub event_capacity: usize,
-        /// Maximum aggregate pending event key bytes.
-        pub event_bytes: usize,
         /// Maximum bytes in one copy.
         pub copy_bytes: usize,
     }
