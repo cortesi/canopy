@@ -716,7 +716,7 @@ pub mod tests {
                 }
                 _ => {}
             }
-            if request.source == "block" {
+            if request.source.contains("block") {
                 context.cancelled().await;
                 self.calls.lock().await.push("cancelled".to_owned());
             }

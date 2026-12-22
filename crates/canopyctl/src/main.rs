@@ -516,30 +516,33 @@ impl CanopyctlMcpServer {
     /// show, such as colors. A headless app starts new for each call, so
     /// `source` first brings it to the state to draw. Moving cells show at
     /// rest.
-    async fn screenshot(&self, params: ScreenshotRequest) -> ToolResult<CallToolResult> {
-        let _busy = self.sessions.busy();
-        let session = self.sessions.session().await.map_err(tool_error)?;
-        let source = params.source.clone();
-        let mut report = session.eval(params.into_eval()).await.map_err(tool_error)?;
-        // The code around the source moves its columns, and closes what it
-        // leaves open. A source that fails the check has not run, and does not
-        // run now, so its check alone gives its own diagnostics.
-        if let Some(source) = source
-            && fails_check(&report)
-        {
-            let alone = session
-                .eval(ScriptEvalRequest::new(source))
-                .await
-                .map_err(tool_error)?;
-            if fails_check(&alone) {
-                report.diagnostics = alone.diagnostics;
+    async fn screenshot(
+        &self,
+        context: &ServerCtx,
+        params: ScreenshotRequest,
+    ) -> ToolResult<CallToolResult> {
+        self.run(context, async {
+            let source = params.source.clone();
+            let session = self.sessions.session().await?;
+            let mut report = session.eval(params.into_eval()).await?;
+            // The code around the source moves its columns, and closes what it
+            // leaves open. A source that fails the check has not run, and does
+            // not run now, so its check alone gives its own diagnostics.
+            if let Some(source) = source
+                && fails_check(&report)
+            {
+                let alone = session.eval(ScriptEvalRequest::new(source)).await?;
+                if fails_check(&alone) {
+                    report.diagnostics = alone.diagnostics;
+                }
             }
-        }
-        drop(session);
-        match &report.outcome {
-            Ok(frame) => draw_frame(frame).map_err(tool_error),
-            Err(_) => Ok(report.to_tool_result()),
-        }
+            drop(session);
+            match &report.outcome {
+                Ok(frame) => draw_frame(frame),
+                Err(_) => Ok(report.to_tool_result()),
+            }
+        })
+        .await
     }
 
     #[tool]
@@ -1374,19 +1377,25 @@ mod tests {
 
     #[tokio::test]
     async fn regression_a_cancelled_script_stops_in_the_app_and_frees_the_session() -> Result<()> {
-        let (session, calls, peer) = peer_session().await?;
-        let sessions = manager_with_session(session).await?;
-        let (host, _messages, serving) = connect_host(sessions).await?;
-        let running = host
-            .request::<CallToolResult>(tool_request("script_eval", request("block"))?, None)
-            .await?;
-        peer_call(&calls, "block").await?;
-        drop(running);
-        peer_call(&calls, "cancelled").await?;
-        let next = timeout(BOUND, host.call_tool("script_eval", request("success"))).await??;
-        assert!(!next.is_error(), "{next:?}");
-        serving.abort();
-        peer.abort();
+        for (tool, source) in [
+            ("script_eval", "block".to_owned()),
+            ("screenshot", after("block").into_eval().source),
+        ] {
+            let (session, calls, peer) = peer_session().await?;
+            let sessions = manager_with_session(session).await?;
+            let (host, _messages, serving) = connect_host(sessions).await?;
+            let params = serde_json::json!({ "source": "block" });
+            let running = host
+                .request::<CallToolResult>(tool_request(tool, params)?, None)
+                .await?;
+            peer_call(&calls, &source).await?;
+            drop(running);
+            peer_call(&calls, "cancelled").await?;
+            let next = timeout(BOUND, host.call_tool("script_eval", request("success"))).await??;
+            assert!(!next.is_error(), "{next:?}");
+            serving.abort();
+            peer.abort();
+        }
         Ok(())
     }
 
@@ -1659,16 +1668,20 @@ mod tests {
         let proxy = CanopyctlMcpServer {
             sessions: manager_with_session(session).await?,
         };
-        let result = proxy.screenshot(ScreenshotRequest::default()).await?;
+        let result = proxy
+            .screenshot(&context(), ScreenshotRequest::default())
+            .await?;
         let (data, text) = image_and_text(&result);
         assert_eq!(text, "120x40 cells, 1560x1120 pixels");
         let image = image::load_from_memory(&data)?;
         assert_eq!((image.width(), image.height()), (1560, 1120));
 
-        let blank = proxy.screenshot(after("")).await?;
+        let blank = proxy.screenshot(&context(), after("")).await?;
         let (blank, text) = image_and_text(&blank);
         assert_eq!(text, "12x3 cells, 156x84 pixels");
-        let pressed = proxy.screenshot(after("canopy.send_key(\"x\")")).await?;
+        let pressed = proxy
+            .screenshot(&context(), after("canopy.send_key(\"x\")"))
+            .await?;
         let (pressed, _) = image_and_text(&pressed);
         assert!(blank != pressed, "the key press shows");
         for source in [
@@ -1682,7 +1695,7 @@ mod tests {
              if canopy.mode() == \"other\" then return \"two\" end\n\
              canopy.send_key(\"x\")",
         ] {
-            let result = proxy.screenshot(after(source)).await?;
+            let result = proxy.screenshot(&context(), after(source)).await?;
             assert!(image_and_text(&result).0 == pressed, "{source}");
         }
         peer.abort();
@@ -1704,7 +1717,7 @@ mod tests {
             ("if true then", (1, 13)),
             ("end", (1, 1)),
         ] {
-            let result = proxy.screenshot(after(source)).await?;
+            let result = proxy.screenshot(&context(), after(source)).await?;
             assert!(result.is_error(), "{source}");
             let report = result.extract_as::<EvalReport>(ToolResultMode::Structured)?;
             let positions: Vec<_> = report
@@ -1721,7 +1734,7 @@ mod tests {
         }
 
         let result = proxy
-            .screenshot(after("canopy.log(\"before\")\nerror(\"boom\")"))
+            .screenshot(&context(), after("canopy.log(\"before\")\nerror(\"boom\")"))
             .await?;
         assert!(result.is_error());
         assert!(
@@ -1762,31 +1775,47 @@ mod tests {
                 sessions: Arc::new(SessionManager::new(config)),
             };
             proxy.sessions.connect_live(&socket).await?;
-            let before = proxy.screenshot(ScreenshotRequest::default()).await?;
+            let before = proxy
+                .screenshot(&context(), ScreenshotRequest::default())
+                .await?;
             let (before, text) = image_and_text(&before);
             assert_eq!(text, "12x3 cells, 156x84 pixels");
-            let pressed = proxy.screenshot(after("canopy.send_key(\"x\")")).await?;
+            let pressed = proxy
+                .screenshot(&context(), after("canopy.send_key(\"x\")"))
+                .await?;
             let (pressed, _) = image_and_text(&pressed);
             assert!(before != pressed, "the key press shows");
-            let kept = proxy.screenshot(ScreenshotRequest::default()).await?;
+            let kept = proxy
+                .screenshot(&context(), ScreenshotRequest::default())
+                .await?;
             assert!(
                 image_and_text(&kept).0 == pressed,
                 "the app keeps its state"
             );
 
             let source = "canopy.send_key(\"x\")\nreturn unknownValue";
-            assert!(proxy.screenshot(after(source)).await?.is_error());
-            let same = proxy.screenshot(ScreenshotRequest::default()).await?;
+            assert!(
+                proxy
+                    .screenshot(&context(), after(source))
+                    .await?
+                    .is_error()
+            );
+            let same = proxy
+                .screenshot(&context(), ScreenshotRequest::default())
+                .await?;
             assert!(
                 image_and_text(&same).0 == pressed,
                 "a source that does not compile changes nothing"
             );
 
             let resized = proxy
-                .screenshot(ScreenshotRequest {
-                    screen: Some(ScreenSize::default()),
-                    ..ScreenshotRequest::default()
-                })
+                .screenshot(
+                    &context(),
+                    ScreenshotRequest {
+                        screen: Some(ScreenSize::default()),
+                        ..ScreenshotRequest::default()
+                    },
+                )
                 .await?;
             assert!(resized.is_error(), "a live app keeps its size");
             Ok(())
