@@ -399,6 +399,26 @@ fn regression_a_ticket_queued_with_a_cancel_is_admitted() -> Result<()> {
 }
 
 #[test]
+fn regression_a_ticket_queued_after_a_dropped_one_is_admitted() -> Result<()> {
+    let source = "canopy.wait_for(function() return false end)";
+    let (mut canopy, _probe, dropped) = parked_ticket(source)?;
+    drop(dropped);
+    let mut next = canopy
+        .automation_handle()
+        .submit_eval(EvalRequest::new("return 5"))?;
+    // One turn sees both the dropped ticket and the next one.
+    canopy.turn(TurnInput::Wake)?;
+    let outcome = next.completion.try_recv().expect("the ticket is live");
+    let outcome = outcome.expect("the queued ticket settles");
+    assert!(
+        matches!(outcome.result, Ok(ArgValue::Int(5))),
+        "{:?}",
+        outcome.result
+    );
+    Ok(())
+}
+
+#[test]
 fn regression_failed_abort_settles_the_ticket() -> Result<()> {
     let source = "canopy.wait_for(function() return false end)";
     let (mut canopy, _probe, ticket) = parked_ticket(source)?;

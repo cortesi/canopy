@@ -508,21 +508,32 @@ impl Canopy {
         match message {
             AutomationMessage::Callback(callback) => callback(self),
             AutomationMessage::Eval(_, _, sender) if sender.is_canceled() => {}
-            AutomationMessage::Eval(id, request, sender) => match self.eval_admission() {
-                Ok(()) => {
-                    let answered = self.start_eval(id, request, Some(sender));
-                    debug_assert!(answered.is_none(), "a ticket's outcome goes to its reply");
+            AutomationMessage::Eval(id, request, sender) => {
+                // An evaluation whose caller has gone does not hold up the
+                // next one.
+                let abandoned = |active: &ActiveEval| {
+                    let reply = active.reply.as_ref();
+                    reply.is_some_and(oneshot::Sender::is_canceled)
+                };
+                let admitted = self
+                    .cancel_eval(abandoned, &mut TurnOutcome::default())
+                    .and_then(|()| self.eval_admission());
+                match admitted {
+                    Ok(()) => {
+                        let answered = self.start_eval(id, request, Some(sender));
+                        debug_assert!(answered.is_none(), "a ticket's outcome goes to its reply");
+                    }
+                    Err(error) => {
+                        let _closed = sender.send(EvalOutcome {
+                            id,
+                            result: Err(error),
+                            logs: Vec::new(),
+                            assertions: Vec::new(),
+                            diagnostics: Vec::new(),
+                        });
+                    }
                 }
-                Err(error) => {
-                    let _closed = sender.send(EvalOutcome {
-                        id,
-                        result: Err(error),
-                        logs: Vec::new(),
-                        assertions: Vec::new(),
-                        diagnostics: Vec::new(),
-                    });
-                }
-            },
+            }
         }
     }
     /// Return the current driver clock.
@@ -651,15 +662,7 @@ impl Canopy {
                 outcome.started = Some(id);
             }
             TurnInput::CancelEval(id) => {
-                if self.driver.eval.parked().is_some_and(|a| a.id == id)
-                    && let Some(mut active) = self.driver.eval.take_parked()
-                {
-                    // The cancelled evaluation settles now, so automation
-                    // that this turn services finds the slot idle.
-                    let aborted = self.abort_eval(&mut active);
-                    let cancelled = Err(Error::ScriptCancelled);
-                    self.settle(active, cancelled, aborted, Ok(()), &mut outcome)?;
-                }
+                self.cancel_eval(|active| active.id == id, &mut outcome)?;
             }
             TurnInput::Wake | TurnInput::Prepare => {}
         }
@@ -750,6 +753,23 @@ impl Canopy {
         };
         self.driver.eval = EvalSlot::Finishing(active, result);
         failure
+    }
+
+    /// Cancel the parked evaluation if it is a `target`, and settle it at once,
+    /// so that automation serviced next finds the slot idle.
+    fn cancel_eval(
+        &mut self,
+        target: impl FnOnce(&ActiveEval) -> bool,
+        outcome: &mut TurnOutcome,
+    ) -> Result<()> {
+        if self.driver.eval.parked().is_some_and(target)
+            && let Some(mut active) = self.driver.eval.take_parked()
+        {
+            let aborted = self.abort_eval(&mut active);
+            let cancelled = Err(Error::ScriptCancelled);
+            self.settle(active, cancelled, aborted, Ok(()), outcome)?;
+        }
+        Ok(())
     }
 
     /// Abort an evaluation's VM work, and return the abort's failure.
