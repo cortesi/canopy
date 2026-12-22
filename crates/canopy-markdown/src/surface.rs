@@ -303,6 +303,11 @@ fn unit_rows(presentation: &PresentationSnapshot, unit: &EditUnit) -> Range<u32>
         .unwrap_or(0..0)
 }
 
+/// Whether `view` shows the last row of its canvas.
+pub fn at_tail(view: &View) -> bool {
+    view.scroll.y.saturating_add(view.content.h) >= view.canvas.h
+}
+
 /// Return the document rows that `view` shows.
 fn frame(view: &View) -> Frame {
     Frame {
@@ -371,9 +376,20 @@ impl SurfaceState {
         }
     }
 
-    /// Drop any mark that waits, as a new text does.
-    pub fn clear_pending(&mut self) {
+    /// Hold nothing of the last document, as when another replaces it, and
+    /// follow the new one as `follow` says. The view rests, and a queued
+    /// search reveal stays, as the query does.
+    pub fn clear_document(&mut self, follow: Follow) {
+        self.presentation = None;
+        self.document = None;
+        self.overlays = PaintOverlays::default();
+        self.rest(self.resting);
+        self.marked = None;
         self.pending = Pending::None;
+        self.cursor_scroll = None;
+        self.pending_open = None;
+        self.follow = follow;
+        self.navigation = self.navigation.wrapping_add(1);
     }
 
     /// Whether a left-button press, and the drag it may start, lasts.
@@ -576,11 +592,16 @@ impl SurfaceState {
         self.search_reveal = false;
     }
 
-    /// Record a moved viewport as navigation, pausing follow only when the
-    /// offset leaves the tail.
-    fn scrolled(&mut self, view: &View) {
+    /// Record a moved viewport as navigation, which pauses follow when the
+    /// view leaves the tail.
+    pub fn scrolled(&mut self, view: &View) {
         self.navigated();
-        if view.scroll.y < view.canvas.h.saturating_sub(view.content.h) {
+        self.pause_off_tail(view);
+    }
+
+    /// Pause follow when `view` does not show the tail of the document.
+    pub fn pause_off_tail(&mut self, view: &View) {
+        if !at_tail(view) {
             self.follow = Follow::Paused;
         }
     }
@@ -1615,7 +1636,11 @@ fn display_position(presentation: &PresentationSnapshot, position: ReadingPositi
 
 #[cfg(test)]
 mod tests {
-    use canopy::{geom::PointI32, input::key, testing::harness::Harness};
+    use canopy::{
+        geom::{PointI32, RectI32},
+        input::key,
+        testing::harness::Harness,
+    };
 
     use super::*;
     use crate::{
@@ -1885,6 +1910,75 @@ mod tests {
             assert!(!ctx.has_mouse_capture());
             Ok(())
         })
+    }
+
+    #[test]
+    fn a_view_off_the_tail_pauses_follow_and_a_scroll_drops_the_reveals() {
+        // (first row, rows in view, rows of the canvas, the policy after)
+        for (scroll, height, canvas, follow) in [
+            (0, 5, 3, Follow::Following),
+            (0, 5, 5, Follow::Following),
+            (5, 5, 10, Follow::Following),
+            (4, 5, 10, Follow::Paused),
+            (0, 0, 1, Follow::Paused),
+        ] {
+            let view = View {
+                content: RectI32::new(0, 0, 10, height),
+                scroll: Point { x: 0, y: scroll },
+                canvas: Size::new(10, canvas),
+                ..View::default()
+            };
+            let state = || SurfaceState {
+                follow: Follow::Following,
+                reveal: Some(Rect::new(0, 1, 1, 1)),
+                search_reveal: true,
+                ..SurfaceState::default()
+            };
+            let mut moved = state();
+            moved.pause_off_tail(&view);
+            assert_eq!(moved.follow, follow, "{view:?}");
+            assert!(moved.reveal.is_some() && moved.search_reveal);
+            assert_eq!(moved.navigation, 0);
+            let mut moved = state();
+            moved.scrolled(&view);
+            assert_eq!(moved.follow, follow, "{view:?}");
+            assert!(moved.reveal.is_none() && !moved.search_reveal);
+            assert_eq!(moved.navigation, 1);
+        }
+    }
+
+    #[test]
+    fn a_new_document_holds_nothing_of_the_last() -> Result<()> {
+        let (mut h, state) = mounted("[one](https://one.test)\n\nalpha\n")?;
+        with(&mut h, |surface, ctx| {
+            surface.object_next(ctx, 1, false)?;
+            surface.start_selection(ctx)
+        })?;
+        for follow in [Follow::Following, Follow::Paused] {
+            let mut state = state.borrow_mut();
+            state.pending_open = Some(1);
+            state.cursor_scroll = Some(CursorScroll::Reveal);
+            state.search_reveal = true;
+            state.ask_mark(PendingMark {
+                epoch: 1,
+                byte: 0,
+                row: None,
+                mode: Mode::Interact,
+            });
+            let navigation = state.navigation;
+            state.clear_document(follow);
+            assert!(state.presentation.is_none() && state.document.is_none());
+            assert!(state.selection().is_none() && state.object().is_none());
+            assert_eq!(state.mode(), Mode::Scroll);
+            assert_eq!(state.marked, None);
+            assert_eq!(state.pending(), &Pending::None);
+            assert_eq!(state.pending_open, None);
+            assert_eq!(state.cursor_scroll, None);
+            assert_eq!(state.follow, follow);
+            assert_eq!(state.navigation, navigation + 1);
+            assert!(state.search_reveal, "the query outlives the document");
+        }
+        Ok(())
     }
 
     #[test]

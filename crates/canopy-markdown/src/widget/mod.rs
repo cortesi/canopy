@@ -2,8 +2,9 @@
 
 use std::{
     cell::RefCell,
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     fmt::{self, Display},
+    mem,
     ops::Range,
     rc::Rc,
     result::Result as StdResult,
@@ -35,12 +36,14 @@ use canopy_widgets::{
     view_search,
 };
 
-use self::{matches::Matches, submission::Submission};
+use self::{
+    document_state::DocumentState, matches::Matches, resources::Change, submission::Submission,
+};
 use crate::{
     DocumentInput, FinishOutcome, Follow, MarkdownOptions, Mode, ViewType,
     document::{
-        BlockKind, DocumentSnapshot, Link, LocalLink, ObjectKind, ParseLimits, ReadingPosition,
-        ReadingRange, ResolvedLink, cell_spans, parse_document,
+        BlockKind, DocumentSnapshot, LocalLink, ObjectKind, ReadingPosition, ReadingRange,
+        ResolvedLink, cell_spans,
     },
     executor::{
         CopyInput, PreparedView, SearchOutput, WorkHandle, WorkRequest, WorkResult, WorkSearch,
@@ -50,11 +53,11 @@ use crate::{
         ResourceRequest,
     },
     inspector::{Inspector, InspectorContent, InspectorEvent, InspectorHandle, InspectorOptions},
-    presentation::{EmbedInfo, GeometryKey, Supplied},
+    presentation::GeometryKey,
     search::{SearchAddress, SearchCase, SearchLimits, SearchMatch, SearchMode, SearchQuery},
     source_store::{Lifecycle, SourceSnapshot, SourceStore},
     source_view::{MarkdownSource, SourceAnchor, SourceOptions},
-    surface::{Focus, Interaction, Pending, PendingMark, RenderedSurface, SurfaceState},
+    surface::{Focus, Interaction, Pending, PendingMark, RenderedSurface, SurfaceState, at_tail},
     units::EditUnit,
 };
 
@@ -147,8 +150,8 @@ pub struct Markdown {
     store: SourceStore,
     /// Representation currently displayed and taking input.
     active: ViewType,
-    /// Optional fixed-minimum target awaiting preparation.
-    switching: Option<Switch>,
+    /// What the reader holds for the document, which a new document drops.
+    doc: DocumentState,
     /// Current Rendered presentation and mutable reader overlays.
     shared: Rc<RefCell<SurfaceState>>,
     /// Mounted child identities, absent before mounting.
@@ -157,15 +160,6 @@ pub struct Markdown {
     wake: Option<NodeWakeHandle>,
     /// This reader's bounded shared-executor lane.
     lane: Option<WorkHandle>,
-    /// Exact source snapshot represented by the active publication.
-    displayed: Option<SourceSnapshot>,
-    /// Last published Source snapshot, also retained while Source is inactive.
-    source_snapshot: Option<SourceSnapshot>,
-    /// Last published semantics, retained independently of cached geometry;
-    /// any cached Rendered presentation is built from this document.
-    last_document: Option<Arc<DocumentSnapshot>>,
-    /// Byte endpoints preserved when inactive Source geometry is evicted.
-    saved_source_selection: Option<(usize, usize)>,
     /// Whether current source, geometry, or query still needs submission,
     /// and the identity of the request the lane last admitted.
     submission: Submission,
@@ -184,24 +178,10 @@ pub struct Markdown {
     matches: Matches,
     /// At most one lazily mounted modal inspector.
     inspector: Option<OpenInspector>,
-    /// What the reader has done about each resource, by kind and
-    /// destination: asked for it, or settled it.
-    resource_states: HashMap<(ResourceKind, String), ResourceState>,
-    /// Resource requests awaiting the host's reply, by id, with the kind
-    /// and destination each names and its target.
-    resource_requests: HashMap<u64, ((ResourceKind, String), LocalLink)>,
     /// The last resource request id; ids are never reused.
     resource_id: u64,
-    /// Resource requests the displayed document has made.
-    resource_asked: usize,
-    /// What the host supplied for embeds and links, for layout.
-    supplied: Arc<Supplied>,
     /// Bounded immutable effects awaiting host delivery or acknowledgement.
     requests: Requests,
-    /// Latest status of an explicitly activated host effect.
-    action_status: ActionStatus,
-    /// Current worker or publication failure, which a notice reports.
-    failure: Option<String>,
     /// The failure a notice last reported, so a failure that persists posts
     /// once.
     failure_reported: Option<String>,
@@ -211,17 +191,9 @@ pub struct Markdown {
     vertical: Scrollbar,
     /// Horizontal scrollbar interaction state owned by the reader.
     horizontal: Scrollbar,
-    /// Per-view logical anchors tagged with the navigation generation.
-    saved: [Option<(ReaderPosition, u64)>; 2],
-    /// Accepted byte count last seen at the visible tail.
-    acknowledged: usize,
-    /// One return anchor for a fragment or footnote jump.
-    return_position: Option<ReaderPosition>,
     /// The position before each recent jump, oldest first, for the host's
     /// own history.
     jumps: VecDeque<ReaderPosition>,
-    /// Last painted active viewport offset for follow observation.
-    last_scroll: Option<Point>,
     /// Last painted allocation used to distinguish resize from navigation.
     last_size: Option<Size>,
     /// Suppresses navigation detection for the next programmatic restoration.
@@ -273,93 +245,6 @@ type ScrollbarTracks = (Vec<(NodeId, Rect)>, Vec<(NodeId, Rect)>);
 
 /// Jumps the reader keeps for its host before it drops the oldest.
 const JUMP_LIMIT: usize = 32;
-/// Resource requests awaiting replies at once.
-const RESOURCE_LIMIT: usize = 8;
-/// Resources one document asks for at most.
-const RESOURCE_TOTAL: usize = 512;
-/// Paragraphs an embed takes from its note at most.
-const EMBED_PARAGRAPHS: usize = 200;
-
-/// What the reader has done about one resource.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ResourceState {
-    /// Asked the host for it. With `again`, a recheck came while the answer
-    /// was on its way, so the reader asks again once it arrives.
-    Requested {
-        /// Whether to ask again after the answer.
-        again: bool,
-    },
-    /// Holds the host's answer; the request counted toward the bound.
-    Answered,
-    /// Never asked for, as for a remote image or one past the bound.
-    Skipped,
-}
-
-impl ResourceState {
-    /// Mark a recheck, and return whether the reader forgets the resource
-    /// so that it asks again. A request in flight asks again once its answer
-    /// arrives, and a skipped resource stays skipped.
-    fn recheck(&mut self) -> bool {
-        match self {
-            Self::Answered => true,
-            Self::Requested { again } => {
-                *again = true;
-                false
-            }
-            Self::Skipped => false,
-        }
-    }
-}
-
-/// What a document needs from its host: each link object's resource kind
-/// (an image block's image, an embed's note, or a link check) and its link.
-fn resource_wants(document: &DocumentSnapshot) -> impl Iterator<Item = (ResourceKind, &Link)> {
-    document.objects.iter().filter_map(|object| {
-        let ObjectKind::Link(link) = &object.kind else {
-            return None;
-        };
-        let kind = document
-            .unit_position(object.unit_id)
-            .and_then(|index| document.blocks.get(index))
-            .map_or(ResourceKind::Link, |block| match &block.kind {
-                BlockKind::Image(_) => ResourceKind::Image,
-                BlockKind::Embed(_) => ResourceKind::Note,
-                _ => ResourceKind::Link,
-            });
-        Some((kind, link))
-    })
-}
-
-/// The readable paragraphs of the section of `text` that `anchor` names: a
-/// block by its `^id`, a heading and what follows it up to the next heading
-/// as high, or the whole note without an anchor. A heading keeps its `#`
-/// markers.
-fn embedded_section(text: &str, anchor: Option<&str>) -> Vec<String> {
-    let Ok(store) = SourceStore::complete(text.to_owned()) else {
-        return Vec::new();
-    };
-    let document = parse_document(&store.snapshot(), &ParseLimits::default(), None);
-    let range = match anchor {
-        Some(anchor) => canopy_xmark::section(text, anchor),
-        None => Some(0..text.len()),
-    };
-    let Some(range) = range else {
-        return Vec::new();
-    };
-    document
-        .blocks
-        .iter()
-        .zip(&document.units)
-        .filter(|(block, _)| block.source.start >= range.start && block.source.end <= range.end)
-        .map(|(block, unit)| match block.kind {
-            BlockKind::Heading { level } => {
-                format!("{} {}", "#".repeat(usize::from(level)), unit.text)
-            }
-            _ => unit.text.clone(),
-        })
-        .take(EMBED_PARAGRAPHS)
-        .collect()
-}
 /// Conditional Rendered activation route that Source can decline.
 const ACTIVATE: IntentName = IntentName::new("markdown.activate");
 /// Conditional forward Rendered object traversal route.
@@ -382,11 +267,6 @@ impl Markdown {
     }
     /// Initialize reader state without parsing or preparing document text.
     fn from_store(store: SourceStore, options: MarkdownOptions, follow: Follow) -> Self {
-        let acknowledged = if matches!(store.snapshot().lifecycle, Lifecycle::Receiving) {
-            0
-        } else {
-            store.snapshot().len()
-        };
         let active = if options.source_only {
             ViewType::Source
         } else {
@@ -400,17 +280,13 @@ impl Markdown {
         }
         Self {
             options,
+            doc: DocumentState::new(&store.snapshot()),
             store,
             active,
-            switching: None,
             shared,
             nodes: None,
             wake: None,
             lane: None,
-            displayed: None,
-            source_snapshot: None,
-            last_document: None,
-            saved_source_selection: None,
             submission: Submission::default(),
             generation: 1,
             geometry_width: 0,
@@ -419,23 +295,13 @@ impl Markdown {
             query_generation: 0,
             matches: Matches::default(),
             inspector: None,
-            resource_states: HashMap::new(),
-            resource_requests: HashMap::new(),
             resource_id: 0,
-            resource_asked: 0,
-            supplied: Arc::default(),
             requests: Requests::default(),
-            action_status: ActionStatus::None,
-            failure: None,
             failure_reported: None,
             chrome: Rc::new(RefCell::new(ChromeState::default())),
             vertical: Scrollbar::vertical("markdown/structure", '█'),
             horizontal: Scrollbar::horizontal("markdown/structure", '▄'),
-            saved: [None, None],
-            acknowledged,
-            return_position: None,
             jumps: VecDeque::new(),
-            last_scroll: None,
             last_size: None,
             restoring: false,
             deferred_publication: false,
@@ -480,48 +346,15 @@ impl Markdown {
         }
         self.matches.invalidate(false);
         self.requests.replace();
-        self.switching = None;
-        self.displayed = None;
-        self.source_snapshot = None;
-        self.last_document = None;
-        self.saved_source_selection = None;
-        self.saved = [None, None];
-        self.return_position = None;
         self.jumps.clear();
-        // An action's status belongs to the document that took it.
-        self.action_status = ActionStatus::None;
-        // So do its images, which a new document asks for again.
-        self.resource_states.clear();
-        self.resource_requests.clear();
-        self.resource_asked = 0;
-        self.supplied = Arc::default();
-        self.acknowledged = if receiving {
-            0
-        } else {
-            self.store.snapshot().len()
-        };
-        self.failure = None;
-        self.last_scroll = None;
+        self.doc = DocumentState::new(&self.store.snapshot());
         self.generation += 1;
         self.submission.invalidate();
-        {
-            let mut state = self.shared.borrow_mut();
-            state.presentation = None;
-            state.document = None;
-            state.overlays = Default::default();
-            let resting = state.resting;
-            state.rest(resting);
-            state.marked = None;
-            state.clear_pending();
-            state.cursor_scroll = None;
-            state.follow = if receiving {
-                Follow::Following
-            } else {
-                Follow::Paused
-            };
-            state.pending_open = None;
-            state.navigation += 1;
-        }
+        self.shared.borrow_mut().clear_document(if receiving {
+            Follow::Following
+        } else {
+            Follow::Paused
+        });
         if let Some(nodes) = &self.nodes {
             ctx.set_hidden(nodes.rendered, self.active != ViewType::Rendered)?;
             if let Some(source) = nodes.source {
@@ -539,7 +372,10 @@ impl Markdown {
     /// The requested view while preparation is pending.
     #[command]
     pub fn requested_view_type(&self) -> ViewType {
-        self.switching.as_ref().map_or(self.active, |s| s.target)
+        self.doc
+            .switching
+            .as_ref()
+            .map_or(self.active, |s| s.target)
     }
     /// Switch representation when no modal or drag owns the interaction.
     #[command]
@@ -555,20 +391,20 @@ impl Markdown {
             ));
         }
         if view == self.active {
-            self.switching = None;
+            self.doc.switching = None;
             self.generation += 1;
             self.submission.invalidate();
             return self.schedule(ctx, true);
         }
         let position = self.position(ctx)?;
-        self.saved[index(self.active)] = Some((position, self.shared.borrow().navigation));
-        self.switching = Some(Switch {
+        self.doc.saved[index(self.active)] = Some((position, self.shared.borrow().navigation));
+        self.doc.switching = Some(Switch {
             target: view,
             minimum_revision: self.displayed_revision(),
         });
         self.generation += 1;
         self.submission.invalidate();
-        self.failure = None;
+        self.doc.failure = None;
         if self.use_cached_view(ctx, view, position)? {
             return Ok(());
         }
@@ -608,8 +444,8 @@ impl Markdown {
         }
         let focused = self.holds_focus(ctx);
         self.active = view;
-        self.switching = None;
-        self.displayed = Some(source);
+        self.doc.switching = None;
+        self.doc.displayed = Some(source);
         self.matches.invalidate(true);
         self.clear_search_overlay();
         if let Some(nodes) = &self.nodes {
@@ -625,7 +461,7 @@ impl Markdown {
             self.reveal_tail(ctx)?;
         } else {
             let navigation = self.shared.borrow().navigation;
-            let anchor = self.saved[index(view)]
+            let anchor = self.doc.saved[index(view)]
                 .filter(|(_, n)| *n == navigation)
                 .map_or(position, |(p, _)| p);
             self.restore(ctx, anchor)?;
@@ -658,7 +494,7 @@ impl Markdown {
                 Ok((source.derived_bytes(), source.selection_bytes()))
             })?;
             if bytes > self.options.cache_limit {
-                self.saved_source_selection = Some(selection);
+                self.doc.saved_source_selection = Some(selection);
                 self.nodes.as_mut().expect("mounted source").source = None;
                 ctx.remove_after_dispatch(node)?;
             }
@@ -669,7 +505,7 @@ impl Markdown {
     /// switch.
     #[command(enabled = "toggle_status")]
     pub fn toggle_view_type(&mut self, ctx: &mut dyn Context) -> Result<()> {
-        let target = if self.switching.is_some() {
+        let target = if self.doc.switching.is_some() {
             self.active
         } else if self.active == ViewType::Rendered {
             ViewType::Source
@@ -1079,21 +915,15 @@ impl Markdown {
         text.push_str(&source[..range.start]);
         text.push_str(&edit.text);
         text.push_str(&source[range.end..]);
-        let len = text.len();
         self.store
             .replace(DocumentInput::Complete(text))
             .map_err(invalid)?;
-        let epoch = self.store.snapshot().epoch;
+        let edited = self.store.snapshot();
         self.dismiss_inspector(ctx)?;
         self.matches.invalidate(false);
         self.requests.replace();
-        self.switching = None;
-        self.saved_source_selection = None;
-        self.saved = [None, None];
-        self.return_position = None;
         self.jumps.clear();
-        self.acknowledged = len;
-        self.failure = None;
+        self.doc = mem::take(&mut self.doc).edited(&edited);
         self.generation += 1;
         self.submission.invalidate();
         self.clear_search_overlay();
@@ -1102,7 +932,7 @@ impl Markdown {
             state.clear_marks();
             let mode = state.mode();
             state.await_edit(PendingMark {
-                epoch,
+                epoch: edited.epoch,
                 byte: first,
                 row,
                 mode,
@@ -1197,7 +1027,7 @@ impl Markdown {
     /// Revision painted by the active representation.
     #[command]
     pub fn displayed_revision(&self) -> u64 {
-        self.displayed.as_ref().map_or(0, |s| s.revision)
+        self.doc.displayed.as_ref().map_or(0, |s| s.revision)
     }
     /// Current document epoch.
     #[command]
@@ -1208,13 +1038,14 @@ impl Markdown {
     /// geometry.
     #[command]
     pub fn ready(&self) -> bool {
-        self.displayed
+        self.doc
+            .displayed
             .as_ref()
             .is_some_and(|s| s.epoch == self.epoch() && s.revision == self.accepted_revision())
             && !self.submission.is_due()
             && !self.lane.as_ref().is_some_and(|lane| lane.is_pending())
-            && self.switching.is_none()
-            && self.failure.is_none()
+            && self.doc.switching.is_none()
+            && self.doc.failure.is_none()
     }
     /// The actual scrolling surface, when it is mounted.
     pub fn navigation_node(&self) -> Option<NodeId> {
@@ -1229,7 +1060,7 @@ impl Markdown {
     /// The source view that takes the keys and events which reach the reader
     /// itself: while it shows a document as source, and holds the focus.
     fn forwarding_source(&self, ctx: &dyn ViewContext) -> Option<NodeId> {
-        (self.displayed.is_some() && self.active == ViewType::Source && ctx.is_focused())
+        (self.doc.displayed.is_some() && self.active == ViewType::Source && ctx.is_focused())
             .then(|| self.navigation_node())
             .flatten()
     }
@@ -1253,7 +1084,7 @@ impl Markdown {
         if let Some(view) = ctx.view_of(node)
             && before != Some(view.scroll)
         {
-            self.view_moved(&view);
+            self.shared.borrow_mut().scrolled(&view);
         }
         self.update_chrome(ctx)
     }
@@ -1263,17 +1094,6 @@ impl Markdown {
             || self
                 .navigation_node()
                 .is_some_and(|node| ctx.is_on_focus_path(node))
-    }
-    /// Record that the reader moved the view. The move is navigation, it
-    /// cancels a search reveal that still waits, and it pauses follow when
-    /// the view leaves the tail.
-    fn view_moved(&self, view: &View) {
-        let mut state = self.shared.borrow_mut();
-        state.navigation += 1;
-        state.search_reveal = false;
-        if view.scroll.y.saturating_add(view.content.h) < view.canvas.h {
-            state.follow = Follow::Paused;
-        }
     }
     /// Keep the block cursor on a unit in view after the rendered view
     /// moved.
@@ -1289,7 +1109,7 @@ impl Markdown {
     }
     /// Capture the current logical viewport anchor.
     pub fn position(&self, ctx: &dyn ViewContext) -> Result<ReaderPosition> {
-        if self.displayed.is_none() {
+        if self.doc.displayed.is_none() {
             return Ok(ReaderPosition {
                 epoch: self.epoch(),
                 view: self.active,
@@ -1719,7 +1539,7 @@ impl Markdown {
         if self.inspector.is_some() || self.slot.is_open() {
             return Ok(());
         }
-        let Some(snapshot) = self.displayed.clone() else {
+        let Some(snapshot) = self.doc.displayed.clone() else {
             return Ok(());
         };
         let revision = snapshot.revision;
@@ -1853,7 +1673,7 @@ impl Markdown {
             .reserve(self.epoch(), revision, object, self.options.action_limit)
             .ok_or_else(|| invalid("The host request queue is full"))?;
         self.requests.publish(reserved.id, action);
-        self.action_status = ActionStatus::Busy(status);
+        self.doc.action_status = ActionStatus::Busy(status);
         self.wake_publication_host()?;
         Ok(true)
     }
@@ -1882,7 +1702,7 @@ impl Markdown {
             self.jumps.pop_front();
         }
         self.jumps.push_back(before);
-        self.return_position = Some(before);
+        self.doc.return_position = Some(before);
         self.go_to_source(ctx, byte)
     }
     /// Navigate to an accepted source byte.
@@ -1908,68 +1728,32 @@ impl Markdown {
     /// fetched; they keep their alt text. Without the `resources` option,
     /// nothing is asked.
     pub fn take_resource_requests(&mut self) -> Vec<ResourceRequest> {
-        let mut requests = Vec::new();
         if !self.options.resources {
-            return requests;
+            return Vec::new();
         }
         let Some(p) = self.shared.borrow().presentation.clone() else {
-            return requests;
+            return Vec::new();
         };
         if p.document.source.epoch != self.epoch() {
-            return requests;
+            return Vec::new();
         }
         let base = self.base_url();
-        for (kind, link) in resource_wants(&p.document) {
-            let key = (kind, link.destination.clone());
-            if self.resource_states.contains_key(&key) {
-                continue;
-            }
-            if self.resource_requests.len() >= RESOURCE_LIMIT {
-                break;
-            }
-            let ResolvedLink::Local(target) = link.resolve(base.as_ref()) else {
-                self.resource_states.insert(key, ResourceState::Skipped);
-                continue;
-            };
-            // Past the bound, a resource keeps its text, as a remote one does.
-            if self.resource_asked >= RESOURCE_TOTAL {
-                self.resource_states.insert(key, ResourceState::Skipped);
-                continue;
-            }
-            self.resource_asked += 1;
-            self.resource_id += 1;
-            self.resource_states
-                .insert(key.clone(), ResourceState::Requested { again: false });
-            self.resource_requests
-                .insert(self.resource_id, (key, target.clone()));
-            requests.push(ResourceRequest {
-                id: self.resource_id,
-                epoch: self.epoch(),
-                target,
-                destination: link.destination.clone(),
-                kind,
-            });
-        }
-        requests
+        self.doc
+            .resources
+            .wants(&p.document, base.as_ref(), &mut self.resource_id)
     }
     /// Whether the displayed document still waits for a resource: an image,
     /// an embed, or a link check, not yet asked for, or asked for and
     /// unanswered.
     #[command]
     pub fn resources_pending(&self) -> bool {
-        if !self.options.resources {
-            return false;
-        }
-        let shared = self.shared.borrow();
-        let Some(p) = shared.presentation.as_ref() else {
-            return false;
-        };
-        resource_wants(&p.document).any(|(kind, link)| {
-            matches!(
-                self.resource_states.get(&(kind, link.destination.clone())),
-                None | Some(ResourceState::Requested { .. })
-            )
-        })
+        self.options.resources
+            && self
+                .shared
+                .borrow()
+                .presentation
+                .as_ref()
+                .is_some_and(|p| self.doc.resources.pending(&p.document))
     }
     /// Take the host's answer to a resource request. An answer for another
     /// document, or for an unknown request, changes nothing. An image lays
@@ -1982,56 +1766,19 @@ impl Markdown {
         id: u64,
         resource: Resource,
     ) -> Result<()> {
-        let Some(((kind, destination), target)) = self.resource_requests.remove(&id) else {
+        let Some(change) = self.doc.resources.answer(id, resource) else {
             return Ok(());
         };
-        let key = (kind, destination.clone());
-        if self.resource_states.get(&key) == Some(&ResourceState::Requested { again: true }) {
-            // A recheck came while this answer was on its way, so the
-            // answer shows and the reader asks again.
-            self.resource_states.remove(&key);
-            self.resource_asked = self.resource_asked.saturating_sub(1);
-        } else {
-            self.resource_states.insert(key, ResourceState::Answered);
+        if let Change::Embed {
+            image: Some((destination, image)),
+        } = change
+        {
+            self.shared
+                .borrow_mut()
+                .overlays
+                .images
+                .insert(destination, image);
         }
-        if kind == ResourceKind::Link {
-            // A link lays out again only when whether it names anything
-            // changed, as a recheck can find.
-            let missing = matches!(resource, Resource::Missing);
-            if missing == self.supplied.missing_links.contains(&destination) {
-                return Ok(());
-            }
-            let supplied = Arc::make_mut(&mut self.supplied);
-            if missing {
-                supplied.missing_links.insert(destination);
-            } else {
-                supplied.missing_links.remove(&destination);
-            }
-            self.generation += 1;
-            return self.schedule(ctx, true);
-        }
-        let supplied = Arc::make_mut(&mut self.supplied);
-        let embed = match resource {
-            Resource::Image(image) => {
-                let info = EmbedInfo::Size {
-                    width: image.width(),
-                    height: image.height(),
-                };
-                self.shared
-                    .borrow_mut()
-                    .overlays
-                    .images
-                    .insert(destination.clone(), image);
-                info
-            }
-            Resource::Text(text) => {
-                EmbedInfo::Text(embedded_section(&text, target.fragment.as_deref()).into())
-            }
-            Resource::Missing => EmbedInfo::Failed("not found".into()),
-            Resource::Found => EmbedInfo::Failed("nothing to show".into()),
-            Resource::Failed(reason) => EmbedInfo::Failed(reason),
-        };
-        supplied.embeds.insert(destination, embed);
         self.generation += 1;
         self.schedule(ctx, true)
     }
@@ -2040,16 +1787,7 @@ impl Markdown {
     /// next [`Self::take_resource_requests`] asks for them; what the reader
     /// shows stays until their new answers arrive.
     pub fn recheck_resources(&mut self, kinds: &[ResourceKind]) {
-        let mut forgotten = 0;
-        self.resource_states.retain(|(kind, _), state| {
-            if !kinds.contains(kind) || !state.recheck() {
-                return true;
-            }
-            forgotten += 1;
-            false
-        });
-        // What is asked again counts toward the document's bound again.
-        self.resource_asked = self.resource_asked.saturating_sub(forgotten);
+        self.doc.resources.recheck(|kind, _| kinds.contains(&kind));
     }
     /// Ask the host again for the displayed document's resources of `kind`
     /// at `destinations`, as [`Self::recheck_resources`] does for every
@@ -2061,26 +1799,19 @@ impl Markdown {
         kind: ResourceKind,
         destinations: impl IntoIterator<Item = S>,
     ) {
-        let mut forgotten = 0;
-        for destination in destinations {
-            let key = (kind, destination.as_ref().to_owned());
-            if self
-                .resource_states
-                .get_mut(&key)
-                .is_some_and(ResourceState::recheck)
-            {
-                self.resource_states.remove(&key);
-                forgotten += 1;
-            }
-        }
-        // What is asked again counts toward the document's bound again.
-        self.resource_asked = self.resource_asked.saturating_sub(forgotten);
+        let stale: HashSet<String> = destinations
+            .into_iter()
+            .map(|destination| destination.as_ref().to_owned())
+            .collect();
+        self.doc
+            .resources
+            .recheck(|asked, destination| asked == kind && stale.contains(destination));
     }
     /// Whether a local link to `destination` shows faint, because the host
     /// found nothing it names.
     #[must_use]
     pub fn link_missing(&self, destination: &str) -> bool {
-        self.supplied.missing_links.contains(destination)
+        self.doc.resources.link_missing(destination)
     }
     /// Drain the positions the reader left by its own jumps (fragments,
     /// block and heading anchors, and footnotes), oldest first.
@@ -2095,7 +1826,7 @@ impl Markdown {
         if self.slot.is_open() {
             return Ok(());
         }
-        if let Some(position) = self.return_position.take() {
+        if let Some(position) = self.doc.return_position.take() {
             self.restore(ctx, position)?;
         }
         Ok(())
@@ -2103,7 +1834,7 @@ impl Markdown {
     /// Copy the reader's own item: the text selection, else the active
     /// object's default payload, else the marked unit's exact source.
     fn copy(&mut self, ctx: &mut dyn Context) -> Result<()> {
-        if self.displayed.is_none() || self.slot.is_open() {
+        if self.doc.displayed.is_none() || self.slot.is_open() {
             return Ok(());
         }
         if self.active == ViewType::Source {
@@ -2167,7 +1898,7 @@ impl Markdown {
     /// object cursor's object, the unit the block cursor marks, or what an
     /// open inspector selects.
     pub fn has_item(&self, ctx: &dyn ViewContext) -> Result<bool> {
-        if self.displayed.is_none() {
+        if self.doc.displayed.is_none() {
             return Ok(false);
         }
         if let Some(open) = &self.inspector {
@@ -2210,7 +1941,7 @@ impl Markdown {
     /// Copy the exact displayed source, including its final newline.
     #[command(enabled = "copy_status")]
     pub fn copy_source(&mut self, ctx: &mut dyn Context) -> Result<()> {
-        let Some(snapshot) = self.displayed.clone() else {
+        let Some(snapshot) = self.doc.displayed.clone() else {
             return Ok(());
         };
         let text = snapshot.text();
@@ -2237,7 +1968,7 @@ impl Markdown {
     fn copy_status(&self, _: &dyn ViewContext) -> Result<CommandStatus> {
         Ok(if !self.options.clipboard {
             CommandStatus::Disabled("The host has no clipboard service".into())
-        } else if self.displayed.is_none() {
+        } else if self.doc.displayed.is_none() {
             CommandStatus::Disabled("No document revision has been displayed".into())
         } else {
             CommandStatus::Enabled
@@ -2291,7 +2022,7 @@ impl Markdown {
     /// Admit Rendered actions only while prepared Rendered content is active.
     fn rendered_actions_available(&self) -> bool {
         self.active == ViewType::Rendered
-            && self.displayed.is_some()
+            && self.doc.displayed.is_some()
             && !self.slot.is_open()
             && self.shared.borrow().presentation.is_some()
     }
@@ -2319,7 +2050,7 @@ impl Markdown {
             self.requests.cancel(context.id);
             return Err(invalid(error));
         }
-        self.action_status = ActionStatus::Busy("Copying");
+        self.doc.action_status = ActionStatus::Busy("Copying");
         self.update_chrome(ctx)
     }
     /// Drain complete immutable requests once. The host performs each action
@@ -2334,7 +2065,7 @@ impl Markdown {
             && context.epoch == self.epoch()
         {
             match reply.outcome {
-                HostOutcome::Success => self.action_status = ActionStatus::Done,
+                HostOutcome::Success => self.doc.action_status = ActionStatus::Done,
                 HostOutcome::Rejected(reason) => self.refuse_action(ctx, &reason)?,
                 HostOutcome::Failed(reason) => self.fail_action(ctx, &reason)?,
             }
@@ -2344,21 +2075,21 @@ impl Markdown {
 
     /// Record a failed action, and report it as an error notice.
     fn fail_action(&mut self, ctx: &mut dyn Context, reason: &str) -> Result<()> {
-        self.action_status = ActionStatus::Failed(reason.into());
+        self.doc.action_status = ActionStatus::Failed(reason.into());
         ctx.notify(NoticePost::error(reason))
     }
 
     /// Record an action that something refused, and report it as a warning
     /// notice.
     fn refuse_action(&mut self, ctx: &mut dyn Context, reason: &str) -> Result<()> {
-        self.action_status = ActionStatus::Rejected(reason.into());
+        self.doc.action_status = ActionStatus::Rejected(reason.into());
         ctx.notify(NoticePost::warning(reason))
     }
 
     /// Latest truthful status of a requested host action.
     #[command]
     pub fn action_status(&self) -> String {
-        self.action_status.to_string()
+        self.doc.action_status.to_string()
     }
     /// Whether an inspector is open over the reader.
     pub fn inspector_open(&self) -> bool {
@@ -2388,7 +2119,7 @@ impl Markdown {
     /// Retry the accepted source after a worker failure.
     #[command]
     pub fn retry(&mut self, ctx: &mut dyn Context) -> Result<()> {
-        self.failure = None;
+        self.doc.failure = None;
         self.submission.invalidate();
         self.schedule(ctx, true)
     }
@@ -2479,6 +2210,7 @@ impl Markdown {
             },
         });
         let previous_source = self
+            .doc
             .source_snapshot
             .as_ref()
             .filter(|old| old.epoch == source.epoch)
@@ -2490,11 +2222,11 @@ impl Markdown {
             geometry,
             source_options: self.source_options(),
             previous,
-            previous_document: self.last_document.clone(),
+            previous_document: self.doc.last_document.clone(),
             limits: self.options.parse_limits,
             generation: self.generation,
             search,
-            supplied: self.supplied.clone(),
+            supplied: self.doc.resources.supplied().clone(),
         };
         let Some(lane) = &self.lane else {
             return Ok(());
@@ -2502,7 +2234,7 @@ impl Markdown {
         match lane.submit(request) {
             Ok(()) => self.submission.sent(key),
             Err(error) => {
-                self.failure = Some(error.to_string());
+                self.doc.failure = Some(error.to_string());
                 self.submission
                     .refused(ctx.now() + self.options.coalesce.max(Duration::from_millis(1)));
             }
@@ -2519,10 +2251,12 @@ impl Markdown {
             || tags.source_options != self.source_options()
             || tags.generation != self.generation
             || self
+                .doc
                 .displayed
                 .as_ref()
                 .is_some_and(|shown| shown.epoch == tags.epoch && tags.revision < shown.revision)
             || self
+                .doc
                 .switching
                 .as_ref()
                 .is_some_and(|s| tags.revision < s.minimum_revision)
@@ -2533,8 +2267,8 @@ impl Markdown {
         let prepared = match result.result {
             Ok(prepared) => prepared,
             Err(error) => {
-                self.failure = Some(error.to_string());
-                self.switching = None;
+                self.doc.failure = Some(error.to_string());
+                self.doc.switching = None;
                 self.submission.settle();
                 // A commit whose text cannot be laid out ends its slot, and
                 // block steps work on the shown layout again; the text and
@@ -2556,7 +2290,7 @@ impl Markdown {
         };
         match prepared {
             PreparedView::Rendered(p) => {
-                self.last_document = Some(p.document.clone());
+                self.doc.last_document = Some(p.document.clone());
                 let clear = ctx
                     .with_widget_mut(nodes.rendered, |surface: &mut RenderedSurface, ctx| {
                         surface.publish(ctx, p.clone(), may_enter)
@@ -2593,20 +2327,20 @@ impl Markdown {
                             source.publish(*prepared).map_err(invalid)
                         })
                     {
-                        self.failure = Some(error.to_string());
+                        self.doc.failure = Some(error.to_string());
                         self.submission.resubmit();
                         self.wake_publication_host()?;
                         return Ok(());
                     }
                 } else {
                     let mut source = MarkdownSource::from_prepared(*prepared);
-                    if let Some((anchor, head)) = self.saved_source_selection.take() {
+                    if let Some((anchor, head)) = self.doc.saved_source_selection.take() {
                         source.set_selection(anchor, head).map_err(invalid)?;
                     }
                     let source = ctx.add_child(nodes.body, source)?;
                     nodes.source = Some(source.into());
                 }
-                self.source_snapshot = Some(result.source.clone());
+                self.doc.source_snapshot = Some(result.source.clone());
             }
         }
         // A committed slot shows its text until the text's layout shows. An
@@ -2618,10 +2352,10 @@ impl Markdown {
                 slot::layout_parts(self, ctx)?;
             }
         }
-        let switched = self.switching.take().is_some();
+        let switched = self.doc.switching.take().is_some();
         self.active = tags.view;
-        self.displayed = Some(result.source);
-        self.failure = None;
+        self.doc.displayed = Some(result.source);
+        self.doc.failure = None;
         if let Some(nodes) = &self.nodes {
             ctx.set_hidden(nodes.rendered, self.active != ViewType::Rendered)?;
             if let Some(source) = nodes.source {
@@ -2640,7 +2374,7 @@ impl Markdown {
         } else if switched || self.active == ViewType::Source {
             let navigation = self.shared.borrow().navigation;
             let restore = if switched {
-                self.saved[index(self.active)]
+                self.doc.saved[index(self.active)]
                     .filter(|(_, n)| *n == navigation)
                     .map_or(position, |p| p.0)
             } else {
@@ -2733,7 +2467,7 @@ impl Markdown {
                 }
             }
             SearchOutput::Rendered(results) => {
-                let ranges = reading_ranges(self.last_document.as_deref(), &results.matches);
+                let ranges = reading_ranges(self.doc.last_document.as_deref(), &results.matches);
                 self.shared.borrow_mut().overlays.search = ranges;
                 if let Some(place) = self.matches.publish_rendered(results) {
                     self.restore_kept_match(place);
@@ -2998,14 +2732,14 @@ impl Markdown {
     }
     /// The accepted bytes that a paused reader has not shown, if any.
     fn unseen_bytes(&self, snapshot: &SourceSnapshot) -> Option<usize> {
-        let new_bytes = snapshot.len().saturating_sub(self.acknowledged);
+        let new_bytes = snapshot.len().saturating_sub(self.doc.acknowledged);
         (new_bytes > 0 && self.shared.borrow().follow == Follow::Paused).then_some(new_bytes)
     }
     /// The progress of a running action, or else where the selected link
     /// leads. The host reports a success in its own way, and a notice
     /// reports a failure, so neither shows.
     fn action_note(&self) -> Option<ActionNote> {
-        match self.action_status {
+        match self.doc.action_status {
             ActionStatus::Busy(status) => Some(ActionNote::Progress(status)),
             _ => self.selected_destination().map(ActionNote::Link),
         }
@@ -3029,7 +2763,7 @@ impl Markdown {
         } else {
             "[Rendered] | Source"
         };
-        let update = if self.switching.is_some() {
+        let update = if self.doc.switching.is_some() {
             " · Switching"
         } else if self.displayed_revision() < snapshot.revision || self.submission.is_due() {
             " · Updating"
@@ -3333,26 +3067,28 @@ impl Widget for Markdown {
         self.horizontal.render(render, ctx, &horizontal)?;
         if let Some(view) = self.active_view(ctx) {
             if self
+                .doc
                 .last_scroll
                 .is_some_and(|previous| previous != view.scroll)
                 && self.last_size == Some(view.content_size())
                 && !self.restoring
             {
-                self.shared.borrow_mut().navigation += 1;
-                if view.scroll.y.saturating_add(view.content.h) < view.canvas.h {
-                    self.shared.borrow_mut().follow = Follow::Paused;
+                {
+                    let mut state = self.shared.borrow_mut();
+                    state.navigation += 1;
+                    state.pause_off_tail(&view);
                 }
                 if let Some(wake) = &self.wake {
                     let _ = wake.wake()?;
                 }
             }
-            self.last_scroll = Some(view.scroll);
+            self.doc.last_scroll = Some(view.scroll);
             self.last_size = Some(view.content_size());
             self.restoring = false;
-            if view.scroll.y.saturating_add(view.content.h) >= view.canvas.h
-                && let Some(displayed) = &self.displayed
+            if at_tail(&view)
+                && let Some(displayed) = &self.doc.displayed
             {
-                self.acknowledged = displayed.len();
+                self.doc.acknowledged = displayed.len();
             }
         }
         Ok(())
@@ -3367,7 +3103,7 @@ impl Widget for Markdown {
             );
         }
         self.adopt_geometry(ctx);
-        if self.displayed.is_some() && self.source_selecting(ctx)? {
+        if self.doc.displayed.is_some() && self.source_selecting(ctx)? {
             self.shared.borrow_mut().follow = Follow::Paused;
         }
         let mut action_failure = None;
@@ -3408,8 +3144,8 @@ impl Widget for Markdown {
             if let Some(lane) = &self.lane {
                 lane.acknowledge_document(
                     self.shared.borrow().presentation.clone(),
-                    self.source_snapshot.as_ref().map(SourceSnapshot::text),
-                    self.last_document.clone(),
+                    self.doc.source_snapshot.as_ref().map(SourceSnapshot::text),
+                    self.doc.last_document.clone(),
                 );
             }
             outcome?;
@@ -3418,7 +3154,7 @@ impl Widget for Markdown {
             match copy.result {
                 Ok(text) => {
                     if self.requests.publish(copy.id, HostAction::CopyText(text)) {
-                        self.action_status = ActionStatus::Busy("Copy ready");
+                        self.doc.action_status = ActionStatus::Busy("Copy ready");
                         self.wake_publication_host()?;
                     }
                 }
@@ -3432,11 +3168,11 @@ impl Widget for Markdown {
             self.fail_action(ctx, &failure)?;
         }
         // A failure that persists, as a submit retries, posts once.
-        if self.failure != self.failure_reported {
-            if let Some(failure) = &self.failure {
+        if self.doc.failure != self.failure_reported {
+            if let Some(failure) = &self.doc.failure {
                 ctx.notify(NoticePost::error(failure.clone()))?;
             }
-            self.failure_reported.clone_from(&self.failure);
+            self.failure_reported.clone_from(&self.doc.failure);
         }
         if self.submission.is_due() {
             if let Some(deadline) = self.submission.deadline()
@@ -3473,7 +3209,7 @@ impl Widget for Markdown {
                     && before != Some(view.scroll)
                 {
                     self.sync_cursor(ctx)?;
-                    self.view_moved(&view);
+                    self.shared.borrow_mut().scrolled(&view);
                 }
                 return Ok(EventOutcome::Handle);
             }
@@ -3717,7 +3453,9 @@ fn local_display(link: &LocalLink) -> String {
     }
 }
 
+mod document_state;
 mod matches;
+mod resources;
 mod slot;
 mod submission;
 

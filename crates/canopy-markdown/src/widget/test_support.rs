@@ -59,8 +59,8 @@ pub(super) fn settle(harness: &mut Harness, manual: &ManualExecutor) {
             reader.accepted_revision(),
             reader.displayed_revision(),
             reader.submission.is_due(),
-            reader.failure,
-            reader.switching.is_some()
+            reader.doc.failure,
+            reader.doc.switching.is_some()
         )
     });
     panic!("the reader did not settle: {state}");

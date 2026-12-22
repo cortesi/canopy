@@ -1054,7 +1054,7 @@ fn the_readers_commands_wait_while_the_editor_is_open() {
     press(&mut harness, "e");
     let editor = reader(&mut harness, |reader, _| Ok(reader.block_editor())).unwrap();
     reader(&mut harness, |reader, ctx| {
-        reader.return_position = Some(reader.position(ctx)?);
+        reader.doc.return_position = Some(reader.position(ctx)?);
         reader.select_text(ctx)?;
         reader.follow(ctx)?;
         reader.return_from_jump(ctx)?;
@@ -1065,7 +1065,7 @@ fn the_readers_commands_wait_while_the_editor_is_open() {
         let state = reader.shared.borrow();
         Ok(reader.block_open()
             && ctx.focused_node() == Some(editor.into())
-            && reader.return_position.is_some()
+            && reader.doc.return_position.is_some()
             && state.selection().is_none()
             && state.follow == Follow::Paused
             && state.mode() == Mode::Interact)
@@ -1156,12 +1156,13 @@ fn return_from_jump_goes_back_once() {
     press(&mut harness, "G");
     assert!(view(&mut harness).0 > 0);
     reader(&mut harness, |reader, ctx| {
-        reader.return_position = Some(start);
+        reader.doc.return_position = Some(start);
         reader.return_from_jump(ctx)
     });
     service(&mut harness);
     assert_eq!(view(&mut harness).0, 0);
     assert!(reader(&mut harness, |reader, _| Ok(reader
+        .doc
         .return_position
         .is_none())));
 }

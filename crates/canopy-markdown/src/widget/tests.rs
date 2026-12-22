@@ -12,7 +12,10 @@ use canopy::{
 use canopy_widgets::image;
 
 use super::{
-    test_support::{Readers, answer, builder, drain_resources, service, settle, take_resources},
+    resources::RESOURCE_TOTAL,
+    test_support::{
+        Readers, answer, builder, drain_resources, reader, service, settle, take_resources,
+    },
     *,
 };
 use crate::{
@@ -94,14 +97,14 @@ fn initial_publication_waits_for_worker_and_render_never_parses() {
     }
     harness.with_root_widget(|reader: &mut Markdown| {
         assert!(reader.shared.borrow().presentation.is_none());
-        assert!(reader.displayed.is_none());
+        assert!(reader.doc.displayed.is_none());
         assert!(!reader.ready());
     });
     held.finish();
     settle(&mut harness, &manual);
     harness.with_root_widget(|reader: &mut Markdown| {
         assert!(reader.shared.borrow().presentation.is_some());
-        assert!(reader.displayed.is_some());
+        assert!(reader.doc.displayed.is_some());
         assert!(reader.ready());
     });
 }
@@ -198,7 +201,7 @@ fn pending_switch_can_be_cancelled_without_publishing_its_held_result() {
     service(&mut harness);
     harness.with_root_widget(|reader: &mut Markdown| {
         assert_eq!(reader.active, ViewType::Rendered);
-        assert!(reader.source_snapshot.is_none());
+        assert!(reader.doc.source_snapshot.is_none());
     });
     settle(&mut harness, &manual);
 }
@@ -300,7 +303,7 @@ fn switch_pins_outgoing_revision_while_append_does_not_move_its_minimum() {
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
             reader.append(ctx, "Second.\n\n")?;
             assert_eq!(
-                reader.switching.as_ref().unwrap().minimum_revision,
+                reader.doc.switching.as_ref().unwrap().minimum_revision,
                 outgoing
             );
             assert_eq!(reader.active, ViewType::Rendered);
@@ -337,14 +340,14 @@ fn replacement_rejects_a_held_result_from_the_old_epoch() {
     held.finish();
     service(&mut harness);
     harness.with_root_widget(|reader: &mut Markdown| {
-        assert!(reader.displayed.is_none());
+        assert!(reader.doc.displayed.is_none());
         assert!(reader.shared.borrow().presentation.is_none());
     });
     settle(&mut harness, &manual);
     harness.with_root_widget(|reader: &mut Markdown| {
-        assert_ne!(reader.displayed.as_ref().unwrap().epoch, old_epoch);
+        assert_ne!(reader.doc.displayed.as_ref().unwrap().epoch, old_epoch);
         assert_eq!(
-            reader.displayed.as_ref().unwrap().text().as_ref(),
+            reader.doc.displayed.as_ref().unwrap().text().as_ref(),
             "# New\n"
         );
     });
@@ -541,6 +544,150 @@ fn a_scroll_on_the_scrollbar_cancels_the_search_reveal() {
             Ok(())
         })
         .unwrap();
+}
+
+/// The ways that the view of a reader moves by a scroll.
+#[derive(Clone, Copy, Debug)]
+enum Way {
+    /// The host scrolls the reader.
+    Host,
+    /// The wheel turns over the document.
+    Wheel,
+    /// The wheel turns over the scrollbar.
+    Scrollbar,
+    /// Another widget scrolls the view, which the reader sees as it paints.
+    Outside,
+}
+
+/// Move the view of the reader up by a few rows, in the way that `way` says.
+fn scroll_up(harness: &mut Harness, way: Way) {
+    let (node, view, track) = reader(harness, |reader, ctx| {
+        let node = reader.navigation_node().unwrap();
+        Ok((node, ctx.view_of(node).unwrap(), reader.tracks(ctx).0[0].1))
+    });
+    let mut wheel = |x, y| {
+        harness
+            .mouse(mouse::MouseEvent {
+                action: mouse::Action::ScrollUp,
+                button: mouse::Button::None,
+                modifiers: key::Empty,
+                location: PointI32 { x, y },
+            })
+            .unwrap();
+    };
+    match way {
+        Way::Wheel => wheel(view.content.tl.x, view.content.tl.y),
+        Way::Scrollbar => wheel(track.tl.x as i32, track.tl.y as i32),
+        Way::Host => reader(harness, |reader, ctx| {
+            reader.scroll_view(ctx, ScrollOp::By(0, -2))
+        }),
+        Way::Outside => reader(harness, |_, ctx| {
+            ctx.scroll_node(node, ScrollOp::By(0, -2)).map(drop)
+        }),
+    }
+}
+
+#[test]
+fn a_scroll_off_the_tail_pauses_follow_whatever_makes_it() {
+    let text = "Filler paragraph.\n\n".repeat(40);
+    for view in [ViewType::Rendered, ViewType::Source] {
+        for way in [Way::Host, Way::Wheel, Way::Scrollbar, Way::Outside] {
+            let (mut harness, manual) = fixture(&text, view, false, false, false);
+            settle(&mut harness, &manual);
+            reader(&mut harness, |reader, ctx| reader.follow(ctx));
+            service(&mut harness);
+            let tail = reader(&mut harness, |reader, ctx| {
+                assert_eq!(reader.follow_state(), Follow::Following);
+                Ok(reader.view_offset(ctx))
+            });
+            scroll_up(&mut harness, way);
+            service(&mut harness);
+            reader(&mut harness, |reader, ctx| {
+                assert_eq!(reader.follow_state(), Follow::Paused, "{view:?} {way:?}");
+                assert!(reader.view_offset(ctx) < tail, "{view:?} {way:?}");
+                Ok(())
+            });
+        }
+    }
+}
+
+#[test]
+fn a_scroll_drops_the_reveal_that_waits_whatever_makes_it() {
+    let text = "Filler paragraph.\n\n".repeat(40);
+    for way in [Way::Host, Way::Wheel, Way::Scrollbar] {
+        let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+        settle(&mut harness, &manual);
+        let top = reader(&mut harness, |reader, ctx| reader.position(ctx));
+        reader(&mut harness, |reader, ctx| {
+            reader.scroll_view(ctx, ScrollOp::By(0, 20))
+        });
+        service(&mut harness);
+        // The position waits for the next layout, and the user scrolls first.
+        reader(&mut harness, |reader, ctx| {
+            reader.restore_position(ctx, top)?;
+            assert!(reader.shared.borrow().reveal.is_some());
+            Ok(())
+        });
+        scroll_up(&mut harness, way);
+        reader(&mut harness, |reader, _| {
+            assert_eq!(reader.shared.borrow().reveal, None, "{way:?}");
+            Ok(())
+        });
+        service(&mut harness);
+        let offset = reader(&mut harness, |reader, ctx| Ok(reader.view_offset(ctx)));
+        assert!(
+            (1..20).contains(&offset),
+            "{way:?} left the view at {offset}"
+        );
+    }
+}
+
+#[test]
+fn a_new_text_drops_what_the_old_one_held_and_an_edit_keeps_what_shows() {
+    let text = format!(
+        "[[Gone]] and [end](#end)\n\n{}# End\n",
+        "Filler.\n\n".repeat(20)
+    );
+    // (the change, whether what the host supplied and the status stay)
+    for (edit, stays) in [(false, false), (true, true)] {
+        let (mut harness, manual) = configured(&text, ViewType::Rendered, false, |options| {
+            options.resources = true;
+            options.clipboard = true;
+        });
+        settle(&mut harness, &manual);
+        let requests = take_resources(&mut harness);
+        answer(&mut harness, [(requests[0].id, Resource::Missing)]);
+        settle(&mut harness, &manual);
+        reader(&mut harness, |reader, ctx| {
+            reader.next_object(ctx, 1)?;
+            reader.next_object(ctx, 1)?;
+            reader.activate(ctx)?;
+            reader.copy_source(ctx)
+        });
+        service(&mut harness);
+        reader(&mut harness, |reader, ctx| {
+            assert!(reader.link_missing("Gone"));
+            assert_eq!(reader.action_status(), "Copying");
+            assert!(reader.doc.return_position.is_some(), "a jump left a place");
+            if edit {
+                let epoch = reader.epoch();
+                reader.apply_edit(ctx, epoch, 0, 0, "New. ".into())
+            } else {
+                reader
+                    .replace(ctx, DocumentInput::Complete(text.clone()))
+                    .map(drop)
+            }
+        });
+        reader(&mut harness, |reader, _| {
+            assert_eq!(reader.link_missing("Gone"), stays);
+            assert_eq!(!reader.action_status().is_empty(), stays);
+            assert_eq!(reader.doc.displayed.is_some(), stays);
+            assert_eq!(reader.shared.borrow().presentation.is_some(), stays);
+            assert!(reader.doc.return_position.is_none());
+            assert!(reader.take_jumps().is_empty());
+            Ok(())
+        });
+    }
 }
 
 /// Return the widths that the reader at `node` has laid out, and has for its
@@ -936,7 +1083,7 @@ fn search_activation_uses_the_matching_link_and_declines_plain_prose() {
             .with_root_widget_context(|reader: &mut Markdown, ctx| {
                 reader.search_next(ctx, 1)?;
                 let expected = destination.map(|destination| {
-                    reader.last_document.as_ref().unwrap().objects.iter().find(|object| {
+                    reader.doc.last_document.as_ref().unwrap().objects.iter().find(|object| {
                         matches!(&object.kind, ObjectKind::Link(link) if link.destination == destination)
                     }).unwrap().id
                 });
@@ -1477,7 +1624,7 @@ fn reveal_anchor_finds_a_heading_by_slug_or_text() {
         // The host keeps its own history, so its reveal is no jump.
         harness.with_root_widget(|reader: &mut Markdown| {
             assert!(reader.take_jumps().is_empty(), "{anchor}");
-            assert!(reader.return_position.is_none(), "{anchor}");
+            assert!(reader.doc.return_position.is_none(), "{anchor}");
         });
     }
 }
@@ -1712,8 +1859,7 @@ fn an_answer_for_a_replaced_document_changes_nothing() {
     answer(&mut harness, [(old[0].id, Resource::Missing)]);
     settle(&mut harness, &manual);
     assert!(harness.with_root_widget(|reader: &mut Markdown| reader.resources_pending()));
-    let missing =
-        harness.with_root_widget(|reader: &mut Markdown| reader.supplied.missing_links.is_empty());
+    let missing = harness.with_root_widget(|reader: &mut Markdown| !reader.link_missing("Gone"));
     assert!(missing, "a stale answer marks nothing missing");
 }
 
@@ -1931,18 +2077,6 @@ fn a_named_recheck_counts_again_toward_the_bound() {
 }
 
 #[test]
-fn an_embedded_section_is_cut_by_its_anchor() {
-    let note = "# Top\n\nIntro.\n\n## Plans\n\nShip it. ^ship\n\n### Detail\n\nMore.\n\n## Later\n\nNot now.\n";
-    assert_eq!(
-        embedded_section(note, Some("Plans")),
-        ["## Plans", "Ship it.", "### Detail", "More."]
-    );
-    assert_eq!(embedded_section(note, Some("^ship")), ["Ship it."]);
-    assert_eq!(embedded_section(note, None).len(), 8);
-    assert!(embedded_section(note, Some("Missing")).is_empty());
-}
-
-#[test]
 fn an_image_takes_its_size_hint_and_follows_on_enter() {
     let (mut harness, manual) = configured("![[pic.png|80]]\n", ViewType::Rendered, false, |o| {
         o.resources = true;
@@ -2078,7 +2212,7 @@ fn parse_failure_keeps_outgoing_view_and_explicit_source_recovers_accepted_bytes
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
             assert_eq!(reader.active, ViewType::Rendered);
             assert_eq!(reader.displayed_revision(), outgoing);
-            assert!(reader.failure.is_some());
+            assert!(reader.doc.failure.is_some());
             reader.set_view_type(ctx, ViewType::Source)
         })
         .unwrap();
@@ -2107,9 +2241,9 @@ fn parse_failure_keeps_outgoing_view_and_explicit_source_recovers_accepted_bytes
     service(&mut harness);
     harness.with_root_widget(|reader: &mut Markdown| {
         assert_eq!(reader.active, ViewType::Source);
-        assert!(reader.switching.is_none());
+        assert!(reader.doc.switching.is_none());
         assert_eq!(reader.displayed_revision(), reader.accepted_revision());
-        assert!(reader.failure.is_some());
+        assert!(reader.doc.failure.is_some());
     });
 }
 
@@ -2235,7 +2369,7 @@ fn zero_cache_budget_restores_evicted_source_selection_and_view_anchor() {
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
             assert!(reader.nodes.as_ref().unwrap().source.is_none());
-            assert_eq!(reader.saved_source_selection, Some((byte + 9, byte)));
+            assert_eq!(reader.doc.saved_source_selection, Some((byte + 9, byte)));
             reader.toggle_view_type(ctx)
         })
         .unwrap();
@@ -2365,7 +2499,7 @@ fn replacement_disables_source_copy_until_new_epoch_has_a_displayed_revision() {
                 |source: &mut MarkdownSource, _| source.set_selection(0, 3).map_err(invalid),
             )?;
             reader.replace(ctx, DocumentInput::Receiving("new source".into()))?;
-            assert!(reader.displayed.is_none());
+            assert!(reader.doc.displayed.is_none());
             assert!(matches!(
                 reader.copy_status(ctx)?,
                 CommandStatus::Disabled(_)

@@ -120,7 +120,7 @@ pub(super) fn state(reader: &Markdown, ctx: &dyn ViewContext) -> Result<ArgValue
         });
     let shared = reader.shared.borrow();
     let rendered = shared.presentation.as_ref();
-    let document = reader.last_document.as_ref();
+    let document = reader.doc.last_document.as_ref();
     let model_bytes = document.map_or(0, |document| document.derived_bytes());
     let rendered_layout_bytes = rendered.map_or(0, |presentation| presentation.derived_bytes());
     let source_derived_bytes =
@@ -166,7 +166,7 @@ pub(super) fn state(reader: &Markdown, ctx: &dyn ViewContext) -> Result<ArgValue
         ("accepted_revision", ArgValue::UInt(accepted.revision)),
         (
             "displayed_revision",
-            optional_number(reader.displayed.as_ref().map(|source| source.revision)),
+            optional_number(reader.doc.displayed.as_ref().map(|source| source.revision)),
         ),
         (
             "rendered_revision",
@@ -176,6 +176,7 @@ pub(super) fn state(reader: &Markdown, ctx: &dyn ViewContext) -> Result<ArgValue
             "source_revision",
             optional_number(
                 reader
+                    .doc
                     .source_snapshot
                     .as_ref()
                     .map(|source| source.revision),
@@ -186,6 +187,7 @@ pub(super) fn state(reader: &Markdown, ctx: &dyn ViewContext) -> Result<ArgValue
         (
             "displayed_lifecycle",
             reader
+                .doc
                 .displayed
                 .as_ref()
                 .map_or(ArgValue::Null, |source| lifecycle(&source.lifecycle)),
@@ -214,11 +216,11 @@ pub(super) fn state(reader: &Markdown, ctx: &dyn ViewContext) -> Result<ArgValue
         ("edits", number(reader.edits.len())),
         ("locked", ArgValue::Bool(reader.blocks_locked())),
         ("inspector", inspector),
-        ("action_status", text(&reader.action_status.to_string())),
-        ("failure", optional_text(reader.failure.as_deref())),
+        ("action_status", text(&reader.doc.action_status.to_string())),
+        ("failure", optional_text(reader.doc.failure.as_deref())),
         ("search_error", optional_text(reader.matches.error())),
         ("ready", ArgValue::Bool(reader.ready())),
-        ("switching", ArgValue::Bool(reader.switching.is_some())),
+        ("switching", ArgValue::Bool(reader.doc.switching.is_some())),
         ("accepted_bytes", number(accepted.len())),
         ("accepted_chunks", number(accepted.chunk_count())),
         ("flattened_bytes", number(accepted.flattened_bytes())),
@@ -246,6 +248,7 @@ pub(super) fn state(reader: &Markdown, ctx: &dyn ViewContext) -> Result<ArgValue
         (
             "displayed_source_range",
             reader
+                .doc
                 .displayed
                 .as_ref()
                 .map_or(ArgValue::Null, |source| range(&(0..source.len()))),
@@ -323,7 +326,7 @@ impl Window {
 /// Return a bounded Rendered object page, retaining its semantic revision.
 pub(super) fn objects(reader: &Markdown, offset: usize, limit: usize) -> ArgValue {
     let shared = reader.shared.borrow();
-    let document = reader.last_document.as_ref();
+    let document = reader.doc.last_document.as_ref();
     let window = Window::new(
         offset,
         limit,
@@ -416,7 +419,7 @@ fn address(address: &SearchAddress) -> ArgValue {
 /// Return a bounded match page tagged with source revision and query
 /// generation.
 pub(super) fn search(reader: &Markdown, offset: usize, limit: usize) -> ArgValue {
-    let displayed = reader.displayed.as_ref();
+    let displayed = reader.doc.displayed.as_ref();
     let (epoch, revision, total) = if reader.active == ViewType::Source {
         reader.matches.source().map_or(
             (reader.epoch(), displayed.map(|source| source.revision), 0),
@@ -523,14 +526,14 @@ mod tests {
     fn publish(reader: &mut Markdown) {
         let source = reader.store.snapshot();
         let document = Arc::new(parse_document(&source, &ParseLimits::default(), None));
-        reader.last_document = Some(document.clone());
+        reader.doc.last_document = Some(document.clone());
         reader.shared.borrow_mut().presentation = Some(Arc::new(PresentationSnapshot::prepare(
             document,
             GeometryKey::default(),
             None,
             &Supplied::default(),
         )));
-        reader.displayed = Some(source);
+        reader.doc.displayed = Some(source);
     }
 
     fn field<'a>(value: &'a ArgValue, key: &str) -> &'a ArgValue {
@@ -642,7 +645,7 @@ mod tests {
         let mut reader = reader("# Heading\n\n[label](https://example.test/)".into());
         publish(&mut reader);
         let revision = reader.displayed_revision();
-        let model_bytes = reader.last_document.as_ref().unwrap().derived_bytes();
+        let model_bytes = reader.doc.last_document.as_ref().unwrap().derived_bytes();
         assert!(model_bytes > 0);
         reader.shared.borrow_mut().presentation = None;
         assert_eq!(items(&objects(&reader, 0, 128)).len(), 1);
@@ -711,8 +714,8 @@ mod tests {
     #[test]
     fn state_before_publication_is_bounded_and_has_no_displayed_revision() {
         let mut reader = reader("PRIVATE WHOLE SOURCE".repeat(100));
-        reader.action_status = ActionStatus::Failed("終".repeat(200));
-        reader.failure = Some("error".repeat(200));
+        reader.doc.action_status = ActionStatus::Failed("終".repeat(200));
+        reader.doc.failure = Some("error".repeat(200));
         let mut harness = builder(reader)
             .register::<Markdown>()
             .size(40, 8)
