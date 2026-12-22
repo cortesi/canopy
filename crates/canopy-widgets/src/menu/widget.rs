@@ -976,8 +976,8 @@ mod tests {
         let (mut harness, list) = hosting()?;
         press(&mut harness, &["Escape"])?;
         harness.with_root_widget_context(|host: &mut MenuHost, ctx| {
-            // No node above the menu but the host owns the command, and the
-            // list is not one of them.
+            // The call names the list, which does not own the command, so the
+            // post refuses it.
             let call = MenuHost::call_chose("a".into()).with_target(CommandTarget::Exact(list));
             let items = vec![MenuItem::new(MenuRow::new(Some('a'), "refused"), call)];
             host.open(ctx, MenuRequest::new("Pick", items)).map(drop)

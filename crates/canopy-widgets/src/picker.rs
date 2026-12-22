@@ -123,7 +123,9 @@ where
     /// They come before the group of the picker, so a key that both bind does
     /// what the host says. A command without a target resolves up the tree
     /// from the picker. A picker with host groups therefore sits under its
-    /// host, and not in the overlay layer of `Context::add_modal`.
+    /// host, and not in the overlay layer of `Context::add_modal`. That host
+    /// adds it with `Context::add_child`, which shows it, and hides it with
+    /// `Context::set_hidden`. The open shows it, and the close hides it again.
     #[must_use]
     pub fn with_groups(mut self, groups: impl IntoIterator<Item = FrameworkBindingGroup>) -> Self {
         self.groups = groups.into_iter().collect();

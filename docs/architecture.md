@@ -1037,9 +1037,10 @@ can open the next modal. When the post refuses the call, the menu stays open.
 so the clear key of the application empties the filter. Esc closes the picker, or
 posts to the `on_cancel` of the request. `PickerRequest::with_groups` admits the
 keys of the host before those of the picker. The commands of these keys resolve
-up the tree, so such a picker sits under its host and not in the overlay layer. A
-host whose modal holds more than a picker opens that modal itself, and admits
-`Picker::BINDINGS` and `CLEAR_INTENT`.
+up the tree, so such a picker sits under its host and not in the overlay layer.
+The host adds it with `Context::add_child`, which shows it, and hides it until
+the first open. A host whose modal holds more than a picker opens that modal
+itself, and admits `Picker::BINDINGS` and `CLEAR_INTENT`.
 
 Core registers the navigation intents (`input::NavIntent`) in every catalog.
 A node accepts one when its widget does, or when its view can move that way and
