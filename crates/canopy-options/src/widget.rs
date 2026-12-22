@@ -231,12 +231,11 @@ impl Options {
     /// Save the live values to the global or the local option file. A save
     /// that a subscriber of a change makes waits until the change's
     /// subscribers have run, and posts its outcome as a notice.
-    /// @param scope "global" or "local".
+    /// @param scope The file to save to.
     /// @return The file that the save wrote, or "deferred" for a save that
     /// waits.
     #[command]
-    pub fn save(&mut self, context: &mut dyn Context, scope: String) -> Result<String> {
-        let scope = parse_scope(&scope)?;
+    pub fn save(&mut self, context: &mut dyn Context, scope: Scope) -> Result<String> {
         Ok(
             match self.backend.save(context, scope)?.map_err(store_error)? {
                 Saved::Written(file) => file.display().to_string(),
@@ -399,17 +398,6 @@ impl Register for Options {
 /// Convert a store error into a command error.
 fn store_error(error: impl Display) -> Error {
     Error::Invalid(error.to_string())
-}
-
-/// Parse the name of a save scope.
-fn parse_scope(scope: &str) -> Result<Scope> {
-    match scope.to_ascii_lowercase().as_str() {
-        "global" => Ok(Scope::Global),
-        "local" => Ok(Scope::Local),
-        other => Err(Error::Invalid(format!(
-            "unknown scope {other:?}, expected \"global\" or \"local\""
-        ))),
-    }
 }
 
 /// Convert a value into a script value.

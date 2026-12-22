@@ -410,8 +410,9 @@ fn luau_smoke_suite_passes() -> Result<()> {
 A user's Luau configuration lives in a configuration home: a directory that may
 hold `init.luau`. `canopy_mcp::ConfigHome::resolve` finds it: an explicit
 `--config-home`, then the `{APP}_CONFIG_HOME` environment variable, then
-`$HOME/.{app}`. Headless MCP resolves no home, so automation runs are hermetic
-by construction, and `--no-config` opts out anywhere else.
+`$HOME/.{app}`. The variable of an app such as `my-app` is
+`MY_APP_CONFIG_HOME`. Headless MCP resolves no home, so automation runs are
+hermetic by construction, and `--no-config` opts out anywhere else.
 
 `CanopyBuilder::user_config(home, defaults)` mounts the home as the trusted
 `@user` root when it holds `init.luau`, and otherwise runs `defaults` as the

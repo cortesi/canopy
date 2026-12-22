@@ -201,7 +201,8 @@ impl ConfigHome {
     /// Headless MCP is hermetic: it resolves to no home, and an explicit
     /// `flag` there is an error. `no_config` also resolves to no home, and
     /// conflicts with an explicit `flag`. Otherwise the home is `flag`, then
-    /// the `{APP}_CONFIG_HOME` environment variable, then `$HOME/.{app}`.
+    /// the `{APP}_CONFIG_HOME` environment variable, then `$HOME/.{app}`. The
+    /// variable of an app such as `my-app` is `MY_APP_CONFIG_HOME`.
     pub fn resolve(
         app: &str,
         flag: Option<PathBuf>,

@@ -1,7 +1,7 @@
 #![deny(unsafe_code)]
 //! Todo application used as Canopy's end-to-end example and smoke-test target.
 
-use std::{collections::HashMap, fmt::Display};
+use std::collections::HashMap;
 
 use anyhow::Result as AnyResult;
 use canopy::{
@@ -187,7 +187,7 @@ impl Todo {
         };
         if previous.list.order != next.list.order {
             // The list keeps each entry, and the selection, by its id.
-            self.reconcile_items(c, self.store.todos().map_err(store_error)?)?;
+            self.reconcile_items(c, self.store.todos().map_err(Error::app)?)?;
         }
         if previous.list.wrap != next.list.wrap {
             let wrap = next.list.wrap;
@@ -222,7 +222,7 @@ impl Todo {
             )?;
             Ok(())
         })?;
-        let items = self.store.todos().map_err(store_error)?;
+        let items = self.store.todos().map_err(Error::app)?;
         self.reconcile_items(c, items)?;
         self.with_list(c, |list, ctx| list.select_first(ctx))?;
 
@@ -399,7 +399,7 @@ impl Todo {
             let Some(id) = list.selected_key().copied() else {
                 return Ok(());
             };
-            self.store.delete_todo(id).map_err(store_error)?;
+            self.store.delete_todo(id).map_err(Error::app)?;
             let _ = list.delete_selected(ctx)?;
             Ok(())
         })
@@ -415,8 +415,8 @@ impl Todo {
         let value = self.with_input(c, |input| Ok(input.value().to_string()))?;
 
         if !value.is_empty() {
-            let item = self.store.add_todo(&value).map_err(store_error)?;
-            self.reconcile_items(c, self.store.todos().map_err(store_error)?)?;
+            let item = self.store.add_todo(&value).map_err(Error::app)?;
+            self.reconcile_items(c, self.store.todos().map_err(Error::app)?)?;
             self.with_list(c, |list, ctx| list.select_key(ctx, &item.id))?;
         }
 
@@ -483,11 +483,6 @@ pub(crate) fn style(palette: &Palette, rules: StyleRules<'_>) {
     rules.fg("list/selected", palette.accent).apply();
 }
 
-/// Convert persistence failures into application errors.
-fn store_error(error: impl Display) -> Error {
-    Error::Invalid(error.to_string())
-}
-
 /// Build the todo command and fixture API without assembling a widget tree.
 pub fn api_app() -> Result<Canopy> {
     app_builder(None).build()
@@ -508,7 +503,7 @@ fn register_fixtures(setup: &mut Setup) -> Result<()> {
         "App with no todo items and no modal open",
         |cnpy| {
             with_todo(cnpy, |todo, ctx| {
-                let items = todo.store.replace_todos([]).map_err(store_error)?;
+                let items = todo.store.replace_todos([]).map_err(Error::app)?;
                 todo.apply_items_fixture(ctx, items, false)
             })
         },
@@ -521,7 +516,7 @@ fn register_fixtures(setup: &mut Setup) -> Result<()> {
                 let items = todo
                     .store
                     .replace_todos(FIXTURE_WITH_ITEMS.iter().copied())
-                    .map_err(store_error)?;
+                    .map_err(Error::app)?;
                 todo.apply_items_fixture(ctx, items, false)
             })
         },
@@ -534,7 +529,7 @@ fn register_fixtures(setup: &mut Setup) -> Result<()> {
                 let items = todo
                     .store
                     .replace_todos(FIXTURE_WITH_ITEMS.iter().copied())
-                    .map_err(store_error)?;
+                    .map_err(Error::app)?;
                 todo.apply_items_fixture(ctx, items, true)
             })
         },

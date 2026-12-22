@@ -169,8 +169,8 @@ pub(super) fn register_framework_declarations(
                 declaration::Type::literals(["before_widget", "after_widget"]).optional(),
             )
             .doc(
-                "Dispatch phase relative to the widget. The default is after_widget. A widget \
-                 action always runs before_widget.",
+                "Dispatch phase relative to the widget. The default is after_widget. An intent \
+                 always runs before_widget.",
             ),
             declaration::Field::new("tier", declaration::Type::literals(["global"]).optional())
                 .doc("Use the global tier. A global binding cannot name a mode."),
@@ -558,8 +558,10 @@ fn register_observation_info(builder: &mut module::Builder) {
         declaration::Type::table([
             declaration::Field::new("level", declaration::Type::named("NoticeLevel").optional())
                 .doc("How the notice reads and shows. Defaults to info."),
-            declaration::Field::new("duration", declaration::Type::Number.optional())
-                .doc("Seconds a toast shows. Defaults to two."),
+            declaration::Field::new("duration", declaration::Type::Number.optional()).doc(
+                "Seconds a toast shows. Without one, the level sets it: two for info, four \
+                     for a warning, and six for an error.",
+            ),
         ]),
     ));
     builder.alias(declaration::Alias::new(

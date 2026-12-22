@@ -4,11 +4,16 @@
 mod tests {
     use std::any::TypeId;
 
-    use anyhow::Result as AnyResult;
+    use anyhow::{Context as _, Result as AnyResult};
     use canopy::{
-        ContextExt, error::Result, geom::Size, input::key::KeyCode, testing::harness::Harness,
+        ContextExt,
+        error::{Error, Result, ScriptErrorKind},
+        geom::Size,
+        input::key::KeyCode,
+        testing::harness::Harness,
     };
     use canopy_widgets::{Input, List};
+    use musq::{Musq, sql};
     use todo::{TodoEntry, create_app, store::Store};
 
     fn add(h: &mut Harness, text: &str) -> Result<()> {
@@ -296,6 +301,27 @@ mod tests {
         assert_eq!(list_state(&mut second)?, (0, None));
         Ok(())
     }
+
+    #[tokio::test]
+    async fn regression_a_store_failure_is_an_application_error() -> AnyResult<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("todo.db");
+        let pool = Musq::new().create_if_missing(true).open(&path).await?;
+        // The store keeps a table that exists, so every query of an item
+        // fails.
+        sql!("CREATE TABLE todo (id INTEGER PRIMARY KEY)")?
+            .execute(&pool)
+            .await?;
+        pool.close().await;
+        let store = Store::open(path.to_str().context("a UTF-8 path")?)?;
+        let error = create_app(store, None)
+            .err()
+            .context("the app needs the store")?;
+        let error = error.downcast::<Error>()?;
+        assert_eq!(error.script_kind(), ScriptErrorKind::App, "{error}");
+        Ok(())
+    }
+
     #[test]
     fn delete_eligibility_tracks_selection_and_is_rechecked() -> AnyResult<()> {
         use canopy::commands::{CommandArgs, CommandCall, CommandError, CommandId, CommandStatus};

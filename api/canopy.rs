@@ -6542,8 +6542,10 @@ pub mod text {
     /// `options` says.
     ///
     /// A `width` of zero counts as one. A word wider than `width` breaks across
-    /// lines. An empty text gives one empty line, and a trailing line break adds
-    /// no line. The function does not expand tabs.
+    /// lines, between graphemes. Widths are those of [`width`], so a grapheme
+    /// cluster such as an emoji sequence counts as rendering shows it. An empty
+    /// text gives one empty line, and a trailing line break adds no line. The
+    /// function does not expand tabs.
     #[must_use]
     pub fn wrap_with(s: &str, width: u32, options: WrapOptions) -> Vec<String>;
 }

@@ -586,7 +586,7 @@ struct Node {
     range: Range<usize>,
     /// Owning construct tag for branch nodes.
     tag: Option<Tag<'static>>,
-    /// Leaf event after adjacent text events have been merged.
+    /// Leaf event. Adjacent text events each have a node of their own.
     event: Option<Event<'static>>,
     /// Nested parser nodes in source order.
     children: Vec<Self>,

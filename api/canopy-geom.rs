@@ -17,7 +17,9 @@
 //! Unsigned coordinates and sizes use saturating arithmetic unless an
 //! operation is explicitly fallible. Edge calculations widen before adding so
 //! rectangles extending beyond `u32::MAX` retain their full mathematical
-//! extent. Signed-to-unsigned conversions clamp to `0..=u32::MAX`.
+//! extent. A `TryFrom` conversion between signed and unsigned points fails for
+//! a coordinate out of range, and [`PointI32::clamped_point`] raises a negative
+//! coordinate to zero.
 
 use std::{
     fmt::{Debug, Display},

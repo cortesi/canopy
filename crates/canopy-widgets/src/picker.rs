@@ -999,7 +999,7 @@ where
             ("End", "Last entry", nav(NavIntent::Last)?),
             (
                 "/",
-                "PickerFilter the list",
+                "Filter the list",
                 BindingAction::Command(Self::call_start_filter()),
             ),
             (

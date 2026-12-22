@@ -520,8 +520,8 @@ local notices = canopy.notices()
 canopy.assert(notices[#notices].message:find("trash failed") ~= nil)
 ```
 
-A script call is not input, so `canopy.call` and the owner functions still
-raise a failing command's error in the script.
+A script call is not input, so the owner functions and the `canopy.call_*`
+functions still raise a failing command's error in the script.
 
 `canopy.notify(message, options?)` posts a notice. `options.level` is `info`
 (the default), `warning`, or `error`, and `options.duration` is the number of

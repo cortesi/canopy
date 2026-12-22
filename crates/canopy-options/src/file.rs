@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use canopy::CommandEnum;
 use canopy_widgets::format::Home;
 use toml_edit::{Array, DocumentMut, Item as TomlItem, Table, TableLike};
 
@@ -19,7 +20,7 @@ use crate::model::{Group, Item, Kind, OptionGroup, Schema, Value, Variant, join_
 pub const MAX_FILE_BYTES: u64 = 1 << 20;
 
 /// The scope of an option file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, CommandEnum)]
 pub enum Scope {
     /// The global file in the config home.
     Global,

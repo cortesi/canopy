@@ -498,6 +498,14 @@ fn script_commands_read_and_write_options() {
         .script(r#"options.toggle("listing.order")"#)
         .unwrap_err();
     assert!(error.to_string().contains("not a bool"), "{error}");
+    // The checker knows the scopes, so an unknown one never runs.
+    let api = harness.canopy.script_api().unwrap();
+    for declaration in [
+        r#"type Scope = "global" | "local""#,
+        "save: (scope: Scope) -> string",
+    ] {
+        assert!(api.contains(declaration), "{declaration}");
+    }
     let value = harness
         .with_root_widget(|options: &mut Options| options.get("listing.metadata".into()))
         .unwrap();
@@ -1387,7 +1395,7 @@ fn the_save_and_clear_commands_in_a_round_defer_and_post_their_notices() {
         if root.diff.tab_width == 8 {
             let host = context.root_id();
             let results = context.with_widget_mut(host, |options: &mut Options, context| {
-                let saved = options.save(context, "global".into())?;
+                let saved = options.save(context, Scope::Global)?;
                 let cleared = options.clear(context, "diff.context".into())?;
                 Ok([Some(saved), cleared])
             })?;

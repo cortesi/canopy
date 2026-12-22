@@ -3,7 +3,7 @@
 // Package: canopy-options
 // Publish: crates.io
 // Workspace dependencies: canopy, canopy-options-derive, canopy-widgets
-// Workspace dependents: todo
+// Workspace dependents: canopy-options-derive (dev), todo
 
 //! Declared options for Canopy applications.
 //!
@@ -28,7 +28,9 @@ use std::{
 
 use canopy::{
     Context, Register, ViewContext, Widget,
-    commands::{ArgValue, CommandCall, CommandNode, CommandSpec},
+    commands::{
+        ArgValue, CommandCall, CommandNode, CommandSpec, CommandType, FromArgValue, ToArgValue,
+    },
     render::Glyphs,
     runtime::NodeWakeHandle,
 };
@@ -495,7 +497,7 @@ impl Options {
     pub fn call_revert(path: Option<String>) -> CommandCall;
 
     /// Build a positional call with typed user arguments.
-    pub fn call_save(scope: String) -> CommandCall;
+    pub fn call_save(scope: Scope) -> CommandCall;
 
     /// Build a positional call with typed user arguments.
     pub fn call_set(path: String, value: ArgValue) -> CommandCall;
@@ -613,13 +615,13 @@ impl Options {
     /// Save the live values to the global or the local option file. A save
     /// that a subscriber of a change makes waits until the change's
     /// subscribers have run, and posts its outcome as a notice.
-    /// @param scope "global" or "local".
+    /// @param scope The file to save to.
     /// @return The file that the save wrote, or "deferred" for a save that
     /// waits.
     pub fn save(
         &mut self,
         context: &mut dyn Context,
-        scope: String,
+        scope: Scope,
     ) -> canopy::error::Result<String>;
 
     /// Set the live value of an option for this run.
@@ -775,6 +777,27 @@ impl Schema {
     #[must_use]
     pub fn of<T: crate::OptionGroup>() -> Self;
 }
+
+/// The scope of an option file.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Scope {
+    /// The global file in the config home.
+    Global,
+    /// A local file in the start directory or one of its ancestors.
+    Local,
+}
+
+impl Scope {
+    /// Return the lowercase name of the scope.
+    #[must_use]
+    pub const fn name(self) -> &'static str;
+}
+
+impl CommandType for Scope {}
+
+impl FromArgValue for Scope {}
+
+impl ToArgValue for Scope {}
 
 /// A set of the variants of an [`OptionEnum`], in declaration order.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -956,7 +979,6 @@ pub fn leaf_set<T: LeafValue>(target: &mut T, path: &[&str], value: &Value)
 macro_rules! choice_leaf {
     ($ty:ty) => { ... };
 }
-
 /// Implement [`OptionField`] for types that implement [`LeafValue`]: a list
 /// of types, or one generic type as `impl<T: Bound> Type<T>`.
 #[doc(hidden)]

@@ -25,7 +25,7 @@ mod tests;
 mod widget;
 
 pub use canopy_options_derive::{OptionEnum, OptionGroup};
-pub use file::default_document;
+pub use file::{Scope, default_document};
 pub use follow::Follower;
 pub use model::{
     FieldMeta, Group, IntLeaf, Item, Kind, Leaf, LeafValue, Limits, OptionEnum, OptionField,

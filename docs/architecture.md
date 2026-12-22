@@ -816,10 +816,10 @@ the global tier and the listed intents after its framework groups, and only whil
 the modal accepts them.
 
 A widget that runs inside modals ships a framework group from its `Register`
-impl: `Confirm::BINDINGS`, `Answers::BINDINGS`, `Picker::BINDINGS`, and
-`List::BINDINGS` (installed with `List::register_bindings`). A host admits its
-own group plus the groups of the widgets inside the modal, so it never
-re-declares their keys. An inline
+impl: `Confirm::BINDINGS`, `Answers::BINDINGS`, `Menu::BINDINGS`,
+`Picker::BINDINGS`, and `List::BINDINGS` (installed with
+`List::register_bindings`). A host admits its own group plus the groups of the
+widgets inside the modal, so it never re-declares their keys. An inline
 widget, such as Button or Root, keeps a default-binding script at the
 application tier instead. `Confirm::open` asks a question in a modal of a named
 owner that admits `Confirm::BINDINGS` and `Answers::BINDINGS`, and

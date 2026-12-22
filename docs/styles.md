@@ -22,10 +22,15 @@ One rule names every stock widget's styles:
 | `roles::TITLE` | `title` | |
 | `roles::THUMB` | `thumb` | |
 
-Leaves that push their layer: `button`, `input`, `picker`, `confirm`, `help`, `dialog`,
-`status_bar`, `search_bar`, `search_progress`, `selector`, `dropdown`, `editor`, `diff_view`,
-`sparkline`, `meter`, `big_text`, and `column_chart`. Containers
-that paint prefixed paths: `frame`, `tabs`, `columns`, and `root`.
+Widgets that push their layer: `button`, `input`, `picker`, `menu`, `confirm`,
+`help`, `dialog`, `notice_log`, `status_bar`, `search_bar`, `search_progress`,
+`selector`, `dropdown`, `editor`, `diff_view`, `spans`, `sparkline`, `meter`,
+`big_text`, and `column_chart`. Containers that paint prefixed paths: `frame`,
+`tabs`, `columns`, and `root`.
+
+`pane` is a surface for foreign content. It pushes `pane` to fill its
+`background`, and then the name that its host gave it, so its content resolves
+under that name.
 
 The built-in themes are captured in `crates/canopy/src/core/style/themes.golden`.
 Set `UPDATE_GOLDEN` when running the style tests to rewrite that capture from

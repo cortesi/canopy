@@ -37,7 +37,8 @@ impl ConfigHome {
     /// Headless MCP is hermetic: it resolves to no home, and an explicit
     /// `flag` there is an error. `no_config` also resolves to no home, and
     /// conflicts with an explicit `flag`. Otherwise the home is `flag`, then
-    /// the `{APP}_CONFIG_HOME` environment variable, then `$HOME/.{app}`.
+    /// the `{APP}_CONFIG_HOME` environment variable, then `$HOME/.{app}`. The
+    /// variable of an app such as `my-app` is `MY_APP_CONFIG_HOME`.
     pub fn resolve(
         app: &str,
         flag: Option<PathBuf>,
@@ -62,7 +63,7 @@ impl ConfigHome {
         if let Some(path) = flag {
             return Ok(Some(Self::new(path)));
         }
-        let variable = format!("{}_CONFIG_HOME", app.to_ascii_uppercase());
+        let variable = home_variable(app);
         if let Some(path) = env::var_os(&variable) {
             return Ok(Some(Self::new(path)));
         }
@@ -101,6 +102,13 @@ impl ConfigHome {
             Err(error) => Err(error),
         }
     }
+}
+
+/// Return the environment variable that names the configuration home of `app`:
+/// the name in uppercase, with `_` for each `-`, which no shell can set.
+fn home_variable(app: &str) -> String {
+    let name = app.to_ascii_uppercase().replace('-', "_");
+    format!("{name}_CONFIG_HOME")
 }
 
 /// Mount a user configuration on a [`CanopyBuilder`].
@@ -164,6 +172,12 @@ mod tests {
         assert_eq!(ConfigHome::resolve("app", None, true, &run())?, None);
         assert!(ConfigHome::resolve("app", Some("home".into()), true, &run()).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn regression_a_shell_can_set_the_variable_of_a_hyphenated_app() {
+        assert_eq!(home_variable("fh"), "FH_CONFIG_HOME");
+        assert_eq!(home_variable("verber-cli"), "VERBER_CLI_CONFIG_HOME");
     }
 
     #[test]
