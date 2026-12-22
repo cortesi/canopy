@@ -24,8 +24,9 @@ use crate::geom;
 
 /// Shared part names that widgets paint beneath their own layer.
 ///
-/// A widget pushes its node name as a layer and paints these bare roles, so
-/// `button/text` and `input/text` are both the `TEXT` part.
+/// A widget pushes its own node name as a layer, whatever name its parent gives
+/// the node, and paints these bare roles. So `button/text` and `input/text` are
+/// both the `TEXT` part.
 pub mod roles {
     /// Ordinary text.
     pub const TEXT: &str = "text";

@@ -27,7 +27,7 @@ use crate::{
     status::StatusItem,
     style::themes::Palette,
     tree::NodeIdentity,
-    widget::Widget,
+    widget::{Child, Widget},
 };
 
 /// A typed key for a keyed child.
@@ -875,9 +875,10 @@ impl dyn Context + '_ {
         self.core_mut().set_layout_floor(node.into(), floor)
     }
 
-    /// Create a new widget node detached from the tree.
+    /// Create a new widget node detached from the tree. The node takes the
+    /// widget's own name, and no layer.
     pub fn create_detached_boxed(&mut self, widget: Box<dyn Widget>) -> Result<NodeId> {
-        self.core_mut().create_detached_boxed(widget)
+        self.core_mut().create_node(widget, None, None)
     }
 
     /// Run immediate mutations with structural rollback on error.
@@ -1256,12 +1257,21 @@ impl dyn Context + '_ {
     }
 
     /// Create a widget node detached from the tree.
-    pub fn create_detached<W: Widget + 'static>(&mut self, widget: W) -> Result<TypedId<W>> {
-        let id = self.create_detached_boxed(widget.into())?;
-        Ok(TypedId::new(id))
+    pub fn create_detached<W: Widget + 'static>(
+        &mut self,
+        child: impl Into<Child<W>>,
+    ) -> Result<TypedId<W>> {
+        let Child {
+            widget,
+            name,
+            layer,
+        } = child.into();
+        self.core_mut()
+            .create_node(widget.into(), name, layer)
+            .map(TypedId::new)
     }
 
-    /// Add `widget` to the overlay layer, hidden, and return it.
+    /// Add `child` to the overlay layer, hidden, and return it.
     ///
     /// The overlay layer is the root's children, which a root such as
     /// `Root` stacks over the application. A modal there may open over any
@@ -1271,37 +1281,44 @@ impl dyn Context + '_ {
     ///
     /// The calling node owns the overlay node, as `Context::own_overlay`
     /// describes, so it need not remove the node itself.
-    pub fn add_modal<W: Widget + 'static>(&mut self, widget: W) -> Result<TypedId<W>> {
+    pub fn add_modal<W: Widget + 'static>(
+        &mut self,
+        child: impl Into<Child<W>>,
+    ) -> Result<TypedId<W>> {
         let root = self.root_id();
-        let node = self.add_child(root, widget)?;
+        let node = self.add_child(root, child)?;
         self.set_hidden(node, true)?;
         self.own_overlay(node)?;
         Ok(node)
     }
 
-    /// Put `child` inside a new detached `widget` node and return the wrapper.
+    /// Put `child` inside a new detached `wrapper` node and return the
+    /// wrapper.
     ///
     /// The child keeps its identity: it is detached from its current parent
     /// and reattached under the wrapper, which the caller then attaches.
     pub fn wrap_node<W: Widget + 'static>(
         &mut self,
         child: impl Into<NodeId>,
-        widget: W,
+        wrapper: impl Into<Child<W>>,
     ) -> Result<TypedId<W>> {
         let child = child.into();
-        let wrapper = self.create_detached(widget)?;
+        let wrapper = self.create_detached(wrapper)?;
         self.detach(child)?;
         self.attach(wrapper, child)?;
         Ok(wrapper)
     }
 
-    /// Add a widget as a child of `parent` and return the new typed node ID.
+    /// Add `child` under `parent` and return the new typed node ID.
+    ///
+    /// `child` is a widget, or a [`Child`] with the name and the layer that
+    /// the parent gives it.
     pub fn add_child<W: Widget + 'static>(
         &mut self,
         parent: impl Into<NodeId>,
-        widget: W,
+        child: impl Into<Child<W>>,
     ) -> Result<TypedId<W>> {
-        add_attached(self, parent.into(), None, widget.into()).map(TypedId::new)
+        add_attached(self, parent.into(), None, child.into())
     }
 
     /// Return the typed keyed child `K` of `parent`. A missing slot is a
@@ -1313,14 +1330,14 @@ impl dyn Context + '_ {
         checked_typed_id(self, node)
     }
 
-    /// Add `widget` as the keyed child `K` of `parent` and return its typed
+    /// Add `child` as the keyed child `K` of `parent` and return its typed
     /// node ID.
     pub fn add_slot<K: ChildSlot>(
         &mut self,
         parent: impl Into<NodeId>,
-        widget: K::Widget,
+        child: impl Into<Child<K::Widget>>,
     ) -> Result<TypedId<K::Widget>> {
-        add_attached(self, parent.into(), Some(K::KEY), widget.into()).map(TypedId::new)
+        add_attached(self, parent.into(), Some(K::KEY), child.into())
     }
 
     /// Execute a closure with the typed keyed child `K` of `parent`.
@@ -1355,16 +1372,16 @@ impl<'a> Deref for dyn Context + 'a {
     }
 }
 
-/// Create `widget` and attach it under `parent`, keyed when `key` is given.
+/// Create `child` and attach it under `parent`, keyed when `key` is given.
 /// A failed attach removes the new node again.
-fn add_attached(
+fn add_attached<W: Widget + 'static>(
     ctx: &mut dyn Context,
     parent: NodeId,
     key: Option<&str>,
-    widget: Box<dyn Widget>,
-) -> Result<NodeId> {
+    child: Child<W>,
+) -> Result<TypedId<W>> {
     ctx.edit_structure(|ctx| {
-        let child = ctx.create_detached_boxed(widget)?;
+        let child = ctx.create_detached(child)?;
         match key {
             Some(key) => ctx.attach_slot(parent, key, child)?,
             None => ctx.attach(parent, child)?,

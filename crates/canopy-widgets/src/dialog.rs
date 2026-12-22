@@ -1,7 +1,7 @@
 //! A framed panel centred over the view.
 
 use canopy::{
-    Context, EventOutcome, NodeId, TypedId, ViewContext, Widget,
+    Child, Context, EventOutcome, NodeId, TypedId, ViewContext, Widget,
     error::Result,
     input::Event,
     layout::{Direction, Edges, Layout, LayoutOverride, Sizing},
@@ -73,13 +73,16 @@ impl Dialog {
 
     /// Add this dialog under `parent`, framing `body`, and return both.
     ///
+    /// `body` is a widget, or a [`Child`] with a name or a layer. A layer
+    /// covers the body and not the frame, which takes the `dialog` rules.
+    ///
     /// The frame measures its body, so the dialog is only as large as what it
     /// shows; the margin caps a large body, which then scrolls.
     pub fn add<W: Widget + 'static>(
         self,
         ctx: &mut dyn Context,
         parent: NodeId,
-        body: W,
+        body: impl Into<Child<W>>,
     ) -> Result<(TypedId<Self>, TypedId<W>)> {
         let frame = match &self.title {
             Some(title) => Frame::new().with_title(title.clone()),
@@ -136,5 +139,56 @@ impl Widget for Dialog {
             Event::Mouse(_) => Ok(EventOutcome::Handle),
             _ => Ok(EventOutcome::Ignore),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use canopy::{style::Color, testing::harness::Harness};
+
+    use super::*;
+    use crate::{Container, Text};
+
+    /// Show a dialog around `body`, whose node is at `path`, and return the
+    /// colors of the body and of the frame.
+    fn shown(body: Child<Text>, path: &str) -> Result<[Color; 2]> {
+        let mut harness = Harness::builder(Container::stack())
+            .size(16, 5)
+            .configure(|setup| {
+                setup.widget_styles(|_, rules| {
+                    rules
+                        .fg("text", Color::Green)
+                        .fg("panel/text", Color::Red)
+                        .fg("frame", Color::Green)
+                        .fg("panel/frame", Color::Red)
+                        .apply();
+                });
+                Ok(())
+            })
+            .build()?;
+        let body = harness.canopy.with_root_context(|ctx| {
+            let root = ctx.node_id();
+            let (_, body) = Dialog::new().add(ctx, root, body)?;
+            Ok(body)
+        })?;
+        assert_eq!(harness.find_nodes(path)?, [body.into()]);
+        harness.render()?;
+        let color = |text| harness.tbuf().style_of(text).expect("the text shows").fg;
+        Ok([color("body"), color("╭")])
+    }
+
+    #[test]
+    fn the_body_takes_the_name_and_the_layer_that_the_host_gives() -> Result<()> {
+        let body = Text::new("body").named("side").with_layer("panel");
+        assert_eq!(
+            shown(body, "container/dialog/frame/side")?,
+            [Color::Red, Color::Green],
+            "the layer covers the body and not the frame"
+        );
+        assert_eq!(
+            shown(Text::new("body").into(), "container/dialog/frame/text")?,
+            [Color::Green, Color::Green]
+        );
+        Ok(())
     }
 }

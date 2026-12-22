@@ -101,8 +101,11 @@ pub struct Node {
 
     /// Node visibility.
     pub(crate) hidden: bool,
-    /// Node name, which is its segment in paths.
+    /// Node name, which is its segment in paths: the one that the parent
+    /// gave, or else the widget's own.
     pub(crate) name: NodeName,
+    /// Style layer that the parent put around the node and its descendants.
+    pub(crate) layer: Option<&'static str>,
     /// Where the widget is in its lifecycle.
     pub(crate) lifecycle: Lifecycle,
     /// Whether layout configuration should be refreshed from the widget.
@@ -177,6 +180,7 @@ impl Node {
             view: View::default(),
             hidden: false,
             name,
+            layer: None,
             lifecycle: Lifecycle::Unmounted,
             layout_dirty: false,
             effects: Vec::new(),
@@ -230,7 +234,8 @@ impl Node {
     /// Give this node a new widget incarnation in one assignment.
     ///
     /// The widget's identity, cached configuration, lifecycle, attachment,
-    /// and reveals start fresh, as for a new node. The node keeps its place
+    /// and reveals start fresh, as for a new node. The node takes the widget's
+    /// own name and no layer, whatever its parent gave it. It keeps its place
     /// in the tree, its geometry and view, its visibility, its layout floor,
     /// its scroll, the observers of its scroll and its size, and its effects.
     /// The caller clears the node's identity and children first.
@@ -303,11 +308,15 @@ mod tests {
         node.attachment = Some(NonZeroU64::MIN);
         node.hidden = true;
         node.scroll_order = 7;
+        node.name = NodeName::new("side");
+        node.layer = Some("panel");
         node.replace(Box::new(Blank), 2);
         assert_eq!(node.incarnation, 2);
         assert_eq!(node.lifecycle, Lifecycle::Unmounted);
         assert_eq!(node.attachment, None);
         assert_eq!(node.scroll_order, 0);
+        assert_eq!(node.name, "blank", "the widget names the node again");
+        assert_eq!(node.layer, None);
         assert!(node.hidden, "the node keeps its visibility");
     }
 }

@@ -174,11 +174,22 @@ pub trait Widget: Any {
     /// The default is the name of the type in snake case, without its path
     /// and its type arguments, so the node of a `Picker<String>` is `picker`.
     /// The commands of the type have the same owner. Override this method only
-    /// to give the node another name, with [`NodeName::new`].
+    /// to give every node of the type another name, with [`NodeName::new`]. A
+    /// parent names one node with [`Widget::named`].
     ///
     /// The name does not decide which commands the node takes: it takes those
     /// that the widget's type registered, under any name.
     fn name(&self) -> NodeName {}
+
+    /// Name the node of this widget, in place of [`Widget::name`].
+    ///
+    /// The result is a [`Child`], so this call comes after the widget's own
+    /// builder methods. Panics as [`NodeName::new`] does.
+    #[must_use]
+    fn named(self, name: &'static str) -> Child<Self>
+    where
+        Self: Sized, {
+    }
 
     /// Handle a mouse, paste, or focus event.
     ///
@@ -656,6 +667,26 @@ impl ChangeOutcome {
     /// Return whether the request changed state.
     pub fn changed(self) -> bool;
 }
+
+/// A widget to add, with what its parent says about it.
+///
+/// Each method of `Context` that adds a typed widget also takes a `Child`.
+/// [`Widget::named`] makes a `Child` with a name, and `Child::from(widget)`
+/// makes one that says nothing. The name and the layer belong to the node, not
+/// to the widget. The node keeps them while it lives, also when it is
+/// detached, attached again, wrapped, or hidden.
+pub struct Child<W> {/* private fields */}
+
+impl<W> Child<W> {
+    /// Push `layer` before the widget renders. It covers the widget and its
+    /// descendants, outside the widget's own layers. A second call replaces
+    /// the layer.
+    #[must_use]
+    pub fn with_layer(self, layer: &'static str) -> Self;
+}
+
+/// A child that keeps the widget's own name and takes no layer.
+impl<W: Widget> From<W> for Child<W> {}
 
 /// What became of a call to a widget that may be busy, from
 /// `Context::with_widget_mut_or_post`.
@@ -5710,8 +5741,9 @@ pub mod style {
     pub mod roles {
         //! Shared part names that widgets paint beneath their own layer.
         //!
-        //! A widget pushes its node name as a layer and paints these bare roles, so
-        //! `button/text` and `input/text` are both the `TEXT` part.
+        //! A widget pushes its own node name as a layer, whatever name its parent gives
+        //! the node, and paints these bare roles. So `button/text` and `input/text` are
+        //! both the `TEXT` part.
 
         /// The ground a widget fills before painting its parts.
         pub const BACKGROUND: &str = "background";

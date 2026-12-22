@@ -22,8 +22,8 @@ use std::{
 };
 
 use canopy::{
-    Canopy, ChangeOutcome, Context, EventOutcome, Line, NodeId, Point, Rect, Register, Setup, Size,
-    TypedId, ViewContext, Widget,
+    Canopy, ChangeOutcome, Child, Context, EventOutcome, Line, NodeId, Point, Rect, Register,
+    Setup, Size, TypedId, ViewContext, Widget,
     commands::{CommandCall, CommandNode, CommandSpec, CommandType, FromArgValue, ToArgValue},
     input::{FrameworkBindingGroup, Intent, ModalToken, NavIntent, mouse::MouseEvent},
     layout::{
@@ -1192,13 +1192,16 @@ pub struct Dialog {/* private fields */}
 impl Dialog {
     /// Add this dialog under `parent`, framing `body`, and return both.
     ///
+    /// `body` is a widget, or a [`Child`] with a name or a layer. A layer
+    /// covers the body and not the frame, which takes the `dialog` rules.
+    ///
     /// The frame measures its body, so the dialog is only as large as what it
     /// shows; the margin caps a large body, which then scrolls.
     pub fn add<W: 'static + Widget>(
         self,
         ctx: &mut dyn Context,
         parent: NodeId,
-        body: W,
+        body: impl Into<Child<W>>,
     ) -> canopy::error::Result<(TypedId<Self>, TypedId<W>)>;
 
     /// Return the frame of the dialog at `dialog`.
@@ -4311,12 +4314,13 @@ impl Tabs {
 
     /// Add `page` under a new tab at the end of the bar and return its node.
     ///
-    /// The first page added is active. Later pages start hidden.
+    /// The first page added is active. Later pages start hidden. `page` is a
+    /// widget, or a [`Child`] with a name or a layer.
     pub fn add_tab<W: 'static + Widget>(
         &mut self,
         c: &mut dyn Context,
         label: impl Into<String>,
-        page: W,
+        page: impl Into<Child<W>>,
     ) -> canopy::error::Result<TypedId<W>>;
 
     /// Move the active tab by a signed offset, wrapping around.

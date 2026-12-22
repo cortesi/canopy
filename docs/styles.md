@@ -2,7 +2,8 @@
 
 One rule names every stock widget's styles:
 
-- A widget's style prefix is its node name.
+- A widget's style prefix is its own node name, also when its parent gives the
+  node another name.
 - Leaves, composites, and surfaces push that name as a layer and paint bare
   part roles beneath it.
 - Containers around foreign content push nothing and paint `<name>/<part>`,
@@ -27,6 +28,10 @@ Widgets that push their layer: `button`, `input`, `picker`, `menu`, `confirm`,
 `selector`, `dropdown`, `editor`, `diff_view`, `spans`, `sparkline`, `meter`,
 `big_text`, and `column_chart`. Containers that paint prefixed paths: `frame`,
 `tabs`, `columns`, and `root`.
+
+A parent can put a layer around a child with `Child::with_layer`. The layer is
+outside the layers that the child pushes, and it covers the descendants of the
+child. Use it to style a part that is a plain `Container`, which pushes nothing.
 
 `pane` is a surface for foreign content. It pushes `pane` to fill its
 `background`, and then the name that its host gave it, so its content resolves
@@ -321,7 +326,7 @@ path under the line's layer, so inside a `StatusBar` a span in the style
 
 ## Selectors and dropdowns
 
-`Selector` and `Dropdown` push their node names. The cursor row paints
+`Selector` and `Dropdown` push `selector` and `dropdown`. The cursor row paints
 `roles::selection(active)`, the chosen item paints `chosen`, and other items
 paint `text`. The built-in themes define `selector/chosen` and
 `dropdown/chosen`; the cursor takes the shared selection colours.

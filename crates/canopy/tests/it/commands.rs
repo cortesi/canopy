@@ -442,19 +442,14 @@ mod tests {
     }
 
     /// A counter whose node name its parent chooses.
+    #[derive(Default)]
     struct NamedCounter {
-        /// Name of the node.
-        name: &'static str,
         /// How often the counter was bumped.
         count: i64,
     }
 
     #[derive_commands]
     impl NamedCounter {
-        fn new(name: &'static str) -> Self {
-            Self { name, count: 0 }
-        }
-
         /// Count once more, and return the count.
         #[command]
         fn bump(&mut self) -> i64 {
@@ -464,10 +459,6 @@ mod tests {
     }
 
     impl Widget for NamedCounter {
-        fn name(&self) -> NodeName {
-            NodeName::convert(self.name)
-        }
-
         fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
             true
         }
@@ -504,7 +495,7 @@ mod tests {
     fn a_command_reaches_its_widget_whatever_the_node_is_called() -> Result<()> {
         let mut app = named_app()?;
         let counter = app.with_root_context(|ctx| {
-            let counter = ctx.add_child(ctx.node_id(), NamedCounter::new("renamed"))?;
+            let counter = ctx.add_child(ctx.node_id(), NamedCounter::default().named("renamed"))?;
             ctx.set_focus(counter)?;
             Ok(counter)
         })?;
@@ -551,7 +542,7 @@ mod tests {
         let mut app = named_app()?;
         let call = NamedCounter::call_bump();
         app.with_root_context(|ctx| {
-            let counter = ctx.add_child(ctx.node_id(), NamedCounter::new("renamed"))?;
+            let counter = ctx.add_child(ctx.node_id(), NamedCounter::default().named("renamed"))?;
             ctx.set_hidden(counter, true)?;
             assert!(matches!(
                 ctx.dispatch(&call),
@@ -569,7 +560,7 @@ mod tests {
         let call = NamedCounter::call_bump();
         app.with_root_context(|ctx| {
             let impostor = ctx.add_child(ctx.node_id(), Impostor)?;
-            ctx.add_child(ctx.node_id(), NamedCounter::new("renamed"))?;
+            ctx.add_child(ctx.node_id(), NamedCounter::default().named("renamed"))?;
             assert!(matches!(
                 ctx.dispatch_exact(impostor, &call),
                 Err(CommandError::WrongOwner { .. })

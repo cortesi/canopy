@@ -7,6 +7,8 @@
 
 /// API capture path checks.
 mod api_capture;
+/// Name and layer integration tests of a child.
+mod child;
 /// Command dispatch, argument, and error integration tests.
 mod commands;
 /// Shared native and adapter contract trace.

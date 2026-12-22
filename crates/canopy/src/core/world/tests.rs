@@ -1563,6 +1563,22 @@ fn add_child_rolls_back_on_mount_failure() -> Result<()> {
 }
 
 #[test]
+fn a_named_child_that_cannot_attach_leaves_no_node() -> Result<()> {
+    let mut core = Core::new();
+    let gone = core.create_detached(simple_widget())?;
+    core.remove_subtree(gone)?;
+    let node_count = core.nodes.len();
+
+    let root = core.root;
+    let mut ctx = CoreContext::new(&mut core, root);
+    let error = ctx.add_child(gone, simple_widget().named("side").with_layer("panel"));
+
+    assert!(matches!(error, Err(Error::NodeNotFound(node)) if node == gone));
+    assert_eq!(core.nodes.len(), node_count);
+    Ok(())
+}
+
+#[test]
 fn set_children_fault_restores_core_state_and_unwinds_completed_mounts() -> Result<()> {
     let mut core = Core::new();
     core.set_focus(core.root)?;

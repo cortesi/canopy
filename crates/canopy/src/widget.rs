@@ -304,12 +304,69 @@ pub trait Widget: Any {
     /// The default is the name of the type in snake case, without its path
     /// and its type arguments, so the node of a `Picker<String>` is `picker`.
     /// The commands of the type have the same owner. Override this method only
-    /// to give the node another name, with [`NodeName::new`].
+    /// to give every node of the type another name, with [`NodeName::new`]. A
+    /// parent names one node with [`Widget::named`].
     ///
     /// The name does not decide which commands the node takes: it takes those
     /// that the widget's type registered, under any name.
     fn name(&self) -> NodeName {
         NodeName::convert(short_type_name(type_name::<Self>()))
+    }
+
+    /// Name the node of this widget, in place of [`Widget::name`].
+    ///
+    /// The result is a [`Child`], so this call comes after the widget's own
+    /// builder methods. Panics as [`NodeName::new`] does.
+    #[must_use]
+    #[track_caller]
+    fn named(self, name: &'static str) -> Child<Self>
+    where
+        Self: Sized,
+    {
+        Child {
+            name: Some(NodeName::new(name)),
+            ..Child::from(self)
+        }
+    }
+}
+
+/// A widget to add, with what its parent says about it.
+///
+/// Each method of `Context` that adds a typed widget also takes a `Child`.
+/// [`Widget::named`] makes a `Child` with a name, and `Child::from(widget)`
+/// makes one that says nothing. The name and the layer belong to the node, not
+/// to the widget. The node keeps them while it lives, also when it is
+/// detached, attached again, wrapped, or hidden.
+pub struct Child<W> {
+    /// The widget of the new node.
+    pub(crate) widget: W,
+    /// The name of the node, in place of the widget's own.
+    pub(crate) name: Option<NodeName>,
+    /// The style layer that covers the node and its descendants.
+    pub(crate) layer: Option<&'static str>,
+}
+
+impl<W> Child<W> {
+    /// Push `layer` before the widget renders. It covers the widget and its
+    /// descendants, outside the widget's own layers. A second call replaces
+    /// the layer.
+    #[must_use]
+    pub fn with_layer(self, layer: &'static str) -> Self {
+        Self {
+            layer: Some(layer),
+            ..self
+        }
+    }
+}
+
+/// A child that keeps the widget's own name and takes no layer.
+impl<W: Widget> From<W> for Child<W> {
+    fn from(widget: W) -> Self {
+        Self {
+            widget,
+            name: None,
+            layer: None,
+        }
     }
 }
 

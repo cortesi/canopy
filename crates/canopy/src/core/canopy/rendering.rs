@@ -227,6 +227,9 @@ impl Canopy {
         let current_len = active_len + traversal.effect_stack.len() - saved_len;
 
         traversal.styl.push();
+        if let Some(layer) = node.layer {
+            traversal.styl.push_layer(layer);
+        }
 
         {
             let effect_slice = &traversal.effect_stack[active_start..active_start + current_len];

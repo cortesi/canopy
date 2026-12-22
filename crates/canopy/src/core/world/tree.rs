@@ -587,16 +587,29 @@ impl Core {
     where
         W: Widget + 'static,
     {
-        self.create_detached_boxed(Box::new(widget))
+        self.create_node(Box::new(widget), None, None)
     }
 
-    /// Create a node in the arena detached from the tree using a boxed widget.
-    pub fn create_detached_boxed(&mut self, widget: Box<dyn Widget>) -> Result<NodeId> {
+    /// Create a node in the arena detached from the tree.
+    ///
+    /// `name` replaces the widget's own name, and `layer` covers the node and
+    /// its descendants. The node has both before its first layout and before
+    /// its widget mounts.
+    pub fn create_node(
+        &mut self,
+        widget: Box<dyn Widget>,
+        name: Option<NodeName>,
+        layer: Option<&'static str>,
+    ) -> Result<NodeId> {
         self.cleanup
             .admits(CleanupOp::TreeEdit("create detached"))?;
         let generation = self.next_generation();
-        let node = Node::new(widget, generation);
+        let mut node = Node::new(widget, generation);
         node.layout.validate()?;
+        if let Some(name) = name {
+            node.name = name;
+        }
+        node.layer = layer;
         let id = self.nodes.insert(node);
         self.invalidate(crate::Invalidation::Semantics);
         if self.tree_edit.is_none() {
@@ -615,7 +628,7 @@ impl Core {
     ) -> Result<NodeId> {
         let parent = parent.into();
         self.with_tree_edit("add child", |core| {
-            let child = core.create_detached_boxed(widget)?;
+            let child = core.create_node(widget, None, None)?;
             core.attach_inner(parent, child, None)?;
             Ok(child)
         })
@@ -632,7 +645,7 @@ impl Core {
     ) -> Result<NodeId> {
         let parent = parent.into();
         self.with_tree_edit("add keyed child", |core| {
-            let child = core.create_detached_boxed(widget)?;
+            let child = core.create_node(widget, None, None)?;
             core.attach_inner(parent, child, Some(key))?;
             Ok(child)
         })

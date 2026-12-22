@@ -2,7 +2,7 @@
 //! shows its own pages.
 
 use canopy::{
-    Context, EventOutcome, NodeId, Register, Setup, TypedId, ViewContext, Widget,
+    Child, Context, EventOutcome, NodeId, Register, Setup, TypedId, ViewContext, Widget,
     commands::CommandCall,
     derive_commands,
     error::Result,
@@ -217,12 +217,13 @@ impl Tabs {
 
     /// Add `page` under a new tab at the end of the bar and return its node.
     ///
-    /// The first page added is active. Later pages start hidden.
+    /// The first page added is active. Later pages start hidden. `page` is a
+    /// widget, or a [`Child`] with a name or a layer.
     pub fn add_tab<W: Widget + 'static>(
         &mut self,
         c: &mut dyn Context,
         label: impl Into<String>,
-        page: W,
+        page: impl Into<Child<W>>,
     ) -> Result<TypedId<W>> {
         let id = c.add_child(c.node_id(), page)?;
         c.set_layout_override(id, LayoutOverride::fill())?;
@@ -483,6 +484,16 @@ mod tests {
             *self.nodes.borrow_mut() = vec![tabs.into(), pages[0], pages[1]];
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_page_takes_the_name_that_its_host_gives() -> Result<()> {
+        let mut harness = Harness::builder(Tabs::new()).size(20, 5).build()?;
+        let page = harness.with_root_widget_context(|tabs: &mut Tabs, c| {
+            tabs.add_tab(c, "One", Page.named("side"))
+        })?;
+        assert_eq!(harness.find_nodes("tabs/side")?, [page.into()]);
+        Ok(())
     }
 
     #[test]

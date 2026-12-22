@@ -77,10 +77,18 @@ expose only what the stable surface above needs.
 Path-oriented APIs use `Path`, `PathFilter`, and `NodeName`. Literal path
 components must be valid node names. Raw script path strings are validated at the
 Luau boundary before matching. A node takes the name of its widget type in snake
-case, without type arguments, unless the widget overrides `Widget::name`.
-`NodeName::new` names a node by a literal. It panics on an invalid name, which is
-a compile error in a `const`. `NodeName::convert` makes a valid name from text
-that is known only at run time.
+case, without type arguments, unless the widget overrides `Widget::name` or the
+parent names the node. `NodeName::new` names a node by a literal. It panics on an
+invalid name, which is a compile error in a `const`. `NodeName::convert` makes a
+valid name from text that is known only at run time.
+
+A parent can say two things about a child as it adds it. `Widget::named` gives
+the node a name in place of the widget's own, and `Child::with_layer` puts a
+style layer around the widget and its descendants. Both return a `Child`, as in
+`context.add_child(page, Container::row().named("tiles"))`. Each method of
+`Context` that adds a typed widget also takes a `Child`, and so do `Dialog::add`
+and `Tabs::add_tab`. The name and the layer belong to the node, so it keeps them
+when it is detached, attached again, wrapped, or hidden.
 
 Two rules keep the surface small. `Canopy` holds the operations that cannot
 live on a context or on `Setup`, and the facade that tests and tools drive an
