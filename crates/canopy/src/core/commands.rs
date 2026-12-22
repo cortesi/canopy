@@ -98,7 +98,8 @@ impl ArgValue {
 
 /// Convert a typed value into an ArgValue.
 ///
-/// Derive [`ScriptRecord`](crate::ScriptRecord) for a struct.
+/// Derive [`ScriptRecord`](crate::ScriptRecord) for a struct, and
+/// [`ScriptEnum`](crate::ScriptEnum) for an enum with no fields.
 pub trait ToArgValue {
     /// Encode the value as an ArgValue.
     fn to_arg_value(self) -> ArgValue;
@@ -106,7 +107,8 @@ pub trait ToArgValue {
 
 /// Convert an ArgValue into a typed value.
 ///
-/// Derive [`ScriptRecord`](crate::ScriptRecord) for a struct.
+/// Derive [`ScriptRecord`](crate::ScriptRecord) for a struct, and
+/// [`ScriptEnum`](crate::ScriptEnum) for an enum with no fields.
 pub trait FromArgValue: Sized {
     /// Decode the value from an ArgValue. An error of a value within another
     /// names its place, which [`CommandError::at`] adds.
@@ -416,6 +418,96 @@ impl<T: CommandType> CommandType for Vec<T> {
 
     fn luau_decls(registry: &mut DeclRegistry<'_>) {
         T::luau_decls(registry);
+    }
+}
+
+/// One variant of a [`ScriptEnum`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Variant {
+    /// The `snake_case` name that scripts and option files use.
+    pub name: &'static str,
+    /// The text that a panel shows.
+    pub label: &'static str,
+    /// The accelerator of the variant in a panel.
+    pub key: Option<char>,
+}
+
+/// The variants of a fieldless enum that scripts name.
+///
+/// Derive it with [`ScriptEnum`](macro@crate::ScriptEnum). An enum that is an
+/// option takes the `OptionEnum` derive of `canopy-options`, which implements
+/// it too. The trait gives the enum its command conversions and its Luau type.
+pub trait ScriptEnum: Copy + PartialEq + 'static {
+    /// The name of the Luau type, a union of the names of the variants.
+    const TYPE_NAME: &'static str;
+
+    /// Every variant, in declaration order.
+    const ALL: &'static [Self];
+
+    /// The metadata of each of [`ALL`](Self::ALL), in the same order.
+    const VARIANTS: &'static [Variant];
+
+    /// Return the declaration index of the variant.
+    fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|variant| *variant == self)
+            .unwrap_or_default()
+    }
+
+    /// Return the `snake_case` name of the variant.
+    fn name(self) -> &'static str {
+        Self::VARIANTS[self.index()].name
+    }
+
+    /// Return the label of the variant.
+    fn label(self) -> &'static str {
+        Self::VARIANTS[self.index()].label
+    }
+
+    /// Return the variant named `name`, in any ASCII case.
+    fn from_name(name: &str) -> Option<Self> {
+        Self::VARIANTS
+            .iter()
+            .position(|variant| variant.name.eq_ignore_ascii_case(name))
+            .map(|index| Self::ALL[index])
+    }
+}
+
+impl<E: ScriptEnum> ToArgValue for E {
+    fn to_arg_value(self) -> ArgValue {
+        ArgValue::String(self.name().to_string())
+    }
+}
+
+impl<E: ScriptEnum> FromArgValue for E {
+    fn from_arg_value(v: &ArgValue) -> Result<Self, CommandError> {
+        let ArgValue::String(name) = v else {
+            return Err(CommandError::type_mismatch("String", v));
+        };
+        Self::from_name(name).ok_or_else(|| {
+            let names: Vec<&str> = Self::VARIANTS.iter().map(|variant| variant.name).collect();
+            CommandError::conversion(format!(
+                "unknown value `{name}`; expected one of {}",
+                names.join(", ")
+            ))
+        })
+    }
+}
+
+impl<E: ScriptEnum> CommandType for E {
+    fn luau_ty() -> declaration::Type {
+        declaration::Type::named(E::TYPE_NAME)
+    }
+
+    fn luau_decls(registry: &mut DeclRegistry<'_>) {
+        if registry.begin(E::TYPE_NAME, type_name::<E>()) {
+            let names = E::VARIANTS.iter().map(|variant| variant.name);
+            registry.alias(declaration::Alias::new(
+                E::TYPE_NAME,
+                declaration::Type::literals(names),
+            ));
+        }
     }
 }
 

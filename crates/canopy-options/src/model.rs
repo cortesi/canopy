@@ -3,6 +3,8 @@
 
 use std::{error::Error, fmt, iter, marker::PhantomData};
 
+use canopy::commands::{ScriptEnum, Variant};
+
 /// Keys that the options panel always binds, and that no option or variant
 /// can take as its accelerator: the navigation keys, revert all, save, and
 /// `q`, which closes the panel from any level.
@@ -59,17 +61,6 @@ impl fmt::Display for Value {
             Self::Unset => f.write_str("default"),
         }
     }
-}
-
-/// One variant of a choice, a set, or an order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Variant {
-    /// The `snake_case` name that files and scripts use.
-    pub name: &'static str,
-    /// The text that the panel shows.
-    pub label: &'static str,
-    /// The accelerator of the variant in a choice's or set's submenu.
-    pub key: Option<char>,
 }
 
 /// The kind of a leaf, which sets its control and its file form.
@@ -548,48 +539,28 @@ pub trait LeafValue: Clone + PartialEq + Sized {
     fn from_value(value: &Value) -> Result<Self, String>;
 }
 
-/// The variants of a fieldless enum, which `#[derive(OptionEnum)]`
-/// implements.
-pub trait OptionEnum: Copy + PartialEq + 'static {
-    /// Every variant, in declaration order.
-    const ALL: &'static [Self];
+#[doc(hidden)]
+/// Return the kind of a choice between the variants of an enum.
+#[must_use]
+pub fn enum_kind<E: ScriptEnum>() -> Kind {
+    Kind::Choice(E::VARIANTS.to_vec())
+}
 
-    /// Return the metadata of every variant, in declaration order.
-    fn variants() -> &'static [Variant];
-
-    /// Return the `snake_case` name of the variant.
-    fn name(self) -> &'static str;
-
-    /// Return the variant named `name`, in any ASCII case.
-    fn from_name(name: &str) -> Option<Self> {
-        Self::ALL
-            .iter()
-            .copied()
-            .find(|variant| variant.name().eq_ignore_ascii_case(name))
-    }
-
-    /// Return the declaration index of the variant.
-    fn index(self) -> usize {
-        Self::ALL
-            .iter()
-            .position(|variant| *variant == self)
-            .unwrap_or_default()
-    }
-
-    /// Return the label of the variant.
-    fn label(self) -> &'static str {
-        Self::variants()[self.index()].label
-    }
+#[doc(hidden)]
+/// Return the choice value of a variant.
+#[must_use]
+pub fn enum_to_value<E: ScriptEnum>(variant: E) -> Value {
+    Value::Choice(variant.name().to_string())
 }
 
 #[doc(hidden)]
 /// Convert a choice value into an enum.
-pub fn enum_from_value<E: OptionEnum>(value: &Value) -> Result<E, String> {
+pub fn enum_from_value<E: ScriptEnum>(value: &Value) -> Result<E, String> {
     let (Value::Choice(name) | Value::Text(name)) = value else {
         return Err(format!("expected a choice, got {value:?}"));
     };
     E::from_name(name).ok_or_else(|| {
-        let names: Vec<&str> = E::variants().iter().map(|variant| variant.name).collect();
+        let names: Vec<&str> = E::VARIANTS.iter().map(|variant| variant.name).collect();
         format!(
             "unknown choice {name:?}, expected one of {}",
             names.join(", ")
@@ -757,20 +728,19 @@ macro_rules! leaf_field {
     };
 }
 
-/// Implement [`LeafValue`] and [`OptionField`] for a fieldless enum that
-/// implements [`OptionEnum`], so it reads and writes as a choice of its
-/// variants.
+/// Implement [`LeafValue`] and [`OptionField`] for an enum that implements
+/// [`ScriptEnum`], so it reads and writes as a choice of its variants.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! choice_leaf {
     ($ty:ty) => {
         impl $crate::LeafValue for $ty {
             fn kind() -> $crate::Kind {
-                $crate::Kind::Choice(<Self as $crate::OptionEnum>::variants().to_vec())
+                $crate::enum_kind::<Self>()
             }
 
             fn to_value(&self) -> $crate::Value {
-                $crate::Value::Choice(<Self as $crate::OptionEnum>::name(*self).to_string())
+                $crate::enum_to_value(*self)
             }
 
             fn from_value(
@@ -891,7 +861,7 @@ impl<T: LeafValue> LeafValue for Option<T> {
 
 leaf_field!(impl<T: LeafValue> Option<T>);
 
-/// A set of the variants of an [`OptionEnum`], in declaration order.
+/// A set of the variants of a [`ScriptEnum`], in declaration order.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Set<E> {
     /// Membership by declaration index.
@@ -900,21 +870,21 @@ pub struct Set<E> {
     variant: PhantomData<E>,
 }
 
-impl<E: OptionEnum> fmt::Debug for Set<E> {
+impl<E: ScriptEnum> fmt::Debug for Set<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_set()
-            .entries(self.iter().map(OptionEnum::name))
+            .entries(self.iter().map(ScriptEnum::name))
             .finish()
     }
 }
 
-impl<E: OptionEnum> Default for Set<E> {
+impl<E: ScriptEnum> Default for Set<E> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<E: OptionEnum> Set<E> {
+impl<E: ScriptEnum> Set<E> {
     /// Return an empty set.
     #[must_use]
     pub fn new() -> Self {
@@ -970,7 +940,7 @@ impl<E: OptionEnum> Set<E> {
     }
 }
 
-impl<E: OptionEnum> FromIterator<E> for Set<E> {
+impl<E: ScriptEnum> FromIterator<E> for Set<E> {
     fn from_iter<I: IntoIterator<Item = E>>(iter: I) -> Self {
         let mut set = Self::new();
         for variant in iter {
@@ -980,9 +950,9 @@ impl<E: OptionEnum> FromIterator<E> for Set<E> {
     }
 }
 
-impl<E: OptionEnum> LeafValue for Set<E> {
+impl<E: ScriptEnum> LeafValue for Set<E> {
     fn kind() -> Kind {
-        Kind::Set(E::variants().to_vec())
+        Kind::Set(E::VARIANTS.to_vec())
     }
 
     fn to_value(&self) -> Value {
@@ -1004,9 +974,9 @@ impl<E: OptionEnum> LeafValue for Set<E> {
     }
 }
 
-leaf_field!(impl<E: OptionEnum> Set<E>);
+leaf_field!(impl<E: ScriptEnum> Set<E>);
 
-/// Every variant of an [`OptionEnum`], once, in an order.
+/// Every variant of a [`ScriptEnum`], once, in an order.
 ///
 /// An order reads from any list of names. It drops a repeated name, and
 /// appends the variants that the list leaves out in declaration order, so it
@@ -1017,7 +987,7 @@ pub struct Order<E> {
     variants: Vec<E>,
 }
 
-impl<E: OptionEnum> fmt::Debug for Order<E> {
+impl<E: ScriptEnum> fmt::Debug for Order<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list()
             .entries(self.variants.iter().map(|variant| variant.name()))
@@ -1025,7 +995,7 @@ impl<E: OptionEnum> fmt::Debug for Order<E> {
     }
 }
 
-impl<E: OptionEnum> Default for Order<E> {
+impl<E: ScriptEnum> Default for Order<E> {
     fn default() -> Self {
         Self {
             variants: E::ALL.to_vec(),
@@ -1033,7 +1003,7 @@ impl<E: OptionEnum> Default for Order<E> {
     }
 }
 
-impl<E: OptionEnum> Order<E> {
+impl<E: ScriptEnum> Order<E> {
     /// Return the variants in order.
     pub fn iter(&self) -> impl Iterator<Item = E> + '_ {
         self.variants.iter().copied()
@@ -1046,7 +1016,7 @@ impl<E: OptionEnum> Order<E> {
     }
 }
 
-impl<E: OptionEnum> FromIterator<E> for Order<E> {
+impl<E: ScriptEnum> FromIterator<E> for Order<E> {
     fn from_iter<I: IntoIterator<Item = E>>(iter: I) -> Self {
         let mut variants: Vec<E> = Vec::with_capacity(E::ALL.len());
         for variant in iter.into_iter().chain(E::ALL.iter().copied()) {
@@ -1058,9 +1028,9 @@ impl<E: OptionEnum> FromIterator<E> for Order<E> {
     }
 }
 
-impl<E: OptionEnum> LeafValue for Order<E> {
+impl<E: ScriptEnum> LeafValue for Order<E> {
     fn kind() -> Kind {
-        Kind::Order(E::variants().to_vec())
+        Kind::Order(E::VARIANTS.to_vec())
     }
 
     fn to_value(&self) -> Value {
@@ -1082,7 +1052,7 @@ impl<E: OptionEnum> LeafValue for Order<E> {
     }
 }
 
-leaf_field!(impl<E: OptionEnum> Order<E>);
+leaf_field!(impl<E: ScriptEnum> Order<E>);
 
 #[cfg(test)]
 mod key_tests {

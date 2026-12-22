@@ -55,7 +55,7 @@ use std::{
     vec::IntoIter,
 };
 
-pub use canopy_derive::{CommandEnum, ScriptRecord, command, derive_commands};
+pub use canopy_derive::{ScriptEnum, ScriptRecord, command, derive_commands};
 pub use canopy_geom as geom;
 use canopy_geom::{Line, Point, PointI32, Rect, RectI32, Size};
 use ruau::{RuntimeError, Type};
@@ -1050,6 +1050,8 @@ pub mod commands {
 
     impl CommandType for usize {}
 
+    impl<E: crate::commands::ScriptEnum> CommandType for E {}
+
     impl<T: CommandType> CommandType for BTreeMap<String, T> {}
 
     impl<T: CommandType> CommandType for HashMap<String, T> {}
@@ -1060,7 +1062,8 @@ pub mod commands {
 
     /// Convert an ArgValue into a typed value.
     ///
-    /// Derive [`ScriptRecord`](crate::ScriptRecord) for a struct.
+    /// Derive [`ScriptRecord`](crate::ScriptRecord) for a struct, and
+    /// [`ScriptEnum`](crate::ScriptEnum) for an enum with no fields.
     // Not dyn-compatible.
     pub trait FromArgValue: Sized {
         /// Decode the value from an ArgValue. An error of a value within another
@@ -1096,6 +1099,8 @@ pub mod commands {
 
     impl FromArgValue for usize {}
 
+    impl<E: crate::commands::ScriptEnum> FromArgValue for E {}
+
     impl<T: FromArgValue> FromArgValue for BTreeMap<String, T> {}
 
     impl<T: FromArgValue> FromArgValue for HashMap<String, T> {}
@@ -1121,9 +1126,36 @@ pub mod commands {
 
     impl<T> Inject for Option<T> where T: Inject {}
 
+    /// The variants of a fieldless enum that scripts name.
+    ///
+    /// Derive it with [`ScriptEnum`](macro@crate::ScriptEnum). An enum that is an
+    /// option takes the `OptionEnum` derive of `canopy-options`, which implements
+    /// it too. The trait gives the enum its command conversions and its Luau type.
+    // Not dyn-compatible.
+    pub trait ScriptEnum: 'static + Copy + PartialEq {
+        /// Every variant, in declaration order.
+        const ALL: &'static [Self];
+        /// The name of the Luau type, a union of the names of the variants.
+        const TYPE_NAME: &'static str;
+        /// The metadata of each of [`ALL`](Self::ALL), in the same order.
+        const VARIANTS: &'static [Variant];
+        /// Return the variant named `name`, in any ASCII case.
+        fn from_name(name: &str) -> Option<Self> {}
+
+        /// Return the declaration index of the variant.
+        fn index(self) -> usize {}
+
+        /// Return the label of the variant.
+        fn label(self) -> &'static str {}
+
+        /// Return the `snake_case` name of the variant.
+        fn name(self) -> &'static str {}
+    }
+
     /// Convert a typed value into an ArgValue.
     ///
-    /// Derive [`ScriptRecord`](crate::ScriptRecord) for a struct.
+    /// Derive [`ScriptRecord`](crate::ScriptRecord) for a struct, and
+    /// [`ScriptEnum`](crate::ScriptEnum) for an enum with no fields.
     pub trait ToArgValue {
         /// Encode the value as an ArgValue.
         fn to_arg_value(self) -> ArgValue;
@@ -1158,6 +1190,8 @@ pub mod commands {
     impl ToArgValue for u8 {}
 
     impl ToArgValue for usize {}
+
+    impl<E: crate::commands::ScriptEnum> ToArgValue for E {}
 
     impl<T: ToArgValue> ToArgValue for BTreeMap<String, T> {}
 
@@ -1642,6 +1676,17 @@ pub mod commands {
         _: &dyn ViewContext,
         _: &CommandArgs,
     ) -> crate::error::Result<CommandStatus>;
+
+    /// One variant of a [`ScriptEnum`].
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct Variant {
+        /// The `snake_case` name that scripts and option files use.
+        pub name: &'static str,
+        /// The text that a panel shows.
+        pub label: &'static str,
+        /// The accelerator of the variant in a panel.
+        pub key: Option<char>,
+    }
 
     /// Normalize named argument keys for lookup.
     #[doc(hidden)]
@@ -3518,11 +3563,17 @@ pub mod layout {
         Right,
     }
 
-    impl CommandType for ScrollDirection {}
+    impl<E> CommandType for ScrollDirection where E: crate::commands::ScriptEnum {}
 
-    impl FromArgValue for ScrollDirection {}
+    impl<E> FromArgValue for ScrollDirection where E: crate::commands::ScriptEnum {}
 
-    impl ToArgValue for ScrollDirection {}
+    impl<E> ToArgValue for ScrollDirection where E: crate::commands::ScriptEnum {}
+
+    impl crate::commands::ScriptEnum for ScrollDirection {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = ScrollDirection;
+        const VARIANTS: &'static [Variant] = _;
+    }
 
     /// A position indicator drawn on a scrollbar track.
     ///
@@ -3834,14 +3885,16 @@ pub mod render {
         Blocks,
     }
 
-    impl Glyphs {
-        /// Every setting.
-        pub const ALL: [Self; 2] = _;
-        /// The setting with a name, as [`Self::name`] gives it.
-        pub fn from_name(name: &str) -> Option<Self>;
+    impl<E> CommandType for Glyphs where E: crate::commands::ScriptEnum {}
 
-        /// The name of the setting, in lower case.
-        pub fn name(self) -> &'static str;
+    impl<E> FromArgValue for Glyphs where E: crate::commands::ScriptEnum {}
+
+    impl<E> ToArgValue for Glyphs where E: crate::commands::ScriptEnum {}
+
+    impl crate::commands::ScriptEnum for Glyphs {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = Glyphs;
+        const VARIANTS: &'static [Variant] = _;
     }
 
     /// Global motion settings.
@@ -6197,11 +6250,17 @@ pub mod tree {
         Right,
     }
 
-    impl CommandType for FocusDirection {}
+    impl<E> CommandType for FocusDirection where E: crate::commands::ScriptEnum {}
 
-    impl FromArgValue for FocusDirection {}
+    impl<E> FromArgValue for FocusDirection where E: crate::commands::ScriptEnum {}
 
-    impl ToArgValue for FocusDirection {}
+    impl<E> ToArgValue for FocusDirection where E: crate::commands::ScriptEnum {}
+
+    impl crate::commands::ScriptEnum for FocusDirection {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = FocusDirection;
+        const VARIANTS: &'static [Variant] = _;
+    }
 
     /// Subtree used by a focus traversal operation.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]

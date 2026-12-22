@@ -34,7 +34,7 @@ Canopy: A terminal UI library.
 - Workspace dependencies: canopy-derive, canopy-geom
 - Workspace dependents: canopy (dev), canopy-derive (dev), canopy-markdown, canopy-mcp, canopy-options, canopy-widgets, canopyctl, gyms, hello, mosaic-score, todo
 - Unnameable: crate::core::commands::sealed::Inject, crate::core::context::sealed::Context, crate::core::context::sealed::ViewContext, crate::core::world::scope::CoreOwner
-- Items: 753
+- Items: 768
 - Exposes: canopy-geom, futures-channel, ruau, ruau-declaration, schemars, serde_core, serde_json
 
 ## canopy-mcp
@@ -96,7 +96,7 @@ Built-in widgets for canopy applications.
 - Declared features: default, devtools, graphics, syntax, terminal-widget
 - Workspace dependencies: canopy, canopy-mosaic, canopy-xmark (optional)
 - Workspace dependents: canopy-markdown, canopy-options, gyms, hello, todo
-- Items: 1154
+- Items: 1160
 - Exposes: canopy, canopy-mosaic, grep-regex, image, syntect
 
 ## canopy-markdown
@@ -107,7 +107,7 @@ Interactive Markdown reading and exact source viewing for Canopy.
 - Declared features: default, syntax, testing
 - Workspace dependencies: canopy, canopy-widgets, canopy-xmark
 - Workspace dependents: gyms
-- Items: 372
+- Items: 381
 - Exposes: canopy, canopy-widgets, canopy-xmark
 
 ## canopy-options
@@ -117,7 +117,7 @@ Declared options for Canopy applications.
 - Publish: crates.io
 - Workspace dependencies: canopy, canopy-options-derive, canopy-widgets
 - Workspace dependents: canopy-options-derive (dev), todo
-- Items: 146
+- Items: 140
 - Exposes: canopy, canopy-widgets
 
 ## hello
@@ -139,7 +139,7 @@ Todo application used as Canopy's end-to-end example and smoke-test target.
 - Binaries: todo
 - Workspace dependencies: canopy, canopy-mcp, canopy-options, canopy-widgets
 - Workspace dependents: none
-- Items: 16
+- Items: 18
 - Exposes: anyhow, canopy, canopy-mcp, canopy-options, canopy-widgets, musq
 
 ## Binary-only packages

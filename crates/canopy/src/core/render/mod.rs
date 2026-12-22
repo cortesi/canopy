@@ -20,7 +20,7 @@ use crate::{
 /// font, and Canopy cannot detect it. An application sets it, and widgets
 /// that draw pictures or large text, such as image views, font banners, and
 /// big text, choose their symbols from it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, crate::ScriptEnum)]
 pub enum Glyphs {
     /// The block elements, plus the octants, sextants, bars, and smooth
     /// mosaics of Symbols for Legacy Computing. It draws the best pictures,
@@ -31,24 +31,6 @@ pub enum Glyphs {
     /// terminal font has them, so this is the fallback for a font that lacks
     /// the mosaics of the full set.
     Blocks,
-}
-
-impl Glyphs {
-    /// Every setting.
-    pub const ALL: [Self; 2] = [Self::Full, Self::Blocks];
-
-    /// The name of the setting, in lower case.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Blocks => "blocks",
-            Self::Full => "full",
-        }
-    }
-
-    /// The setting with a name, as [`Self::name`] gives it.
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|glyphs| glyphs.name() == name)
-    }
 }
 
 /// The trait implemented by renderers.

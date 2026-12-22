@@ -505,7 +505,7 @@ pub enum FocusScope {
 }
 
 /// Direction for focus movement.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, crate::CommandEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, crate::ScriptEnum)]
 pub enum FocusDirection {
     /// Move to the next focusable node.
     Next,
@@ -522,7 +522,7 @@ pub enum FocusDirection {
 }
 
 /// Direction of a line or page scroll.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, crate::CommandEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, crate::ScriptEnum)]
 pub enum ScrollDirection {
     /// Toward the top of the canvas.
     Up,

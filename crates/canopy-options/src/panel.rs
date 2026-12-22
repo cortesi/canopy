@@ -5,6 +5,7 @@ use std::{rc::Rc, result::Result as StdResult};
 
 use canopy::{
     Context, Mount, NodeId, NodeName, Setup, TypedId, ViewContext, Widget,
+    commands::ScriptEnum,
     error::Result,
     geom::{Line, Rect, Size},
     input::{
@@ -742,14 +743,14 @@ impl PanelBody {
                 let mut keys = [None, None];
                 let [global, local] = &mut keys;
                 assign_keys(&mut [("global", global), ("local", local)]);
-                [Scope::Global, Scope::Local]
-                    .into_iter()
+                Scope::ALL
+                    .iter()
                     .zip(keys)
-                    .map(|(scope, key)| {
+                    .map(|(&scope, key)| {
                         let target = self.backend.save_target(scope);
                         Row {
                             key,
-                            label: scope.name().to_string(),
+                            label: scope.label().to_string(),
                             muted: target.is_none(),
                             value: target.map_or_else(
                                 || format!("no {} file", scope.name()),

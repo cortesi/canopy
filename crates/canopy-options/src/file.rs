@@ -10,33 +10,22 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use canopy::CommandEnum;
+use canopy::{ScriptEnum, commands::Variant};
 use canopy_widgets::format::Home;
 use toml_edit::{Array, DocumentMut, Item as TomlItem, Table, TableLike};
 
-use crate::model::{Group, Item, Kind, OptionGroup, Schema, Value, Variant, join_path};
+use crate::model::{Group, Item, Kind, OptionGroup, Schema, Value, join_path};
 
 /// The largest option file that a store reads, in bytes.
 pub const MAX_FILE_BYTES: u64 = 1 << 20;
 
 /// The scope of an option file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, CommandEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ScriptEnum)]
 pub enum Scope {
     /// The global file in the config home.
     Global,
     /// A local file in the start directory or one of its ancestors.
     Local,
-}
-
-impl Scope {
-    /// Return the lowercase name of the scope.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Global => "global",
-            Self::Local => "local",
-        }
-    }
 }
 
 /// Return `path` for display, with the home directory as `~`.

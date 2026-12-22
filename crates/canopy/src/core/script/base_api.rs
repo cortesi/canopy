@@ -32,7 +32,7 @@ use super::{
     with_current_canopy,
 };
 use crate::{
-    commands::{DeclRegistry, TypeNames},
+    commands::{DeclRegistry, FromArgValue, ScriptEnum, ToArgValue, TypeNames},
     core::{context::matching_nodes, inputmap::IntentCatalog},
     geom::PointI32,
     input::{BindingId, BindingTarget, KeyExpectation},
@@ -363,7 +363,7 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
              for Legacy Computing to the block elements, or `blocks`, the block elements \
              alone.",
         ),
-        signature: || FunctionSignature::new().ret(Type::literals(["full", "blocks"])),
+        signature: || FunctionSignature::new().ret(glyphs_type()),
         handler: Handler::Sync(host_glyphs),
     },
     BaseFunction {
@@ -372,9 +372,7 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
             "Set the block mosaic characters that the terminal draws well. Image views, font \
              banners, and big text choose their symbols from them, and the frame lays out again.",
         ),
-        signature: || {
-            FunctionSignature::new().param(("glyphs", Type::literals(["full", "blocks"])))
-        },
+        signature: || FunctionSignature::new().param(("glyphs", glyphs_type())),
         handler: Handler::Sync(host_set_glyphs),
     },
     BaseFunction {
@@ -833,14 +831,17 @@ fn host_set_cursor_look<'s>(
     })
 }
 
+/// The names of the glyph settings.
+fn glyphs_type() -> Type {
+    Type::literals(Glyphs::VARIANTS.iter().map(|variant| variant.name))
+}
+
 /// `canopy.glyphs`: return the block mosaic characters the terminal draws.
 fn host_glyphs<'s>(
     scope: &Scope<'s>,
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
-    host_value(scope, |canopy, _| {
-        Ok(ArgValue::String(canopy.glyphs().name().to_string()))
-    })
+    host_value(scope, |canopy, _| Ok(canopy.glyphs().to_arg_value()))
 }
 
 /// `canopy.set_glyphs`: set the block mosaic characters the terminal draws.
@@ -850,11 +851,8 @@ fn host_set_glyphs<'s>(
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let mut args = HostArgCursor::new(scope, args);
     let name = args.required::<String>("glyphs")?;
-    let glyphs = Glyphs::from_name(&name).ok_or_else(|| {
-        RuntimeError::runtime(format!(
-            "glyphs must be \"full\" or \"blocks\", got {name:?}"
-        ))
-    })?;
+    let glyphs = Glyphs::from_arg_value(&ArgValue::String(name))
+        .map_err(|error| RuntimeError::runtime(error.at("glyphs").to_string()))?;
     host_unit(scope, |canopy, _| {
         canopy.set_glyphs(glyphs);
         Ok(())
@@ -1373,8 +1371,8 @@ fn host_move_focus<'s>(
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let mut args = HostArgCursor::new(scope, args);
     let dir = args.required::<String>("dir")?;
-    let dir: FocusDirection = commands::FromArgValue::from_arg_value(&ArgValue::String(dir))
-        .map_err(|error| RuntimeError::runtime(error.to_string()))?;
+    let dir = FocusDirection::from_arg_value(&ArgValue::String(dir))
+        .map_err(|error| RuntimeError::runtime(error.at("dir").to_string()))?;
     host_unit(scope, |canopy, _| {
         let root_id = canopy.core.root;
         let mut ctx = CoreContext::new(&mut canopy.core, root_id);

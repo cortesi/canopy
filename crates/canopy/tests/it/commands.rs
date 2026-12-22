@@ -5,8 +5,7 @@ mod tests {
     use std::{any::Any, cell::RefCell, collections::BTreeMap, marker::PhantomData};
 
     use canopy::{
-        Canopy, CanopyBuilder, CommandEnum, Context, NodeId, NodeName, Setup, TypedId, ViewContext,
-        Widget,
+        Canopy, CanopyBuilder, Context, NodeId, NodeName, Setup, TypedId, ViewContext, Widget,
         commands::{
             ArgValue, CommandArgs, CommandError, CommandNode, CommandResolution, CommandStatus,
             CommandTarget, CommandType, FromArgValue, ToArgValue,
@@ -181,40 +180,6 @@ mod tests {
         );
 
         Ok(())
-    }
-
-    #[derive(Debug, Clone, PartialEq, CommandEnum)]
-    enum Mode {
-        Fast,
-        Slow,
-        ExtraFast,
-    }
-
-    #[test]
-    fn command_enum_round_trip() {
-        assert_eq!(
-            Mode::Fast.to_arg_value(),
-            ArgValue::String("fast".to_string())
-        );
-        assert_eq!(
-            Mode::ExtraFast.to_arg_value(),
-            ArgValue::String("extra_fast".to_string())
-        );
-        for (name, expected) in [
-            ("slow", Mode::Slow),
-            ("Slow", Mode::Slow),
-            ("extra_fast", Mode::ExtraFast),
-            ("EXTRA_FAST", Mode::ExtraFast),
-        ] {
-            let decoded = Mode::from_arg_value(&ArgValue::String(name.to_string())).unwrap();
-            assert_eq!(decoded, expected);
-        }
-    }
-
-    #[test]
-    fn command_enum_unknown_variant_errors() {
-        let err = Mode::from_arg_value(&ArgValue::String("turbo".to_string())).unwrap_err();
-        assert!(matches!(err, CommandError::Conversion { .. }));
     }
 
     #[test]

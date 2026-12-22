@@ -117,7 +117,7 @@ pub mod terminal {
 }
 
 // Re-export derive macros
-pub use canopy_derive::{CommandEnum, ScriptRecord, command, derive_commands};
+pub use canopy_derive::{ScriptEnum, ScriptRecord, command, derive_commands};
 // Re-export the widget trait, what a parent says about a child, the event
 // outcome, and the mount
 pub use widget::{Child, EventOutcome, Mount, Widget};

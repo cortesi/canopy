@@ -28,9 +28,7 @@ use std::{
 
 use canopy::{
     Context, Register, ViewContext, Widget,
-    commands::{
-        ArgValue, CommandCall, CommandNode, CommandSpec, CommandType, FromArgValue, ToArgValue,
-    },
+    commands::{ArgValue, CommandCall, CommandNode, CommandSpec, ScriptEnum, Variant},
     render::Glyphs,
     runtime::NodeWakeHandle,
 };
@@ -106,36 +104,6 @@ impl LeafValue for usize {}
 
 impl<T: LeafValue> LeafValue for Option<T> {
     const OPTIONAL: bool = true;
-}
-
-/// The variants of a fieldless enum, which `#[derive(OptionEnum)]`
-/// implements.
-// Not dyn-compatible.
-pub trait OptionEnum: 'static + Copy + PartialEq {
-    /// Every variant, in declaration order.
-    const ALL: &'static [Self];
-    /// Return the variant named `name`, in any ASCII case.
-    fn from_name(name: &str) -> Option<Self> {}
-
-    /// Return the declaration index of the variant.
-    fn index(self) -> usize {}
-
-    /// Return the label of the variant.
-    fn label(self) -> &'static str {}
-
-    /// Return the `snake_case` name of the variant.
-    fn name(self) -> &'static str;
-
-    /// Return the metadata of every variant, in declaration order.
-    fn variants() -> &'static [Variant];
-}
-
-impl crate::OptionEnum for Glyphs {
-    const ALL: &'static [Self] = _;
-}
-
-impl crate::OptionEnum for LineNumbers {
-    const ALL: &'static [Self] = _;
 }
 
 /// A field of an option group: a leaf, or a nested group.
@@ -724,7 +692,7 @@ impl<G: 'static> OptionsHandle<G> {
 impl !Send for OptionsHandle {}
 impl !Sync for OptionsHandle {}
 
-/// Every variant of an [`OptionEnum`], once, in an order.
+/// Every variant of a [`ScriptEnum`], once, in an order.
 ///
 /// An order reads from any list of names. It drops a repeated name, and
 /// appends the variants that the list leaves out in declaration order, so it
@@ -732,7 +700,7 @@ impl !Sync for OptionsHandle {}
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Order<E> {/* private fields */}
 
-impl<E: crate::OptionEnum> Order<E> {
+impl<E: ScriptEnum> Order<E> {
     /// Return the variants in order.
     pub fn iter(&self) -> impl '_ + Iterator<Item = E>;
 
@@ -741,11 +709,11 @@ impl<E: crate::OptionEnum> Order<E> {
     pub fn with_first(&self, variant: E) -> Self;
 }
 
-impl<E: crate::OptionEnum> FromIterator<E> for Order<E> {}
+impl<E: ScriptEnum> FromIterator<E> for Order<E> {}
 
-impl<E: crate::OptionEnum> LeafValue for Order<E> {}
+impl<E: ScriptEnum> LeafValue for Order<E> {}
 
-impl<E: crate::OptionEnum> OptionField for Order<E> {}
+impl<E: ScriptEnum> OptionField for Order<E> {}
 
 /// The schema of a root group: its tree, and an index of its leaves by path.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -787,23 +755,17 @@ pub enum Scope {
     Local,
 }
 
-impl Scope {
-    /// Return the lowercase name of the scope.
-    #[must_use]
-    pub const fn name(self) -> &'static str;
+impl ScriptEnum for Scope {
+    const ALL: &'static [Self] = _;
+    const TYPE_NAME: &'static str = Scope;
+    const VARIANTS: &'static [Variant] = _;
 }
 
-impl CommandType for Scope {}
-
-impl FromArgValue for Scope {}
-
-impl ToArgValue for Scope {}
-
-/// A set of the variants of an [`OptionEnum`], in declaration order.
+/// A set of the variants of a [`ScriptEnum`], in declaration order.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Set<E> {/* private fields */}
 
-impl<E: crate::OptionEnum> Set<E> {
+impl<E: ScriptEnum> Set<E> {
     /// Return a set of every variant.
     #[must_use]
     pub fn all() -> Self;
@@ -831,11 +793,11 @@ impl<E: crate::OptionEnum> Set<E> {
     pub fn set(&mut self, variant: E, member: bool);
 }
 
-impl<E: crate::OptionEnum> FromIterator<E> for Set<E> {}
+impl<E: ScriptEnum> FromIterator<E> for Set<E> {}
 
-impl<E: crate::OptionEnum> LeafValue for Set<E> {}
+impl<E: ScriptEnum> LeafValue for Set<E> {}
 
-impl<E: crate::OptionEnum> OptionField for Set<E> {}
+impl<E: ScriptEnum> OptionField for Set<E> {}
 
 /// The reason that a value cannot go into a path.
 #[derive(Clone, Debug, Display, Eq, Error, PartialEq)]
@@ -902,17 +864,6 @@ pub enum Value {
     Unset,
 }
 
-/// One variant of a choice, a set, or an order.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Variant {
-    /// The `snake_case` name that files and scripts use.
-    pub name: &'static str,
-    /// The text that the panel shows.
-    pub label: &'static str,
-    /// The accelerator of the variant in a choice's or set's submenu.
-    pub key: Option<char>,
-}
-
 /// Fail to compile unless `T` is a group. The derive calls it for an
 /// `inline` field.
 #[doc(hidden)]
@@ -939,7 +890,17 @@ pub fn default_document<T: crate::OptionGroup>() -> String;
 
 /// Convert a choice value into an enum.
 #[doc(hidden)]
-pub fn enum_from_value<E: crate::OptionEnum>(value: &Value) -> Result<E, String>;
+pub fn enum_from_value<E: ScriptEnum>(value: &Value) -> Result<E, String>;
+
+/// Return the kind of a choice between the variants of an enum.
+#[doc(hidden)]
+#[must_use]
+pub fn enum_kind<E: ScriptEnum>() -> Kind;
+
+/// Return the choice value of a variant.
+#[doc(hidden)]
+#[must_use]
+pub fn enum_to_value<E: ScriptEnum>(variant: E) -> Value;
 
 /// Return the schema item of a group field with type `T`.
 ///
@@ -971,9 +932,8 @@ pub fn leaf_item<T: LeafValue>(meta: FieldMeta) -> Item;
 pub fn leaf_set<T: LeafValue>(target: &mut T, path: &[&str], value: &Value)
 -> Result<(), SetError>;
 
-/// Implement [`LeafValue`] and [`OptionField`] for a fieldless enum that
-/// implements [`OptionEnum`], so it reads and writes as a choice of its
-/// variants.
+/// Implement [`LeafValue`] and [`OptionField`] for an enum that implements
+/// [`ScriptEnum`], so it reads and writes as a choice of its variants.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! choice_leaf {

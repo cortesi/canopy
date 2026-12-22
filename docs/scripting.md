@@ -35,10 +35,11 @@ every other name is used unchanged.
 
 Canopy renders command signatures from Rust command metadata. Primitive numbers
 map to `number`, booleans to `boolean`, strings to `string`, `Option<T>` to
-`T?`, vectors to `{T}`, string-keyed maps to `{[string]: T}`, and command enums
-to Luau string unions when the command argument type declares one. A struct that
+`T?`, vectors to `{T}`, and string-keyed maps to `{[string]: T}`. A struct that
 derives `ScriptRecord` is a table type with the name, the fields, and the
-documentation of the struct.
+documentation of the struct. An enum that derives `ScriptEnum`, or `OptionEnum`
+of `canopy-options`, is a union of the names of its variants, under the name of
+the enum.
 
 All commands share one set of type names. Two Rust types of one name fail API
 finalization, and so does a type with a name that the `canopy` module declares.
@@ -151,7 +152,8 @@ conversion. Strings must be valid UTF-8. Empty tables become maps, dense
 positive integer tables become arrays, and string-keyed tables become maps.
 Sparse, mixed-key, and unsupported-key tables fail with a path to the nested
 value. An enum argument or result, such as a `FocusDirection`, is its variant
-name in snake_case, such as `"down"`. Parsing ignores ASCII case.
+name in snake_case, such as `"down"`. Parsing ignores ASCII case, and the error
+of an unknown name lists the names.
 
 A record is a table with the field names of its struct as keys. An `Option`
 field, and a field with `#[script(default)]`, may be absent or nil. Any other

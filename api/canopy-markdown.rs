@@ -23,9 +23,7 @@ use std::{
 
 use canopy::{
     Context, NodeId, Point, Rect, Register, Setup, TypedId, ViewContext, Widget,
-    commands::{
-        ArgValue, CommandCall, CommandNode, CommandSpec, CommandType, FromArgValue, ToArgValue,
-    },
+    commands::{ArgValue, CommandCall, CommandNode, CommandSpec, ScriptEnum, Variant},
     input::NavIntent,
     layout::ScrollOp,
     render::Render,
@@ -80,11 +78,11 @@ pub enum Follow {
     Paused,
 }
 
-impl CommandType for Follow {}
-
-impl FromArgValue for Follow {}
-
-impl ToArgValue for Follow {}
+impl ScriptEnum for Follow {
+    const ALL: &'static [Self] = _;
+    const TYPE_NAME: &'static str = Follow;
+    const VARIANTS: &'static [Variant] = _;
+}
 
 /// An asynchronous Markdown reader with sibling Rendered and Source surfaces.
 pub struct Markdown {/* private fields */}
@@ -954,11 +952,11 @@ pub enum Mode {
     Interact,
 }
 
-impl CommandType for Mode {}
-
-impl FromArgValue for Mode {}
-
-impl ToArgValue for Mode {}
+impl ScriptEnum for Mode {
+    const ALL: &'static [Self] = _;
+    const TYPE_NAME: &'static str = MarkdownMode;
+    const VARIANTS: &'static [Variant] = _;
+}
 
 /// A view-independent persisted reading location within one document epoch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -987,11 +985,11 @@ pub enum ViewType {
     Source,
 }
 
-impl CommandType for ViewType {}
-
-impl FromArgValue for ViewType {}
-
-impl ToArgValue for ViewType {}
+impl ScriptEnum for ViewType {
+    const ALL: &'static [Self] = _;
+    const TYPE_NAME: &'static str = ViewType;
+    const VARIANTS: &'static [Variant] = _;
+}
 
 /// Register the styles that prepared documents paint with: the Markdown roles,
 /// the colors of syntax highlighting, and tables. A host that paints documents

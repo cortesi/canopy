@@ -9,10 +9,10 @@ mod model;
 mod parse;
 /// Expansion of the record derive.
 mod record;
+/// Expansion of the enum derive.
+mod script_enum;
 
-use convert_case::{Case, Casing};
-use quote::quote;
-use syn::{ItemImpl, Result, parse_macro_input};
+use syn::{ItemImpl, parse_macro_input};
 
 /// Generate command metadata and wrappers for `#[command]` methods in an impl
 /// block.
@@ -97,99 +97,21 @@ pub fn derive_script_record(input: proc_macro::TokenStream) -> proc_macro::Token
     }
 }
 
-/// Derive command conversions for a fieldless enum.
+/// Make a fieldless enum one that scripts name.
 ///
-/// This emits `CommandType`, `ToArgValue`, and `FromArgValue`
-/// implementations. Each variant crosses the command boundary as its
-/// snake_case name, which is also a string literal in the generated Luau
-/// type. Parsing accepts that name in any ASCII case.
-#[proc_macro_derive(CommandEnum)]
-pub fn derive_command_enum(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+/// The derive implements `canopy::commands::ScriptEnum`, which gives the enum
+/// its command conversions and its Luau type. Each variant crosses to scripts
+/// as its snake_case name, and its label is the name in words. The Luau type is
+/// the union of the names, under the name of the enum.
+///
+/// The enum needs a variant, takes no generic parameter, and is `Copy` and
+/// `PartialEq`. For an enum that is an option, derive
+/// `canopy_options::OptionEnum` in place of this.
+#[proc_macro_derive(ScriptEnum)]
+pub fn derive_script_enum(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = parse_macro_input!(input as syn::DeriveInput);
-    match expand_command_enum(input) {
+    match script_enum::expand(&input) {
         Ok(tokens) => tokens.into(),
         Err(error) => error.to_compile_error().into(),
     }
-}
-
-/// Expand the `CommandEnum` derive for one input.
-fn expand_command_enum(input: syn::DeriveInput) -> Result<proc_macro2::TokenStream> {
-    let ident = input.ident;
-    let type_name = syn::LitStr::new(&ident.to_string(), ident.span());
-    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
-
-    let syn::Data::Enum(data) = input.data else {
-        return Err(syn::Error::new_spanned(
-            &ident,
-            "CommandEnum can only be derived for enums",
-        ));
-    };
-
-    let mut variants = Vec::new();
-    for variant in data.variants {
-        if !variant.fields.is_empty() {
-            return Err(syn::Error::new_spanned(
-                &variant.ident,
-                "CommandEnum only supports fieldless variants",
-            ));
-        }
-        variants.push(variant.ident);
-    }
-
-    let names = variants
-        .iter()
-        .map(|variant| variant.to_string().to_case(Case::Snake))
-        .collect::<Vec<_>>();
-
-    let to_match_arms = variants
-        .iter()
-        .zip(&names)
-        .map(|(variant, name)| quote! { Self::#variant => #name });
-
-    let from_match_arms = variants.iter().zip(&names).map(|(variant, name)| {
-        quote! { if value.eq_ignore_ascii_case(#name) { return Ok(Self::#variant); } }
-    });
-
-    let luau_values = names.iter();
-
-    Ok(quote! {
-        impl #impl_generics ::canopy::commands::ToArgValue for #ident #ty_generics #where_clause {
-            fn to_arg_value(self) -> ::canopy::commands::ArgValue {
-                let name = match self {
-                    #(#to_match_arms,)*
-                };
-                ::canopy::commands::ArgValue::String(name.to_string())
-            }
-        }
-
-        impl #impl_generics ::canopy::commands::FromArgValue for #ident #ty_generics #where_clause {
-            fn from_arg_value(
-                v: &::canopy::commands::ArgValue,
-            ) -> ::std::result::Result<Self, ::canopy::commands::CommandError> {
-                let ::canopy::commands::ArgValue::String(value) = v else {
-                    return Err(::canopy::commands::CommandError::type_mismatch("String", v));
-                };
-                #(#from_match_arms)*
-                Err(::canopy::commands::CommandError::conversion(format!(
-                    "unknown enum variant: {value}"
-                )))
-            }
-        }
-
-        impl #impl_generics ::canopy::commands::CommandType for #ident #ty_generics #where_clause {
-            fn luau_ty() -> ::canopy::commands::declaration::Type {
-                ::canopy::commands::declaration::Type::named(#type_name)
-            }
-
-            fn luau_decls(registry: &mut ::canopy::commands::DeclRegistry<'_>) {
-                if !registry.begin(#type_name, ::std::any::type_name::<Self>()) {
-                    return;
-                }
-                registry.alias(::canopy::commands::declaration::Alias::new(
-                    #type_name,
-                    ::canopy::commands::declaration::Type::literals([#(#luau_values),*]),
-                ));
-            }
-        }
-    })
 }

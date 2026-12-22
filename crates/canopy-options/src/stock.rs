@@ -4,54 +4,21 @@
 use canopy::render::Glyphs;
 use canopy_widgets::editor::LineNumbers;
 
-/// Implement [`OptionEnum`](crate::OptionEnum),
-/// [`LeafValue`](crate::LeafValue), and [`OptionField`](crate::OptionField) for
-/// a fieldless enum of another crate, as `#[derive(OptionEnum)]` does for an
-/// enum of this one.
-///
-/// The variants are listed in declaration order, each with its `snake_case`
-/// name. A label is the name in lower case, as the derive gives it, so a name
-/// must be one word.
-macro_rules! foreign_enum {
-    ($ty:ty { $($variant:ident => $name:literal),+ $(,)? }) => {
-        impl $crate::OptionEnum for $ty {
-            const ALL: &'static [Self] = &[$(Self::$variant),+];
-
-            fn variants() -> &'static [$crate::Variant] {
-                &[$($crate::Variant { name: $name, label: $name, key: None }),+]
-            }
-
-            fn name(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $name,)+
-                }
-            }
-        }
-
-        $crate::choice_leaf!($ty);
-    };
-}
-
-foreign_enum!(Glyphs {
-    Full => "full",
-    Blocks => "blocks",
-});
-
-foreign_enum!(LineNumbers {
-    None => "none",
-    Absolute => "absolute",
-});
+crate::choice_leaf!(Glyphs);
+crate::choice_leaf!(LineNumbers);
 
 #[cfg(test)]
 mod tests {
     use std::fs;
 
-    use canopy::render::Glyphs;
+    use canopy::{
+        commands::{ScriptEnum, Variant},
+        render::Glyphs,
+    };
     use canopy_widgets::editor::LineNumbers;
 
     use crate::{
-        Kind, LeafValue, OptionEnum, OptionFiles, OptionGroup, Schema, Store, Value,
-        default_document,
+        Kind, LeafValue, OptionFiles, OptionGroup, Schema, Store, Value, default_document,
     };
 
     /// A group with a field of each enum, shaped as fh declares them.
@@ -65,23 +32,22 @@ mod tests {
 
     #[test]
     fn the_enums_declare_their_variants_in_order() {
-        let names = |variants: &[crate::Variant]| {
+        let names = |variants: &[Variant]| {
             variants
                 .iter()
                 .map(|variant| (variant.name, variant.label))
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            names(Glyphs::variants()),
+            names(Glyphs::VARIANTS),
             [("full", "full"), ("blocks", "blocks")]
         );
-        assert_eq!(<Glyphs as OptionEnum>::ALL, Glyphs::ALL);
         assert_eq!(
-            names(LineNumbers::variants()),
+            names(LineNumbers::VARIANTS),
             [("none", "none"), ("absolute", "absolute")]
         );
         assert_eq!(
-            <LineNumbers as OptionEnum>::from_name("Absolute"),
+            LineNumbers::from_name("Absolute"),
             Some(LineNumbers::Absolute)
         );
     }
@@ -97,7 +63,7 @@ mod tests {
         assert_eq!(shown.glyphs, Glyphs::Full);
         assert_eq!(shown.line_numbers, LineNumbers::None);
         for glyphs in Glyphs::ALL {
-            assert_eq!(Glyphs::from_value(&glyphs.to_value()), Ok(glyphs));
+            assert_eq!(Glyphs::from_value(&glyphs.to_value()), Ok(*glyphs));
         }
         assert!(Glyphs::from_value(&Value::Choice("braille".into())).is_err());
     }

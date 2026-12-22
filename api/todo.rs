@@ -10,9 +10,12 @@
 
 use std::{fmt::Debug, path::Path};
 
-use canopy::{Canopy, Widget};
+use canopy::{
+    Canopy, Widget,
+    commands::{ScriptEnum, Variant},
+};
 use canopy_mcp::{AppFactory, ConfigHome};
-use canopy_options::{LeafValue, OptionEnum, OptionField, OptionGroup};
+use canopy_options::{LeafValue, OptionField, OptionGroup};
 use canopy_widgets::Selectable;
 use musq::{
     decode::Decode,
@@ -95,11 +98,13 @@ pub mod options {
 
     impl LeafValue for TodoOrder {}
 
-    impl OptionEnum for TodoOrder {
-        const ALL: &'static [Self] = _;
-    }
-
     impl OptionField for TodoOrder {}
+
+    impl ScriptEnum for TodoOrder {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = "TodoOrder";
+        const VARIANTS: &'static [Variant] = _;
+    }
 
     /// Load the options of a run. The global file is in `config_home`, and a run
     /// without a config home keeps no files.

@@ -6,8 +6,10 @@ mod tests {
     use std::{collections::BTreeMap, marker::PhantomData};
 
     use canopy::{
-        Canopy, CanopyBuilder, NodeId, Register, ScriptRecord, Setup, Widget,
-        commands::{ArgValue, CommandError, CommandType, FromArgValue, ToArgValue},
+        Canopy, CanopyBuilder, NodeId, Register, ScriptEnum, ScriptRecord, Setup, Widget,
+        commands::{
+            ArgValue, CommandError, CommandType, FromArgValue, ScriptEnum as _, ToArgValue, Variant,
+        },
         derive_commands,
         error::{Result, ScriptErrorKind},
         testing::harness::Harness,
@@ -43,6 +45,14 @@ mod tests {
         fast: Option<bool>,
     }
 
+    /// How to send an order.
+    #[derive(Clone, Copy, Debug, PartialEq, ScriptEnum)]
+    enum Route {
+        Air,
+        LandAndSea,
+        Rail2,
+    }
+
     /// A widget that keeps the last order.
     #[derive(Default)]
     struct Desk {
@@ -74,6 +84,13 @@ mod tests {
         #[command]
         fn kind(&self, kind: Kind) -> Kind {
             kind
+        }
+
+        /// Return the routes that a script gives, with one more at the end.
+        #[command]
+        fn extend(&self, mut routes: Vec<Route>, last: Option<Route>) -> Vec<Route> {
+            routes.extend(last);
+            routes
         }
     }
 
@@ -268,9 +285,103 @@ export type Item = {
         Ok(())
     }
 
+    #[test]
+    fn an_enum_has_a_name_and_a_label_for_each_variant() {
+        assert_eq!(Route::TYPE_NAME, "Route");
+        assert_eq!(Route::ALL, [Route::Air, Route::LandAndSea, Route::Rail2]);
+        let variant = |name, label| Variant {
+            name,
+            label,
+            key: None,
+        };
+        assert_eq!(
+            Route::VARIANTS,
+            [
+                variant("air", "air"),
+                variant("land_and_sea", "land and sea"),
+                variant("rail_2", "rail 2"),
+            ]
+        );
+        for (index, route) in Route::ALL.iter().enumerate() {
+            assert_eq!(route.index(), index);
+            assert_eq!(route.name(), Route::VARIANTS[index].name);
+            assert_eq!(route.label(), Route::VARIANTS[index].label);
+            assert_eq!(Route::from_name(route.name()), Some(*route));
+        }
+        assert_eq!(Route::from_name("Land_And_SEA"), Some(Route::LandAndSea));
+        assert_eq!(Route::from_name("land and sea"), None);
+    }
+
+    #[test]
+    fn an_enum_crosses_as_the_name_of_its_variant() -> Result<()> {
+        let name = |name: &str| ArgValue::String(name.to_string());
+        assert_eq!(Route::LandAndSea.to_arg_value(), name("land_and_sea"));
+        assert_eq!(
+            Route::from_arg_value(&name("LAND_and_sea")).unwrap(),
+            Route::LandAndSea
+        );
+        assert_eq!(
+            Route::from_arg_value(&name("sea"))
+                .unwrap_err()
+                .at("route")
+                .to_string(),
+            "conversion error for parameter `route`: unknown value `sea`; expected one of air, \
+             land_and_sea, rail_2"
+        );
+        assert!(matches!(
+            Route::from_arg_value(&ArgValue::Int(1)),
+            Err(CommandError::TypeMismatch { .. })
+        ));
+
+        let mut harness = desk()?;
+        assert_eq!(
+            harness
+                .canopy
+                .eval_script(r#"return desk.extend({ "air", "rail_2" }, "land_and_sea")"#)?,
+            ArgValue::Array(vec![name("air"), name("rail_2"), name("land_and_sea")])
+        );
+        let api = harness.canopy.script_api()?;
+        for part in [
+            r#"export type Route = "air" | "land_and_sea" | "rail_2""#,
+            "extend: (routes: {Route}, last: Route?) -> {Route},",
+        ] {
+            assert!(api.contains(part), "{part}: {api}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_function_of_canopy_names_a_wrong_variant() -> Result<()> {
+        let mut harness = desk()?;
+        assert_eq!(
+            harness.canopy.eval_script(
+                r#"
+                canopy.set_glyphs("blocks")
+                return canopy.glyphs()
+                "#,
+            )?,
+            ArgValue::String("blocks".to_string())
+        );
+        for (call, message) in [
+            (
+                r#"canopy.set_glyphs("braille" :: any)"#,
+                "parameter `glyphs`: unknown value `braille`; expected one of full, blocks",
+            ),
+            (
+                r#"canopy.move_focus("back" :: any)"#,
+                "parameter `dir`: unknown value `back`; expected one of next, prev, up, down, \
+                 left, right",
+            ),
+        ] {
+            let error = harness.canopy.eval_script(call).unwrap_err().to_string();
+            assert!(error.contains(message), "{error}");
+        }
+        Ok(())
+    }
+
     /// Types that share the name of a type elsewhere.
     mod other {
-        use super::ScriptRecord;
+        use super::{ScriptEnum, ScriptRecord};
 
         /// Another item.
         #[derive(Clone, Copy, ScriptRecord)]
@@ -284,6 +395,12 @@ export type Item = {
         pub struct Rect {
             /// Its angle.
             pub angle: u32,
+        }
+
+        /// Another route.
+        #[derive(Clone, Copy, PartialEq, ScriptEnum)]
+        pub enum Route {
+            Road,
         }
     }
 
@@ -342,6 +459,19 @@ export type Item = {
 
     impl Widget for Turned {}
 
+    /// A widget that takes an enum whose name another widget uses.
+    struct Lorry;
+
+    #[derive_commands]
+    impl Lorry {
+        #[command]
+        fn drive(&self, route: other::Route) -> other::Route {
+            route
+        }
+    }
+
+    impl Widget for Lorry {}
+
     /// Build an application with the commands that `setup` adds.
     fn app(setup: impl FnOnce(&mut Setup) -> Result<()> + 'static) -> Result<Canopy> {
         CanopyBuilder::new().configure(setup).build()
@@ -376,6 +506,12 @@ export type Item = {
                 assert!(error.contains(&owner), "{owner}: {error}");
             }
         }
+        let error = build_error(|setup| {
+            setup.add_commands::<Desk>()?;
+            setup.add_commands::<Lorry>()
+        });
+        let owners = format!("are named `Route`: {this}::Route and {this}::other::Route");
+        assert!(error.contains(&owners), "{error}");
         let error = build_error(|setup| setup.add_commands::<Turned>());
         let owners = format!("are named `Rect`: the `canopy` module and {this}::other::Rect");
         assert!(error.contains(&owners), "{error}");

@@ -28,9 +28,9 @@ pub use canopy_options_derive::{OptionEnum, OptionGroup};
 pub use file::{Scope, default_document};
 pub use follow::Follower;
 pub use model::{
-    FieldMeta, Group, IntLeaf, Item, Kind, Leaf, LeafValue, Limits, OptionEnum, OptionField,
-    OptionGroup, Order, RESERVED_KEYS, Schema, Set, SetError, Value, Variant, assert_group,
-    assert_int, assert_leaf, check_range, enum_from_value, group_item, join_path, leaf_changed,
+    FieldMeta, Group, IntLeaf, Item, Kind, Leaf, LeafValue, Limits, OptionField, OptionGroup,
+    Order, RESERVED_KEYS, Schema, Set, SetError, Value, assert_group, assert_int, assert_leaf,
+    check_range, enum_from_value, enum_kind, enum_to_value, group_item, join_path, leaf_changed,
     leaf_get, leaf_item, leaf_set,
 };
 pub use option_files::{FileSearch, OPTIONS_FILE, OptionFiles};

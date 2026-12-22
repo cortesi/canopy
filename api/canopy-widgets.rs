@@ -24,7 +24,7 @@ use std::{
 use canopy::{
     Canopy, ChangeOutcome, Child, Context, EventOutcome, Line, NodeId, Point, Rect, Register,
     Setup, Size, TypedId, ViewContext, Widget,
-    commands::{CommandCall, CommandNode, CommandSpec, CommandType, FromArgValue, ToArgValue},
+    commands::{CommandCall, CommandNode, CommandSpec, ScriptEnum, ToArgValue, Variant},
     input::{FrameworkBindingGroup, Intent, ModalToken, NavIntent, mouse::MouseEvent},
     layout::{
         Align, Edges, Layout, RevealAlign, ScrollAxis, ScrollDirection, ScrollMark, ScrollOp,
@@ -4463,11 +4463,11 @@ pub enum ZoomDirection {
     Out,
 }
 
-impl CommandType for ZoomDirection {}
-
-impl FromArgValue for ZoomDirection {}
-
-impl ToArgValue for ZoomDirection {}
+impl ScriptEnum for ZoomDirection {
+    const ALL: &'static [Self] = _;
+    const TYPE_NAME: &'static str = ZoomDirection;
+    const VARIANTS: &'static [Variant] = _;
+}
 
 /// Match `image` to a box of `size` cells in `tier`, fitted and centred, over
 /// a `ground` that shows through its transparent pixels and around it. Cells
@@ -5046,6 +5046,12 @@ pub mod editor {
         None,
         /// Render absolute line numbers.
         Absolute,
+    }
+
+    impl ScriptEnum for LineNumbers {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = LineNumbers;
+        const VARIANTS: &'static [Variant] = _;
     }
 
     /// Owned text and wrapping prepared before publication to a read-only editor.

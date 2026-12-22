@@ -9,15 +9,17 @@
 //!
 //! `#[derive(OptionGroup)]` declares a struct of options, and
 //! `#[derive(OptionEnum)]` declares the variants of a choice. The generated
-//! code names items in `::canopy_options`, so a crate that uses the derives
-//! depends on that crate directly.
+//! code names items in `::canopy_options` and `::canopy`, so a crate that uses
+//! the derives depends on both crates directly.
 
 /// Derive the variants of a choice for a fieldless enum.
 ///
 /// Each variant crosses files, scripts, and the panel as its `snake_case`
 /// name. Variant attributes, inside `#[option(...)]`, are `key = 'c'` and
-/// `label = "text"`. The derive implements `canopy_options::OptionEnum`,
-/// `canopy_options::LeafValue`, and `canopy_options::OptionField`.
+/// `label = "text"`. The derive implements `canopy::commands::ScriptEnum`, so a
+/// command can take and return the enum too, `canopy_options::LeafValue`, and
+/// `canopy_options::OptionField`. It takes the place of the `ScriptEnum`
+/// derive.
 #[proc_macro_derive(OptionEnum, attributes(option))]
 pub fn OptionEnum(input: proc_macro::TokenStream) -> proc_macro::TokenStream {}
 /// Derive an option group for a struct with named fields.

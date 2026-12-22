@@ -17,6 +17,7 @@ mod vi;
 /// Editor widget implementation.
 pub(crate) mod widget;
 
+use canopy::ScriptEnum;
 pub use vi::{ViMode, VisualMode};
 pub use widget::{MARK_STYLE, PreparedEditorView};
 
@@ -87,7 +88,7 @@ pub enum EditMode {
 }
 
 /// Line number rendering mode.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ScriptEnum)]
 pub enum LineNumbers {
     /// Do not render line numbers.
     #[default]

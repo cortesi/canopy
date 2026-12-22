@@ -10,8 +10,9 @@ use std::{
 };
 
 use canopy::{
-    Context, Widget,
-    commands::ArgValue,
+    Context, Register, Setup, Widget,
+    commands::{ArgValue, ScriptEnum, Variant},
+    derive_commands,
     error::{Error, Result},
     geom::Point,
     input::key::Key,
@@ -149,6 +150,68 @@ fn options_file(directory: &Path, text: &str) -> PathBuf {
     fs::create_dir_all(directory).unwrap();
     fs::write(&file, text).unwrap();
     file
+}
+
+/// The pace of a run, which is both an option and an argument.
+#[derive(OptionEnum, Clone, Copy, Debug, PartialEq, Eq)]
+enum Pace {
+    /// At full speed.
+    #[option(key = 'f', label = "full speed")]
+    Fast,
+    /// At a steady pace.
+    SlowAndSteady,
+}
+
+/// A widget with a command that takes an option enum.
+struct Runner;
+
+#[derive_commands]
+impl Runner {
+    /// Return the pace that a script gives.
+    #[command]
+    fn run(&self, pace: Pace) -> Pace {
+        pace
+    }
+}
+
+impl Widget for Runner {}
+
+impl Register for Runner {
+    fn register(setup: &mut Setup) -> Result<()> {
+        setup.add_commands::<Self>()
+    }
+}
+
+#[test]
+fn an_option_enum_is_a_script_enum() -> Result<()> {
+    let variant = |name, label, key| Variant { name, label, key };
+    assert_eq!(
+        Pace::VARIANTS,
+        [
+            variant("fast", "full speed", Some('f')),
+            variant("slow_and_steady", "slow and steady", None),
+        ]
+    );
+    assert_eq!(Pace::ALL, [Pace::Fast, Pace::SlowAndSteady]);
+    assert_eq!(Pace::from_name("FAST"), Some(Pace::Fast));
+    assert_eq!(Pace::SlowAndSteady.label(), "slow and steady");
+
+    let mut harness = Harness::builder(Runner)
+        .register::<Runner>()
+        .size(10, 1)
+        .build()?;
+    assert_eq!(
+        harness
+            .canopy
+            .eval_script(r#"return runner.run("slow_and_steady")"#)?,
+        ArgValue::String("slow_and_steady".into())
+    );
+    let api = harness.canopy.script_api()?;
+    assert!(
+        api.contains(r#"export type Pace = "fast" | "slow_and_steady""#),
+        "{api}"
+    );
+    Ok(())
 }
 
 #[test]

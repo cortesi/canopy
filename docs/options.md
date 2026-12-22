@@ -56,7 +56,8 @@ The leaf kinds are:
 - An integer: `i64`, `i32`, `u32`, `u16`, `u8`, or `usize`.
 - A text: `String`.
 - A choice: an enum that derives `OptionEnum`. Canopy's own `Glyphs` and
-  `LineNumbers` are choices too.
+  `LineNumbers` are choices too. A command can take and return such an enum, so
+  it does not derive `ScriptEnum` as well.
 - A set of choices: `Set<E>`.
 - An order of choices: `Order<E>`, which ranks every variant.
 - A list of texts: `Vec<String>`.

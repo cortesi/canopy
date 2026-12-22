@@ -3,7 +3,7 @@
 use std::{fmt, mem, path::Path, sync::Arc};
 
 use canopy::{
-    CommandEnum, Context, Register, Setup, ViewContext, Widget, derive_commands,
+    Context, Register, ScriptEnum, Setup, ViewContext, Widget, derive_commands,
     error::{Error, Result},
     geom::{Point, Rect, Size},
     layout::{CanvasContext, Layout, ScrollDirection, ScrollOp},
@@ -24,7 +24,7 @@ mod svg;
 pub use svg::is_svg_path;
 
 /// Direction for zoom commands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, CommandEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ScriptEnum)]
 pub enum ZoomDirection {
     /// Zoom in.
     In,

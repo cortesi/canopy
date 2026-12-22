@@ -1,0 +1,29 @@
+error: a script enum takes no type parameter, lifetime, or constant, because its name stands for one Luau type
+ --> tests/ui/enum_shapes.rs:4:13
+  |
+4 | enum Generic<T> {
+  |             ^^^
+
+error: a script enum needs at least one variant
+ --> tests/ui/enum_shapes.rs:9:6
+  |
+9 | enum Empty {}
+  |      ^^^^^
+
+error: a variant of a script enum has no fields, because a script writes only its name
+  --> tests/ui/enum_shapes.rs:13:5
+   |
+13 |     One(u32),
+   |     ^^^
+
+error: two variants are both named `utf_8`
+  --> tests/ui/enum_shapes.rs:19:5
+   |
+19 |     UTF8,
+   |     ^^^^
+
+error: `ScriptEnum` can only be derived for an enum
+  --> tests/ui/enum_shapes.rs:23:8
+   |
+23 | struct Record {
+   |        ^^^^^^

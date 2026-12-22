@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use canopy::{CommandEnum, runtime::NodeWakeHandle};
+use canopy::{ScriptEnum, runtime::NodeWakeHandle};
 use canopy_widgets::editor::{EditorConfig, LineNumbers, WrapMode};
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// The document representation displayed by the reader.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, CommandEnum)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ScriptEnum)]
 pub enum ViewType {
     /// Reading presentation with actionable cards and links.
     #[default]
@@ -21,7 +21,7 @@ pub enum ViewType {
 }
 
 /// Interaction within the rendered representation.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, CommandEnum)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ScriptEnum)]
 pub enum MarkdownMode {
     /// Navigation moves the document viewport.
     #[default]
@@ -36,7 +36,7 @@ pub enum MarkdownMode {
 pub use MarkdownMode as Mode;
 
 /// Whether new content moves the viewport to the tail.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, CommandEnum)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ScriptEnum)]
 pub enum Follow {
     /// New publications reveal the last readable row.
     Following,

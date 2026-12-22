@@ -7,14 +7,18 @@
 
 //! Proc-macro support for canopy commands and nodes.
 
-/// Derive command conversions for a fieldless enum.
+/// Make a fieldless enum one that scripts name.
 ///
-/// This emits `CommandType`, `ToArgValue`, and `FromArgValue`
-/// implementations. Each variant crosses the command boundary as its
-/// snake_case name, which is also a string literal in the generated Luau
-/// type. Parsing accepts that name in any ASCII case.
-#[proc_macro_derive(CommandEnum)]
-pub fn CommandEnum(input: proc_macro::TokenStream) -> proc_macro::TokenStream {}
+/// The derive implements `canopy::commands::ScriptEnum`, which gives the enum
+/// its command conversions and its Luau type. Each variant crosses to scripts
+/// as its snake_case name, and its label is the name in words. The Luau type is
+/// the union of the names, under the name of the enum.
+///
+/// The enum needs a variant, takes no generic parameter, and is `Copy` and
+/// `PartialEq`. For an enum that is an option, derive
+/// `canopy_options::OptionEnum` in place of this.
+#[proc_macro_derive(ScriptEnum)]
+pub fn ScriptEnum(input: proc_macro::TokenStream) -> proc_macro::TokenStream {}
 /// Make a struct a record that scripts read and write.
 ///
 /// The derive implements `ToArgValue`, `FromArgValue`, and `CommandType` of

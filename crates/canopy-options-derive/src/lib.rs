@@ -3,8 +3,8 @@
 //!
 //! `#[derive(OptionGroup)]` declares a struct of options, and
 //! `#[derive(OptionEnum)]` declares the variants of a choice. The generated
-//! code names items in `::canopy_options`, so a crate that uses the derives
-//! depends on that crate directly.
+//! code names items in `::canopy_options` and `::canopy`, so a crate that uses
+//! the derives depends on both crates directly.
 
 use std::{collections::HashMap, mem};
 
@@ -12,7 +12,7 @@ use convert_case::{Case, Casing};
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote, quote_spanned};
 use syn::{
-    Attribute, Data, DeriveInput, Expr, Fields, Ident, Lit, LitStr, Result, UnOp,
+    Attribute, Data, DeriveInput, Expr, Fields, Ident, Lit, LitStr, Result, UnOp, ext::IdentExt,
     meta::ParseNestedMeta, parse_macro_input, spanned::Spanned,
 };
 
@@ -57,8 +57,10 @@ pub fn derive_option_group(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///
 /// Each variant crosses files, scripts, and the panel as its `snake_case`
 /// name. Variant attributes, inside `#[option(...)]`, are `key = 'c'` and
-/// `label = "text"`. The derive implements `canopy_options::OptionEnum`,
-/// `canopy_options::LeafValue`, and `canopy_options::OptionField`.
+/// `label = "text"`. The derive implements `canopy::commands::ScriptEnum`, so a
+/// command can take and return the enum too, `canopy_options::LeafValue`, and
+/// `canopy_options::OptionField`. It takes the place of the `ScriptEnum`
+/// derive.
 #[proc_macro_derive(OptionEnum, attributes(option))]
 pub fn derive_option_enum(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -594,7 +596,7 @@ fn expand_enum(input: &DeriveInput) -> Result<TokenStream> {
             ));
         }
         let attrs = parse_attrs(&variant.attrs, Owner::Variant)?;
-        let raw = variant.ident.to_string();
+        let raw = variant.ident.unraw().to_string();
         let name = raw.to_case(Case::Snake);
         if names.contains(&name) {
             return Err(syn::Error::new_spanned(
@@ -608,27 +610,18 @@ fn expand_enum(input: &DeriveInput) -> Result<TokenStream> {
         let label = attrs.label.unwrap_or_else(|| label_of(&raw));
         let key = key_tokens(attrs.key);
         variants.push(quote! {
-            ::canopy_options::Variant { name: #name, label: #label, key: #key }
+            ::canopy::commands::Variant { name: #name, label: #label, key: #key }
         });
         names.push(name);
         idents.push(&variant.ident);
     }
-    let count = idents.len();
+    let type_name = ident.unraw().to_string();
 
     Ok(quote! {
-        impl ::canopy_options::OptionEnum for #ident {
+        impl ::canopy::commands::ScriptEnum for #ident {
+            const TYPE_NAME: &'static str = #type_name;
             const ALL: &'static [Self] = &[#(Self::#idents),*];
-
-            fn variants() -> &'static [::canopy_options::Variant] {
-                const VARIANTS: [::canopy_options::Variant; #count] = [#(#variants),*];
-                &VARIANTS
-            }
-
-            fn name(self) -> &'static str {
-                match self {
-                    #(Self::#idents => #names,)*
-                }
-            }
+            const VARIANTS: &'static [::canopy::commands::Variant] = &[#(#variants),*];
         }
 
         ::canopy_options::choice_leaf!(#ident);
