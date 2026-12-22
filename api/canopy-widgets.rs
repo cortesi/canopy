@@ -3008,19 +3008,19 @@ where
     T: 'static + ItemLabel,
 {
     /// Build a positional call with typed user arguments.
-    pub fn call_accept() -> CommandCall;
+    pub fn call_activate() -> CommandCall;
 
     /// Build a positional call with typed user arguments.
     pub fn call_cancel() -> CommandCall;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_accept(ctx: &dyn ViewContext) -> Callback<()>;
+    pub fn callback_activate(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_cancel(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Return the command spec for this command.
-    pub fn spec_accept() -> &'static CommandSpec;
+    pub fn spec_activate() -> &'static CommandSpec;
 
     /// Return the command spec for this command.
     pub fn spec_cancel() -> &'static CommandSpec;
@@ -3034,14 +3034,14 @@ where
     ///
     /// The arrows, `j` and `k`, the page keys and Space, Home and `g`, and End
     /// and `G` offer the navigation intents, `/` opens the filter, Enter
-    /// accepts, and Esc closes. While the filter is open, the letters and Space
-    /// are its text. A host admits the group beside its own, which carries keys
-    /// such as a delete.
+    /// activates, and Esc cancels. While the filter is open, the letters and
+    /// Space are its text. A host admits the group beside its own, which
+    /// carries keys such as a delete.
     pub const BINDINGS: FrameworkBindingGroup = _;
-    /// Accept the selection by posting the host's accept call.
-    pub fn accept(&mut self, context: &mut dyn Context) -> canopy::error::Result<()>;
+    /// Activate the selected entry: post its key to the host of the picker.
+    pub fn activate(&mut self, context: &mut dyn Context) -> canopy::error::Result<()>;
 
-    /// Close the picker by posting the host's cancel call.
+    /// Cancel the picker: ask its host to close it.
     pub fn cancel(&mut self, context: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Return the filter field, or an error before the picker mounts.
@@ -3065,7 +3065,8 @@ where
         T: Clone;
 
     /// Show the item count in the title, or the label alone. A picker counts
-    /// its items until it is told otherwise.
+    /// its items until it is told otherwise. A filter that matches nothing
+    /// shows its count in both cases.
     pub fn set_counted(
         &mut self,
         context: &mut dyn Context,
@@ -3092,18 +3093,11 @@ where
         note: String,
     ) -> canopy::error::Result<()>;
 
-    /// Set what accepting the selection posts.
-    ///
-    /// The call, and the one of [`Self::set_on_cancel`], usually target the
-    /// host, which reads the selection and closes the modal. The picker posts
-    /// them with `Context::post`, so they run once the picker's command has
-    /// returned, and the host may read, change, or close the picker. The
-    /// accept call carries no selection: the host reads the list as it is
-    /// when the call runs.
-    pub fn set_on_accept(&mut self, accept: CommandCall);
+    /// Replace what [`Picker::with_on_activate`] sets.
+    pub fn set_on_activate(&mut self, callback: Callback<String>);
 
-    /// Set what closing the picker posts. See [`Self::set_on_accept`].
-    pub fn set_on_cancel(&mut self, cancel: CommandCall);
+    /// Replace what [`Picker::with_on_cancel`] sets.
+    pub fn set_on_cancel(&mut self, callback: Callback<()>);
 
     /// Show `items` in place of the current items, and keep the filter and
     /// the selected item. See [`PickerList::update_items`].
@@ -3114,6 +3108,22 @@ where
         placeholder: impl Into<Cow<'static, str>>,
         items: Vec<T>,
     ) -> canopy::error::Result<()>;
+
+    /// Post the key of an item to `callback` each time Enter, a click on the
+    /// selected item, or [`Picker::activate`] activates it.
+    ///
+    /// The key is that of [`ItemLabel::key`]. A host that needs the whole item
+    /// drops the key with [`Callback::without_value`], and reads
+    /// [`Picker::selected`]. The callback runs once the picker's command has
+    /// returned, so the host may read, change, or close the picker. The picker
+    /// stays open until the host closes it.
+    #[must_use]
+    pub fn with_on_activate(self, callback: Callback<String>) -> Self;
+
+    /// Post to `callback` each time Esc or [`Picker::cancel`] cancels the
+    /// picker. The picker stays open until the host closes it.
+    #[must_use]
+    pub fn with_on_cancel(self, callback: Callback<()>) -> Self;
 
     /// Build a picker whose rows drop the given end when they do not fit.
     ///
@@ -3170,8 +3180,9 @@ impl PickerFilter {
 /// heading, which takes no selection. It titles the frame around it with its
 /// label and the item count, and writes the filter into the field below it.
 ///
-/// A click on an item selects it, and a click on the selected item accepts it,
-/// as Enter does. Both work while the filter field is open, and leave it open.
+/// A click on an item selects it, and a click on the selected item activates
+/// it, as Enter does. Both work while the filter field is open, and leave it
+/// open.
 #[derive(Default)]
 pub struct PickerList<T>
 where
@@ -3332,7 +3343,8 @@ where
     #[must_use]
     pub fn selected_name(&self) -> String;
 
-    /// Show the item count in the title, or the label alone.
+    /// Show the item count in the title, or the label alone. A filter that
+    /// matches nothing shows its count in both cases.
     pub fn set_counted(
         &mut self,
         context: &mut dyn Context,

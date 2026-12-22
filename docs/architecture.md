@@ -387,7 +387,7 @@ joins the same FIFO batch. It runs when the outermost dispatch completes, after
 every callback that led to it has returned. The host can then read, change, or
 remove the widget that posted. The stock widgets post every host call. These
 are a button's action, an input's change, submit, and cancel, a picker's
-accept and cancel, a list's activation, a selector's choice, the selection of a
+activation and cancel, a list's activation, a selector's choice, the selection of a
 tab, a move in a column chart, and a terminal's exit.
 
 `Context::dispatch` stays synchronous. A command that needs a result, or that
@@ -435,6 +435,11 @@ runs, and a host does nothing for a key that is gone. The command `activate` is
 disabled while no row is selected, while no callback is set, and while the
 host's command is disabled. A list with automatic keys gives a key that no
 command can take, so its host drops the value and reads the selected row.
+
+`Picker` posts the key of the selected item to `on_activate` when Enter, a click
+on that item, or `Picker::activate` activates it, and posts to `on_cancel` for
+Esc and `Picker::cancel`. It stays open until its host closes it. A picker whose
+filter matches nothing posts no activation, and its title shows `0 of N`.
 
 `Selector` posts the key of an item to `on_choose` when a click or
 `Selector::choose` chooses it, also when it was the choice already. The key is
@@ -993,10 +998,10 @@ closes the modal, declines it, or goes back.
 An inline widget, such as Button or Root, keeps a default-binding script at the
 application tier instead. `Confirm::open` asks a question in a modal of a named
 owner that admits `Confirm::BINDINGS` and `Answers::BINDINGS`, and
-`Picker::set_on_accept` and `set_on_cancel` name what the picker's Enter and
-Esc run. The keys of the answers of an `Answers` row depend on their labels, so
-the row accepts them itself rather than as bindings, and help does not list
-them.
+`Picker::with_on_activate` and `with_on_cancel` take the callbacks of the
+picker's Enter and Esc. The keys of the answers of an `Answers` row depend on
+their labels, so the row accepts them itself rather than as bindings, and help
+does not list them.
 
 Core registers the navigation intents (`input::NavIntent`) in every catalog.
 A node accepts one when its widget does, or when its view can move that way and

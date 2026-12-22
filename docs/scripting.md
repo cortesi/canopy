@@ -213,10 +213,11 @@ canopy.keymap({
 ```
 
 Cursor widgets keep `select_by`, `select_first`, `select_last`, and `page`
-commands for scripts and buttons. A TableView moves by cells instead, with
-`move_cursor`, `next_cell`, `page`, and `goto`. A view off the focus route, such
-as a preview beside a list, is moved by an application command that calls
-`scroll_node`.
+commands for scripts and buttons. `list.activate()`, `picker.activate()`, and
+`selector.choose()` act on the selected row, and are disabled without one. A
+TableView moves by cells instead, with `move_cursor`, `next_cell`, `page`, and
+`goto`. A view off the focus route, such as a preview beside a list, is moved by
+an application command that calls `scroll_node`.
 
 Use `canopy.keymap` to write a keymap. The named fields of the table are the
 fields that every entry shares: `mode`, `path`, `phase`, `tier`, and

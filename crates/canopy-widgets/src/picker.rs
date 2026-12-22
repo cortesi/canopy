@@ -18,7 +18,7 @@ use std::{borrow::Cow, mem};
 
 use canopy::{
     Context, EventOutcome, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
-    commands::CommandCall,
+    commands::{Callback, CommandStatus},
     derive_commands,
     error::Result,
     geom::{Point, Rect, Size},
@@ -69,10 +69,10 @@ where
     /// Which end a row drops when it does not fit, and the list and the
     /// filter field once mounted.
     parts: Mount<Truncate, Parts<T>>,
-    /// Call that accepting the selection posts.
-    on_accept: Option<CommandCall>,
-    /// Call that closing the picker posts.
-    on_cancel: Option<CommandCall>,
+    /// Takes the key of an activated item.
+    on_activate: Option<Callback<String>>,
+    /// Takes a cancel.
+    on_cancel: Option<Callback<()>>,
 }
 
 /// The children a picker builds when it mounts.
@@ -106,7 +106,7 @@ where
     pub fn new() -> Self {
         Self {
             parts: Mount::new(Truncate::default()),
-            on_accept: None,
+            on_activate: None,
             on_cancel: None,
         }
     }
@@ -156,7 +156,8 @@ where
     }
 
     /// Show the item count in the title, or the label alone. A picker counts
-    /// its items until it is told otherwise.
+    /// its items until it is told otherwise. A filter that matches nothing
+    /// shows its count in both cases.
     pub fn set_counted(&mut self, context: &mut dyn Context, counted: bool) -> Result<()> {
         let list = self.typed_list()?;
         context.with_widget_mut(list, |list: &mut PickerList<T>, context| {
@@ -190,44 +191,84 @@ where
     ///
     /// The arrows, `j` and `k`, the page keys and Space, Home and `g`, and End
     /// and `G` offer the navigation intents, `/` opens the filter, Enter
-    /// accepts, and Esc closes. While the filter is open, the letters and Space
-    /// are its text. A host admits the group beside its own, which carries keys
-    /// such as a delete.
+    /// activates, and Esc cancels. While the filter is open, the letters and
+    /// Space are its text. A host admits the group beside its own, which
+    /// carries keys such as a delete.
     pub const BINDINGS: FrameworkBindingGroup = FrameworkBindingGroup::new("picker");
 
-    /// Set what accepting the selection posts.
+    /// Post the key of an item to `callback` each time Enter, a click on the
+    /// selected item, or [`Picker::activate`] activates it.
     ///
-    /// The call, and the one of [`Self::set_on_cancel`], usually target the
-    /// host, which reads the selection and closes the modal. The picker posts
-    /// them with `Context::post`, so they run once the picker's command has
-    /// returned, and the host may read, change, or close the picker. The
-    /// accept call carries no selection: the host reads the list as it is
-    /// when the call runs.
-    pub fn set_on_accept(&mut self, accept: CommandCall) {
-        self.on_accept = Some(accept);
+    /// The key is that of [`ItemLabel::key`]. A host that needs the whole item
+    /// drops the key with [`Callback::without_value`], and reads
+    /// [`Picker::selected`]. The callback runs once the picker's command has
+    /// returned, so the host may read, change, or close the picker. The picker
+    /// stays open until the host closes it.
+    #[must_use]
+    pub fn with_on_activate(mut self, callback: Callback<String>) -> Self {
+        self.set_on_activate(callback);
+        self
     }
 
-    /// Set what closing the picker posts. See [`Self::set_on_accept`].
-    pub fn set_on_cancel(&mut self, cancel: CommandCall) {
-        self.on_cancel = Some(cancel);
+    /// Replace what [`Picker::with_on_activate`] sets.
+    pub fn set_on_activate(&mut self, callback: Callback<String>) {
+        self.on_activate = Some(callback);
     }
 
-    /// Accept the selection by posting the host's accept call.
-    #[command]
-    pub fn accept(&mut self, context: &mut dyn Context) -> Result<()> {
-        if let Some(call) = &self.on_accept {
-            context.post(call)?;
+    /// Post to `callback` each time Esc or [`Picker::cancel`] cancels the
+    /// picker. The picker stays open until the host closes it.
+    #[must_use]
+    pub fn with_on_cancel(mut self, callback: Callback<()>) -> Self {
+        self.set_on_cancel(callback);
+        self
+    }
+
+    /// Replace what [`Picker::with_on_cancel`] sets.
+    pub fn set_on_cancel(&mut self, callback: Callback<()>) {
+        self.on_cancel = Some(callback);
+    }
+
+    /// Activate the selected entry: post its key to the host of the picker.
+    #[command(enabled = "activate_status")]
+    pub fn activate(&mut self, context: &mut dyn Context) -> Result<()> {
+        if let Some(callback) = &self.on_activate
+            && let Some(key) = self.selected_key(context)?
+        {
+            context.post(&callback.call(key))?;
         }
         Ok(())
     }
 
-    /// Close the picker by posting the host's cancel call.
+    /// Report the status of the host's command for the selected item as that of
+    /// `activate`, or why the picker cannot post it.
+    fn activate_status(&self, context: &dyn ViewContext) -> Result<CommandStatus> {
+        let disabled = |reason: &str| Ok(CommandStatus::Disabled(reason.into()));
+        let Some(callback) = &self.on_activate else {
+            return disabled("the picker has no activation");
+        };
+        if !context.is_attached(context.node_id()) {
+            return disabled("the picker is detached");
+        }
+        match self.selected_key(context)? {
+            Some(key) => context.command_status(&callback.call(key)),
+            None => disabled("no row is selected"),
+        }
+    }
+
+    /// Return the key of the selected item of the list.
+    fn selected_key(&self, context: &dyn ViewContext) -> Result<Option<String>> {
+        context.with_widget(self.typed_list()?, |list: &PickerList<T>| {
+            Ok(list.selected_key().map(str::to_owned))
+        })
+    }
+
+    /// Cancel the picker: ask its host to close it.
     #[command]
     pub fn cancel(&mut self, context: &mut dyn Context) -> Result<()> {
-        if let Some(call) = &self.on_cancel {
-            context.post(call)?;
+        match &self.on_cancel {
+            Some(callback) => context.post(&callback.call(())),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     /// Return the list, which takes the keyboard while the modal is open, or
@@ -445,8 +486,9 @@ impl PickerFilter {
 /// heading, which takes no selection. It titles the frame around it with its
 /// label and the item count, and writes the filter into the field below it.
 ///
-/// A click on an item selects it, and a click on the selected item accepts it,
-/// as Enter does. Both work while the filter field is open, and leave it open.
+/// A click on an item selects it, and a click on the selected item activates
+/// it, as Enter does. Both work while the filter field is open, and leave it
+/// open.
 pub struct PickerList<T>
 where
     T: ItemLabel,
@@ -655,7 +697,8 @@ where
         self.refresh(context)
     }
 
-    /// Show the item count in the title, or the label alone.
+    /// Show the item count in the title, or the label alone. A filter that
+    /// matches nothing shows its count in both cases.
     pub fn set_counted(&mut self, context: &mut dyn Context, counted: bool) -> Result<()> {
         self.counted = counted;
         self.fit_width();
@@ -777,13 +820,15 @@ where
     /// Return the title the frame shows: the label, and the item count
     /// unless the list does not count.
     ///
-    /// The filter is not named here, because the field below the list shows it.
+    /// A filter that matches nothing shows its count in any list, because Enter
+    /// then does nothing and the title says why. The filter is not named here,
+    /// because the field below the list shows it.
     fn title(&self) -> String {
         let mut title = self.label.clone();
-        if self.counted {
+        let filtered = !self.filter.words().is_empty();
+        if self.counted || (filtered && self.shown.is_empty()) {
             // The count leaves out the items that show only with a filter, or
             // only without one, whichever does not apply now.
-            let filtered = !self.filter.words().is_empty();
             let total = self
                 .items
                 .iter()
@@ -895,8 +940,8 @@ where
             .key("/", "Filter the list", Self::call_start_filter())
             .key(
                 "Enter",
-                "Accept the selected entry",
-                Picker::<T>::call_accept(),
+                "Activate the selected entry",
+                Picker::<T>::call_activate(),
             )
             .key("Esc", "Close the picker", Picker::<T>::call_cancel())
             .bind()
@@ -992,10 +1037,10 @@ where
                 let Some(press) = self.rows.press(context, mouse) else {
                     return Ok(EventOutcome::Ignore);
                 };
-                // A second press accepts as Enter does. A list outside a
-                // picker has nobody to accept its items.
+                // A second press activates as Enter does. A list outside a
+                // picker has nobody to take its items.
                 if press == Press::Again && self.chrome.is_some() {
-                    context.post(&Picker::<T>::call_accept())?;
+                    context.post(&Picker::<T>::call_activate())?;
                 }
                 Ok(EventOutcome::Handle)
             }
@@ -1067,8 +1112,8 @@ where
 #[cfg(test)]
 mod tests {
     use canopy::{
-        commands::CommandTarget, error::Error, geom::Size, input::ModalOptions, render::cursor,
-        testing::harness::Harness, text::Span,
+        error::Error, geom::Size, input::ModalOptions, render::cursor, testing::harness::Harness,
+        text::Span,
     };
 
     use super::*;
@@ -1153,38 +1198,55 @@ mod tests {
         })
     }
 
-    /// Holds a picker, and records the selection each accept finds.
+    /// Holds a picker, and records what each activation gives and finds.
     #[derive(Default)]
     struct PickerHost {
-        /// The picker, until an accept closes it.
+        /// The picker, until an activation closes it.
         picker: Option<NodeId>,
-        /// The selection each accept read from the list.
-        accepted: Vec<String>,
-        /// Whether an accept removes the picker.
-        close_on_accept: bool,
+        /// The key of each activation, and the item then selected in the list.
+        activated: Vec<(String, String)>,
+        /// Keys that the second command took.
+        replaced: Vec<String>,
+        /// Whether an activation removes the picker.
+        close_on_activate: bool,
+        /// Whether the host refuses activations.
+        refuse: bool,
         /// How often the user cancelled.
         cancels: usize,
     }
 
     #[canopy::derive_commands]
     impl PickerHost {
-        /// Record the list's selection as it is now, and close the picker
-        /// when asked.
-        #[command]
-        fn accepted(&mut self, ctx: &mut dyn Context) -> Result<()> {
+        /// Record the key and the list's selection as it is now, and close
+        /// the picker when asked.
+        #[command(enabled = "admits")]
+        fn activated(&mut self, ctx: &mut dyn Context, key: String) -> Result<()> {
             let picker = self
                 .picker
                 .ok_or_else(|| Error::NotFound("picker".into()))?;
-            let name = ctx.with_widget_mut(picker, |picker: &mut Picker<String>, ctx| {
-                let list = picker.list()?;
-                ctx.update(list, |list: &mut PickerList<String>| list.selected_name())
-            })?;
-            self.accepted.push(name);
-            if self.close_on_accept {
+            let selected =
+                ctx.with_widget(picker, |picker: &Picker<String>| picker.selected(ctx))?;
+            self.activated.push((key, selected.unwrap_or_default()));
+            if self.close_on_activate {
                 self.picker = None;
                 ctx.remove_subtree(picker)?;
             }
             Ok(())
+        }
+
+        /// Refuse activations when the host is told to.
+        fn admits(&self, _ctx: &dyn ViewContext) -> Result<CommandStatus> {
+            Ok(if self.refuse {
+                CommandStatus::Disabled("the host refuses".into())
+            } else {
+                CommandStatus::Enabled
+            })
+        }
+
+        /// Take the key of an activation in place of the first command.
+        #[command]
+        fn replaced(&mut self, key: String) {
+            self.replaced.push(key);
         }
 
         /// Count a cancel, and keep the picker.
@@ -1196,19 +1258,18 @@ mod tests {
 
     impl Widget for PickerHost {
         fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
-            let owner = CommandTarget::Exact(ctx.node_id());
-            let mut picker = Picker::<String>::new();
-            picker.set_on_accept(Self::call_accepted().with_target(owner));
-            picker.set_on_cancel(Self::call_cancelled().with_target(owner));
+            let picker = Picker::<String>::new()
+                .with_on_activate(Self::callback_activated(ctx))
+                .with_on_cancel(Self::callback_cancelled(ctx));
             self.picker = Some(ctx.add_child(ctx.node_id(), picker)?.into());
             Ok(())
         }
     }
 
     /// Build a host whose picker shows `/a`, `/b`, and `/c`.
-    fn hosting(close_on_accept: bool) -> Result<(Harness, NodeId)> {
+    fn hosting(close_on_activate: bool) -> Result<(Harness, NodeId)> {
         let host = PickerHost {
-            close_on_accept,
+            close_on_activate,
             ..PickerHost::default()
         };
         let mut harness = Harness::builder(host)
@@ -1228,6 +1289,28 @@ mod tests {
         })?;
         harness.render()?;
         Ok((harness, picker))
+    }
+
+    /// Run `edit` on the hosted `picker`, outside the callbacks of its host.
+    fn on_picker<R>(
+        harness: &mut Harness,
+        picker: NodeId,
+        edit: impl FnOnce(&mut Picker<String>, &mut dyn Context) -> Result<R>,
+    ) -> Result<R> {
+        harness
+            .canopy
+            .with_context(picker, |ctx| ctx.with_widget_mut(picker, edit))
+    }
+
+    /// Return the key and the selection of each activation.
+    fn activated(harness: &mut Harness) -> Vec<(String, String)> {
+        harness.with_root_widget(|host: &mut PickerHost| host.activated.clone())
+    }
+
+    /// Return the record of an activation of `key` while `selected` was
+    /// selected.
+    fn activation(key: &str, selected: &str) -> (String, String) {
+        (key.to_owned(), selected.to_owned())
     }
 
     /// Open the hosted `picker` as a modal that admits its framework keys, and
@@ -1281,43 +1364,109 @@ mod tests {
     }
 
     #[test]
-    fn an_accept_reads_the_selection_as_it_is_when_it_runs() -> Result<()> {
+    fn an_activation_names_the_item_that_was_selected() -> Result<()> {
         let (mut harness, picker) = hosting(false)?;
-        harness.canopy.with_context(picker, |ctx| {
-            ctx.with_widget_mut(picker, |picker: &mut Picker<String>, ctx| {
-                picker.accept(ctx)?;
-                // A later change in the same dispatch lands before the accept
-                // runs, because the accept carries no selection.
-                let list = picker.list()?;
-                ctx.with_widget_mut(list, |list: &mut PickerList<String>, ctx| {
-                    list.select_by(ctx, 1)
-                })
+        on_picker(&mut harness, picker, |picker, ctx| {
+            picker.activate(ctx)?;
+            // A later change in the same dispatch lands before the host's
+            // command runs, and the key still names the activated item.
+            let list = picker.list()?;
+            ctx.with_widget_mut(list, |list: &mut PickerList<String>, ctx| {
+                list.select_by(ctx, 1)
             })
         })?;
-        let accepted = harness.with_root_widget(|host: &mut PickerHost| host.accepted.clone());
-        assert_eq!(accepted, ["/b"]);
+        assert_eq!(activated(&mut harness), [activation("/a", "/b")]);
         Ok(())
     }
 
     #[test]
-    fn a_host_can_remove_the_picker_from_its_accept() -> Result<()> {
-        let (mut harness, picker) = hosting(true)?;
-        harness.canopy.with_context(picker, |ctx| {
-            ctx.with_widget_mut(picker, |picker: &mut Picker<String>, ctx| {
-                picker.accept(ctx)
+    fn enter_activates_the_selected_item_of_a_filtered_list() -> Result<()> {
+        let (mut harness, picker) = hosting(false)?;
+        let list = open_as_modal(&mut harness, picker)?;
+        let press = |harness: &mut Harness, specs: &[&str]| -> Result<()> {
+            for spec in specs {
+                harness.key(key::Key::parse_spec(spec)?)?;
+            }
+            Ok(())
+        };
+        press(&mut harness, &["/", "b", "Enter"])?;
+        assert_eq!(activated(&mut harness), [], "Enter gives the open filter");
+        press(&mut harness, &["Enter"])?;
+        assert_eq!(activated(&mut harness), [activation("/b", "/b")]);
+
+        press(&mut harness, &["/", "z", "Enter", "Enter"])?;
+        let shown = harness.with_widget(list, |list: &mut PickerList<String>| list.shown_count());
+        assert_eq!(shown, 0);
+        assert_eq!(activated(&mut harness).len(), 1, "no item, no activation");
+        assert!(harness.canopy.notices().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_picker_posts_for_its_commands_and_not_for_its_host() -> Result<()> {
+        let (mut harness, picker) = hosting(false)?;
+        on_picker(&mut harness, picker, |picker, ctx| {
+            let items = ["/x", "/y"].map(str::to_owned).to_vec();
+            picker.update_items(ctx, "Pick", "<none>", items.clone())?;
+            picker.set_items(ctx, "Pick", "<none>", items)?;
+            let list = picker.list()?;
+            ctx.with_widget_mut(list, |list: &mut PickerList<String>, ctx| {
+                list.select_key(ctx, "/y").map(drop)
             })
         })?;
-        let accepted = harness.with_root_widget(|host: &mut PickerHost| host.accepted.clone());
-        assert_eq!(accepted, ["/a"]);
+        assert_eq!(activated(&mut harness), []);
+        harness.with_root_widget_context(|_: &mut PickerHost, ctx| {
+            let replaced = PickerHost::callback_replaced(ctx);
+            ctx.update(picker, |picker: &mut Picker<String>| {
+                picker.set_on_activate(replaced);
+            })
+        })?;
+        on_picker(&mut harness, picker, Picker::activate)?;
+        on_picker(&mut harness, picker, Picker::cancel)?;
+        harness.with_root_widget(|host: &mut PickerHost| {
+            assert_eq!(host.activated, [], "a new callback replaces the old one");
+            assert_eq!(host.replaced, ["/y"]);
+            assert_eq!(host.cancels, 1);
+        });
+        Ok(())
+    }
+
+    #[test]
+    fn the_status_of_an_activation_is_that_of_the_host() -> Result<()> {
+        let (mut harness, picker) = hosting(false)?;
+        let disabled = |reason: &str| CommandStatus::Disabled(reason.into());
+        let status = |harness: &mut Harness| {
+            on_picker(harness, picker, |picker, ctx| picker.activate_status(ctx))
+        };
+        assert_eq!(status(&mut harness)?, CommandStatus::Enabled);
+        harness.with_root_widget(|host: &mut PickerHost| host.refuse = true);
+        assert_eq!(status(&mut harness)?, disabled("the host refuses"));
+        on_picker(&mut harness, picker, |picker, ctx| {
+            picker.set_items(ctx, "Pick", "<none>", Vec::new())
+        })?;
+        assert_eq!(status(&mut harness)?, disabled("no row is selected"));
+        let plain = Picker::<String>::new();
+        let status = harness
+            .canopy
+            .with_root_view(|ctx| plain.activate_status(ctx))?;
+        assert_eq!(status, disabled("the picker has no activation"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_host_can_remove_the_picker_from_its_activation() -> Result<()> {
+        let (mut harness, picker) = hosting(true)?;
+        on_picker(&mut harness, picker, Picker::activate)?;
+        assert_eq!(activated(&mut harness), [activation("/a", "/a")]);
         let gone = harness
             .canopy
             .with_root_view(|ctx| ctx.type_id_of(picker).is_none());
-        assert!(gone, "the host removed the picker that accepted");
+        assert!(gone, "the host removed the picker that activated");
         Ok(())
     }
 
     #[test]
-    fn a_click_selects_an_item_and_a_second_accepts_it() -> Result<()> {
+    fn a_click_selects_an_item_and_a_second_activates_it() -> Result<()> {
         for filtering in [false, true] {
             let (mut harness, picker) = hosting(false)?;
             let list =
@@ -1332,10 +1481,9 @@ mod tests {
                 harness.render()?;
             }
             let state = |harness: &mut Harness| {
-                let accepted =
-                    harness.with_root_widget(|host: &mut PickerHost| host.accepted.clone());
+                let activated = activated(harness);
                 harness.with_widget(list, |list: &mut PickerList<String>| {
-                    (list.selected_name(), list.filter.editing(), accepted)
+                    (list.selected_name(), list.filter.editing(), activated)
                 })
             };
             harness.click_text("/b")?;
@@ -1347,8 +1495,8 @@ mod tests {
             harness.click_text("/b")?;
             assert_eq!(
                 state(&mut harness),
-                ("/b".to_owned(), filtering, vec!["/b".to_owned()]),
-                "the second click accepts, and leaves the filter as it is"
+                ("/b".to_owned(), filtering, vec![activation("/b", "/b")]),
+                "the second click activates, and leaves the filter as it is"
             );
         }
         Ok(())
@@ -1644,6 +1792,29 @@ mod tests {
                     );
                     Ok(())
                 })?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_title_without_a_count_shows_that_no_item_matches() -> Result<()> {
+        let mut harness = picker(&["alpha", "beta"], 40, 12)?;
+        harness.with_root_widget_context(|picker: &mut Picker<String>, context| {
+            picker.set_counted(context, false)
+        })?;
+        for (filter, count) in [
+            ("alp", None),
+            ("zzz", Some("Bookmarks · 0 of 2")),
+            ("", None),
+        ] {
+            on_list(&mut harness, |list, context| {
+                list.set_filter(context, filter.into())
+            })?;
+            let screen = harness.screen();
+            match count {
+                Some(count) => assert!(screen.contains(count), "{filter:?}:\n{screen}"),
+                None => assert!(!screen.contains('·'), "{filter:?}:\n{screen}"),
             }
         }
         Ok(())
@@ -1948,10 +2119,7 @@ mod tests {
             let items = places(items);
             let key = harness.with_root_widget_context(|picker: &mut Picker<Place>, context| {
                 picker.update_items(context, "Places", "<none>", items)?;
-                let list = picker.list()?;
-                context.with_widget(list, |list: &PickerList<Place>| {
-                    Ok(list.selected_key().map(str::to_owned))
-                })
+                picker.selected_key(context)
             })?;
             assert_eq!(key.as_deref(), expected, "{why}");
         }
