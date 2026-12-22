@@ -652,7 +652,8 @@ async fn smoke_command(config: LoadedConfig, args: SmokeArgs) -> Result<()> {
 }
 
 /// Run resolved smoke scripts through one connected session, and write the
-/// result of each to `output`.
+/// result of each to `output`. A script that cannot run, such as one whose
+/// fixture a live app refuses, ends the suite with an error that names it.
 async fn smoke_scripts(
     session: &Session,
     suite: &SuiteConfig,
@@ -664,7 +665,10 @@ async fn smoke_scripts(
         let test_name = smoke_test_name(&suite.suite_dir, &script.path, fixture.as_deref());
         let fixture = fixture.unwrap_or_else(|| "-".to_owned());
         let started = Instant::now();
-        let outcome = session.eval(script.request).await?;
+        let outcome = session
+            .eval(script.request)
+            .await
+            .with_context(|| format!("run fixture={fixture} test={test_name}"))?;
         let elapsed = started.elapsed().as_millis();
         if outcome.success() {
             writeln!(
@@ -1360,6 +1364,27 @@ mod tests {
             );
             peer.abort();
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_smoke_script_that_cannot_run_is_named() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        // The peer refuses the fixture that this directory names.
+        fs::create_dir(directory.path().join("bad"))?;
+        fs::write(directory.path().join("bad/first.luau"), "success")?;
+        let (session, calls, peer) = peer_session().await?;
+        let suite = SuiteConfig::new(directory.path());
+        let error = smoke_scripts(&session, &suite, &mut io::sink())
+            .await
+            .unwrap_err();
+        let error = format!("{error:#}");
+        assert!(
+            error.starts_with("run fixture=bad test=first.luau: "),
+            "{error}"
+        );
+        assert_eq!(*calls.lock().await, ["apply_fixture bad"]);
+        peer.abort();
         Ok(())
     }
 
