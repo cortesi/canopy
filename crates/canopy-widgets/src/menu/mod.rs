@@ -9,9 +9,8 @@
 //! does while that menu waits for its key.
 //!
 //! [`Menu`](crate::Menu) is the modal: it centres a titled frame over
-//! whatever it covers and holds a [`MenuList`](crate::MenuList) of rows. A
-//! host opens it with Canopy's modal, as it opens a
-//! [`Picker`](crate::Picker). A panel that keeps rows of its own, such as an
+//! whatever it covers. A host opens it with [`Menu::open`](crate::Menu::open),
+//! and it closes itself. A panel that keeps rows of its own, such as an
 //! options panel with levels and inline edits, draws them with
 //! [`render_row`] and the same styles, so every menu reads the same.
 //!

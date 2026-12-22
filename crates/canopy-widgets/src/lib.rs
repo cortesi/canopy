@@ -144,7 +144,7 @@ pub use input::{CLEAR_INTENT, Input, ValueExposure, register_clear_intent};
 pub use keyed::KeyedChildren;
 pub use label::{ItemLabel, ItemVisibility};
 pub use list_view::{List, Selectable};
-pub use menu::widget::{Menu, MenuItem, MenuList, MenuRow};
+pub use menu::widget::{Menu, MenuItem, MenuRequest, MenuRow};
 pub use meter::{Meter, MeterLook};
 pub use pane::{Pane, PaneKeys, pane_has_keys};
 pub use picker::{Picker, PickerFilter, PickerList, PickerQuery};

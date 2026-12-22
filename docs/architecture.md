@@ -388,8 +388,8 @@ every callback that led to it has returned. The host can then read, change, or
 remove the widget that posted. The stock widgets post every host call. These
 are a button's action, an input's change, submit, and cancel, a picker's
 activation and cancel, the activation of a list row or a table cell, a
-selector's choice, the selection of a tab, a move in a column chart, and a
-terminal's exit.
+selector's choice, the call of a `Menu` row, the selection of a tab, a move in a
+column chart, and a terminal's exit.
 
 `Context::dispatch` stays synchronous. A command that needs a result, or that
 must see its effect at once, dispatches. A notification posts.
@@ -581,8 +581,8 @@ a key and a height for each row, and the selected row. `set` replaces the rows
 and keeps the selection by its key, or moves it to a neighbor of a row that is
 gone. The moves pass over headings, which have no key, and reveal the selection.
 `press` selects the row under a click, and says whether the row was selected
-already. In a `PickerList` and a `MenuList`, a second click on a row then does
-what Enter does. `visible` gives the rows in view. The widget returns
+already. In a `PickerList` and a `Menu`, a second click on a row then does what
+Enter does. `visible` gives the rows in view. The widget returns
 `Rows::anchor` from `reveal_anchor()` and `Rows::height` from `canvas()`, and
 draws. A list whose rows are nodes is a `List`.
 
@@ -991,8 +991,8 @@ they open. The Markdown inspector uses it to keep the menus of its host.
 their lists, so a widget can join the groups of its host with its own.
 
 A widget that runs inside modals ships a framework group from its `Register`
-impl: `Confirm::BINDINGS`, `Answers::BINDINGS`, `Menu::BINDINGS`,
-`Picker::BINDINGS`, and `List::BINDINGS`. A host admits its own group plus the
+impl: `Confirm::BINDINGS`, `Answers::BINDINGS`, `Picker::BINDINGS`, and
+`List::BINDINGS`. A host admits its own group plus the
 groups of the widgets inside the modal, so it never re-declares their keys.
 `Setup::keys(group, path)` starts such a group as a `KeyTable`, a chain of `key`
 and `mouse` entries that `bind` installs together or not at all. `nav(item)` adds
@@ -1005,12 +1005,23 @@ has `before_widget()`. A table that binds Escape binds it to the action that
 closes the modal, declines it, or goes back.
 
 An inline widget, such as Button or Root, keeps a default-binding script at the
-application tier instead. `Confirm::open` asks a question in a modal of a named
-owner that admits `Confirm::BINDINGS` and `Answers::BINDINGS`, and
-`Picker::with_on_activate` and `with_on_cancel` take the callbacks of the
-picker's Enter and Esc. The keys of the answers of an `Answers` row depend on
-their labels, so the row accepts them itself rather than as bindings, and help
-does not list them.
+application tier instead. `Picker::with_on_activate` and `with_on_cancel` take
+the callbacks of the picker's Enter and Esc. The keys of the answers of an
+`Answers` row depend on their labels, so the row accepts them itself rather than
+as bindings, and help does not list them.
+
+`Confirm` and `Menu` open their own modal. Each has an `open` function that takes
+the widget, the owner of the modal, and a request, and returns the token of the
+modal. It admits the framework groups that the widget needs. An open fails while
+the widget is open, and with `Error::ModalClosing` while the widget closes. A
+failed open changes nothing that shows. A host that closes the widget itself, or
+asks whether it is open, records the token with `ModalSession::open_with`.
+
+`Confirm::open` asks a question, and the `closing` of the request says who closes
+the dialog. `Menu::open` offers rows with a key, a label, and a call. The menu
+closes itself for Esc and `q`, and before it posts the call of the row that the
+user activates. The call then runs with the focus back in the application, and it
+can open the next modal. When the post refuses the call, the menu stays open.
 
 Core registers the navigation intents (`input::NavIntent`) in every catalog.
 A node accepts one when its widget does, or when its view can move that way and

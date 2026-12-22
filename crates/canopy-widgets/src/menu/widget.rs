@@ -2,12 +2,12 @@ use std::borrow::Cow;
 
 use canopy::{
     Context, EventOutcome, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
-    commands::CommandCall,
+    commands::{Callback, CommandCall},
     derive_commands,
-    error::Result,
+    error::{Error, Result},
     geom::{Line, Point, Rect, Size},
     input::{
-        Event, FrameworkBindingGroup, Intent,
+        Event, FrameworkBindingGroup, Intent, ModalOptions, ModalSession, ModalToken,
         key::{Key, KeyCode},
     },
     layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement, ScrollOp},
@@ -212,7 +212,7 @@ pub fn style_rules(palette: &Palette, rules: StyleRules<'_>) {
         .apply();
 }
 
-/// One row of a [`MenuList`], and what activating it posts.
+/// One row of a [`Menu`], and what activating it posts.
 #[derive(Clone, Debug)]
 pub struct MenuItem {
     /// What the row shows.
@@ -239,15 +239,61 @@ impl MenuItem {
     }
 }
 
-/// A modal menu: a titled frame that holds a [`MenuList`].
+/// What a menu opens with. See [`Menu::open`].
+#[derive(Clone, Debug)]
+pub struct MenuRequest {
+    /// Title on the menu's frame.
+    title: String,
+    /// The rows, from the top.
+    items: Vec<MenuItem>,
+    /// Index of the row that is selected first.
+    selected: usize,
+    /// Node dimmed while the menu is open.
+    dim_target: Option<NodeId>,
+}
+
+impl MenuRequest {
+    /// Offer `items` under `title`, with the first row selected.
+    pub fn new(title: impl Into<String>, items: Vec<MenuItem>) -> Self {
+        Self {
+            title: title.into(),
+            items,
+            selected: 0,
+            dim_target: None,
+        }
+    }
+
+    /// Select the row at `index` first. An index past the end selects the last
+    /// row.
+    #[must_use]
+    pub fn with_selected(mut self, index: usize) -> Self {
+        self.selected = index;
+        self
+    }
+
+    /// Dim `node` while the menu is open.
+    #[must_use]
+    pub fn with_dim_target(mut self, node: impl Into<NodeId>) -> Self {
+        self.dim_target = Some(node.into());
+        self
+    }
+}
+
+/// A modal menu: a titled frame that holds rows, each with a call.
 ///
-/// The host fills the list with [`Menu::set_items`], opens the menu with
-/// Canopy's modal, giving it [`Menu::list`] as the initial focus and
-/// [`Menu::BINDINGS`] as its binding group, and closes it from the close call
-/// that the list posts.
+/// A host opens it with [`Menu::open`]. The menu closes itself, for Esc and
+/// `q`, and before it posts the call of the row that the user activates. That
+/// call then runs with the focus back where it was before the menu opened.
+///
+/// The arrows, `j` and `k`, the page keys, Home and `g`, and End and `G` move
+/// the selection, and Enter and Space activate it. A row whose key is `q` or a
+/// space takes that key instead. The keys that move the selection come before
+/// the rows, so `j`, `k`, `g`, and `G` activate no row.
 pub struct Menu {
-    /// The title the frame shows, and the frame and the list once mounted.
-    parts: Mount<String, Parts>,
+    /// The frame and the list, once mounted.
+    parts: Mount<(), Parts>,
+    /// The modal of the latest open.
+    modal: ModalSession,
 }
 
 /// The children a menu builds when it mounts.
@@ -258,55 +304,138 @@ struct Parts {
     list: TypedId<MenuList>,
 }
 
-impl Menu {
-    /// The framework group a menu's modal admits.
-    ///
-    /// The arrows, `j` and `k`, the page keys, Home and `g`, and End and `G`
-    /// move the selection, Enter and Space activate it, and Esc or `q` closes.
-    /// A row whose key is `q` or a space takes that key instead. The keys that
-    /// move the selection come before the rows, so `j`, `k`, `g`, and `G`
-    /// activate no row.
-    pub const BINDINGS: FrameworkBindingGroup = FrameworkBindingGroup::new("menu");
+impl Default for Menu {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
-    /// Construct an empty menu titled `title`.
+#[derive_commands]
+impl Menu {
+    /// The framework group that the menu's modal admits.
+    const BINDINGS: FrameworkBindingGroup = FrameworkBindingGroup::new("menu");
+
+    /// Build an empty menu.
     #[must_use]
-    pub fn new(title: impl Into<String>) -> Self {
+    pub fn new() -> Self {
         Self {
-            parts: Mount::new(title.into()),
+            parts: Mount::new(()),
+            modal: ModalSession::new(),
         }
     }
 
-    /// Return the list, which takes the keyboard while the menu is open, or
-    /// an error before the menu mounts.
-    pub fn list(&self) -> Result<NodeId> {
-        Ok(self.parts.mounted()?.list.into())
+    /// Open `menu` on `request`, as a modal of `owner`, and return its token.
+    ///
+    /// The open fails while the menu is open or not mounted, and with
+    /// [`Error::ModalClosing`] while its close waits for the dispatch to end.
+    /// An open that fails leaves the menu as it was.
+    pub fn open(
+        ctx: &mut dyn Context,
+        menu: TypedId<Self>,
+        owner: impl Into<NodeId>,
+        request: MenuRequest,
+    ) -> Result<ModalToken> {
+        let MenuRequest {
+            title,
+            items,
+            selected,
+            dim_target,
+        } = request;
+        let list = ctx.with_widget(menu, |menu: &Self| menu.closed_list(ctx))?;
+        let mut options = ModalOptions::new(owner, menu, list).with_groups([Self::BINDINGS]);
+        if let Some(target) = dim_target {
+            options = options.with_dim_target(target);
+        }
+        // The modal opens first, so an open that is refused changes no row.
+        ctx.edit_structure(|ctx| {
+            let token = ctx.open_modal(options)?;
+            ctx.with_widget_mut(menu, |menu: &mut Self, ctx| {
+                menu.show(ctx, title, items, selected)?;
+                menu.modal = ModalSession::opened(token, ());
+                Ok(())
+            })?;
+            Ok(token)
+        })
+    }
+
+    /// Activate the row at `index`: close the menu, then post the row's call.
+    /// A row without a call does nothing, and neither does a menu that is not
+    /// open.
+    /// @param index Position of the row, from the top.
+    #[command]
+    pub fn activate(&mut self, ctx: &mut dyn Context, index: usize) -> Result<()> {
+        let list = self.parts.mounted()?.list;
+        let call = ctx.with_widget(list, |list: &MenuList| Ok(list.call(index).cloned()))?;
+        // The close is queued before the call, so the call runs without the
+        // menu. A call that is refused here fails the dispatch, which discards
+        // the close.
+        if let Some(call) = call
+            && self.modal.close(ctx)?.is_some()
+        {
+            ctx.post(&call)?;
+        }
+        Ok(())
+    }
+
+    /// Close the menu without activating a row.
+    #[command]
+    pub fn cancel(&mut self, ctx: &mut dyn Context) -> Result<()> {
+        self.modal.close(ctx).map(drop)
+    }
+
+    /// Return the list, which takes the keyboard while the menu is open, or an
+    /// error while the menu is open or not mounted.
+    fn closed_list(&self, ctx: &dyn ViewContext) -> Result<TypedId<MenuList>> {
+        if self.modal.is_open(ctx) {
+            return Err(Error::Invalid("the menu is already open".into()));
+        }
+        Ok(self.parts.mounted()?.list)
     }
 
     /// Show `items` under `title`, with the row at `selected` selected.
-    ///
-    /// `close` is the call that closes the menu: the list posts it after an
-    /// item's own call, and for Esc.
-    pub fn set_items(
-        &mut self,
-        context: &mut dyn Context,
-        title: impl Into<String>,
+    fn show(
+        &self,
+        ctx: &mut dyn Context,
+        title: String,
         items: Vec<MenuItem>,
         selected: usize,
-        close: CommandCall,
     ) -> Result<()> {
-        let title = title.into();
-        self.parts.pending_mut().clone_from(&title);
         let &Parts { frame, list } = self.parts.mounted()?;
-        context.update(frame, |frame: &mut Frame| frame.set_title(title))?;
-        context.with_widget_mut(list, |list: &mut MenuList, context| {
+        ctx.update(frame, |frame: &mut Frame| frame.set_title(title))?;
+        ctx.with_widget_mut(list, |list: &mut MenuList, ctx| {
             list.set_items(items, selected);
-            list.set_on_close(Some(close));
             // New rows open at the top, scrolled only as far as the
             // selection needs.
-            context.scroll(ScrollOp::To(Point::ZERO));
-            list.rows.reveal(context);
+            ctx.scroll(ScrollOp::To(Point::ZERO));
+            list.rows.reveal(ctx);
             Ok(())
         })
+    }
+}
+
+impl Register for Menu {
+    fn register(setup: &mut Setup) -> Result<()> {
+        setup.add_commands::<Self>()?;
+        setup.add_commands::<MenuList>()?;
+        setup.widget_styles(style_rules);
+        // The commands run after the list, so a row's accelerator reaches the
+        // list first. The navigation letters never do.
+        setup
+            .keys(Self::BINDINGS, "**/menu/**/")
+            .nav("row")
+            .key(
+                "Enter",
+                "Activate the selected row",
+                MenuList::call_activate(),
+            )
+            .key(
+                "Space",
+                "Activate the selected row",
+                MenuList::call_activate(),
+            )
+            .key("Esc", "Close the menu", Self::call_cancel())
+            .key("q", "Close the menu", Self::call_cancel())
+            .bind()
     }
 }
 
@@ -322,11 +451,10 @@ impl Widget for Menu {
 
     fn on_mount(&mut self, context: &mut dyn Context) -> Result<()> {
         let me = context.node_id();
-        self.parts.mount(|title| {
-            let (dialog, list) =
-                Dialog::new()
-                    .with_title(title.clone())
-                    .add(context, me, MenuList::new())?;
+        let mut list = MenuList::new();
+        list.set_on_activate(Self::callback_activate(context));
+        self.parts.mount(|()| {
+            let (dialog, list) = Dialog::new().add(context, me, list)?;
             let frame = Dialog::frame(context, dialog.into())?;
             Ok(Parts { frame, list })
         })
@@ -351,8 +479,8 @@ pub struct MenuList {
     /// cursor can stand on, so that a long menu of notes scrolls by its
     /// cursor.
     rows: Rows<usize>,
-    /// The call that closes the menu.
-    close: Option<CommandCall>,
+    /// Takes the index of an activated row.
+    on_activate: Option<Callback<usize>>,
     /// The columns the rows share.
     layout: RowLayout,
     /// Whether the list has a selection and takes keys.
@@ -367,7 +495,7 @@ impl MenuList {
         Self {
             items: Vec::new(),
             rows: Rows::new(),
-            close: None,
+            on_activate: None,
             layout: RowLayout::fit([]),
             selectable: true,
         }
@@ -396,10 +524,15 @@ impl MenuList {
         self.set_items(rows.into_iter().map(MenuItem::note).collect(), 0);
     }
 
-    /// Set the call that closes the menu: the list posts it after a row's
-    /// own call, and for Esc.
-    pub fn set_on_close(&mut self, close: Option<CommandCall>) {
-        self.close = close;
+    /// Post the index of a row to `callback` each time the user activates a
+    /// row that has a call.
+    pub fn set_on_activate(&mut self, callback: Callback<usize>) {
+        self.on_activate = Some(callback);
+    }
+
+    /// Return the call of the row at `index`, if the row does anything.
+    fn call(&self, index: usize) -> Option<&CommandCall> {
+        self.items.get(index)?.call.as_ref()
     }
 
     /// Return the index of the selected row, if the list has a selection.
@@ -408,7 +541,7 @@ impl MenuList {
         self.rows.selected_row().filter(|_| self.selectable)
     }
 
-    /// Activate the selected row: post its call, then the close call.
+    /// Activate the selected row: the menu closes, then posts the row's call.
     #[command]
     pub fn activate(&mut self, context: &mut dyn Context) -> Result<()> {
         match self.selected() {
@@ -417,24 +550,17 @@ impl MenuList {
         }
     }
 
-    /// Close the menu by posting the close call.
-    #[command]
-    pub fn cancel(&mut self, context: &mut dyn Context) -> Result<()> {
-        if let Some(call) = &self.close {
-            context.post(call)?;
-        }
-        Ok(())
-    }
-
-    /// Post the call of the row at `index`, then the close call. A row with
+    /// Select the row at `index`, and ask the menu to activate it. A row with
     /// no call does nothing.
     fn activate_row(&mut self, context: &mut dyn Context, index: usize) -> Result<()> {
-        let Some(call) = self.items.get(index).and_then(|item| item.call.clone()) else {
+        if self.call(index).is_none() {
             return Ok(());
-        };
+        }
         self.rows.select_row(index);
-        context.post(&call)?;
-        self.cancel(context)
+        match &self.on_activate {
+            Some(callback) => context.post(&callback.call(index)),
+            None => Ok(()),
+        }
     }
 
     /// Return the row whose accelerator `key` is, for a plain character, in
@@ -466,23 +592,6 @@ impl MenuList {
 impl Default for MenuList {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-impl Register for MenuList {
-    fn register(setup: &mut Setup) -> Result<()> {
-        setup.add_commands::<Self>()?;
-        setup.widget_styles(style_rules);
-        // The commands run after the list, so a row's accelerator reaches the
-        // list first. The navigation letters never do.
-        setup
-            .keys(Menu::BINDINGS, "**/menu/**/")
-            .nav("row")
-            .key("Enter", "Activate the selected row", Self::call_activate())
-            .key("Space", "Activate the selected row", Self::call_activate())
-            .key("Esc", "Close the menu", Self::call_cancel())
-            .key("q", "Close the menu", Self::call_cancel())
-            .bind()
     }
 }
 
@@ -570,45 +679,85 @@ impl Widget for MenuList {
 #[cfg(test)]
 mod tests {
     use canopy::{
-        Context, NodeId, Widget,
+        Context, NodeId, TypedId, ViewContext, Widget,
         commands::CommandTarget,
-        error::Result,
-        input::{ModalOptions, key::Key},
+        error::{Error, Result},
+        input::{ModalSession, Opened, key::Key},
         testing::harness::Harness,
     };
 
-    use super::{Menu, MenuItem, MenuList, MenuRow, RowLayout};
-    use crate::remount_test_support::attach_and_roll_back;
+    use super::{Menu, MenuItem, MenuList, MenuRequest, MenuRow, RowLayout};
+    use crate::{Text, remount_test_support::attach_and_roll_back};
 
     /// Holds a menu, and records what its rows post.
     #[derive(Default)]
     struct MenuHost {
         /// The menu, once mounted.
-        menu: Option<NodeId>,
-        /// What each call posted, in order.
-        posted: Vec<String>,
+        menu: Option<TypedId<Menu>>,
+        /// The menu's modal.
+        session: ModalSession,
+        /// The name of each row that ran its call, in order.
+        chosen: Vec<String>,
     }
 
     #[canopy::derive_commands]
     impl MenuHost {
-        /// Record a chosen row.
+        /// Record a chosen row, which finds the menu closed and the focus back
+        /// on the host.
         #[command]
-        fn chose(&mut self, name: String) {
-            self.posted.push(name);
+        fn chose(&mut self, ctx: &dyn ViewContext, name: String) {
+            assert!(self.session.can_open(ctx), "the menu closed first");
+            assert!(ctx.is_focused(), "the focus is back on the host");
+            self.chosen.push(name);
         }
 
-        /// Record a close.
+        /// Open the menu on one row, in place of the menu that ran this.
         #[command]
-        fn closed(&mut self) {
-            self.posted.push("closed".into());
+        fn next(&mut self, ctx: &mut dyn Context) -> Result<()> {
+            let items = vec![MenuItem::note(MenuRow::new(None, "the next menu"))];
+            let opened = self.open(ctx, MenuRequest::new("Next", items))?;
+            assert_eq!(opened, Opened::Now);
+            Ok(())
+        }
+
+        /// Open the menu on `request`, and record its modal.
+        fn open(&mut self, ctx: &mut dyn Context, request: MenuRequest) -> Result<Opened> {
+            let (menu, owner) = (self.menu()?, ctx.node_id());
+            self.session
+                .open_with(ctx, (), |ctx| Menu::open(ctx, menu, owner, request))
+        }
+
+        /// Return the menu, or an error before it mounts.
+        fn menu(&self) -> Result<TypedId<Menu>> {
+            self.menu.ok_or_else(|| Error::NotFound("menu".into()))
         }
     }
 
     impl Widget for MenuHost {
+        fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
+            true
+        }
+
         fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
-            self.menu = Some(ctx.add_modal(Menu::new("menu"))?.into());
+            self.menu = Some(ctx.add_modal(Menu::new())?);
             Ok(())
         }
+    }
+
+    /// Return a row for each of `keys`, named by its key, and a note.
+    fn items(host: NodeId, keys: &[char]) -> Vec<MenuItem> {
+        let owner = CommandTarget::Exact(host);
+        let mut items: Vec<MenuItem> = keys
+            .iter()
+            .map(|&key| {
+                MenuItem::new(
+                    MenuRow::new(Some(key), key),
+                    MenuHost::call_chose(key.into()).with_target(owner),
+                )
+            })
+            .collect();
+        items.push(MenuItem::note(MenuRow::new(None, "a note")));
+        items
     }
 
     /// Build a host whose menu shows rows `a` and `b`, and a note, with `b`
@@ -623,44 +772,42 @@ mod tests {
     fn hosting_keys(keys: &[char]) -> Result<(Harness, NodeId)> {
         let mut harness = Harness::builder(MenuHost::default())
             .configure(|setup| setup.add_commands::<MenuHost>())
-            .register::<MenuList>()
+            .register::<Menu>()
             .size(40, 12)
             .build()?;
         harness.render()?;
-        let root = harness.root;
-        let menu = harness
-            .with_root_widget(|host: &mut MenuHost| host.menu)
-            .expect("the menu mounted");
-        let owner = CommandTarget::Exact(root);
-        let item = |key: char, name: &str| {
-            MenuItem::new(
-                MenuRow::new(Some(key), name),
-                MenuHost::call_chose(name.to_owned()).with_target(owner),
-            )
-        };
-        let mut items: Vec<MenuItem> = keys
-            .iter()
-            .map(|key| item(*key, &key.to_string()))
-            .collect();
-        items.push(MenuItem::note(MenuRow::new(None, "a note")));
-        let list = harness.canopy.with_context(menu, |ctx| {
-            ctx.with_widget_mut(menu, |menu: &mut Menu, ctx| {
-                menu.set_items(
-                    ctx,
-                    "Pick",
-                    items,
-                    1,
-                    MenuHost::call_closed().with_target(owner),
-                )?;
-                menu.list()
-            })
-        })?;
-        harness.canopy.with_context(root, |ctx| {
-            ctx.open_modal(ModalOptions::new(root, menu, list).with_groups([Menu::BINDINGS]))
-                .map(|_| ())
-        })?;
-        harness.render()?;
+        open(&mut harness, keys)?;
+        let list = focused(&harness).expect("the menu's list has the focus");
         Ok((harness, list))
+    }
+
+    /// Open the host's menu on a row for each of `keys` and a note, with the
+    /// second row selected.
+    fn open(harness: &mut Harness, keys: &[char]) -> Result<()> {
+        let opened = harness.with_root_widget_context(|host: &mut MenuHost, ctx| {
+            let items = items(ctx.node_id(), keys);
+            host.open(ctx, MenuRequest::new("Pick", items).with_selected(1))
+        })?;
+        assert_eq!(opened, Opened::Now);
+        harness.render()
+    }
+
+    /// Press each of `specs`, and render.
+    fn press(harness: &mut Harness, specs: &[&str]) -> Result<()> {
+        for spec in specs {
+            harness.key(Key::parse_spec(spec)?)?;
+        }
+        harness.render()
+    }
+
+    /// Return the node that has the focus.
+    fn focused(harness: &Harness) -> Option<NodeId> {
+        harness.canopy.with_root_view(|ctx| ctx.focused_node())
+    }
+
+    /// Return whether the menu is open.
+    fn is_open(harness: &mut Harness) -> Result<bool> {
+        harness.with_root_widget_context(|host: &mut MenuHost, ctx| Ok(host.session.is_open(ctx)))
     }
 
     /// Return the first row the list shows, and how many rows it shows.
@@ -672,62 +819,94 @@ mod tests {
         (view.scroll.y, view.view_rect().h)
     }
 
-    /// Return what the host recorded.
-    fn posted(harness: &mut Harness) -> Vec<String> {
-        harness.with_root_widget(|host: &mut MenuHost| host.posted.clone())
+    /// Return the names of the rows that ran their calls.
+    fn chosen(harness: &mut Harness) -> Vec<String> {
+        harness.with_root_widget(|host: &mut MenuHost| host.chosen.clone())
+    }
+
+    /// Return the index of the selected row.
+    fn selected(harness: &mut Harness, list: NodeId) -> Option<usize> {
+        harness.with_widget(list, |list: &mut MenuList| list.selected())
     }
 
     #[test]
-    fn activating_a_row_posts_its_call_then_the_close() -> Result<()> {
-        let (mut harness, list) = hosting()?;
-        harness.canopy.with_context(list, |ctx| {
-            ctx.with_widget_mut(list, |list: &mut MenuList, ctx| list.activate(ctx))
-        })?;
-        assert_eq!(posted(&mut harness), ["b", "closed"]);
+    fn an_activated_row_closes_the_menu_and_then_runs_its_call() -> Result<()> {
+        // The command of the host asserts the order.
+        for spec in ["Enter", "Space", "b"] {
+            let (mut harness, _) = hosting()?;
+            assert!(harness.tbuf().contains_text("Pick"), "the title shows");
+            press(&mut harness, &[spec])?;
+            assert_eq!(chosen(&mut harness), ["b"], "after {spec}");
+            assert!(!is_open(&mut harness)?);
+            assert!(!harness.tbuf().contains_text("Pick"));
+        }
         Ok(())
     }
 
     #[test]
-    fn a_rows_key_activates_it_and_a_note_does_nothing() -> Result<()> {
-        let (mut harness, list) = hosting()?;
-        harness.key(Key::parse_spec("a")?)?;
-        assert_eq!(posted(&mut harness), ["a", "closed"]);
-        harness.canopy.with_context(list, |ctx| {
-            ctx.with_widget_mut(list, |list: &mut MenuList, ctx| {
-                assert!(list.rows.select_row(2));
-                list.activate(ctx)?;
-                list.cancel(ctx)
-            })
+    fn the_call_of_a_row_can_open_the_next_modal() -> Result<()> {
+        let (mut harness, _) = hosting()?;
+        press(&mut harness, &["Escape"])?;
+        harness.with_root_widget_context(|host: &mut MenuHost, ctx| {
+            let call = MenuHost::call_next().with_target(CommandTarget::Exact(ctx.node_id()));
+            let items = vec![MenuItem::new(MenuRow::new(Some('n'), "next"), call)];
+            host.open(ctx, MenuRequest::new("Pick", items)).map(drop)
         })?;
-        assert_eq!(
-            posted(&mut harness),
-            ["a", "closed", "closed"],
-            "a note posts nothing, and a cancel posts the close"
-        );
+        press(&mut harness, &["n"])?;
+        assert!(is_open(&mut harness)?);
+        assert!(harness.tbuf().contains_text("the next menu"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_note_and_a_missing_row_do_nothing() -> Result<()> {
+        let (mut harness, _) = hosting()?;
+        press(&mut harness, &["End", "Enter"])?;
+        harness.script("menu.activate(2) menu.activate(3)")?;
+        assert_eq!(chosen(&mut harness), [""; 0]);
+        assert!(is_open(&mut harness)?);
+
+        // The first activation closes the menu, so the second finds none, also
+        // in the same dispatch.
+        let menu = harness.with_root_widget(|host: &mut MenuHost| host.menu())?;
+        for rows in [[1, 0], [0, 1]] {
+            harness.canopy.with_context(menu, |ctx| {
+                ctx.with_widget_mut(menu, |menu: &mut Menu, ctx| {
+                    for row in rows {
+                        menu.activate(ctx, row)?;
+                    }
+                    menu.cancel(ctx)
+                })
+            })?;
+            assert_eq!(chosen(&mut harness), ["b"], "a closed menu gives nothing");
+        }
         Ok(())
     }
 
     #[test]
     fn a_click_selects_a_row_and_a_second_activates_it() -> Result<()> {
         let (mut harness, list) = hosting()?;
-        let selected = |harness: &mut Harness| {
-            harness.with_widget(list, |list: &mut MenuList| list.selected())
-        };
-        assert_eq!(selected(&mut harness), Some(1));
-        harness.click_text("a")?;
-        assert_eq!(selected(&mut harness), Some(0));
-        assert!(posted(&mut harness).is_empty(), "the first click selects");
-        harness.click_text("a")?;
-        assert_eq!(posted(&mut harness), ["a", "closed"]);
+        harness.click_text("a note")?;
+        harness.click_text("a note")?;
+        assert_eq!(
+            selected(&mut harness, list),
+            Some(2),
+            "the cursor stands on it"
+        );
+        assert!(is_open(&mut harness)?, "a note does nothing");
 
-        harness.click_text("a note")?;
-        harness.click_text("a note")?;
-        assert_eq!(selected(&mut harness), Some(2), "the cursor stands on it");
-        assert_eq!(posted(&mut harness).len(), 2, "a note posts nothing");
+        harness.click_text("a")?;
+        assert_eq!(selected(&mut harness, list), Some(0));
+        assert!(chosen(&mut harness).is_empty(), "the first click selects");
+        harness.click_text("a")?;
+        assert_eq!(chosen(&mut harness), ["a"]);
+        assert!(!is_open(&mut harness)?);
 
         // The accelerator of a row works wherever the cursor stands.
-        harness.key('b')?;
-        assert_eq!(posted(&mut harness), ["a", "closed", "b", "closed"]);
+        open(&mut harness, &['a', 'b'])?;
+        harness.click_text("a")?;
+        press(&mut harness, &["b"])?;
+        assert_eq!(chosen(&mut harness), ["a", "b"]);
         Ok(())
     }
 
@@ -735,10 +914,10 @@ mod tests {
     fn one_click_activates_a_row_that_shows_no_cursor() -> Result<()> {
         let (mut harness, list) = hosting()?;
         harness.with_widget(list, |list: &mut MenuList| list.selectable = false);
-        harness.click_text("a")?;
-        assert_eq!(posted(&mut harness), ["a", "closed"]);
         harness.click_text("a note")?;
-        assert_eq!(posted(&mut harness).len(), 2);
+        assert!(chosen(&mut harness).is_empty());
+        harness.click_text("a")?;
+        assert_eq!(chosen(&mut harness), ["a"]);
         Ok(())
     }
 
@@ -757,30 +936,100 @@ mod tests {
     }
 
     #[test]
-    fn q_closes_the_menu_unless_a_row_takes_it() -> Result<()> {
-        let (mut harness, _) = hosting()?;
-        harness.key(Key::parse_spec("q")?)?;
-        assert_eq!(posted(&mut harness), ["closed"]);
+    fn escape_and_q_close_the_menu_unless_a_row_takes_the_key() -> Result<()> {
+        for (keys, spec, ran) in [
+            (['a', 'b'], "Escape", [].as_slice()),
+            (['a', 'b'], "q", &[]),
+            (['a', 'q'], "q", &["q"]),
+        ] {
+            let (mut harness, _) = hosting_keys(&keys)?;
+            press(&mut harness, &[spec])?;
+            assert_eq!(chosen(&mut harness), ran, "{spec} with rows {keys:?}");
+            assert!(!is_open(&mut harness)?);
+            assert_eq!(focused(&harness), Some(harness.root));
+        }
+        Ok(())
+    }
 
-        let (mut harness, _) = hosting_keys(&['a', 'q'])?;
-        harness.key(Key::parse_spec("q")?)?;
-        assert_eq!(posted(&mut harness), ["q", "closed"], "the row's key wins");
+    #[test]
+    fn an_open_menu_dims_the_node_that_its_request_names() -> Result<()> {
+        let (mut harness, _) = hosting()?;
+        press(&mut harness, &["Escape"])?;
+        let ground = harness.with_root_widget_context(|_: &mut MenuHost, ctx| {
+            ctx.add_child(ctx.node_id(), Text::new("ground"))
+        })?;
+        harness.render()?;
+        let plain = harness.tbuf().style_of("ground");
+        harness.with_root_widget_context(|host: &mut MenuHost, ctx| {
+            let request = MenuRequest::new("Pick", items(ctx.node_id(), &['a']));
+            host.open(ctx, request.with_dim_target(ground)).map(drop)
+        })?;
+        harness.render()?;
+        assert_ne!(harness.tbuf().style_of("ground"), plain);
+        press(&mut harness, &["Escape"])?;
+        assert_eq!(harness.tbuf().style_of("ground"), plain);
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_call_keeps_the_menu_open() -> Result<()> {
+        let (mut harness, list) = hosting()?;
+        press(&mut harness, &["Escape"])?;
+        harness.with_root_widget_context(|host: &mut MenuHost, ctx| {
+            // No node above the menu but the host owns the command, and the
+            // list is not one of them.
+            let call = MenuHost::call_chose("a".into()).with_target(CommandTarget::Exact(list));
+            let items = vec![MenuItem::new(MenuRow::new(Some('a'), "refused"), call)];
+            host.open(ctx, MenuRequest::new("Pick", items)).map(drop)
+        })?;
+        press(&mut harness, &["a"])?;
+        assert_eq!(harness.canopy.notices().len(), 1, "the refusal shows");
+        assert!(is_open(&mut harness)?);
+        assert!(harness.tbuf().contains_text("refused"));
+        assert_eq!(focused(&harness), Some(list));
+        press(&mut harness, &["Escape"])?;
+        assert!(!is_open(&mut harness)?);
+        Ok(())
+    }
+
+    #[test]
+    fn an_open_that_fails_leaves_the_menu_as_it_was() -> Result<()> {
+        let (mut harness, list) = hosting()?;
+        let other = |ctx: &mut dyn Context, menu, owner| {
+            let items = vec![MenuItem::note(MenuRow::new(None, "other"))];
+            Menu::open(ctx, menu, owner, MenuRequest::new("Other", items))
+        };
+        harness.with_root_widget_context(|host: &mut MenuHost, ctx| {
+            let (menu, owner) = (host.menu()?, ctx.node_id());
+            let refused = other(ctx, menu, owner).expect_err("the menu is open");
+            assert_eq!(refused.to_string(), "invalid: the menu is already open");
+            host.session.close(ctx)?;
+            let refused = other(ctx, menu, owner).expect_err("the menu still closes");
+            assert!(matches!(refused, Error::ModalClosing));
+            Ok(())
+        })?;
+        harness.with_root_widget_context(|host: &mut MenuHost, ctx| {
+            let detached = ctx.create_detached(Menu::new())?;
+            assert!(other(ctx, host.menu()?, detached.into()).is_err());
+            assert!(host.session.can_open(ctx));
+            Ok(())
+        })?;
+        assert_eq!(focused(&harness), Some(harness.root));
+        let rows = harness.with_widget(list, |list: &mut MenuList| list.items.len());
+        assert_eq!(rows, 3, "no refused open changed the rows");
         Ok(())
     }
 
     #[test]
     fn the_navigation_letters_move_before_the_rows_and_space_activates() -> Result<()> {
         let (mut harness, list) = hosting_keys(&['g', 'j', 'c'])?;
-        let selected = |harness: &mut Harness| {
-            harness.with_widget(list, |list: &mut MenuList| list.selected())
-        };
         for (key, row) in [('g', 0), ('j', 1), ('G', 3), ('k', 2)] {
             harness.key(key)?;
-            assert_eq!(selected(&mut harness), Some(row), "after {key}");
+            assert_eq!(selected(&mut harness, list), Some(row), "after {key}");
         }
-        assert!(posted(&mut harness).is_empty(), "no letter activates a row");
+        assert!(chosen(&mut harness).is_empty(), "no letter activates a row");
         harness.key(' ')?;
-        assert_eq!(posted(&mut harness), ["c", "closed"]);
+        assert_eq!(chosen(&mut harness), ["c"]);
         Ok(())
     }
 
@@ -795,8 +1044,11 @@ mod tests {
         );
 
         harness.key(Key::parse_spec("End")?)?;
-        let selected = harness.with_widget(list, |list: &mut MenuList| list.selected());
-        assert_eq!(selected, Some(26), "the selection reaches the last row");
+        assert_eq!(
+            selected(&mut harness, list),
+            Some(26),
+            "the selection reaches the last row"
+        );
         assert!(
             harness.tbuf().contains_text("a note"),
             "the last row scrolls into view"
@@ -814,47 +1066,52 @@ mod tests {
     fn a_menu_opens_with_its_selection_in_view() -> Result<()> {
         let keys: Vec<char> = ('a'..='z').collect();
         let (mut harness, list) = hosting_keys(&keys)?;
-        harness.key(Key::parse_spec("End")?)?;
-        let menu = harness
-            .with_root_widget(|host: &mut MenuHost| host.menu)
-            .expect("the menu mounted");
-        harness.canopy.with_context(menu, |ctx| {
-            ctx.with_widget_mut(menu, |menu: &mut Menu, ctx| {
+        press(&mut harness, &["End", "Escape"])?;
+        // The earlier open scrolled the list to its end.
+        for (selected, shown) in [(20, 20), (99, 29), (0, 0)] {
+            harness.with_root_widget_context(|host: &mut MenuHost, ctx| {
                 let rows = (0..30)
                     .map(|row| MenuItem::note(MenuRow::new(None, format!("row {row}"))))
                     .collect();
-                menu.set_items(ctx, "Again", rows, 20, MenuHost::call_closed())
-            })
-        })?;
-        harness.render()?;
-        let (top, height) = shown_rows(&harness, list);
-        assert!(
-            (top..top + height).contains(&20),
-            "row 20 shows in rows {top}..{}",
-            top + height
-        );
-        assert!(harness.tbuf().contains_text("row 20"));
+                let request = MenuRequest::new("Again", rows).with_selected(selected);
+                host.open(ctx, request).map(drop)
+            })?;
+            harness.render()?;
+            let (top, height) = shown_rows(&harness, list);
+            assert!(
+                (top..top + height).contains(&shown),
+                "row {shown} shows in rows {top}..{}",
+                top + height
+            );
+            assert!(harness.tbuf().contains_text(&format!("row {shown}")));
+            press(&mut harness, &["Escape"])?;
+        }
         Ok(())
     }
 
     #[test]
     fn a_rolled_back_menu_reads_unmounted_and_mounts_again() -> Result<()> {
         let (mut harness, _) = hosting()?;
+        press(&mut harness, &["Escape"])?;
         harness.with_root_widget_context(|_: &mut MenuHost, ctx| {
-            let menu = ctx.create_detached(Menu::new("again"))?;
-            attach_and_roll_back(ctx, menu.into());
-            let unmounted = ctx.with_widget(menu, |menu: &Menu| Ok(menu.list().is_err()))?;
-            assert!(unmounted, "a rolled-back menu has no list");
-            ctx.attach(ctx.node_id(), menu)?;
-            let list = ctx.with_widget_mut(menu, |menu: &mut Menu, ctx| {
+            let owner = ctx.node_id();
+            let request = || {
                 let item = MenuItem::note(MenuRow::new(None, "a note"));
-                menu.set_items(ctx, "Again", vec![item], 0, MenuHost::call_closed())?;
-                menu.list()
-            })?;
-            let rows = ctx.with_widget(list, |list: &MenuList| Ok(list.items.len()))?;
-            assert_eq!(rows, 1, "the second mount builds a list that takes items");
-            Ok(())
-        })
+                MenuRequest::new("Again", vec![item])
+            };
+            let menu = ctx.create_detached(Menu::new())?;
+            attach_and_roll_back(ctx, menu.into());
+            let unmounted = Menu::open(ctx, menu, owner, request());
+            assert!(unmounted.is_err(), "a rolled-back menu does not open");
+            ctx.attach(owner, menu)?;
+            Menu::open(ctx, menu, owner, request()).map(drop)
+        })?;
+        harness.render()?;
+        assert!(
+            harness.tbuf().contains_text("Again"),
+            "the second mount builds a menu that opens"
+        );
+        Ok(())
     }
 
     #[test]

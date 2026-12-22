@@ -2701,48 +2701,73 @@ impl<W: 'static + Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> Regis
 
 impl<W: 'static + Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> Widget for List<W, K> {}
 
-/// A modal menu: a titled frame that holds a [`MenuList`].
+/// A modal menu: a titled frame that holds rows, each with a call.
 ///
-/// The host fills the list with [`Menu::set_items`], opens the menu with
-/// Canopy's modal, giving it [`Menu::list`] as the initial focus and
-/// [`Menu::BINDINGS`] as its binding group, and closes it from the close call
-/// that the list posts.
+/// A host opens it with [`Menu::open`]. The menu closes itself, for Esc and
+/// `q`, and before it posts the call of the row that the user activates. That
+/// call then runs with the focus back where it was before the menu opened.
+///
+/// The arrows, `j` and `k`, the page keys, Home and `g`, and End and `G` move
+/// the selection, and Enter and Space activate it. A row whose key is `q` or a
+/// space takes that key instead. The keys that move the selection come before
+/// the rows, so `j`, `k`, `g`, and `G` activate no row.
+#[derive(Default)]
 pub struct Menu {/* private fields */}
 
 impl Menu {
-    /// The framework group a menu's modal admits.
-    ///
-    /// The arrows, `j` and `k`, the page keys, Home and `g`, and End and `G`
-    /// move the selection, Enter and Space activate it, and Esc or `q` closes.
-    /// A row whose key is `q` or a space takes that key instead. The keys that
-    /// move the selection come before the rows, so `j`, `k`, `g`, and `G`
-    /// activate no row.
-    pub const BINDINGS: FrameworkBindingGroup = _;
-    /// Return the list, which takes the keyboard while the menu is open, or
-    /// an error before the menu mounts.
-    pub fn list(&self) -> canopy::error::Result<NodeId>;
+    /// Activate the row at `index`: close the menu, then post the row's call.
+    /// A row without a call does nothing, and neither does a menu that is not
+    /// open.
+    /// @param index Position of the row, from the top.
+    pub fn activate(&mut self, ctx: &mut dyn Context, index: usize) -> canopy::error::Result<()>;
 
-    /// Construct an empty menu titled `title`.
+    /// Close the menu without activating a row.
+    pub fn cancel(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
+
+    /// Build an empty menu.
     #[must_use]
-    pub fn new(title: impl Into<String>) -> Self;
+    pub fn new() -> Self;
 
-    /// Show `items` under `title`, with the row at `selected` selected.
+    /// Open `menu` on `request`, as a modal of `owner`, and return its token.
     ///
-    /// `close` is the call that closes the menu: the list posts it after an
-    /// item's own call, and for Esc.
-    pub fn set_items(
-        &mut self,
-        context: &mut dyn Context,
-        title: impl Into<String>,
-        items: Vec<MenuItem>,
-        selected: usize,
-        close: CommandCall,
-    ) -> canopy::error::Result<()>;
+    /// The open fails while the menu is open or not mounted, and with
+    /// [`Error::ModalClosing`] while its close waits for the dispatch to end.
+    /// An open that fails leaves the menu as it was.
+    pub fn open(
+        ctx: &mut dyn Context,
+        menu: TypedId<Self>,
+        owner: impl Into<NodeId>,
+        request: MenuRequest,
+    ) -> canopy::error::Result<ModalToken>;
 }
+
+impl Menu {
+    /// Build a positional call with typed user arguments.
+    pub fn call_activate(index: usize) -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_cancel() -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_activate(ctx: &dyn ViewContext) -> Callback<usize>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_cancel(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Return the command spec for this command.
+    pub fn spec_activate() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_cancel() -> &'static CommandSpec;
+}
+
+impl CommandNode for Menu {}
+
+impl Register for Menu {}
 
 impl Widget for Menu {}
 
-/// One row of a [`MenuList`], and what activating it posts.
+/// One row of a [`Menu`], and what activating it posts.
 #[derive(Clone, Debug)]
 pub struct MenuItem {
     /// What the row shows.
@@ -2762,72 +2787,23 @@ impl MenuItem {
     pub const fn note(row: MenuRow) -> Self;
 }
 
-/// The rows of a menu.
-///
-/// A selectable list takes the keyboard: it moves its selection, and
-/// activates rows. A click on a row selects it, and a click on the selected row
-/// activates it. A list without selection takes no focus and no keys, and shows
-/// its rows in the same columns and styles. One click activates a row there,
-/// because nothing shows which row the first click would select.
-#[derive(Default)]
-pub struct MenuList {/* private fields */}
+/// What a menu opens with. See [`Menu::open`].
+#[derive(Clone, Debug)]
+pub struct MenuRequest {/* private fields */}
 
-impl MenuList {
-    /// Activate the selected row: post its call, then the close call.
-    pub fn activate(&mut self, context: &mut dyn Context) -> canopy::error::Result<()>;
+impl MenuRequest {
+    /// Offer `items` under `title`, with the first row selected.
+    pub fn new(title: impl Into<String>, items: Vec<MenuItem>) -> Self;
 
-    /// Close the menu by posting the close call.
-    pub fn cancel(&mut self, context: &mut dyn Context) -> canopy::error::Result<()>;
-
-    /// Construct an empty, selectable list.
+    /// Dim `node` while the menu is open.
     #[must_use]
-    pub fn new() -> Self;
+    pub fn with_dim_target(self, node: impl Into<NodeId>) -> Self;
 
-    /// Return the index of the selected row, if the list has a selection.
+    /// Select the row at `index` first. An index past the end selects the last
+    /// row.
     #[must_use]
-    pub fn selected(&self) -> Option<usize>;
-
-    /// Show `items`, with the row at `selected` selected. An index past the
-    /// end selects the last row.
-    pub fn set_items(&mut self, items: Vec<MenuItem>, selected: usize);
-
-    /// Set the call that closes the menu: the list posts it after a row's
-    /// own call, and for Esc.
-    pub fn set_on_close(&mut self, close: Option<CommandCall>);
-
-    /// Show `rows`, which do nothing, as a list without selection does.
-    pub fn set_rows(&mut self, rows: Vec<MenuRow>);
-
-    /// Return the list with a selection, or without one.
-    #[must_use]
-    pub const fn with_selection(self, selectable: bool) -> Self;
+    pub fn with_selected(self, index: usize) -> Self;
 }
-
-impl MenuList {
-    /// Build a positional call with typed user arguments.
-    pub fn call_activate() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_cancel() -> CommandCall;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_activate(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_cancel(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Return the command spec for this command.
-    pub fn spec_activate() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_cancel() -> &'static CommandSpec;
-}
-
-impl CommandNode for MenuList {}
-
-impl Register for MenuList {}
-
-impl Widget for MenuList {}
 
 /// One row of a menu: what it shows.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -6162,9 +6138,8 @@ pub mod menu {
     //! does while that menu waits for its key.
     //!
     //! [`Menu`](crate::Menu) is the modal: it centres a titled frame over
-    //! whatever it covers and holds a [`MenuList`](crate::MenuList) of rows. A
-    //! host opens it with Canopy's modal, as it opens a
-    //! [`Picker`](crate::Picker). A panel that keeps rows of its own, such as an
+    //! whatever it covers. A host opens it with [`Menu::open`](crate::Menu::open),
+    //! and it closes itself. A panel that keeps rows of its own, such as an
     //! options panel with levels and inline edits, draws them with
     //! [`render_row`] and the same styles, so every menu reads the same.
     //!

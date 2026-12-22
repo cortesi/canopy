@@ -14,7 +14,7 @@ use canopy::{
 };
 
 use super::binding_list::{grouped_keys, key_rows_of};
-use crate::{Dialog, MenuList, MenuRow};
+use crate::{Dialog, MenuRow, menu::widget::MenuList};
 
 /// Widest frame: the rows and the frame's two borders.
 const MAX_FRAME_WIDTH: u32 = 66;
