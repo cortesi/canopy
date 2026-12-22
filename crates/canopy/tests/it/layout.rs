@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests {
     use canopy::{
-        NodeId, NodeName, ViewContext, Widget,
+        NodeId, ViewContext, Widget,
         error::Result,
         geom::Size,
         layout::{Edges, LayoutOverride, MeasureConstraints, Measurement},
@@ -23,10 +23,6 @@ mod tests {
         fn render(&mut self, r: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
             r.fill("", ctx.view().outer_rect_local(), ' ')
         }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("container")
-        }
     }
 
     struct Huge;
@@ -45,10 +41,6 @@ mod tests {
         fn measure(&self, c: MeasureConstraints) -> Measurement {
             c.clamp(Size::new(500, 500))
         }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("huge")
-        }
     }
 
     struct Root;
@@ -62,10 +54,6 @@ mod tests {
     impl Widget for Root {
         fn render(&mut self, r: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
             r.fill("", ctx.view().outer_rect_local(), ' ')
-        }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("root")
         }
     }
 

@@ -6,7 +6,7 @@ use std::{
 };
 
 use canopy::{
-    Context, EventOutcome, NodeName, Register, Setup, ViewContext, Widget,
+    Context, EventOutcome, Register, Setup, ViewContext, Widget,
     error::Result as UiResult,
     geom::{Point, Rect, Size},
     input::{Event, key, mouse},
@@ -876,9 +876,6 @@ impl MarkdownSource {
 impl Widget for MarkdownSource {
     fn layout(&self) -> Layout {
         Layout::fill()
-    }
-    fn name(&self) -> NodeName {
-        NodeName::convert("markdown_source")
     }
     fn accept_focus(&self, ctx: &dyn ViewContext) -> bool {
         self.editor.accept_focus(ctx)

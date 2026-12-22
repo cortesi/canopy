@@ -3,7 +3,7 @@
 use std::{borrow::Cow, ops::Range};
 
 use canopy::{
-    Context, NodeName, Register, Setup, ViewContext, Widget,
+    Context, Register, Setup, ViewContext, Widget,
     commands::{CommandCall, CommandStatus},
     derive_commands,
     error::Result,
@@ -366,10 +366,6 @@ impl Widget for Button {
         }
         self.draw_label(rndr, area)
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("button")
-    }
 }
 
 /// Return the byte range of the first grapheme in `label` that `accelerator`
@@ -721,10 +717,6 @@ mod tests {
                 )?;
             }
             Ok(())
-        }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("tally")
         }
     }
 

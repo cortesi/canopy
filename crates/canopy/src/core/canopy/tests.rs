@@ -713,10 +713,6 @@ impl Widget for ClickProbe {
         }
         Ok(EventOutcome::Ignore)
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("click_probe")
-    }
 }
 
 #[test]
@@ -893,10 +889,6 @@ impl Widget for Gated {
     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
         true
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("gated")
-    }
 }
 
 /// Build a root and one child, both gated, with the child focused.
@@ -1029,10 +1021,6 @@ impl Widget for Faulty {
             Err(Error::app("handler failed"))
         }
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("faulty")
-    }
 }
 
 #[test]
@@ -1103,10 +1091,6 @@ impl Widget for Failing {
 
     fn poll(&mut self, _ctx: &mut dyn Context) -> Result<Option<Duration>> {
         self.fail().map(|()| None)
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("failing")
     }
 }
 
@@ -2002,10 +1986,6 @@ fn tkey_no_render() -> Result<()> {
         fn accepts_key(&self, _key: key::Key, _ctx: &dyn ViewContext) -> bool {
             true
         }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("n")
-        }
     }
 
     let mut tr = TestRender::new();
@@ -2033,11 +2013,7 @@ fn zero_size_child_ok() -> Result<()> {
     #[derive_commands]
     impl Child {}
 
-    impl Widget for Child {
-        fn name(&self) -> NodeName {
-            NodeName::convert("child")
-        }
-    }
+    impl Widget for Child {}
 
     struct Parent;
 
@@ -2048,11 +2024,7 @@ fn zero_size_child_ok() -> Result<()> {
         }
     }
 
-    impl Widget for Parent {
-        fn name(&self) -> NodeName {
-            NodeName::convert("parent")
-        }
-    }
+    impl Widget for Parent {}
 
     let size = Size::new(5, 1);
     let mut cr = NopBackend::new();
@@ -2112,20 +2084,12 @@ impl Widget for KeyLeaf {
     fn accepts_key(&self, key: key::Key, _context: &dyn ViewContext) -> bool {
         key == 'x'
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("key_leaf")
-    }
 }
 
 /// Keeps the default, which declines every key.
 struct PlainLeaf;
 
-impl Widget for PlainLeaf {
-    fn name(&self) -> NodeName {
-        NodeName::convert("plain_leaf")
-    }
-}
+impl Widget for PlainLeaf {}
 
 /// What a [`Recorder`] saw, shared with its test.
 #[derive(Clone, Default)]
@@ -2747,10 +2711,6 @@ impl Widget for IntentLeaf {
         self.calls.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("intent_leaf")
-    }
 }
 
 #[test]
@@ -3127,10 +3087,6 @@ impl Widget for KeyForAsker {
         self.answers.borrow_mut().push(answer);
         false
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("key_for_asker")
-    }
 }
 
 #[test]
@@ -3187,11 +3143,7 @@ impl CountLeaf {
     }
 }
 
-impl Widget for CountLeaf {
-    fn name(&self) -> NodeName {
-        NodeName::convert("count_leaf")
-    }
-}
+impl Widget for CountLeaf {}
 
 /// Mount a [`CountLeaf`] under the root, and return it with its run count.
 fn counting_app() -> Result<(Canopy, NodeId, Arc<AtomicUsize>)> {
@@ -3294,10 +3246,6 @@ impl DisabledLeaf {
 impl Widget for DisabledLeaf {
     fn accept_focus(&self, _context: &dyn ViewContext) -> bool {
         true
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("disabled_leaf")
     }
 }
 

@@ -16,7 +16,7 @@
 use std::{iter, mem};
 
 use canopy::{
-    Context, EventOutcome, Mount, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    Context, EventOutcome, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
     commands::CommandCall,
     derive_commands,
     error::Result,
@@ -317,10 +317,6 @@ where
             _ => Ok(EventOutcome::Ignore),
         }
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("picker")
-    }
 }
 
 /// The body of a picker's dialog, which carries the picker's style layer.
@@ -338,10 +334,6 @@ impl Widget for PickerBody {
     fn render(&mut self, render: &mut Render, _context: &dyn ViewContext) -> Result<()> {
         render.push_layer("picker");
         Ok(())
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("picker_body")
     }
 }
 
@@ -1149,10 +1141,6 @@ where
 
     fn on_unmount(&mut self, _context: &mut dyn Context) {
         self.chrome = None;
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("picker_list")
     }
 }
 

@@ -755,7 +755,7 @@ impl Braille {
 #[cfg(test)]
 mod tests {
     use canopy::{
-        NodeName, ViewContext, Widget,
+        ViewContext, Widget,
         geom::Point,
         layout::Layout,
         style::{Color, GradientSpec, GradientStop, ResolvedStyle},
@@ -781,10 +781,6 @@ mod tests {
         fn render(&mut self, render: &mut Render<'_>, ctx: &dyn ViewContext) -> Result<()> {
             render.fill("", ctx.view().view_rect_local(), ' ')?;
             (self.paint)(render)
-        }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("painter")
         }
     }
 

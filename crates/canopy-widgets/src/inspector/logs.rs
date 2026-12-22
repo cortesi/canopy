@@ -11,7 +11,7 @@ use std::{
 };
 
 use canopy::{
-    Context, NodeName, Register, Setup, ViewContext, Widget, derive_commands,
+    Context, Register, Setup, ViewContext, Widget, derive_commands,
     error::{Error, Result},
     geom::Size,
     layout::{CanvasContext, Layout, MeasureConstraints, Measurement},
@@ -160,10 +160,6 @@ impl Widget for Logs {
 
     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
         true
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("logs")
     }
 }
 

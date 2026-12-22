@@ -418,9 +418,8 @@ mod tests {
     };
 
     use canopy::{
-        CanopyBuilder, NodeName, Register, Setup, Widget, derive_commands,
-        error::Result as CanopyResult, geom::Size, runtime::TurnInput, script::Fixture,
-        testing::contracts,
+        CanopyBuilder, Register, Setup, Widget, derive_commands, error::Result as CanopyResult,
+        geom::Size, runtime::TurnInput, script::Fixture, testing::contracts,
     };
     use tokio::{net::UnixStream, sync::mpsc as async_mpsc};
 
@@ -513,11 +512,7 @@ mod tests {
         }
     }
 
-    impl Widget for EchoNode {
-        fn name(&self) -> NodeName {
-            NodeName::convert("echo_node")
-        }
-    }
+    impl Widget for EchoNode {}
 
     impl Register for EchoNode {
         fn register(setup: &mut Setup) -> CanopyResult<()> {

@@ -196,10 +196,6 @@ mod tests {
         fn render(&mut self, render: &mut Render, _ctx: &dyn ViewContext) -> Result<()> {
             render.fill("leaf", Rect::new(0, 0, 1, 1), 'x')
         }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("leaf")
-        }
     }
 
     /// Render a 13x4 scene and return the nodes its builder chose.

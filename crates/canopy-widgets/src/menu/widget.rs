@@ -1,5 +1,5 @@
 use canopy::{
-    Context, Mount, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    Context, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
     commands::CommandCall,
     derive_commands,
     error::Result,
@@ -332,10 +332,6 @@ impl Widget for Menu {
     fn on_unmount(&mut self, _context: &mut dyn Context) {
         self.parts.unmount();
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("menu")
-    }
 }
 
 /// The rows of a menu.
@@ -585,10 +581,6 @@ impl Widget for MenuList {
             )?;
         }
         Ok(())
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("menu_list")
     }
 }
 

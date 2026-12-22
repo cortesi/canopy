@@ -163,7 +163,7 @@ mod tests {
     use std::{mem, time::Duration};
 
     use canopy::{
-        Context, NodeId, NodeName, Register, Setup, Widget, derive_commands,
+        Context, NodeId, Register, Setup, Widget, derive_commands,
         error::{Error, Result},
         input::key::KeyCode,
         runtime::{NoticeLevel, NoticePost, TurnInput},
@@ -249,10 +249,6 @@ mod tests {
         fn poll(&mut self, _context: &mut dyn Context) -> Result<Option<Duration>> {
             self.polls += 1;
             Ok(None)
-        }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("shower")
         }
     }
 

@@ -636,10 +636,6 @@ mod tests {
     }
 
     impl<T: Item> Widget for Tray<T> {
-        fn name(&self) -> NodeName {
-            NodeName::convert("tray")
-        }
-
         fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
             true
         }
@@ -880,11 +876,7 @@ mod tests {
         }
     }
 
-    impl<N: 'static> Widget for Meter<N> {
-        fn name(&self) -> NodeName {
-            NodeName::convert("meter")
-        }
-    }
+    impl<N: 'static> Widget for Meter<N> {}
 
     #[test]
     fn an_argument_converts_as_the_type_of_the_target_takes_it() -> Result<()> {

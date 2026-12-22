@@ -1,6 +1,5 @@
 use canopy::{
-    Canopy, Context, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
-    derive_commands,
+    Canopy, Context, NodeId, Register, Setup, TypedId, ViewContext, Widget, derive_commands,
     error::{Error, Result},
     geom::Point,
     input::{
@@ -466,10 +465,6 @@ impl Widget for Root {
         // Stack layout so the help modal overlays the main pane.
         Layout::fill().direction(Direction::Stack)
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("root")
-    }
 }
 
 impl Register for Root {
@@ -690,11 +685,7 @@ mod tests {
         }
     }
 
-    impl Widget for App {
-        fn name(&self) -> NodeName {
-            NodeName::convert("app")
-        }
-    }
+    impl Widget for App {}
 
     struct RowApp;
 
@@ -765,11 +756,7 @@ mod tests {
         }
     }
 
-    impl Widget for FailingApp {
-        fn name(&self) -> NodeName {
-            NodeName::convert("failing_app")
-        }
-    }
+    impl Widget for FailingApp {}
 
     /// App with one command that is always disabled and one that is not.
     struct GatedApp;
@@ -794,11 +781,7 @@ mod tests {
         }
     }
 
-    impl Widget for GatedApp {
-        fn name(&self) -> NodeName {
-            NodeName::convert("gated_app")
-        }
-    }
+    impl Widget for GatedApp {}
 
     #[test]
     fn a_menu_leaves_out_keys_whose_commands_are_disabled() -> Result<()> {

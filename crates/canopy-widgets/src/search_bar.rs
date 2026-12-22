@@ -347,10 +347,6 @@ mod tests {
             self.bar = Some(bar);
             Ok(())
         }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("host")
-        }
     }
 
     impl Register for Host {

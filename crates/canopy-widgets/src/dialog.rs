@@ -1,7 +1,7 @@
 //! A framed panel centred over the view.
 
 use canopy::{
-    Context, EventOutcome, NodeId, NodeName, TypedId, ViewContext, Widget,
+    Context, EventOutcome, NodeId, TypedId, ViewContext, Widget,
     error::Result,
     input::Event,
     layout::{Direction, Edges, Layout, LayoutOverride, Sizing},
@@ -136,9 +136,5 @@ impl Widget for Dialog {
             Event::Mouse(_) => Ok(EventOutcome::Handle),
             _ => Ok(EventOutcome::Ignore),
         }
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("dialog")
     }
 }

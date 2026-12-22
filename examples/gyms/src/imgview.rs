@@ -10,7 +10,7 @@
 //! its row. Runs of one glyph should join into seamless bars.
 
 use canopy::{
-    CanopyBuilder, Context, Mount, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    CanopyBuilder, Context, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
     derive_commands,
     error::{Error, Result},
     layout::{Direction, Layout, LayoutOverride},
@@ -109,10 +109,6 @@ impl Widget for GlyphChart {
             render.text("", row, &text)?;
         }
         Ok(())
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("glyph_chart")
     }
 }
 
@@ -226,10 +222,6 @@ impl Widget for ImgGym {
 
     fn on_unmount(&mut self, _ctx: &mut dyn Context) {
         self.mount.unmount();
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("img_gym")
     }
 }
 

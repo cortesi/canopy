@@ -25,7 +25,7 @@ use std::{
 };
 
 use canopy::{
-    ChangeOutcome, Context, NodeName, Register, Setup, ViewContext, Widget, derive_commands,
+    ChangeOutcome, Context, Register, Setup, ViewContext, Widget, derive_commands,
     error::Result,
     geom::{Point, Rect, Size},
     input::{Intent, NavIntent},
@@ -728,10 +728,6 @@ impl Widget for TableReader {
                 .priority(41)
                 .span("label", format!("row {} · {label}", row + 1)),
         ]
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("table_reader")
     }
 }
 

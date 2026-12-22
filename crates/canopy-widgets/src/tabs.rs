@@ -2,7 +2,7 @@
 //! shows its own pages.
 
 use canopy::{
-    Context, EventOutcome, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    Context, EventOutcome, NodeId, Register, Setup, TypedId, ViewContext, Widget,
     commands::CommandCall,
     derive_commands,
     error::Result,
@@ -337,10 +337,6 @@ impl Widget for Tabs {
             None => Ok(EventOutcome::Ignore),
         }
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("tabs")
-    }
 }
 
 /// A row of tabs with no pages of its own.
@@ -438,10 +434,6 @@ impl Widget for TabBar {
             ctx.post(&call.with_arg("index", index))?;
         }
         Ok(EventOutcome::Handle)
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("tab_bar")
     }
 }
 
@@ -633,10 +625,6 @@ mod tests {
                 Ok(())
             })
         }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("owner")
-        }
     }
 
     impl Register for Owner {
@@ -753,10 +741,6 @@ mod tests {
             }
             self.nodes = vec![bar.into(), scope.into(), other.into()];
             Ok(())
-        }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("bar_owner")
         }
     }
 

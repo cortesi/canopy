@@ -2,7 +2,7 @@
 //! fields, which the public `testing` module cannot.
 
 use canopy::{
-    Context, NodeName, Register, Setup, Widget,
+    Context, Register, Setup, Widget,
     error::Result,
     input::key::Key,
     layout::{Direction, Layout, LayoutOverride},
@@ -120,9 +120,6 @@ pub(super) struct Readers {
 }
 
 impl Widget for Readers {
-    fn name(&self) -> NodeName {
-        NodeName::convert("readers")
-    }
     fn layout(&self) -> Layout {
         Layout::fill().direction(Direction::Column)
     }

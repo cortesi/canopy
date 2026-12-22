@@ -4,7 +4,7 @@
 //! moves; every other row shows a steady secondary cursor.
 
 use canopy::{
-    CanopyBuilder, Context, NodeName, ViewContext, Widget,
+    CanopyBuilder, Context, ViewContext, Widget,
     error::Result,
     geom::{Line, Point},
     layout::Layout,
@@ -119,10 +119,6 @@ impl Widget for CursorGym {
         }
         Ok(())
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("cursor_gym")
-    }
 }
 
 /// One row: a label, sample text, and a cursor in it.
@@ -179,10 +175,6 @@ impl Widget for CursorSample {
         };
         r.cursor(location, request);
         Ok(())
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("cursor_sample")
     }
 }
 

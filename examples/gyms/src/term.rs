@@ -149,10 +149,6 @@ impl Widget for TermEntry {
     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
         true
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("term_entry")
-    }
 }
 
 /// Multi-terminal demo widget.

@@ -4,7 +4,7 @@
 use std::{mem, rc::Rc, result::Result as StdResult, time::Duration};
 
 use canopy::{
-    Context, Mount, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    Context, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
     commands::ArgValue,
     derive_commands,
     error::{Error, Result},
@@ -381,10 +381,6 @@ impl Widget for Options {
     fn accept_focus(&self, _context: &dyn ViewContext) -> bool {
         false
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("options")
-    }
 }
 
 impl Register for Options {
@@ -571,10 +567,6 @@ mod tests {
         fn accept_focus(&self, _context: &dyn ViewContext) -> bool {
             true
         }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("pane")
-        }
     }
 
     /// An application that opens a modal of its own, as an inspector does,
@@ -642,10 +634,6 @@ mod tests {
         fn poll(&mut self, _context: &mut dyn Context) -> Result<Option<Duration>> {
             self.polls += 1;
             Ok(None)
-        }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("opener")
         }
     }
 

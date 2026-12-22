@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    Canopy, CanopyBuilder, Context, NodeName, ViewContext, Widget,
+    Canopy, CanopyBuilder, Context, ViewContext, Widget,
     commands::ArgValue,
     derive_commands,
     error::Result,
@@ -62,10 +62,6 @@ impl Contract {
 }
 
 impl Widget for Contract {
-    fn name(&self) -> NodeName {
-        NodeName::convert("contract")
-    }
-
     fn layout(&self) -> Layout {
         Layout::fill()
     }

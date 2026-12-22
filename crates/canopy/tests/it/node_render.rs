@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests {
     use canopy::{
-        Context, NodeId, NodeName, ViewContext, Widget, buf,
+        Context, NodeId, ViewContext, Widget, buf,
         error::Result,
         geom::Size,
         layout::{Direction, LayoutOverride},
@@ -24,10 +24,6 @@ mod tests {
             r.fill("", ctx.view().outer_rect_local(), 'B')?;
             Ok(())
         }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("node_b")
-        }
     }
 
     struct NodeA;
@@ -38,11 +34,7 @@ mod tests {
         }
     }
 
-    impl Widget for NodeA {
-        fn name(&self) -> NodeName {
-            NodeName::convert("node_a")
-        }
-    }
+    impl Widget for NodeA {}
 
     struct Root;
 
@@ -52,11 +44,7 @@ mod tests {
         }
     }
 
-    impl Widget for Root {
-        fn name(&self) -> NodeName {
-            NodeName::convert("root")
-        }
-    }
+    impl Widget for Root {}
 
     fn style_flex_child(core: &mut dyn Context, id: NodeId) -> Result<()> {
         core.set_layout_override(id, LayoutOverride::fill())

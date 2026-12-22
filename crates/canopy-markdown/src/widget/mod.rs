@@ -3566,9 +3566,6 @@ impl Widget for Markdown {
             ..Default::default()
         })
     }
-    fn name(&self) -> NodeName {
-        NodeName::convert("markdown")
-    }
 }
 
 /// Return the object that activating `unit` opens: the card of one of its

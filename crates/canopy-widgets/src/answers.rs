@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use canopy::{
-    Context, NodeId, NodeName, Register, Setup, ViewContext, Widget,
+    Context, NodeId, Register, Setup, ViewContext, Widget,
     commands::{CommandCall, CommandStatus, CommandTarget},
     derive_commands,
     error::{Error, Result},
@@ -348,10 +348,6 @@ impl Widget for Answers {
             Some(index) => self.give(ctx, index),
             None => Ok(()),
         }
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("answers")
     }
 }
 

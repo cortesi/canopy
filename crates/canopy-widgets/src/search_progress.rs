@@ -171,10 +171,6 @@ mod tests {
             self.row = Some(row);
             Ok(())
         }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("host")
-        }
     }
 
     /// Sets the row of the host, and renders.

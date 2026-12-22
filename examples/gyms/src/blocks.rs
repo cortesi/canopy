@@ -4,8 +4,7 @@
 use std::time::Duration;
 
 use canopy::{
-    CanopyBuilder, Context, NodeName, Register, Setup, Widget, derive_commands, error::Result,
-    layout::Layout,
+    CanopyBuilder, Context, Register, Setup, Widget, derive_commands, error::Result, layout::Layout,
 };
 use canopy_markdown::{Markdown, MarkdownOptions, Mode};
 use canopy_widgets::{
@@ -143,9 +142,6 @@ impl BlocksGym {
 }
 
 impl Widget for BlocksGym {
-    fn name(&self) -> NodeName {
-        NodeName::convert("blocks_gym")
-    }
     fn layout(&self) -> Layout {
         Layout::fill()
     }

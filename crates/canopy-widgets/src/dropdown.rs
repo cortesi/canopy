@@ -1,7 +1,7 @@
 //! Dropdown widget for single-value selection with expand/collapse behavior.
 
 use canopy::{
-    Context, EventOutcome, NodeName, Register, Setup, ViewContext, Widget, derive_commands,
+    Context, EventOutcome, Register, Setup, ViewContext, Widget, derive_commands,
     error::{Error, Result},
     geom::Size,
     input::{Event, Intent, mouse},
@@ -270,10 +270,6 @@ where
 
     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
         true
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("dropdown")
     }
 }
 

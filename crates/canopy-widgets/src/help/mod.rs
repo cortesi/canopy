@@ -12,7 +12,7 @@ mod tests;
 
 pub use binding_list::BindingList;
 use canopy::{
-    Context, EventOutcome, NodeId, NodeName, TypedId, ViewContext, Widget,
+    Context, EventOutcome, NodeId, TypedId, ViewContext, Widget,
     commands::CommandTarget,
     derive_commands,
     error::{Error, Result},
@@ -226,10 +226,6 @@ impl Widget for Help {
             Ok(EventOutcome::Ignore)
         }
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("help")
-    }
 }
 
 /// The body of the help panel: the list above the search bar.
@@ -238,9 +234,5 @@ struct HelpBody;
 impl Widget for HelpBody {
     fn layout(&self) -> Layout {
         Layout::fill().direction(Direction::Column)
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("help_body")
     }
 }

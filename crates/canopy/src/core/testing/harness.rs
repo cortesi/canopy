@@ -459,7 +459,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        EventOutcome, NodeName, ViewContext,
+        EventOutcome, ViewContext,
         error::Result,
         geom::Line,
         layout::Layout,
@@ -485,10 +485,6 @@ mod tests {
         fn render(&mut self, r: &mut Render, _ctx: &dyn ViewContext) -> Result<()> {
             r.text("base", Line::new(0, 0, 5), "test")?;
             Ok(())
-        }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("test_node")
         }
     }
 

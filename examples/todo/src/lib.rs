@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use anyhow::Result as AnyResult;
 use canopy::{
-    Canopy, CanopyBuilder, Context, NodeId, NodeName, Register, Setup, ViewContext, Widget,
+    Canopy, CanopyBuilder, Context, NodeId, Register, Setup, ViewContext, Widget,
     commands::CommandStatus,
     derive_commands,
     error::{Error, Result},
@@ -143,10 +143,6 @@ impl Widget for TodoEntry {
 
     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
         true
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("todo_entry")
     }
 }
 

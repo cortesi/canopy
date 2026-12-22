@@ -1,7 +1,7 @@
 //! Common viewport selector and footer for every gym.
 
 use canopy::{
-    Context, Mount, NodeName, Register, Setup, TypedId, Widget, derive_commands,
+    Context, Mount, Register, Setup, TypedId, Widget, derive_commands,
     error::{Error, Result},
     input::{
         BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup,
@@ -131,10 +131,6 @@ impl DemoShell {
 }
 
 impl Widget for DemoShell {
-    fn name(&self) -> NodeName {
-        NodeName::convert("demo_shell")
-    }
-
     fn layout(&self) -> Layout {
         Layout::fill().direction(Direction::Stack)
     }

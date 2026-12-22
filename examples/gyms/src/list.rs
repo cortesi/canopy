@@ -1,6 +1,5 @@
 use canopy::{
-    CanopyBuilder, Context, NodeId, NodeName, Register, Setup, ViewContext, Widget,
-    derive_commands,
+    CanopyBuilder, Context, NodeId, Register, Setup, ViewContext, Widget, derive_commands,
     error::{Error, Result},
     geom::Size,
     layout::{CanvasContext, MeasureConstraints, Measurement},
@@ -89,10 +88,6 @@ impl Widget for ListEntry {
 
     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
         true
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("list_entry")
     }
 }
 

@@ -7,8 +7,7 @@
 //! configuration directory, and a factory that every launch mode shares.
 
 use canopy::{
-    Canopy, CanopyBuilder, Context, NodeName, Register, Setup, ViewContext, Widget,
-    derive_commands,
+    Canopy, CanopyBuilder, Context, Register, Setup, ViewContext, Widget, derive_commands,
     error::Result,
     layout::{Align, Direction, Layout},
     render::Render,
@@ -70,10 +69,6 @@ impl Widget for Hello {
 
     fn accept_focus(&self, _context: &dyn ViewContext) -> bool {
         true
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("hello")
     }
 }
 

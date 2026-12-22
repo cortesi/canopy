@@ -8,7 +8,7 @@
 use std::time::{Duration, Instant};
 
 use canopy::{
-    Context, EventOutcome, NodeId, NodeName, TypedId, ViewContext, Widget,
+    Context, EventOutcome, NodeId, TypedId, ViewContext, Widget,
     error::{Error, Result},
     geom::{Line, Size},
     input::Event,
@@ -80,10 +80,6 @@ impl Widget for NoticeLog {
         } else {
             Ok(EventOutcome::Ignore)
         }
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("notice_log")
     }
 }
 
@@ -241,10 +237,6 @@ impl Widget for NoticeList {
             .iter()
             .map(|row| AgeFormat::SECONDS.next_change(now.saturating_duration_since(row.at)))
             .min())
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("notice_list")
     }
 }
 

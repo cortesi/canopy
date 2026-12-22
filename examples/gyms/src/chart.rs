@@ -24,7 +24,7 @@
 use std::{collections::VecDeque, f64::consts::TAU, time::Duration};
 
 use canopy::{
-    CanopyBuilder, Context, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    CanopyBuilder, Context, NodeId, Register, Setup, TypedId, ViewContext, Widget,
     commands::CommandTarget,
     derive_commands,
     error::{Error, Result},
@@ -942,10 +942,6 @@ impl Widget for ChartGym {
         self.feed(c, attempt)?;
         Ok(Some(STEP))
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("chart_gym")
-    }
 }
 
 impl Register for ChartGym {
@@ -1314,10 +1310,6 @@ impl Widget for Primitives {
         let y = self.columns(r, x, y, width)?;
         self.wave(r, x, y, width)?;
         Ok(())
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("primitives")
     }
 }
 

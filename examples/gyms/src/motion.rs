@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use canopy::{
-    CanopyBuilder, NodeName, ViewContext, Widget,
+    CanopyBuilder, ViewContext, Widget,
     error::Result,
     geom::{Line, Rect},
     layout::Layout,
@@ -67,10 +67,6 @@ impl Widget for MotionGym {
             }
         }
         Ok(())
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("motion_gym")
     }
 }
 

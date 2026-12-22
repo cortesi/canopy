@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use canopy::{
-    NodeName, ViewContext, Widget,
+    ViewContext, Widget,
     error::Result,
     geom::Size,
     layout::{MeasureConstraints, Measurement},
@@ -260,10 +260,6 @@ impl Widget for Text {
             CanvasWidth::Fixed(width) => width.max(1),
         };
         Size::new(canvas_width, height)
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("text")
     }
 }
 

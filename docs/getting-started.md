@@ -133,10 +133,6 @@ impl Widget for Hello {
     fn accept_focus(&self, _context: &dyn ViewContext) -> bool {
         true
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("hello")
-    }
 }
 ```
 

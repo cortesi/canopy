@@ -1,5 +1,5 @@
 use canopy::{
-    Context, EventOutcome, NodeId, NodeName, ViewContext, Widget,
+    Context, EventOutcome, NodeId, ViewContext, Widget,
     error::Result,
     geom,
     geom::Rect,
@@ -159,9 +159,5 @@ impl Widget for Frame {
 
     fn layout(&self) -> Layout {
         Layout::fill().padding(Edges::all(1))
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("frame")
     }
 }

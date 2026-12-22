@@ -307,7 +307,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        NodeName, ViewContext,
+        ViewContext,
         commands::{
             CommandArgs, CommandCall, CommandId, CommandResolution, CommandStatus, CommandTarget,
         },
@@ -320,11 +320,7 @@ mod tests {
 
     struct Leaf;
 
-    impl Widget for Leaf {
-        fn name(&self) -> NodeName {
-            NodeName::convert("leaf")
-        }
-    }
+    impl Widget for Leaf {}
 
     /// A leaf that consumes one key and ignores every other, as a terminal or
     /// text field would.
@@ -333,10 +329,6 @@ mod tests {
     impl Widget for CapturingLeaf {
         fn accepts_key(&self, key: Key, _context: &dyn ViewContext) -> bool {
             key.key == KeyCode::Char('x')
-        }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("capturing_leaf")
         }
     }
 
@@ -638,11 +630,7 @@ mod tests {
         enabled: Rc<Cell<bool>>,
     }
 
-    impl Widget for EligibleLeaf {
-        fn name(&self) -> NodeName {
-            NodeName::convert("eligible_leaf")
-        }
-    }
+    impl Widget for EligibleLeaf {}
 
     #[crate::derive_commands]
     impl EligibleLeaf {
@@ -828,10 +816,6 @@ mod tests {
         impl Widget for ControlCodeLeaf {
             fn accepts_key(&self, key: Key, _context: &dyn ViewContext) -> bool {
                 key.key == KeyCode::Char('\u{1}')
-            }
-
-            fn name(&self) -> NodeName {
-                NodeName::convert("control_code_leaf")
             }
         }
 

@@ -6,7 +6,7 @@
 //! panel takes no focus and no keys, so the mode still receives the next key.
 
 use canopy::{
-    Context, NodeId, NodeName, ViewContext, Widget,
+    Context, NodeId, ViewContext, Widget,
     error::{Error, Result},
     geom::Point,
     layout::{Layout, ScrollOp},
@@ -98,9 +98,5 @@ impl Widget for ModeHelp {
     fn render(&mut self, render: &mut Render, _context: &dyn ViewContext) -> Result<()> {
         render.push_layer("help");
         Ok(())
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("mode_help")
     }
 }

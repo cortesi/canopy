@@ -4,7 +4,7 @@
 use std::iter;
 
 use canopy::{
-    NodeName, ViewContext, Widget,
+    ViewContext, Widget,
     error::Result,
     geom::{Line, Size},
     layout::{Layout, MeasureConstraints, Measurement},
@@ -108,10 +108,6 @@ impl Widget for Spans {
             }
         }
         Ok(())
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("spans")
     }
 }
 

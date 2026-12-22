@@ -2,7 +2,7 @@
 //! an optional frame that marks the pane with focus.
 
 use canopy::{
-    Context, EventOutcome, NodeId, NodeName, Register, Setup, ViewContext, Widget, derive_commands,
+    Context, EventOutcome, NodeId, Register, Setup, ViewContext, Widget, derive_commands,
     error::Result,
     geom::{Line, Rect},
     input::Event,
@@ -454,9 +454,5 @@ impl Widget for Columns {
 
     fn owns_scrollbars(&self) -> bool {
         true
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("columns")
     }
 }

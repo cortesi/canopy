@@ -1,7 +1,7 @@
 //! A container whose children extend past its viewport.
 
 use canopy::{
-    NodeName, Widget,
+    Widget,
     geom::Size,
     layout::{CanvasContext, Direction, Layout, MeasureOverflow},
 };
@@ -100,9 +100,5 @@ impl Widget for Scroll {
                 view.h
             },
         )
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("scroll")
     }
 }

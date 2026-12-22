@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use canopy::{
-    Context, EventOutcome, NodeName, Register, Setup, ViewContext, Widget,
+    Context, EventOutcome, Register, Setup, ViewContext, Widget,
     commands::CommandCall,
     derive_commands,
     error::Result,
@@ -764,10 +764,6 @@ impl Widget for ColumnChart {
         self.changed(ctx, before)?;
         Ok(EventOutcome::Handle)
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("column_chart")
-    }
 }
 
 #[cfg(test)]
@@ -825,10 +821,6 @@ mod tests {
                 .with_on_change(Self::spec_moved().call().with_target(owner));
             let chart = c.add_child(c.node_id(), chart)?;
             c.set_layout_override(chart, LayoutOverride::fill())
-        }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("owner")
         }
     }
 

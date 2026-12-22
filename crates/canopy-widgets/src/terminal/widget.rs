@@ -6,7 +6,7 @@ use std::{
 };
 
 use canopy::{
-    Context, EventOutcome, NodeName, ViewContext, Widget,
+    Context, EventOutcome, ViewContext, Widget,
     commands::CommandCall,
     error::{Error, Result},
     geom,
@@ -751,10 +751,6 @@ impl Widget for Terminal {
         let handle = ctx.wake_handle(PollLifetime::Node)?;
         self.wake.update(|wake| wake.handle = Some(handle));
         self.mount_session()
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("terminal")
     }
 }
 

@@ -1742,15 +1742,11 @@ mod tests {
     use serde::{Deserialize, Serialize, ser};
 
     use super::*;
-    use crate::{NodeName, Widget, core::id::testing_node_id, error::Error};
+    use crate::{Widget, core::id::testing_node_id, error::Error};
 
     struct StatusOwner;
 
-    impl Widget for StatusOwner {
-        fn name(&self) -> NodeName {
-            NodeName::convert("status_owner")
-        }
-    }
+    impl Widget for StatusOwner {}
 
     /// Fail inside eligibility to distinguish callback errors from resolution.
     fn failed_status(

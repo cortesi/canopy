@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests {
     use canopy::{
-        CanopyBuilder, Context, NodeId, NodeName, Register, TypedId, ViewContext, Widget, buf,
+        CanopyBuilder, Context, NodeId, Register, TypedId, ViewContext, Widget, buf,
         commands::{CommandNode, CommandSpec},
         error::Result,
         geom::{Point, PointI32, Size},
@@ -215,10 +215,6 @@ mod tests {
             let child = self.child.take().expect("snapshot child already mounted");
             let _ = ctx.add_child(ctx.node_id(), child)?;
             Ok(())
-        }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("snapshot_root")
         }
     }
 
@@ -529,10 +525,6 @@ mod tests {
             (!matches!(nav, NavIntent::Left | NavIntent::Right))
                 .then_some(self.text)
                 .flatten()
-        }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("forwarding_pane")
         }
     }
 

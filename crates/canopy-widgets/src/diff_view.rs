@@ -33,7 +33,7 @@ use std::{
 };
 
 use canopy::{
-    Context, NodeName, Register, Setup, ViewContext, Widget, derive_commands,
+    Context, Register, Setup, ViewContext, Widget, derive_commands,
     error::Result,
     geom::{Line, Point, Rect, Size},
     layout::{CanvasContext, MeasureConstraints, Measurement, ScrollAxis, ScrollMark, ScrollOp},
@@ -1662,10 +1662,6 @@ impl Widget for DiffView {
         let geom = self.geometry(view.w);
         let rows = self.display_rows(view.w);
         Size::new(geom.width, column(rows))
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("diff_view")
     }
 }
 

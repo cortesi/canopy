@@ -862,10 +862,6 @@ impl Widget for BigGym {
         self.apply(c)?;
         Ok(Some(TICK))
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("big_gym")
-    }
 }
 
 impl Register for BigGym {

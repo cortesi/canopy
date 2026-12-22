@@ -5,7 +5,7 @@ mod tests {
     use std::{cell::RefCell, rc::Rc};
 
     use canopy::{
-        CanopyBuilder, Context, NodeId, NodeName, Widget, derive_commands,
+        CanopyBuilder, Context, NodeId, Widget, derive_commands,
         error::{Error, Result},
     };
 
@@ -23,10 +23,6 @@ mod tests {
     }
 
     impl Widget for Dialog {
-        fn name(&self) -> NodeName {
-            NodeName::convert("dialog")
-        }
-
         fn pre_remove(&mut self, ctx: &mut dyn Context) -> Result<()> {
             for child in ctx.children_of(ctx.node_id()) {
                 ctx.with_widget_dyn(child, |_| Ok(()))?;
@@ -61,11 +57,7 @@ mod tests {
         }
     }
 
-    impl Widget for Trigger {
-        fn name(&self) -> NodeName {
-            NodeName::convert("trigger")
-        }
-    }
+    impl Widget for Trigger {}
 
     #[test]
     fn native_and_script_teardown_wait_for_callback_restoration() -> Result<()> {

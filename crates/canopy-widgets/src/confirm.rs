@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use canopy::{
-    Context, Mount, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    Context, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
     commands::{CommandCall, CommandStatus, CommandTarget},
     derive_commands,
     error::{Error, Result},
@@ -536,10 +536,6 @@ impl Widget for Confirm {
     fn on_unmount(&mut self, _ctx: &mut dyn Context) {
         self.parts.unmount();
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("confirm")
-    }
 }
 
 /// The ground of a dialog: the message above the row that answers it.
@@ -639,10 +635,6 @@ impl Widget for ConfirmBody {
     fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
         render.fill("background", ctx.view().outer_rect_local(), ' ')
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("confirm_body")
-    }
 }
 
 #[cfg(test)]
@@ -729,10 +721,6 @@ mod tests {
             ctx.set_hidden(dialog, true)?;
             self.dialog = Some(dialog);
             Ok(())
-        }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("host")
         }
     }
 

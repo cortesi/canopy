@@ -1,5 +1,5 @@
 use canopy::{
-    NodeName, ViewContext, Widget,
+    ViewContext, Widget,
     error::Result,
     geom,
     layout::{Edges, Layout},
@@ -138,10 +138,6 @@ impl Widget for Border {
 
     fn layout(&self) -> Layout {
         Layout::fill().padding(Edges::all(1))
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("border")
     }
 }
 

@@ -1,7 +1,7 @@
 //! A line of status items gathered from source widgets.
 
 use canopy::{
-    NodeId, NodeName, ViewContext, Widget,
+    NodeId, ViewContext, Widget,
     error::Result,
     geom::Line,
     layout::Layout,
@@ -211,10 +211,6 @@ impl Widget for StatusLine {
         let end_x = right.saturating_sub(self.side_width(&end)).max(left);
         self.draw_side(render, &start, Line::new(left, area.tl.y, end_x - left))?;
         self.draw_side(render, &end, Line::new(end_x, area.tl.y, right - end_x))
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("status_line")
     }
 }
 

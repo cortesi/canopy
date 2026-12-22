@@ -2405,9 +2405,6 @@ struct TraversalHost {
 }
 
 impl Widget for TraversalHost {
-    fn name(&self) -> NodeName {
-        NodeName::convert("traversal_host")
-    }
     fn layout(&self) -> Layout {
         Layout::fill().direction(Direction::Column)
     }
@@ -2629,9 +2626,6 @@ struct PublicationHost {
 }
 
 impl Widget for PublicationHost {
-    fn name(&self) -> NodeName {
-        NodeName::convert("publication_host")
-    }
     fn layout(&self) -> Layout {
         Layout::fill()
     }

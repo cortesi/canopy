@@ -3,7 +3,7 @@
 use std::{sync::Arc, time::Duration};
 
 use canopy::{
-    CanopyBuilder, Context, NodeName, Register, Setup, Widget, derive_commands, error::Result,
+    CanopyBuilder, Context, Register, Setup, Widget, derive_commands, error::Result,
     layout::Layout, style::themes, tree::ChildSlot,
 };
 use canopy_markdown::{
@@ -538,9 +538,6 @@ impl MarkdownGym {
 }
 
 impl Widget for MarkdownGym {
-    fn name(&self) -> NodeName {
-        NodeName::convert("markdown_gym")
-    }
     fn layout(&self) -> Layout {
         Layout::fill()
     }

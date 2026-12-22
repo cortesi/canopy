@@ -3,7 +3,7 @@
 use std::mem;
 
 use canopy::{
-    Context, NodeName, Register, Setup, ViewContext, Widget,
+    Context, Register, Setup, ViewContext, Widget,
     commands::CommandCall,
     error::Result,
     geom::Size,
@@ -107,10 +107,6 @@ impl Widget for StatusBar {
         }
         Ok(())
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("status_bar")
-    }
 }
 
 /// A key and what it does, drawn for a status bar.
@@ -209,10 +205,6 @@ impl Widget for KeyHint {
         }
         rndr.spans(area.line(0), &hint)?;
         Ok(())
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("key_hint")
     }
 }
 

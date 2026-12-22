@@ -5,7 +5,7 @@ mod tests {
     use std::{cell::Cell, rc::Rc};
 
     use canopy::{
-        CanopyBuilder, Context, NodeName, Register, Widget,
+        CanopyBuilder, Context, Register, Widget,
         commands::CommandTarget,
         derive_commands,
         error::{Error, Result},
@@ -34,10 +34,6 @@ mod tests {
     }
 
     impl Widget for Dialog {
-        fn name(&self) -> NodeName {
-            NodeName::convert("dialog")
-        }
-
         fn pre_remove(&mut self, ctx: &mut dyn Context) -> Result<()> {
             for child in ctx.children_of(ctx.node_id()) {
                 ctx.with_widget_dyn(child, |_| Ok(()))?;

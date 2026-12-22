@@ -4,7 +4,7 @@
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use canopy::{
-    CanopyBuilder, Context, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    CanopyBuilder, Context, Register, Setup, TypedId, ViewContext, Widget,
     commands::ArgValue,
     derive_commands,
     error::{Error, Result},
@@ -406,9 +406,6 @@ impl Widget for TableGym {
     fn poll(&mut self, c: &mut dyn Context) -> Result<Option<Duration>> {
         self.record(c)?;
         Ok(None)
-    }
-    fn name(&self) -> NodeName {
-        NodeName::convert("table_gym")
     }
 }
 

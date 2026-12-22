@@ -6,7 +6,7 @@ use std::{
 };
 
 use canopy::{
-    Context, EventOutcome, NodeId, NodeName, ViewContext, Widget,
+    Context, EventOutcome, NodeId, ViewContext, Widget,
     error::Result,
     geom::{Point, PointI32, Rect, Size},
     input::{Event, key, mouse},
@@ -58,10 +58,6 @@ impl Widget for Surface {
     fn canvas(&self, _view: Size, _ctx: &CanvasContext) -> Size {
         self.canvas
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("surface")
-    }
 }
 
 /// A leaf with a fixed canvas and fixed scrollbar marks.
@@ -84,10 +80,6 @@ impl Widget for MarkedSurface {
             Default::default()
         }
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("marked_surface")
-    }
 }
 
 /// A container that supplies only a layout.
@@ -96,10 +88,6 @@ struct Boxed(Layout);
 impl Widget for Boxed {
     fn layout(&self) -> Layout {
         self.0
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("boxed")
     }
 }
 

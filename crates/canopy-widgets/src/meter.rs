@@ -2,7 +2,7 @@
 //! label.
 
 use canopy::{
-    NodeName, ViewContext, Widget,
+    ViewContext, Widget,
     error::Result,
     geom::{Line, Size},
     layout::{Layout, MeasureConstraints, Measurement},
@@ -273,10 +273,6 @@ impl Widget for Meter {
             render.text("label", Line::new(x, area.tl.y, text::width(label)), label)?;
         }
         Ok(())
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("meter")
     }
 }
 

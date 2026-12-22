@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use canopy::{
-    NodeName, ViewContext, Widget,
+    ViewContext, Widget,
     error::Result,
     geom::{Line, Point, Rect, Size},
     layout::{Layout, MeasureConstraints, Measurement},
@@ -253,10 +253,6 @@ impl Widget for Sparkline {
             Look::Bars => self.paint_bars(render, area),
             Look::Line => self.paint_line(render, area),
         }
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("sparkline")
     }
 }
 

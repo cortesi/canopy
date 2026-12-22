@@ -5,7 +5,7 @@ mod tests {
     use std::{cell::Cell, rc::Rc, time::Duration};
 
     use canopy::{
-        CanopyBuilder, Context, NodeId, NodeName, TypedId, Widget,
+        CanopyBuilder, Context, NodeId, TypedId, Widget,
         error::{Error, Result},
         geom::Size,
         runtime::TurnInput,
@@ -39,10 +39,6 @@ mod tests {
             self.child_id = Some(child);
             Ok(())
         }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("mount_probe")
-        }
     }
 
     struct ChildProbe {
@@ -64,10 +60,6 @@ mod tests {
             self.mount_calls += 1;
             self.mounted_id = Some(ctx.node_id());
             Ok(())
-        }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("child_probe")
         }
     }
 

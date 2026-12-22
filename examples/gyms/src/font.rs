@@ -4,8 +4,7 @@
 use std::{iter, time::Duration};
 
 use canopy::{
-    CanopyBuilder, Context, NodeName, Register, Setup, TypedId, ViewContext, Widget,
-    derive_commands,
+    CanopyBuilder, Context, Register, Setup, TypedId, ViewContext, Widget, derive_commands,
     error::{Error, Result},
     geom::{Line, Size},
     layout::{
@@ -570,10 +569,6 @@ impl Widget for FontGym {
         self.nodes = Some(nodes);
         Ok(())
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("font_gym")
-    }
 }
 
 impl Register for FontGym {
@@ -667,10 +662,6 @@ impl Widget for FontBlock {
         self.banner_id = Some(banner_id);
         Ok(())
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("fontgym-block")
-    }
 }
 
 /// Center-aligned single-line label, in the `font/label` style.
@@ -711,10 +702,6 @@ impl Widget for FontLabel {
     fn measure(&self, c: MeasureConstraints) -> Measurement {
         let width = text::width(&self.text).max(1);
         c.clamp(Size::new(width, 1))
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("fontgym-label")
     }
 }
 

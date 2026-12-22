@@ -7,7 +7,7 @@
 use std::{collections::HashSet, hash::Hash};
 
 use canopy::{
-    Context, EventOutcome, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    Context, EventOutcome, Register, Setup, TypedId, ViewContext, Widget,
     commands::{ArgValue, CommandCall, CommandStatus, ToArgValue},
     derive_commands,
     error::{Error, Result},
@@ -887,10 +887,6 @@ impl<W: Selectable + 'static, K: Eq + Hash + Clone + ToArgValue + 'static> Widge
         // List itself doesn't accept focus; items do
         false
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("list")
-    }
 }
 
 /// Compute the indicator width in cells from a multi-line string.
@@ -908,7 +904,7 @@ fn drag_exceeded(origin: PointI32, current: PointI32, threshold: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use canopy::{
-        NodeId, NodeName, Register, Setup, ViewContext,
+        NodeId, Register, Setup, ViewContext,
         commands::CommandTarget,
         derive_commands,
         input::key,
@@ -1027,10 +1023,6 @@ mod tests {
     impl Widget for Row {
         fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
             true
-        }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("row")
         }
     }
 

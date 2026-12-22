@@ -11,7 +11,7 @@ use std::{
 
 use super::*;
 use crate::{
-    Context, Delivery, NodeName, ViewContext, WidgetStamp,
+    Context, Delivery, ViewContext, WidgetStamp,
     commands::{self, CommandCall, CommandTarget},
     core::world::MAX_POSTED_CALLS,
     derive_commands,
@@ -138,10 +138,6 @@ impl Widget for Notifier {
     fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
         let acts = mem::take(&mut self.on_mount);
         run(&acts, ctx)
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("notifier")
     }
 }
 
@@ -293,10 +289,6 @@ impl Host {
 impl Widget for Host {
     fn layout(&self) -> Layout {
         Layout::fill()
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("host")
     }
 }
 
@@ -1038,10 +1030,6 @@ impl Widget for Lifecycle {
     fn on_unmount(&mut self, ctx: &mut dyn Context) {
         let posted = ctx.post(&self.call).is_ok() | ctx.notify(NoticePost::info("removed")).is_ok();
         self.hooks.borrow_mut().push(("on_unmount", posted));
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("lifecycle")
     }
 }
 

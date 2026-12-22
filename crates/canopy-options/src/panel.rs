@@ -409,10 +409,6 @@ impl Widget for OptionsPanel {
     fn on_unmount(&mut self, _context: &mut dyn Context) {
         self.mount.unmount();
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("options_panel")
-    }
 }
 
 /// What one level of the panel shows.

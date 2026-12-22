@@ -3,7 +3,7 @@
 use std::{mem, rc::Rc};
 
 use canopy::{
-    NodeName, ViewContext, Widget,
+    ViewContext, Widget,
     commands::CommandStatus,
     error::Result,
     geom::{Line, Point, Size},
@@ -246,10 +246,6 @@ impl Widget for BindingList {
             render_line(render, line, content.tl.x, content.tl.y + y, content.w)?;
         }
         Ok(())
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("binding_list")
     }
 }
 

@@ -1,7 +1,7 @@
 use std::{collections::HashMap, mem::size_of};
 
 use canopy::{
-    Context, EventOutcome, NodeName, Register, Setup, ViewContext, Widget, derive_commands,
+    Context, EventOutcome, Register, Setup, ViewContext, Widget, derive_commands,
     error::Result,
     geom::{Line, Point, Rect, Size},
     input::{Event, Intent, key, mouse},
@@ -1763,10 +1763,6 @@ impl Widget for Editor {
             self.clear(context);
         }
         Ok(())
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("editor")
     }
 }
 

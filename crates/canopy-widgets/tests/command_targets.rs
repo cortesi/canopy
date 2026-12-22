@@ -5,7 +5,7 @@ mod tests {
     use std::any::Any;
 
     use canopy::{
-        Canopy, CanopyBuilder, Context, NodeId, NodeName, Register, TypedId, ViewContext, Widget,
+        Canopy, CanopyBuilder, Context, NodeId, Register, TypedId, ViewContext, Widget,
         commands::{CommandNode, CommandStatus, CommandTarget},
         derive_commands,
         error::Result,
@@ -50,10 +50,6 @@ mod tests {
     }
 
     impl Widget for Counter {
-        fn name(&self) -> NodeName {
-            NodeName::convert("counter")
-        }
-
         fn layout(&self) -> Layout {
             Layout::fill()
         }
@@ -215,10 +211,6 @@ mod tests {
 
         fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
             true
-        }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("row")
         }
     }
 

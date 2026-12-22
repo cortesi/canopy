@@ -3,7 +3,7 @@
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::Arc};
 
 use canopy::{
-    Context, EventOutcome, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    Context, EventOutcome, NodeId, Register, Setup, TypedId, ViewContext, Widget,
     commands::CommandStatus,
     derive_commands,
     error::{Error, Result},
@@ -180,9 +180,6 @@ impl Widget for TableBody {
             paint.table.data().row_index(&key.row)?,
             paint.table.data().column_index(&key.column)?,
         )
-    }
-    fn name(&self) -> NodeName {
-        NodeName::convert("table_body")
     }
 }
 
@@ -1117,9 +1114,6 @@ impl Widget for TableView {
         self.gesture = Gesture::Idle;
         self.events.clear();
         self.event_bytes = 0;
-    }
-    fn name(&self) -> NodeName {
-        NodeName::convert("table_view")
     }
 }
 

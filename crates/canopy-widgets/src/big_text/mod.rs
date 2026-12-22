@@ -14,7 +14,7 @@ use std::{
 };
 
 use canopy::{
-    Context, NodeName, ViewContext, Widget,
+    Context, ViewContext, Widget,
     error::Result,
     geom::{Point, Rect, Size},
     layout::{Align, Layout, MeasureConstraints, Measurement},
@@ -642,10 +642,6 @@ impl Widget for BigText {
     fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
         self.wake = Some(ctx.wake_handle(PollLifetime::Node)?);
         Ok(())
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("big_text")
     }
 }
 

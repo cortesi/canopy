@@ -58,10 +58,6 @@ mod tests {
         fn canvas(&self, _view: Size, _ctx: &CanvasContext) -> Size {
             Size::new(100, 100)
         }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("scroll_test")
-        }
     }
 
     impl Register for ScrollTest {
@@ -143,10 +139,6 @@ end)
                 },
             )?;
             c.set_layout_override(inner, LayoutOverride::new().fixed_width(10).fixed_height(4))
-        }
-
-        fn name(&self) -> NodeName {
-            NodeName::convert("outer")
         }
     }
 

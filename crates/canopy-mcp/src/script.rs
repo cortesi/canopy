@@ -888,7 +888,7 @@ fn canopy_error_info(error: &CanopyError) -> ScriptErrorInfo {
 #[cfg(test)]
 mod tests {
     use canopy::{
-        CanopyBuilder, NodeName, Register, Setup, Widget, derive_commands,
+        CanopyBuilder, Register, Setup, Widget, derive_commands,
         error::Result as CanopyResult,
         geom::Size,
         render::{RenderLimits, ScreenCapture},
@@ -942,11 +942,7 @@ mod tests {
         }
     }
 
-    impl Widget for ScriptTarget {
-        fn name(&self) -> NodeName {
-            NodeName::convert("script_target")
-        }
-    }
+    impl Widget for ScriptTarget {}
 
     impl Register for ScriptTarget {
         fn register(setup: &mut Setup) -> CanopyResult<()> {

@@ -6,7 +6,7 @@
 //! modal overlay shows how the pane dims.
 
 use canopy::{
-    CanopyBuilder, Context, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    CanopyBuilder, Context, NodeId, Register, Setup, TypedId, ViewContext, Widget,
     commands::{CommandStatus, CommandTarget},
     derive_commands,
     error::Result,
@@ -522,10 +522,6 @@ impl Widget for StyleSheet {
     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
         true
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("style_sheet")
-    }
 }
 
 /// Maps canvas cells of a scrolling page to the page's render coordinates.
@@ -715,10 +711,6 @@ impl Widget for TextSamples {
 
     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
         true
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("text_samples")
     }
 }
 

@@ -1,7 +1,7 @@
 mod logs;
 
 use canopy::{
-    Context, NodeId, NodeName, Register, Setup, ViewContext, Widget, error::Result, layout::Layout,
+    Context, NodeId, Register, Setup, ViewContext, Widget, error::Result, layout::Layout,
     render::Render,
 };
 use logs::Logs;
@@ -63,10 +63,6 @@ impl Widget for Inspector {
     fn render(&mut self, r: &mut Render, _ctx: &dyn ViewContext) -> Result<()> {
         r.push_layer("inspector");
         Ok(())
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("inspector")
     }
 }
 

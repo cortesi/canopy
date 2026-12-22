@@ -3,8 +3,8 @@
 use std::{sync::Arc, time::Duration};
 
 use canopy::{
-    Canopy, CanopyBuilder, Context, EventOutcome, NodeId, NodeName, Register, Setup, ViewContext,
-    Widget, derive_commands,
+    Canopy, CanopyBuilder, Context, EventOutcome, NodeId, Register, Setup, ViewContext, Widget,
+    derive_commands,
     error::Result,
     geom::{PointI32, Size},
     input::{Event, ModalBindings, ModalOptions, ModalToken, key, mouse},
@@ -72,10 +72,6 @@ impl Widget for App {
     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
         true
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("app")
-    }
 }
 
 impl Register for App {
@@ -99,10 +95,6 @@ impl Widget for Cover {
     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
         true
     }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("cover")
-    }
 }
 
 /// An application with a band of rows at its bottom, as an editor is.
@@ -122,10 +114,6 @@ impl Widget for BandApp {
         ctx.add_child(app, Filler)?;
         self.band = Some(ctx.add_child(app, Band)?.into());
         Ok(())
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("band_app")
     }
 }
 
@@ -148,10 +136,6 @@ impl Widget for Band {
 
     fn render(&mut self, render: &mut canopy::render::Render, ctx: &dyn ViewContext) -> Result<()> {
         render.fill("text", ctx.view().outer_rect_local(), '=')
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("band")
     }
 }
 
