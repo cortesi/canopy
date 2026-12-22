@@ -6,8 +6,11 @@ use std::{
 use ruau::{declaration, module, vm::NativeModule};
 
 use crate::{
-    commands::{CommandParamKind, CommandReturnSpec, CommandSet, CommandSpec, DeclRegistry},
+    commands::{
+        CommandParamKind, CommandReturnSpec, CommandSet, CommandSpec, DeclRegistry, TypeNames,
+    },
     core::inputmap::IntentCatalog,
+    error::Result,
     input::RouteTraceKind,
     runtime::{NoticeLevel, NoticeSource},
     script::FixtureInfo,
@@ -92,24 +95,24 @@ fn command_params_sig(spec: &CommandSpec) -> declaration::FunctionSignature {
 ///
 /// Returns the binding action union.
 pub(super) fn register_framework_declarations(
-    builder: &mut module::Builder,
+    registry: &mut DeclRegistry<'_>,
     actions: &IntentCatalog,
 ) -> declaration::Type {
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "Point",
         declaration::Type::table([
             declaration::Field::new("x", declaration::Type::Number),
             declaration::Field::new("y", declaration::Type::Number),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "Size",
         declaration::Type::table([
             declaration::Field::new("w", declaration::Type::Number).doc("Width in cells."),
             declaration::Field::new("h", declaration::Type::Number).doc("Height in cells."),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "Rect",
         declaration::Type::table([
             declaration::Field::new("x", declaration::Type::Number)
@@ -120,18 +123,18 @@ pub(super) fn register_framework_declarations(
             declaration::Field::new("h", declaration::Type::Number).doc("Height in cells."),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "NodeIdentity",
         declaration::Type::table([
             declaration::Field::new("scope", declaration::Type::named("NodeId")),
             declaration::Field::new("key", declaration::Type::String),
         ]),
     ));
-    builder.alias(
+    registry.framework_alias(
         declaration::Alias::new("NodeInfo", declaration::Type::table(node_info_fields()))
             .doc("Summary information for a node in the widget tree."),
     );
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "CommandTarget",
         declaration::Type::table([
             declaration::Field::new(
@@ -142,7 +145,7 @@ pub(super) fn register_framework_declarations(
                 .doc("Required for exact and from; omitted for focus."),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "CommandTargetInfo",
         declaration::Type::table([
             declaration::Field::new(
@@ -152,7 +155,7 @@ pub(super) fn register_framework_declarations(
             declaration::Field::new("node", declaration::Type::named("NodeId").optional()),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "BindOptions",
         declaration::Type::table([
             declaration::Field::new("description", declaration::Type::String)
@@ -176,8 +179,8 @@ pub(super) fn register_framework_declarations(
                 .doc("Use the global tier. A global binding cannot name a mode."),
         ]),
     ));
-    let action_type = register_action_type(builder, actions);
-    builder.alias(
+    let action_type = register_action_type(registry, actions);
+    registry.framework_alias(
         declaration::Alias::new(
             "KeymapEntry",
             declaration::Type::table([
@@ -212,7 +215,7 @@ pub(super) fn register_framework_declarations(
         )
         .doc("One keymap entry. An entry needs `key`, `mouse`, or both."),
     );
-    builder.alias(
+    registry.framework_alias(
         declaration::Alias::new(
             "Keymap",
             declaration::Type::table_with_indexer(
@@ -239,7 +242,7 @@ pub(super) fn register_framework_declarations(
         )
         .doc("Binding options in the named fields, and one KeymapEntry per array item."),
     );
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "UnbindSelector",
         declaration::Type::table([
             declaration::Field::new("mode", declaration::Type::String.optional())
@@ -248,15 +251,15 @@ pub(super) fn register_framework_declarations(
                 .doc("Optional exact path filter to match."),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "CursorShape",
         declaration::Type::literals(["block", "underline"]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "CursorMotion",
         declaration::Type::literals(["steady", "blink", "pulse"]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "CursorLook",
         declaration::Type::table([
             declaration::Field::new("shape", declaration::Type::named("CursorShape").optional()),
@@ -268,7 +271,7 @@ pub(super) fn register_framework_declarations(
             ),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "CursorInfo",
         declaration::Type::table([
             declaration::Field::new("node", declaration::Type::named("NodeId"))
@@ -285,7 +288,7 @@ pub(super) fn register_framework_declarations(
                 .doc("True for the cursor of the deepest focused node that declared one."),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "MotionOptions",
         declaration::Type::table([
             declaration::Field::new("enabled", declaration::Type::Boolean.optional())
@@ -298,11 +301,11 @@ pub(super) fn register_framework_declarations(
                 .doc("Milliseconds without input after which the cursor stops blinking."),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "MouseSpec",
         declaration::Type::String,
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "FixtureInfo",
         declaration::Type::table([
             declaration::Field::new("name", declaration::Type::String)
@@ -311,16 +314,16 @@ pub(super) fn register_framework_declarations(
                 .doc("Human-readable description of the state the fixture creates."),
         ]),
     ));
-    register_binding_info(builder);
-    register_command_info(builder);
-    register_observation_info(builder);
+    register_binding_info(registry);
+    register_command_info(registry);
+    register_observation_info(registry);
     action_type
 }
 
 /// Register `IntentName` for the catalog's actions, and return the binding
 /// action union.
 fn register_action_type(
-    builder: &mut module::Builder,
+    registry: &mut DeclRegistry<'_>,
     actions: &IntentCatalog,
 ) -> declaration::Type {
     let mut doc = String::from(
@@ -331,7 +334,7 @@ fn register_action_type(
         doc.push_str(&format!("\n`{name}`: {description}"));
     }
     let literals = actions.iter().map(|(name, _)| name).collect::<Vec<_>>();
-    builder.alias(
+    registry.framework_alias(
         declaration::Alias::new("IntentName", declaration::Type::literals(literals)).doc(doc),
     );
     declaration::Type::union([
@@ -370,8 +373,8 @@ fn action_field() -> declaration::Field {
 }
 
 /// Register the active-binding discovery record.
-fn register_binding_info(builder: &mut module::Builder) {
-    builder.alias(declaration::Alias::new(
+fn register_binding_info(registry: &mut DeclRegistry<'_>) {
+    registry.framework_alias(declaration::Alias::new(
         "BindingInfo",
         declaration::Type::table([
             declaration::Field::new("id", declaration::Type::Number)
@@ -409,8 +412,8 @@ fn register_binding_info(builder: &mut module::Builder) {
 }
 
 /// Register command discovery records.
-fn register_command_info(builder: &mut module::Builder) {
-    builder.alias(declaration::Alias::new(
+fn register_command_info(registry: &mut DeclRegistry<'_>) {
+    registry.framework_alias(declaration::Alias::new(
         "CommandParamInfo",
         declaration::Type::table([
             declaration::Field::new("name", declaration::Type::String)
@@ -446,16 +449,16 @@ fn register_command_info(builder: &mut module::Builder) {
         declaration::Field::new("ret_doc", declaration::Type::String.optional()),
     ];
     fields.extend(command_availability_fields());
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "CommandInfo",
         declaration::Type::table(fields),
     ));
 }
 
 /// Register observation and diagnostics records.
-fn register_observation_info(builder: &mut module::Builder) {
-    register_snapshot_info(builder);
-    builder.alias(declaration::Alias::new(
+fn register_observation_info(registry: &mut DeclRegistry<'_>) {
+    register_snapshot_info(registry);
+    registry.framework_alias(declaration::Alias::new(
         "ScreenCell",
         declaration::Type::table([
             declaration::Field::new("x", declaration::Type::Number),
@@ -472,7 +475,7 @@ fn register_observation_info(builder: &mut module::Builder) {
                 .doc("True when this cell continues a wide grapheme."),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "CaptureStyle",
         declaration::Type::table([
             declaration::Field::new("fg", declaration::Type::String)
@@ -483,7 +486,7 @@ fn register_observation_info(builder: &mut module::Builder) {
                 .doc("Text attributes such as bold or underline, absent when none is on."),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "CaptureRun",
         declaration::Type::table([
             declaration::Field::new("text", declaration::Type::String).doc("Text in one style."),
@@ -493,7 +496,7 @@ fn register_observation_info(builder: &mut module::Builder) {
                 .doc("Cells that the run covers. A wide grapheme covers two."),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "ScreenCapture",
         declaration::Type::table([
             declaration::Field::new("width", declaration::Type::Number).doc("Width in cells."),
@@ -507,7 +510,7 @@ fn register_observation_info(builder: &mut module::Builder) {
             .doc("The runs of each row, top to bottom. The runs of a row fill its width."),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "RouteTraceEntry",
         declaration::Type::table([
             declaration::Field::new(
@@ -521,11 +524,11 @@ fn register_observation_info(builder: &mut module::Builder) {
             declaration::Field::new("detail", declaration::Type::String),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "NoticeLevel",
         declaration::Type::literals(NoticeLevel::ALL.map(NoticeLevel::label)),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "Notice",
         declaration::Type::table([
             declaration::Field::new("id", declaration::Type::Number)
@@ -550,7 +553,7 @@ fn register_observation_info(builder: &mut module::Builder) {
                 .doc("Node the binding, handler, or poll of a caught failure ran on, when known."),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "NotifyOptions",
         declaration::Type::table([
             declaration::Field::new("level", declaration::Type::named("NoticeLevel").optional())
@@ -561,7 +564,7 @@ fn register_observation_info(builder: &mut module::Builder) {
             ),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "AvailableBinding",
         declaration::Type::table([
             declaration::Field::new("id", declaration::Type::Number)
@@ -605,7 +608,7 @@ fn register_observation_info(builder: &mut module::Builder) {
                 .doc("Diagnostic source when available."),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "BindingSnapshot",
         declaration::Type::table([
             declaration::Field::new("focus", declaration::Type::named("NodeId")),
@@ -632,7 +635,7 @@ fn register_observation_info(builder: &mut module::Builder) {
             ),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "KeyExpectation",
         declaration::Type::table([
             declaration::Field::new(
@@ -651,7 +654,7 @@ fn register_observation_info(builder: &mut module::Builder) {
                 .doc("Required when kind is binding or transient."),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "StepBinding",
         declaration::Type::table([
             declaration::Field::new("id", declaration::Type::Number)
@@ -660,7 +663,7 @@ fn register_observation_info(builder: &mut module::Builder) {
             phase_field(),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "KeyRouteStep",
         declaration::Type::table([
             declaration::Field::new("node", declaration::Type::named("NodeId")),
@@ -674,7 +677,7 @@ fn register_observation_info(builder: &mut module::Builder) {
                 .doc("Whether the node's widget accepts the key."),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "KeyRouteOutcome",
         declaration::Type::table([
             declaration::Field::new(
@@ -705,7 +708,7 @@ fn register_observation_info(builder: &mut module::Builder) {
             .doc("Phase of the winning binding."),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "KeyRouteExplanation",
         declaration::Type::table([
             declaration::Field::new("key", declaration::Type::String),
@@ -715,14 +718,14 @@ fn register_observation_info(builder: &mut module::Builder) {
             declaration::Field::new("outcome", declaration::Type::named("KeyRouteOutcome")),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "ScriptAssertionInfo",
         declaration::Type::table([
             declaration::Field::new("passed", declaration::Type::Boolean),
             declaration::Field::new("message", declaration::Type::String),
         ]),
     ));
-    builder.alias(declaration::Alias::new(
+    registry.framework_alias(declaration::Alias::new(
         "ScriptJournalEntry",
         declaration::Type::table([
             declaration::Field::new("id", declaration::Type::Number).doc("Monotonic journal id."),
@@ -745,16 +748,16 @@ fn register_observation_info(builder: &mut module::Builder) {
 }
 
 /// Declare detached frame records with explicit display and clipping semantics.
-fn register_snapshot_info(builder: &mut module::Builder) {
+fn register_snapshot_info(registry: &mut DeclRegistry<'_>) {
     use declaration::{Alias, Field, Type};
-    builder.alias(Alias::new(
+    registry.framework_alias(Alias::new(
         "SemanticActionStatus",
         Type::table([
             Field::new("kind", Type::literals(["enabled", "disabled"])),
             Field::new("reason", Type::String.optional()),
         ]),
     ));
-    builder.alias(Alias::new(
+    registry.framework_alias(Alias::new(
         "WidgetSemantics",
         Type::table([
             Field::new("role", Type::String.optional()),
@@ -769,7 +772,7 @@ fn register_snapshot_info(builder: &mut module::Builder) {
             ),
         ]),
     ));
-    builder.alias(Alias::new(
+    registry.framework_alias(Alias::new(
         "NodeSnapshot",
         Type::table([
             Field::new("id", Type::named("NodeId")),
@@ -788,7 +791,7 @@ fn register_snapshot_info(builder: &mut module::Builder) {
             Field::new("semantics", Type::named("WidgetSemantics")),
         ]),
     ));
-    builder.alias(Alias::new(
+    registry.framework_alias(Alias::new(
         "FrameSnapshot",
         Type::table([
             Field::new("frame_id", Type::Number),
@@ -805,18 +808,33 @@ fn register_snapshot_info(builder: &mut module::Builder) {
 /// Add command-owned declaration dependencies to a generated owner module.
 pub(super) fn register_owner_dependencies(
     builder: &mut module::Builder,
+    names: &mut TypeNames,
     specs: &[&'static CommandSpec],
 ) {
-    register_dependencies(DeclRegistry::native_module(builder), specs);
+    register_dependencies(DeclRegistry::native_module(builder, names), specs);
 }
 
 /// Reference the declaration dependencies of commands that another module
 /// declares.
 pub(super) fn register_extern_dependencies(
     builder: &mut module::Builder,
+    names: &mut TypeNames,
     specs: &[&'static CommandSpec],
 ) {
-    register_dependencies(DeclRegistry::extern_module(builder), specs);
+    register_dependencies(DeclRegistry::extern_module(builder, names), specs);
+}
+
+/// Claim the name of every type that a command takes or returns, and fail when
+/// two types have one name.
+///
+/// The definitions of one command agree on the names of its types, but each
+/// widget type can mean another Rust type by a name, so this reads them all.
+pub(super) fn claim_type_names(names: &mut TypeNames, commands: &CommandSet) -> Result<()> {
+    let mut discarded = module::Builder::new("types");
+    let mut specs: Vec<_> = commands.iter().map(|(_, spec)| spec).collect();
+    specs.extend(commands.definitions());
+    register_extern_dependencies(&mut discarded, names, &specs);
+    names.check()
 }
 
 /// Walk the parameter and return types of commands into a registry.

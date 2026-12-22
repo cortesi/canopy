@@ -40,7 +40,7 @@ pub use super::{
 };
 use crate::{
     Canopy, ChangeOutcome, NodeId, commands,
-    commands::{ArgValue, CommandArgs, CommandSet, CommandSpec},
+    commands::{ArgValue, CommandArgs, CommandSet, CommandSpec, TypeNames},
     core::{
         Core,
         context::{CoreContext, CoreViewContext, FocusScope},
@@ -787,9 +787,15 @@ impl LuauHost {
                 "Luau API finalization is already active or complete".into(),
             ));
         }
-        let mut modules = vec![build_base_module(actions)?];
-        modules.extend(build_owner_modules(commands, default_binding_owners)?);
-        modules.push(build_command_module(commands)?);
+        let mut names = TypeNames::default();
+        let mut modules = vec![build_base_module(&mut names, actions)?];
+        defs::claim_type_names(&mut names, commands)?;
+        modules.extend(build_owner_modules(
+            &mut names,
+            commands,
+            default_binding_owners,
+        )?);
+        modules.push(build_command_module(&mut names, commands)?);
         let definitions = defs::render_definitions(&modules, fixtures);
 
         let mut builder = Surface::builder();

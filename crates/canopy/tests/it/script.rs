@@ -5,7 +5,7 @@ mod tests {
     use std::{cell::Cell, fs, path::Path, rc::Rc};
 
     use canopy::{
-        Canopy, CanopyBuilder, CommandArg, Context, EventOutcome, NodeId, Register, Setup,
+        Canopy, CanopyBuilder, Context, EventOutcome, NodeId, Register, ScriptRecord, Setup,
         ViewContext, Widget,
         commands::ArgValue,
         derive_commands,
@@ -21,7 +21,6 @@ mod tests {
         script::{EvalRequest, ScriptOrigin, ScriptTrust},
         testing::{backend::TestRender, harness::Harness},
     };
-    use serde::{Deserialize, Serialize};
     use tempfile::TempDir;
 
     struct ApiLeaf {
@@ -1146,14 +1145,14 @@ mod tests {
     }
 
     /// Payload used to prove structural command argument declarations.
-    #[derive(Debug, Clone, Serialize, Deserialize, CommandArg)]
+    #[derive(Debug, Clone, ScriptRecord)]
     struct Payload {
-        /// Count carried through serde conversion.
+        /// Count that the test reads back.
         count: usize,
     }
 
     /// Self-referential payload used to prove declaration recursion terminates.
-    #[derive(Debug, Clone, Serialize, Deserialize, CommandArg)]
+    #[derive(Debug, Clone, ScriptRecord)]
     struct TreePayload {
         /// Node label.
         label: String,

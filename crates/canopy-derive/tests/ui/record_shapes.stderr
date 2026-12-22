@@ -1,0 +1,53 @@
+error: a script record takes no type parameter, lifetime, or constant, because its name stands for one Luau type
+ --> tests/ui/record_shapes.rs:4:15
+  |
+4 | struct Generic<T> {
+  |               ^^^
+
+error: a script record takes no type parameter, lifetime, or constant, because its name stands for one Luau type
+ --> tests/ui/record_shapes.rs:9:16
+  |
+9 | struct Borrowed<'a> {
+  |                ^^^^
+
+error: a script record needs named fields, which name the fields of its table
+  --> tests/ui/record_shapes.rs:14:8
+   |
+14 | struct Tuple(u32);
+   |        ^^^^^
+
+error: a script record needs named fields, which name the fields of its table
+  --> tests/ui/record_shapes.rs:17:8
+   |
+17 | struct Unit;
+   |        ^^^^
+
+error: a script record needs at least one field
+  --> tests/ui/record_shapes.rs:20:8
+   |
+20 | struct Empty {}
+   |        ^^^^^
+
+error: `ScriptRecord` can only be derived for a struct
+  --> tests/ui/record_shapes.rs:23:6
+   |
+23 | enum Choice {
+   |      ^^^^^^
+
+error: a field takes only `#[script(default)]`
+  --> tests/ui/record_shapes.rs:29:14
+   |
+29 |     #[script(rename = "other")]
+   |              ^^^^^^
+
+error: `default` is given twice
+  --> tests/ui/record_shapes.rs:35:23
+   |
+35 |     #[script(default, default)]
+   |                       ^^^^^^^
+
+error: a `script` attribute goes on a field of the record
+  --> tests/ui/record_shapes.rs:40:1
+   |
+40 | #[script(default)]
+   | ^^^^^^^^^^^^^^^^^^

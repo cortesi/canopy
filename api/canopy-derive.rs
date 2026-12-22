@@ -7,13 +7,6 @@
 
 //! Proc-macro support for canopy commands and nodes.
 
-/// Derive command record support for a named-field struct.
-///
-/// This emits `CommandArg`, `CommandType`, and `ToArgValue` implementations.
-/// The struct must also derive or implement both `serde::Serialize` and
-/// `serde::Deserialize` so command arguments can cross the scripting bridge.
-#[proc_macro_derive(CommandArg)]
-pub fn CommandArg(input: proc_macro::TokenStream) -> proc_macro::TokenStream {}
 /// Derive command conversions for a fieldless enum.
 ///
 /// This emits `CommandType`, `ToArgValue`, and `FromArgValue`
@@ -22,6 +15,22 @@ pub fn CommandArg(input: proc_macro::TokenStream) -> proc_macro::TokenStream {}
 /// type. Parsing accepts that name in any ASCII case.
 #[proc_macro_derive(CommandEnum)]
 pub fn CommandEnum(input: proc_macro::TokenStream) -> proc_macro::TokenStream {}
+/// Make a struct a record that scripts read and write.
+///
+/// The derive implements `ToArgValue`, `FromArgValue`, and `CommandType` of
+/// `canopy::commands`, which each field needs too. The Luau type has the name
+/// and the documentation of the struct and of its fields. Two types of one name
+/// fail the build of an application whose commands use both.
+///
+/// - An `Option` field may be absent or nil, and so may an `ArgValue` field.
+/// - `#[script(default)]` lets a field be absent or nil, and then takes
+///   `Default::default()`. Luau shows it as optional.
+/// - Any other field is required. A field that the struct does not have is an
+///   error.
+///
+/// The struct needs named fields, and takes no generic parameter.
+#[proc_macro_derive(ScriptRecord, attributes(script))]
+pub fn ScriptRecord(input: proc_macro::TokenStream) -> proc_macro::TokenStream {}
 /// Mark a method as a command inside an impl using `#[derive_commands]`.
 ///
 /// The outer macro consumes this attribute. Using `#[command]` on its own is

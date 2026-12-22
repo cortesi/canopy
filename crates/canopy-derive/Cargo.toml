@@ -4,7 +4,7 @@ version = "0.1.0"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Derive macros for Canopy commands and command arguments"
+description = "Derive macros for Canopy commands, records, and enums"
 
 [lib]
 proc-macro = true
@@ -20,7 +20,6 @@ convert_case.workspace = true
 canopy = { workspace = true, features = ["testing"] }
 pretty_assertions = "1.4.1"
 trybuild.workspace = true
-serde.workspace = true
 
 [lints]
 workspace = true

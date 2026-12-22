@@ -1,10 +1,10 @@
-//! Compile-time contracts for generated command calls, eligibility hooks, and
-//! intent names.
+//! Compile-time contracts for generated command calls, eligibility hooks,
+//! script records, and intent names.
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn command_and_intent_types() {
+    fn command_record_and_intent_types() {
         let cases = trybuild::TestCases::new();
         cases.compile_fail("tests/ui/typed_call_wrong_type.rs");
         cases.compile_fail("tests/ui/status_mutable_receiver.rs");
@@ -15,6 +15,7 @@ mod tests {
         cases.compile_fail("tests/ui/private_command_builders.rs");
         cases.compile_fail("tests/ui/derive_commands_arguments.rs");
         cases.compile_fail("tests/ui/two_command_attributes.rs");
+        cases.compile_fail("tests/ui/record_shapes.rs");
         cases.compile_fail("tests/ui/malformed_intent_name.rs");
         cases.pass("tests/ui/shadowed_canopy.rs");
     }

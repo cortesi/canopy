@@ -32,6 +32,7 @@ use super::{
     with_current_canopy,
 };
 use crate::{
+    commands::{DeclRegistry, TypeNames},
     core::{context::matching_nodes, inputmap::IntentCatalog},
     geom::PointI32,
     input::{BindingId, BindingTarget, KeyExpectation},
@@ -2375,22 +2376,28 @@ fn host_fixtures<'s>(
     host_value(scope, |canopy, _| Ok(fixtures_to_arg(canopy)))
 }
 
-/// Build the declaration-coupled base Canopy module.
-pub(super) fn build_base_module(actions: &IntentCatalog) -> Result<Arc<dyn NativeModule>> {
+/// Build the declaration-coupled base Canopy module, and keep the names of its
+/// types in `names`.
+pub(super) fn build_base_module(
+    names: &mut TypeNames,
+    actions: &IntentCatalog,
+) -> Result<Arc<dyn NativeModule>> {
     let mut builder = module::Builder::new("canopy");
-    let action_type = defs::register_framework_declarations(&mut builder, actions);
-    builder.host_type(
-        commands::declaration::Class::new("NodeId"),
-        Arc::new(node_handle_type()),
+    let action_type = defs::register_framework_declarations(
+        &mut DeclRegistry::native_module(&mut builder, names),
+        actions,
     );
-    builder.host_type(
-        commands::declaration::Class::new("CommandCall"),
-        Arc::new(display_type::<ScriptCommandCall>("CommandCall")),
-    );
-    builder.host_type(
-        commands::declaration::Class::new("MenuAction"),
-        Arc::new(display_type::<ScriptMenu>("MenuAction")),
-    );
+    for (name, host_type) in [
+        ("NodeId", node_handle_type()),
+        (
+            "CommandCall",
+            display_type::<ScriptCommandCall>("CommandCall"),
+        ),
+        ("MenuAction", display_type::<ScriptMenu>("MenuAction")),
+    ] {
+        names.reserve(name);
+        builder.host_type(commands::declaration::Class::new(name), Arc::new(host_type));
+    }
     base_api::register(&mut builder, &action_type);
     builder.build().map_err(|error| {
         error::Error::script(format!("building base script module failed: {error}"))
@@ -2415,7 +2422,10 @@ pub(super) const COMMAND_GLOBAL: &str = "command";
 /// The constructors of each owner live in a hidden table. A trusted source
 /// value assembles the `command` global from those tables, so the rendered
 /// declaration is one table of owner tables.
-pub(super) fn build_command_module(commands: &CommandSet) -> Result<Arc<dyn NativeModule>> {
+pub(super) fn build_command_module(
+    names: &mut TypeNames,
+    commands: &CommandSet,
+) -> Result<Arc<dyn NativeModule>> {
     use commands::declaration::{Field, Type};
 
     let mut builder = module::Builder::new(COMMAND_GLOBAL);
@@ -2432,7 +2442,7 @@ pub(super) fn build_command_module(commands: &CommandSet) -> Result<Arc<dyn Nati
                 "owner `{owner}` collides with the reserved `{COMMAND_GLOBAL}` global"
             )));
         }
-        defs::register_extern_dependencies(&mut builder, &specs);
+        defs::register_extern_dependencies(&mut builder, names, &specs);
         let hidden = format!("{COMMAND_GLOBAL}.{global_name}");
         let mut fields = Vec::new();
         for spec in specs {
@@ -2496,6 +2506,7 @@ pub(super) fn build_command_module(commands: &CommandSet) -> Result<Arc<dyn Nati
 
 /// Build declaration-coupled per-owner command modules for the surface.
 pub(super) fn build_owner_modules(
+    names: &mut TypeNames,
     commands: &CommandSet,
     default_binding_owners: &BTreeSet<String>,
 ) -> Result<Vec<Arc<dyn NativeModule>>> {
@@ -2503,7 +2514,7 @@ pub(super) fn build_owner_modules(
     for (owner, specs) in defs::owner_command_specs(commands, default_binding_owners) {
         let global_name = luau_global_owner_name(&owner);
         let mut builder = module::Builder::new(global_name.clone());
-        defs::register_owner_dependencies(&mut builder, &specs);
+        defs::register_owner_dependencies(&mut builder, names, &specs);
         for spec in specs {
             let mut binding = Binding::library(
                 global_name.clone(),

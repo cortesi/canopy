@@ -15,7 +15,6 @@ mod tests {
     };
     use canopy_derive::derive_commands;
     use pretty_assertions::assert_eq;
-    use serde::de::DeserializeOwned;
 
     /// Build an application with no registrations.
     fn app() -> Canopy {
@@ -36,30 +35,19 @@ mod tests {
         app().with_root_view(f)
     }
 
-    #[derive(serde::Serialize, serde::Deserialize, canopy_derive::CommandArg)]
-    struct TreeArgument {
+    #[derive(canopy_derive::ScriptRecord)]
+    struct TreeRecord {
         label: String,
         children: Vec<Self>,
     }
 
-    #[derive(serde::Serialize, serde::Deserialize, canopy_derive::CommandArg)]
-    #[serde(bound = "T: serde::Serialize + serde::de::DeserializeOwned")]
-    struct GenericArgument<T>
-    where
-        T: serde::Serialize + DeserializeOwned + 'static,
-    {
-        value: T,
-    }
-
     #[test]
-    fn command_arg_encodes_structural_recursive_and_generic_values() {
-        use std::collections::BTreeMap;
-
+    fn a_record_encodes_a_recursive_value() {
         use canopy::commands::ToArgValue;
 
-        let tree = TreeArgument {
+        let tree = TreeRecord {
             label: "root".into(),
-            children: vec![TreeArgument {
+            children: vec![TreeRecord {
                 label: "child".into(),
                 children: vec![],
             }],
@@ -77,10 +65,6 @@ mod tests {
             panic!("expected child record");
         };
         assert_eq!(child["label"], ArgValue::String("child".into()));
-        assert_eq!(
-            GenericArgument { value: 7i64 }.to_arg_value(),
-            ArgValue::Map(BTreeMap::from([("value".into(), ArgValue::Int(7))])),
-        );
     }
 
     struct Opaque {}

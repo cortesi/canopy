@@ -248,7 +248,7 @@ impl ParamMeta {
             let #ident: #ty = match #lookup {
                 Some(value) => {
                     <#ty as ::canopy::commands::FromArgValue>::from_arg_value(value)
-                        .map_err(|err| err.with_param(#name))?
+                        .map_err(|err| err.at(#name))?
                 }
                 None => #missing,
             };

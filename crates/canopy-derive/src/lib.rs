@@ -7,10 +7,12 @@ mod codegen;
 mod model;
 /// Parsing support for `derive_commands`.
 mod parse;
+/// Expansion of the record derive.
+mod record;
 
 use convert_case::{Case, Casing};
 use quote::quote;
-use syn::{Attribute, Fields, ItemImpl, Result, parse_macro_input, parse_quote};
+use syn::{ItemImpl, Result, parse_macro_input};
 
 /// Generate command metadata and wrappers for `#[command]` methods in an impl
 /// block.
@@ -72,137 +74,26 @@ pub fn command(
     .into()
 }
 
-/// Derive command record support for a named-field struct.
+/// Make a struct a record that scripts read and write.
 ///
-/// This emits `CommandArg`, `CommandType`, and `ToArgValue` implementations.
-/// The struct must also derive or implement both `serde::Serialize` and
-/// `serde::Deserialize` so command arguments can cross the scripting bridge.
-#[proc_macro_derive(CommandArg)]
-pub fn derive_command_arg(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+/// The derive implements `ToArgValue`, `FromArgValue`, and `CommandType` of
+/// `canopy::commands`, which each field needs too. The Luau type has the name
+/// and the documentation of the struct and of its fields. Two types of one name
+/// fail the build of an application whose commands use both.
+///
+/// - An `Option` field may be absent or nil, and so may an `ArgValue` field.
+/// - `#[script(default)]` lets a field be absent or nil, and then takes
+///   `Default::default()`. Luau shows it as optional.
+/// - Any other field is required. A field that the struct does not have is an
+///   error.
+///
+/// The struct needs named fields, and takes no generic parameter.
+#[proc_macro_derive(ScriptRecord, attributes(script))]
+pub fn derive_script_record(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = parse_macro_input!(input as syn::DeriveInput);
-    match expand_command_arg(&input) {
+    match record::expand(&input) {
         Ok(tokens) => tokens.into(),
         Err(error) => error.to_compile_error().into(),
-    }
-}
-
-/// Expand the `CommandArg` derive for one input.
-fn expand_command_arg(input: &syn::DeriveInput) -> Result<proc_macro2::TokenStream> {
-    let ident = &input.ident;
-    let type_name = syn::LitStr::new(&ident.to_string(), ident.span());
-    let type_doc = doc_tokens(&input.attrs);
-    let fields = match &input.data {
-        syn::Data::Struct(data) => match &data.fields {
-            Fields::Named(fields) => &fields.named,
-            _ => {
-                return Err(syn::Error::new_spanned(
-                    ident,
-                    "CommandArg only supports named-field structs",
-                ));
-            }
-        },
-        _ => {
-            return Err(syn::Error::new_spanned(
-                ident,
-                "CommandArg can only be derived for structs",
-            ));
-        }
-    };
-    let mut field_tokens = Vec::new();
-    let mut command_bounds = Vec::new();
-    let mut value_bounds = Vec::new();
-    for field in fields {
-        let Some(ident) = &field.ident else {
-            return Err(syn::Error::new_spanned(
-                field,
-                "CommandArg only supports named-field structs",
-            ));
-        };
-        let name = ident.to_string();
-        let name = syn::LitStr::new(&name, ident.span());
-        let ty = &field.ty;
-        let doc = doc_tokens(&field.attrs);
-        field_tokens.push(quote! {
-            ::canopy::commands::declaration::Field::new(
-                #name,
-                <#ty as ::canopy::commands::CommandType>::luau_ty(),
-            )
-            #doc
-        });
-        command_bounds.push(parse_quote!(#ty: ::canopy::commands::CommandType));
-        value_bounds.push(parse_quote!(#ty: ::canopy::commands::ToArgValue));
-    }
-    let generics = bounded_generics(&input.generics, command_bounds);
-    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
-    let value_generics = bounded_generics(&input.generics, value_bounds);
-    let (value_impl_generics, value_ty_generics, value_where_clause) =
-        value_generics.split_for_impl();
-    let value_fields = fields.iter().map(|field| {
-        let ident = field.ident.as_ref().expect("named struct field");
-        let name = ident.to_string();
-        quote! { (#name.to_string(), ::canopy::commands::ToArgValue::to_arg_value(self.#ident)) }
-    });
-
-    let field_decl_regs = fields.iter().map(|field| {
-        let ty = &field.ty;
-        quote! { <#ty as ::canopy::commands::CommandType>::luau_decls(registry); }
-    });
-
-    Ok(quote! {
-        impl #value_impl_generics ::canopy::commands::ToArgValue for #ident #value_ty_generics #value_where_clause {
-            fn to_arg_value(self) -> ::canopy::commands::ArgValue {
-                ::canopy::commands::ArgValue::Map(::std::collections::BTreeMap::from([
-                    #(#value_fields),*
-                ]))
-            }
-        }
-
-        impl #impl_generics ::canopy::commands::CommandArg for #ident #ty_generics #where_clause {}
-
-        impl #impl_generics ::canopy::commands::CommandType for #ident #ty_generics #where_clause {
-            fn luau_ty() -> ::canopy::commands::declaration::Type {
-                ::canopy::commands::declaration::Type::named(#type_name)
-            }
-
-            fn luau_decls(registry: &mut ::canopy::commands::DeclRegistry<'_>) {
-                if !registry.begin(#type_name) {
-                    return;
-                }
-                #(#field_decl_regs)*
-                registry.alias(
-                    ::canopy::commands::declaration::Alias::new(
-                        #type_name,
-                        ::canopy::commands::declaration::Type::table([#(#field_tokens),*]),
-                    )
-                    #type_doc,
-                );
-            }
-        }
-    })
-}
-
-/// Clone generics, adding the provided predicates only when the input is
-/// generic.
-///
-/// Field-type bounds are only needed to propagate generic parameters; for
-/// concrete structs they would turn self-referential fields into cyclic trait
-/// obligations, so they are omitted there.
-fn bounded_generics(
-    generics: &syn::Generics,
-    predicates: impl IntoIterator<Item = syn::WherePredicate>,
-) -> syn::Generics {
-    let mut bounded = generics.clone();
-    if !bounded.params.is_empty() {
-        bounded.make_where_clause().predicates.extend(predicates);
-    }
-    bounded
-}
-
-/// Render a doc-attachment token stream for declaration model items.
-fn doc_tokens(attrs: &[Attribute]) -> proc_macro2::TokenStream {
-    match parse::doc_string(attrs) {
-        Some(doc) => quote! { .doc(#doc) },
-        None => quote! {},
     }
 }
 
@@ -291,7 +182,7 @@ fn expand_command_enum(input: syn::DeriveInput) -> Result<proc_macro2::TokenStre
             }
 
             fn luau_decls(registry: &mut ::canopy::commands::DeclRegistry<'_>) {
-                if !registry.begin(#type_name) {
+                if !registry.begin(#type_name, ::std::any::type_name::<Self>()) {
                     return;
                 }
                 registry.alias(::canopy::commands::declaration::Alias::new(

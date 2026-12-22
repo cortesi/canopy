@@ -23,6 +23,8 @@ mod luau_check;
 mod node_render;
 /// Mount hook integration tests.
 mod on_mount;
+/// Records and enums that cross between Rust and Luau.
+mod records;
 /// Luau scripting framework and command integration tests.
 mod script;
 /// Callback completion and deferred teardown integration tests.

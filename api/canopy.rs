@@ -55,16 +55,13 @@ use std::{
     vec::IntoIter,
 };
 
-pub use canopy_derive::{CommandArg, CommandEnum, command, derive_commands};
+pub use canopy_derive::{CommandEnum, ScriptRecord, command, derive_commands};
 pub use canopy_geom as geom;
 use canopy_geom::{Line, Point, PointI32, Rect, RectI32, Size};
 use ruau::{RuntimeError, Type};
 use ruau_declaration::{Alias, Text};
 use schemars::JsonSchema;
-use serde_core::{
-    de::{Deserialize, DeserializeOwned},
-    ser::Serialize,
-};
+use serde_core::{de::Deserialize, ser::Serialize};
 use serde_json::Value;
 /// Mutable context available to widgets during event handling.
 ///
@@ -1004,10 +1001,6 @@ pub mod commands {
     //! Command definition and dispatch.
 
     pub use ruau::declaration;
-    /// Marker trait for serde-backed command arguments.
-    // Not dyn-compatible.
-    pub trait CommandArg: 'static + DeserializeOwned + Serialize {}
-
     /// The CommandNode trait is implemented by widgets to expose commands.
     pub trait CommandNode {
         /// Return a list of commands for this node, which all name one owner and
@@ -1066,9 +1059,12 @@ pub mod commands {
     impl<T: CommandType> CommandType for Vec<T> {}
 
     /// Convert an ArgValue into a typed value.
+    ///
+    /// Derive [`ScriptRecord`](crate::ScriptRecord) for a struct.
     // Not dyn-compatible.
     pub trait FromArgValue: Sized {
-        /// Decode the value from an ArgValue.
+        /// Decode the value from an ArgValue. An error of a value within another
+        /// names its place, which [`CommandError::at`] adds.
         fn from_arg_value(v: &ArgValue) -> Result<Self, CommandError>;
     }
 
@@ -1106,8 +1102,6 @@ pub mod commands {
 
     impl<T> FromArgValue for Option<T> where T: FromArgValue {}
 
-    impl<T> FromArgValue for T where T: crate::commands::CommandArg {}
-
     impl<T> FromArgValue for Vec<T> where T: FromArgValue {}
 
     /// A command parameter that Canopy supplies from the current event instead
@@ -1128,6 +1122,8 @@ pub mod commands {
     impl<T> Inject for Option<T> where T: Inject {}
 
     /// Convert a typed value into an ArgValue.
+    ///
+    /// Derive [`ScriptRecord`](crate::ScriptRecord) for a struct.
     pub trait ToArgValue {
         /// Encode the value as an ArgValue.
         fn to_arg_value(self) -> ArgValue;
@@ -1366,7 +1362,8 @@ pub mod commands {
         /// Type mismatch error.
         #[error("type mismatch for parameter `{param}`: expected {expected}, got {got}")]
         TypeMismatch {
-            /// Parameter name.
+            /// Path of the value: the parameter name, and the place in it, such as
+            /// `items[2].name`.
             param: String,
             /// Expected type.
             expected: &'static str,
@@ -1384,7 +1381,7 @@ pub mod commands {
         /// Conversion error.
         #[error("conversion error for parameter `{param}`: {message}")]
         Conversion {
-            /// Parameter name.
+            /// Path of the value, as in [`TypeMismatch`](Self::TypeMismatch).
             param: String,
             /// Error message.
             message: String,
@@ -1398,6 +1395,15 @@ pub mod commands {
     }
 
     impl CommandError {
+        /// Put `segment` in front of the path of the value that this error is
+        /// about, and return the error. An error about no value stays as it is.
+        ///
+        /// Each value that holds others adds the place of the one that failed: the
+        /// name of a field, or an index in brackets. So `at("name")`, then
+        /// `at("[2]")`, then `at("items")` gives the path `items[2].name`.
+        #[must_use]
+        pub fn at(self, segment: &str) -> Self;
+
         #[doc(hidden)]
         pub fn conversion(message: impl Into<String>) -> Self;
 
@@ -1408,10 +1414,6 @@ pub mod commands {
 
         #[doc(hidden)]
         pub fn type_mismatch(expected: &'static str, got: &ArgValue) -> Self;
-
-        #[doc(hidden)]
-        #[must_use]
-        pub fn with_param(self, param: &str) -> Self;
     }
 
     /// Identifier for a command.
@@ -1585,11 +1587,14 @@ pub mod commands {
         /// another module declares it.
         pub fn alias(&mut self, alias: Alias);
 
-        /// Claim a type name for registration.
+        /// Claim a type name for registration by the Rust type `rust`, which is its
+        /// [`type_name`].
         ///
         /// Returns false when the name is already in progress, in which case the
-        /// caller must skip both recursion and registration.
-        pub fn begin(&mut self, name: &str) -> bool;
+        /// caller must skip both recursion and registration. A name that another
+        /// Rust type has also returns false, and the build of the API then fails
+        /// with both types.
+        pub fn begin(&mut self, name: &str, rust: &'static str) -> bool;
 
         /// Registers an external type name.
         pub fn extern_ty(&mut self, name: impl Into<Text>);
@@ -1601,6 +1606,31 @@ pub mod commands {
         ctx: &mut dyn Context,
         args: &CommandArgs,
     ) -> Result<ArgValue, CommandError>;
+
+    /// The fields of the table that a derived record decodes from.
+    #[doc(hidden)]
+    pub struct RecordFields<'a> {/* private fields */}
+
+    impl<'a> RecordFields<'a> {
+        /// Read `value` as the table of the record named `record`, which has the
+        /// fields `names` and no other.
+        ///
+        /// A script writes an empty table and an empty list alike, so an empty
+        /// array is a table with no field.
+        pub fn new(
+            record: &'static str,
+            names: &[&str],
+            value: &'a ArgValue,
+        ) -> Result<Self, CommandError>;
+
+        /// Decode the field `name`, or take the default of its type when it is
+        /// absent or nil.
+        pub fn or_default<T: Default + FromArgValue>(&self, name: &str) -> Result<T, CommandError>;
+
+        /// Decode the field `name`. An absent field is nil, which only a type such
+        /// as `Option` takes.
+        pub fn required<T: FromArgValue>(&self, name: &str) -> Result<T, CommandError>;
+    }
 
     /// Read-only, erased command eligibility hook.
     ///

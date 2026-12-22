@@ -7,8 +7,8 @@ use std::{
 
 pub use ruau::declaration;
 use ruau::module;
-use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Map as JsonMap, Number as JsonNumber, Value as JsonValue};
+use serde::Serialize;
+use serde_json::{Number as JsonNumber, Value as JsonValue};
 
 use crate::{
     Context, NodeId, ViewContext,
@@ -65,19 +65,51 @@ impl ArgValue {
     ///
     /// Opaque `NodeId` values become descriptive tokens for reporting.
     pub fn to_external_json_value(&self) -> Result<JsonValue, CommandError> {
-        arg_value_to_json(self, NodeJson::Token)
+        Ok(match self {
+            Self::Null => JsonValue::Null,
+            Self::Bool(value) => JsonValue::Bool(*value),
+            Self::Int(value) => JsonValue::Number(JsonNumber::from(*value)),
+            Self::UInt(value) => JsonValue::Number(JsonNumber::from(*value)),
+            Self::Float(value) => JsonNumber::from_f64(*value)
+                .map(JsonValue::Number)
+                .ok_or_else(|| CommandError::conversion("float value is not finite"))?,
+            Self::String(value) => JsonValue::String(value.clone()),
+            Self::Node(id) => JsonValue::Object(
+                node_token_fields(*id)
+                    .into_iter()
+                    .map(|(key, value)| (key.to_string(), JsonValue::String(value)))
+                    .collect(),
+            ),
+            Self::Array(values) => JsonValue::Array(
+                values
+                    .iter()
+                    .map(Self::to_external_json_value)
+                    .collect::<Result<_, _>>()?,
+            ),
+            Self::Map(values) => JsonValue::Object(
+                values
+                    .iter()
+                    .map(|(key, value)| Ok((key.clone(), value.to_external_json_value()?)))
+                    .collect::<Result<_, CommandError>>()?,
+            ),
+        })
     }
 }
 
 /// Convert a typed value into an ArgValue.
+///
+/// Derive [`ScriptRecord`](crate::ScriptRecord) for a struct.
 pub trait ToArgValue {
     /// Encode the value as an ArgValue.
     fn to_arg_value(self) -> ArgValue;
 }
 
 /// Convert an ArgValue into a typed value.
+///
+/// Derive [`ScriptRecord`](crate::ScriptRecord) for a struct.
 pub trait FromArgValue: Sized {
-    /// Decode the value from an ArgValue.
+    /// Decode the value from an ArgValue. An error of a value within another
+    /// names its place, which [`CommandError::at`] adds.
     fn from_arg_value(v: &ArgValue) -> Result<Self, CommandError>;
 }
 
@@ -290,8 +322,11 @@ where
         match v {
             ArgValue::Array(values) => values
                 .iter()
-                .map(T::from_arg_value)
-                .collect::<Result<Self, _>>(),
+                .enumerate()
+                .map(|(index, value)| {
+                    T::from_arg_value(value).map_err(|error| error.at(&format!("[{}]", index + 1)))
+                })
+                .collect(),
             // A script writes an empty list as `{}`, which has no shape of its
             // own.
             ArgValue::Map(fields) if fields.is_empty() => Ok(Self::new()),
@@ -314,9 +349,6 @@ pub trait CommandType {
     /// Registers declaration items needed by this type.
     fn luau_decls(_registry: &mut DeclRegistry<'_>) {}
 }
-
-/// Marker trait for serde-backed command arguments.
-pub trait CommandArg: Serialize + DeserializeOwned + 'static {}
 
 impl CommandType for ArgValue {
     fn luau_ty() -> declaration::Type {
@@ -406,8 +438,12 @@ macro_rules! impl_string_map_args {
                     match v {
                         ArgValue::Map(values) => values
                             .iter()
-                            .map(|(k, v)| Ok((k.clone(), T::from_arg_value(v)?)))
-                            .collect::<Result<Self, _>>(),
+                            .map(|(k, v)| {
+                                let value = T::from_arg_value(v)
+                                    .map_err(|error| error.at(&format!("[{k:?}]")))?;
+                                Ok((k.clone(), value))
+                            })
+                            .collect(),
                         other => Err(CommandError::type_mismatch(stringify!($map), other)),
                     }
                 }
@@ -428,6 +464,46 @@ macro_rules! impl_string_map_args {
 
 impl_string_map_args!(BTreeMap, HashMap);
 
+/// The Rust type behind each Luau type name of one API.
+///
+/// The modules of an API share one name space, in which the last of two types
+/// with one name would hide the other.
+#[derive(Default)]
+pub(crate) struct TypeNames {
+    /// Rust type by Luau name.
+    owners: HashMap<String, &'static str>,
+    /// The first name that a second type asked for, with both types.
+    conflict: Option<(String, [&'static str; 2])>,
+}
+
+impl TypeNames {
+    /// Give `name` to the Rust type `rust`. Returns false when another type has
+    /// it.
+    fn claim(&mut self, name: &str, rust: &'static str) -> bool {
+        let owner = *self.owners.entry(name.to_string()).or_insert(rust);
+        if owner != rust {
+            self.conflict
+                .get_or_insert_with(|| (name.to_string(), [owner, rust]));
+        }
+        owner == rust
+    }
+
+    /// Keep `name` for a type that Canopy declares by hand.
+    pub(crate) fn reserve(&mut self, name: &str) {
+        self.claim(name, "the `canopy` module");
+    }
+
+    /// Fail when two types asked for one name.
+    pub(crate) fn check(&self) -> CoreResult<()> {
+        let Some((name, [first, second])) = &self.conflict else {
+            return Ok(());
+        };
+        Err(Error::script(format!(
+            "two types of the script API are named `{name}`: {first} and {second}"
+        )))
+    }
+}
+
 /// Registry for declaration items required by command argument and return
 /// types.
 ///
@@ -437,6 +513,8 @@ impl_string_map_args!(BTreeMap, HashMap);
 pub struct DeclRegistry<'a> {
     /// Declaration-coupled native-module builder.
     builder: &'a mut module::Builder,
+    /// The Rust type behind each name of the whole API.
+    names: &'a mut TypeNames,
     /// Names currently being declared during this registration pass.
     seen: HashSet<declaration::Text>,
     /// Register alias names as external types that another module declares.
@@ -445,9 +523,13 @@ pub struct DeclRegistry<'a> {
 
 impl<'a> DeclRegistry<'a> {
     /// Wrap a declaration-coupled native-module builder.
-    pub(crate) fn native_module(builder: &'a mut module::Builder) -> Self {
+    pub(crate) fn native_module(
+        builder: &'a mut module::Builder,
+        names: &'a mut TypeNames,
+    ) -> Self {
         Self {
             builder,
+            names,
             seen: HashSet::new(),
             extern_only: false,
         }
@@ -457,20 +539,33 @@ impl<'a> DeclRegistry<'a> {
     ///
     /// Every alias registers as an external type name, so the surface has one
     /// definition of each type.
-    pub(crate) fn extern_module(builder: &'a mut module::Builder) -> Self {
+    pub(crate) fn extern_module(
+        builder: &'a mut module::Builder,
+        names: &'a mut TypeNames,
+    ) -> Self {
         Self {
             builder,
+            names,
             seen: HashSet::new(),
             extern_only: true,
         }
     }
 
-    /// Claim a type name for registration.
+    /// Claim a type name for registration by the Rust type `rust`, which is its
+    /// [`type_name`].
     ///
     /// Returns false when the name is already in progress, in which case the
-    /// caller must skip both recursion and registration.
-    pub fn begin(&mut self, name: &str) -> bool {
-        self.seen.insert(name.to_string().into())
+    /// caller must skip both recursion and registration. A name that another
+    /// Rust type has also returns false, and the build of the API then fails
+    /// with both types.
+    pub fn begin(&mut self, name: &str, rust: &'static str) -> bool {
+        self.names.claim(name, rust) && self.seen.insert(name.to_string().into())
+    }
+
+    /// Registers an alias that Canopy declares by hand, and keeps its name.
+    pub(crate) fn framework_alias(&mut self, alias: declaration::Alias) {
+        self.names.reserve(&alias.name);
+        self.alias(alias);
     }
 
     /// Registers an alias declaration, or its name as an external type when
@@ -487,58 +582,6 @@ impl<'a> DeclRegistry<'a> {
     pub fn extern_ty(&mut self, name: impl Into<declaration::Text>) {
         self.builder.extern_ty(name.into().into_owned());
     }
-}
-
-/// Convert ArgValue into a JSON value for serde interop.
-fn arg_value_to_json(value: &ArgValue, node_json: NodeJson) -> Result<JsonValue, CommandError> {
-    Ok(match value {
-        ArgValue::Null => JsonValue::Null,
-        ArgValue::Bool(value) => JsonValue::Bool(*value),
-        ArgValue::Int(value) => JsonValue::Number(JsonNumber::from(*value)),
-        ArgValue::UInt(value) => JsonValue::Number(JsonNumber::from(*value)),
-        ArgValue::Float(value) => {
-            let Some(num) = serde_json::Number::from_f64(*value) else {
-                return Err(CommandError::conversion("float value is not finite"));
-            };
-            JsonValue::Number(num)
-        }
-        ArgValue::String(value) => JsonValue::String(value.clone()),
-        ArgValue::Node(id) => match node_json {
-            NodeJson::Reject => {
-                return Err(CommandError::conversion(
-                    "NodeId is not representable as JSON",
-                ));
-            }
-            NodeJson::Token => JsonValue::Object(
-                node_token_fields(*id)
-                    .into_iter()
-                    .map(|(key, value)| (key.to_string(), JsonValue::String(value)))
-                    .collect(),
-            ),
-        },
-        ArgValue::Array(values) => JsonValue::Array(
-            values
-                .iter()
-                .map(|value| arg_value_to_json(value, node_json))
-                .collect::<Result<Vec<_>, _>>()?,
-        ),
-        ArgValue::Map(values) => {
-            let mut map = JsonMap::new();
-            for (key, value) in values {
-                map.insert(key.clone(), arg_value_to_json(value, node_json)?);
-            }
-            JsonValue::Object(map)
-        }
-    })
-}
-
-/// Node-handle rendering mode for JSON conversion.
-#[derive(Clone, Copy)]
-enum NodeJson {
-    /// Reject node handles for serde-compatible conversion.
-    Reject,
-    /// Render node handles as opaque reporting tokens.
-    Token,
 }
 
 /// Render the external automation token for a node handle.
@@ -592,16 +635,6 @@ pub(crate) fn serde_to_arg_value(value: impl Serialize) -> Result<ArgValue, Comm
     let value =
         serde_json::to_value(value).map_err(|err| CommandError::conversion(err.to_string()))?;
     json_to_arg_value(value)
-}
-
-impl<T> FromArgValue for T
-where
-    T: CommandArg,
-{
-    fn from_arg_value(v: &ArgValue) -> Result<Self, CommandError> {
-        let json = arg_value_to_json(v, NodeJson::Reject)?;
-        serde_json::from_value(json).map_err(|err| CommandError::conversion(err.to_string()))
-    }
 }
 
 /// Identifier for a command.
@@ -1195,6 +1228,11 @@ impl CommandSet {
             .ok_or_else(|| CommandError::UnknownCommand { id: id.to_string() })
     }
 
+    /// Iterate over the definitions of all widget types, in no order.
+    pub(crate) fn definitions(&self) -> impl Iterator<Item = &'static CommandSpec> + '_ {
+        self.types.values().flat_map(|specs| specs.iter().copied())
+    }
+
     /// Iterate over the contracts of all commands.
     pub fn iter(&self) -> impl Iterator<Item = (&'static str, &'static CommandSpec)> + '_ {
         self.contracts.iter().map(|(k, v)| (*k, *v))
@@ -1326,7 +1364,8 @@ pub enum CommandError {
     /// Type mismatch error.
     #[error("type mismatch for parameter `{param}`: expected {expected}, got {got}")]
     TypeMismatch {
-        /// Parameter name.
+        /// Path of the value: the parameter name, and the place in it, such as
+        /// `items[2].name`.
         param: String,
         /// Expected type.
         expected: &'static str,
@@ -1346,7 +1385,7 @@ pub enum CommandError {
     /// Conversion error.
     #[error("conversion error for parameter `{param}`: {message}")]
     Conversion {
-        /// Parameter name.
+        /// Path of the value, as in [`TypeMismatch`](Self::TypeMismatch).
         param: String,
         /// Error message.
         message: String,
@@ -1405,25 +1444,24 @@ impl CommandError {
         Self::Exec(Box::new(error))
     }
 
-    #[doc(hidden)]
+    /// Put `segment` in front of the path of the value that this error is
+    /// about, and return the error. An error about no value stays as it is.
+    ///
+    /// Each value that holds others adds the place of the one that failed: the
+    /// name of a field, or an index in brackets. So `at("name")`, then
+    /// `at("[2]")`, then `at("items")` gives the path `items[2].name`.
     #[must_use]
-    pub fn with_param(self, param: &str) -> Self {
-        match self {
-            Self::TypeMismatch { expected, got, .. } => Self::TypeMismatch {
-                param: param.to_string(),
-                expected,
-                got,
-            },
-            Self::MissingInjected { expected, .. } => Self::MissingInjected {
-                param: param.to_string(),
-                expected,
-            },
-            Self::Conversion { message, .. } => Self::Conversion {
-                param: param.to_string(),
-                message,
-            },
-            other => other,
+    pub fn at(mut self, segment: &str) -> Self {
+        if let Self::TypeMismatch { param, .. }
+        | Self::MissingInjected { param, .. }
+        | Self::Conversion { param, .. } = &mut self
+        {
+            if !param.is_empty() && !param.starts_with('[') {
+                param.insert(0, '.');
+            }
+            param.insert_str(0, segment);
         }
+        self
     }
 
     #[doc(hidden)]
@@ -1500,6 +1538,70 @@ impl Inject for Event {
     }
     fn inject(ctx: &dyn Context) -> Option<Self> {
         ctx.current_event().cloned()
+    }
+}
+
+/// The fields of the table that a derived record decodes from.
+#[doc(hidden)]
+pub struct RecordFields<'a> {
+    /// Values by field name. An empty array has none.
+    values: Option<&'a BTreeMap<String, ArgValue>>,
+}
+
+impl<'a> RecordFields<'a> {
+    /// Read `value` as the table of the record named `record`, which has the
+    /// fields `names` and no other.
+    ///
+    /// A script writes an empty table and an empty list alike, so an empty
+    /// array is a table with no field.
+    pub fn new(
+        record: &'static str,
+        names: &[&str],
+        value: &'a ArgValue,
+    ) -> Result<Self, CommandError> {
+        let values = match value {
+            ArgValue::Map(values) => Some(values),
+            ArgValue::Array(items) if items.is_empty() => None,
+            other => return Err(CommandError::type_mismatch(record, other)),
+        };
+        let stray = values
+            .into_iter()
+            .flat_map(BTreeMap::keys)
+            .find(|name| !names.contains(&name.as_str()));
+        if let Some(stray) = stray {
+            return Err(CommandError::conversion(format!(
+                "unknown field `{stray}`; expected one of {}",
+                names.join(", ")
+            )));
+        }
+        Ok(Self { values })
+    }
+
+    /// Decode the field `name`. An absent field is nil, which only a type such
+    /// as `Option` takes.
+    pub fn required<T: FromArgValue>(&self, name: &str) -> Result<T, CommandError> {
+        match self.get(name) {
+            Some(value) => T::from_arg_value(value),
+            None => T::from_arg_value(&ArgValue::Null)
+                .map_err(|_| CommandError::conversion("missing field")),
+        }
+        .map_err(|error| error.at(name))
+    }
+
+    /// Decode the field `name`, or take the default of its type when it is
+    /// absent or nil.
+    pub fn or_default<T: FromArgValue + Default>(&self, name: &str) -> Result<T, CommandError> {
+        self.get(name).map_or_else(
+            || Ok(T::default()),
+            |value| T::from_arg_value(value).map_err(|error| error.at(name)),
+        )
+    }
+
+    /// Return the value of the field `name`, unless it is absent or nil.
+    fn get(&self, name: &str) -> Option<&'a ArgValue> {
+        self.values?
+            .get(name)
+            .filter(|value| **value != ArgValue::Null)
     }
 }
 
@@ -1739,7 +1841,7 @@ fn validate_node_arg(core: &Core, value: &ArgValue) -> Result<(), CommandError> 
 
 #[cfg(test)]
 mod tests {
-    use serde::{Deserialize, Serialize, ser};
+    use serde::{Serialize, ser};
 
     use super::*;
     use crate::{Widget, core::id::testing_node_id, error::Error};
@@ -2012,56 +2114,53 @@ mod tests {
     #[test]
     fn uint_arg_round_trip() {
         let value = ArgValue::UInt(u64::MAX);
-        let json = arg_value_to_json(&value, NodeJson::Reject).unwrap();
+        let json = value.to_external_json_value().unwrap();
         let out = json_to_arg_value(json).unwrap();
         assert_eq!(out, value);
     }
 
     #[test]
-    fn node_arg_json_requires_external_mode() {
+    fn a_node_handle_is_a_token_in_external_json() {
         let value = ArgValue::Node(testing_node_id());
-
-        assert!(arg_value_to_json(&value, NodeJson::Reject).is_err());
-
         let json = value.to_external_json_value().unwrap();
         assert_eq!(json["type"], JsonValue::String("NodeId".to_string()));
         assert!(json["token"].is_string());
     }
 
-    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, crate::CommandArg)]
-    struct Inner {
-        count: i32,
-        label: String,
-    }
-
-    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, crate::CommandArg)]
-    struct Outer {
-        name: String,
-        inner: Inner,
-        optional: Option<bool>,
-        tags: Vec<String>,
-        map: BTreeMap<String, usize>,
-    }
-
     #[test]
-    fn command_arg_round_trip_nested() {
-        let mut map = BTreeMap::new();
-        map.insert("a".to_string(), 1);
-        map.insert("b".to_string(), 2);
-        let value = Outer {
-            name: "outer".to_string(),
-            inner: Inner {
-                count: 42,
-                label: "inner".to_string(),
-            },
-            optional: Some(true),
-            tags: vec!["x".to_string(), "y".to_string()],
-            map,
+    fn an_error_names_the_path_of_its_value() {
+        let path = |error: CommandError| match error {
+            CommandError::Conversion { param, .. } | CommandError::TypeMismatch { param, .. } => {
+                param
+            }
+            other => panic!("not an error about a value: {other}"),
         };
+        let nested = CommandError::conversion("bad")
+            .at("name")
+            .at("[2]")
+            .at("items");
+        assert_eq!(path(nested), "items[2].name");
 
-        let encoded = serde_to_arg_value(value.clone()).unwrap();
-        let decoded = Outer::from_arg_value(&encoded).unwrap();
-        assert_eq!(decoded, value);
+        let list = Vec::<Vec<bool>>::from_arg_value(&ArgValue::Array(vec![
+            ArgValue::Array(vec![]),
+            ArgValue::Array(vec![ArgValue::Bool(true), ArgValue::Int(1)]),
+        ]));
+        assert_eq!(path(list.unwrap_err()), "[2][2]");
+
+        let map = BTreeMap::<String, bool>::from_arg_value(&ArgValue::Map(BTreeMap::from([(
+            "a.b".to_string(),
+            ArgValue::Null,
+        )])));
+        assert_eq!(path(map.unwrap_err().at("flags")), "flags[\"a.b\"]");
+
+        let arity = CommandError::ArityMismatch {
+            expected: 1,
+            got: 0,
+        };
+        assert!(matches!(
+            arity.at("items"),
+            CommandError::ArityMismatch { .. }
+        ));
     }
 
     #[test]

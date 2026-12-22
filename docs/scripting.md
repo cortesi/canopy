@@ -36,7 +36,12 @@ every other name is used unchanged.
 Canopy renders command signatures from Rust command metadata. Primitive numbers
 map to `number`, booleans to `boolean`, strings to `string`, `Option<T>` to
 `T?`, vectors to `{T}`, string-keyed maps to `{[string]: T}`, and command enums
-to Luau string unions when the command argument type declares one.
+to Luau string unions when the command argument type declares one. A struct that
+derives `ScriptRecord` is a table type with the name, the fields, and the
+documentation of the struct.
+
+All commands share one set of type names. Two Rust types of one name fail API
+finalization, and so does a type with a name that the `canopy` module declares.
 
 ## Evaluation Model
 
@@ -147,6 +152,12 @@ positive integer tables become arrays, and string-keyed tables become maps.
 Sparse, mixed-key, and unsupported-key tables fail with a path to the nested
 value. An enum argument or result, such as a `FocusDirection`, is its variant
 name in snake_case, such as `"down"`. Parsing ignores ASCII case.
+
+A record is a table with the field names of its struct as keys. An `Option`
+field, and a field with `#[script(default)]`, may be absent or nil. Any other
+field is required. A field that the record does not have is an error, which the
+typechecker does not find. A failed conversion names the path of the wrong
+value, such as `items[2].name`, and counts an index from 1.
 
 Live `NodeId` userdata retains its process-local identity. A marshaled Node ID
 token is only an external data record and does not reconstruct that identity.
