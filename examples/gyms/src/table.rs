@@ -30,10 +30,12 @@ const MAX_ROWS: usize = 256;
 const COPY_LIMIT: usize = 64 * 1024;
 /// Table events queued and drained per poll.
 const EVENT_CAPACITY: usize = 8;
-/// Publication controls, scoped to the gym so plain letters stay local.
+/// The table's default keys, and the publication controls, scoped to the gym so
+/// plain letters stay local.
 /// Presentation toggles share one which-key menu, as in the Markdown gym.
 const BINDINGS: &str = r#"
 root.default_bindings()
+table_view.default_bindings()
 canopy.keymap({
     path = "table_gym",
     { key = "a", description = "Append keyed row", action = command.table_gym.append() },
@@ -222,7 +224,7 @@ impl TableGym {
                 "selected_columns".into(),
                 ArgValue::UInt(table.selection().columns().len() as u64),
             );
-            if let Some(view) = table.initial_focus().and_then(|body| c.view_of(body)) {
+            if let Some(view) = table.body().and_then(|body| c.view_of(body)) {
                 map.insert("scroll_x".into(), ArgValue::UInt(u64::from(view.scroll.x)));
                 map.insert("scroll_y".into(), ArgValue::UInt(u64::from(view.scroll.y)));
             }

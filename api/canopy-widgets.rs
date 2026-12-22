@@ -4015,6 +4015,12 @@ impl !Sync for TableReader {}
 
 /// A reusable read-only spreadsheet surface. Its body owns both runtime scroll
 /// offsets. Header, gutter, and tracks stay outside that body's canvas.
+///
+/// The view itself takes the focus, and the navigation intents move its
+/// cursor. Its keys are bindings, which a host takes with
+/// `table_view.default_bindings()` or replaces with its own. The view reads
+/// keys only while its coordinate prompt is open: the prompt then takes every
+/// key but the Ctrl and Alt chords.
 pub struct TableView {/* private fields */}
 
 impl TableView {
@@ -4034,6 +4040,9 @@ impl TableView {
     pub fn call_copy_cell() -> CommandCall;
 
     /// Build a positional call with typed user arguments.
+    pub fn call_copy_current() -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
     pub fn call_copy_rows(include_header: bool) -> CommandCall;
 
     /// Build a positional call with typed user arguments.
@@ -4047,6 +4056,12 @@ impl TableView {
 
     /// Build a positional call with typed user arguments.
     pub fn call_move_cursor(rows: i32, columns: i32, extend: bool) -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_next_cell(delta: i32) -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_page(delta: i32, extend: bool) -> CommandCall;
 
     /// Build a positional call with typed user arguments.
     pub fn call_select_all() -> CommandCall;
@@ -4073,6 +4088,9 @@ impl TableView {
     pub fn spec_copy_cell() -> &'static CommandSpec;
 
     /// Return the command spec for this command.
+    pub fn spec_copy_current() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
     pub fn spec_copy_rows() -> &'static CommandSpec;
 
     /// Return the command spec for this command.
@@ -4088,6 +4106,12 @@ impl TableView {
     pub fn spec_move_cursor() -> &'static CommandSpec;
 
     /// Return the command spec for this command.
+    pub fn spec_next_cell() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_page() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
     pub fn spec_select_all() -> &'static CommandSpec;
 
     /// Return the command spec for this command.
@@ -4101,10 +4125,15 @@ impl TableView {
     /// Emit one activation carrying the displayed revision and stable keys.
     pub fn activate(&mut self, _ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
-    /// Clear explicit membership.
-    pub fn clear_selection(&mut self, _ctx: &mut dyn Context) -> canopy::error::Result<()>;
+    /// Mounted body node, which owns both scroll offsets.
+    pub fn body(&self) -> Option<NodeId>;
 
-    /// Start a one-based `row,column` coordinate prompt.
+    /// Clear explicit membership, and end a pointer gesture.
+    /// @return Whether there was a selection or a gesture.
+    pub fn clear_selection(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<bool>;
+
+    /// Start a one-based `row,column` coordinate prompt. The view reads it
+    /// from the keys while it has focus.
     pub fn coordinate_prompt(&mut self, _ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Copy all labels and body rows as exact TSV.
@@ -4112,6 +4141,9 @@ impl TableView {
 
     /// Copy the full current value, with no TSV framing.
     pub fn copy_cell(&mut self, _ctx: &mut dyn Context) -> canopy::error::Result<()>;
+
+    /// Copy the selection as exact TSV, or the cursor's cell without one.
+    pub fn copy_current(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Copy selected rows, or the cursor row, across every column.
     pub fn copy_rows(
@@ -4146,10 +4178,11 @@ impl TableView {
         column: usize,
     ) -> canopy::error::Result<()>;
 
-    /// Mounted body node that receives focus and owns both scroll offsets.
-    pub fn initial_focus(&self) -> Option<NodeId>;
-
     /// Move by cells, clamping at every edge. Empty data consumes a no-op.
+    /// @param rows Rows to move; negative values move up.
+    /// @param columns Columns to move; negative values move left.
+    /// @param extend Extend the selection to the new cell, rather than clear
+    /// it.
     pub fn move_cursor(
         &mut self,
         ctx: &mut dyn Context,
@@ -4160,6 +4193,22 @@ impl TableView {
 
     /// Construct a view around one atomic prepared publication.
     pub fn new(table: Arc<PreparedTable>, options: TableViewOptions) -> Self;
+
+    /// Move by cells in reading order, from the end of one row to the start of
+    /// the next, clamping at the first and the last cell.
+    /// @param delta Cells to move; negative values move back.
+    pub fn next_cell(&mut self, ctx: &mut dyn Context, delta: i32) -> canopy::error::Result<()>;
+
+    /// Move by pages of the rows that fit in the view, clamping at either end.
+    /// @param delta Pages to move; negative values move up.
+    /// @param extend Extend the selection to the new cell, rather than clear
+    /// it.
+    pub fn page(
+        &mut self,
+        ctx: &mut dyn Context,
+        delta: i32,
+        extend: bool,
+    ) -> canopy::error::Result<()>;
 
     /// Work performed by the most recent body paint, independent of dataset
     /// size.

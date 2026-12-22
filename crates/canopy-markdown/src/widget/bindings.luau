@@ -77,11 +77,14 @@ canopy.keymap({
     { key = "ctrl-x", description = "Discard", action = command.markdown.discard_block(false) },
 })
 
+-- The keys of a table that an inspector shows.
+table_view.default_bindings()
+
 -- The inspector's copy menu. Its scoped modal admits these keys, and the
 -- reader's, so a host can give y to its own menu, and source still copies
--- the whole document. The y runs before the inspector's table, which would
--- take it. This is what the inspector selects, or else its whole content,
--- and all is the whole content.
+-- the whole document. The y binds after the table's keys, so it outranks
+-- the table's own y. This is what the inspector selects, or else its whole
+-- content, and all is the whole content.
 canopy.keymap({
     path = "**/markdown_inspector/**/",
     phase = "before_widget",

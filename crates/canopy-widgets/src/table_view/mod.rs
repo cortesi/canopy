@@ -10,7 +10,7 @@ use canopy::{
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
     input::{
-        Event,
+        Event, NavIntent,
         key::{Key, KeyCode},
         mouse,
     },
@@ -23,6 +23,7 @@ use canopy::{
 };
 
 use crate::{
+    CLEAR_INTENT, register_clear_intent,
     scrollbar::Scrollbar,
     table::{
         CellKey, PreparedTable, TableCopy, TableData, TableEvent, TableGlyphs, TableHit,
@@ -30,6 +31,55 @@ use crate::{
         display_control, style_rules,
     },
 };
+
+/// Default bindings exposed through `table_view.default_bindings()`.
+///
+/// They bind at the view's own node, which takes the focus, so they reach a
+/// table wherever it is mounted. The keys that move the cursor alone offer the
+/// navigation intents, and Escape offers [`CLEAR_INTENT`], which a view with
+/// nothing to clear leaves to the nodes around it. The rest run the view's
+/// commands. The bindings are ordinary application records, so an application
+/// can rebind or unbind them like any other.
+const DEFAULT_BINDINGS: &str = r#"
+local cells = command.table_view
+
+-- A move stops at the edge of the table, so one of this length reaches it.
+local far = 2147483647
+
+canopy.keymap({
+    path = "**/table_view/",
+    { key = { "Up", "k" }, description = "Up", action = "canopy.nav.up" },
+    { key = { "Down", "j" }, description = "Down", action = "canopy.nav.down" },
+    { key = { "Left", "h" }, description = "Left", action = "canopy.nav.left" },
+    { key = { "Right", "l" }, description = "Right", action = "canopy.nav.right" },
+    { key = "PageUp", description = "Page up", action = "canopy.nav.page_up" },
+    { key = { "PageDown", "Space" }, description = "Page down", action = "canopy.nav.page_down" },
+    { key = { "g", "ctrl-Home" }, description = "First row", action = "canopy.nav.first" },
+    { key = { "G", "ctrl-End" }, description = "Last row", action = "canopy.nav.last" },
+    { key = { "0", "Home" }, description = "First column", action = cells.move_cursor(0, -far, false) },
+    { key = { "$", "End" }, description = "Last column", action = cells.move_cursor(0, far, false) },
+    { key = "Tab", description = "Next cell", action = cells.next_cell(1) },
+    { key = "shift-Tab", description = "Previous cell", action = cells.next_cell(-1) },
+    { key = ":", description = "Go to row and column", action = cells.coordinate_prompt() },
+    { key = { "K", "shift-Up" }, description = "Extend up", action = cells.move_cursor(-1, 0, true) },
+    { key = { "J", "shift-Down" }, description = "Extend down", action = cells.move_cursor(1, 0, true) },
+    { key = { "H", "shift-Left" }, description = "Extend left", action = cells.move_cursor(0, -1, true) },
+    { key = { "L", "shift-Right" }, description = "Extend right", action = cells.move_cursor(0, 1, true) },
+    { key = "shift-PageUp", description = "Extend a page up", action = cells.page(-1, true) },
+    { key = { "shift-PageDown", "shift-Space" }, description = "Extend a page down", action = cells.page(1, true) },
+    { key = "ctrl-shift-Home", description = "Extend to first row", action = cells.move_cursor(-far, 0, true) },
+    { key = "ctrl-shift-End", description = "Extend to last row", action = cells.move_cursor(far, 0, true) },
+    { key = "shift-Home", description = "Extend to first column", action = cells.move_cursor(0, -far, true) },
+    { key = "shift-End", description = "Extend to last column", action = cells.move_cursor(0, far, true) },
+    { key = "V", description = "Select row", action = cells.select_row() },
+    { key = "v", description = "Select column", action = cells.select_column() },
+    { key = "ctrl-a", description = "Select all", action = cells.select_all() },
+    { key = "Escape", description = "Clear selection", action = "canopy.clear" },
+    { key = "Enter", description = "Open cell", action = cells.activate() },
+    { key = { "y", "ctrl-c" }, description = "Copy", action = cells.copy_current() },
+    { key = "Y", description = "Copy rows", action = cells.copy_rows(false) },
+})
+"#;
 
 /// Scrollbar targets and their shell-local tracks.
 type Tracks = Vec<(NodeId, Rect)>;
@@ -84,8 +134,6 @@ struct BodyPaint {
 struct TableBody {
     /// State shared with the owning TableView.
     paint: Rc<RefCell<BodyPaint>>,
-    /// Whether the body receives keyboard focus.
-    interactive: bool,
 }
 impl Widget for TableBody {
     fn layout(&self) -> Layout {
@@ -103,9 +151,6 @@ impl Widget for TableBody {
             paint.fitted = Some(view.w);
         }
         paint.table.size()
-    }
-    fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
-        self.interactive
     }
     fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
         let mut paint = self.paint.borrow_mut();
@@ -144,6 +189,12 @@ impl Widget for TableBody {
 
 /// A reusable read-only spreadsheet surface. Its body owns both runtime scroll
 /// offsets. Header, gutter, and tracks stay outside that body's canvas.
+///
+/// The view itself takes the focus, and the navigation intents move its
+/// cursor. Its keys are bindings, which a host takes with
+/// `table_view.default_bindings()` or replaces with its own. The view reads
+/// keys only while its coordinate prompt is open: the prompt then takes every
+/// key but the Ctrl and Alt chords.
 pub struct TableView {
     /// Current atomic data and geometry publication.
     table: Arc<PreparedTable>,
@@ -276,8 +327,8 @@ impl TableView {
         }
         Ok(())
     }
-    /// Mounted body node that receives focus and owns both scroll offsets.
-    pub fn initial_focus(&self) -> Option<NodeId> {
+    /// Mounted body node, which owns both scroll offsets.
+    pub fn body(&self) -> Option<NodeId> {
         self.body.map(Into::into)
     }
     /// Enable copy admission when the host provides a clipboard or copy sink.
@@ -363,6 +414,10 @@ impl TableView {
             .map_or_else(String::new, |(r, c)| format!("{},{}", r + 1, c + 1))
     }
     /// Move by cells, clamping at every edge. Empty data consumes a no-op.
+    /// @param rows Rows to move; negative values move up.
+    /// @param columns Columns to move; negative values move left.
+    /// @param extend Extend the selection to the new cell, rather than clear
+    /// it.
     #[command]
     pub fn move_cursor(
         &mut self,
@@ -380,6 +435,51 @@ impl TableView {
             c.saturating_add_signed(columns as isize),
             extend,
         )
+    }
+    /// Move by pages of the rows that fit in the view, clamping at either end.
+    /// @param delta Pages to move; negative values move up.
+    /// @param extend Extend the selection to the new cell, rather than clear
+    /// it.
+    #[command]
+    pub fn page(&mut self, ctx: &mut dyn Context, delta: i32, extend: bool) -> Result<()> {
+        let Some((mut row, column)) = self.cursor else {
+            return Ok(());
+        };
+        let lines = self
+            .body
+            .and_then(|id| ctx.view_of(id.into()))
+            .map_or(1, |view| view.content.h.max(1));
+        let geometry = self.geometry();
+        let last = self.table.data().rows().len() - 1;
+        for _ in 0..delta.unsigned_abs() {
+            row = if delta < 0 {
+                row.saturating_sub(geometry.rows_before(row, lines))
+            } else {
+                row.saturating_add(geometry.rows_within(row, lines))
+                    .min(last)
+            };
+            if row == 0 || row == last {
+                break;
+            }
+        }
+        self.move_to(ctx, row, column, extend)
+    }
+    /// Move by cells in reading order, from the end of one row to the start of
+    /// the next, clamping at the first and the last cell.
+    /// @param delta Cells to move; negative values move back.
+    #[command]
+    pub fn next_cell(&mut self, ctx: &mut dyn Context, delta: i32) -> Result<()> {
+        let Some((row, column)) = self.cursor else {
+            return Ok(());
+        };
+        let columns = self.table.data().columns().len();
+        let last = self.table.data().rows().len().saturating_mul(columns) - 1;
+        let cell = row
+            .saturating_mul(columns)
+            .saturating_add(column)
+            .saturating_add_signed(delta as isize)
+            .min(last);
+        self.move_to(ctx, cell / columns, cell % columns, false)
     }
     /// Jump to one-based coordinates. Coordinates beyond the data clamp.
     #[command]
@@ -423,13 +523,16 @@ impl TableView {
         self.sync_paint();
         Ok(())
     }
-    /// Clear explicit membership.
+    /// Clear explicit membership, and end a pointer gesture.
+    /// @return Whether there was a selection or a gesture.
     #[command]
-    pub fn clear_selection(&mut self, _ctx: &mut dyn Context) -> Result<()> {
+    pub fn clear_selection(&mut self, ctx: &mut dyn Context) -> Result<bool> {
+        let clears = self.clears();
+        self.end_drag(ctx)?;
         self.selection = TableSelection::default();
         self.anchor = None;
         self.sync_paint();
-        Ok(())
+        Ok(clears)
     }
     /// Emit one activation carrying the displayed revision and stable keys.
     #[command]
@@ -448,6 +551,15 @@ impl TableView {
     pub fn copy_cell(&mut self, _ctx: &mut dyn Context) -> Result<()> {
         self.copy(TableCopy::Cell, false)
     }
+    /// Copy the selection as exact TSV, or the cursor's cell without one.
+    #[command(enabled = "copy_status")]
+    pub fn copy_current(&mut self, ctx: &mut dyn Context) -> Result<()> {
+        if self.selection.is_empty() {
+            self.copy_cell(ctx)
+        } else {
+            self.copy_selection(ctx, false)
+        }
+    }
     /// Copy selected body fields as exact TSV.
     #[command(enabled = "copy_status")]
     pub fn copy_selection(&mut self, _ctx: &mut dyn Context, include_header: bool) -> Result<()> {
@@ -463,22 +575,18 @@ impl TableView {
     pub fn copy_all(&mut self, _ctx: &mut dyn Context) -> Result<()> {
         self.copy(TableCopy::All, true)
     }
-    /// Start a one-based `row,column` coordinate prompt.
+    /// Start a one-based `row,column` coordinate prompt. The view reads it
+    /// from the keys while it has focus.
     #[command]
     pub fn coordinate_prompt(&mut self, _ctx: &mut dyn Context) -> Result<()> {
         self.prompt = Some(String::new());
         Ok(())
     }
 
-    /// Copy the selection, or the cursor's cell without one.
-    fn copy_current(&mut self, ctx: &mut dyn Context) -> Result<()> {
-        if self.selection.is_empty() {
-            self.copy_cell(ctx)
-        } else {
-            self.copy_selection(ctx, false)
-        }
+    /// Return whether a selection or a pointer gesture waits to be cleared.
+    fn clears(&self) -> bool {
+        self.gesture != Gesture::Idle || !self.selection.is_empty()
     }
-
     /// Report the host copy capability to command discovery.
     fn copy_status(&self, _ctx: &dyn ViewContext) -> Result<CommandStatus> {
         Ok(if self.copy_enabled {
@@ -668,188 +776,48 @@ impl TableView {
         let area = ctx.view().outer;
         area.w <= self.gutter() + 2 || area.h <= self.header_lines() + 1
     }
-    /// Predict raw-key admission without changing table state.
-    fn key_action(&self, key: Key) -> bool {
-        if !self.options.interactive {
-            return false;
-        }
-        if self.prompt.is_some() {
-            return !key.mods.ctrl
-                && !key.mods.alt
-                && matches!(
-                    key.key,
-                    KeyCode::Char(_) | KeyCode::Backspace | KeyCode::Enter | KeyCode::Esc
-                );
-        }
-        if key.key == KeyCode::Esc {
-            return self.gesture != Gesture::Idle || !self.selection.is_empty();
-        }
-        if !self.copy_enabled
-            && ((key.mods.ctrl && matches!(key.key, KeyCode::Char('c' | 'C')))
-                || (!key.mods.ctrl && matches!(key.key, KeyCode::Char('y' | 'Y'))))
-        {
-            return false;
-        }
-        if key.mods.alt {
-            return false;
-        }
-        if key.mods.ctrl {
-            return matches!(
-                key.key,
-                KeyCode::Home | KeyCode::End | KeyCode::Char('a' | 'A' | 'c' | 'C')
-            );
-        }
-        matches!(
-            key.key,
-            KeyCode::Left
-                | KeyCode::Right
-                | KeyCode::Up
-                | KeyCode::Down
-                | KeyCode::Home
-                | KeyCode::End
-                | KeyCode::PageUp
-                | KeyCode::PageDown
-                | KeyCode::Tab
-                | KeyCode::BackTab
-                | KeyCode::Enter
-                | KeyCode::Char(
-                    'h' | 'j'
-                        | 'k'
-                        | 'l'
-                        | 'H'
-                        | 'J'
-                        | 'K'
-                        | 'L'
-                        | 'g'
-                        | 'G'
-                        | '0'
-                        | '$'
-                        | ':'
-                        | 'y'
-                        | 'Y'
-                        | 'v'
-                        | 'V'
-                        | ' '
-                )
-        )
+    /// Return whether the coordinate prompt is open and takes `key`: every key
+    /// but the Ctrl and Alt chords, so no table key acts beneath the prompt.
+    fn prompt_takes(&self, key: Key) -> bool {
+        self.prompt.is_some() && !key.mods.ctrl && !key.mods.alt
     }
-    /// Perform one admitted navigation, selection, prompt, or host action.
-    fn handle_key(&mut self, ctx: &mut dyn Context, key: Key) -> Result<()> {
-        if let Some(prompt) = self.prompt.as_mut() {
-            match key.key {
-                KeyCode::Esc => {
-                    self.prompt = None;
-                }
-                KeyCode::Backspace => {
-                    prompt.pop();
-                }
-                KeyCode::Enter => {
-                    let value = prompt.clone();
-                    let coords = value
-                        .split_once(',')
-                        .or_else(|| value.split_once(':'))
-                        .and_then(|(r, c)| {
-                            Some((
-                                r.trim().parse::<usize>().ok()?,
-                                c.trim().parse::<usize>().ok()?,
-                            ))
-                        });
-                    let Some((r, c)) = coords else {
-                        return Err(Error::Invalid(
-                            "enter table coordinates as row,column".into(),
-                        ));
-                    };
-                    self.goto(ctx, r, c)?;
-                    self.prompt = None;
-                }
-                KeyCode::Char(c)
-                    if (c.is_ascii_digit() || [',', ':', ' '].contains(&c))
-                        && prompt.len() < 64 =>
-                {
-                    prompt.push(c)
-                }
-                _ => {}
-            }
+    /// Edit, submit, or close the open coordinate prompt with a key that it
+    /// takes. Coordinates that do not parse fail, and leave it open.
+    fn prompt_key(&mut self, ctx: &mut dyn Context, key: Key) -> Result<()> {
+        let Some(prompt) = self.prompt.as_mut() else {
             return Ok(());
-        }
-        if key.key == KeyCode::Esc {
-            self.end_drag(ctx)?;
-            return self.clear_selection(ctx);
-        }
-        if key.mods.ctrl {
-            return match key.key {
-                KeyCode::Char('a' | 'A') => self.select_all(ctx),
-                KeyCode::Char('c' | 'C') => self.copy_current(ctx),
-                KeyCode::Home => {
-                    self.move_to(ctx, 0, self.cursor.map_or(0, |(_, c)| c), key.mods.shift)
-                }
-                KeyCode::End => self.move_to(
-                    ctx,
-                    usize::MAX,
-                    self.cursor.map_or(0, |(_, c)| c),
-                    key.mods.shift,
-                ),
-                _ => Ok(()),
-            };
-        }
-        let (r, c) = self.cursor.unwrap_or((0, 0));
-        let lines = self
-            .body
-            .and_then(|id| ctx.view_of(id.into()))
-            .map_or(1, |v| v.content.h.max(1));
-        let geometry = self.geometry();
-        let page_down = i32::try_from(geometry.rows_within(r, lines)).unwrap_or(i32::MAX);
-        let page_up = i32::try_from(geometry.rows_before(r, lines)).unwrap_or(i32::MAX);
+        };
         match key.key {
-            KeyCode::Left | KeyCode::Char('h') => self.move_cursor(ctx, 0, -1, key.mods.shift),
-            KeyCode::Right | KeyCode::Char('l') => self.move_cursor(ctx, 0, 1, key.mods.shift),
-            KeyCode::Up | KeyCode::Char('k') => self.move_cursor(ctx, -1, 0, key.mods.shift),
-            KeyCode::Down | KeyCode::Char('j') => self.move_cursor(ctx, 1, 0, key.mods.shift),
-            // Shifted letters extend the selection, like shifted arrows.
-            KeyCode::Char('H') => self.move_cursor(ctx, 0, -1, true),
-            KeyCode::Char('L') => self.move_cursor(ctx, 0, 1, true),
-            KeyCode::Char('K') => self.move_cursor(ctx, -1, 0, true),
-            KeyCode::Char('J') => self.move_cursor(ctx, 1, 0, true),
-            KeyCode::PageUp => self.move_cursor(ctx, -page_up, 0, key.mods.shift),
-            // Space pages down, as in the other read-only views.
-            KeyCode::PageDown | KeyCode::Char(' ') => {
-                self.move_cursor(ctx, page_down, 0, key.mods.shift)
+            KeyCode::Esc => self.prompt = None,
+            KeyCode::Backspace => {
+                prompt.pop();
             }
-            KeyCode::Home => self.move_to(ctx, r, 0, key.mods.shift),
-            KeyCode::End => self.move_to(ctx, r, usize::MAX, key.mods.shift),
-            KeyCode::Char('0') => self.move_to(ctx, r, 0, false),
-            KeyCode::Char('$') => self.move_to(ctx, r, usize::MAX, false),
-            KeyCode::Char('g') => self.move_to(ctx, 0, c, false),
-            KeyCode::Char('G') => self.move_to(ctx, usize::MAX, c, false),
-            KeyCode::Char(':') => self.coordinate_prompt(ctx),
-            KeyCode::Tab | KeyCode::BackTab => {
-                let columns = self.table.data().columns().len();
-                if columns == 0 {
-                    return Ok(());
-                }
-                let index = r.saturating_mul(columns).saturating_add(c);
-                let previous = key.mods.shift || key.key == KeyCode::BackTab;
-                let index = if previous {
-                    index.saturating_sub(1)
-                } else {
-                    index.saturating_add(1).min(
-                        self.table
-                            .data()
-                            .rows()
-                            .len()
-                            .saturating_mul(columns)
-                            .saturating_sub(1),
-                    )
+            KeyCode::Enter => {
+                let coords = prompt
+                    .split_once(',')
+                    .or_else(|| prompt.split_once(':'))
+                    .and_then(|(r, c)| {
+                        Some((
+                            r.trim().parse::<usize>().ok()?,
+                            c.trim().parse::<usize>().ok()?,
+                        ))
+                    });
+                let Some((r, c)) = coords else {
+                    return Err(Error::Invalid(
+                        "enter table coordinates as row,column".into(),
+                    ));
                 };
-                self.move_to(ctx, index / columns, index % columns, false)
+                self.goto(ctx, r, c)?;
+                self.prompt = None;
             }
-            KeyCode::Enter => self.activate(ctx),
-            KeyCode::Char('v') => self.select_column(ctx),
-            KeyCode::Char('V') => self.select_row(ctx),
-            KeyCode::Char('y') => self.copy_current(ctx),
-            KeyCode::Char('Y') => self.copy_rows(ctx, false),
-            _ => Ok(()),
+            KeyCode::Char(c)
+                if (c.is_ascii_digit() || [',', ':', ' '].contains(&c)) && prompt.len() < 64 =>
+            {
+                prompt.push(c)
+            }
+            _ => {}
         }
+        Ok(())
     }
 }
 /// Construct scrollbar chrome for the prepared glyph preset.
@@ -894,7 +862,9 @@ fn event_size(event: &TableEvent) -> usize {
 impl Register for TableView {
     fn register(setup: &mut Setup) -> Result<()> {
         setup.widget_styles(style_rules);
-        setup.add_commands::<Self>()
+        setup.add_commands::<Self>()?;
+        register_clear_intent(setup)?;
+        setup.register_default_bindings("table_view", DEFAULT_BINDINGS)
     }
 }
 impl Widget for TableView {
@@ -928,12 +898,14 @@ impl Widget for TableView {
     fn owns_scrollbars(&self) -> bool {
         true
     }
+    fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
+        self.options.interactive
+    }
     fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
         let body = ctx.add_child(
             ctx.node_id(),
             TableBody {
                 paint: self.paint.clone(),
-                interactive: self.options.interactive,
             },
         )?;
         self.body = Some(body);
@@ -1018,8 +990,36 @@ impl Widget for TableView {
         }
         Ok(())
     }
+    /// The navigation intents move the cursor, and [`CLEAR_INTENT`] clears
+    /// the selection when there is one. All stay dormant while the coordinate
+    /// prompt reads the keys.
+    fn accepts_intent(&self, intent: &str, _ctx: &dyn ViewContext) -> bool {
+        self.options.interactive
+            && self.prompt.is_none()
+            && (NavIntent::from_name(intent).is_some() || (intent == CLEAR_INTENT && self.clears()))
+    }
+    fn on_intent(&mut self, intent: &str, ctx: &mut dyn Context) -> Result<EventOutcome> {
+        if intent == CLEAR_INTENT {
+            self.clear_selection(ctx)?;
+            return Ok(EventOutcome::Handle);
+        }
+        let Some(nav) = NavIntent::from_name(intent) else {
+            return Ok(EventOutcome::Ignore);
+        };
+        match nav {
+            NavIntent::Left => self.move_cursor(ctx, 0, -1, false)?,
+            NavIntent::Right => self.move_cursor(ctx, 0, 1, false)?,
+            NavIntent::Up => self.move_cursor(ctx, -1, 0, false)?,
+            NavIntent::Down => self.move_cursor(ctx, 1, 0, false)?,
+            NavIntent::PageUp => self.page(ctx, -1, false)?,
+            NavIntent::PageDown => self.page(ctx, 1, false)?,
+            NavIntent::First => self.move_cursor(ctx, i32::MIN, 0, false)?,
+            NavIntent::Last => self.move_cursor(ctx, i32::MAX, 0, false)?,
+        }
+        Ok(EventOutcome::Handle)
+    }
     fn key_outcome(&self, key: Key, _ctx: &dyn ViewContext) -> EventOutcome {
-        if self.key_action(key) {
+        if self.prompt_takes(key) {
             EventOutcome::Handle
         } else {
             EventOutcome::Ignore
@@ -1027,8 +1027,8 @@ impl Widget for TableView {
     }
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
         if let Event::Key(key) = event {
-            if self.key_action(*key) {
-                self.handle_key(ctx, *key)?;
+            if self.prompt_takes(*key) {
+                self.prompt_key(ctx, *key)?;
                 return Ok(EventOutcome::Handle);
             }
             return Ok(EventOutcome::Ignore);
@@ -1087,7 +1087,7 @@ impl Widget for TableView {
                 point,
             )
         {
-            ctx.set_focus(body.into())?;
+            ctx.set_focus(ctx.node_id())?;
             match hit {
                 TableHit::Cell { row, column } => {
                     let extend = mouse.modifiers.shift;

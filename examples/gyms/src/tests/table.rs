@@ -37,6 +37,21 @@ fn table_gym_has_no_per_cell_nodes_and_survives_tiny_layouts() -> Result<()> {
     Ok(())
 }
 #[test]
+fn help_lists_the_keys_of_the_table() -> Result<()> {
+    let mut harness = gym()?;
+    harness.script("canopy.send_key('Ctrl+g')\ncanopy.send_key('/')")?;
+    for key in "select col".chars() {
+        harness.key(key)?;
+    }
+    harness.render()?;
+    assert!(
+        harness.tbuf().contains_text("Select column"),
+        "{}",
+        harness.tbuf().lines().join("\n")
+    );
+    Ok(())
+}
+#[test]
 fn activation_records_full_value_without_using_the_clipboard() -> Result<()> {
     let mut harness = gym()?;
     harness.script("local gym = canopy.find_node('**/table_gym')\nif not gym then error('table gym missing') end\ncanopy.call_exact(gym, 'table_gym::cursor', 1, 6)\ncanopy.send_key('Enter')\ncanopy.prepare()")?;

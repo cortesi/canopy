@@ -10,6 +10,32 @@ local first = gym("state")
 canopy.assert(first.rows == 64 and first.revision == 1, "the deterministic table starts at revision one")
 canopy.assert(first.row_key == "row-000" and first.column_key == "id", "the first cell is selected")
 
+-- An application's key for a navigation intent moves the cursor, as the table's
+-- own keys do.
+canopy.bind("n", { path = "table_gym", description = "Down" }, "canopy.nav.down")
+for _, key in { "j", "j", "j", "n", "n" } do canopy.send_key(key) end
+canopy.prepare()
+canopy.assert(gym("state").row == 6, "j and an intent move one cursor: row " .. gym("state").row)
+canopy.send_key("Ctrl+Home")
+
+-- The table's keys are bindings, so help lists them and a script rebinds them.
+local function bound(key: string): string?
+    for _, binding in canopy.available_bindings().bindings do
+        if binding.input == key then return binding.description end
+    end
+    return nil
+end
+canopy.assert(bound("v") == "Select column", "the table's keys show as bindings")
+canopy.unbind_key("v", { path = "**/table_view/" })
+canopy.bind("c", { path = "**/table_view/", description = "Select column" }, command.table_view.select_column())
+canopy.assert(bound("v") == nil and bound("c") == "Select column", "a script moves a table key")
+canopy.send_key("c")
+canopy.prepare()
+canopy.assert(gym("state").selected_rows == 64 and gym("state").selected_columns == 1, "the new key selects the column")
+canopy.send_key("Escape")
+canopy.prepare()
+canopy.assert(gym("state").selected_rows == 0, "escape clears the selection")
+
 canopy.send_key("Shift+Right")
 canopy.send_key("Shift+Down")
 canopy.send_key("y")

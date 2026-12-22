@@ -16,9 +16,12 @@ width.
 Registration binds no keys. The reader's keys are a Luau script, which a host's
 configuration runs with `markdown.default_bindings()`, or replaces with keymaps
 of its own. The script is `crates/canopy-markdown/src/widget/bindings.luau`, and
-it lists every key that this document names. The keys of an inspector, other
-than its `y` and its copy menu, belong to its framework group, and bind at
-registration. `ready()` reports whether the active view has caught up with accepted input,
+it lists every key that this document names. It also runs
+`table_view.default_bindings()`, which binds the keys of a table inspector: a
+host that writes its own keymaps calls that script too, as does a host that
+mounts a TableView on its own. The other keys of an inspector, apart from its `y`
+and its copy menu, belong to its framework group, and bind at registration.
+`ready()` reports whether the active view has caught up with accepted input,
 geometry, and search. The outgoing view remains usable during preparation.
 
 Create one `MarkdownExecutor` per host and clone it into the `MarkdownOptions` of
@@ -146,11 +149,12 @@ bindings scoped to the reader, and the keys of a menu they open, so a host's
 menus still reach it; bindings with no path stay out, so a table keeps its own
 keys. Its `y` opens the copy menu, where `t` (this) copies what it selects, or
 else its whole content, `a` (all) copies its whole content, and the reader's
-`s` (source) still copies the whole document. These are application bindings
-scoped to it, so a host can take the keys; its other keys belong to its
-framework group. A menu the host opens over it shows its keys as it does over the
-reader. A table numbers its rows while source shows line numbers, so one
-preference toggles both. `Markdown::has_item` reports whether the reader has
+`s` (source) still copies the whole document. These, and the keys of its table,
+are application bindings scoped to it, so a host can take the keys; its other
+keys belong to its framework group. Its `Esc` clears a table's selection first,
+and then closes the inspector. A menu the host opens over it shows its keys as
+it does over the reader. A table numbers its rows while source shows line
+numbers, so one preference toggles both. `Markdown::has_item` reports whether the reader has
 an item to copy: its text selection, the active object, the unit the block
 cursor marks, or what an open inspector selects, such as a table's cells.
 `Markdown::copy_item` copies it.

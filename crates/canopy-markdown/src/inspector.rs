@@ -587,7 +587,7 @@ impl MarkdownInspector {
         let view: &dyn ViewContext = ctx;
         let (focus, wake) = view.with_widget(node, |widget: &Self| {
             Ok((
-                widget.focus_target(view)?,
+                widget.focus_target(),
                 widget.wake.clone().expect("mounted inspector wake"),
             ))
         })?;
@@ -680,20 +680,18 @@ impl MarkdownInspector {
         self.stage.source_reader()
     }
     /// Return the content node that receives reader focus, preferring nested
-    /// cell detail and the table's own focus target.
-    fn focus_target(&self, ctx: &dyn ViewContext) -> Result<Option<NodeId>> {
-        Ok(match &self.stage {
+    /// cell detail.
+    fn focus_target(&self) -> Option<NodeId> {
+        match &self.stage {
             Stage::Source { reader, .. }
             | Stage::Table {
                 detail: Detail::Shown { reader, .. },
                 ..
             } => Some((*reader).into()),
-            Stage::Table { table, .. } => {
-                ctx.with_widget(*table, |table: &TableView| Ok(table.initial_focus()))?
-            }
+            Stage::Table { table, .. } => Some((*table).into()),
             Stage::Preparing { text, .. } | Stage::Failed { text } => Some((*text).into()),
             Stage::Unmounted => None,
-        })
+        }
     }
     /// Queue an immutable action and wake its owning controller.
     fn emit(&self, event: InspectorEvent) -> Result<()> {
@@ -757,17 +755,28 @@ impl MarkdownInspector {
     /// Restore focus to the current reader after dismissing a nested prompt or
     /// detail.
     fn restore_focus(&self, ctx: &mut dyn Context) -> Result<()> {
-        if let Some(focus) = self.focus_target(ctx)? {
+        if let Some(focus) = self.focus_target() {
             ctx.set_focus(focus)?;
         }
         Ok(())
     }
-    /// Escape unwinds a prompt or cell detail before dismissing the modal.
+    /// Escape unwinds a prompt, a table's selection, a search, or a cell
+    /// detail before dismissing the modal.
     #[command]
     pub fn dismiss(&mut self, ctx: &mut dyn Context) -> Result<()> {
         if self.prompt.take().is_some() {
             self.report(ctx, NoticePost::info("Search canceled"))?;
             return self.restore_focus(ctx);
+        }
+        // The inspector's Escape outranks the table's, so it clears the table's
+        // selection itself.
+        if self.source_reader().is_none()
+            && let Some(table) = self.stage.table()
+            && ctx.with_widget_mut(table, |table: &mut TableView, ctx| {
+                table.clear_selection(ctx)
+            })?
+        {
+            return Ok(());
         }
         if let Some(source) = self.source_reader() {
             let matches =
@@ -877,13 +886,7 @@ impl MarkdownInspector {
             return self.request_source_copy(input.0, input.1);
         }
         if let Some(table) = self.stage.table() {
-            ctx.with_widget_mut(table, |table: &mut TableView, ctx| {
-                if table.selection().is_empty() {
-                    table.copy_cell(ctx)
-                } else {
-                    table.copy_selection(ctx, false)
-                }
-            })?;
+            ctx.with_widget_mut(table, |table: &mut TableView, ctx| table.copy_current(ctx))?;
             return self.drain_table(ctx);
         }
         self.copy_all(ctx)
@@ -1055,68 +1058,83 @@ impl Register for Inspector {
         MarkdownSource::register(setup)?;
         TableView::register(setup)?;
         setup.add_commands::<Self>()?;
-        for (key, description, call, phase) in [
+        // The inspector, and a source reader in it. A table takes `:` for its
+        // own prompt, so the line prompt binds on the source reader alone.
+        let inspector = "**/markdown_inspector/**/";
+        let source = "**/markdown_inspector/**/markdown_source/";
+        for (path, key, description, call, phase) in [
             (
+                inspector,
                 "/",
                 "Find text",
                 Self::call_search(),
                 BindingPhase::AfterWidget,
             ),
             (
+                inspector,
                 "?",
                 "Find text",
                 Self::call_search(),
                 BindingPhase::AfterWidget,
             ),
             (
+                inspector,
                 "n",
                 "Next match",
                 Self::call_next_match(1),
                 BindingPhase::AfterWidget,
             ),
             (
+                inspector,
                 "N",
                 "Previous match",
                 Self::call_next_match(-1),
                 BindingPhase::AfterWidget,
             ),
             (
+                inspector,
                 "Esc",
                 "Close detail or inspector",
                 Self::call_dismiss(),
                 BindingPhase::AfterWidget,
             ),
             (
+                inspector,
                 "ctrl-c",
                 "Copy selection",
                 Self::call_copy_selection(),
                 BindingPhase::BeforeWidget,
             ),
             (
+                inspector,
                 "ctrl-o",
                 "Open URL",
                 Self::call_open_url(),
                 BindingPhase::BeforeWidget,
             ),
             (
+                inspector,
                 "ctrl-f",
                 "Find text",
                 Self::call_search(),
                 BindingPhase::BeforeWidget,
             ),
             (
+                source,
                 ":",
                 "Jump to line",
                 Self::call_line(),
                 BindingPhase::AfterWidget,
             ),
             (
+                inspector,
                 "F3",
                 "Next match",
                 Self::call_next_match(1),
                 BindingPhase::BeforeWidget,
             ),
             (
+                inspector,
                 "shift-F3",
                 "Previous match",
                 Self::call_next_match(-1),
@@ -1126,12 +1144,13 @@ impl Register for Inspector {
             setup.bind(
                 InputSpec::Key(Key::parse_spec(key)?),
                 BindingOptions::new(BindingTier::Framework(Self::BINDINGS), description)
-                    .with_path("**/markdown_inspector/**/".parse()?)
+                    .with_path(path.parse()?)
                     .with_phase(phase),
                 BindingAction::Command(call),
             )?;
         }
-        // Its y is an application binding, in the reader's default keys.
+        // Its y, and the keys of its table, are application bindings, in the
+        // reader's default keys.
         Ok(())
     }
 }
@@ -1298,7 +1317,7 @@ impl Widget for Inspector {
                         return Ok(None);
                     }
                     let was_focused = self
-                        .focus_target(ctx)?
+                        .focus_target()
                         .is_some_and(|node| ctx.is_on_focus_path(node));
                     let source = MarkdownSource::from_prepared(*prepared);
                     let limited = source.syntax_limited();
@@ -1507,6 +1526,7 @@ mod tests {
         let (executor, manual) = MarkdownExecutor::manual(ExecutorOptions::default());
         let mut harness = Harness::builder(TestRoot)
             .register::<Inspector>()
+            .script("table-keys", "table_view.default_bindings()")
             .size(80, 24)
             .build()?;
         let owner = harness.find_nodes("**/inspector_owner/")?[0];
@@ -2261,6 +2281,41 @@ mod table_tests {
             vec![InspectorEvent::CopyText(
                 "Source\tready\nParse\tready\n".into()
             )]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn escape_clears_a_table_selection_before_it_closes_the_inspector() -> Result<()> {
+        let (mut harness, _, handle, _) = fixture(InspectorContent::Table {
+            table: prepared("table", 1, "cell"),
+        })?;
+        harness.key('V')?;
+        harness.key(KeyCode::Esc)?;
+        assert!(handle.take_events(4).is_empty());
+        harness.with_unique(|table: &mut TableView, _| {
+            assert!(table.selection().is_empty());
+            Ok(())
+        })?;
+        harness.key(KeyCode::Esc)?;
+        assert_eq!(handle.take_events(4), vec![InspectorEvent::Close]);
+        Ok(())
+    }
+
+    #[test]
+    fn colon_opens_the_coordinate_prompt_of_a_table() -> Result<()> {
+        let (mut harness, _, handle, _) = fixture(InspectorContent::Table {
+            table: prepared("table", 1, "cell"),
+        })?;
+        harness.key(':')?;
+        harness.render()?;
+        assert!(harness.tbuf().contains_text("Go to row,column:"));
+        harness.key(KeyCode::Esc)?;
+        harness.render()?;
+        assert!(!harness.tbuf().contains_text("Go to row,column:"));
+        assert!(
+            handle.take_events(4).is_empty(),
+            "the prompt takes the first escape"
         );
         Ok(())
     }

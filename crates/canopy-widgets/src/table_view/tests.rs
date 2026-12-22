@@ -1,8 +1,8 @@
 use canopy::{
     geom::{PointI32, Size},
-    input::key,
+    input::key::{self, Key},
     runtime::TurnInput,
-    testing::harness::Harness,
+    testing::harness::{Harness, HarnessBuilder},
 };
 
 use super::*;
@@ -43,10 +43,15 @@ fn table(dataset: &str, revision: u64, rows: usize) -> Arc<PreparedTable> {
     )
 }
 fn harness(rows: usize, width: u32, height: u32) -> Result<Harness> {
-    Harness::builder(TableView::new(table("d", 1, rows), Default::default()))
-        .register::<TableView>()
+    bound(TableView::new(table("d", 1, rows), Default::default()))
         .size(width, height)
         .build()
+}
+/// Build a harness of `view` that takes the view's default keys.
+fn bound(view: TableView) -> HarnessBuilder<TableView> {
+    Harness::builder(view)
+        .register::<TableView>()
+        .script("table-keys", "table_view.default_bindings()")
 }
 fn with<R>(
     h: &mut Harness,
@@ -96,6 +101,45 @@ fn mounted_default_keys_scroll_one_body_and_keep_chrome_fixed() -> Result<()> {
         );
         Ok(())
     })?;
+    Ok(())
+}
+#[test]
+fn navigation_intents_move_the_cursor_rather_than_the_view() -> Result<()> {
+    let mut h = Harness::builder(TableView::new(table("d", 1, 64), Default::default()))
+        .register::<TableView>()
+        .script(
+            "app-keys",
+            r#"canopy.keymap({
+                { key = "n", description = "Down", action = "canopy.nav.down" },
+                { key = "p", description = "Up", action = "canopy.nav.up" },
+                { key = "r", description = "Right", action = "canopy.nav.right" },
+                { key = "l", description = "Left", action = "canopy.nav.left" },
+                { key = "d", description = "Page down", action = "canopy.nav.page_down" },
+                { key = "u", description = "Page up", action = "canopy.nav.page_up" },
+                { key = "e", description = "Last", action = "canopy.nav.last" },
+                { key = "b", description = "First", action = "canopy.nav.first" },
+            })"#,
+        )
+        .size(25, 7)
+        .build()?;
+    h.render()?;
+    for (key, cursor) in [
+        ('n', (1, 0)),
+        ('n', (2, 0)),
+        ('p', (1, 0)),
+        ('r', (1, 1)),
+        ('l', (1, 0)),
+        ('d', (6, 0)),
+        ('u', (1, 0)),
+        ('e', (63, 0)),
+        ('b', (0, 0)),
+    ] {
+        h.key(key)?;
+        with(&mut h, |v, _| {
+            assert_eq!(v.cursor_index(), Some(cursor), "after {key}");
+            Ok(())
+        })?;
+    }
     Ok(())
 }
 #[test]
@@ -345,6 +389,133 @@ fn vi_letters_jump_to_edges_and_shifted_letters_extend() -> Result<()> {
     Ok(())
 }
 
+/// Return the cursor, then the selection's row and column counts.
+fn state(h: &mut Harness) -> Result<((usize, usize), (usize, usize))> {
+    with(h, |v, _| {
+        Ok((
+            v.cursor_index().expect("the table has cells"),
+            (v.selection().rows().len(), v.selection().columns().len()),
+        ))
+    })
+}
+#[test]
+fn default_keys_move_to_edges_by_pages_and_extend_with_shift() -> Result<()> {
+    // Seven rows leave five for the body, so a page is five rows.
+    let mut h = harness(20, 25, 7)?;
+    h.render()?;
+    for (key, cursor, selected) in [
+        ("PageDown", (5, 0), (0, 0)),
+        ("Space", (10, 0), (0, 0)),
+        ("PageUp", (5, 0), (0, 0)),
+        ("End", (5, 2), (0, 0)),
+        ("shift-Home", (5, 0), (1, 3)),
+        ("Home", (5, 0), (0, 0)),
+        ("shift-End", (5, 2), (1, 3)),
+        ("ctrl-Home", (0, 2), (0, 0)),
+        ("shift-PageDown", (5, 2), (6, 1)),
+        ("shift-Space", (10, 2), (11, 1)),
+        ("shift-PageUp", (5, 2), (6, 1)),
+        ("ctrl-shift-End", (19, 2), (20, 1)),
+        ("ctrl-End", (19, 2), (0, 0)),
+        ("ctrl-shift-Home", (0, 2), (20, 1)),
+        ("Tab", (1, 0), (0, 0)),
+        ("shift-Tab", (0, 2), (0, 0)),
+        ("H", (0, 1), (1, 2)),
+        ("J", (1, 1), (2, 2)),
+        ("K", (0, 1), (1, 2)),
+        ("L", (0, 2), (1, 1)),
+        ("V", (0, 2), (1, 3)),
+        ("v", (0, 2), (20, 1)),
+        ("ctrl-a", (0, 2), (20, 3)),
+        ("Escape", (0, 2), (0, 0)),
+    ] {
+        h.key(Key::parse_spec(key)?)?;
+        assert_eq!(state(&mut h)?, (cursor, selected), "after {key}");
+    }
+    Ok(())
+}
+#[test]
+fn page_takes_whole_pages_and_stops_at_either_end() -> Result<()> {
+    let mut h = harness(20, 25, 7)?;
+    h.render()?;
+    for (delta, row) in [(2, 10), (0, 10), (-1, 5), (i32::MAX, 19), (i32::MIN, 0)] {
+        with(&mut h, |v, c| v.page(c, delta, false))?;
+        assert_eq!(state(&mut h)?.0, (row, 0), "after {delta} pages");
+    }
+    for (delta, cell) in [
+        (4, (1, 1)),
+        (-2, (0, 2)),
+        (i32::MAX, (19, 2)),
+        (i32::MIN, (0, 0)),
+    ] {
+        with(&mut h, |v, c| v.next_cell(c, delta))?;
+        assert_eq!(state(&mut h)?.0, cell, "after {delta} cells");
+    }
+    Ok(())
+}
+#[test]
+fn an_open_prompt_takes_the_keys_that_are_bound_to_the_table() -> Result<()> {
+    let mut h = harness(12, 40, 6)?;
+    h.key('V')?;
+    h.key(':')?;
+    for key in ["j", "0", "Space", "Down", "Tab", "End", "shift-Down", "Y"] {
+        h.key(Key::parse_spec(key)?)?;
+    }
+    assert_eq!(state(&mut h)?, ((0, 0), (1, 3)), "the table stays put");
+    h.render()?;
+    assert!(h.tbuf().contains_text("Go to row,column: 0"));
+    // Escape closes the prompt before it clears the selection.
+    h.key(KeyCode::Esc)?;
+    assert_eq!(state(&mut h)?, ((0, 0), (1, 3)));
+    h.key(KeyCode::Esc)?;
+    assert_eq!(state(&mut h)?, ((0, 0), (0, 0)));
+    h.key(':')?;
+    for key in ["1", "0", ",", "2", "Enter"] {
+        h.key(Key::parse_spec(key)?)?;
+    }
+    assert_eq!(state(&mut h)?.0, (9, 1));
+    h.key('j')?;
+    assert_eq!(
+        state(&mut h)?.0,
+        (10, 1),
+        "the closed prompt frees the keys"
+    );
+    Ok(())
+}
+#[test]
+fn a_view_without_default_bindings_leaves_its_keys_to_the_host() -> Result<()> {
+    let mut h = Harness::builder(TableView::new(table("d", 1, 4), Default::default()))
+        .register::<TableView>()
+        .size(25, 7)
+        .build()?;
+    for key in ["j", "Down", "Enter", "y", "v", ":", "Escape"] {
+        h.key(Key::parse_spec(key)?)?;
+    }
+    with(&mut h, |v, _| {
+        assert_eq!(v.cursor_index(), Some((0, 0)));
+        assert!(v.selection().is_empty());
+        assert!(v.prompt.is_none());
+        assert_eq!(v.pending_events(), (0, 0));
+        Ok(())
+    })
+}
+#[test]
+fn escape_reaches_the_host_once_nothing_is_selected() -> Result<()> {
+    let mut h = bound(TableView::new(table("d", 1, 4), Default::default()))
+        .script(
+            "host-keys",
+            r#"canopy.bind("Escape", { description = "Last" }, command.table_view.goto(4, 1))"#,
+        )
+        .size(25, 7)
+        .build()?;
+    h.key('V')?;
+    h.key(KeyCode::Esc)?;
+    assert_eq!(state(&mut h)?, ((0, 0), (0, 0)), "the table clears first");
+    h.key(KeyCode::Esc)?;
+    assert_eq!(state(&mut h)?.0, (3, 0), "then the host's key runs");
+    Ok(())
+}
+
 struct Preview {
     table: Arc<PreparedTable>,
     stats: Rc<RefCell<TablePaintStats>>,
@@ -477,7 +648,7 @@ fn mounted_navigation_reuses_preparation_and_visits_only_visible_rows() -> Resul
     for rows in [500, 5_000, 50_000] {
         let prepared = table("d", 1, rows);
         let sample_bytes = prepared.sampled_bytes();
-        let mut h = Harness::builder(TableView::new(
+        let mut h = bound(TableView::new(
             prepared.clone(),
             TableViewOptions {
                 row_numbers: false,
@@ -604,13 +775,24 @@ fn copy_capability_agrees_with_keys_commands_and_direct_calls() -> Result<()> {
     let mut h = harness(2, 20, 5)?;
     with(&mut h, |v, c| {
         v.set_copy_enabled(false);
-        assert_eq!(v.key_outcome(key::Empty + 'y', c), EventOutcome::Ignore);
-        assert_eq!(v.key_outcome(key::Ctrl + 'c', c), EventOutcome::Ignore);
         assert!(matches!(v.copy_status(c)?, CommandStatus::Disabled(_)));
         assert!(v.copy_all(c).is_err());
-        assert_eq!(v.pending_events(), (0, 0));
+        Ok(())
+    })?;
+    let copy_keys = [key::Empty + 'y', key::Empty + 'Y', key::Ctrl + 'c'];
+    for key in copy_keys {
+        h.key(key)?;
+    }
+    with(&mut h, |v, _| {
+        assert_eq!(v.pending_events(), (0, 0), "a disabled copy queues nothing");
         v.set_copy_enabled(true);
-        assert_eq!(v.key_outcome(key::Empty + 'y', c), EventOutcome::Handle);
+        Ok(())
+    })?;
+    for key in copy_keys {
+        h.key(key)?;
+    }
+    with(&mut h, |v, _| {
+        assert_eq!(v.pending_events().0, copy_keys.len());
         Ok(())
     })?;
     Ok(())
@@ -627,10 +809,11 @@ fn scrollbar_escape_releases_capture_without_moving_cursor() -> Result<()> {
         assert_eq!(v.cursor_index(), Some((0, 0)));
         Ok(())
     })?;
-    // The key runs in the closure, so no render can idle the scrollbar
+    // The intent runs in the closure, so no render can idle the scrollbar
     // before the checks.
     with(&mut h, |v, c| {
-        v.on_event(&Event::Key(KeyCode::Esc.into()), c)?;
+        assert!(v.accepts_intent(CLEAR_INTENT, c));
+        assert_eq!(v.on_intent(CLEAR_INTENT, c)?, EventOutcome::Handle);
         assert!(!c.has_mouse_capture());
         assert_eq!(v.gesture, Gesture::Idle);
         assert!(
@@ -728,9 +911,10 @@ fn missing_keys_clamp_axes_and_clear_empty_selection_membership() -> Result<()> 
 }
 
 #[test]
-fn header_and_gutter_selection_focus_the_body_for_keyboard_actions() -> Result<()> {
+fn header_and_gutter_selection_focus_the_view_for_keyboard_actions() -> Result<()> {
     let mut h = Harness::builder(crate::Container::stack().with_focusable(true))
         .register::<TableView>()
+        .script("table-keys", "table_view.default_bindings()")
         .size(25, 7)
         .build()?;
     h.canopy.with_root_context(|c| {
@@ -746,7 +930,7 @@ fn header_and_gutter_selection_focus_the_body_for_keyboard_actions() -> Result<(
             .with_root_context(|c| c.set_focus(c.node_id()).map(|_| ()))?;
         h.mouse(mouse(mouse::Action::Down, x, y))?;
         h.with_unique(|v: &mut TableView, c| {
-            assert_eq!(c.focused_node(), v.initial_focus());
+            assert_eq!(c.focused_node(), Some(c.node_id()));
             assert_eq!(v.selection().rows().len(), selected_rows);
             assert_eq!(v.selection().columns().len(), selected_columns);
             Ok(())
@@ -897,8 +1081,7 @@ fn a_wrapping_view_shows_every_value_in_full() -> Result<()> {
             ..Default::default()
         },
     )?);
-    let mut h = Harness::builder(TableView::new(prepared, Default::default()))
-        .register::<TableView>()
+    let mut h = bound(TableView::new(prepared, Default::default()))
         .size(30, 12)
         .build()?;
     h.render()?;
@@ -931,8 +1114,7 @@ fn pages_in_a_wrapping_view_move_by_the_rows_that_fit_either_way() -> Result<()>
             ..Default::default()
         },
     )?);
-    let mut h = Harness::builder(TableView::new(prepared, Default::default()))
-        .register::<TableView>()
+    let mut h = bound(TableView::new(prepared, Default::default()))
         .size(30, 12)
         .build()?;
     h.render()?;
@@ -984,8 +1166,7 @@ fn a_fitted_header_never_overlaps_the_body() -> Result<()> {
             "the gutter and body start below a one-line header at {width}:\n{screen}"
         );
     };
-    let mut h = Harness::builder(TableView::new(prepared, Default::default()))
-        .register::<TableView>()
+    let mut h = bound(TableView::new(prepared, Default::default()))
         .size(22, 8)
         .build()?;
     check(&h, 22);
