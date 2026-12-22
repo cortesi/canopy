@@ -352,6 +352,16 @@ impl dyn ViewContext + '_ {
         self.core().modal_admits(node.into())
     }
 
+    /// Return the owner for an overlay modal that the current node opens now:
+    /// the current node, or, when an open modal refuses it, that modal.
+    ///
+    /// The overlay then closes with the modal that it covers. A modal whose
+    /// close is queued does not count, so an overlay that must wait for that
+    /// close fails to open with [`Error::ModalClosing`].
+    pub fn overlay_owner(&self) -> NodeId {
+        self.core().overlay_modal_owner(self.node_id())
+    }
+
     /// Return the notice log, which also answers which notices show: each as
     /// a toast in its time.
     pub fn notice_log(&self) -> &NoticeLog {
@@ -1335,8 +1345,10 @@ impl dyn Context + '_ {
     /// The overlay layer is the root's children, which a root such as
     /// `Root` stacks over the application. A modal there may open over any
     /// owner the current top modal admits, even when the owner is itself a
-    /// modal, such as a question over a picker. Opening it shows it, and
-    /// closing it hides it again.
+    /// modal, such as a question over a picker. A widget that opens its modal
+    /// over whatever is open takes the owner from
+    /// `ViewContext::overlay_owner`. Opening the modal shows the node, and
+    /// closing it hides the node again.
     ///
     /// The calling node owns the overlay node, as `Context::own_overlay`
     /// describes, so it need not remove the node itself.

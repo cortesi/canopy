@@ -1,14 +1,14 @@
 //! The `options` command owner, which wraps the application and opens the
 //! options panel.
 
-use std::{mem, rc::Rc, result::Result as StdResult, time::Duration};
+use std::{iter, mem, rc::Rc, result::Result as StdResult, time::Duration};
 
 use canopy::{
     Context, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
     commands::ArgValue,
     derive_commands,
     error::{Error, Result},
-    input::{ModalOptions, ModalToken},
+    input::{ModalOptions, ModalSession, Opened},
     layout::Layout,
     runtime::{NoticePost, PollLifetime},
 };
@@ -41,8 +41,11 @@ pub struct Options {
     backend: Rc<dyn Backend>,
     /// The application, until it mounts, and the nodes the mount built.
     mount: Mount<Option<PendingApp>, Parts>,
-    /// Whether the panel is open, and its modal.
-    panel: PanelState,
+    /// The modal of the panel.
+    panel: ModalSession,
+    /// Whether the store heard that the panel opened, and not yet that it
+    /// closed.
+    told: bool,
 }
 
 /// The nodes that the options widget builds as it mounts.
@@ -51,15 +54,6 @@ struct Parts {
     app: NodeId,
     /// The panel, in the overlay layer.
     panel: TypedId<OptionsPanel>,
-}
-
-/// Whether the options panel is open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PanelState {
-    /// The panel is closed.
-    Closed,
-    /// The panel opened as this modal, which may be closing.
-    Open(ModalToken),
 }
 
 #[derive_commands]
@@ -79,19 +73,18 @@ impl Options {
             mount: Mount::new(Some(Box::new(move |context, parent| {
                 Ok(context.add_child(parent, app)?.into())
             }))),
-            panel: PanelState::Closed,
+            panel: ModalSession::new(),
+            told: false,
         }
     }
 
-    /// Note the end of the panel's modal, for any reason: a close, or
-    /// retirement with another modal that it opened over. The panel then
-    /// reads closed, and the store hears of it once, so it wakes the
-    /// followers that mounted while the panel was open.
+    /// Tell the store that the panel closed, for any reason: a close, or
+    /// retirement with another modal that it opened over. The store hears of
+    /// each close once, and wakes the followers that mounted while the panel
+    /// was open.
     fn reconcile(&mut self, context: &dyn ViewContext) -> Result<()> {
-        if let PanelState::Open(token) = self.panel
-            && context.modal_retired(token)
-        {
-            self.panel = PanelState::Closed;
+        if self.told && self.panel.can_open(context) {
+            self.told = false;
             self.backend.panel_closed()?;
         }
         Ok(())
@@ -274,52 +267,38 @@ impl Options {
         let body = context.with_widget_mut(panel, |panel: &mut OptionsPanel, context| {
             panel.reset(context, host, &group, quick.unwrap_or(false))
         })?;
-        // An open panel shows the new group in place.
-        if let PanelState::Open(token) = self.panel
-            && context.modal_is_open(token)
-        {
-            context.set_focus(body)?;
-            return Ok(());
+        // The panel can open over another modal, such as an inspector, and
+        // closes with it.
+        let options = ModalOptions::new(context.overlay_owner(), panel, body)
+            .with_dim_target(app)
+            .with_groups(panel::BINDING_GROUPS);
+        match self.panel.open(context, options, ())? {
+            Opened::Now => {}
+            // An open panel shows the new group in place.
+            Opened::Already => return context.set_focus(body).map(drop),
+            Opened::Closing => return Err(Error::ModalClosing),
         }
-        let options = |owner| {
-            ModalOptions::new(owner, panel, body)
-                .with_dim_target(app)
-                .with_groups(panel::BINDING_GROUPS)
-        };
-        // Another modal, such as an inspector, admits only owners inside
-        // it. The panel then opens over the focused node, and closes with
-        // that modal if it closes first.
-        let token = match context.open_modal(options(host)) {
-            Ok(token) => token,
-            Err(error) => match context.focused_node().filter(|focus| *focus != host) {
-                Some(focus) => context.open_modal(options(focus))?,
-                None => return Err(error),
-            },
-        };
-        self.panel = PanelState::Open(token);
         // The poll notes the end of the modal, also when it ends with the
         // modal it opened over. The widgets that wait for the close poll in
         // the same turn, and the store wakes those that mount meanwhile as
         // the poll notes the end.
-        context.wake_on_modal_close(token, context.wake_handle(PollLifetime::Node)?)?;
-        for wake in self.backend.panel_opened() {
-            context.wake_on_modal_close(token, wake)?;
+        let own = context.wake_handle(PollLifetime::Node)?;
+        self.told = true;
+        let wakes = iter::once(own).chain(self.backend.panel_opened());
+        if let Some(token) = self.panel.token(context) {
+            for wake in wakes {
+                context.wake_on_modal_close(token, wake)?;
+            }
         }
         Ok(())
     }
 
     /// Close the options panel.
     #[command]
-    pub fn close(&mut self, context: &mut dyn Context) -> Result<()> {
-        // The panel, if open, reads closed at once, and the widget's poll
-        // notes the end of its modal once the close commits.
-        self.reconcile(context)?;
-        if let PanelState::Open(token) = self.panel
-            && context.modal_is_open(token)
-        {
-            // A modal that closed with its owner has nothing left to close.
-            context.close_modal(token).ok();
-        }
+    pub fn close(&self, context: &mut dyn Context) -> Result<()> {
+        // The panel reads closed at once, and the widget's poll notes the end
+        // of its modal once the close commits.
+        self.panel.close(context)?;
         Ok(())
     }
 
@@ -327,7 +306,7 @@ impl Options {
     #[command]
     #[must_use]
     pub fn is_open(&self, context: &dyn ViewContext) -> bool {
-        matches!(self.panel, PanelState::Open(token) if context.modal_is_open(token))
+        self.panel.is_open(context)
     }
 }
 
@@ -360,7 +339,7 @@ impl Widget for Options {
         self.mount.unmount();
         // The panel's modal retires with its owner, so the store hears the
         // close here. Only a poisoned wake registry fails, after a panic.
-        if mem::replace(&mut self.panel, PanelState::Closed) != PanelState::Closed {
+        if mem::take(&mut self.told) {
             self.backend.panel_closed().ok();
         }
     }
@@ -546,7 +525,7 @@ pub const fn source_mark(source: &Source) -> &'static str {
 mod tests {
     use canopy::{
         derive_commands,
-        input::key::KeyCode,
+        input::{ModalToken, key::KeyCode},
         runtime::{PollLifetime, TurnInput},
         script::EvalRequest,
         testing::harness::Harness,
@@ -695,6 +674,30 @@ mod tests {
     }
 
     #[test]
+    fn the_panel_waits_for_the_close_of_the_modal_below_it() {
+        let store = Store::<Root>::default();
+        let mut harness = harness(&store);
+        harness.script("opener.open_other()").unwrap();
+        let other = harness
+            .with_unique(|opener: &mut Opener, _| Ok(opener.other.expect("the pane is open")))
+            .expect("one opener");
+        let refused = harness.with_root_widget_context(|options: &mut Options, context| {
+            context.close_modal(other)?;
+            options.open(context, None, None)
+        });
+        assert!(matches!(refused, Err(Error::ModalClosing)), "{refused:?}");
+        assert!(!panel_open(&mut harness));
+        harness.script("opener.close_other()").unwrap();
+        harness.script("options.open()").unwrap();
+        assert!(panel_open(&mut harness));
+        assert_eq!(
+            store.backend().panel_closes(),
+            0,
+            "a refused open is no close"
+        );
+    }
+
+    #[test]
     fn an_explicit_close_notes_the_close_once() {
         let store = Store::<Root>::default();
         let mut harness = harness(&store);
@@ -764,7 +767,7 @@ mod tests {
             assert!(attached.is_err(), "the application's mount fails");
             context.update(options, |options: &mut Options| {
                 assert!(!options.mount.is_mounted(), "the mount is pending");
-                assert_eq!(options.panel, PanelState::Closed);
+                assert!(!options.told, "the store heard of no panel");
             })?;
             // The failed mount took the application, so the widget mounts
             // once only.

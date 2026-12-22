@@ -316,6 +316,23 @@ impl Core {
         self.modals.scopes.last().map(|scope| scope.modal.node())
     }
 
+    /// Return the normal-input subtree that is left once the queued closes
+    /// commit, if any.
+    fn region_after_closes(&self) -> Option<NodeId> {
+        let open = self.closing_from().unwrap_or(self.modals.scopes.len());
+        self.modals.scopes[..open]
+            .last()
+            .map(|scope| scope.modal.node())
+    }
+
+    /// Return the owner for an overlay modal that `node` opens now: `node`, or
+    /// the open modal that refuses it. A closing modal does not count.
+    pub(crate) fn overlay_modal_owner(&self, node: NodeId) -> NodeId {
+        self.region_after_closes()
+            .filter(|modal| !self.is_ancestor_or_self(*modal, node))
+            .unwrap_or(node)
+    }
+
     /// Return the last ancestor eligible for modal binding routing.
     pub(crate) fn modal_owner(&self) -> Option<NodeId> {
         self.modals.scopes.last().map(|scope| scope.owner.node())
@@ -442,16 +459,12 @@ impl Core {
             // region until the close commits. The open waits for that close
             // only when the region the stack has after it admits the modal.
             let closing = self.closing_from();
-            let region_after = |closing: usize| {
-                closing
-                    .checked_sub(1)
-                    .map(|below| self.modals.scopes[below].modal.node())
-            };
             let held_by_closing = duplicate
                 .is_some_and(|index| closing.is_some_and(|closing| closing <= index))
                 || (duplicate.is_none()
                     && !admitted
-                    && closing.is_some_and(|closing| admitted_in(region_after(closing))));
+                    && closing.is_some()
+                    && admitted_in(self.region_after_closes()));
             if formed && held_by_closing {
                 return Err(Error::ModalClosing);
             }
@@ -636,7 +649,7 @@ mod tests {
     use super::*;
     use crate::{
         Canopy, Context, ViewContext, Widget,
-        core::world::CoreOwner,
+        core::{context::CoreContext, world::CoreOwner},
         input::{Event, key, mouse},
         runtime::PollLifetime,
         testing::ttree::{Bb, BbLa, TestTree, get_state, reset_state, run_ttree},
@@ -737,6 +750,52 @@ mod tests {
             assert_eq!(canopy.core.modal_region(), None);
             assert!(canopy.core.nodes[tree.b].hidden, "the overlay closes");
             assert!(canopy.core.nodes[tree.a].hidden, "the picker closes");
+            Ok(())
+        })
+    }
+
+    /// Return the owner that an overlay modal of `node` gets now.
+    fn owner_for(core: &mut Core, node: NodeId) -> NodeId {
+        CoreContext::new(core, node).overlay_owner()
+    }
+
+    #[test]
+    fn an_overlay_belongs_to_the_modal_that_refuses_its_caller() -> Result<()> {
+        run_ttree(|canopy, _, tree| {
+            let core = &mut canopy.core;
+            core.set_focus(tree.a_a)?;
+            core.set_hidden(tree.b, true)?;
+            assert_eq!(owner_for(core, tree.root), tree.root, "no modal is open");
+
+            let picker = core.open_modal(ModalOptions::new(tree.root, tree.a, tree.a_a))?;
+            assert_eq!(owner_for(core, tree.a_b), tree.a_b, "the picker admits it");
+            assert_eq!(owner_for(core, tree.root), tree.a);
+            let owner = owner_for(core, tree.root);
+            let help = core.open_modal(ModalOptions::new(owner, tree.b, tree.b_a))?;
+            assert_eq!(owner_for(core, tree.a_b), tree.b, "the top modal decides");
+            // The node that had the focus can go. Its modal keeps the overlay.
+            core.remove_subtree(tree.a_a)?;
+            assert!(core.modal_is_open(help));
+
+            // A closing modal does not count, and one that a failure gives
+            // back counts again.
+            let mut scope = core.enter_dispatch();
+            scope.close_modal_after_dispatch(help)?;
+            assert_eq!(owner_for(&mut scope, tree.a_b), tree.a_b);
+            assert_eq!(owner_for(&mut scope, tree.root), tree.a);
+            scope.close_modal_after_dispatch(picker)?;
+            assert_eq!(owner_for(&mut scope, tree.root), tree.root);
+            assert!(matches!(
+                scope.open_modal(ModalOptions::new(tree.root, tree.b, tree.b_a)),
+                Err(Error::ModalClosing)
+            ));
+            scope.finish(false)?;
+            assert_eq!(owner_for(core, tree.root), tree.b);
+
+            // The overlay closes with the modal that it covers.
+            core.close_modal_after_dispatch(picker)?;
+            assert!(core.modal_retired(help));
+            assert_eq!(owner_for(core, tree.root), tree.root);
             Ok(())
         })
     }

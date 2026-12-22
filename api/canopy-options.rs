@@ -567,7 +567,7 @@ impl Options {
     ) -> canopy::error::Result<Option<String>>;
 
     /// Close the options panel.
-    pub fn close(&mut self, context: &mut dyn Context) -> canopy::error::Result<()>;
+    pub fn close(&self, context: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Move a choice to a later or earlier variant, wrapping at the ends, or
     /// step an integer.

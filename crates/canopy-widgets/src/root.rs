@@ -1,10 +1,10 @@
 use canopy::{
-    Canopy, Context, NodeId, Register, Setup, TypedId, ViewContext, Widget, derive_commands,
+    Canopy, Context, NodeId, Register, Setup, TypedId, Widget, derive_commands,
     error::{Error, Result},
     geom::Point,
     input::{
-        BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup, ModalOptions, ModalToken,
-        key::Key,
+        BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup, ModalOptions,
+        ModalSession, Opened, key::Key,
     },
     layout::{Direction, Layout, LayoutOverride, ScrollOp},
     style::effects,
@@ -98,10 +98,10 @@ pub struct Root {
     /// The inspector node's hidden flag holds its visibility after that.
     #[cfg(feature = "devtools")]
     inspector_at_start: bool,
-    /// Token for the open help modal, if any.
-    help_token: Option<ModalToken>,
-    /// Token for the open notice log, if any.
-    notices_token: Option<ModalToken>,
+    /// The help modal.
+    help: ModalSession,
+    /// The modal of the notice log.
+    notices: ModalSession,
 }
 
 impl Default for Root {
@@ -117,33 +117,24 @@ impl Root {
         Self {
             #[cfg(feature = "devtools")]
             inspector_at_start: false,
-            help_token: None,
-            notices_token: None,
+            help: ModalSession::new(),
+            notices: ModalSession::new(),
         }
     }
 
-    /// Return true when the help modal is open.
-    fn help_is_open(&self, context: &dyn ViewContext) -> bool {
-        self.help_token
-            .is_some_and(|token| context.modal_is_open(token))
-    }
-
-    /// Return true when the notice log is open.
-    fn notices_is_open(&self, context: &dyn ViewContext) -> bool {
-        self.notices_token
-            .is_some_and(|token| context.modal_is_open(token))
-    }
-
-    /// Return the owner for an overlay modal opened from the current focus.
-    ///
-    /// An overlay can open over another modal. The root owns it unless that
-    /// modal shuts the root out; then the focus inside the modal owns it, and
-    /// closing the modal closes the overlay too.
-    fn overlay_owner(c: &dyn Context, origin_focus: Option<NodeId>) -> NodeId {
-        match origin_focus {
-            Some(focus) if !c.modal_admits(c.node_id()) => focus,
-            _ => c.node_id(),
-        }
+    /// Return what a panel of the root opens as: `panel` over whatever is
+    /// open now, with the keyboard in `list` and the keys of `group`, and the
+    /// main pane dimmed behind it.
+    fn panel_options(
+        &self,
+        c: &dyn Context,
+        panel: impl Into<NodeId>,
+        list: impl Into<NodeId>,
+        group: FrameworkBindingGroup,
+    ) -> Result<ModalOptions> {
+        Ok(ModalOptions::new(c.overlay_owner(), panel, list)
+            .with_dim_target(self.main_pane_id(c)?)
+            .with_groups([group]))
     }
 
     /// Start with the inspector open.
@@ -199,8 +190,7 @@ impl Root {
     /// Exit from the program, restoring terminal state. If help or inspector is
     /// open, close them first.
     pub fn quit(&mut self, c: &mut dyn Context) -> Result<()> {
-        if self.help_is_open(c) {
-            self.hide_help(c)?;
+        if self.help.close(c)?.is_some() {
             return Ok(());
         }
         #[cfg(feature = "devtools")]
@@ -280,52 +270,31 @@ impl Root {
     #[command]
     /// Show the help modal with contextual bindings and commands.
     pub fn show_help(&mut self, c: &mut dyn Context) -> Result<()> {
-        if self.help_is_open(c) {
-            return Ok(());
-        }
-
         let help = self.help_id(c)?;
         let list = Help::binding_list_id(c, help)?;
-        let origin_focus = c.focused_node();
         // The tree is read before the modal opens: the help modal suspends
         // menus, so what they offer could no longer be read.
-        let tree = HelpTree::capture(c, origin_focus)?;
+        let tree = HelpTree::capture(c, c.focused_node())?;
+        let options = self.panel_options(c, help, list, HELP_BINDINGS)?;
+        match self.help.open(c, options, ())? {
+            Opened::Now => {}
+            Opened::Already => return Ok(()),
+            Opened::Closing => return Err(Error::ModalClosing),
+        }
         // Every open starts without a search, as it starts at the top.
         c.with_widget_mut(help, |help: &mut Help, context| help.close_search(context))?;
-        let (previous_snapshot, previous_scroll) =
-            c.with_widget_mut(list, |list: &mut BindingList, context| {
-                let previous = list.replace_tree(Some(tree));
-                let scroll = context.view().scroll;
-                context.scroll(ScrollOp::To(Point::ZERO));
-                Ok((previous, scroll))
-            })?;
-
-        let opened = c.open_modal(
-            ModalOptions::new(Self::overlay_owner(c, origin_focus), help, list)
-                .with_dim_target(self.main_pane_id(c)?)
-                .with_groups([HELP_BINDINGS]),
-        );
-        match opened {
-            Ok(token) => self.help_token = Some(token),
-            Err(error) => {
-                c.with_widget_mut(list, |list: &mut BindingList, context| {
-                    list.replace_tree(previous_snapshot);
-                    context.scroll(ScrollOp::To(previous_scroll));
-                    Ok(())
-                })?;
-                return Err(error);
-            }
-        }
-        Ok(())
+        c.with_widget_mut(list, |list: &mut BindingList, context| {
+            list.set_tree(tree);
+            context.scroll(ScrollOp::To(Point::ZERO));
+            Ok(())
+        })
     }
 
     #[command]
     /// Hide the help modal.
     pub fn hide_help(&mut self, c: &mut dyn Context) -> Result<()> {
-        let Some(token) = self.help_token else {
-            return Ok(());
-        };
-        c.close_modal(token)
+        self.help.close(c)?;
+        Ok(())
     }
 
     #[command]
@@ -341,7 +310,7 @@ impl Root {
     #[command]
     /// Toggle help modal visibility.
     pub fn toggle_help(&mut self, c: &mut dyn Context) -> Result<()> {
-        if self.help_is_open(c) {
+        if self.help.is_open(c) {
             self.hide_help(c)
         } else {
             self.show_help(c)
@@ -351,36 +320,18 @@ impl Root {
     #[command]
     /// Show the notice log: every notice the log keeps, newest first.
     pub fn show_notices(&mut self, c: &mut dyn Context) -> Result<()> {
-        if self.notices_is_open(c) {
-            return Ok(());
-        }
         let panel: NodeId = c.get_slot::<NoticeLogSlot>(c.node_id())?.into();
         let list = NoticeLog::list_id(c, panel)?;
-        let origin_focus = c.focused_node();
-        NoticeLog::sync(c, panel)?;
-        let previous_scroll =
-            c.with_widget_mut(list, |_: &mut notice_log::NoticeList, context| {
-                let scroll = context.view().scroll;
-                context.scroll(ScrollOp::To(Point::ZERO));
-                Ok(scroll)
-            })?;
-        let opened = c.open_modal(
-            ModalOptions::new(Self::overlay_owner(c, origin_focus), panel, list)
-                .with_dim_target(self.main_pane_id(c)?)
-                .with_groups([NOTICE_BINDINGS]),
-        );
-        match opened {
-            Ok(token) => self.notices_token = Some(token),
-            Err(error) => {
-                c.with_widget_mut(list, |_: &mut notice_log::NoticeList, context| {
-                    context.scroll(ScrollOp::To(previous_scroll));
-                    Ok(())
-                })?;
-                return Err(error);
-            }
+        let options = self.panel_options(c, panel, list, NOTICE_BINDINGS)?;
+        match self.notices.open(c, options, ())? {
+            Opened::Now => {}
+            Opened::Already => return Ok(()),
+            Opened::Closing => return Err(Error::ModalClosing),
         }
-        // The ages advance while the panel shows.
+        NoticeLog::sync(c, panel)?;
         c.with_widget_mut(list, |_: &mut notice_log::NoticeList, context| {
+            context.scroll(ScrollOp::To(Point::ZERO));
+            // The ages advance while the panel shows.
             context.request_poll()
         })
     }
@@ -388,16 +339,14 @@ impl Root {
     #[command]
     /// Hide the notice log.
     pub fn hide_notices(&mut self, c: &mut dyn Context) -> Result<()> {
-        let Some(token) = self.notices_token else {
-            return Ok(());
-        };
-        c.close_modal(token)
+        self.notices.close(c)?;
+        Ok(())
     }
 
     #[command]
     /// Toggle the notice log.
     pub fn toggle_notices(&mut self, c: &mut dyn Context) -> Result<()> {
-        if self.notices_is_open(c) {
+        if self.notices.is_open(c) {
             self.hide_notices(c)
         } else {
             self.show_notices(c)
@@ -567,7 +516,7 @@ mod tests {
         commands::{CommandNode, CommandSpec, CommandStatus},
         error::Result,
         geom::{Line, Point, Size},
-        input::{BindingSnapshot, BindingTier, Event, key},
+        input::{BindingSnapshot, BindingTier, Event, ModalToken, key},
         layout::{Layout, LayoutOverride},
         render::{Cell, NopBackend, Render},
         testing::harness::Harness,
@@ -1561,6 +1510,78 @@ mod tests {
             canopy.with_root_view(|context| context.focused_within(context.root_id())),
             Some(right)
         );
+        Ok(())
+    }
+
+    /// Open a modal of two focusable leaves over the application, as a picker
+    /// is, with the focus in the first leaf. Return its token and that leaf.
+    fn open_dialog(canopy: &mut Canopy) -> Result<(ModalToken, NodeId)> {
+        canopy.with_root_context(|context| {
+            let dialog = context.add_modal(Container::row())?;
+            let first = context.add_child(dialog, FocusLeaf::new("first"))?;
+            let second = context.add_child(dialog, FocusLeaf::new("second"))?;
+            for leaf in [first, second] {
+                context.set_layout_override(leaf, LayoutOverride::fill())?;
+            }
+            let options = ModalOptions::new(context.node_id(), dialog, first);
+            Ok((context.open_modal(options)?, first.into()))
+        })
+    }
+
+    #[test]
+    fn a_panel_over_a_modal_outlives_its_focus_and_closes_with_it() -> Result<()> {
+        for (command, group) in [
+            ("root.show_help()", HELP_BINDINGS),
+            ("root.show_notices()", NOTICE_BINDINGS),
+        ] {
+            let (mut canopy, _backend, left, _right) = setup_root_tree()?;
+            let (dialog, focused) = open_dialog(&mut canopy)?;
+            canopy.eval_script(command)?;
+            canopy.with_root_context(|context| context.remove_subtree(focused))?;
+            assert_eq!(
+                canopy.available_bindings(None)?.framework_group,
+                Some(group),
+                "the panel belongs to the modal, not to the node that had the focus"
+            );
+
+            canopy.with_root_context(|context| context.close_modal(dialog))?;
+            assert_eq!(canopy.available_bindings(None)?.framework_group, None);
+            assert_eq!(
+                canopy.with_root_view(|context| context.focused_node()),
+                Some(left)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_panel_waits_for_the_close_of_the_modal_below_it() -> Result<()> {
+        type Show = fn(&mut Root, &mut dyn Context) -> Result<()>;
+        for (show, group) in [
+            (Root::show_help as Show, HELP_BINDINGS),
+            (Root::show_notices as Show, NOTICE_BINDINGS),
+        ] {
+            let (mut canopy, _backend, _left, _right) = setup_root_tree()?;
+            let (dialog, _) = open_dialog(&mut canopy)?;
+            let mut harness = Harness::from_canopy(canopy, Size::new(60, 14))?;
+            let refused = harness.with_root_widget_context(|root: &mut Root, context| {
+                context.close_modal(dialog)?;
+                show(root, context)
+            });
+            assert!(matches!(refused, Err(Error::ModalClosing)), "{refused:?}");
+            assert!(
+                modal_snapshot(&mut harness.canopy).is_err(),
+                "a refused open leaves the panel as it was"
+            );
+
+            harness
+                .with_root_widget_context(|_: &mut Root, context| context.close_modal(dialog))?;
+            harness.with_root_widget_context(show)?;
+            assert_eq!(
+                harness.canopy.available_bindings(None)?.framework_group,
+                Some(group)
+            );
+        }
         Ok(())
     }
 

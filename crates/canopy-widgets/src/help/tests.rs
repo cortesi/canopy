@@ -85,7 +85,7 @@ fn list_with_mice(
         .root_id();
     let mut captured = snapshot(focus, bindings);
     captured.mouse_bindings = mice;
-    drop(list.replace_tree(Some(HelpTree::flat(captured))));
+    list.set_tree(HelpTree::flat(captured));
     list
 }
 
@@ -95,7 +95,7 @@ fn list_with(bindings: Vec<AvailableBinding<key::Key>>) -> BindingList {
         .build()
         .expect("an empty application builds")
         .root_id();
-    drop(list.replace_tree(Some(HelpTree::flat(snapshot(focus, bindings)))));
+    list.set_tree(HelpTree::flat(snapshot(focus, bindings)));
     list
 }
 
@@ -109,7 +109,7 @@ fn harness_with(
         .build()?;
     let focus = harness.root;
     harness.with_root_widget::<BindingList, _>(|list| {
-        drop(list.replace_tree(Some(HelpTree::flat(snapshot(focus, bindings)))));
+        list.set_tree(HelpTree::flat(snapshot(focus, bindings)));
     });
     harness.render()?;
     Ok(harness)
@@ -718,7 +718,7 @@ impl Widget for FramedList {
         let list = context.add_child(frame, BindingList::new())?;
         let bindings = mem::take(&mut self.0);
         context.update(list, |list: &mut BindingList| {
-            drop(list.replace_tree(Some(HelpTree::flat(snapshot(root, bindings)))))
+            list.set_tree(HelpTree::flat(snapshot(root, bindings)))
         })
     }
 }
@@ -889,7 +889,7 @@ fn go_tree() -> HelpTree {
 #[test]
 fn a_query_ranks_entries_and_shows_their_chains() {
     let mut list = BindingList::new();
-    drop(list.replace_tree(Some(go_tree())));
+    list.set_tree(go_tree());
     assert_eq!(
         list.set_query(Some("")),
         None,
@@ -931,7 +931,7 @@ fn a_query_ranks_entries_and_shows_their_chains() {
 #[test]
 fn narrow_results_stack_the_chain_above_its_text() {
     let mut list = BindingList::new();
-    drop(list.replace_tree(Some(go_tree())));
+    list.set_tree(go_tree());
     list.set_query(Some("home"));
     let lines = list.display_lines(10);
     assert_eq!(
@@ -950,7 +950,7 @@ fn search_harness(width: u32, height: u32, tree: HelpTree, query: &str) -> Resul
         .size(width, height)
         .build()?;
     harness.with_root_widget::<BindingList, _>(|list| {
-        drop(list.replace_tree(Some(tree)));
+        list.set_tree(tree);
         list.set_query(Some(query));
     });
     harness.render()?;

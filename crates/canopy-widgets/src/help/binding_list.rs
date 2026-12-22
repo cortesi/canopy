@@ -1,6 +1,6 @@
 //! Responsive rows and scrolling behavior for contextual binding help.
 
-use std::{mem, rc::Rc};
+use std::rc::Rc;
 
 use canopy::{
     ViewContext, Widget,
@@ -65,7 +65,7 @@ struct ResultRow {
 /// The list uses its full width, keeping a one-column margin on each side. An
 /// enclosing frame draws its scroll position.
 pub struct BindingList {
-    /// Captured application context, absent while help is closed.
+    /// Captured application context, absent until help first opens.
     tree: Option<HelpTree>,
     /// Every entry of the tree, in tree order.
     entries: Vec<HelpEntry>,
@@ -86,13 +86,12 @@ impl BindingList {
         }
     }
 
-    /// Replace the captured tree and return the prior value. The query
-    /// clears with it.
-    pub(crate) fn replace_tree(&mut self, tree: Option<HelpTree>) -> Option<HelpTree> {
-        self.entries = tree.as_ref().map_or_else(Vec::new, index::entries);
+    /// Show `tree` in place of the captured tree. The query clears with it.
+    pub(crate) fn set_tree(&mut self, tree: HelpTree) {
+        self.entries = index::entries(&tree);
         self.results = None;
         self.searching = false;
-        mem::replace(&mut self.tree, tree)
+        self.tree = Some(tree);
     }
 
     /// Return the installed snapshot.
