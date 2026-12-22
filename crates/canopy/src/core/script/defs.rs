@@ -121,6 +121,17 @@ pub(super) fn register_framework_declarations(
             declaration::Field::new("h", declaration::Type::Number).doc("Height in cells."),
         ]),
     ));
+    registry.framework_alias(
+        declaration::Alias::new(
+            "ScreenTarget",
+            declaration::Type::union(["Point", "Rect", "NodeId"].map(declaration::Type::named)),
+        )
+        .doc(
+            "Where a mouse input goes: a point is one cell, and a rectangle or the content \
+             rectangle of a node is the middle cell of the part that shows. It is an error when \
+             no part shows. The place is read once, after pending changes are prepared.",
+        ),
+    );
     registry.framework_alias(declaration::Alias::new(
         "NodeIdentity",
         declaration::Type::table([

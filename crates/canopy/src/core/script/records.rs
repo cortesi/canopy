@@ -5,11 +5,10 @@ use std::collections::BTreeMap;
 use ruau::vm::Scope;
 
 use super::{
-    ArgValue, AttrSet, Canopy, Cell, Color, CoreViewContext, NodeId, Point, RectI32, Result,
-    commands, error, inputmap, node_list_to_arg, point_to_arg, rect_to_arg, size_to_arg,
+    ArgValue, AttrSet, Canopy, Cell, Color, CoreViewContext, NodeId, Point, Result, commands,
+    error, inputmap, node_list_to_arg, point_to_arg, rect_to_arg, size_to_arg,
 };
 use crate::{
-    core::termbuf::TermBuf,
     desktop::Clip,
     input,
     input::{KeyRouteExplanation, KeyRouteStep, RouteOutcome, key::Key},
@@ -502,14 +501,6 @@ pub(super) fn command_info_to_arg(availability: &commands::CommandAvailability) 
     ArgValue::Map(record)
 }
 
-/// Refresh the app snapshot and borrow its rendered buffer.
-fn rendered_buffer(canopy: &mut Canopy) -> Result<&TermBuf> {
-    canopy.prepare()?;
-    canopy
-        .published_buf()
-        .ok_or_else(|| error::Error::script("screen unavailable before render"))
-}
-
 /// Convert one terminal cell into a scripting record.
 fn cell_to_arg(x: u32, y: u32, cell: &Cell) -> ArgValue {
     ArgValue::Map(BTreeMap::from([
@@ -539,39 +530,6 @@ fn attrs_to_arg(attrs: AttrSet) -> ArgValue {
             .map(|name| ArgValue::String(name.to_owned()))
             .collect(),
     )
-}
-
-/// Return the rendered screen text inside a signed rectangle, clipped to the
-/// screen.
-pub(super) fn screen_text_for_rect(canopy: &mut Canopy, rect: RectI32) -> Result<String> {
-    let buffer = rendered_buffer(canopy)?;
-    let Some(rect) = rect.intersect_rect(buffer.rect()) else {
-        return Ok(String::new());
-    };
-    let mut rows = Vec::with_capacity(rect.h as usize);
-    for y in rect.tl.y..rect.bottom() {
-        let mut row = String::new();
-        for x in rect.tl.x..rect.right() {
-            let cell = buffer
-                .get(Point { x, y })
-                .expect("buffer coordinates should always be valid");
-            row.push_str(&cell.rendered_text());
-        }
-        rows.push(row);
-    }
-    Ok(rows.join("\n"))
-}
-
-/// Return the rendered screen as styled text.
-pub(super) fn screen_capture(canopy: &mut Canopy) -> Result<ArgValue> {
-    let capture = rendered_buffer(canopy)?.capture();
-    Ok(commands::serde_to_arg_value(capture)?)
-}
-
-/// Return the rendered screen as plain text.
-pub(super) fn screen_text(canopy: &mut Canopy) -> Result<String> {
-    let buffer = rendered_buffer(canopy)?;
-    Ok(buffer.screen_text())
 }
 
 /// Convert the notice log to scripting records, oldest first.

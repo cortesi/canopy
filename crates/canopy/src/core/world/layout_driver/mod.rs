@@ -195,6 +195,13 @@ impl Core {
         Some(shown)
     }
 
+    /// Return the part of the content box of `node` that shows on a screen of
+    /// `screen_size`, with the cuts that [`Self::shown_part`] makes.
+    pub(crate) fn shown_content(&self, node: NodeId, screen_size: Size) -> Option<Rect> {
+        let shown = self.shown_part(node, screen_size)?;
+        self.nodes[node].view.content.intersect_rect(shown)
+    }
+
     /// Locate the deepest node under a screen-space point.
     pub fn locate_node(&self, root: impl Into<NodeId>, point: Point) -> Result<Option<NodeId>> {
         let root = root.into();

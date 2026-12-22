@@ -31,8 +31,10 @@ use crate::{AppFactory, ExecutionMetadata, Result, ScreenSize, metadata::LiveCon
 /// Short operating guide returned by the bootstrap tool.
 const BOOTSTRAP_GUIDE: &str = "Use script_eval for actions and assertions. Scripts run against \
 the generated Luau API. canopy.screen_text() returns the published frame's text after a prepare, \
-and canopy.snapshot() returns its cells and nodes. The screenshot tool of canopyctl draws the \
-frame as an image. canopy.available_bindings(), canopy.commands(), \
+canopy.shows(text) and canopy.find_text(text) search it, and canopy.snapshot() returns its cells \
+and nodes. The screenshot tool of canopyctl draws the frame as an image. canopy.send_key(key), \
+canopy.send_text(text), and canopy.send_click(at) send input, where a place is a point, a \
+rectangle, or a node. canopy.available_bindings(), canopy.commands(), \
 canopy.route_trace(), and canopy.script_journal() describe input and history. Prefer typed \
 command calls over coordinate input when possible. Top-level scripts start at root; use \
 canopy.call_focus for focus-relative actions and canopy.call_exact for a stable node target.";

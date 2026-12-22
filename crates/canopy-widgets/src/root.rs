@@ -1042,9 +1042,13 @@ mod tests {
         let x = view.content.tl.x + i32::try_from(view.content.w.saturating_sub(1)).unwrap();
         let y = view.content.tl.y + i32::try_from(view.content.h.saturating_sub(1)).unwrap();
         canopy.eval_script(&format!(
-            "canopy.send_scroll(\"down\", {x}, {y}); canopy.send_click({x}, {y})"
+            r#"
+            local corner = {{ x = {x}, y = {y} }}
+            canopy.send_mouse("ScrollDown", corner)
+            canopy.send_click(corner)
+            "#
         ))?;
-        canopy.eval_script("canopy.send_click(1, 1)")?;
+        canopy.eval_script("canopy.send_click({ x = 1, y = 1 })")?;
         canopy.render(&mut backend)?;
         assert_eq!(canopy.mode(), "");
         assert_eq!(APP_EVENTS.with(LocalCell::get), 0);
@@ -1276,7 +1280,7 @@ mod tests {
             canopy.prepare()
             canopy.assert(canopy.mode() == "", "any key should end the mode")
             canopy.assert(
-                canopy.screen_text():find("Equal widths") == nil,
+                not canopy.shows("Equal widths"),
                 "the panel should hide when the mode ends"
             )
 
@@ -1284,7 +1288,7 @@ mod tests {
             canopy.send_key("ctrl-g")
             canopy.prepare()
             canopy.assert(
-                canopy.screen_text():find("Equal widths") == nil,
+                not canopy.shows("Equal widths"),
                 "contextual help should not show the panel"
             )
             canopy.send_key("ctrl-g")
@@ -1306,28 +1310,28 @@ mod tests {
             canopy.keymap(keys)
 
             local function wheel_down()
-                local panel = assert(canopy.node_info(assert(canopy.find_node("**/mode_help/**/menu_list"))).rect)
+                local panel = assert(canopy.find_node("**/mode_help/**/menu_list"))
                 for _ = 1, 10 do
-                    canopy.send_scroll("down", panel.x + 2, panel.y + 2)
+                    canopy.send_mouse("ScrollDown", panel)
                 end
                 canopy.prepare()
             end
 
             canopy.send_key("p")
             canopy.prepare()
-            canopy.assert(canopy.screen_text():find("Action a") ~= nil, "the panel opens at its top")
-            canopy.assert(canopy.screen_text():find("Action p") == nil, "the last key is past the view")
+            canopy.assert(canopy.shows("Action a"), "the panel opens at its top")
+            canopy.assert(not canopy.shows("Action p"), "the last key is past the view")
             wheel_down()
             canopy.assert(canopy.mode() == "panes", "the wheel leaves the mode waiting")
-            canopy.assert(canopy.screen_text():find("Action p") ~= nil, "the wheel scrolls to the last key")
-            canopy.assert(canopy.screen_text():find("Action a") == nil, "the first key scrolls away")
+            canopy.assert(canopy.shows("Action p"), "the wheel scrolls to the last key")
+            canopy.assert(not canopy.shows("Action a"), "the first key scrolls away")
 
             canopy.send_key("x")
             canopy.prepare()
             canopy.assert(canopy.mode() == "", "any other key ends the mode")
             canopy.send_key("p")
             canopy.prepare()
-            canopy.assert(canopy.screen_text():find("Action a") ~= nil, "the panel opens again at its top")
+            canopy.assert(canopy.shows("Action a"), "the panel opens again at its top")
             canopy.send_key("x")
             "#,
         )
@@ -1386,7 +1390,7 @@ mod tests {
             canopy.send_key("h")
             canopy.prepare()
             canopy.assert(
-                canopy.screen_text():find("shadowed", 1, true) == nil,
+                not canopy.shows("shadowed"),
                 "a key the global binding takes is not in the menu"
             )
 
@@ -1396,7 +1400,7 @@ mod tests {
                 "enter gives the list the keyboard and keeps the query"
             )
             canopy.prepare()
-            canopy.assert(canopy.screen_text():find("o h", 1, true) ~= nil, "the results stay")
+            canopy.assert(canopy.shows("o h"), "the results stay")
 
             canopy.send_key("Esc")
             canopy.prepare()
@@ -1404,7 +1408,7 @@ mod tests {
                 canopy.available_bindings().framework_group == "root.help",
                 "the first escape clears the search"
             )
-            canopy.assert(canopy.screen_text():find("Options...", 1, true) ~= nil, "the list returns")
+            canopy.assert(canopy.shows("Options..."), "the list returns")
             canopy.send_key("Esc")
             canopy.assert(canopy.available_bindings().framework_group == nil, "the next escape closes help")
             canopy.assert(canopy.focused() == origin, "closing help restores focus")
@@ -1415,7 +1419,7 @@ mod tests {
             canopy.send_key("ctrl-g")
             canopy.send_key("ctrl-g")
             canopy.prepare()
-            canopy.assert(canopy.screen_text():find(" / ", 1, true) == nil, "help opens without a search")
+            canopy.assert(not canopy.shows(" / "), "help opens without a search")
             canopy.send_key("ctrl-g")
             "#,
         )
@@ -1463,7 +1467,7 @@ mod tests {
             canopy.send_key("ctrl-g")
             canopy.prepare()
             canopy.assert(
-                canopy.screen_text():find("Options...", 1, true) ~= nil,
+                canopy.shows("Options..."),
                 "help should mark a menu too"
             )
             canopy.send_key("ctrl-g")

@@ -1228,6 +1228,22 @@ mod tests {
     }
 
     #[test]
+    fn a_script_types_into_a_field_and_submits_it() -> Result<()> {
+        let mut harness = owned(Owner::default(), |setup| setup.add_commands::<Owner>())?;
+        harness.script(r#"canopy.send_text("a b\n")"#)?;
+        harness.with_root_widget(|owner: &mut Owner| {
+            assert_eq!(owner.values, ["a", "a ", "a b"], "each key is an edit");
+            assert_eq!(owner.calls, ["submit", "a b"], "a line break submits");
+        });
+        harness.script(r#"canopy.send_paste("c\nd")"#)?;
+        harness.with_root_widget(|owner: &mut Owner| {
+            assert_eq!(owner.values[3..], ["a bc d"], "a paste is one edit");
+            assert_eq!(owner.calls.len(), 2, "a pasted line break submits nothing");
+        });
+        Ok(())
+    }
+
+    #[test]
     fn edits_in_one_dispatch_arrive_in_order_with_their_own_values() -> Result<()> {
         let mut harness = owned(Owner::default(), |setup| setup.add_commands::<Owner>())?;
         let field = the_field(&harness);

@@ -30,7 +30,7 @@ canopy.assert(
     #canopy.available_bindings(origin).bindings == 0,
     "the framework group must block application bindings"
 )
-canopy.assert(canopy.screen_text():find("Keyboard shortcuts") ~= nil, "help must render synchronously")
+canopy.assert(canopy.shows("Keyboard shortcuts"), "help must render synchronously")
 
 -- Paging is a navigation intent: a panel that fits declines it, and the key
 -- stays inside help either way.
@@ -59,14 +59,10 @@ canopy.keymap({
 })
 canopy.send_key("ctrl-g")
 canopy.send_key("/")
-for _, key in { "m", "a", "r", "k" } do
-    canopy.send_key(key)
-end
-canopy.prepare()
-local results = canopy.screen_text()
-canopy.assert(results:find("z y", 1, true) ~= nil, "a result must name its chain")
+canopy.send_text("mark")
+canopy.assert(canopy.shows("z y"), "a result must name its chain")
 canopy.assert(
-    results:find("Smoke menu › Mark the smoke run", 1, true) ~= nil,
+    canopy.shows("Smoke menu › Mark the smoke run"),
     "a result must name the menu on its way"
 )
 canopy.send_key("Esc")

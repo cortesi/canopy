@@ -339,16 +339,14 @@ local node = canopy.find_node("**/hello")
 canopy.assert(node ~= nil, "hello widget should be mounted")
 canopy.assert(canopy.focused() == node, "hello widget should have focus")
 
-canopy.assert(canopy.screen_text():find("Hello, Canopy!") ~= nil, "greeting should render")
-canopy.assert(canopy.screen_text():find("count: 0") ~= nil, "counter should start at zero")
+canopy.assert(canopy.shows("Hello, Canopy!"), "greeting should render")
+canopy.assert(canopy.shows("count: 0"), "counter should start at zero")
 
 hello.bump(2)
-canopy.prepare()
-canopy.assert(canopy.screen_text():find("count: 2") ~= nil, "a command call should update the counter")
+canopy.assert(canopy.shows("count: 2"), "a command call should update the counter")
 
 canopy.send_key("+")
-canopy.prepare()
-canopy.assert(canopy.screen_text():find("count: 3") ~= nil, "a bound key should run the command")
+canopy.assert(canopy.shows("count: 3"), "a bound key should run the command")
 ```
 
 The widget name is the script global, so `hello.bump(2)` calls the command. Do
@@ -446,15 +444,13 @@ fn the_file_of_a_first_run_loads_the_default_bindings() -> anyhow::Result<()> {
     harness.script(
         r#"
         canopy.send_key("+")
-        canopy.prepare()
         canopy.assert(
-            canopy.screen_text():find("count: 1") ~= nil,
+            canopy.shows("count: 1"),
             "the user + binding should run the command"
         )
         canopy.send_key("-")
-        canopy.prepare()
         canopy.assert(
-            canopy.screen_text():find("count: 0") ~= nil,
+            canopy.shows("count: 0"),
             "the user - binding should run the command"
         )
         "#,

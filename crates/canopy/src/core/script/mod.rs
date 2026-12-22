@@ -70,6 +70,8 @@ mod invocation;
 mod modules;
 /// Builders that turn live canopy state into script-visible records.
 mod records;
+/// The places on the screen that scripts name.
+mod screen;
 /// Conversions between Luau values and command argument values.
 mod value;
 
@@ -82,6 +84,7 @@ use errors::*;
 pub(crate) use invocation::{SCRIPT_GAS_LIMIT, ScriptInvocation};
 pub(crate) use modules::{ScriptModuleRoots, ScriptModuleSource};
 use records::*;
+use screen::*;
 use value::*;
 
 /// One runtime bridge for synchronous script and headless driver entry points.

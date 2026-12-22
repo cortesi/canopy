@@ -20,13 +20,6 @@ local function press(key: string, times: number?)
     end
     canopy.prepare()
 end
-local function type(text: string)
-    for i = 1, #text do
-        local char = string.sub(text, i, i)
-        canopy.send_key(if char == " " then "Space" else char)
-    end
-    canopy.prepare()
-end
 local function committed()
     canopy.wait_for(function() return not gym("editing") and gym("ready") end, 5000)
     canopy.prepare()
@@ -40,10 +33,10 @@ press("e")
 canopy.assert(gym("editing"), "e opens the editor on the marked block")
 shot("block-edit", "Block editor", "e opens Canopy's editor on the marked block's source, in its place between the rendered blocks above and below.")
 press("A")
-type(" Typing wraps, and the editor grows.")
+canopy.send_text(" Typing wraps, and the editor grows.")
 press("Escape")
 press("o")
-type("A new line joins the paragraph.")
+canopy.send_text("A new line joins the paragraph.")
 press("Escape")
 shot("block-edit-typed", "Typing", "The editor grows with its text, and the blocks below move down.")
 press("Escape")

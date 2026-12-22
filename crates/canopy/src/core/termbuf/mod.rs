@@ -558,12 +558,18 @@ impl TermBuf {
 
     /// Return the rendered screen as newline-joined plain text.
     pub fn screen_text(&self) -> String {
+        self.text_in(self.rect())
+    }
+
+    /// Return the text of the cells in `within`, one line for each row.
+    pub(crate) fn text_in(&self, within: Rect) -> String {
         let mut out = String::new();
-        for y in 0..self.size.h {
-            if y > 0 {
+        for y in within.tl.y..within.bottom().min(self.size.h) {
+            if y > within.tl.y {
                 out.push('\n');
             }
-            for cell in self.row(y) {
+            let columns = within.tl.x as usize..within.right().min(self.size.w) as usize;
+            for cell in self.row(y).get(columns).unwrap_or_default() {
                 cell.push_text(&mut out);
             }
         }
@@ -577,7 +583,6 @@ impl TermBuf {
     /// [`Cell::rendered_text`] gives them. So a base without its combining
     /// mark does not match, and neither does a wide character that `within`
     /// cuts. `None` when no row holds the text, or it is empty.
-    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn find_text(&self, text: &str, within: Rect) -> Option<Rect> {
         if text.is_empty() {
             return None;
@@ -732,7 +737,6 @@ fn grapheme_end(row: &[Cell], mut x: usize) -> usize {
 
 /// Return the exclusive end of the graphemes of `row` from cell `start` that
 /// draw exactly `text`, or `None` when they draw something else.
-#[cfg(any(test, feature = "testing"))]
 fn text_end(row: &[Cell], start: usize, text: &str) -> Option<usize> {
     let mut rest = text;
     let mut x = start;

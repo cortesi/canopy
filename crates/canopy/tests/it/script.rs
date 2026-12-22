@@ -228,22 +228,22 @@ mod tests {
             canopy.move_focus("right")
             canopy.assert(canopy.focused() == second, "focus_dir right should move to the second leaf")
 
-            canopy.send_click(1, 1)
+            canopy.send_click({ x = 1, y = 1 })
             canopy.assert(
                 canopy.call_from(first, "api_leaf::get") == 21,
                 "send_click should dispatch a left click to the target node"
             )
-            canopy.send_scroll("down", 1, 1)
+            canopy.send_mouse("ScrollDown", { x = 1, y = 1 })
             canopy.assert(
                 canopy.call_from(first, "api_leaf::get") == 22,
-                "send_scroll should dispatch a scroll event to the target node"
+                "send_mouse should dispatch a scroll event to the target node"
             )
-            canopy.send_scroll("right", 1, 1)
+            canopy.send_mouse("ScrollRight", { x = 1, y = 1 })
             canopy.assert(
                 canopy.call_from(first, "api_leaf::get") == 24,
-                "send_scroll should dispatch horizontal wheel steps"
+                "send_mouse should dispatch horizontal wheel steps"
             )
-            canopy.send_drag(1, 1, 2, 1)
+            canopy.send_drag({ x = 1, y = 1 }, { x = 2, y = 1 })
             canopy.assert(
                 canopy.call_from(first, "api_leaf::get") == 23,
                 "send_drag should press, drag, and release"
@@ -338,7 +338,7 @@ mod tests {
         )?;
         harness.script(r#"canopy.send_key("x")"#)?;
         assert_eq!(leaf_values(&mut harness), vec![3, 0]);
-        harness.script(r#"canopy.send_scroll("up", 1, 1)"#)?;
+        harness.script(r#"canopy.send_mouse("ScrollUp", { x = 1, y = 1 })"#)?;
         assert_eq!(leaf_values(&mut harness), vec![5, 0]);
         Ok(())
     }
@@ -466,7 +466,7 @@ mod tests {
         harness.script(r#"canopy.send_key("b")"#)?;
         assert_eq!(leaf_values(&mut harness), vec![1, 0]);
         harness.script(r#"canopy.send_key("c")"#)?;
-        harness.script(r#"canopy.send_scroll("up", 1, 1)"#)?;
+        harness.script(r#"canopy.send_mouse("ScrollUp", { x = 1, y = 1 })"#)?;
         assert_eq!(leaf_values(&mut harness), vec![1, 0]);
 
         // A later keymap replaces an earlier binding with the same selector.
@@ -498,7 +498,7 @@ mod tests {
             end
             "#,
         )?;
-        harness.script(r#"canopy.send_scroll("down", 1, 1)"#)?;
+        harness.script(r#"canopy.send_mouse("ScrollDown", { x = 1, y = 1 })"#)?;
         assert_eq!(leaf_values(&mut harness), vec![4, 0]);
         Ok(())
     }
@@ -617,7 +617,7 @@ mod tests {
             )?;
         }
         harness.script(r#"canopy.send_key("x")"#)?;
-        harness.script(r#"canopy.send_scroll("up", 1, 1)"#)?;
+        harness.script(r#"canopy.send_mouse("ScrollUp", { x = 1, y = 1 })"#)?;
         assert_eq!(leaf_values(&mut harness), vec![0, 0]);
         Ok(())
     }
@@ -1926,9 +1926,9 @@ mod tests {
         // A point past the coordinate range is an argument that the script
         // got wrong.
         for call in [
-            "canopy.send_click(4294967295, 0)",
-            "canopy.send_scroll(\"down\", 0, 4294967295)",
-            "canopy.send_drag(0, 0, 4294967295, 0)",
+            "canopy.send_click({ x = 4294967295, y = 0 })",
+            "canopy.send_mouse(\"ScrollDown\", { x = 0, y = 4294967295 })",
+            "canopy.send_drag({ x = 0, y = 0 }, { x = 4294967295, y = 0 })",
         ] {
             let err = harness.script(call).expect_err(call);
             assert_eq!(err.script_kind(), ScriptErrorKind::Invalid, "{call}");

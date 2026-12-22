@@ -1,8 +1,4 @@
 -- The big text gym: the glyphs setting draws the text in octants.
-local function shows(text: string, needle: string): boolean
-    return text:find(needle, 1, true) ~= nil
-end
-
 -- Whether the screen holds an octant of Symbols for Legacy Computing or its
 -- Supplement.
 local function octants(text: string): boolean

@@ -10,10 +10,6 @@ local function entries()
     return canopy.node_info(list).children
 end
 
-local function shows(node, text)
-    return string.find(canopy.screen_text(node), text, 1, true) ~= nil
-end
-
 local function rows(node)
     canopy.prepare()
     local rect = canopy.node_info(node).rect
@@ -23,12 +19,12 @@ end
 
 -- The order.
 local oldest = entries()
-canopy.assert(shows(oldest[1], "Buy milk"), "the oldest todo comes first")
+canopy.assert(canopy.shows("Buy milk", oldest[1]), "the oldest todo comes first")
 local selected = canopy.focused()
 options.set("list.order", "newest_first")
 local newest = entries()
-canopy.assert(shows(newest[1], "Review MCP bindings"), "the newest todo comes first")
-canopy.assert(shows(newest[#newest], "Buy milk"), "the oldest todo comes last")
+canopy.assert(canopy.shows("Review MCP bindings", newest[1]), "the newest todo comes first")
+canopy.assert(canopy.shows("Buy milk", newest[#newest]), "the oldest todo comes last")
 canopy.assert(canopy.focused() == selected, "the selected todo stays selected")
 canopy.assert(options.source("list.order") == "live", "the order is a live value")
 

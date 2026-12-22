@@ -112,23 +112,21 @@ fixture:
 ```luau
 local todo_node = canopy.target("todo")
 canopy.assert(todo_node ~= nil, "todo widget should be mounted")
-canopy.assert(
-    canopy.screen_text():find("Buy milk") ~= nil,
-    "fixture should render the first item"
-)
+canopy.assert(canopy.shows("Buy milk"), "fixture should render the first item")
 
 todo.select_first()
 todo.delete_item()
-canopy.prepare()
 
-local text = canopy.screen_text()
-canopy.assert(text:find("Buy milk") == nil, "deleted item should disappear")
+canopy.assert(not canopy.shows("Buy milk"), "deleted item should disappear")
 ```
 
 Observation helpers are script-visible:
 
-- `canopy.screen_text(target?)` for text assertions, cropped to a node or a
-  `Rect` when given one.
+- `canopy.shows(text, within?)` for text assertions, and
+  `canopy.find_text(text, within?)` for the cells of a text. Both can search
+  only a node or a `Rect`.
+- `canopy.screen_text(target?)` for the text of the frame, cropped to a node or
+  a `Rect` when given one.
 - `canopy.snapshot().cells` for styled cell assertions.
 - `canopy.route_trace()` for the most recent key or mouse route. Each entry
   has a snake_case `kind`, such as `before_widget_binding` or `handled`. A

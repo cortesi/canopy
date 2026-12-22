@@ -188,8 +188,8 @@ impl Harness {
             .map_err(Into::into)
     }
 
-    /// Press and release the left button on the first cell of `text`, as Luau
-    /// `canopy.send_click` does, and render.
+    /// Press and release the left button on the first cell of `text`, and
+    /// render.
     ///
     /// # Panics
     ///
@@ -227,9 +227,11 @@ impl Harness {
         Ok(())
     }
 
-    /// Type a string as a sequence of key events.
+    /// Type a text as Luau `canopy.send_text` does, one key for each
+    /// character, and render after each. A line break is Enter, and a tab is
+    /// Tab.
     pub fn type_text(&mut self, text: &str) -> Result<()> {
-        self.keys(text.chars())
+        self.keys(key::typed_keys(text))
     }
 
     /// Render the root node into the harness backend.

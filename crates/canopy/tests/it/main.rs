@@ -15,6 +15,8 @@ mod commands;
 mod contracts;
 /// Focus traversal integration tests.
 mod focus;
+/// Text that scripts find on the screen, and input that they send.
+mod input_script;
 /// Layout integration tests.
 mod layout;
 /// Tracked Luau source typecheck test.

@@ -730,11 +730,49 @@ MCP evaluation returns:
 
 `state` is `completed`, `failed`, `timed_out`, or `cancelled`.
 
+## Sending Input
+
+A script sends input by the route that a terminal's input takes, so bindings,
+modes, and widgets handle it alike. `canopy.send_key(key)` sends one key, and
+`canopy.send_text(text)` types a text: one key for each character, a line break
+as Enter, and a tab as Tab. An error stops the text, and the keys before it stay
+sent. `canopy.send_paste(text)` sends a text as one paste.
+
+```luau
+canopy.send_key("a")
+canopy.send_text("Buy milk\n")
+```
+
+`canopy.send_mouse(spec, at)` sends one mouse input. The spec is one that a
+binding takes, such as `LeftDown`, `ctrl-LeftDown`, `MiddleDrag`, `Moved`, or
+`ScrollUp`. `canopy.send_click(at)` presses the left button and releases it, and
+`canopy.send_drag(from, to)` presses at one place, then drags to another and
+releases there.
+
+A place is a `ScreenTarget`, one of:
+
+- A `Point`, which is one screen cell.
+- A `Rect`, which is the middle cell of its part on the screen.
+- A node, which is the middle cell of the part of its content rectangle that
+  shows. Each ancestor cuts that part, as it cuts what the node draws.
+
+A rectangle or a node with no cell that shows is an error, which says whether it
+is empty, hidden, detached, or off the screen. Each call prepares pending
+changes and reads its places once. A click whose press moves the node still
+releases at the pressed cell.
+
+`canopy.find_text` returns a `Rect`, so a script can click what it reads:
+
+```luau
+canopy.send_click(assert(canopy.find_text("Save")))
+canopy.send_mouse("ScrollDown", assert(canopy.find_node("**/list")))
+```
+
 ## Waiting for State
 
 Use `canopy.wait_for(predicate, timeout_ms?)` for asynchronous state changes.
 The predicate reads whatever the change shows, such as `canopy.target(owner)`
-or `canopy.screen_text()`. The wait subscribes to snapshot publication, to
+or `canopy.shows(text)`. The wait subscribes to snapshot publication, to
 turns that dispatch input, and to optional deadlines. It rechecks before
 parking to avoid a lost wake. The runtime services
 input and automation between resumed segments. A wait does not run its own
@@ -825,10 +863,17 @@ about occlusion. Widget semantics expose only declared roles, labels, selection,
 activation status, and explicitly enabled values. Sensitive input values are omitted.
 
 `canopy.screen_text(target?)` prepares pending changes, then returns the
-published frame's text, one line per row. A node target crops to the node's
-content rectangle, and a `Rect` target crops to that screen rectangle.
-`canopy.snapshot().cells` holds the styled cells. Use a snapshot for
-attachment, ancestor visibility, and clipping decisions.
+published frame's text, one line per row. A node target crops to the part of
+the node's content rectangle that shows, and a `Rect` target crops to that
+screen rectangle. `canopy.snapshot().cells` holds the styled cells. Use a
+snapshot for attachment, ancestor visibility, and clipping decisions.
+
+`canopy.find_text(text, within?)` prepares pending changes, then returns the
+cells of the first match by rows from the top left as a `Rect`, or nil.
+`canopy.shows(text, within?)` returns whether there is a match. A match is whole
+cells of one row, and its case counts. `within` limits the search to a `Rect` or
+to the part of a node that shows, so a hidden or detached node holds no text. An
+empty text, or one with a line break, is an error.
 
 `canopy.capture()` prepares pending changes, then returns the published frame
 as styled text: its width and height, a list of distinct styles, and the runs

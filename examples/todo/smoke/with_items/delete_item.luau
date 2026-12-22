@@ -1,18 +1,16 @@
-local before = canopy.screen_text()
-canopy.assert(string.find(before, "Buy milk") ~= nil, "fixture should render the first item")
+canopy.assert(canopy.shows("Buy milk"), "fixture should render the first item")
 canopy.assert(
-    string.find(before, "Ship fixture%-driven smoke tests") ~= nil,
+    canopy.shows("Ship fixture-driven smoke tests"),
     "fixture should render the second item"
 )
 
 canopy.send_key("d")
 
-local after = canopy.screen_text()
 canopy.assert(
-    string.find(after, "Buy milk") == nil,
+    not canopy.shows("Buy milk"),
     "delete should remove the selected item from the rendered buffer"
 )
 canopy.assert(
-    string.find(after, "Ship fixture%-driven smoke tests") ~= nil,
+    canopy.shows("Ship fixture-driven smoke tests"),
     "delete should keep the remaining fixture items visible"
 )

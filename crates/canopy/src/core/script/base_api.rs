@@ -21,21 +21,20 @@ use ruau::{
 
 use super::{
     ArgValue, Canopy, ChangeOutcome, CommandSet, CoreContext, CoreViewContext, FocusScope, NodeId,
-    PathFilter, Point, RectI32, ReentrantCanopyGuard, Result, ScriptCommandCall, ScriptMenu,
-    available_bindings_to_arg, base_api, binding_id_arg, binding_info_to_arg, command_info_to_arg,
-    commands, defs, desktop_log_to_arg, dispatch_command, dispatch_explicit, display_type, error,
-    fixtures_to_arg, host_return, host_unit, host_value, inputmap, key, key_explanation_to_arg,
-    luau_global_owner_name, menu_bindings_to_arg, mouse, node_handle_type, node_id_from_value,
-    node_info_to_arg, node_list_to_arg, notices_to_arg, owned_truthy, ret_arg, route_trace_to_arg,
-    screen_capture, screen_text, screen_text_for_rect, script_callback_label,
-    script_journal_to_arg, snapshot_to_arg, userdata_clone, validate_node_handle, values_to_args,
-    with_current_canopy,
+    PathFilter, RectI32, ReentrantCanopyGuard, Result, ScreenArea, ScreenTarget, ScriptCommandCall,
+    ScriptMenu, available_bindings_to_arg, base_api, binding_id_arg, binding_info_to_arg,
+    command_info_to_arg, commands, defs, desktop_log_to_arg, dispatch_command, dispatch_explicit,
+    display_type, error, find_text, fixtures_to_arg, host_return, host_unit, host_value, inputmap,
+    key, key_explanation_to_arg, luau_global_owner_name, menu_bindings_to_arg, mouse,
+    node_handle_type, node_id_from_value, node_info_to_arg, node_list_to_arg, notices_to_arg,
+    owned_truthy, rect_to_arg, ret_arg, route_trace_to_arg, screen_capture, screen_text,
+    script_callback_label, script_journal_to_arg, snapshot_to_arg, userdata_clone,
+    validate_node_handle, values_to_args, with_current_canopy,
 };
 use crate::{
     commands::{DeclRegistry, FromArgValue, ScriptEnum, ToArgValue, TypeNames},
     core::{context::matching_nodes, inputmap::IntentCatalog},
-    geom::PointI32,
-    input::{BindingId, BindingTarget, KeyExpectation},
+    input::{BindingId, BindingTarget, Event, KeyExpectation},
     render::Glyphs,
     runtime::{NoticeLevel, NoticePost},
     style::Color,
@@ -164,35 +163,51 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         handler: Handler::Sync(host_send_key_checked),
     },
     BaseFunction {
-        name: "send_click",
-        docs: None,
+        name: "send_text",
+        docs: Some(
+            "Type a text: send one key for each character, as `send_key` does. A line break is \
+             Enter, and a tab is Tab. An error stops it, and the keys before it stay sent.",
+        ),
+        signature: || FunctionSignature::new().param(("text", Type::String)),
+        handler: Handler::Sync(host_send_text),
+    },
+    BaseFunction {
+        name: "send_paste",
+        docs: Some("Paste a text into the focused widget in one event, as a terminal does."),
+        signature: || FunctionSignature::new().param(("text", Type::String)),
+        handler: Handler::Sync(host_send_paste),
+    },
+    BaseFunction {
+        name: "send_mouse",
+        docs: Some(
+            "Prepare pending changes, then send one mouse input, such as `ctrl-LeftDown`, \
+             `MiddleDrag`, `Moved`, or `ScrollUp`. The spec is one that a binding takes.",
+        ),
         signature: || {
             FunctionSignature::new()
-                .param(("x", Type::Number))
-                .param(("y", Type::Number))
+                .param(("spec", Type::named("MouseSpec")))
+                .param(("at", Type::named("ScreenTarget")))
         },
+        handler: Handler::Sync(host_send_mouse),
+    },
+    BaseFunction {
+        name: "send_click",
+        docs: Some(
+            "Prepare pending changes, then press the left button and release it at the same cell.",
+        ),
+        signature: || FunctionSignature::new().param(("at", Type::named("ScreenTarget"))),
         handler: Handler::Sync(host_send_click),
     },
     BaseFunction {
-        name: "send_scroll",
-        docs: None,
-        signature: || {
-            FunctionSignature::new()
-                .param(("direction", Type::literals(["up", "down", "left", "right"])))
-                .param(("x", Type::Number))
-                .param(("y", Type::Number))
-        },
-        handler: Handler::Sync(host_send_scroll),
-    },
-    BaseFunction {
         name: "send_drag",
-        docs: Some("Press the left button at one screen cell, drag to another, and release there."),
+        docs: Some(
+            "Prepare pending changes, then press the left button at one place, drag to another, \
+             and release there.",
+        ),
         signature: || {
             FunctionSignature::new()
-                .param(("x1", Type::Number))
-                .param(("y1", Type::Number))
-                .param(("x2", Type::Number))
-                .param(("y2", Type::Number))
+                .param(("from", Type::named("ScreenTarget")))
+                .param(("to", Type::named("ScreenTarget")))
         },
         handler: Handler::Sync(host_send_drag),
     },
@@ -393,18 +408,32 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         name: "screen_text",
         docs: Some(
             "Prepare pending changes, then return the published frame's text, one line per \
-             row. A node target crops to its content rectangle, and a rect target crops to \
-             that screen rectangle.",
+             row. A node target crops to the part of its content rectangle that shows, and a \
+             rect target crops to that screen rectangle.",
         ),
         signature: || {
             FunctionSignature::new()
-                .param((
-                    "target",
-                    Type::union([Type::named("NodeId"), Type::named("Rect")]).optional(),
-                ))
+                .param(("target", screen_area_type().optional()))
                 .ret(Type::String)
         },
         handler: Handler::Sync(host_screen_text),
+    },
+    BaseFunction {
+        name: "find_text",
+        docs: Some(
+            "Prepare pending changes, then return the cells of the first `text` by rows from \
+             the top left, or nil when it does not show. A match lies in one row, and its case \
+             counts. `within` limits the search to a rectangle, or to the part of a node's \
+             content rectangle that shows. An empty text or a line break is an error.",
+        ),
+        signature: || search_signature().ret(Type::named("Rect").optional()),
+        handler: Handler::Sync(host_find_text),
+    },
+    BaseFunction {
+        name: "shows",
+        docs: Some("Return whether `find_text` finds the text."),
+        signature: || search_signature().ret(Type::Boolean),
+        handler: Handler::Sync(host_shows),
     },
     BaseFunction {
         name: "capture",
@@ -697,6 +726,18 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         handler: Handler::Async(|| async_host_fn(wait_for_predicate)),
     },
 ];
+
+/// The type of a [`ScreenArea`] argument.
+fn screen_area_type() -> Type {
+    Type::union([Type::named("Rect"), Type::named("NodeId")])
+}
+
+/// The parameters of `canopy.find_text` and `canopy.shows`.
+fn search_signature() -> FunctionSignature {
+    FunctionSignature::new()
+        .param(("text", Type::String))
+        .param(("within", screen_area_type().optional()))
+}
 
 /// Register the base `canopy` table and global helpers.
 pub(super) fn register(builder: &mut module::Builder) {
@@ -1598,109 +1639,105 @@ fn binding_id_from_arg(value: Option<&ArgValue>) -> StdResult<BindingId, Runtime
     }
 }
 
-/// Convert the screen point of a mouse input that a script sends. A point past
-/// the coordinate range is an invalid argument.
-fn screen_location(at: Point) -> Result<PointI32> {
-    PointI32::try_from(at).map_err(|error| error::Error::Invalid(error.to_string()))
+/// `canopy.send_text`: inject one key event for each character.
+fn host_send_text<'s>(
+    scope: &Scope<'s>,
+    args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    let mut args = HostArgCursor::new(scope, args);
+    let text = args.required::<String>("text")?;
+    host_unit(scope, |canopy, _| {
+        let _reentrant = ReentrantCanopyGuard::push(canopy);
+        key::typed_keys(&text).try_for_each(|key| canopy.key(Some(scope), key))
+    })
 }
 
-/// Send a left-button mouse action sequence through the reentrant guard.
-fn send_mouse_sequence(
-    scope: &Scope<'_>,
-    canopy: &mut Canopy,
-    events: impl IntoIterator<Item = (mouse::Action, Point)>,
-) -> Result<()> {
-    let _reentrant = ReentrantCanopyGuard::push(canopy);
-    for (action, at) in events {
-        canopy.mouse(
-            Some(scope),
-            mouse::MouseEvent {
-                action,
-                button: mouse::Button::Left,
-                modifiers: key::Empty,
-                location: screen_location(at)?,
-            },
-        )?;
+/// `canopy.send_paste`: inject one paste event.
+fn host_send_paste<'s>(
+    scope: &Scope<'s>,
+    args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    let mut args = HostArgCursor::new(scope, args);
+    let text = args.required::<String>("text")?;
+    host_unit(scope, |canopy, _| canopy.event(&Event::Paste(text)))
+}
+
+/// Prepare pending changes, then send mouse inputs, each at its place. Every
+/// place is read before the first input, so an input that moves a node does
+/// not move the inputs after it.
+fn send_mouse_inputs<'s>(
+    scope: &Scope<'s>,
+    inputs: &[(mouse::Mouse, ScreenTarget)],
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    host_unit(scope, |canopy, _| {
+        canopy.prepare()?;
+        let events = inputs
+            .iter()
+            .map(|(input, at)| {
+                Ok(mouse::MouseEvent {
+                    action: input.action,
+                    button: input.button,
+                    modifiers: input.modifiers,
+                    location: at.cell(canopy)?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let _reentrant = ReentrantCanopyGuard::push(canopy);
+        events
+            .into_iter()
+            .try_for_each(|event| canopy.mouse(Some(scope), event))
+    })
+}
+
+/// Return an input of the left button without modifiers.
+fn left_button(action: mouse::Action) -> mouse::Mouse {
+    mouse::Mouse {
+        action,
+        button: mouse::Button::Left,
+        modifiers: key::Empty,
     }
-    Ok(())
 }
 
-/// `canopy.send_click`: inject a left click at screen coordinates.
+/// `canopy.send_mouse`: inject one mouse event.
+fn host_send_mouse<'s>(
+    scope: &Scope<'s>,
+    args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    let mut args = HostArgCursor::new(scope, args);
+    let spec = args.required::<String>("spec")?;
+    let at = args.required::<ScreenTarget>("at")?;
+    let input = mouse::Mouse::parse_spec(&spec).map_err(error::Error::from)?;
+    send_mouse_inputs(scope, &[(input, at)])
+}
+
+/// `canopy.send_click`: inject a left click.
 fn host_send_click<'s>(
     scope: &Scope<'s>,
     args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
-    let mut args = HostArgCursor::new(scope, args);
-    let x = args.required::<u32>("x")?;
-    let y = args.required::<u32>("y")?;
-    let at = Point { x, y };
-    host_unit(scope, |canopy, _| {
-        send_mouse_sequence(
-            scope,
-            canopy,
-            [(mouse::Action::Down, at), (mouse::Action::Up, at)],
-        )
-    })
+    let at = HostArgCursor::new(scope, args).required::<ScreenTarget>("at")?;
+    send_mouse_inputs(
+        scope,
+        &[mouse::Action::Down, mouse::Action::Up].map(|action| (left_button(action), at)),
+    )
 }
 
-/// `canopy.send_scroll`: inject a scroll event at screen coordinates.
-fn host_send_scroll<'s>(
-    scope: &Scope<'s>,
-    args: MultiValue<'s>,
-) -> StdResult<MultiValue<'s>, RuntimeError> {
-    let mut args = HostArgCursor::new(scope, args);
-    let dir = args.required::<String>("direction")?;
-    let x = args.required::<u32>("x")?;
-    let y = args.required::<u32>("y")?;
-    host_unit(scope, |canopy, _| {
-        let action = match dir.to_ascii_lowercase().as_str() {
-            "up" => mouse::Action::ScrollUp,
-            "down" => mouse::Action::ScrollDown,
-            "left" => mouse::Action::ScrollLeft,
-            "right" => mouse::Action::ScrollRight,
-            _ => {
-                return Err(error::Error::script(format!(
-                    "unknown scroll direction: {dir}"
-                )));
-            }
-        };
-        let _reentrant = ReentrantCanopyGuard::push(canopy);
-        canopy.mouse(
-            Some(scope),
-            mouse::MouseEvent {
-                action,
-                button: mouse::Button::None,
-                modifiers: key::Empty,
-                location: screen_location(Point { x, y })?,
-            },
-        )
-    })
-}
-/// `canopy.send_drag`: press at one screen cell, drag to another, and release.
+/// `canopy.send_drag`: press at one place, drag to another, and release.
 fn host_send_drag<'s>(
     scope: &Scope<'s>,
     args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let mut args = HostArgCursor::new(scope, args);
-    let from = Point {
-        x: args.required::<u32>("x1")?,
-        y: args.required::<u32>("y1")?,
-    };
-    let to = Point {
-        x: args.required::<u32>("x2")?,
-        y: args.required::<u32>("y2")?,
-    };
-    host_unit(scope, |canopy, _| {
-        send_mouse_sequence(
-            scope,
-            canopy,
-            [
-                (mouse::Action::Down, from),
-                (mouse::Action::Drag, to),
-                (mouse::Action::Up, to),
-            ],
-        )
-    })
+    let from = args.required::<ScreenTarget>("from")?;
+    let to = args.required::<ScreenTarget>("to")?;
+    send_mouse_inputs(
+        scope,
+        &[
+            (left_button(mouse::Action::Down), from),
+            (left_button(mouse::Action::Drag), to),
+            (left_button(mouse::Action::Up), to),
+        ],
+    )
 }
 
 /// `canopy.bindings`: return the active binding table across all modes.
@@ -2316,48 +2353,41 @@ fn host_screen_text<'s>(
     scope: &Scope<'s>,
     args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
+    let target = HostArgCursor::new(scope, args).optional::<ScreenArea>("target")?;
+    host_value(scope, |canopy, _| {
+        screen_text(canopy, target).map(ArgValue::String)
+    })
+}
+
+/// Read the arguments of a text search, and return the cells that it finds.
+fn search_screen<'s>(
+    scope: &Scope<'s>,
+    args: MultiValue<'s>,
+) -> StdResult<Option<RectI32>, RuntimeError> {
     let mut args = HostArgCursor::new(scope, args);
-    let text = match args.raw() {
-        None | Some(ScopedValue::Nil) => {
-            with_current_canopy(scope, |canopy, _| screen_text(canopy))?
-        }
-        Some(ScopedValue::Table(rect)) => {
-            let field = |name: &str| -> StdResult<i64, RuntimeError> {
-                rect.get::<_, i64>(scope, name).map_err(|_| {
-                    RuntimeError::runtime(format!("rect field `{name}` must be a number"))
-                })
-            };
-            let (x, y, w, h) = (field("x")?, field("y")?, field("w")?, field("h")?);
-            // Out-of-range coordinates clamp to the screen bounds rather than
-            // failing.
-            let top_left = PointI32::from_i64(x, y);
-            let rect = RectI32::new(
-                top_left.x,
-                top_left.y,
-                u32::try_from(w.max(0)).unwrap_or(u32::MAX),
-                u32::try_from(h.max(0)).unwrap_or(u32::MAX),
-            );
-            with_current_canopy(scope, |canopy, _| screen_text_for_rect(canopy, rect))?
-        }
-        Some(value) => {
-            let node_id = live_node(scope, node_id_from_value(scope, value)?)?;
-            with_current_canopy(scope, |canopy, _| {
-                canopy.prepare()?;
-                let view = canopy
-                    .core
-                    .nodes
-                    .get(node_id)
-                    .ok_or_else(|| {
-                        error::Error::from(commands::CommandError::InvalidNode { id: node_id })
-                    })?
-                    .view;
-                screen_text_for_rect(canopy, view.content)
-            })?
-        }
-    };
-    Ok(MultiValue::one(ScopedValue::String(
-        scope.create_string(&text)?,
-    )))
+    let text = args.required::<String>("text")?;
+    let within = args.optional::<ScreenArea>("within")?;
+    Ok(with_current_canopy(scope, |canopy, _| {
+        find_text(canopy, &text, within)
+    })?)
+}
+
+/// `canopy.find_text`: return the cells of the first match of a text.
+fn host_find_text<'s>(
+    scope: &Scope<'s>,
+    args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    let found = search_screen(scope, args)?;
+    ret_arg(scope, &found.map_or(ArgValue::Null, rect_to_arg))
+}
+
+/// `canopy.shows`: return whether a text is on the screen.
+fn host_shows<'s>(
+    scope: &Scope<'s>,
+    args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    let found = search_screen(scope, args)?;
+    ret_arg(scope, &ArgValue::Bool(found.is_some()))
 }
 
 /// `canopy.notices`: return the retained notices, oldest first.

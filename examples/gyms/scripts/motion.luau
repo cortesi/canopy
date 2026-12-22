@@ -3,7 +3,7 @@
 canopy.prepare()
 local text = canopy.screen_text()
 for _, label in { "blink", "pulse", "fade", "hue loop", "drift", "sweep", "text" } do
-    canopy.assert(text:find(label, 1, true) ~= nil, "the gym labels " .. label)
+    canopy.assert(canopy.shows(label), "the gym labels " .. label)
 end
 
 local before = canopy.snapshot()

@@ -157,15 +157,13 @@ mod tests {
         harness.script(
             r#"
             canopy.send_key("+")
-            canopy.prepare()
             canopy.assert(
-                canopy.screen_text():find("count: 1") ~= nil,
+                canopy.shows("count: 1"),
                 "the user + binding should run the command"
             )
             canopy.send_key("-")
-            canopy.prepare()
             canopy.assert(
-                canopy.screen_text():find("count: 0") ~= nil,
+                canopy.shows("count: 0"),
                 "the user - binding should run the command"
             )
             "#,

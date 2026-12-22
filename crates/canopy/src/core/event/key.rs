@@ -295,6 +295,21 @@ impl Key {
     }
 }
 
+/// Return the keys that type `text`, one for each character. A line break,
+/// `\r\n` too, is one Enter, and a tab is Tab.
+pub(crate) fn typed_keys(text: &str) -> impl Iterator<Item = Key> + '_ {
+    let mut previous = None;
+    text.chars().filter_map(move |character| {
+        let after_return = previous.replace(character) == Some('\r');
+        match character {
+            '\n' if after_return => None,
+            '\n' | '\r' => Some(KeyCode::Enter.into()),
+            '\t' => Some(KeyCode::Tab.into()),
+            character => Some(Key::from(character).normalize()),
+        }
+    })
+}
+
 /// Split an input specification into its modifier set and its trailing body.
 /// Modifiers separate with `-` or `+`.
 pub(crate) fn parse_spec_parts(spec: &str) -> Result<(Mods, &str), String> {
@@ -489,6 +504,17 @@ mod tests {
     use proptest::{prelude::*, test_runner::TestCaseResult};
 
     use crate::{error::Result, input::key::*};
+
+    #[test]
+    fn typed_text_is_the_keys_of_its_characters() {
+        let keys = |text| typed_keys(text).collect::<Vec<_>>();
+        let enter = Key::from(KeyCode::Enter);
+        assert_eq!(keys("aB é"), ['a', 'B', ' ', 'é'].map(Key::from));
+        assert_eq!(keys("\t\n"), [KeyCode::Tab.into(), enter]);
+        assert_eq!(keys("\r\n\n\r\r"), [enter; 4], "a pair is one break");
+        assert_eq!(keys("\x01"), [Ctrl + 'A'], "a control code is its chord");
+        assert!(keys("").is_empty());
+    }
 
     #[test]
     fn a_back_tab_normalizes_to_shift_tab() {

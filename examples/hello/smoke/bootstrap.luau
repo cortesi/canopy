@@ -5,17 +5,14 @@ local node = canopy.find_node("**/hello")
 canopy.assert(node ~= nil, "hello widget should be mounted")
 canopy.assert(canopy.focused() == node, "hello widget should have focus")
 
-canopy.assert(canopy.screen_text():find("Hello, Canopy!") ~= nil, "greeting should render")
-canopy.assert(canopy.screen_text():find("count: 0") ~= nil, "counter should start at zero")
+canopy.assert(canopy.shows("Hello, Canopy!"), "greeting should render")
+canopy.assert(canopy.shows("count: 0"), "counter should start at zero")
 
 hello.bump(2)
-canopy.prepare()
-canopy.assert(canopy.screen_text():find("count: 2") ~= nil, "a command call should update the counter")
+canopy.assert(canopy.shows("count: 2"), "a command call should update the counter")
 
 canopy.send_key("+")
-canopy.prepare()
-canopy.assert(canopy.screen_text():find("count: 3") ~= nil, "a bound key should run the command")
+canopy.assert(canopy.shows("count: 3"), "a bound key should run the command")
 
 canopy.send_key("-")
-canopy.prepare()
-canopy.assert(canopy.screen_text():find("count: 2") ~= nil, "the counter should go back down")
+canopy.assert(canopy.shows("count: 2"), "the counter should go back down")
