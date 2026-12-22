@@ -34,7 +34,7 @@ Canopy: A terminal UI library.
 - Workspace dependencies: canopy-derive, canopy-geom
 - Workspace dependents: canopy (dev), canopy-derive (dev), canopy-markdown, canopy-mcp, canopy-options, canopy-widgets, canopyctl, gyms, hello, mosaic-score, todo
 - Unnameable: crate::core::commands::sealed::Inject, crate::core::context::sealed::Context, crate::core::context::sealed::ViewContext, crate::core::world::scope::CoreOwner
-- Items: 813
+- Items: 816
 - Exposes: canopy-geom, futures-channel, ruau, ruau-declaration, schemars, serde_core, serde_json
 
 ## canopy-mcp
@@ -116,8 +116,8 @@ Declared options for Canopy applications.
 
 - Publish: crates.io
 - Workspace dependencies: canopy, canopy-options-derive, canopy-widgets
-- Workspace dependents: todo
-- Items: 143
+- Workspace dependents: canopy-options-derive (dev), todo
+- Items: 144
 - Exposes: canopy, canopy-widgets
 
 ## hello

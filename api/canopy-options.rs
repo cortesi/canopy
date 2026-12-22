@@ -3,7 +3,7 @@
 // Package: canopy-options
 // Publish: crates.io
 // Workspace dependencies: canopy, canopy-options-derive, canopy-widgets
-// Workspace dependents: todo
+// Workspace dependents: canopy-options-derive (dev), todo
 
 //! Declared options for Canopy applications.
 //!
@@ -956,7 +956,6 @@ pub fn leaf_set<T: LeafValue>(target: &mut T, path: &[&str], value: &Value)
 macro_rules! choice_leaf {
     ($ty:ty) => { ... };
 }
-
 /// Implement [`OptionField`] for types that implement [`LeafValue`]: a list
 /// of types, or one generic type as `impl<T: Bound> Type<T>`.
 #[doc(hidden)]

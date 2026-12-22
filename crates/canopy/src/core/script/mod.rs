@@ -847,7 +847,7 @@ impl LuauHost {
         };
         let mut runtime = Runtime::new(
             surface.clone(),
-            &VmConfig::untrusted(Ambient::production(0), default_vm_limits()),
+            &VmConfig::untrusted(Ambient::production(), default_vm_limits()),
         )
         .map_err(|err| error::Error::script(format!("building script VM failed: {err}")))?;
 
