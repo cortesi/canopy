@@ -53,8 +53,9 @@ impl LaunchArgs {
     /// Headless MCP is hermetic: it resolves to no home, and refuses
     /// `--config-home` and `--mcp` with [`Error::Config`]. `--no-config` also
     /// resolves to no home. Otherwise the home is `--config-home`, then the
-    /// environment variable `<APP>_CONFIG_HOME`, then `$HOME/.<app>`. The
-    /// variable of an app such as `my-app` is `MY_APP_CONFIG_HOME`.
+    /// environment variable `<APP>_CONFIG_HOME`, then `$HOME/.<app>`. An empty
+    /// variable counts as unset. The variable of an app such as `my-app` is
+    /// `MY_APP_CONFIG_HOME`.
     ///
     /// An interactive run takes the default [`RunOptions`]. This touches no
     /// file.
@@ -98,20 +99,25 @@ impl LaunchArgs {
 
 /// Return the configuration home of `app`: `flag`, then the directory that its
 /// environment variable names, then a directory in the user's home. `variable`
-/// reads an environment variable.
+/// reads an environment variable, and an empty one counts as unset.
 fn config_home(
     app: &str,
     flag: Option<PathBuf>,
     variable: impl Fn(&str) -> Option<OsString>,
 ) -> Result<ConfigHome> {
+    let directory = |name: &str| {
+        variable(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
     let name = home_variable(app);
-    if let Some(path) = flag.or_else(|| variable(&name).map(PathBuf::from)) {
+    if let Some(path) = flag.or_else(|| directory(&name)) {
         return Ok(ConfigHome::new(path));
     }
-    let home = variable("HOME").ok_or_else(|| {
+    let home = directory("HOME").ok_or_else(|| {
         Error::Config(format!("HOME is not set; set {name} or pass --config-home"))
     })?;
-    Ok(ConfigHome::new(PathBuf::from(home).join(format!(".{app}"))))
+    Ok(ConfigHome::new(home.join(format!(".{app}"))))
 }
 
 /// Return the environment variable that names the configuration home of `app`:
@@ -196,6 +202,20 @@ mod tests {
 
         let error = config_home("my-app", None, variables(&[])).expect_err("no home resolves");
         assert!(error.to_string().contains("MY_APP_CONFIG_HOME"), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn regression_an_empty_variable_names_no_directory() -> Result<()> {
+        // An empty path is the working directory, whose `init.luau` would run
+        // as the trusted configuration of the user.
+        let home = config_home("app", None, |name| match name {
+            "HOME" => Some("/user".into()),
+            _ => Some(OsString::new()),
+        })?;
+        assert_eq!(home.path(), Path::new("/user/.app"));
+
+        config_home("app", None, |_| Some(OsString::new())).expect_err("no home resolves");
         Ok(())
     }
 

@@ -382,8 +382,9 @@ impl LaunchArgs {
     /// Headless MCP is hermetic: it resolves to no home, and refuses
     /// `--config-home` and `--mcp` with [`Error::Config`]. `--no-config` also
     /// resolves to no home. Otherwise the home is `--config-home`, then the
-    /// environment variable `<APP>_CONFIG_HOME`, then `$HOME/.<app>`. The
-    /// variable of an app such as `my-app` is `MY_APP_CONFIG_HOME`.
+    /// environment variable `<APP>_CONFIG_HOME`, then `$HOME/.<app>`. An empty
+    /// variable counts as unset. The variable of an app such as `my-app` is
+    /// `MY_APP_CONFIG_HOME`.
     ///
     /// An interactive run takes the default [`RunOptions`]. This touches no
     /// file.
