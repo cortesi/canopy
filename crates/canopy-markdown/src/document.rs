@@ -54,7 +54,7 @@ pub enum InlineRole {
     Code,
     /// Struck-through inline text.
     Strike,
-    /// A parser link or recognized bare HTTP(S) URL.
+    /// A parser link, or a recognized bare URL or mail address.
     Link,
     /// Obsidian's `==highlighted==` text, without its markers.
     Highlight,
@@ -223,7 +223,8 @@ pub struct Block {
 pub struct Link {
     /// The readable label or footnote identifier.
     pub label: String,
-    /// The original parser-decoded URL destination.
+    /// The original parser-decoded URL destination. That of a bare mail
+    /// address starts with `mailto:`.
     pub destination: String,
     /// The optional parser-decoded link title.
     pub title: String,
@@ -256,7 +257,7 @@ impl Link {
 #[derive(Clone, Debug)]
 /// An explicit interaction target outside provisional content.
 pub enum ObjectKind {
-    /// A parser link or recognized bare HTTP(S) URL.
+    /// A parser link, or a recognized bare URL or mail address.
     Link(Link),
     /// Parser-normalized code, selectable as one card.
     Code,
@@ -1760,7 +1761,10 @@ fn append_inline(
                         span,
                         kind: ObjectKind::Link(Link {
                             label: out[start..].into(),
-                            destination: dest_url.to_string(),
+                            destination: match link_type {
+                                LinkType::Email => format!("mailto:{dest_url}"),
+                                _ => dest_url.to_string(),
+                            },
                             title: title.to_string(),
                             wiki: matches!(link_type, LinkType::WikiLink { .. }),
                         }),
@@ -2025,9 +2029,9 @@ pub fn parse_document(
 /// A destination classified without filesystem inference or shell
 /// interpolation.
 pub(crate) enum ResolvedLink {
-    /// A local heading fragment requiring no external host action.
+    /// A heading or block of the document itself, which the reader jumps to.
     Fragment(String),
-    /// A structured HTTP(S) URL eligible for an explicit host Open.
+    /// An HTTP(S) or `mailto:` URL, which the runtime opens.
     External(url::Url),
     /// A document of the host's own, which only the host can find.
     Local(LocalLink),
@@ -2049,8 +2053,8 @@ pub struct LocalLink {
     /// extension, and the host may resolve it by name.
     pub wiki: bool,
 }
-/// Resolve without filesystem inference. Only control-free HTTP(S) URLs can
-/// open by default. Without a base URL, a relative path or `file:` URL is
+/// Resolve without filesystem inference. Only control-free HTTP(S) and
+/// `mailto:` URLs open. Without a base URL, a relative path or `file:` URL is
 /// local to the host.
 pub(crate) fn resolve_link(destination: &str, base: Option<&url::Url>) -> ResolvedLink {
     if destination.chars().any(char::is_control) {
@@ -2072,6 +2076,7 @@ pub(crate) fn resolve_link(destination: &str, base: Option<&url::Url>) -> Resolv
         Ok(url) if matches!(url.scheme(), "http" | "https") && url.host_str().is_some() => {
             ResolvedLink::External(url)
         }
+        Ok(url) if url.scheme() == "mailto" => ResolvedLink::External(url),
         Ok(url) if url.scheme() == "file" => local_link(&url[url::Position::BeforePath..]),
         Ok(_) => ResolvedLink::Unavailable("URL scheme needs a host handler".into()),
         Err(_) => ResolvedLink::Unavailable("Relative URL needs a valid host base URL".into()),
@@ -2543,6 +2548,18 @@ mod tests {
         assert!(
             matches!(resolve_link("../a",Some(&base)),ResolvedLink::External(url) if url.as_str()=="https://example.com/a")
         );
+        for (written, opens) in [
+            ("mailto:a@b.test", "mailto:a@b.test"),
+            (
+                "MAILTO:a@b.test?subject=x y",
+                "mailto:a@b.test?subject=x%20y",
+            ),
+        ] {
+            assert!(
+                matches!(resolve_link(written, Some(&base)), ResolvedLink::External(url) if url.as_str() == opens),
+                "{written}"
+            );
+        }
         assert!(matches!(resolve_link("#part",None),ResolvedLink::Fragment(s) if s=="part"));
         assert!(
             matches!(resolve_link("#Far%20Away",None),ResolvedLink::Fragment(s) if s=="Far Away")
@@ -2551,7 +2568,11 @@ mod tests {
             resolve_link("#", None),
             ResolvedLink::Unavailable(_)
         ));
-        for value in ["javascript:alert(1)", "https://example.com/\n"] {
+        for value in [
+            "javascript:alert(1)",
+            "https://example.com/\n",
+            "mailto:a@b.test\n",
+        ] {
             assert!(matches!(
                 resolve_link(value, None),
                 ResolvedLink::Unavailable(_)

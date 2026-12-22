@@ -1,4 +1,5 @@
-//! Markdown with deterministic stream controls and a recording host.
+//! Markdown with deterministic stream controls, and a host that records the
+//! local links it follows.
 
 use std::{sync::Arc, time::Duration};
 
@@ -72,9 +73,9 @@ canopy.keymap({
     { key = "b", description = "Rest in the block cursor", action = command.markdown_gym.block_cursor() },
 })
 "#;
-/// Host requests drained and acknowledged per collection.
+/// Followed links taken and answered per collection.
 const REQUEST_BATCH: usize = 16;
-/// Recorded host requests retained for queries.
+/// Recorded links retained for queries.
 const REQUEST_LOG: usize = 64;
 
 /// Access the mounted document controller in its own context.
@@ -126,7 +127,8 @@ impl Stream {
     }
 }
 
-/// A real reader with an explicit, non-effecting clipboard/browser host.
+/// A real reader whose host records each local link and opens nothing. Copies
+/// and URLs go through the runtime, as in any app.
 pub struct MarkdownGym {
     /// Where the document's lifecycle stands.
     stream: Stream,
@@ -136,7 +138,7 @@ pub struct MarkdownGym {
     light: bool,
     /// Whether the rendered view rests in the block cursor.
     blocks: bool,
-    /// Recorded host requests, retained without external side effects.
+    /// The local links that the reader followed, oldest first.
     requests: Vec<HostRequest>,
 }
 impl Default for MarkdownGym {
@@ -147,7 +149,7 @@ impl Default for MarkdownGym {
 
 #[derive_commands]
 impl MarkdownGym {
-    /// Construct the complete fixture with a recording host.
+    /// Construct the complete fixture, with no link followed.
     pub fn new() -> Self {
         Self {
             stream: Stream::Complete("complete fixture"),
@@ -158,11 +160,9 @@ impl MarkdownGym {
         }
     }
 
-    /// Build reader options with an inert recording host.
+    /// Build the options of a reader that asks this gym for every resource.
     fn options(&self) -> MarkdownOptions {
         MarkdownOptions {
-            clipboard: true,
-            browser: true,
             local_links: true,
             resources: true,
             base_url: Some("https://example.com/docs/".into()),
@@ -180,10 +180,10 @@ impl MarkdownGym {
             ..Default::default()
         }
     }
-    /// Publish lifecycle and host-action counts to the fixed status line.
+    /// Publish the lifecycle and the count of local links to the status line.
     fn show_status(&self, ctx: &mut dyn Context) -> Result<()> {
         let text = format!(
-            "Markdown · {} · {}{} · recording host: {} actions",
+            "Markdown · {} · {}{} · local links followed: {}",
             self.stream.label(),
             if self.ascii { "ASCII" } else { "Unicode" },
             if self.blocks { " · block cursor" } else { "" },
@@ -215,15 +215,6 @@ impl MarkdownGym {
             Markdown::new(FIXTURE.into(), self.options())?,
         )?;
         ctx.set_layout_override(node, flex_row(1))
-    }
-    /// Return the most recent recorded action that `pick` accepts.
-    fn last_action(&self, pick: impl Fn(&HostAction) -> Option<&String>) -> String {
-        self.requests
-            .iter()
-            .rev()
-            .find_map(|request| pick(&request.action))
-            .cloned()
-            .unwrap_or_default()
     }
 
     /// A worker/publication readiness predicate, independent of frame timing.
@@ -379,7 +370,7 @@ impl MarkdownGym {
         )?;
         reader(ctx, |md, ctx| md.set_source_only(ctx, true, Some(status)))
     }
-    /// A dangerous scheme stays inspectable but cannot publish an Open action.
+    /// A dangerous scheme stays inspectable but never opens.
     #[command]
     pub fn unavailable(&mut self, ctx: &mut dyn Context) -> Result<()> {
         self.load(
@@ -460,9 +451,8 @@ impl MarkdownGym {
     pub fn matches(&self, ctx: &mut dyn Context) -> Result<usize> {
         reader(ctx, |md, _| Ok(md.search_matches()))
     }
-    #[command]
-    /// Record pending immutable host requests and acknowledge them once.
-    pub fn collect_host(&mut self, ctx: &mut dyn Context) -> Result<()> {
+    /// Record each local link that waits, and answer it once.
+    fn collect_host(&mut self, ctx: &mut dyn Context) -> Result<()> {
         let requests = reader(ctx, |md, ctx| {
             let requests = md.take_requests(REQUEST_BATCH);
             for request in &requests {
@@ -502,38 +492,13 @@ impl MarkdownGym {
         })
     }
     #[command]
-    /// Number of requests retained in the bounded recording log.
-    pub fn host_actions(&self) -> usize {
-        self.requests.len()
-    }
-    #[command]
-    /// Most recently recorded complete copy payload.
-    pub fn last_copy(&self) -> String {
-        self.last_action(|action| match action {
-            HostAction::CopyText(text) => Some(text),
-            HostAction::OpenUrl(_) | HostAction::OpenLocal(_) => None,
-        })
-    }
-    #[command]
-    /// Most recently recorded resolved browser destination.
-    pub fn last_url(&self) -> String {
-        self.last_action(|action| match action {
-            HostAction::OpenUrl(url) => Some(url),
-            HostAction::CopyText(_) | HostAction::OpenLocal(_) => None,
-        })
-    }
-    #[command]
-    /// Path of the most recently recorded local link follow.
+    /// Path of the latest local link that the reader followed, or an empty
+    /// string.
     pub fn last_local(&self) -> String {
-        self.last_action(|action| match action {
-            HostAction::OpenLocal(link) => Some(&link.path),
-            HostAction::CopyText(_) | HostAction::OpenUrl(_) => None,
+        self.requests.last().map_or(String::new(), |request| {
+            let HostAction::OpenLocal(link) = &request.action;
+            link.path.clone()
         })
-    }
-    #[command]
-    /// Displayed revision pinned by the most recent host action.
-    pub fn last_revision(&self) -> u64 {
-        self.requests.last().map_or(0, |r| r.revision)
     }
 }
 

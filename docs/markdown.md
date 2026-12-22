@@ -53,9 +53,9 @@ navigation mode, the lifecycle, and the outcome of the last action. A host that
 sets `MarkdownOptions::status_row` to false hides it, and shows what matters of
 the same state from the reader's `Widget::status` items: a partial render, a
 failure, an aborted or receiving stream, new bytes past a paused view, an
-action in progress or one that failed, and where a selected link leads. The
-host reports an action it performed itself. A whole, current document reports
-nothing.
+action in progress, and where a selected link leads. A notice reports a copy and
+a failure, and the host reports a local link that it followed. A whole, current
+document reports nothing.
 
 ## Paint documents yourself
 
@@ -121,8 +121,10 @@ object, or else at the start of the marked unit. `Esc` clears the text
 selection first, and then the active object. It then leaves the block cursor
 if the view rests in Scroll.
 
-Links open an inspector first; a separate Open action requests a
-browser launch. The rendered view never cuts content vertically. Code and
+A link opens an inspector first, which shows where it leads. The inspector's
+Open key, `ctrl-o`, then follows it. With `MarkdownOptions::follow_links`, the
+reader follows a link at once, and opens the inspector only for a link that it
+cannot follow. The rendered view never cuts content vertically. Code and
 source cards show every line; a line wider than its card clips at the card's
 edge, and the pinned code inspector shows it whole. A table preview shows
 every row and fits the reading width. Long values wrap within their columns
@@ -171,14 +173,27 @@ substitutes unsafe terminal controls, but exact copy uses accepted source ranges
 thread and publish it without resetting the current selection or paused viewport.
 A standalone host must prepare new geometry when `requested_width()` changes.
 
-The table inspector copies cells through `Context::copy`, as a `TableView` on its
-own does, and says so in a notice. It asks the host for nothing.
+The reader copies through `Context::copy`, and opens a web or `mailto:` link
+through `Context::open_url`. It asks the host for nothing. "Desktop" in
+[architecture.md](architecture.md) says where each call goes: a test and a
+headless run keep them in a log. A notice counts the lines of a copy, and an
+error notice says why a copy or a link failed. A worker prepares the text of a
+copy, so a large one does not block the UI. The text is what the user copied,
+whatever arrives or changes before it is ready, but `replace` cancels a copy
+that is not ready. A copy over `MarkdownOptions::copy_limit` bytes is refused
+whole. The table inspector copies its cells at once, as a `TableView` on its own
+does.
 
-Every other Copy, and Open, require explicit host capabilities. Drain `take_requests(limit)`,
-perform each immutable action once, and call `complete_request` with success,
-rejection, or failure. Keep the request ID through asynchronous host work. The
-reader ignores duplicate replies and replies for replaced documents. Parsing,
-painting, switching, and link inspection never perform these external actions.
+Only a local link needs the host: a wikilink, a `file:` URL, or a relative path
+when the reader has no `base_url`. A host that sets
+`MarkdownOptions::local_links` takes the links with `take_requests(limit)`,
+follows each once, and calls `complete_request` with success, rejection, or
+failure. Keep the request ID through asynchronous host work. The reader ignores
+duplicate replies and replies for replaced documents. A link waits for the
+copies before it, because the host can replace the document to follow it.
+Without `local_links`, the inspector shows where a local link leads, and cannot
+follow it. Parsing, painting, switching, and link inspection never copy or
+follow anything.
 
 The built-in search field matches case-sensitive literal text. A host with its
 own search field, such as fh, sets `external_search` and calls
@@ -353,10 +368,11 @@ parses and lays out the whole document again.
 ## Bounds and automation
 
 Options bound accepted source, semantic nodes/depth/table cells, automatic syntax
-work, search results, host actions, copied payloads, and inactive layout caches.
-An oversized inactive layout is evicted while semantic identity and view positions
-are retained. The cache budget is separate from active source, semantic models,
-Editor buffers, in-flight jobs, inspectors, and host payloads.
+work, search results, waiting copies and local links, copied payloads, and
+inactive layout caches. An oversized inactive layout is evicted while semantic
+identity and view positions are retained. The cache budget is separate from active
+source, semantic models, Editor buffers, in-flight jobs, inspectors, and host
+payloads.
 
 `state`, `object_window`, and `search_window` expose bounded,
 revision-addressed automation data. Collection windows cap their item count and

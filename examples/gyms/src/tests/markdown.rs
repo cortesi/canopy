@@ -67,46 +67,32 @@ fn controlled_stream_keeps_epoch_and_focus_while_source_and_rendered_publish() -
 }
 
 #[test]
-fn exact_source_copy_reaches_recording_host_without_clipboard_effects() -> Result<()> {
+fn exact_source_copy_reaches_the_desktop_log() -> Result<()> {
     let mut h = gym()?;
     h.with_unique(|gym: &mut MarkdownGym, ctx| gym.exact_source(ctx))?;
     ready(&mut h)?;
-    let revision = reader(&mut h, |md, _| Ok(md.displayed_revision()))?;
     reader(&mut h, |md, ctx| md.copy_source(ctx))?;
     h.wait_until(Duration::from_secs(5), |h| {
-        h.with_unique(|gym: &mut MarkdownGym, ctx| {
-            gym.collect_host(ctx)?;
-            Ok(gym.last_copy() == EXACT_SOURCE)
-        })
+        Ok(!h.canopy.desktop_log().copied.is_empty())
     })?;
-    h.with_unique(|gym: &mut MarkdownGym, _| {
-        assert_eq!(gym.host_actions(), 1);
-        assert_eq!(gym.last_revision(), revision);
-        Ok(())
-    })?;
+    assert_eq!(h.canopy.desktop_log().copied, [EXACT_SOURCE.into()]);
     Ok(())
 }
 
 #[test]
-fn link_inspector_records_only_explicit_open_and_restores_focus() -> Result<()> {
+fn link_inspector_opens_only_on_request_and_restores_focus() -> Result<()> {
     let mut h = gym()?;
     reader(&mut h, |md, ctx| md.activate(ctx))?;
     h.render()?;
     assert!(h.with_unique(|gym: &mut MarkdownGym, ctx| gym.inspector_open(ctx))?);
-    assert_eq!(
-        h.with_unique(|gym: &mut MarkdownGym, _| Ok(gym.host_actions()))?,
-        0
-    );
+    assert!(h.canopy.desktop_log().opened.is_empty());
     h.script("canopy.send_key('Ctrl+o')")?;
     h.wait_until(Duration::from_secs(5), |h| {
-        h.with_unique(|gym: &mut MarkdownGym, ctx| {
-            gym.collect_host(ctx)?;
-            Ok(!gym.last_url().is_empty())
-        })
+        Ok(!h.canopy.desktop_log().opened.is_empty())
     })?;
     assert_eq!(
-        h.with_unique(|gym: &mut MarkdownGym, _| Ok(gym.last_url()))?,
-        "https://example.com/releases?channel=stable#notes"
+        h.canopy.desktop_log().opened,
+        ["https://example.com/releases?channel=stable#notes"]
     );
     h.script("canopy.send_key('Escape')")?;
     h.wait_until(Duration::from_secs(5), |h| {

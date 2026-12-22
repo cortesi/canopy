@@ -28,7 +28,7 @@ use canopy::{
     status::StatusItem,
 };
 use canopy_widgets::{
-    Confirm, Container, Editor, SearchBar, TableView,
+    Confirm, Container, Editor, SearchBar, TableView, copied_notice,
     editor::{LineNumbers, WrapMode},
     mosaic::{Tier, tier_for},
     scrollbar::Scrollbar,
@@ -46,7 +46,8 @@ use crate::{
         ResolvedLink, cell_spans,
     },
     executor::{
-        CopyInput, PreparedView, SearchOutput, WorkHandle, WorkRequest, WorkResult, WorkSearch,
+        CopyInput, CopyResult, PreparedView, SearchOutput, WorkHandle, WorkRequest, WorkResult,
+        WorkSearch,
     },
     host::{
         HostAction, HostOutcome, HostReply, HostRequest, Requests, Resource, ResourceKind,
@@ -180,7 +181,7 @@ pub struct Markdown {
     inspector: Option<OpenInspector>,
     /// The last resource request id; ids are never reused.
     resource_id: u64,
-    /// Bounded immutable effects awaiting host delivery or acknowledgement.
+    /// The copies in preparation, and the links that the host follows.
     requests: Requests,
     /// The failure a notice last reported, so a failure that persists posts
     /// once.
@@ -921,7 +922,7 @@ impl Markdown {
         let edited = self.store.snapshot();
         self.dismiss_inspector(ctx)?;
         self.matches.invalidate(false);
-        self.requests.replace();
+        self.requests.edit();
         self.jumps.clear();
         self.doc = mem::take(&mut self.doc).edited(&edited);
         self.generation += 1;
@@ -1472,12 +1473,17 @@ impl Markdown {
                     return Ok(());
                 }
                 if self.options.follow_links
-                    && self.follow_link(&resolved, p.document.source.revision, Some(object.id))?
+                    && self.follow_link(
+                        ctx,
+                        &resolved,
+                        p.document.source.revision,
+                        Some(object.id),
+                    )?
                 {
                     return self.update_chrome(ctx);
                 }
                 let (shown, allow_open) = match &resolved {
-                    ResolvedLink::External(url) => (Some(url.to_string()), self.options.browser),
+                    ResolvedLink::External(url) => (Some(url.to_string()), true),
                     ResolvedLink::Local(local) => {
                         (Some(local_display(local)), self.options.local_links)
                     }
@@ -1577,7 +1583,6 @@ impl Markdown {
             self.options.executor.clone(),
             content,
             InspectorOptions {
-                allow_copy: self.options.clipboard,
                 copy_limit: self.options.copy_limit,
                 syntax_limit: self.options.syntax_limit,
                 row_numbers: self.options.line_numbers != LineNumbers::None,
@@ -1610,7 +1615,7 @@ impl Markdown {
         }
         self.update_chrome(ctx)
     }
-    /// Admit explicit inspector effects on the document's ordered action lane.
+    /// Copy, follow a link, or close, as the inspector asks.
     fn apply_inspector_event(
         &mut self,
         ctx: &mut dyn Context,
@@ -1628,7 +1633,7 @@ impl Markdown {
             }
             InspectorEvent::Open => {
                 if let Some(link) = &open.link {
-                    self.follow_link(link, revision, None)?;
+                    self.follow_link(ctx, link, revision, None)?;
                 }
             }
         }
@@ -1650,32 +1655,39 @@ impl Markdown {
             ResolvedLink::Unavailable(reason) => reason,
         })
     }
-    /// Ask the host to follow a link it can service: a URL through its
-    /// browser, a document of its own through its local links. Returns
-    /// whether a request went out.
+    /// Follow a link: open a URL now, or ask the host for a document of its
+    /// own, if the host takes local links. Returns false for any other link,
+    /// which leads nowhere. A URL that does not open is a failed action.
     fn follow_link(
         &mut self,
+        ctx: &mut dyn Context,
         link: &ResolvedLink,
         revision: u64,
         object: Option<u64>,
     ) -> Result<bool> {
-        let (action, status) = match link {
-            ResolvedLink::External(url) if self.options.browser => {
-                (HostAction::OpenUrl(url.to_string()), "Opening")
-            }
+        match link {
+            ResolvedLink::External(url) => match ctx.open_url(url.as_str()) {
+                Ok(()) => self.doc.action_status = ActionStatus::Done,
+                Err(error) => self.fail_action(ctx, &error.to_string())?,
+            },
             ResolvedLink::Local(local) if self.options.local_links => {
-                (HostAction::OpenLocal(local.clone()), "Following")
+                let id = self.reserve_action(revision, object)?;
+                self.requests
+                    .publish(id, HostAction::OpenLocal(local.clone()));
+                self.doc.action_status = ActionStatus::Busy("Following");
+                self.wake_publication_host()?;
             }
             _ => return Ok(false),
-        };
-        let reserved = self
-            .requests
-            .reserve(self.epoch(), revision, object, self.options.action_limit)
-            .ok_or_else(|| invalid("The host request queue is full"))?;
-        self.requests.publish(reserved.id, action);
-        self.doc.action_status = ActionStatus::Busy(status);
-        self.wake_publication_host()?;
+        }
         Ok(true)
+    }
+    /// Reserve the slot of a copy or a followed link, and return its
+    /// identity. Fails when too many go on.
+    fn reserve_action(&mut self, revision: u64, object: Option<u64>) -> Result<u64> {
+        self.requests
+            .reserve(self.epoch(), revision, object, self.options.action_limit)
+            .map(|context| context.id)
+            .ok_or_else(|| invalid("Too many copies and followed links wait"))
     }
     /// Reveal what a link's `#` anchor names: a block by its `^id`, or a
     /// heading by its fragment slug or by its text without regard to case.
@@ -1904,9 +1916,6 @@ impl Markdown {
         if let Some(open) = &self.inspector {
             return open.handle.can_copy(ctx);
         }
-        if !self.options.clipboard {
-            return Ok(false);
-        }
         if self.active == ViewType::Source {
             return match self.navigation_node() {
                 Some(node) => ctx.with_widget(node, |source: &MarkdownSource| {
@@ -1964,11 +1973,9 @@ impl Markdown {
             CommandStatus::Disabled("Nothing is selected".into())
         })
     }
-    /// Admit copying only with a host service and a displayed source revision.
+    /// Admit copying only with a displayed source revision.
     fn copy_status(&self, _: &dyn ViewContext) -> Result<CommandStatus> {
-        Ok(if !self.options.clipboard {
-            CommandStatus::Disabled("The host has no clipboard service".into())
-        } else if self.doc.displayed.is_none() {
+        Ok(if self.doc.displayed.is_none() {
             CommandStatus::Disabled("No document revision has been displayed".into())
         } else {
             CommandStatus::Enabled
@@ -2026,7 +2033,8 @@ impl Markdown {
             && !self.slot.is_open()
             && self.shared.borrow().presentation.is_some()
     }
-    /// Reserve a host action before submitting bounded immutable copy work.
+    /// Have a worker write out what `input` selects. The next poll after it
+    /// ends copies the text.
     fn queue_copy(
         &mut self,
         ctx: &mut dyn Context,
@@ -2034,32 +2042,51 @@ impl Markdown {
         object: Option<u64>,
         revision: u64,
     ) -> Result<()> {
-        if !self.options.clipboard {
-            return Err(invalid("The host has no clipboard service"));
+        if self.lane.is_none() {
+            return Err(invalid("The reader is not mounted"));
         }
-        let lane = self
-            .lane
-            .as_ref()
-            .ok_or_else(|| invalid("The reader is not mounted"))?;
-        let context = self
-            .requests
-            .reserve(self.epoch(), revision, object, self.options.action_limit)
-            .ok_or_else(|| invalid("The host request queue is full"))?;
-        let result = lane.submit_copy(context.id, input, self.options.copy_limit);
-        if let Err(error) = result {
-            self.requests.cancel(context.id);
+        let id = self.reserve_action(revision, object)?;
+        if let Some(lane) = &self.lane
+            && let Err(error) = lane.submit_copy(id, input, self.options.copy_limit)
+        {
+            self.requests.release(id);
             return Err(invalid(error));
         }
         self.doc.action_status = ActionStatus::Busy("Copying");
         self.update_chrome(ctx)
     }
-    /// Drain complete immutable requests once. The host performs each action
-    /// and replies.
+    /// Put a text on the clipboard that a worker wrote out, or report why
+    /// there is none. A copy of a replaced document does nothing.
+    fn finish_copy(&mut self, ctx: &mut dyn Context, copy: CopyResult) -> Result<()> {
+        if !self.requests.release(copy.id) {
+            return Ok(());
+        }
+        let copied = copy.result.map_err(invalid).and_then(|text| {
+            let notice = copied_notice(&text);
+            ctx.copy(text)?;
+            Ok(notice)
+        });
+        match copied {
+            Ok(notice) => {
+                self.doc.action_status = ActionStatus::Done;
+                ctx.notify(notice)?;
+            }
+            Err(error) => self.fail_action(ctx, &error.to_string())?,
+        }
+        // The host may wait for a link that this copy held back.
+        if self.requests.ready() {
+            self.wake_publication_host()?;
+        }
+        Ok(())
+    }
+    /// Take the links that the user followed and that the host has not taken,
+    /// at most `limit`, in order. The host follows each once and replies. A
+    /// link waits for the copies before it.
     pub fn take_requests(&mut self, limit: usize) -> Vec<HostRequest> {
         self.requests.take(limit)
     }
-    /// Complete one host effect; duplicate and replaced-document replies are
-    /// ignored.
+    /// Take the host's answer to a followed link. Duplicate replies, and those
+    /// for a replaced document, are ignored.
     pub fn complete_request(&mut self, ctx: &mut dyn Context, reply: HostReply) -> Result<()> {
         if let Some(context) = self.requests.complete(reply.id)
             && context.epoch == self.epoch()
@@ -2086,7 +2113,7 @@ impl Markdown {
         ctx.notify(NoticePost::warning(reason))
     }
 
-    /// Latest truthful status of a requested host action.
+    /// Status of the latest copy or followed link.
     #[command]
     pub fn action_status(&self) -> String {
         self.doc.action_status.to_string()
@@ -2736,8 +2763,8 @@ impl Markdown {
         (new_bytes > 0 && self.shared.borrow().follow == Follow::Paused).then_some(new_bytes)
     }
     /// The progress of a running action, or else where the selected link
-    /// leads. The host reports a success in its own way, and a notice
-    /// reports a failure, so neither shows.
+    /// leads. A notice reports a copy and a failure, and the host reports a
+    /// link that it followed, so none of them shows.
     fn action_note(&self) -> Option<ActionNote> {
         match self.doc.action_status {
             ActionStatus::Busy(status) => Some(ActionNote::Progress(status)),
@@ -3151,18 +3178,7 @@ impl Widget for Markdown {
             outcome?;
         }
         while let Some(copy) = self.lane.as_ref().and_then(WorkHandle::take_copy_completed) {
-            match copy.result {
-                Ok(text) => {
-                    if self.requests.publish(copy.id, HostAction::CopyText(text)) {
-                        self.doc.action_status = ActionStatus::Busy("Copy ready");
-                        self.wake_publication_host()?;
-                    }
-                }
-                Err(error) => {
-                    self.requests.cancel(copy.id);
-                    self.fail_action(ctx, &error.to_string())?;
-                }
-            }
+            self.finish_copy(ctx, copy)?;
         }
         if let Some(failure) = action_failure {
             self.fail_action(ctx, &failure)?;
@@ -3335,15 +3351,15 @@ fn match_bytes(state: &SurfaceState) -> Vec<usize> {
         .collect()
 }
 
-/// The status of the latest host action that the reader asked for.
+/// The status of the latest copy or followed link.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum ActionStatus {
     /// No action, or one of a replaced document.
     #[default]
     None,
-    /// The action goes on, or its result waits for the host.
+    /// The action goes on.
     Busy(&'static str),
-    /// The host performed it.
+    /// It succeeded.
     Done,
     /// It failed, for this reason, which a notice reports.
     Failed(String),

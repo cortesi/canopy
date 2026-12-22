@@ -1,4 +1,5 @@
-//! Private modal readers. Host actions leave through an owned bounded mailbox.
+//! Private modal readers. What an inspector asks of its owner leaves through a
+//! bounded mailbox.
 
 use std::{
     cell::RefCell,
@@ -41,9 +42,9 @@ use crate::{
     widget::invalid,
 };
 
-/// Maximum host actions retained before the controller drains the mailbox.
+/// Maximum actions retained before the controller drains the mailbox.
 const EVENT_COUNT: usize = 32;
-/// Maximum aggregate bytes retained by inspector host actions. Frozen source
+/// Maximum aggregate bytes retained by inspector actions. Frozen source
 /// requests charge their entire shared source, even when selecting a small
 /// range.
 const EVENT_BYTES: usize = 16 * 1024 * 1024;
@@ -78,7 +79,7 @@ pub enum InspectorContent {
         original: String,
         /// The host-resolved destination, when resolution succeeded.
         resolved: Option<String>,
-        /// Whether this explicit destination may produce a host Open request.
+        /// Whether the reader can follow the destination.
         allow_open: bool,
     },
 }
@@ -102,7 +103,7 @@ pub enum InspectorEvent {
 /// Bounded immutable actions awaiting the owner poll.
 #[derive(Default)]
 struct Mailbox {
-    /// Complete host actions retained in FIFO order.
+    /// Complete actions retained in FIFO order.
     events: VecDeque<InspectorEvent>,
     /// Aggregate immutable text bytes charged to pending actions.
     bytes: usize,
@@ -133,7 +134,7 @@ impl Mailbox {
         events
     }
 }
-/// Return the immutable text bytes charged to one pending host action.
+/// Return the immutable text bytes charged to one pending action.
 fn event_bytes(event: &InspectorEvent) -> usize {
     match event {
         InspectorEvent::CopySource { text, .. } => text.len(),
@@ -205,24 +206,6 @@ impl InspectorHandle {
     pub fn publish_table(&self, ctx: &mut dyn Context, table: Arc<PreparedTable>) -> Result<()> {
         ctx.with_widget_mut(self.node, |inspector: &mut Inspector, ctx| {
             inspector.publish_table(ctx, table)
-        })
-    }
-    #[cfg(test)]
-    pub fn set_capabilities(
-        &self,
-        ctx: &mut dyn Context,
-        allow_copy: bool,
-        copy_limit: usize,
-    ) -> Result<()> {
-        ctx.with_widget_mut(self.node, |inspector: &mut Inspector, ctx| {
-            if let Some(table) = inspector.stage.table() {
-                ctx.update(table, |table: &mut TableView| {
-                    table.set_copy_limit(copy_limit.min(EVENT_BYTES));
-                })?;
-            }
-            inspector.allow_copy = allow_copy;
-            inspector.copy_limit = copy_limit.min(EVENT_BYTES);
-            Ok(())
         })
     }
     /// Reveal a one-based source line now or after its reader becomes ready.
@@ -437,13 +420,13 @@ struct Prompt {
 /// Short controller-facing name for the command-owning overlay type.
 pub type Inspector = MarkdownInspector;
 
-/// A modal subtree with fixed payloads and explicitly routed host actions.
+/// A modal subtree with fixed payloads, whose actions the reader performs.
 pub struct MarkdownInspector {
     /// Initial immutable content, consumed once during mounting.
     content: Option<InspectorContent>,
     /// Shared host preparation service used by the private inspector lane.
     executor: MarkdownExecutor,
-    /// Node-lifetime wake used to detect owner removal and signal host actions.
+    /// Node-lifetime wake used to detect owner removal and signal actions.
     owner: NodeWakeHandle,
     /// Shared bounded actions consumed by the Markdown controller.
     mailbox: Rc<RefCell<Mailbox>>,
@@ -463,15 +446,12 @@ pub struct MarkdownInspector {
     prompt: Option<Prompt>,
     /// Original complete code payload or pinned URL for whole-content copying.
     full_copy: Option<Arc<str>>,
-    /// Pinned destination admitted for an explicit host Open action.
+    /// Pinned destination that the reader can follow.
     open_url: Option<String>,
     /// Latest preparation generation used to reject superseded results.
     generation: u64,
     /// The search of the shown source.
     search: Search,
-    /// Whether the host admits copies of a source. A table copies through the
-    /// runtime, whatever the host admits.
-    allow_copy: bool,
     /// Maximum bytes in one accepted complete copy payload.
     copy_limit: usize,
     /// Source location retained until its asynchronous reader is ready.
@@ -482,11 +462,9 @@ pub struct MarkdownInspector {
     centered: bool,
 }
 
-/// Host capabilities and preparation bounds for one inspector.
+/// The bounds and the presentation of one inspector.
 #[derive(Clone, Copy, Debug)]
 pub struct InspectorOptions {
-    /// Whether the host admits copies of a source.
-    pub allow_copy: bool,
     /// Maximum bytes in one accepted complete copy payload.
     pub copy_limit: usize,
     /// Largest source the inspector highlights.
@@ -515,7 +493,6 @@ impl MarkdownInspector {
             executor,
             content,
             InspectorOptions {
-                allow_copy: true,
                 copy_limit: DEFAULT_COPY_BYTES,
                 syntax_limit: 256 * 1024,
                 row_numbers: true,
@@ -523,8 +500,7 @@ impl MarkdownInspector {
             },
         )
     }
-    /// Mount and open a modal with its host capabilities and preparation
-    /// bounds.
+    /// Mount and open a modal with its bounds and presentation.
     ///
     /// The inspector mounts in `parent`, a stack inside the calling owner,
     /// and fills it, so it takes the place of the reader it inspects. It has
@@ -598,7 +574,6 @@ impl MarkdownInspector {
             open_url: None,
             generation: 0,
             search: Search::Idle,
-            allow_copy: options.allow_copy,
             copy_limit: options.copy_limit.min(EVENT_BYTES),
             reveal: None,
             row_numbers: options.row_numbers,
@@ -798,9 +773,6 @@ impl MarkdownInspector {
     /// Queue frozen selection bytes in activation order. Serialization belongs
     /// to the document so accepted copies survive normal modal dismissal.
     fn request_source_copy(&self, text: Arc<str>, range: Range<usize>) -> Result<()> {
-        if !self.allow_copy {
-            return Err(Error::app(IoError::other("clipboard actions are disabled")));
-        }
         let selected = text
             .get(range.clone())
             .ok_or_else(|| invalid("Invalid source selection"))?;
@@ -809,19 +781,18 @@ impl MarkdownInspector {
         }
         self.emit(InspectorEvent::CopySource { text, range })
     }
-    /// Describe whether the inspector shows something to copy, which the host
-    /// must admit unless it is a table.
+    /// Describe whether the inspector shows something to copy.
     fn copy_status(&self, _ctx: &dyn ViewContext) -> Result<CommandStatus> {
         let source = self.full_copy.is_some() || self.source_reader().is_some();
         let copies = if source {
-            self.allow_copy && !matches!(self.stage, Stage::Failed { .. })
+            !matches!(self.stage, Stage::Failed { .. })
         } else {
             self.stage.table().is_some()
         };
         Ok(if copies {
             CommandStatus::Enabled
         } else {
-            CommandStatus::Disabled("clipboard actions are disabled".into())
+            CommandStatus::Disabled("nothing to copy is ready".into())
         })
     }
     /// Describe whether a prepared source can accept a search query.
@@ -840,7 +811,7 @@ impl MarkdownInspector {
             CommandStatus::Disabled("no source reader is ready".into())
         })
     }
-    /// Describe whether the pinned link destination permits a host Open action.
+    /// Describe whether the reader can follow the pinned link destination.
     fn open_status(&self, _ctx: &dyn ViewContext) -> Result<CommandStatus> {
         Ok(if self.open_url.is_some() {
             CommandStatus::Enabled
@@ -889,8 +860,7 @@ impl MarkdownInspector {
         }
         Ok(())
     }
-    /// Request the pinned resolved destination. Only an explicit action reaches
-    /// the host.
+    /// Follow the pinned resolved destination. Only this explicit action does.
     #[command(enabled = "open_status")]
     pub fn open_url(&self) -> Result<()> {
         if self.open_url.is_some() {
@@ -1595,7 +1565,6 @@ mod tests {
                     text: Arc::from(""),
                 },
                 InspectorOptions {
-                    allow_copy: true,
                     copy_limit: usize::MAX,
                     syntax_limit: 0,
                     row_numbers: true,
@@ -1947,35 +1916,13 @@ mod interaction_tests {
         assert_eq!(handle.take_events(4), vec![InspectorEvent::Open]);
         Ok(())
     }
-
-    #[test]
-    fn disabled_clipboard_disables_command_admission() -> Result<()> {
-        let (mut harness, _, handle, _) = fixture(InspectorContent::Code {
-            info: "".into(),
-            text: Arc::from("code"),
-        })?;
-        harness
-            .canopy
-            .with_root_context(|ctx| handle.set_capabilities(ctx, false, 10))?;
-        harness.canopy.with_context(handle.node, |ctx| {
-            assert_eq!(
-                ctx.command_status(
-                    &Inspector::call_copy_all()
-                        .with_target(CommandTarget::Exact(handle.node.into()))
-                )?
-                .label(),
-                "disabled"
-            );
-            Ok(())
-        })?;
-        assert!(handle.take_events(4).is_empty());
-        Ok(())
-    }
 }
 
 #[cfg(test)]
 mod table_tests {
-    use canopy::{input::key::KeyCode, runtime::TurnInput, testing::harness::Harness};
+    use canopy::{
+        desktop::Clip, input::key::KeyCode, runtime::TurnInput, testing::harness::Harness,
+    };
     use canopy_widgets::table::{
         self, TableCell, TableColumn, TableData, TableLayoutOptions, TableRow,
     };
@@ -2151,44 +2098,49 @@ mod table_tests {
 
     #[test]
     fn a_table_copy_takes_the_limit_of_the_inspector() -> Result<()> {
-        // Twice the limit of a table with the default options.
-        let value = "x".repeat(2 * 1024 * 1024);
-        let (mut harness, _, handle, _) = fixture(InspectorContent::Table {
-            table: prepared("table", 1, &value),
-        })?;
-        harness.key('y')?;
-        assert_eq!(harness.canopy.desktop_log().copied, [value.into()]);
-        harness
-            .canopy
-            .with_root_context(|ctx| handle.set_capabilities(ctx, true, 10))?;
-        harness.key('y')?;
-        assert_eq!(harness.canopy.desktop_log().copied.len(), 1);
-        let notice = harness.canopy.notices().last().cloned().expect("a notice");
-        assert!(notice.failure.is_some(), "{notice:?}");
+        // The first is over the limit of a table with the default options.
+        for (bytes, copies) in [(2 * 1024 * 1024, true), (DEFAULT_COPY_BYTES + 1, false)] {
+            let value = "x".repeat(bytes);
+            let (mut harness, ..) = fixture(InspectorContent::Table {
+                table: prepared("table", 1, &value),
+            })?;
+            harness.key('y')?;
+            let copied = &harness.canopy.desktop_log().copied;
+            let expected: &[Clip] = if copies { &[value.into()] } else { &[] };
+            assert!(copied == expected, "{bytes} bytes");
+            let notice = harness.canopy.notices().last().cloned().expect("a notice");
+            assert_eq!(notice.failure.is_none(), copies, "{bytes} bytes");
+        }
         Ok(())
     }
 
     #[test]
-    fn a_table_copies_while_the_host_admits_no_source_copy() -> Result<()> {
+    fn a_table_copies_itself_and_leaves_the_detail_of_a_cell_to_the_owner() -> Result<()> {
         let (mut harness, _, handle, manual) = fixture(InspectorContent::Table {
             table: prepared("table", 1, "cell"),
         })?;
-        harness
-            .canopy
-            .with_root_context(|ctx| handle.set_capabilities(ctx, false, 100))?;
-        let can_copy =
-            |harness: &mut Harness| harness.canopy.with_root_context(|ctx| handle.can_copy(ctx));
-        assert!(can_copy(&mut harness)?);
-        harness
-            .canopy
-            .with_root_context(|ctx| handle.copy_selection(ctx))?;
+        let copy = |harness: &mut Harness| {
+            harness.canopy.with_root_context(|ctx| {
+                assert!(handle.can_copy(ctx)?);
+                handle.copy_selection(ctx)
+            })
+        };
+        copy(&mut harness)?;
         assert_eq!(harness.canopy.desktop_log().copied, ["cell".into()]);
-        // The detail of a cell is a source.
+        assert!(handle.take_events(4).is_empty());
         harness.key(KeyCode::Enter)?;
         harness.canopy.turn(TurnInput::Prepare)?;
         assert!(manual.run_next());
         harness.canopy.turn(TurnInput::Prepare)?;
-        assert!(!can_copy(&mut harness)?);
+        copy(&mut harness)?;
+        assert_eq!(
+            handle.take_events(4),
+            [InspectorEvent::CopySource {
+                text: Arc::from("cell"),
+                range: 0..4,
+            }]
+        );
+        assert_eq!(harness.canopy.desktop_log().copied.len(), 1);
         Ok(())
     }
 

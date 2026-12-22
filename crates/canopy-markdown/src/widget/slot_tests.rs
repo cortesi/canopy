@@ -50,7 +50,6 @@ pub(super) fn editing_with(
         executor,
         resting_mode: Mode::Interact,
         block_editor: Some(EditorConfig::new().with_mode(mode)),
-        clipboard: true,
         status_row: false,
         coalesce: Duration::ZERO,
         ..MarkdownOptions::default()
@@ -175,6 +174,31 @@ fn a_commit_records_an_edit_and_keeps_the_unit_on_its_row() {
     assert_eq!(bar_rows(&mut harness)[0], rows.start);
     let selected = reader(&mut harness, |reader, _| Ok(reader.selected_block())).unwrap();
     assert_eq!(selected.range.start, start);
+}
+
+#[test]
+fn a_copied_block_survives_the_delete_that_follows() {
+    let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
+    settle(&mut harness, &manual);
+    press(&mut harness, "j");
+    reader(&mut harness, |reader, ctx| reader.copy_item(ctx));
+    let held = manual.start_next().expect("the copy of the block");
+    assert!(held.copy_id().is_some());
+    press(&mut harness, "d");
+    reader(&mut harness, |reader, _| {
+        assert!(!reader.accepted_source().contains("alpha line"));
+        Ok(())
+    });
+    held.finish();
+    settle(&mut harness, &manual);
+    assert_eq!(
+        harness.canopy.desktop_log().copied,
+        ["> alpha line\n> beta line".into()]
+    );
+    assert_eq!(
+        reader(&mut harness, |reader, _| Ok(reader.action_status())),
+        "Done"
+    );
 }
 
 #[test]

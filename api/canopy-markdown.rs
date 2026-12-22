@@ -8,8 +8,9 @@
 
 //! Interactive Markdown reading and exact source viewing for Canopy.
 //!
-//! The host supplies text and performs explicit browser and clipboard requests.
-//! Parsing, preparation, and publication never perform external actions.
+//! The host supplies text, and finds the documents that local links name. The
+//! reader copies, and opens URLs, through the runtime, and only when the user
+//! asks. Parsing, preparation, and publication never perform external actions.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -95,7 +96,7 @@ impl Markdown {
     /// with every commit and direct edit in it.
     pub fn accepted_source(&self) -> Arc<str>;
 
-    /// Latest truthful status of a requested host action.
+    /// Status of the latest copy or followed link.
     pub fn action_status(&self) -> String;
 
     /// Open the selected link, code, table, or source inspector: the object
@@ -191,8 +192,8 @@ impl Markdown {
     /// blocks, it shows the lock's notice.
     pub fn commit_block(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
-    /// Complete one host effect; duplicate and replaced-document replies are
-    /// ignored.
+    /// Take the host's answer to a followed link. Duplicate replies, and those
+    /// for a replaced document, are ignored.
     pub fn complete_request(
         &mut self,
         ctx: &mut dyn Context,
@@ -527,8 +528,9 @@ impl Markdown {
     /// each turn.
     pub fn take_jumps(&mut self) -> Vec<ReaderPosition>;
 
-    /// Drain complete immutable requests once. The host performs each action
-    /// and replies.
+    /// Take the links that the user followed and that the host has not taken,
+    /// at most `limit`, in order. The host follows each once and replies. A
+    /// link waits for the copies before it.
     pub fn take_requests(&mut self, limit: usize) -> Vec<HostRequest>;
 
     /// Drain requests for what the displayed document needs from the host:
@@ -894,16 +896,13 @@ pub struct MarkdownOptions {
     pub search_limit: usize,
     /// Maximum query length, in bytes.
     pub query_limit: usize,
-    /// Maximum host requests awaiting a reply.
+    /// Maximum copies in preparation and followed links awaiting a reply,
+    /// together.
     pub action_limit: usize,
     /// Maximum bytes of one copied payload.
     pub copy_limit: usize,
     /// Time for coalescing replaceable source and geometry requests.
     pub coalesce: Duration,
-    /// Enable explicit Copy actions. The host must service requests.
-    pub clipboard: bool,
-    /// Enable explicit HTTP/HTTPS Open actions. The host services requests.
-    pub browser: bool,
     /// Enable requests to follow relative, `file:`, and wiki links. The host
     /// finds and services them.
     pub local_links: bool,
@@ -1192,7 +1191,7 @@ pub mod document {
         Code,
         /// Struck-through inline text.
         Strike,
-        /// A parser link or recognized bare HTTP(S) URL.
+        /// A parser link, or a recognized bare URL or mail address.
         Link,
         /// Obsidian's `==highlighted==` text, without its markers.
         Highlight,
@@ -1216,7 +1215,8 @@ pub mod document {
     pub struct Link {
         /// The readable label or footnote identifier.
         pub label: String,
-        /// The original parser-decoded URL destination.
+        /// The original parser-decoded URL destination. That of a bare mail
+        /// address starts with `mailto:`.
         pub destination: String,
         /// The optional parser-decoded link title.
         pub title: String,
@@ -1270,7 +1270,7 @@ pub mod document {
     /// An explicit interaction target outside provisional content.
     #[derive(Clone, Debug)]
     pub enum ObjectKind {
-        /// A parser link or recognized bare HTTP(S) URL.
+        /// A parser link, or a recognized bare URL or mail address.
         Link(Link),
         /// Parser-normalized code, selectable as one card.
         Code,
@@ -1431,7 +1431,7 @@ pub mod executor {
     /// One FIFO copy completion awaiting owner disposition.
     #[derive(Debug)]
     pub struct CopyResult {
-        /// Host request identity captured before copy work was submitted.
+        /// Identity of the copy, which its owner gave before it submitted the work.
         pub id: u64,
         /// Complete copied payload or an explicit failure; never partial output.
         pub result: Result<String, WorkError>,
@@ -1477,7 +1477,7 @@ pub mod executor {
     pub struct HeldWork {/* private fields */}
 
     impl HeldWork {
-        /// Inspect the host request identity of a held copy job.
+        /// The identity of a held copy job.
         pub fn copy_id(&self) -> Option<u64>;
 
         /// Deliver a controlled failure through the normal completion path.
@@ -1710,15 +1710,12 @@ pub mod executor {
 
 pub mod host {
     //! Host requests and replies.
-    //! Immutable, explicitly activated host actions and bounded reply tracking.
+    //! What the reader asks its host for: to follow a local link, and to supply
+    //! the resources of the document. The reader copies and opens URLs itself.
 
     /// An effect the embedding application may perform once.
     #[derive(Clone, Debug, Eq, PartialEq)]
     pub enum HostAction {
-        /// Copy this complete payload to the host clipboard.
-        CopyText(String),
-        /// Open this validated, resolved URL through the host browser service.
-        OpenUrl(String),
         /// Follow a link to a document of the host's own, which the host finds.
         OpenLocal(LocalLink),
     }

@@ -49,7 +49,6 @@ fn reader_with(
         executor,
         resting_mode: resting,
         external_search: true,
-        clipboard: true,
         status_row: false,
         coalesce: Duration::ZERO,
         ..MarkdownOptions::default()
@@ -415,9 +414,7 @@ fn enter_opens_the_marked_units_card_and_y_copies_its_source() {
         .with_root_widget_context(|reader: &mut Markdown, ctx| reader.copy_item(ctx))
         .unwrap();
     settle(&mut harness, &manual);
-    let requests = harness.with_root_widget(|reader: &mut Markdown| reader.take_requests(8));
-    assert_eq!(requests.len(), 1, "{requests:?}");
-    assert_eq!(requests[0].action, HostAction::CopyText("- item a".into()));
+    assert_eq!(harness.canopy.desktop_log().copied, ["- item a".into()]);
     // Enter on the code unit opens its card.
     press(&mut harness, "j");
     press(&mut harness, "j");

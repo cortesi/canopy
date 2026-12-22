@@ -4229,10 +4229,6 @@ impl TableView {
     /// Explicit selection membership, independent of cursor and clipping.
     pub fn selection(&self) -> &TableSelection;
 
-    /// Set the most bytes of UTF-8 text that one copy takes. A longer copy is
-    /// refused whole.
-    pub fn set_copy_limit(&mut self, bytes: usize);
-
     /// Move to an existing keyed cell and reveal it.
     pub fn set_cursor(
         &mut self,

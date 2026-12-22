@@ -322,11 +322,6 @@ impl TableView {
     pub fn body(&self) -> Option<NodeId> {
         self.body.map(Into::into)
     }
-    /// Set the most bytes of UTF-8 text that one copy takes. A longer copy is
-    /// refused whole.
-    pub fn set_copy_limit(&mut self, bytes: usize) {
-        self.options.copy_bytes = bytes;
-    }
     /// Show or hide the fixed row-number gutter.
     pub fn set_row_numbers(&mut self, show: bool) {
         self.options.row_numbers = show;

@@ -82,8 +82,8 @@ source, models, both surface layouts, Editor storage, inspector snapshots, jobs,
 The real Markdown controller is mounted at 120×40 for cold construction, repeated first
 Source switches, and at least 1,000 cached Source/Rendered toggles. Source, code, table,
 and large-code inspector phases end only after the inspector publishes its worker result
-and paints; dismissal occurs outside each open-latency sample. No browser or clipboard host
-effects run.
+and paints; dismissal occurs outside each open-latency sample. No phase copies text or
+opens a link.
 
 The in-flight phase accepts one-byte appends to a document approaching exactly 16 MiB
 while alternating widths and navigating the outgoing surface. It records all input-to-frame

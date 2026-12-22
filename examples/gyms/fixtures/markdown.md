@@ -75,8 +75,8 @@ fn publish(revision: u64) -> Result<(), Error> {
 > An adjacent quote keeps a gap between its rail and the last.
 
 > [!NOTE]
-> The gym records copy and browser requests. It does not touch the clipboard
-> or open a browser. The immutable request log is available to smoke tests.
+> The reader copies and opens URLs through the runtime. A smoke test has no
+> desktop, so its copies and URLs go to a log that `canopy.desktop_log()` reads.
 
 > [!TIP]
 > A tip takes the green tone.

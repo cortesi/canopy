@@ -1,6 +1,7 @@
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, slice};
 
 use canopy::{
+    desktop::{Clip, Desktop},
     geom::PointI32,
     input::{BindingAction, BindingOptions, BindingTier, IntentName, key},
     layout::ScrollAxis,
@@ -23,17 +24,8 @@ use crate::{
     presentation::GlyphPreset,
 };
 
-fn fixture(
-    text: &str,
-    view: ViewType,
-    receiving: bool,
-    clipboard: bool,
-    browser: bool,
-) -> (Harness, ManualExecutor) {
-    configured(text, view, receiving, |options| {
-        options.clipboard = clipboard;
-        options.browser = browser;
-    })
+fn fixture(text: &str, view: ViewType, receiving: bool) -> (Harness, ManualExecutor) {
+    configured(text, view, receiving, |_| {})
 }
 
 /// A reader over `text` whose options `configure` adjusts.
@@ -83,13 +75,7 @@ fn next_work(harness: &mut Harness, manual: &ManualExecutor) -> HeldWork {
 
 #[test]
 fn initial_publication_waits_for_worker_and_render_never_parses() {
-    let (mut harness, manual) = fixture(
-        "# Heading\n\nBody.\n",
-        ViewType::Rendered,
-        false,
-        false,
-        false,
-    );
+    let (mut harness, manual) = fixture("# Heading\n\nBody.\n", ViewType::Rendered, false);
     let held = next_work(&mut harness, &manual);
     assert_eq!(held.request().unwrap().view, ViewType::Rendered);
     for _ in 0..3 {
@@ -119,7 +105,7 @@ fn long_document() -> String {
 fn source_rendered_roundtrip_preserves_anchor_epoch_and_reader_focus() {
     let text = long_document();
     let byte = text.find("# Heading 10").unwrap();
-    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -176,13 +162,7 @@ fn source_rendered_roundtrip_preserves_anchor_epoch_and_reader_focus() {
 
 #[test]
 fn pending_switch_can_be_cancelled_without_publishing_its_held_result() {
-    let (mut harness, manual) = fixture(
-        "First.\n\nSecond.\n",
-        ViewType::Rendered,
-        false,
-        false,
-        false,
-    );
+    let (mut harness, manual) = fixture("First.\n\nSecond.\n", ViewType::Rendered, false);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| reader.toggle_view_type(ctx))
@@ -208,7 +188,7 @@ fn pending_switch_can_be_cancelled_without_publishing_its_held_result() {
 
 #[test]
 fn source_only_cancels_an_in_flight_rendered_switch() {
-    let (mut harness, manual) = fixture("# Heading\n", ViewType::Source, false, false, false);
+    let (mut harness, manual) = fixture("# Heading\n", ViewType::Source, false);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -241,8 +221,7 @@ fn source_only_cancels_an_in_flight_rendered_switch() {
 
 #[test]
 fn the_source_view_disables_the_block_cursor_and_text_selection() {
-    let (mut harness, manual) =
-        fixture("# Heading\n\nText\n", ViewType::Source, false, false, false);
+    let (mut harness, manual) = fixture("# Heading\n\nText\n", ViewType::Source, false);
     settle(&mut harness, &manual);
     harness.key('i').unwrap();
     harness.key('v').unwrap();
@@ -269,7 +248,7 @@ fn the_source_view_disables_the_block_cursor_and_text_selection() {
 
 #[test]
 fn rejected_source_only_switch_preserves_policy_and_status() {
-    let (mut harness, manual) = fixture("# Heading\n", ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture("# Heading\n", ViewType::Rendered, false);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -291,7 +270,7 @@ fn rejected_source_only_switch_preserves_policy_and_status() {
 
 #[test]
 fn switch_pins_outgoing_revision_while_append_does_not_move_its_minimum() {
-    let (mut harness, manual) = fixture("First.\n\n", ViewType::Rendered, true, false, false);
+    let (mut harness, manual) = fixture("First.\n\n", ViewType::Rendered, true);
     settle(&mut harness, &manual);
     let outgoing = harness.with_root_widget(|reader: &mut Markdown| reader.displayed_revision());
     harness
@@ -327,7 +306,7 @@ fn switch_pins_outgoing_revision_while_append_does_not_move_its_minimum() {
 
 #[test]
 fn replacement_rejects_a_held_result_from_the_old_epoch() {
-    let (mut harness, manual) = fixture("# Old\n", ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture("# Old\n", ViewType::Rendered, false);
     let held = next_work(&mut harness, &manual);
     let old_epoch = held.request().unwrap().source.epoch;
     harness
@@ -360,7 +339,7 @@ fn rendered_search_publication_reveals_its_first_match_once() {
         "Filler paragraph.\n\n".repeat(20),
         "More filler.\n\n".repeat(20)
     );
-    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -436,7 +415,7 @@ fn source_search_publication_does_not_navigate() {
         "{}needle first\n\nneedle second\n",
         "Filler paragraph.\n\n".repeat(20)
     );
-    let (mut harness, manual) = fixture(&text, ViewType::Source, false, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Source, false);
     settle(&mut harness, &manual);
     let before = harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| Ok(reader.view_offset(ctx)))
@@ -483,7 +462,7 @@ fn source_search_publication_does_not_navigate() {
 fn reader_navigation_or_a_kept_position_cancels_the_search_reveal() {
     let text = format!("{}needle\n", "Filler paragraph.\n\n".repeat(40));
     for keep in [false, true] {
-        let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+        let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
         settle(&mut harness, &manual);
         harness
             .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -512,7 +491,7 @@ fn reader_navigation_or_a_kept_position_cancels_the_search_reveal() {
 #[test]
 fn a_scroll_on_the_scrollbar_cancels_the_search_reveal() {
     let text = format!("{}needle\n", "Filler paragraph.\n\n".repeat(40));
-    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
     settle(&mut harness, &manual);
     let track = harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -592,7 +571,7 @@ fn a_scroll_off_the_tail_pauses_follow_whatever_makes_it() {
     let text = "Filler paragraph.\n\n".repeat(40);
     for view in [ViewType::Rendered, ViewType::Source] {
         for way in [Way::Host, Way::Wheel, Way::Scrollbar, Way::Outside] {
-            let (mut harness, manual) = fixture(&text, view, false, false, false);
+            let (mut harness, manual) = fixture(&text, view, false);
             settle(&mut harness, &manual);
             reader(&mut harness, |reader, ctx| reader.follow(ctx));
             service(&mut harness);
@@ -615,7 +594,7 @@ fn a_scroll_off_the_tail_pauses_follow_whatever_makes_it() {
 fn a_scroll_drops_the_reveal_that_waits_whatever_makes_it() {
     let text = "Filler paragraph.\n\n".repeat(40);
     for way in [Way::Host, Way::Wheel, Way::Scrollbar] {
-        let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+        let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
         settle(&mut harness, &manual);
         let top = reader(&mut harness, |reader, ctx| reader.position(ctx));
         reader(&mut harness, |reader, ctx| {
@@ -652,7 +631,6 @@ fn a_new_text_drops_what_the_old_one_held_and_an_edit_keeps_what_shows() {
     for (edit, stays) in [(false, false), (true, true)] {
         let (mut harness, manual) = configured(&text, ViewType::Rendered, false, |options| {
             options.resources = true;
-            options.clipboard = true;
         });
         settle(&mut harness, &manual);
         let requests = take_resources(&mut harness);
@@ -712,7 +690,7 @@ fn widths(harness: &mut Harness, node: NodeId) -> (u32, u32) {
 
 #[test]
 fn a_new_width_goes_to_the_worker_before_the_frame_paints() {
-    let (mut harness, manual) = fixture(&long_document(), ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(&long_document(), ViewType::Rendered, false);
     let node = harness.canopy.root_id();
     for size in [Size::new(40, 8), Size::new(60, 8)] {
         harness.canopy.set_screen_size(size).unwrap();
@@ -730,7 +708,7 @@ fn a_new_width_goes_to_the_worker_before_the_frame_paints() {
 
 #[test]
 fn new_glyphs_lay_the_document_out_again_at_the_same_width() {
-    let (mut harness, manual) = fixture(&long_document(), ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(&long_document(), ViewType::Rendered, false);
     settle(&mut harness, &manual);
     let glyphs = |harness: &mut Harness| {
         harness.with_root_widget(|reader: &mut Markdown| {
@@ -796,7 +774,7 @@ fn a_reader_that_hides_and_shows_keeps_its_layout() {
 #[test]
 fn a_drag_of_the_horizontal_scrollbar_cancels_the_search_reveal() {
     let text = format!("{}needle\n", "Filler paragraph.\n\n".repeat(40));
-    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -851,7 +829,7 @@ fn a_kept_position_keeps_the_current_match_through_a_reload() {
         "Filler paragraph.\n\n".repeat(20),
         "More filler.\n\n".repeat(20)
     );
-    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -885,7 +863,7 @@ fn a_kept_position_keeps_the_current_match_through_a_reload() {
 #[test]
 fn a_kept_place_applies_at_once_to_published_rendered_matches() {
     let text = format!("needle first\n\n{}needle second\n", "Filler.\n\n".repeat(4));
-    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -919,7 +897,7 @@ fn a_kept_place_applies_at_once_to_published_rendered_matches() {
 fn a_kept_position_keeps_a_table_match_among_its_neighbours_through_an_edit() {
     let table = "| a | b |\n| - | - |\n| needle | needle |\n";
     let text = format!("Intro.\n\n{table}");
-    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -962,7 +940,7 @@ fn rendered_search_marks_the_scrollbar_beside_each_match_row() {
         "needle top\n\n{}needle bottom\n",
         "Filler paragraph.\n\n".repeat(30)
     );
-    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -1011,7 +989,7 @@ fn rendered_search_marks_the_scrollbar_beside_each_match_row() {
 
 #[test]
 fn search_without_matches_keeps_follow_and_saved_anchors() {
-    let (mut harness, manual) = fixture("alpha", ViewType::Rendered, true, false, false);
+    let (mut harness, manual) = fixture("alpha", ViewType::Rendered, true);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -1035,8 +1013,7 @@ fn search_without_matches_keeps_follow_and_saved_anchors() {
 
 #[test]
 fn search_failure_replaces_matches_and_success_clears_the_error() {
-    let (mut harness, manual) =
-        fixture("needle and needle", ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture("needle and needle", ViewType::Rendered, false);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -1070,7 +1047,7 @@ fn search_failure_replaces_matches_and_success_clears_the_error() {
 #[test]
 fn search_activation_uses_the_matching_link_and_declines_plain_prose() {
     let text = "[first](https://first.test) plainword [needle](https://second.test)";
-    let (mut harness, manual) = fixture(text, ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(text, ViewType::Rendered, false);
     settle(&mut harness, &manual);
     for (query, destination) in [("needle", Some("https://second.test")), ("plainword", None)] {
         harness
@@ -1104,7 +1081,7 @@ fn rendered_search_highlights_code_table_and_source_cards() {
     use canopy::style::PartialStyle;
 
     let text = "```\nneedle code\n```\n\n| Header |\n| --- |\n| needle table |\n\n<div>\nneedle source\n</div>\n";
-    let (mut harness, manual) = fixture(text, ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(text, ViewType::Rendered, false);
     harness.canopy.set_screen_size(Size::new(60, 30)).unwrap();
     settle(&mut harness, &manual);
     harness
@@ -1140,7 +1117,7 @@ fn provisional_source_search_keeps_line_offsets_and_highlights_only_matching_tex
     use canopy::style::PartialStyle;
 
     let text = "# Settled\n\n<div>\nfirst line\nneedle provisional\n";
-    let (mut harness, manual) = fixture(text, ViewType::Rendered, true, false, false);
+    let (mut harness, manual) = fixture(text, ViewType::Rendered, true);
     harness.canopy.set_screen_size(Size::new(60, 20)).unwrap();
     settle(&mut harness, &manual);
     harness
@@ -1182,8 +1159,7 @@ fn provisional_source_search_keeps_line_offsets_and_highlights_only_matching_tex
 #[test]
 fn changed_query_clears_source_highlights_before_work_and_cached_return() {
     for clear_while_inactive in [false, true] {
-        let (mut harness, manual) =
-            fixture("needle in source", ViewType::Source, false, false, false);
+        let (mut harness, manual) = fixture("needle in source", ViewType::Source, false);
         settle(&mut harness, &manual);
         harness
             .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -1254,24 +1230,15 @@ fn copy_menu(harness: &Harness) -> Vec<String> {
     keys
 }
 
-/// Return the text of each copy the reader asks its host for.
-fn copied_texts(harness: &mut Harness) -> Vec<String> {
-    harness.with_root_widget(|reader: &mut Markdown| {
-        reader
-            .take_requests(8)
-            .into_iter()
-            .filter_map(|request| match request.action {
-                HostAction::CopyText(text) => Some(text),
-                _ => None,
-            })
-            .collect()
-    })
+/// What the reader has put on the clipboard, in order.
+fn copied(harness: &Harness) -> Vec<Clip> {
+    harness.canopy.desktop_log().copied.clone()
 }
 
 #[test]
 fn y_opens_a_copy_menu_of_what_the_reader_can_copy() {
     let text = "first\n\nsecond\n";
-    let (mut harness, manual) = fixture(text, ViewType::Rendered, false, true, false);
+    let (mut harness, manual) = fixture(text, ViewType::Rendered, false);
     settle(&mut harness, &manual);
 
     // With nothing selected, the menu offers the whole source alone.
@@ -1280,7 +1247,7 @@ fn y_opens_a_copy_menu_of_what_the_reader_can_copy() {
     assert_eq!(copy_menu(&harness), ["s"]);
     harness.key('s').unwrap();
     settle(&mut harness, &manual);
-    assert_eq!(copied_texts(&mut harness), [text]);
+    assert_eq!(copied(&harness), [text.into()]);
 
     // The block cursor marks the first block, which this copies.
     harness.key('i').unwrap();
@@ -1288,9 +1255,10 @@ fn y_opens_a_copy_menu_of_what_the_reader_can_copy() {
     assert_eq!(copy_menu(&harness), ["s", "t"]);
     harness.key('t').unwrap();
     settle(&mut harness, &manual);
-    let copied = copied_texts(&mut harness);
+    let copied = copied(&harness);
+    let block = copied[1].text().unwrap();
     assert!(
-        matches!(&copied[..], [block] if block.starts_with("first") && !block.contains("second")),
+        block.starts_with("first") && !block.contains("second"),
         "{copied:?}"
     );
     assert_eq!(harness.canopy.mode(), "", "a key closes the menu");
@@ -1299,7 +1267,7 @@ fn y_opens_a_copy_menu_of_what_the_reader_can_copy() {
 #[test]
 fn y_over_an_inspector_opens_its_copy_menu() {
     let text = "α\r\n\timmutable\n";
-    let (mut harness, manual) = fixture(text, ViewType::Source, false, true, false);
+    let (mut harness, manual) = fixture(text, ViewType::Source, false);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| reader.inspect_source(ctx))
@@ -1315,7 +1283,7 @@ fn y_over_an_inspector_opens_its_copy_menu() {
     harness.key('a').unwrap();
     service(&mut harness);
     settle(&mut harness, &manual);
-    assert_eq!(copied_texts(&mut harness), [text]);
+    assert_eq!(copied(&harness), [text.into()]);
     harness.with_root_widget(|reader: &mut Markdown| assert!(reader.inspector.is_some()));
 }
 
@@ -1323,9 +1291,8 @@ fn y_over_an_inspector_opens_its_copy_menu() {
 fn source_copy_jobs_keep_frozen_bytes_and_fifo_order_across_append() {
     let initial = "α\r\n\tstart\n";
     let suffix = "\tend\r\n";
-    let (mut harness, manual) = fixture(initial, ViewType::Source, true, true, false);
+    let (mut harness, manual) = fixture(initial, ViewType::Source, true);
     settle(&mut harness, &manual);
-    let revision = harness.with_root_widget(|reader: &mut Markdown| reader.displayed_revision());
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| reader.copy_source(ctx))
         .unwrap();
@@ -1344,30 +1311,21 @@ fn source_copy_jobs_keep_frozen_bytes_and_fifo_order_across_append() {
         .with_root_widget_context(|reader: &mut Markdown, ctx| reader.copy_source(ctx))
         .unwrap();
     settle(&mut harness, &manual);
-    harness.with_root_widget(|reader: &mut Markdown| {
-        let first = reader.take_requests(1);
-        let rest = reader.take_requests(10);
-        assert_eq!(first.len(), 1);
-        assert_eq!(rest.len(), 2);
-        assert!(first[0].id < rest[0].id && rest[0].id < rest[1].id);
-        assert_eq!(first[0].revision, revision);
-        assert_eq!(rest[0].revision, revision);
-        assert!(rest[1].revision > revision);
-        assert_eq!(first[0].action, HostAction::CopyText(initial.into()));
-        assert_eq!(rest[0].action, HostAction::CopyText(initial.into()));
-        assert_eq!(
-            rest[1].action,
-            HostAction::CopyText(format!("{initial}{suffix}"))
-        );
-        assert!(reader.take_requests(10).is_empty());
-    });
+    assert_eq!(
+        copied(&harness),
+        [
+            initial.into(),
+            initial.into(),
+            format!("{initial}{suffix}").into(),
+        ]
+    );
 }
 
 #[test]
 fn inspector_copy_survives_escape_and_direct_dismissal() {
     for direct in [false, true] {
         let text = "α\r\n\timmutable\n";
-        let (mut harness, manual) = fixture(text, ViewType::Source, false, true, false);
+        let (mut harness, manual) = fixture(text, ViewType::Source, false);
         settle(&mut harness, &manual);
         harness
             .with_root_widget_context(|reader: &mut Markdown, ctx| reader.inspect_source(ctx))
@@ -1395,28 +1353,22 @@ fn inspector_copy_survives_escape_and_direct_dismissal() {
         }
         harness.with_root_widget(|reader: &mut Markdown| {
             assert!(reader.inspector.is_none());
-            assert!(reader.take_requests(10).is_empty());
         });
+        assert!(copied(&harness).is_empty());
         held.finish();
         settle(&mut harness, &manual);
-        harness.with_root_widget(|reader: &mut Markdown| {
-            let requests = reader.take_requests(10);
-            assert_eq!(requests.len(), 1);
-            assert_eq!(requests[0].action, HostAction::CopyText(text.into()));
-        });
+        assert_eq!(copied(&harness), [text.into()]);
         assert!(!manual.run_next(), "one serialization completes the copy");
     }
 }
 
 #[test]
-fn inspector_copy_open_and_close_preserve_activation_order_while_copy_is_held() {
+fn an_inspected_url_opens_while_its_copy_is_held() {
     let url = "https://example.com/path";
     let (mut harness, manual) = fixture(
         "[Link](https://example.com/path)\n",
         ViewType::Rendered,
         false,
-        true,
-        true,
     );
     settle(&mut harness, &manual);
     harness
@@ -1434,22 +1386,13 @@ fn inspector_copy_open_and_close_preserve_activation_order_while_copy_is_held() 
     service(&mut harness);
     let held = manual.start_next().expect("owner copy work");
     assert!(held.copy_id().is_some());
-    harness.with_root_widget(|reader: &mut Markdown| {
-        assert!(reader.inspector.is_none());
-        assert!(
-            reader.take_requests(10).is_empty(),
-            "later Open waits for earlier Copy"
-        );
-    });
+    assert!(harness.with_root_widget(|reader: &mut Markdown| reader.inspector.is_none()));
+    assert!(copied(&harness).is_empty());
+    assert_eq!(harness.canopy.desktop_log().opened, [url]);
     held.finish();
     settle(&mut harness, &manual);
-    harness.with_root_widget(|reader: &mut Markdown| {
-        let requests = reader.take_requests(10);
-        assert_eq!(requests.len(), 2);
-        assert!(requests[0].id < requests[1].id);
-        assert_eq!(requests[0].action, HostAction::CopyText(url.into()));
-        assert_eq!(requests[1].action, HostAction::OpenUrl(url.into()));
-    });
+    assert_eq!(copied(&harness), [url.into()]);
+    assert_eq!(harness.canopy.desktop_log().opened, [url]);
 }
 
 #[test]
@@ -1459,8 +1402,6 @@ fn failed_inspector_copy_admission_does_not_discard_later_open_or_close() {
             "[Link](https://example.com/path)\n",
             ViewType::Rendered,
             false,
-            true,
-            true,
         );
         settle(&mut harness, &manual);
         harness
@@ -1468,8 +1409,7 @@ fn failed_inspector_copy_admission_does_not_discard_later_open_or_close() {
             .unwrap();
         manual.run_until_idle();
         harness.canopy.turn(TurnInput::Prepare).unwrap();
-        // Reject the owner's copy reservation without disabling later browser
-        // actions.
+        // The owner refuses the copy, and still opens the link.
         harness.with_root_widget(|reader: &mut Markdown| reader.options.copy_limit = usize::MAX);
         harness
             .with_unique(|inspector: &mut Inspector, ctx| {
@@ -1493,18 +1433,17 @@ fn failed_inspector_copy_admission_does_not_discard_later_open_or_close() {
         harness.with_root_widget(|reader: &mut Markdown| {
             assert!(reader.inspector.is_none());
             assert!(reader.action_status().contains("Failed:"));
-            let requests = reader.take_requests(10);
-            assert_eq!(requests.len(), 1);
-            assert_eq!(
-                requests[0].action,
-                HostAction::OpenUrl("https://example.com/path".into())
-            );
         });
+        assert!(copied(&harness).is_empty());
+        assert_eq!(
+            harness.canopy.desktop_log().opened,
+            ["https://example.com/path"]
+        );
     }
 }
 
 #[test]
-fn followed_links_request_the_host_at_once_and_inspected_links_on_open() {
+fn followed_links_open_at_once_and_inspected_links_on_open() {
     let wiki = HostAction::OpenLocal(LocalLink {
         path: "work/verber".into(),
         fragment: Some("Plans".into()),
@@ -1516,7 +1455,6 @@ fn followed_links_request_the_host_at_once_and_inspected_links_on_open() {
             ViewType::Rendered,
             false,
             |options| {
-                options.browser = true;
                 options.local_links = true;
                 options.follow_links = follow;
             },
@@ -1552,13 +1490,271 @@ fn followed_links_request_the_host_at_once_and_inspected_links_on_open() {
                     .collect::<Vec<_>>()
             }));
         }
+        assert_eq!(requests, slice::from_ref(&wiki), "follow {follow}");
         assert_eq!(
-            requests,
-            [
-                wiki.clone(),
-                HostAction::OpenUrl("https://example.com/".into())
-            ],
+            harness.canopy.desktop_log().opened,
+            ["https://example.com/"],
             "follow {follow}"
+        );
+    }
+}
+
+/// Copy the displayed source, and return the job that serializes it.
+fn hold_copy(harness: &mut Harness, manual: &ManualExecutor) -> HeldWork {
+    reader(harness, |reader, ctx| reader.copy_source(ctx));
+    let held = manual.start_next().expect("the copy of the source");
+    assert!(held.copy_id().is_some());
+    held
+}
+
+#[test]
+fn a_copy_reaches_the_clipboard_once_its_text_is_ready() {
+    let text = "α\r\n\tend\n";
+    let (mut harness, manual) = fixture(text, ViewType::Source, false);
+    settle(&mut harness, &manual);
+    // The first copy frees its slot, so one slot is enough for both.
+    harness.with_root_widget(|reader: &mut Markdown| reader.options.action_limit = 1);
+    for copies in 1..=2 {
+        let held = hold_copy(&mut harness, &manual);
+        service(&mut harness);
+        assert_eq!(copied(&harness).len(), copies - 1);
+        reader(&mut harness, |reader, ctx| {
+            assert_eq!(reader.action_status(), "Copying");
+            assert!(reader.copy_source(ctx).is_err(), "the slot is taken");
+            Ok(())
+        });
+        held.finish();
+        service(&mut harness);
+        assert_eq!(copied(&harness), vec![Clip::from(text); copies]);
+        assert_eq!(
+            harness.with_root_widget(|reader: &mut Markdown| reader.action_status()),
+            "Done"
+        );
+        let notice = harness.canopy.notices().last().cloned().expect("a notice");
+        assert_eq!(notice.message, "copied 2 lines");
+        assert_eq!(notice.level, NoticeLevel::Info);
+    }
+}
+
+#[test]
+fn a_copy_that_completes_after_a_replacement_copies_nothing() {
+    for fails in [false, true] {
+        let (mut harness, manual) = fixture("old", ViewType::Source, false);
+        settle(&mut harness, &manual);
+        let held = hold_copy(&mut harness, &manual);
+        reader(&mut harness, |reader, ctx| {
+            reader
+                .replace(ctx, DocumentInput::Complete("new".into()))
+                .map(|_| ())
+        });
+        if fails {
+            held.fail("late");
+        } else {
+            held.finish();
+        }
+        settle(&mut harness, &manual);
+        assert!(copied(&harness).is_empty(), "fails {fails}");
+        assert!(harness.canopy.notices().is_empty(), "fails {fails}");
+        assert_eq!(
+            harness.with_root_widget(|reader: &mut Markdown| reader.action_status()),
+            "",
+            "the status belongs to the new document, fails {fails}"
+        );
+    }
+}
+
+#[test]
+fn a_mail_link_opens() {
+    for (text, url) in [
+        (
+            "[Mail](mailto:a@b.test?subject=Two%20words)\n",
+            "mailto:a@b.test?subject=Two%20words",
+        ),
+        ("Write to a@b.test today.\n", "mailto:a@b.test"),
+        ("Write to <a@b.test> today.\n", "mailto:a@b.test"),
+    ] {
+        let (mut harness, manual) = configured(text, ViewType::Rendered, false, |options| {
+            options.follow_links = true;
+        });
+        settle(&mut harness, &manual);
+        reader(&mut harness, |reader, ctx| reader.activate(ctx));
+        assert_eq!(harness.canopy.desktop_log().opened, [url]);
+        assert!(harness.canopy.notices().is_empty(), "{url}");
+    }
+}
+
+#[test]
+fn the_answer_of_the_host_to_a_followed_link_is_its_status() {
+    let refused = Some((NoticeLevel::Warning, "not here"));
+    let failed = Some((NoticeLevel::Error, "gone"));
+    for (outcome, status, notice) in [
+        (HostOutcome::Success, "Done", None),
+        (
+            HostOutcome::Rejected("not here".into()),
+            "Rejected: not here",
+            refused,
+        ),
+        (HostOutcome::Failed("gone".into()), "Failed: gone", failed),
+    ] {
+        for replaced in [false, true] {
+            let (mut harness, manual) =
+                configured("[next](other.md)\n", ViewType::Rendered, false, |options| {
+                    options.local_links = true;
+                    options.follow_links = true;
+                });
+            settle(&mut harness, &manual);
+            // The second answer is a duplicate, which does nothing.
+            reader(&mut harness, |reader, ctx| {
+                reader.activate(ctx)?;
+                assert_eq!(reader.action_status(), "Following");
+                let id = reader.take_requests(8)[0].id;
+                if replaced {
+                    reader.replace(ctx, DocumentInput::Complete("new".into()))?;
+                }
+                for _ in 0..2 {
+                    let outcome = outcome.clone();
+                    reader.complete_request(ctx, HostReply { id, outcome })?;
+                }
+                Ok(())
+            });
+            let (status, notice) = if replaced {
+                ("", None)
+            } else {
+                (status, notice)
+            };
+            assert_eq!(
+                harness.with_root_widget(|reader: &mut Markdown| reader.action_status()),
+                status
+            );
+            let notices = harness.canopy.notices();
+            let posted = notices
+                .iter()
+                .map(|notice| (notice.level, notice.message.as_str(), notice.repeats))
+                .collect::<Vec<_>>();
+            let expected = notice.map(|(level, message)| (level, message, 1));
+            assert_eq!(posted, expected.into_iter().collect::<Vec<_>>());
+        }
+    }
+}
+
+/// A desktop without a clipboard or a browser.
+struct NoDesktop;
+
+impl Desktop for NoDesktop {
+    fn copy(&mut self, _clip: Clip) -> Result<()> {
+        Err(Error::app("no clipboard"))
+    }
+
+    fn open_url(&mut self, _url: &str) -> Result<()> {
+        Err(Error::app("no browser"))
+    }
+}
+
+#[test]
+fn a_desktop_that_refuses_fails_the_action() {
+    let (executor, manual) = MarkdownExecutor::manual(ExecutorOptions::default());
+    let options = MarkdownOptions {
+        executor,
+        external_search: true,
+        follow_links: true,
+        coalesce: Duration::ZERO,
+        ..MarkdownOptions::default()
+    };
+    let mut harness =
+        builder(Markdown::new("[Link](https://example.com/)\n".into(), options).unwrap())
+            .register::<Markdown>()
+            .configure(|setup| {
+                setup.set_desktop(NoDesktop);
+                Ok(())
+            })
+            .size(40, 8)
+            .build()
+            .unwrap();
+    settle(&mut harness, &manual);
+    let check = |harness: &mut Harness, reason: &str| {
+        let notice = harness.canopy.notices().last().cloned().expect("a notice");
+        assert_eq!(notice.message, reason);
+        assert_eq!(notice.level, NoticeLevel::Error);
+        harness.with_root_widget(|reader: &mut Markdown| {
+            assert_eq!(reader.action_status(), format!("Failed: {reason}"));
+            assert!(
+                reader.status_items().is_empty(),
+                "a toast reports the failure"
+            );
+        });
+    };
+    hold_copy(&mut harness, &manual).finish();
+    service(&mut harness);
+    check(&mut harness, "no clipboard");
+    reader(&mut harness, |reader, ctx| reader.activate(ctx));
+    check(&mut harness, "no browser");
+    assert!(
+        !harness.with_root_widget(|reader: &mut Markdown| reader.inspector_open()),
+        "the link was tried, so no inspector offers it again"
+    );
+}
+
+#[test]
+fn a_local_link_waits_for_the_copy_before_it() {
+    for fails in [false, true] {
+        let (executor, manual) = MarkdownExecutor::manual(ExecutorOptions::default());
+        let reader = Markdown::new(
+            "[next](other.md)\n".into(),
+            MarkdownOptions {
+                executor,
+                external_search: true,
+                local_links: true,
+                follow_links: true,
+                coalesce: Duration::ZERO,
+                ..MarkdownOptions::default()
+            },
+        )
+        .unwrap();
+        let polls = Rc::new(Cell::new(0));
+        let mut harness = builder(PublicationHost {
+            reader: Some(reader),
+            polls: polls.clone(),
+        })
+        .register::<Markdown>()
+        .size(40, 8)
+        .build()
+        .unwrap();
+        next_child_work(&mut harness, &manual).finish();
+        for _ in 0..2 {
+            harness.canopy.turn(TurnInput::Wake).unwrap();
+        }
+        let take = |harness: &mut Harness| {
+            harness
+                .with_unique(|reader: &mut Markdown, _| Ok(reader.take_requests(8)))
+                .unwrap()
+        };
+        harness
+            .with_unique(|reader: &mut Markdown, ctx| {
+                reader.copy_source(ctx)?;
+                reader.activate(ctx)
+            })
+            .unwrap();
+        let held = manual.start_next().expect("the copy of the source");
+        harness.canopy.turn(TurnInput::Wake).unwrap();
+        // The host would replace the document, which cancels the copy.
+        assert!(take(&mut harness).is_empty(), "fails {fails}");
+        polls.set(0);
+        if fails {
+            held.fail("late");
+        } else {
+            held.finish();
+        }
+        for _ in 0..2 {
+            harness.canopy.turn(TurnInput::Wake).unwrap();
+        }
+        assert!(
+            polls.get() > 0,
+            "the host learns of the link, fails {fails}"
+        );
+        assert_eq!(copied(&harness).len(), usize::from(!fails));
+        assert!(
+            matches!(&take(&mut harness)[..], [request] if matches!(&request.action, HostAction::OpenLocal(link) if link.path == "other.md")),
+            "fails {fails}"
         );
     }
 }
@@ -1611,7 +1807,7 @@ fn reveal_anchor_finds_a_heading_by_slug_or_text() {
         ("FAR AWAY", true),
         ("Missing", false),
     ] {
-        let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+        let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
         settle(&mut harness, &manual);
         harness
             .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -1636,7 +1832,7 @@ fn block_links_reveal_their_block() {
             "[[#{target}]]\n\n{}Far block. ^far\n\n> Quoted line.\n\n^quoted\n",
             "Line.\n\n".repeat(40)
         );
-        let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+        let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
         settle(&mut harness, &manual);
         assert!(!harness.tbuf().contains_text(shown));
         harness
@@ -1655,7 +1851,7 @@ fn block_links_reveal_their_block() {
 #[test]
 fn successful_jumps_queue_the_position_they_left() {
     let text = format!("[[#Far]] [[#Missing]]\n\n{}# Far\n", "Line.\n\n".repeat(40));
-    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
     settle(&mut harness, &manual);
     let start = harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| reader.position(ctx))
@@ -2126,73 +2322,45 @@ fn a_failed_image_shows_why() {
 }
 
 #[test]
-fn clipboard_and_browser_admission_follow_root_capability_flags() {
-    for enabled in [false, true] {
-        let (mut harness, manual) = fixture(
-            "[Link](https://example.com/path)\n",
-            ViewType::Rendered,
-            false,
-            enabled,
-            enabled,
-        );
+fn copies_and_urls_need_no_host_and_no_other_scheme_opens() {
+    for (url, opens) in [
+        ("https://example.com/path", true),
+        ("javascript:alert(1)", false),
+    ] {
+        let (mut harness, manual) = fixture(&format!("[Link]({url})\n"), ViewType::Rendered, false);
         settle(&mut harness, &manual);
-        harness
-            .with_root_widget_context(|reader: &mut Markdown, ctx| {
-                assert_eq!(
-                    reader.copy_status(ctx)?.label(),
-                    if enabled { "enabled" } else { "disabled" }
-                );
-                if enabled {
-                    reader.copy_source(ctx)?;
-                } else {
-                    assert!(reader.copy_source(ctx).is_err());
-                }
-                Ok(())
-            })
-            .unwrap();
-        settle(&mut harness, &manual);
-        harness.with_root_widget(|reader: &mut Markdown| {
-            assert_eq!(reader.take_requests(10).len(), usize::from(enabled));
+        reader(&mut harness, |reader, ctx| {
+            assert_eq!(reader.copy_status(ctx)?, CommandStatus::Enabled);
+            reader.copy_source(ctx)?;
+            reader.activate(ctx)
         });
-        harness
-            .with_root_widget_context(|reader: &mut Markdown, ctx| reader.activate(ctx))
-            .unwrap();
-        service(&mut harness);
-        harness
-            .with_root_widget(|reader: &mut Markdown| assert!(reader.take_requests(10).is_empty()));
+        settle(&mut harness, &manual);
+        assert_eq!(copied(&harness).len(), 1);
+        assert!(
+            harness.canopy.desktop_log().opened.is_empty(),
+            "an inspected link waits for Open"
+        );
         let inspector_node = harness
             .with_unique(|_: &mut Inspector, ctx| Ok(ctx.node_id()))
             .unwrap();
-        harness
+        let status = harness
             .canopy
             .with_context(inspector_node, |ctx| {
-                assert_eq!(
-                    ctx.command_status(
-                        &Inspector::call_open_url()
-                            .with_target(CommandTarget::Exact(inspector_node))
-                    )?
-                    .label(),
-                    if enabled { "enabled" } else { "disabled" }
-                );
-                Ok(())
+                ctx.command_status(
+                    &Inspector::call_open_url().with_target(CommandTarget::Exact(inspector_node)),
+                )
             })
             .unwrap();
+        assert_eq!(status == CommandStatus::Enabled, opens, "{status:?}");
         harness
             .with_unique(|inspector: &mut Inspector, _| inspector.open_url())
             .unwrap();
         service(&mut harness);
-        harness.with_root_widget(|reader: &mut Markdown| {
-            let actions = reader.take_requests(10);
-            if enabled {
-                assert_eq!(actions.len(), 1);
-                assert_eq!(
-                    actions[0].action,
-                    HostAction::OpenUrl("https://example.com/path".into())
-                );
-            } else {
-                assert!(actions.is_empty());
-            }
-        });
+        let expected: &[&str] = if opens { &[url] } else { &[] };
+        assert_eq!(harness.canopy.desktop_log().opened, expected);
+        assert!(
+            harness.with_root_widget(|reader: &mut Markdown| reader.take_requests(10).is_empty())
+        );
     }
 }
 
@@ -2200,7 +2368,7 @@ fn clipboard_and_browser_admission_follow_root_capability_flags() {
 fn parse_failure_keeps_outgoing_view_and_explicit_source_recovers_accepted_bytes() {
     let initial = "First.\r\n\r\n";
     let suffix = "\tnew source\r\n";
-    let (mut harness, manual) = fixture(initial, ViewType::Rendered, true, false, false);
+    let (mut harness, manual) = fixture(initial, ViewType::Rendered, true);
     settle(&mut harness, &manual);
     let outgoing = harness.with_root_widget(|reader: &mut Markdown| reader.displayed_revision());
     harness
@@ -2250,7 +2418,7 @@ fn parse_failure_keeps_outgoing_view_and_explicit_source_recovers_accepted_bytes
 #[test]
 fn a_focused_reader_forwards_the_keys_that_its_source_accepts() {
     for (view, forwards) in [(ViewType::Source, true), (ViewType::Rendered, false)] {
-        let (mut harness, manual) = fixture("one two\n", view, false, false, false);
+        let (mut harness, manual) = fixture("one two\n", view, false);
         settle(&mut harness, &manual);
         harness
             .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -2285,7 +2453,7 @@ fn a_focused_reader_forwards_the_keys_that_its_source_accepts() {
 #[test]
 fn source_selection_pauses_follow_and_survives_independently_of_rendered_selection() {
     let text = long_document();
-    let (mut harness, manual) = fixture(&text, ViewType::Source, true, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Source, true);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -2336,7 +2504,7 @@ fn source_selection_pauses_follow_and_survives_independently_of_rendered_selecti
 fn zero_cache_budget_restores_evicted_source_selection_and_view_anchor() {
     let text = long_document();
     let byte = text.find("Paragraph 10").unwrap();
-    let (mut harness, manual) = fixture(&text, ViewType::Source, false, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Source, false);
     harness.with_root_widget(|reader: &mut Markdown| reader.options.cache_limit = 0);
     settle(&mut harness, &manual);
     harness
@@ -2392,13 +2560,7 @@ fn zero_cache_budget_restores_evicted_source_selection_and_view_anchor() {
 #[test]
 fn inactive_source_cache_admission_obeys_below_at_and_above_its_estimate() {
     for delta in [-1isize, 0, 1] {
-        let (mut harness, manual) = fixture(
-            "# Heading\n\nParagraph.\n",
-            ViewType::Source,
-            false,
-            false,
-            false,
-        );
+        let (mut harness, manual) = fixture("# Heading\n\nParagraph.\n", ViewType::Source, false);
         settle(&mut harness, &manual);
         harness
             .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -2428,7 +2590,7 @@ fn inactive_source_cache_admission_obeys_below_at_and_above_its_estimate() {
 #[test]
 fn built_in_search_field_owns_ordinary_reader_command_characters() {
     let text = format!("{}[Link](https://example.com/)\n", long_document());
-    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
     harness.with_root_widget(|reader: &mut Markdown| reader.options.external_search = false);
     settle(&mut harness, &manual);
     harness
@@ -2467,7 +2629,7 @@ fn built_in_search_field_owns_ordinary_reader_command_characters() {
 #[test]
 fn source_visual_navigation_extends_selection_before_reader_scroll_bindings() {
     let text = long_document();
-    let (mut harness, manual) = fixture(&text, ViewType::Source, false, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Source, false);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -2490,7 +2652,7 @@ fn source_visual_navigation_extends_selection_before_reader_scroll_bindings() {
 
 #[test]
 fn replacement_disables_source_copy_until_new_epoch_has_a_displayed_revision() {
-    let (mut harness, manual) = fixture("old selected bytes", ViewType::Source, false, true, false);
+    let (mut harness, manual) = fixture("old selected bytes", ViewType::Source, false);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -2507,7 +2669,6 @@ fn replacement_disables_source_copy_until_new_epoch_has_a_displayed_revision() {
             reader.copy(ctx)?;
             reader.copy_source(ctx)?;
             assert_eq!(reader.options.executor.stats().copy_jobs, 0);
-            assert!(reader.take_requests(10).is_empty());
             Ok(())
         })
         .unwrap();
@@ -2520,12 +2681,7 @@ fn replacement_disables_source_copy_until_new_epoch_has_a_displayed_revision() {
         .unwrap();
     manual.run_until_idle();
     service(&mut harness);
-    let requests = harness.with_root_widget(|reader: &mut Markdown| reader.take_requests(10));
-    assert_eq!(requests.len(), 1);
-    assert_eq!(
-        requests[0].action,
-        HostAction::CopyText("new source".into())
-    );
+    assert_eq!(copied(&harness), ["new source".into()]);
 }
 
 /// Moves the focus of [`TraversalHost`] forward.
@@ -2685,7 +2841,7 @@ fn source_enter_and_tab_do_not_activate_or_navigate_cached_rendered_objects() {
 #[test]
 fn ordinary_reader_bindings_resume_after_inspector_close_and_switch_views() {
     let text = format!("[Link](https://example.com/)\n\n{}", long_document());
-    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -2722,7 +2878,7 @@ fn ordinary_reader_bindings_resume_after_inspector_close_and_switch_views() {
 
 #[test]
 fn fixed_status_uses_last_reader_row_and_body_fills_remaining_height() {
-    let (mut harness, manual) = fixture(&long_document(), ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(&long_document(), ViewType::Rendered, false);
     settle(&mut harness, &manual);
     for view in [ViewType::Rendered, ViewType::Source] {
         harness
@@ -2928,7 +3084,7 @@ fn accepted_publication_wakes_host_but_stale_results_and_queries_do_not() {
 
 #[test]
 fn vi_letters_jump_to_document_edges_in_both_views() {
-    let (mut harness, manual) = fixture(&long_document(), ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(&long_document(), ViewType::Rendered, false);
     settle(&mut harness, &manual);
     for view in [ViewType::Rendered, ViewType::Source] {
         harness
@@ -2968,7 +3124,7 @@ fn vi_letters_jump_to_document_edges_in_both_views() {
 
 #[test]
 fn space_pages_down_like_page_down_in_both_views() {
-    let (mut harness, manual) = fixture(&long_document(), ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(&long_document(), ViewType::Rendered, false);
     settle(&mut harness, &manual);
     for view in [ViewType::Rendered, ViewType::Source] {
         harness
@@ -2998,8 +3154,7 @@ fn space_pages_down_like_page_down_in_both_views() {
 
 #[test]
 fn an_inspector_takes_the_whole_reader() {
-    let (mut harness, manual) =
-        fixture("# Title\n\nbody\n", ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture("# Title\n\nbody\n", ViewType::Rendered, false);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| reader.inspect_source(ctx))
@@ -3067,7 +3222,7 @@ fn a_partly_rendered_document_says_so_in_its_status() {
         ["markdown.partial"],
         "the status items say so too"
     );
-    let (mut harness, manual) = fixture(text, ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(text, ViewType::Rendered, false);
     settle(&mut harness, &manual);
     let shown = status(&mut harness);
     assert!(!shown.contains("Partial"), "{shown}");
@@ -3105,7 +3260,6 @@ fn an_item_is_what_interact_or_a_selection_chose() {
         "[next](other.md)\n".into(),
         MarkdownOptions {
             executor,
-            clipboard: true,
             coalesce: Duration::ZERO,
             ..MarkdownOptions::default()
         },
@@ -3140,16 +3294,6 @@ fn an_item_is_what_interact_or_a_selection_chose() {
             reader.copy_item(ctx)
         })
         .unwrap();
-    next_child_work(&mut harness, &manual).finish();
-    harness.canopy.turn(TurnInput::Wake).unwrap();
-    let requests = harness
-        .with_unique(|reader: &mut Markdown, _| Ok(reader.take_requests(8)))
-        .unwrap();
-    let [request] = &requests[..] else {
-        panic!("one copy request: {requests:?}");
-    };
-    assert!(matches!(&request.action, HostAction::CopyText(text) if text == "other.md"));
-    let id = request.id;
     let actions = |harness: &mut Harness| {
         harness
             .with_unique(|reader: &mut Markdown, _| {
@@ -3161,57 +3305,12 @@ fn an_item_is_what_interact_or_a_selection_chose() {
             })
             .unwrap()
     };
+    let held = next_child_work(&mut harness, &manual);
     assert_eq!(actions(&mut harness), 1, "a copy shows its progress");
-    harness
-        .with_unique(|reader: &mut Markdown, ctx| {
-            reader.complete_request(
-                ctx,
-                HostReply {
-                    id,
-                    outcome: HostOutcome::Success,
-                },
-            )
-        })
-        .unwrap();
-    assert_eq!(
-        actions(&mut harness),
-        0,
-        "the host reports a success itself"
-    );
-
-    // A failed action posts an error notice, which a toast shows, so the
-    // status row leaves it out, and the action status stays truthful.
-    harness
-        .with_unique(|reader: &mut Markdown, ctx| reader.copy_item(ctx))
-        .unwrap();
-    next_child_work(&mut harness, &manual).finish();
+    held.finish();
     harness.canopy.turn(TurnInput::Wake).unwrap();
-    let requests = harness
-        .with_unique(|reader: &mut Markdown, _| Ok(reader.take_requests(8)))
-        .unwrap();
-    let [request] = &requests[..] else {
-        panic!("one copy request: {requests:?}");
-    };
-    let id = request.id;
-    harness
-        .with_unique(|reader: &mut Markdown, ctx| {
-            reader.complete_request(
-                ctx,
-                HostReply {
-                    id,
-                    outcome: HostOutcome::Failed("no clipboard".into()),
-                },
-            )
-        })
-        .unwrap();
-    assert_eq!(actions(&mut harness), 0, "a toast reports the failure");
-    let notice = harness.canopy.notices().last().cloned().expect("a notice");
-    assert_eq!(notice.message, "no clipboard");
-    assert_eq!(notice.level, NoticeLevel::Error);
-    let status = harness
-        .with_unique(|reader: &mut Markdown, _| Ok(reader.action_status()))
-        .unwrap();
-    assert_eq!(status, "Failed: no clipboard");
+    assert_eq!(copied(&harness), ["other.md".into()]);
+    assert_eq!(actions(&mut harness), 0, "a notice reports the copy");
 
     // Esc drops the link, and the marked unit is the item. A second Esc
     // leaves the block cursor, which drops it too. A third ends nothing, and
@@ -3232,7 +3331,7 @@ fn an_item_is_what_interact_or_a_selection_chose() {
 fn an_html_card_opens_its_own_source_rather_than_the_document() {
     let block = "<div>\n  <p>inside</p>\n</div>\n";
     let text = format!("# Title\n\n{block}\nAfter the block.\n");
-    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, true, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| reader.activate(ctx))
@@ -3244,11 +3343,7 @@ fn an_html_card_opens_its_own_source_rather_than_the_document() {
         .unwrap();
     service(&mut harness);
     settle(&mut harness, &manual);
-    harness.with_root_widget(|reader: &mut Markdown| {
-        let requests = reader.take_requests(10);
-        assert_eq!(requests.len(), 1, "{requests:?}");
-        assert_eq!(requests[0].action, HostAction::CopyText(block.into()));
-    });
+    assert_eq!(copied(&harness), [block.into()]);
 }
 
 #[test]
@@ -3257,7 +3352,7 @@ fn table_matches_mark_their_words_and_rows_beside_the_object_ground() {
 
     let text = "---\ntitle: Basics\ndescription: YAML front matter\n---\n\n\
         | Key | Value |\n| --- | --- |\n| a | plain |\n| b | plain |\n| c | front row |\n";
-    let (mut harness, manual) = fixture(text, ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(text, ViewType::Rendered, false);
     harness.canopy.set_screen_size(Size::new(60, 30)).unwrap();
     settle(&mut harness, &manual);
     harness
@@ -3316,7 +3411,7 @@ fn a_table_inspector_keeps_the_matches_across_publications() {
     use canopy::style::PartialStyle;
 
     let text = "intro\n\n| Key | Value |\n| --- | --- |\n| a | needle here |\n| b | plain |\n";
-    let (mut harness, manual) = fixture(text, ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(text, ViewType::Rendered, false);
     harness.canopy.set_screen_size(Size::new(60, 20)).unwrap();
     settle(&mut harness, &manual);
     harness
@@ -3356,7 +3451,7 @@ fn a_match_in_a_cut_column_marks_the_margin_of_its_row() {
             .collect::<Vec<_>>();
         text += &format!("| {} |\n", cells.join(" | "));
     }
-    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
     harness.canopy.set_screen_size(Size::new(40, 20)).unwrap();
     settle(&mut harness, &manual);
     harness
@@ -3387,7 +3482,7 @@ fn a_match_in_a_cut_column_marks_the_margin_of_its_row() {
 fn a_kept_position_over_failed_or_empty_matches_makes_none_current() {
     let text = "needle one\n\nneedle two\n";
     for (next, failed) in [(text, true), ("nothing here\n", false)] {
-        let (mut harness, manual) = fixture(text, ViewType::Rendered, false, false, false);
+        let (mut harness, manual) = fixture(text, ViewType::Rendered, false);
         settle(&mut harness, &manual);
         harness
             .with_root_widget_context(|reader: &mut Markdown, ctx| {
@@ -3484,7 +3579,7 @@ mod search_model {
             ),
         ) {
             let text = "needle one\n\n| a | b |\n| - | - |\n| needle | needle |\n\nlast needle\n";
-            let (mut harness, manual) = fixture(text, ViewType::Rendered, false, false, false);
+            let (mut harness, manual) = fixture(text, ViewType::Rendered, false);
             settle(&mut harness, &manual);
             for step in &steps {
                 harness
@@ -3548,7 +3643,7 @@ mod search_model {
 #[test]
 fn regression_escape_releases_the_capture_of_an_orphaned_scrollbar_drag() {
     let text: String = (0..40).map(|i| format!("Paragraph {i}.\n\n")).collect();
-    let (mut harness, manual) = fixture(&text, ViewType::Rendered, true, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, true);
     harness.canopy.set_screen_size(Size::new(60, 20)).unwrap();
     settle(&mut harness, &manual);
     let track = harness
@@ -3588,7 +3683,7 @@ fn regression_escape_releases_the_capture_of_an_orphaned_scrollbar_drag() {
 #[test]
 fn regression_a_scrollbar_drag_that_a_modal_ends_holds_back_nothing() {
     let text: String = (0..40).map(|i| format!("Paragraph {i}.\n\n")).collect();
-    let (mut harness, manual) = fixture(&text, ViewType::Rendered, true, false, false);
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, true);
     settle(&mut harness, &manual);
     let track = harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| Ok(reader.tracks(ctx).0[0].1))

@@ -97,16 +97,13 @@ pub struct MarkdownOptions {
     pub search_limit: usize,
     /// Maximum query length, in bytes.
     pub query_limit: usize,
-    /// Maximum host requests awaiting a reply.
+    /// Maximum copies in preparation and followed links awaiting a reply,
+    /// together.
     pub action_limit: usize,
     /// Maximum bytes of one copied payload.
     pub copy_limit: usize,
     /// Time for coalescing replaceable source and geometry requests.
     pub coalesce: Duration,
-    /// Enable explicit Copy actions. The host must service requests.
-    pub clipboard: bool,
-    /// Enable explicit HTTP/HTTPS Open actions. The host services requests.
-    pub browser: bool,
     /// Enable requests to follow relative, `file:`, and wiki links. The host
     /// finds and services them.
     pub local_links: bool,
@@ -154,8 +151,6 @@ impl Default for MarkdownOptions {
             action_limit: 16,
             copy_limit: 4 * 1024 * 1024,
             coalesce: Duration::from_millis(33),
-            clipboard: false,
-            browser: false,
             local_links: false,
             follow_links: false,
             resources: false,

@@ -1289,7 +1289,8 @@ host sets the environment variable `CANOPY_LOG_DESKTOP`, and
 calls `runloop` itself sets the option.
 
 A `TableView` copies cells this way, and posts `canopy_widgets::copied_notice`,
-which counts the lines of a text that has no name. A `Terminal` copies its
+which counts the lines of a text that has no name. So does the Markdown reader,
+which also opens its web and mail links this way. A `Terminal` copies its
 selection without a notice, and what its program copies with OSC 52 goes the
 same way. No program in it can read the clipboard. The emulator is built without
 a system clipboard of its own, so the OSC 52 of any program that `canopy-term`

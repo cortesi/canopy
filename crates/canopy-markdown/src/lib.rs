@@ -1,7 +1,8 @@
 //! Interactive Markdown reading and exact source viewing for Canopy.
 //!
-//! The host supplies text and performs explicit browser and clipboard requests.
-//! Parsing, preparation, and publication never perform external actions.
+//! The host supplies text, and finds the documents that local links name. The
+//! reader copies, and opens URLs, through the runtime, and only when the user
+//! asks. Parsing, preparation, and publication never perform external actions.
 
 /// The movement of the block cursor over the rows of edit units.
 mod cursor;

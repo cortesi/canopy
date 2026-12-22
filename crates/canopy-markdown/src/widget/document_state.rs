@@ -30,7 +30,7 @@ pub(super) struct DocumentState {
     pub(super) saved: [Option<(ReaderPosition, u64)>; 2],
     /// One return anchor for a fragment or footnote jump.
     pub(super) return_position: Option<ReaderPosition>,
-    /// Latest status of an explicitly activated host effect.
+    /// Status of the latest copy or followed link.
     pub(super) action_status: ActionStatus,
     /// What the document needs from the host, and what the host supplied.
     pub(super) resources: Resources,

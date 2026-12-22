@@ -280,7 +280,7 @@ impl CopyInput {
 #[derive(Debug)]
 /// One FIFO copy completion awaiting owner disposition.
 pub struct CopyResult {
-    /// Host request identity captured before copy work was submitted.
+    /// Identity of the copy, which its owner gave before it submitted the work.
     pub id: u64,
     /// Complete copied payload or an explicit failure; never partial output.
     pub result: Result<String, WorkError>,
@@ -288,7 +288,7 @@ pub struct CopyResult {
 
 /// One accepted FIFO copy with its aggregate capacity reservation.
 struct CopyRequest {
-    /// Host activation identity allocated before serialization.
+    /// Identity of the copy, which its owner gave.
     id: u64,
     /// Pinned immutable payload to serialize.
     input: CopyInput,
@@ -1025,7 +1025,7 @@ impl HeldWork {
         }
     }
 
-    /// Inspect the host request identity of a held copy job.
+    /// The identity of a held copy job.
     pub fn copy_id(&self) -> Option<u64> {
         match self.job.as_ref()? {
             Job::Copy(request) => Some(request.id),

@@ -28,11 +28,11 @@ local function close_inspector()
     canopy.wait_for(function() return not gym("inspector_open") end, 5000)
     canopy.prepare()
 end
-local function host_action(after)
-    canopy.wait_for(function()
-        gym("collect_host")
-        return gym("host_actions") > after
-    end, 5000)
+-- The run has no desktop, so each copy and each URL goes to the log. A worker
+-- prepares the text of a copy. Return the copy that comes after `count` others.
+local function copied(count: number): string
+    canopy.wait_for(function() return #canopy.desktop_log().copied > count end, 5000)
+    return canopy.desktop_log().copied[count + 1]
 end
 
 ready()
@@ -42,16 +42,15 @@ canopy.assert(canopy.screen_text():find("A reader for", 1, true) ~= nil, "the re
 local epoch = gym("epoch")
 local revision = gym("displayed_revision")
 
--- An external link opens an inspectable modal. Explicit Open reaches only the
--- recording host, and close restores the same reading surface.
+-- An external link opens an inspectable modal. Only an explicit Open opens the
+-- URL, and close restores the same reading surface.
 reader("next_object", 1)
 reader("activate")
 canopy.wait_for(function() return gym("inspector_ready") end, 5000)
-local actions = gym("host_actions")
+canopy.assert(#canopy.desktop_log().opened == 0, "an inspected link waits for Open")
 canopy.send_key("Ctrl+o")
-host_action(actions)
-canopy.assert(gym("last_url") == "https://example.com/releases?channel=stable#notes", "Open records the frozen resolved URL")
-canopy.assert(gym("last_revision") == revision, "the host action pins the displayed revision")
+canopy.wait_for(function() return #canopy.desktop_log().opened > 0 end, 5000)
+canopy.assert(table.concat(canopy.desktop_log().opened, " ") == "https://example.com/releases?channel=stable#notes", "Open opens the resolved URL once")
 close_inspector()
 canopy.assert(gym("focused"), "closing the inspector restores focus")
 
@@ -62,12 +61,11 @@ reader("next_object", 1)
 reader("next_object", 1)
 reader("activate")
 canopy.wait_for(function() return gym("inspector_ready") end, 5000)
-actions = gym("host_actions")
 canopy.send_key("y")
 canopy.send_key("a")
-host_action(actions)
-canopy.assert(gym("last_copy"):find("acknowledge(revision);", 1, true) ~= nil, "Copy Block includes lines omitted from the code card")
-canopy.assert(gym("last_copy"):sub(-2) == "}\n", "Copy Block retains the final newline")
+local block = copied(0)
+canopy.assert(block:find("acknowledge(revision);", 1, true) ~= nil, "Copy Block includes lines omitted from the code card")
+canopy.assert(block:sub(-2) == "}\n", "Copy Block retains the final newline")
 close_inspector()
 
 reader("next_object", 1)
@@ -77,32 +75,29 @@ canopy.send_key("Shift+Right")
 canopy.send_key("Shift+Down")
 canopy.send_key("y")
 canopy.send_key("t")
--- The table copies through the runtime, without the host of the reader.
-local copied = canopy.desktop_log().copied
-canopy.assert(copied[#copied] == "Source\tready\nParse\tready\n", "table rectangle copy uses full cells and TSV framing: " .. string.format("%q", copied[#copied]))
+local rectangle = copied(1)
+canopy.assert(rectangle == "Source\tready\nParse\tready\n", "table rectangle copy uses full cells and TSV framing: " .. string.format("%q", rectangle))
 cells("goto", 1, 3)
 canopy.send_key("Enter")
 canopy.wait_for(function() return gym("inspector_ready") and canopy.find_node("**/markdown_inspector/**/markdown_source") ~= nil end, 5000)
-actions = gym("host_actions")
 canopy.send_key("y")
 canopy.send_key("a")
-host_action(actions)
-canopy.assert(gym("last_copy") == "CRLF, tabs, and final newlines remain exact", "cell detail copies the complete original value")
+canopy.assert(copied(2) == "CRLF, tabs, and final newlines remain exact", "cell detail copies the complete original value")
 canopy.send_key("Escape")
 canopy.prepare()
 close_inspector()
 
 -- A wikilink names a note for the host. Activating its search match inspects
--- it, and Open records a local follow rather than a browser request.
+-- it, and Open asks the host to follow it rather than opening a URL.
 gym("search", "Verber")
 ready()
 reader("search_next", 1)
 reader("activate")
 canopy.wait_for(function() return gym("inspector_ready") end, 5000)
-actions = gym("host_actions")
 canopy.send_key("Ctrl+o")
-host_action(actions)
+canopy.wait_for(function() return gym("last_local") ~= "" end, 5000)
 canopy.assert(gym("last_local") == "work/verber", "Open follows a wikilink locally: " .. gym("last_local"))
+canopy.assert(#canopy.desktop_log().opened == 1, "a wikilink opens no URL")
 close_inspector()
 reader("clear_search")
 ready()
@@ -123,13 +118,11 @@ canopy.send_key("Ctrl+r")
 ready()
 canopy.assert(gym("view") == "rendered", "CtrlR returns to Rendered")
 
--- Original CRLF, a tab, UTF-8, and the final newline reach the recording host.
+-- Original CRLF, a tab, UTF-8, and the final newline reach the clipboard.
 gym("exact_source")
 ready()
-actions = gym("host_actions")
 reader("copy_source")
-host_action(actions)
-canopy.assert(gym("last_copy") == "# Exact source\r\n\r\n\tlet label = \"界\";\r\nfinal line\r\n", "Source copy preserves exact accepted bytes")
+canopy.assert(copied(3) == "# Exact source\r\n\r\n\tlet label = \"界\";\r\nfinal line\r\n", "Source copy preserves exact accepted bytes")
 
 -- Controlled streaming keeps a literal trailing table until a following block.
 gym("begin_stream")
