@@ -12,7 +12,7 @@ use canopy::{
     ChangeOutcome, Context, EventOutcome, NodeName, ViewContext, Widget,
     error::Result,
     geom::{Point, Rect, Size},
-    input::{Event, NavIntent, mouse},
+    input::{Event, Intent, NavIntent, mouse},
     layout::{
         CanvasContext, Layout, MeasureConstraints, Measurement, RevealAlign, ScrollAxis,
         ScrollMark, ScrollOp, View,
@@ -1465,21 +1465,20 @@ impl Widget for RenderedSurface {
         }
         Ok(())
     }
-    fn accepts_intent(&self, intent: &str, ctx: &dyn ViewContext) -> bool {
-        NavIntent::from_name(intent).is_some_and(|nav| {
+    fn accepts_intent(&self, intent: Intent, ctx: &dyn ViewContext) -> bool {
+        intent.nav().is_some_and(|nav| {
             self.state.borrow().claims(nav)
                 || ctx.scroll_outcome(ctx.node_id(), nav.scroll_op())
                     == Some(ChangeOutcome::Changed)
         })
     }
-    fn on_intent(&mut self, intent: &str, ctx: &mut dyn Context) -> Result<EventOutcome> {
-        if let Some(nav) = NavIntent::from_name(intent)
+    fn on_intent(&mut self, intent: Intent, ctx: &mut dyn Context) -> Result<()> {
+        if let Some(nav) = intent.nav()
             && self.accepts_intent(intent, ctx)
         {
             self.navigate(ctx, nav)?;
-            return Ok(EventOutcome::Handle);
         }
-        Ok(EventOutcome::Ignore)
+        Ok(())
     }
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
         match event {
@@ -1771,9 +1770,9 @@ mod tests {
     fn scroll_declines_boundaries_and_interact_consumes_them() -> Result<()> {
         let (mut h, state) = mounted("[one](https://one.test)\n\n[two](https://two.test)\n\n")?;
         with(&mut h, |surface, ctx| {
-            assert!(!surface.accepts_intent(NavIntent::Up.name(), ctx));
+            assert!(!surface.accepts_intent(NavIntent::Up.into(), ctx));
             surface.enter_interact(ctx)?;
-            assert!(surface.accepts_intent(NavIntent::Up.name(), ctx));
+            assert!(surface.accepts_intent(NavIntent::Up.into(), ctx));
             let object = state.borrow().object();
             surface.navigate(ctx, NavIntent::Up)?;
             assert_eq!(state.borrow().object(), object);

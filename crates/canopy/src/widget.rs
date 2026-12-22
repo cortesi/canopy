@@ -10,7 +10,7 @@ use crate::{
     core::context::ViewContext,
     error::{Error, Result},
     geom::{Rect, Size},
-    input::{Event, NavIntent, key::Key},
+    input::{Event, Intent, NavIntent, key::Key},
     layout::{CanvasContext, Layout, MeasureConstraints, Measurement},
     render::Render,
     runtime::{PollLifetime, WidgetSemantics},
@@ -119,26 +119,28 @@ pub trait Widget: Any {
         EventOutcome::Ignore
     }
 
-    /// Return whether this widget consumes `intent` in its current state.
+    /// Return whether this widget consumes `intent` now.
     ///
-    /// This is a pure promise. When it returns true, the next routed
-    /// [`Widget::on_intent`] call for the same intent and state must return
-    /// [`EventOutcome::Handle`]. The default says the widget consumes no
-    /// intent, so intent bindings stay dormant on its route.
+    /// This is a pure read: routing, key help, and key explanation all ask it.
+    /// The route runs [`Widget::on_intent`] after an accept, and the key is
+    /// then consumed. A navigation intent that the widget declines scrolls
+    /// the view instead. The default declines every intent, so the bindings of
+    /// named intents stay dormant at this node.
     ///
     /// `ctx` is a read-only view bound to this widget's node. Its focus
     /// answers follow the route focus the caller is asking about.
-    fn accepts_intent(&self, _intent: &str, _ctx: &dyn ViewContext) -> bool {
+    fn accepts_intent(&self, _intent: Intent, _ctx: &dyn ViewContext) -> bool {
         false
     }
 
-    /// Perform one intent the route offered to this widget.
+    /// Act on an intent.
     ///
-    /// Routing calls this only after [`Widget::accepts_intent`] returned true
-    /// for the same intent and state. A widget that does not know the intent
-    /// returns [`EventOutcome::Ignore`].
-    fn on_intent(&mut self, _intent: &str, _ctx: &mut dyn Context) -> Result<EventOutcome> {
-        Ok(EventOutcome::Ignore)
+    /// The route calls this after [`Widget::accepts_intent`] accepts the
+    /// intent, and consumes the key, also when this fails. A host may call it
+    /// directly: a widget with nothing to do for the intent does nothing, and
+    /// that is no error.
+    fn on_intent(&mut self, _intent: Intent, _ctx: &mut dyn Context) -> Result<()> {
+        Ok(())
     }
 
     /// Return the node whose view `nav` scrolls in place of this node's view,

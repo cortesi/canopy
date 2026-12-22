@@ -9,7 +9,7 @@ use canopy::{
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
     input::{
-        Event, NavIntent,
+        Event, Intent, NavIntent,
         key::{Key, KeyCode},
         mouse,
     },
@@ -992,18 +992,17 @@ impl Widget for TableView {
     /// The navigation intents move the cursor, and [`CLEAR_INTENT`] clears
     /// the selection when there is one. All stay dormant while the coordinate
     /// prompt reads the keys.
-    fn accepts_intent(&self, intent: &str, _ctx: &dyn ViewContext) -> bool {
+    fn accepts_intent(&self, intent: Intent, _ctx: &dyn ViewContext) -> bool {
         self.options.interactive
             && self.prompt.is_none()
-            && (NavIntent::from_name(intent).is_some() || (intent == CLEAR_INTENT && self.clears()))
+            && (intent.nav().is_some() || (intent == CLEAR_INTENT && self.clears()))
     }
-    fn on_intent(&mut self, intent: &str, ctx: &mut dyn Context) -> Result<EventOutcome> {
+    fn on_intent(&mut self, intent: Intent, ctx: &mut dyn Context) -> Result<()> {
         if intent == CLEAR_INTENT {
             self.clear_selection(ctx)?;
-            return Ok(EventOutcome::Handle);
         }
-        let Some(nav) = NavIntent::from_name(intent) else {
-            return Ok(EventOutcome::Ignore);
+        let Some(nav) = intent.nav() else {
+            return Ok(());
         };
         match nav {
             NavIntent::Left => self.move_cursor(ctx, 0, -1, false)?,
@@ -1015,7 +1014,7 @@ impl Widget for TableView {
             NavIntent::First => self.move_cursor(ctx, i32::MIN, 0, false)?,
             NavIntent::Last => self.move_cursor(ctx, i32::MAX, 0, false)?,
         }
-        Ok(EventOutcome::Handle)
+        Ok(())
     }
     fn key_outcome(&self, key: Key, _ctx: &dyn ViewContext) -> EventOutcome {
         if self.prompt_takes(key) {

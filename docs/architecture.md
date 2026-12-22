@@ -22,7 +22,7 @@ else lives in the module that owns its concept:
 
 | Module | Holds |
 | --- | --- |
-| `canopy::input` | Events (`Event`, `key`, `mouse`), `InputSpec`, bindings and their tiers, intents and the built-in `NavIntent`s, binding targets for key lookup (`BindingTarget`), modals and their framework groups, binding discovery, route analysis, and the route trace |
+| `canopy::input` | Events (`Event`, `key`, `mouse`), `InputSpec`, bindings and their tiers, intents (`Intent`, `IntentName`, and the built-in `NavIntent`s), binding targets for key lookup (`BindingTarget`), modals and their framework groups, binding discovery, route analysis, and the route trace |
 | `canopy::tree` | `ChildSlot`, `NodeIdentity`, `FocusDirection`, `FocusScope` |
 | `canopy::layout` | Layout, `View`, scrolling (`ScrollOp`, `ScrollDirection`, `ScrollAxis`, `ScrollMark`), and `RevealAlign` |
 | `canopy::render` | `Render` (including `Render::runs`), `RenderBackend`, `NopBackend`, `TermBuf`, `Cell`, `RenderLimits`, and `cursor` |
@@ -796,14 +796,19 @@ effect on the phase. Key and mouse bindings take either phase. The phase
 belongs to the winner at one route node, so an early binding on an ancestor
 still runs after every descendant declines.
 
-An application can also bind a key to a named intent instead of a
-command or callback. Each widget type registers the intents it implements in
-the catalog with `Setup::register_intent`, from its `Register` impl. The catalog validates binding names and
-renders the application's Luau API; a name promises a bindable operation, not a
-consumer in every state. At each node the resolver ranks candidates, and an
-intent candidate is eligible only when that node's widget accepts the intent in
-its current state. A dormant intent falls through to the next candidate at the
-same node, so it never shadows a usable binding.
+An application can also bind a key to an `Intent` instead of a command or
+callback. An intent is a built-in `NavIntent` or an `IntentName`, such as
+`canopy.clear`. A name is dotted, and `IntentName::new` panics on a malformed
+one, so a malformed constant does not compile. Each widget type registers the
+names it implements in the catalog with `Setup::register_intent`, from its
+`Register` impl. The catalog refuses a second description for a name and the
+name of a navigation intent. It resolves the string of a script to an `Intent`
+once, when the script binds it, and renders the names in the application's Luau
+API. A name promises a bindable operation, not a consumer in every state. At
+each node the resolver ranks candidates, and an intent candidate is eligible
+only when that node's widget accepts the intent in its current state. A dormant
+intent falls through to the next candidate at the same node, so it never shadows
+a usable binding.
 
 A command candidate follows the same rule: it is eligible only when its command
 has a target that shows. Lookup skips a hidden node and everything under it,
@@ -824,15 +829,16 @@ commands is never a target. When only such a node has the name of the owner, a
 call fails with `CommandError::UnregisteredType`, which names the node.
 
 An eligible intent runs before the node's raw key handler, so its stored phase
-is always `before_widget`, and an explicit `after_widget` on one is an error. A
-release mismatch from a widget that breaks its acceptance promise is treated as
-a decline, recorded in the route trace, and never aborts the application. In a
-transient mode the mode pops before its intent runs, and an intent without a
-consumer dismisses the mode the way an unbound key does. A framework modal can
-admit application bindings to named intents:
-`ModalBindings::Framework { groups, intents }` admits the global tier and the
-listed intents after its framework groups, and only while a widget inside the
-modal accepts them.
+is always `before_widget`, and an explicit `after_widget` on one is an error.
+`Widget::accepts_intent` decides whether the widget consumes the key. After an
+accept, the route calls `Widget::on_intent` and stops, also when the call fails.
+A host can also call `on_intent` directly: a widget with nothing to do for the
+intent does nothing, and that is no error. In a transient mode the mode pops
+before its intent runs, and an intent without a consumer dismisses the mode the
+way an unbound key does. A framework modal can admit application bindings to
+intents: `ModalBindings::Framework { groups, intents }` admits the global tier
+and the listed intents after its framework groups, and only while a widget
+inside the modal accepts them.
 
 A widget that runs inside modals ships a framework group from its `Register`
 impl: `Confirm::BINDINGS`, `Answers::BINDINGS`, `Menu::BINDINGS`,

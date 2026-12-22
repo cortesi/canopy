@@ -1,9 +1,9 @@
-//! Named intents and the per-application action catalog.
+//! Intents and the per-application intent catalog.
 //!
-//! An intent is a binding target. The application registers each
-//! bindable name before the script API is finalized, so a configuration typo
-//! fails at binding registration. The catalog holds names and descriptions
-//! only. Widgets decide whether they consume an action on the current route.
+//! An intent is a binding target. The application registers each name of its
+//! own before the script API is finalized, so a configuration typo fails at
+//! binding registration. The catalog holds names and descriptions only.
+//! Widgets decide whether they consume an intent on the current route.
 
 use std::{collections::BTreeMap, fmt};
 
@@ -12,76 +12,128 @@ use crate::{
     layout::{ScrollDirection, ScrollOp},
 };
 
-/// Validated name of a bindable intent.
+/// Name of an application's intent, such as `canopy.clear`.
 ///
-/// A name is nonempty and dotted, such as `canopy.clear`. The dotted
-/// form names the namespace that owns the behavior.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct IntentName(String);
+/// A name is dotted, and each segment is nonempty printable ASCII with no
+/// spaces. The first segment names the owner of the behavior.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IntentName(&'static str);
 
 impl IntentName {
-    /// Validate `name` and return it.
-    pub fn new(name: impl Into<String>) -> Result<Self> {
-        let name = name.into();
-        if name.is_empty() {
-            return Err(Error::Invalid("intent name cannot be empty".to_string()));
+    /// Name an intent.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `name` is malformed. In a constant, that is a compile
+    /// error.
+    #[must_use]
+    #[track_caller]
+    pub const fn new(name: &'static str) -> Self {
+        let bytes = name.as_bytes();
+        let mut index = 0;
+        let mut dotted = false;
+        let mut segment_is_empty = true;
+        while index < bytes.len() {
+            if bytes[index] == b'.' {
+                assert!(!segment_is_empty, "an intent name has an empty segment");
+                dotted = true;
+                segment_is_empty = true;
+            } else {
+                assert!(
+                    bytes[index].is_ascii_graphic(),
+                    "an intent name takes printable ASCII with no spaces"
+                );
+                segment_is_empty = false;
+            }
+            index += 1;
         }
-        if name.split('.').any(str::is_empty) {
-            return Err(Error::Invalid(format!(
-                "intent name {name:?} must be dotted with nonempty segments"
-            )));
-        }
-        if !name.contains('.') {
-            return Err(Error::Invalid(format!(
-                "intent name {name:?} must be dotted, such as canopy.clear"
-            )));
-        }
-        if name
-            .chars()
-            .any(|character| character.is_whitespace() || character.is_control())
-        {
-            return Err(Error::Invalid(format!(
-                "intent name {name:?} cannot contain whitespace or control characters"
-            )));
-        }
-        Ok(Self(name))
+        assert!(
+            dotted,
+            "an intent name must be dotted, such as canopy.clear"
+        );
+        assert!(!segment_is_empty, "an intent name has an empty segment");
+        Self(name)
     }
 
-    /// Return the intent name.
+    /// Return the name.
     #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub const fn as_str(self) -> &'static str {
+        self.0
     }
 }
 
 impl fmt::Display for IntentName {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
+        formatter.write_str(self.0)
     }
 }
 
-/// One intent an application registers as bindable.
+/// What a key asks of the focused route.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Intent {
+    /// A built-in navigation intent.
+    Nav(NavIntent),
+    /// An intent that an application or a widget registers by name.
+    Named(IntentName),
+}
+
+impl Intent {
+    /// Return the name that a script binds, such as `canopy.nav.up`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Nav(nav) => nav.name(),
+            Self::Named(name) => name.as_str(),
+        }
+    }
+
+    /// Return the navigation intent, if this is one.
+    #[must_use]
+    pub const fn nav(self) -> Option<NavIntent> {
+        match self {
+            Self::Nav(nav) => Some(nav),
+            Self::Named(_) => None,
+        }
+    }
+}
+
+impl From<NavIntent> for Intent {
+    fn from(nav: NavIntent) -> Self {
+        Self::Nav(nav)
+    }
+}
+
+impl From<IntentName> for Intent {
+    fn from(name: IntentName) -> Self {
+        Self::Named(name)
+    }
+}
+
+impl fmt::Display for Intent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+/// One named intent an application registers as bindable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IntentSpec {
-    /// Validated action name.
+    /// Name of the intent.
     name: IntentName,
-    /// Description that names the widget states that consume the action.
+    /// Description that names the widget states that consume the intent.
     description: String,
 }
 
 impl IntentSpec {
-    /// Build a spec from a name and a description.
-    pub fn new(name: impl Into<String>, description: impl Into<String>) -> Result<Self> {
+    /// Build a spec from a name and a nonempty description.
+    pub fn new(name: IntentName, description: impl Into<String>) -> Result<Self> {
         let description = description.into();
         if description.trim().is_empty() {
             return Err(Error::Invalid(
                 "intent description cannot be empty".to_string(),
             ));
         }
-        Ok(Self {
-            name: IntentName::new(name)?,
-            description,
-        })
+        Ok(Self { name, description })
     }
 }
 
@@ -91,7 +143,7 @@ impl IntentSpec {
 /// that accepts one handles it: a cursor widget moves its selection.
 /// Otherwise the runtime scrolls that node's view when it can move, as the
 /// wheel does, and a view that cannot move declines so the route continues.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NavIntent {
     /// Move up one row.
     Up,
@@ -159,12 +211,6 @@ impl NavIntent {
         }
     }
 
-    /// Return the navigation intent named `name`, if it is one.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|nav| nav.name() == name)
-    }
-
     /// Return the catalog description.
     const fn description(self) -> &'static str {
         match self {
@@ -182,55 +228,57 @@ impl NavIntent {
 
 /// Bindable intents for one application, with their descriptions.
 ///
-/// Actions are registered during setup, before the script API finalizes.
+/// Intents are registered during setup, before the script API finalizes.
 /// Every catalog starts with the [`NavIntent`]s.
 #[derive(Clone, Debug)]
 pub struct IntentCatalog {
-    /// Registered actions in name order.
-    actions: BTreeMap<IntentName, String>,
+    /// Each registered intent and its description, by name.
+    intents: BTreeMap<&'static str, (Intent, String)>,
 }
 
 impl Default for IntentCatalog {
     fn default() -> Self {
-        let actions = NavIntent::ALL
+        let intents = NavIntent::ALL
             .into_iter()
-            .map(|nav| {
-                (
-                    IntentName(nav.name().to_string()),
-                    nav.description().to_string(),
-                )
-            })
+            .map(|nav| (nav.name(), (nav.into(), nav.description().to_string())))
             .collect();
-        Self { actions }
+        Self { intents }
     }
 }
 
 impl IntentCatalog {
-    /// Register one action. An identical spec is idempotent.
+    /// Register one intent. An identical spec is idempotent. The name of a
+    /// navigation intent, and a second description for a name, are errors.
     pub(crate) fn register(&mut self, spec: IntentSpec) -> Result<()> {
-        match self.actions.get(&spec.name) {
-            Some(existing) if *existing == spec.description => Ok(()),
-            Some(_) => Err(Error::Invalid(format!(
-                "conflicting intent already registered for {}",
-                spec.name
+        let IntentSpec { name, description } = spec;
+        match self.intents.get(name.as_str()) {
+            Some((Intent::Nav(_), _)) => Err(Error::Invalid(format!(
+                "intent {name} is a built-in navigation intent"
+            ))),
+            Some((Intent::Named(_), existing)) if *existing == description => Ok(()),
+            Some((Intent::Named(_), _)) => Err(Error::Invalid(format!(
+                "conflicting intent already registered for {name}"
             ))),
             None => {
-                self.actions.insert(spec.name, spec.description);
+                self.intents
+                    .insert(name.as_str(), (name.into(), description));
                 Ok(())
             }
         }
     }
 
-    /// Return whether `name` is registered.
+    /// Return the intent registered as `name`, which reads a script's string
+    /// once.
     #[must_use]
-    pub(crate) fn contains(&self, name: &IntentName) -> bool {
-        self.actions.contains_key(name)
+    pub(crate) fn resolve(&self, name: &str) -> Option<Intent> {
+        self.intents.get(name).map(|(intent, _)| *intent)
     }
 
-    /// Return every registered action in name order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&IntentName, &str)> {
-        self.actions
+    /// Return the name and description of every registered intent, in name
+    /// order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        self.intents
             .iter()
-            .map(|(name, description)| (name, description.as_str()))
+            .map(|(name, (_, description))| (*name, description.as_str()))
     }
 }

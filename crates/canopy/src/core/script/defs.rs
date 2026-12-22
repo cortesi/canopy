@@ -330,10 +330,7 @@ fn register_action_type(
     for (name, description) in actions.iter() {
         doc.push_str(&format!("\n`{name}`: {description}"));
     }
-    let literals = actions
-        .iter()
-        .map(|(name, _)| name.as_str().to_string())
-        .collect::<Vec<_>>();
+    let literals = actions.iter().map(|(name, _)| name).collect::<Vec<_>>();
     builder.alias(
         declaration::Alias::new("IntentName", declaration::Type::literals(literals)).doc(doc),
     );

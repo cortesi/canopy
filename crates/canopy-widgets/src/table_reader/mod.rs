@@ -25,11 +25,10 @@ use std::{
 };
 
 use canopy::{
-    ChangeOutcome, Context, EventOutcome, NodeName, Register, Setup, ViewContext, Widget,
-    derive_commands,
+    ChangeOutcome, Context, NodeName, Register, Setup, ViewContext, Widget, derive_commands,
     error::Result,
     geom::{Line, Point, Rect, Size},
-    input::NavIntent,
+    input::{Intent, NavIntent},
     layout::{
         CanvasContext, Layout, MeasureConstraints, Measurement, RevealAlign, ScrollAxis,
         ScrollDirection, ScrollMark, ScrollOp,
@@ -708,16 +707,15 @@ impl Widget for TableReader {
         view_search::marks(self.matches.iter().map(|found| laid.row(found.row)))
     }
 
-    fn accepts_intent(&self, intent: &str, _ctx: &dyn ViewContext) -> bool {
-        NavIntent::from_name(intent).is_some()
+    fn accepts_intent(&self, intent: Intent, _ctx: &dyn ViewContext) -> bool {
+        intent.nav().is_some()
     }
 
-    fn on_intent(&mut self, intent: &str, ctx: &mut dyn Context) -> Result<EventOutcome> {
-        let Some(nav) = NavIntent::from_name(intent) else {
-            return Ok(EventOutcome::Ignore);
-        };
-        self.navigate(ctx, nav);
-        Ok(EventOutcome::Handle)
+    fn on_intent(&mut self, intent: Intent, ctx: &mut dyn Context) -> Result<()> {
+        if let Some(nav) = intent.nav() {
+            self.navigate(ctx, nav);
+        }
+        Ok(())
     }
 
     fn status(&self, _ctx: &dyn ViewContext) -> Vec<StatusItem> {

@@ -9,7 +9,7 @@
 use canopy::{
     Context,
     geom::{PointI32, Rect},
-    input::{NavIntent, mouse},
+    input::{Intent, NavIntent, mouse},
     layout::{RevealAlign, View},
     text,
 };
@@ -173,9 +173,9 @@ pub enum CursorMove {
 }
 
 impl CursorMove {
-    /// Return the move the intent named `intent` asks for, if any.
-    pub fn of(intent: &str) -> Option<Self> {
-        Some(match NavIntent::from_name(intent)? {
+    /// Return the move that `intent` asks for, if any.
+    pub fn of(intent: Intent) -> Option<Self> {
+        Some(match intent.nav()? {
             NavIntent::Up => Self::By(-1),
             NavIntent::Down => Self::By(1),
             NavIntent::PageUp => Self::Page(-1),

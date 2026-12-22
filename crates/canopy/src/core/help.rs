@@ -7,7 +7,7 @@ use crate::{
     error::Result,
     input::{
         BindingAction, BindingActionKind, BindingId, BindingPhase, BindingTier,
-        FrameworkBindingGroup, InputSpec, IntentName, key::Key, mouse::Mouse,
+        FrameworkBindingGroup, InputSpec, Intent, key::Key, mouse::Mouse,
     },
     path::Path,
 };
@@ -67,8 +67,8 @@ pub struct AvailableBinding<I> {
     pub route_path: Path,
     /// Kind of action this binding runs.
     pub action: BindingActionKind,
-    /// Intent name, present when the action is an intent.
-    pub intent: Option<IntentName>,
+    /// The intent, present when the action is one.
+    pub intent: Option<Intent>,
     /// Menu name, present when the action opens a menu.
     pub menu: Option<String>,
     /// Phase relative to widget input handling.
@@ -95,8 +95,8 @@ pub struct BindingCommand {
 pub enum BindingTarget {
     /// A command call, matched by command and arguments.
     Command(CommandCall),
-    /// A registered intent, matched by name.
-    Intent(IntentName),
+    /// A registered intent.
+    Intent(Intent),
 }
 
 impl BindingTarget {
@@ -106,7 +106,7 @@ impl BindingTarget {
             (Self::Command(call), BindingAction::Command(bound)) => {
                 call.id == bound.id && call.args == bound.args
             }
-            (Self::Intent(name), _) => action.intent() == Some(name),
+            (Self::Intent(intent), _) => action.intent() == Some(*intent),
             _ => false,
         }
     }
@@ -118,9 +118,9 @@ impl From<CommandCall> for BindingTarget {
     }
 }
 
-impl From<IntentName> for BindingTarget {
-    fn from(name: IntentName) -> Self {
-        Self::Intent(name)
+impl From<Intent> for BindingTarget {
+    fn from(intent: Intent) -> Self {
+        Self::Intent(intent)
     }
 }
 
@@ -241,7 +241,7 @@ impl Core {
     /// [`Core::explain_key`].
     fn mouse_winner(&self, focus: NodeId, mouse: Mouse) -> Result<Option<AvailableBinding<Mouse>>> {
         let winner = self.route(focus).find_map(|(node, path)| {
-            self.select_binding(node, &path, InputSpec::Mouse(mouse), focus, &[])
+            self.select_binding(node, &path, InputSpec::Mouse(mouse), focus)
                 .map(|record| (node, path, record.id))
         });
         winner
@@ -287,7 +287,7 @@ impl Core {
             path_filter: record.path_filter().to_string(),
             route_path,
             action: BindingActionKind::of(&record.action),
-            intent: record.action.intent().cloned(),
+            intent: record.action.intent(),
             menu: match &record.action {
                 BindingAction::Menu(menu) => Some(menu.clone()),
                 BindingAction::Script(_) | BindingAction::Command(_) | BindingAction::Intent(_) => {

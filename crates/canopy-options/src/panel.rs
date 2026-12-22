@@ -8,8 +8,8 @@ use canopy::{
     error::Result,
     geom::{Line, Rect, Size},
     input::{
-        BindingAction, BindingOptions, BindingTier, Event, FrameworkBindingGroup, IntentName,
-        IntentSpec, NavIntent,
+        BindingAction, BindingOptions, BindingTier, Event, FrameworkBindingGroup, Intent,
+        IntentName, IntentSpec, NavIntent,
         key::{Key, KeyCode},
     },
     layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement},
@@ -54,7 +54,7 @@ pub const BINDING_GROUPS: &[FrameworkBindingGroup] = &[BROWSE_BINDINGS, EDIT_BIN
 
 /// An action of the panel that a key runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Intent {
+enum PanelIntent {
     /// Move the selection.
     Nav(NavIntent),
     /// Act on the selected row.
@@ -98,7 +98,7 @@ enum Intent {
     EraseAll,
 }
 
-impl Intent {
+impl PanelIntent {
     /// The intents of the panel's own, which it registers. The navigation
     /// intents belong to Canopy.
     const OWN: [Self; 19] = [
@@ -123,10 +123,10 @@ impl Intent {
         Self::EraseAll,
     ];
 
-    /// Return the intent name.
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Nav(nav) => nav.name(),
+    /// Return the intent that the keys of this action bind.
+    const fn intent(self) -> Intent {
+        let name = match self {
+            Self::Nav(nav) => return Intent::Nav(nav),
             Self::Activate => "options.activate",
             Self::Forward => "options.forward",
             Self::Pop => "options.pop",
@@ -146,180 +146,205 @@ impl Intent {
             Self::CancelEdit => "options.edit.cancel",
             Self::Erase => "options.edit.erase",
             Self::EraseAll => "options.edit.erase_all",
-        }
+        };
+        Intent::Named(IntentName::new(name))
     }
 
-    /// Return the intent named `name`, if the panel binds it.
-    fn from_name(name: &str) -> Option<Self> {
-        NavIntent::from_name(name)
-            .map(Self::Nav)
-            .or_else(|| Self::OWN.into_iter().find(|intent| intent.name() == name))
+    /// Return the action that `intent` runs, if the panel has one.
+    fn of(intent: Intent) -> Option<Self> {
+        match intent {
+            Intent::Nav(nav) => Some(Self::Nav(nav)),
+            Intent::Named(_) => Self::OWN.into_iter().find(|own| own.intent() == intent),
+        }
     }
 }
 
 /// The keys of the panel: the group of the mode, the key, the intent, and
 /// what help says of it.
-const KEYS: [(FrameworkBindingGroup, &str, Intent, &str); 30] = [
+const KEYS: [(FrameworkBindingGroup, &str, PanelIntent, &str); 30] = [
     (
         BROWSE_BINDINGS,
         "Up",
-        Intent::Nav(NavIntent::Up),
+        PanelIntent::Nav(NavIntent::Up),
         "Previous row",
     ),
     (
         BROWSE_BINDINGS,
         "k",
-        Intent::Nav(NavIntent::Up),
+        PanelIntent::Nav(NavIntent::Up),
         "Previous row",
     ),
     (
         BROWSE_BINDINGS,
         "Down",
-        Intent::Nav(NavIntent::Down),
+        PanelIntent::Nav(NavIntent::Down),
         "Next row",
     ),
     (
         BROWSE_BINDINGS,
         "j",
-        Intent::Nav(NavIntent::Down),
+        PanelIntent::Nav(NavIntent::Down),
         "Next row",
     ),
     (
         BROWSE_BINDINGS,
         "PageUp",
-        Intent::Nav(NavIntent::PageUp),
+        PanelIntent::Nav(NavIntent::PageUp),
         "Page up",
     ),
     (
         BROWSE_BINDINGS,
         "PageDown",
-        Intent::Nav(NavIntent::PageDown),
+        PanelIntent::Nav(NavIntent::PageDown),
         "Page down",
     ),
     (
         BROWSE_BINDINGS,
         "Home",
-        Intent::Nav(NavIntent::First),
+        PanelIntent::Nav(NavIntent::First),
         "First row",
     ),
     (
         BROWSE_BINDINGS,
         "End",
-        Intent::Nav(NavIntent::Last),
+        PanelIntent::Nav(NavIntent::Last),
         "Last row",
     ),
     (
         BROWSE_BINDINGS,
         "Enter",
-        Intent::Activate,
+        PanelIntent::Activate,
         "Change or open the selected row",
     ),
     (
         BROWSE_BINDINGS,
         "Space",
-        Intent::Activate,
+        PanelIntent::Activate,
         "Change or open the selected row",
     ),
     (
         BROWSE_BINDINGS,
         "l",
-        Intent::Forward,
+        PanelIntent::Forward,
         "Open the selected row, or step its option",
     ),
     (
         BROWSE_BINDINGS,
         "Right",
-        Intent::Forward,
+        PanelIntent::Forward,
         "Open the selected row, or step its option",
     ),
     (
         BROWSE_BINDINGS,
         "Esc",
-        Intent::Back,
+        PanelIntent::Back,
         "Back, or close the panel",
     ),
-    (BROWSE_BINDINGS, "q", Intent::Quit, "Close the panel"),
-    (BROWSE_BINDINGS, "h", Intent::Pop, "Back"),
-    (BROWSE_BINDINGS, "Left", Intent::Pop, "Back"),
+    (BROWSE_BINDINGS, "q", PanelIntent::Quit, "Close the panel"),
+    (BROWSE_BINDINGS, "h", PanelIntent::Pop, "Back"),
+    (BROWSE_BINDINGS, "Left", PanelIntent::Pop, "Back"),
     (
         BROWSE_BINDINGS,
         "S",
-        Intent::Save,
+        PanelIntent::Save,
         "Choose the file to save to",
     ),
     (
         BROWSE_BINDINGS,
         "x",
-        Intent::Revert,
+        PanelIntent::Revert,
         "Revert the unsaved value",
     ),
     (
         BROWSE_BINDINGS,
         "R",
-        Intent::RevertAll,
+        PanelIntent::RevertAll,
         "Revert every unsaved value",
     ),
     (
         BROWSE_BINDINGS,
         "X",
-        Intent::Clear,
+        PanelIntent::Clear,
         "Clear the option from its file",
     ),
     (
         BROWSE_BINDINGS,
         "+",
-        Intent::Increase,
+        PanelIntent::Increase,
         "Increase the number",
     ),
     (
         BROWSE_BINDINGS,
         "-",
-        Intent::Decrease,
+        PanelIntent::Decrease,
         "Decrease the number",
     ),
-    (BROWSE_BINDINGS, "d", Intent::Delete, "Delete the item"),
-    (BROWSE_BINDINGS, "K", Intent::ShiftUp, "Move the item up"),
+    (BROWSE_BINDINGS, "d", PanelIntent::Delete, "Delete the item"),
+    (
+        BROWSE_BINDINGS,
+        "K",
+        PanelIntent::ShiftUp,
+        "Move the item up",
+    ),
     (
         BROWSE_BINDINGS,
         "J",
-        Intent::ShiftDown,
+        PanelIntent::ShiftDown,
         "Move the item down",
     ),
     (
         BROWSE_BINDINGS,
         "A",
-        Intent::ToggleAll,
+        PanelIntent::ToggleAll,
         "Select all, or none if all are selected",
     ),
-    (EDIT_BINDINGS, "Enter", Intent::Commit, "Commit the edit"),
-    (EDIT_BINDINGS, "Esc", Intent::CancelEdit, "Cancel the edit"),
+    (
+        EDIT_BINDINGS,
+        "Enter",
+        PanelIntent::Commit,
+        "Commit the edit",
+    ),
+    (
+        EDIT_BINDINGS,
+        "Esc",
+        PanelIntent::CancelEdit,
+        "Cancel the edit",
+    ),
     (
         EDIT_BINDINGS,
         "Backspace",
-        Intent::Erase,
+        PanelIntent::Erase,
         "Delete the last character",
     ),
-    (EDIT_BINDINGS, "Ctrl+u", Intent::EraseAll, "Delete the text"),
+    (
+        EDIT_BINDINGS,
+        "Ctrl+u",
+        PanelIntent::EraseAll,
+        "Delete the text",
+    ),
 ];
 
 /// Register the panel's intents and bind its keys.
 pub fn register(setup: &mut Setup) -> Result<()> {
-    for intent in Intent::OWN {
+    for own in PanelIntent::OWN {
+        let Intent::Named(name) = own.intent() else {
+            continue;
+        };
         let description = KEYS
             .iter()
-            .find(|(_, _, bound, _)| *bound == intent)
+            .find(|(_, _, bound, _)| *bound == own)
             .map_or("", |(_, _, _, description)| description);
         setup.register_intent(IntentSpec::new(
-            intent.name(),
+            name,
             format!("{description}, in the options panel"),
         )?)?;
     }
-    for (group, key, intent, description) in KEYS {
+    for (group, key, own, description) in KEYS {
         setup.bind(
             Key::parse_spec(key)?,
             BindingOptions::new(BindingTier::Framework(group), description)
                 .with_path("**/options_panel/**/".parse()?),
-            BindingAction::Intent(IntentName::new(intent.name())?),
+            BindingAction::Intent(own.intent()),
         )?;
     }
     Ok(())
@@ -918,7 +943,7 @@ impl PanelBody {
 
     /// Return whether an accelerator of the current level takes a key that
     /// binds `intent`. The panel then leaves the key to the accelerator.
-    fn yields(&self, intent: Intent) -> bool {
+    fn yields(&self, intent: PanelIntent) -> bool {
         KEYS.iter()
             .filter(|(group, _, bound, _)| *group == BROWSE_BINDINGS && *bound == intent)
             .filter_map(|(_, key, _, _)| {
@@ -929,33 +954,36 @@ impl PanelBody {
     }
 
     /// Return whether `intent` acts in the panel's current state.
-    fn accepts(&self, intent: Intent) -> bool {
+    fn accepts(&self, intent: PanelIntent) -> bool {
         match &self.mode {
             Mode::Edit(_) => matches!(
                 intent,
-                Intent::Commit | Intent::CancelEdit | Intent::Erase | Intent::EraseAll
+                PanelIntent::Commit
+                    | PanelIntent::CancelEdit
+                    | PanelIntent::Erase
+                    | PanelIntent::EraseAll
             ),
             Mode::Browse if self.yields(intent) => false,
             Mode::Browse => match intent {
-                Intent::Back | Intent::Quit => true,
-                Intent::Nav(_) | Intent::Activate => !self.rows().is_empty(),
-                Intent::Save => self.level().kind != LevelKind::Save,
-                Intent::Forward => self.selected_action().is_some(),
-                Intent::Pop => self.levels.len() > 1,
-                Intent::Revert => self
+                PanelIntent::Back | PanelIntent::Quit => true,
+                PanelIntent::Nav(_) | PanelIntent::Activate => !self.rows().is_empty(),
+                PanelIntent::Save => self.level().kind != LevelKind::Save,
+                PanelIntent::Forward => self.selected_action().is_some(),
+                PanelIntent::Pop => self.levels.len() > 1,
+                PanelIntent::Revert => self
                     .selected_leaf()
                     .is_some_and(|path| self.backend.has_live_at(&path)),
-                Intent::RevertAll => self.backend.has_live_at(""),
-                Intent::Clear => self
+                PanelIntent::RevertAll => self.backend.has_live_at(""),
+                PanelIntent::Clear => self
                     .selected_leaf()
                     .is_some_and(|path| matches!(self.backend.source(&path), Source::File { .. })),
-                Intent::Increase | Intent::Decrease => self.selected_int(),
-                Intent::Delete => matches!(self.selected_action(), Some(Action::ListItem(_))),
-                Intent::ShiftUp | Intent::ShiftDown => matches!(
+                PanelIntent::Increase | PanelIntent::Decrease => self.selected_int(),
+                PanelIntent::Delete => matches!(self.selected_action(), Some(Action::ListItem(_))),
+                PanelIntent::ShiftUp | PanelIntent::ShiftDown => matches!(
                     self.selected_action(),
                     Some(Action::ListItem(_) | Action::OrderItem(_))
                 ),
-                Intent::ToggleAll => self.selected_set().is_some(),
+                PanelIntent::ToggleAll => self.selected_set().is_some(),
                 _ => false,
             },
         }
@@ -1254,24 +1282,24 @@ impl PanelBody {
     }
 
     /// Run `intent`.
-    fn run(&mut self, context: &mut dyn Context, intent: Intent) -> Result<()> {
+    fn run(&mut self, context: &mut dyn Context, intent: PanelIntent) -> Result<()> {
         match intent {
-            Intent::Nav(nav) => self.navigate(context, nav),
-            Intent::Activate => self.activate(context)?,
-            Intent::Forward => self.forward(context)?,
-            Intent::Pop | Intent::Back => self.back(context)?,
-            Intent::Quit => self.close(context)?,
-            Intent::Save => self.push(context, LevelKind::Save, 0)?,
-            Intent::Revert => {
+            PanelIntent::Nav(nav) => self.navigate(context, nav),
+            PanelIntent::Activate => self.activate(context)?,
+            PanelIntent::Forward => self.forward(context)?,
+            PanelIntent::Pop | PanelIntent::Back => self.back(context)?,
+            PanelIntent::Quit => self.close(context)?,
+            PanelIntent::Save => self.push(context, LevelKind::Save, 0)?,
+            PanelIntent::Revert => {
                 if let Some(path) = self.selected_leaf() {
                     self.backend.revert(context, Some(&path))?;
                 }
             }
-            Intent::RevertAll => {
+            PanelIntent::RevertAll => {
                 self.backend.revert(context, None)?;
                 context.notify(NoticePost::info("Reverted unsaved options"))?;
             }
-            Intent::Clear => {
+            PanelIntent::Clear => {
                 if let Some(path) = self.selected_leaf() {
                     // A deferred clear posts its own notice when it runs.
                     let result = self.backend.clear(context, &path)?;
@@ -1282,26 +1310,26 @@ impl PanelBody {
                     }
                 }
             }
-            Intent::Increase => self.step(context, 1)?,
-            Intent::Decrease => self.step(context, -1)?,
-            Intent::Delete => self.delete_item(context)?,
-            Intent::ShiftUp => self.shift_item(context, -1)?,
-            Intent::ShiftDown => self.shift_item(context, 1)?,
-            Intent::ToggleAll => self.toggle_all(context)?,
-            Intent::Commit => {
+            PanelIntent::Increase => self.step(context, 1)?,
+            PanelIntent::Decrease => self.step(context, -1)?,
+            PanelIntent::Delete => self.delete_item(context)?,
+            PanelIntent::ShiftUp => self.shift_item(context, -1)?,
+            PanelIntent::ShiftDown => self.shift_item(context, 1)?,
+            PanelIntent::ToggleAll => self.toggle_all(context)?,
+            PanelIntent::Commit => {
                 if let Mode::Edit(edit) = self.mode.clone() {
                     self.commit(context, edit)?;
                 }
             }
-            Intent::CancelEdit => {
+            PanelIntent::CancelEdit => {
                 self.mode = Mode::Browse;
             }
-            Intent::Erase => {
+            PanelIntent::Erase => {
                 if let Mode::Edit(edit) = &mut self.mode {
                     edit.buffer.pop();
                 }
             }
-            Intent::EraseAll => {
+            PanelIntent::EraseAll => {
                 if let Mode::Edit(edit) = &mut self.mode {
                     edit.buffer.clear();
                 }
@@ -1511,18 +1539,18 @@ impl Widget for PanelBody {
         Ok(EventOutcome::Handle)
     }
 
-    fn accepts_intent(&self, intent: &str, _context: &dyn ViewContext) -> bool {
-        Intent::from_name(intent).is_some_and(|intent| self.accepts(intent))
+    fn accepts_intent(&self, intent: Intent, _context: &dyn ViewContext) -> bool {
+        PanelIntent::of(intent).is_some_and(|intent| self.accepts(intent))
     }
 
-    fn on_intent(&mut self, intent: &str, context: &mut dyn Context) -> Result<EventOutcome> {
-        let Some(intent) = Intent::from_name(intent).filter(|intent| self.accepts(*intent)) else {
-            return Ok(EventOutcome::Ignore);
+    fn on_intent(&mut self, intent: Intent, context: &mut dyn Context) -> Result<()> {
+        let Some(intent) = PanelIntent::of(intent).filter(|intent| self.accepts(*intent)) else {
+            return Ok(());
         };
         self.run(context, intent)?;
         // A revert or a clear can shorten the rows, such as a list's items.
         self.move_by(0);
-        Ok(EventOutcome::Handle)
+        Ok(())
     }
 
     fn render(&mut self, render: &mut Render, context: &dyn ViewContext) -> Result<()> {

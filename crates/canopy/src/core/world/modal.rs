@@ -13,7 +13,7 @@ use super::{Core, completion::CompletionRequest, focus::is_focus_candidate};
 use crate::{
     Invalidation, NodeId, WidgetStamp,
     error::{Error, Result},
-    input::FrameworkBindingGroup,
+    input::{FrameworkBindingGroup, Intent},
     path::Path,
     runtime::NodeWakeHandle,
     style::{effects, effects::Effect},
@@ -35,8 +35,8 @@ pub enum ModalBindings {
     Framework {
         /// Framework groups the modal admits, the owner's first.
         groups: &'static [FrameworkBindingGroup],
-        /// Exact intent names the modal admits from application bindings.
-        intents: &'static [&'static str],
+        /// Intents the modal admits from application bindings.
+        intents: &'static [Intent],
     },
     /// Admit these framework groups first, then every global binding, the
     /// application bindings scoped to the owner's subtree, and the bindings

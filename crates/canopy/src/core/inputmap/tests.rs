@@ -1,3 +1,5 @@
+use std::panic::catch_unwind;
+
 use proptest::{collection, prelude::*};
 
 use super::*;
@@ -811,7 +813,13 @@ fn framework_binding_options_preserve_explicit_phase() -> Result<()> {
     Ok(())
 }
 
-fn register_action(map: &mut InputMap, name: &str) -> Result<()> {
+/// An intent that the tests register.
+const CLEAR: IntentName = IntentName::new("test.clear");
+
+/// A second intent of the tests.
+const REVERT: IntentName = IntentName::new("test.revert");
+
+fn register_action(map: &mut InputMap, name: IntentName) -> Result<()> {
     map.register_intent(IntentSpec::new(name, "Test action")?)
 }
 
@@ -820,7 +828,7 @@ fn bind_action(
     tier: BindingTier,
     key: impl Into<Key>,
     path: &str,
-    name: &str,
+    name: IntentName,
     description: &str,
 ) -> Result<BindingId> {
     map.bind(
@@ -837,27 +845,62 @@ fn bind_action(
             source: None,
             phase: None,
         },
-        BindingAction::Intent(IntentName::new(name)?),
+        BindingAction::Intent(name.into()),
     )
     .map(|(id, _)| id)
 }
 
 #[test]
-fn intents_validate_names_phases_and_inputs() -> Result<()> {
+fn an_intent_name_panics_when_it_is_malformed() {
+    for name in ["", "clear", ".clear", "test.", "a..b", "test.a b", "test.é"] {
+        assert!(
+            catch_unwind(|| IntentName::new(name)).is_err(),
+            "{name:?} is malformed"
+        );
+    }
+    assert_eq!(IntentName::new("test.a-b.c").as_str(), "test.a-b.c");
+}
+
+#[test]
+fn the_catalog_registers_each_name_once() -> Result<()> {
     let mut map = InputMap::new();
-    register_action(&mut map, "test.clear")?;
-    register_action(&mut map, "test.clear")?;
+    register_action(&mut map, CLEAR)?;
+    register_action(&mut map, CLEAR)?;
     assert!(
-        map.register_intent(IntentSpec::new("test.clear", "Other")?)
+        map.register_intent(IntentSpec::new(CLEAR, "Other")?)
             .is_err(),
         "a conflicting description is rejected"
     );
-    assert!(IntentName::new("clear").is_err(), "a name must be dotted");
-    assert!(IntentName::new("").is_err(), "a name cannot be empty");
-    assert!(
-        IntentName::new("a..b").is_err(),
-        "name segments cannot be empty"
+    assert_eq!(
+        map.intents().resolve("test.clear"),
+        Some(Intent::Named(CLEAR))
     );
+    assert_eq!(map.intents().resolve("test.revert"), None);
+
+    // The navigation intents belong to the runtime. A name that spells one
+    // is refused, also with the same description, and binds nothing.
+    for nav in NavIntent::ALL {
+        assert_eq!(map.intents().resolve(nav.name()), Some(Intent::Nav(nav)));
+        let name = IntentName::new(nav.name());
+        let (_, description) = map
+            .intents()
+            .iter()
+            .find(|(registered, _)| *registered == nav.name())
+            .expect("the catalog holds every navigation intent");
+        let same = IntentSpec::new(name, description)?;
+        assert!(map.register_intent(same).is_err(), "{name} is built in");
+        assert!(
+            bind_action(&mut map, BindingTier::Default, 'x', "", name, "Imposter").is_err(),
+            "{name} does not name the navigation intent"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn intents_validate_registration_phases_and_inputs() -> Result<()> {
+    let mut map = InputMap::new();
+    register_action(&mut map, CLEAR)?;
 
     let options = BindingOptions {
         show_in_help: true,
@@ -871,7 +914,7 @@ fn intents_validate_names_phases_and_inputs() -> Result<()> {
         map.bind(
             InputSpec::Key('x'.into()),
             options.clone(),
-            BindingAction::Intent(IntentName::new("test.other")?),
+            BindingAction::Intent(REVERT.into()),
         )
         .is_err(),
         "an unregistered action name is rejected"
@@ -882,7 +925,7 @@ fn intents_validate_names_phases_and_inputs() -> Result<()> {
         map.bind(
             InputSpec::Key('x'.into()),
             late,
-            BindingAction::Intent(IntentName::new("test.clear")?),
+            BindingAction::Intent(CLEAR.into()),
         )
         .is_err(),
         "an action cannot run after the widget"
@@ -892,7 +935,7 @@ fn intents_validate_names_phases_and_inputs() -> Result<()> {
     let (id, _) = map.bind(
         InputSpec::Key('x'.into()),
         early,
-        BindingAction::Intent(IntentName::new("test.clear")?),
+        BindingAction::Intent(CLEAR.into()),
     )?;
     assert_eq!(
         map.binding(id).map(|record| record.phase),
@@ -903,7 +946,7 @@ fn intents_validate_names_phases_and_inputs() -> Result<()> {
     let (id, _) = map.bind(
         InputSpec::Key('x'.into()),
         options.clone(),
-        BindingAction::Intent(IntentName::new("test.clear")?),
+        BindingAction::Intent(CLEAR.into()),
     )?;
     assert_eq!(
         map.binding(id).map(|record| record.phase),
@@ -915,7 +958,7 @@ fn intents_validate_names_phases_and_inputs() -> Result<()> {
         map.bind(
             InputSpec::Mouse(Mouse::parse_spec("LeftDown")?),
             options,
-            BindingAction::Intent(IntentName::new("test.clear")?),
+            BindingAction::Intent(CLEAR.into()),
         )
         .is_err(),
         "an action accepts keys only"
@@ -926,28 +969,14 @@ fn intents_validate_names_phases_and_inputs() -> Result<()> {
 #[test]
 fn a_framework_action_modal_admits_only_allowlisted_actions() -> Result<()> {
     let mut map = InputMap::new();
-    register_action(&mut map, "test.clear")?;
-    register_action(&mut map, "test.other")?;
-    bind_action(
-        &mut map,
-        BindingTier::Default,
-        'x',
-        "",
-        "test.clear",
-        "Allowed",
-    )?;
-    bind_action(
-        &mut map,
-        BindingTier::Default,
-        'y',
-        "",
-        "test.other",
-        "Other",
-    )?;
+    register_action(&mut map, CLEAR)?;
+    register_action(&mut map, REVERT)?;
+    bind_action(&mut map, BindingTier::Default, 'x', "", CLEAR, "Allowed")?;
+    bind_action(&mut map, BindingTier::Default, 'y', "", REVERT, "Other")?;
     bind(&mut map, BindingTier::Default, 'z', "", "Callback", 1)?;
     map.set_modal_bindings(Some(ModalBindings::Framework {
         groups: &[HELP],
-        intents: &["test.clear"],
+        intents: &[Intent::Named(CLEAR)],
     }));
     let path = Path::from("/root/help/list");
     let allowed = map.resolve_match(&path, InputSpec::Key('x'.into()));
@@ -983,19 +1012,12 @@ fn a_framework_action_modal_admits_only_allowlisted_actions() -> Result<()> {
 #[test]
 fn a_framework_modal_suspends_the_transient_cutoff() -> Result<()> {
     let mut map = InputMap::new();
-    register_action(&mut map, "test.clear")?;
-    let allowed = bind_action(
-        &mut map,
-        BindingTier::Default,
-        'x',
-        "",
-        "test.clear",
-        "Allowed",
-    )?;
+    register_action(&mut map, CLEAR)?;
+    let allowed = bind_action(&mut map, BindingTier::Default, 'x', "", CLEAR, "Allowed")?;
     map.open_menu("prefix")?;
     map.set_modal_bindings(Some(ModalBindings::Framework {
         groups: &[HELP],
-        intents: &["test.clear"],
+        intents: &[Intent::Named(CLEAR)],
     }));
     let route = [Path::from("/root/help/list")];
     assert_eq!(

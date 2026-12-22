@@ -5,7 +5,7 @@ use canopy::{
     error::{Error, Result},
     input::{
         BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup,
-        IntentName, ModalBindings, ModalOptions, ModalToken, NavIntent, key::Key,
+        ModalBindings, ModalOptions, ModalToken, NavIntent, key::Key,
     },
     layout::{Direction, Layout, LayoutOverride},
 };
@@ -188,14 +188,14 @@ impl Register for DemoShell {
                 .with_phase(BindingPhase::BeforeWidget),
             BindingAction::Command(Self::call_choose_view()),
         )?;
-        let nav = |intent: NavIntent| IntentName::new(intent.name()).map(BindingAction::Intent);
+        let nav = |intent: NavIntent| BindingAction::Intent(intent.into());
         let keys = [
-            ("Up", "Previous view", nav(NavIntent::Up)?),
-            ("k", "Previous view", nav(NavIntent::Up)?),
-            ("Down", "Next view", nav(NavIntent::Down)?),
-            ("j", "Next view", nav(NavIntent::Down)?),
-            ("Home", "First view", nav(NavIntent::First)?),
-            ("End", "Last view", nav(NavIntent::Last)?),
+            ("Up", "Previous view", nav(NavIntent::Up)),
+            ("k", "Previous view", nav(NavIntent::Up)),
+            ("Down", "Next view", nav(NavIntent::Down)),
+            ("j", "Next view", nav(NavIntent::Down)),
+            ("Home", "First view", nav(NavIntent::First)),
+            ("End", "Last view", nav(NavIntent::Last)),
             (
                 "Enter",
                 "Use view",

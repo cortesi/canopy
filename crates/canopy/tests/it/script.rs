@@ -546,7 +546,7 @@ mod tests {
             (
                 r#"local bad: any = "api_leaf::set"
                    canopy.keymap({ { key = "x", description = "Set", action = bad } })"#,
-                "must be dotted",
+                "keymap entry 1 uses unregistered intent `api_leaf::set`",
             ),
             (
                 r#"local bad: any = "oops"

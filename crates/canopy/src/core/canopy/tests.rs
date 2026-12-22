@@ -26,8 +26,8 @@ use crate::{
     geom::{Point, PointI32, RectI32},
     input::{
         BindingActionKind, BindingId, BindingPhase, BindingTarget, BindingTier, Event, InputSpec,
-        KeyExpectation, ModalBindings, ModalOptions, ModalToken, NavIntent, RouteOutcome,
-        RouteWinner, key, mouse,
+        Intent, IntentName, KeyExpectation, ModalBindings, ModalOptions, ModalToken, NavIntent,
+        RouteOutcome, RouteWinner, key, mouse,
     },
     layout::{CanvasContext, Edges, Layout},
     path::Path,
@@ -60,9 +60,12 @@ fn app_with(configure: impl FnOnce(&mut Setup) -> Result<()> + 'static) -> Canop
         .expect("the application builds")
 }
 
-/// Build an application that registers the `test.clear` intent.
+/// The intent that [`clear_intent_app`] registers.
+const CLEAR: IntentName = IntentName::new("test.clear");
+
+/// Build an application that registers the [`CLEAR`] intent.
 fn clear_intent_app() -> Canopy {
-    app_with(|setup| setup.register_intent(inputmap::IntentSpec::new("test.clear", "Clear")?))
+    app_with(|setup| setup.register_intent(inputmap::IntentSpec::new(CLEAR, "Clear")?))
 }
 
 /// Install an application binding on a running application, as a script's
@@ -98,13 +101,13 @@ fn bind_intent(
     canopy: &mut Canopy,
     input: impl Into<InputSpec>,
     options: inputmap::BindingOptions,
-    action: inputmap::IntentName,
+    intent: IntentName,
 ) -> Result<inputmap::BindingId> {
     bind(
         canopy,
         input,
         options,
-        inputmap::BindingAction::Intent(action),
+        inputmap::BindingAction::Intent(intent.into()),
     )
 }
 
@@ -2531,12 +2534,10 @@ fn send_key_checked_rejects_a_mismatched_expectation_without_delivery() -> Resul
 
 /// A leaf that accepts one intent and records what it receives.
 struct IntentLeaf {
-    /// Intent name this leaf implements.
-    intent: &'static str,
-    /// Whether the pure prediction accepts the intent.
+    /// Name of the intent this leaf implements.
+    intent: IntentName,
+    /// Whether the leaf accepts the intent.
     accepted: bool,
-    /// Whether `on_intent` honors an accepted intent.
-    honest: bool,
     /// Number of completed intent calls.
     calls: Arc<AtomicUsize>,
     /// Number of raw key events the leaf observed.
@@ -2555,16 +2556,13 @@ impl Widget for IntentLeaf {
         Ok(EventOutcome::Ignore)
     }
 
-    fn accepts_intent(&self, intent: &str, _context: &dyn ViewContext) -> bool {
-        self.accepted && intent == self.intent
+    fn accepts_intent(&self, intent: Intent, _context: &dyn ViewContext) -> bool {
+        self.accepted && intent == Intent::Named(self.intent)
     }
 
-    fn on_intent(&mut self, intent: &str, _context: &mut dyn Context) -> Result<EventOutcome> {
-        if !self.accepted || !self.honest || intent != self.intent {
-            return Ok(EventOutcome::Ignore);
-        }
+    fn on_intent(&mut self, _intent: Intent, _context: &mut dyn Context) -> Result<()> {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        Ok(EventOutcome::Handle)
+        Ok(())
     }
 
     fn name(&self) -> NodeName {
@@ -2581,10 +2579,7 @@ fn the_rendered_api_narrows_the_action_arm_to_registered_names() -> Result<()> {
     );
 
     let mut canopy = app_with(|setup| {
-        setup.register_intent(inputmap::IntentSpec::new(
-            "test.clear",
-            "Clear the test leaf",
-        )?)
+        setup.register_intent(inputmap::IntentSpec::new(CLEAR, "Clear the test leaf")?)
     });
     let api = canopy.script_api()?;
     assert!(
@@ -2621,9 +2616,8 @@ fn an_intent_dispatches_to_its_accepting_consumer() -> Result<()> {
     let leaf = focused_leaf(
         &mut canopy,
         IntentLeaf {
-            intent: "test.clear",
+            intent: CLEAR,
             accepted: true,
-            honest: true,
             calls: Arc::clone(&calls),
             raw: Arc::new(AtomicUsize::new(0)),
         },
@@ -2653,8 +2647,7 @@ fn an_intent_dispatches_to_its_accepting_consumer() -> Result<()> {
                 && binding.action == inputmap::BindingActionKind::Intent
                 && binding
                     .intent
-                    .as_ref()
-                    .is_some_and(|name| name.as_str() == "test.clear")
+                    .is_some_and(|intent| intent.name() == "test.clear")
         }),
         "help shows the exact intent row"
     );
@@ -2668,9 +2661,8 @@ fn a_dormant_action_does_not_shadow_the_next_candidate() -> Result<()> {
     let leaf = focused_leaf(
         &mut canopy,
         IntentLeaf {
-            intent: "test.clear",
+            intent: CLEAR,
             accepted: false,
-            honest: true,
             calls: Arc::new(AtomicUsize::new(0)),
             raw: Arc::clone(&raw),
         },
@@ -2745,13 +2737,13 @@ impl Widget for RouteParent {
         Size::new(view.w, 100)
     }
 
-    fn accepts_intent(&self, intent: &str, context: &dyn ViewContext) -> bool {
-        intent == NavIntent::Down.name() && context.focused_node() == self.nodes.start.get()
+    fn accepts_intent(&self, intent: Intent, context: &dyn ViewContext) -> bool {
+        intent == Intent::Nav(NavIntent::Down) && context.focused_node() == self.nodes.start.get()
     }
 
-    fn on_intent(&mut self, _intent: &str, _context: &mut dyn Context) -> Result<EventOutcome> {
+    fn on_intent(&mut self, _intent: Intent, _context: &mut dyn Context) -> Result<()> {
         self.calls.set(self.calls.get() + 1);
-        Ok(EventOutcome::Handle)
+        Ok(())
     }
 }
 
@@ -2810,9 +2802,8 @@ fn a_dormant_global_action_falls_through_to_the_default_tier() -> Result<()> {
     focused_leaf(
         &mut canopy,
         IntentLeaf {
-            intent: "test.clear",
+            intent: CLEAR,
             accepted: false,
-            honest: true,
             calls: Arc::new(AtomicUsize::new(0)),
             raw: Arc::new(AtomicUsize::new(0)),
         },
@@ -2846,9 +2837,8 @@ fn a_transient_mode_offers_its_action_before_the_raw_key() -> Result<()> {
     focused_leaf(
         &mut canopy,
         IntentLeaf {
-            intent: "test.clear",
+            intent: CLEAR,
             accepted: true,
-            honest: true,
             calls: Arc::clone(&calls),
             raw: Arc::clone(&raw),
         },
@@ -2889,9 +2879,8 @@ fn a_transient_mode_dismisses_a_dormant_action() -> Result<()> {
     focused_leaf(
         &mut canopy,
         IntentLeaf {
-            intent: "test.clear",
+            intent: CLEAR,
             accepted: false,
-            honest: true,
             calls: Arc::new(AtomicUsize::new(0)),
             raw: Arc::clone(&raw),
         },
@@ -2924,17 +2913,15 @@ fn only_the_first_accepting_consumer_runs() -> Result<()> {
     let leaf_calls = Arc::new(AtomicUsize::new(0));
     let parent_calls = Arc::new(AtomicUsize::new(0));
     let parent = canopy.core.create_detached(IntentLeaf {
-        intent: "test.clear",
+        intent: CLEAR,
         accepted: true,
-        honest: true,
         calls: Arc::clone(&parent_calls),
         raw: Arc::new(AtomicUsize::new(0)),
     })?;
     canopy.core.attach(canopy.core.root, parent)?;
     let leaf = canopy.core.create_detached(IntentLeaf {
-        intent: "test.clear",
+        intent: CLEAR,
         accepted: true,
-        honest: true,
         calls: Arc::clone(&leaf_calls),
         raw: Arc::new(AtomicUsize::new(0)),
     })?;
@@ -2952,21 +2939,19 @@ fn only_the_first_accepting_consumer_runs() -> Result<()> {
 }
 
 #[test]
-fn a_declining_child_leaves_an_action_to_its_accepting_ancestor() -> Result<()> {
+fn a_declining_child_leaves_an_intent_to_its_accepting_ancestor() -> Result<()> {
     let mut canopy = clear_intent_app();
     let parent_calls = Arc::new(AtomicUsize::new(0));
     let parent = canopy.core.create_detached(IntentLeaf {
-        intent: "test.clear",
+        intent: CLEAR,
         accepted: true,
-        honest: true,
         calls: Arc::clone(&parent_calls),
         raw: Arc::new(AtomicUsize::new(0)),
     })?;
     canopy.core.attach(canopy.core.root, parent)?;
     let leaf = canopy.core.create_detached(IntentLeaf {
-        intent: "test.clear",
+        intent: CLEAR,
         accepted: false,
-        honest: true,
         calls: Arc::new(AtomicUsize::new(0)),
         raw: Arc::new(AtomicUsize::new(0)),
     })?;
@@ -2977,13 +2962,13 @@ fn a_declining_child_leaves_an_action_to_its_accepting_ancestor() -> Result<()> 
         &mut canopy,
         key,
         default_options(None, "Clear", None)?,
-        inputmap::IntentName::new("test.clear")?,
+        CLEAR,
     )?;
     canopy.key(None, key)?;
     assert_eq!(
         parent_calls.load(Ordering::Relaxed),
         1,
-        "the ancestor consumes the action the child declined"
+        "the ancestor consumes the intent the child declined"
     );
     assert_ne!(
         canopy.core.binding_verdict(id, leaf),
@@ -3008,9 +2993,7 @@ impl Widget for KeyForAsker {
         if self.asking.replace(true) {
             return EventOutcome::Ignore;
         }
-        let target = BindingTarget::Intent(
-            inputmap::IntentName::new("test.clear").expect("the intent name is valid"),
-        );
+        let target = BindingTarget::Intent(CLEAR.into());
         let answer = context.key_for(&target);
         self.asking.set(false);
         self.answers.borrow_mut().push(answer);
@@ -3032,9 +3015,8 @@ fn key_for_in_a_prediction_follows_the_predicted_focus() -> Result<()> {
     })?;
     canopy.core.attach(canopy.core.root, asker)?;
     let leaf = |accepted| IntentLeaf {
-        intent: "test.clear",
+        intent: CLEAR,
         accepted,
-        honest: true,
         calls: Arc::new(AtomicUsize::new(0)),
         raw: Arc::new(AtomicUsize::new(0)),
     };
@@ -3048,7 +3030,7 @@ fn key_for_in_a_prediction_follows_the_predicted_focus() -> Result<()> {
         &mut canopy,
         clear,
         default_options(None, "Clear", None)?,
-        inputmap::IntentName::new("test.clear")?,
+        CLEAR,
     )?;
 
     // From the live focus, no node accepts the intent.
@@ -3254,9 +3236,8 @@ fn a_disabled_command_claims_the_key_after_a_dormant_action() -> Result<()> {
     let leaf = focused_leaf(
         &mut canopy,
         IntentLeaf {
-            intent: "test.clear",
+            intent: CLEAR,
             accepted: false,
-            honest: true,
             calls: Arc::clone(&calls),
             raw: Arc::new(AtomicUsize::new(0)),
         },
@@ -3269,7 +3250,7 @@ fn a_disabled_command_claims_the_key_after_a_dormant_action() -> Result<()> {
         &mut canopy,
         key,
         default_options(Some("intent_leaf/"), "Dormant clear", None)?,
-        inputmap::IntentName::new("test.clear")?,
+        CLEAR,
     )?;
     bind_command(
         &mut canopy,
@@ -3306,9 +3287,8 @@ fn a_disabled_command_claims_the_key_before_an_accepting_intent() -> Result<()> 
     let leaf = focused_leaf(
         &mut canopy,
         IntentLeaf {
-            intent: "test.clear",
+            intent: CLEAR,
             accepted: true,
-            honest: true,
             calls: Arc::clone(&calls),
             raw: Arc::new(AtomicUsize::new(0)),
         },
@@ -3331,7 +3311,7 @@ fn a_disabled_command_claims_the_key_before_an_accepting_intent() -> Result<()> 
         &mut canopy,
         key,
         default_options(None, "Clear", None)?,
-        inputmap::IntentName::new("test.clear")?,
+        CLEAR,
     )?;
     canopy.key(None, key)?;
     assert_eq!(
@@ -3350,15 +3330,14 @@ fn a_disabled_command_claims_the_key_before_an_accepting_intent() -> Result<()> 
 }
 
 #[test]
-fn an_unreadable_widget_declines_an_action() -> Result<()> {
+fn an_unreadable_widget_declines_an_intent() -> Result<()> {
     let mut canopy = clear_intent_app();
     let calls = Arc::new(AtomicUsize::new(0));
     let leaf = focused_leaf(
         &mut canopy,
         IntentLeaf {
-            intent: "test.clear",
+            intent: CLEAR,
             accepted: true,
-            honest: true,
             calls: Arc::clone(&calls),
             raw: Arc::new(AtomicUsize::new(0)),
         },
@@ -3368,7 +3347,7 @@ fn an_unreadable_widget_declines_an_action() -> Result<()> {
         &mut canopy,
         key,
         default_options(None, "Clear", None)?,
-        inputmap::IntentName::new("test.clear")?,
+        CLEAR,
     )?;
     let path = canopy.core.path_of(canopy.core.root, leaf);
     canopy
@@ -3376,31 +3355,30 @@ fn an_unreadable_widget_declines_an_action() -> Result<()> {
         .with_widget_dyn_mut(leaf, |_, core| -> Result<()> {
             assert!(
                 core.select_key_binding(leaf, &path, key, leaf).is_none(),
-                "a borrowed widget declines the action"
+                "a borrowed widget declines the intent"
             );
             let explanation = core.explain_key(Some(leaf), key)?;
             assert!(
                 matches!(explanation.outcome, RouteOutcome::Unhandled),
-                "an unreadable consumer is not an action consumer, got {:?}",
+                "an unreadable consumer is not an intent consumer, got {:?}",
                 explanation.outcome
             );
             Ok(())
         })??;
     canopy.key(None, key)?;
-    assert_eq!(calls.load(Ordering::Relaxed), 1, "the action works again");
+    assert_eq!(calls.load(Ordering::Relaxed), 1, "the intent works again");
     Ok(())
 }
 
 #[test]
-fn checked_dispatch_accepts_an_action_expectation() -> Result<()> {
+fn checked_dispatch_accepts_an_intent_expectation() -> Result<()> {
     let mut canopy = clear_intent_app();
     let calls = Arc::new(AtomicUsize::new(0));
     focused_leaf(
         &mut canopy,
         IntentLeaf {
-            intent: "test.clear",
+            intent: CLEAR,
             accepted: true,
-            honest: true,
             calls: Arc::clone(&calls),
             raw: Arc::new(AtomicUsize::new(0)),
         },
@@ -3410,7 +3388,7 @@ fn checked_dispatch_accepts_an_action_expectation() -> Result<()> {
         &mut canopy,
         key,
         default_options(None, "Clear", None)?,
-        inputmap::IntentName::new("test.clear")?,
+        CLEAR,
     )?;
     canopy.send_key_checked(key, KeyExpectation::Binding(id))?;
     assert_eq!(calls.load(Ordering::Relaxed), 1);
@@ -3427,27 +3405,167 @@ fn checked_dispatch_accepts_an_action_expectation() -> Result<()> {
     Ok(())
 }
 
-#[cfg(debug_assertions)]
 #[test]
-#[should_panic(expected = "accepts_intent promised Handle")]
-fn an_inconsistent_action_consumer_trips_the_debug_assert() {
+fn a_checked_key_stops_before_an_unexpected_intent_runs() -> Result<()> {
+    /// A leaf that declines each key, and opens the parent to intents.
+    struct Waker(Rc<Cell<bool>>);
+
+    impl Widget for Waker {
+        fn on_event(&mut self, _event: &Event, _context: &mut dyn Context) -> Result<EventOutcome> {
+            self.0.set(true);
+            Ok(EventOutcome::Ignore)
+        }
+    }
+
+    /// A parent that accepts intents once the leaf opened it.
+    struct Sleeper {
+        /// Whether the parent accepts intents.
+        awake: Rc<Cell<bool>>,
+        /// Number of intents that ran.
+        calls: Rc<Cell<usize>>,
+    }
+
+    impl Widget for Sleeper {
+        fn accepts_intent(&self, _intent: Intent, _context: &dyn ViewContext) -> bool {
+            self.awake.get()
+        }
+
+        fn on_intent(&mut self, _intent: Intent, _context: &mut dyn Context) -> Result<()> {
+            self.calls.set(self.calls.get() + 1);
+            Ok(())
+        }
+    }
+
     let mut canopy = clear_intent_app();
-    let calls = Arc::new(AtomicUsize::new(0));
-    focused_leaf(
+    let awake = Rc::new(Cell::new(false));
+    let calls = Rc::new(Cell::new(0));
+    let parent = canopy.core.create_detached(Sleeper {
+        awake: Rc::clone(&awake),
+        calls: Rc::clone(&calls),
+    })?;
+    canopy.core.attach(canopy.core.root, parent)?;
+    let leaf = canopy.core.create_detached(Waker(awake))?;
+    canopy.core.attach(parent, leaf)?;
+    canopy.core.set_focus(leaf)?;
+    let key = key::Key::parse_spec("ctrl-x")?;
+    let id = bind_intent(
         &mut canopy,
-        IntentLeaf {
-            intent: "test.clear",
-            accepted: true,
-            honest: false,
-            calls: Arc::clone(&calls),
-            raw: Arc::new(AtomicUsize::new(0)),
-        },
-    )
-    .unwrap();
-    canopy
-        .eval_script(r#"canopy.bind("ctrl-x", {description = "Clear"}, "test.clear")"#)
-        .unwrap();
-    drop(canopy.key(None, key::Key::parse_spec("ctrl-x").unwrap()));
+        key,
+        default_options(None, "Clear", None)?,
+        CLEAR,
+    )?;
+
+    let error = canopy
+        .send_key_checked(key, KeyExpectation::Unhandled)
+        .expect_err("the leaf changed the route");
+    let Error::KeyDispatchDivergence(divergence) = error else {
+        panic!("expected a divergence, got {error:?}");
+    };
+    assert_eq!(divergence.actual_binding, Some(id));
+    assert_eq!(calls.get(), 0, "the unexpected intent does not run");
+
+    canopy.key(None, key)?;
+    assert_eq!(calls.get(), 1, "an unchecked key runs it");
+    Ok(())
+}
+
+#[test]
+fn an_intent_that_fails_posts_a_notice_and_consumes_the_key() -> Result<()> {
+    /// A leaf that accepts the clear intent and then fails.
+    struct FailingLeaf;
+
+    impl Widget for FailingLeaf {
+        fn accepts_intent(&self, intent: Intent, _context: &dyn ViewContext) -> bool {
+            intent == Intent::Named(CLEAR)
+        }
+
+        fn on_intent(&mut self, _intent: Intent, _context: &mut dyn Context) -> Result<()> {
+            Err(Error::app("nothing to clear"))
+        }
+    }
+
+    let mut canopy = clear_intent_app();
+    let raw = Arc::new(AtomicUsize::new(0));
+    let parent = canopy.core.create_detached(IntentLeaf {
+        intent: CLEAR,
+        accepted: false,
+        calls: Arc::new(AtomicUsize::new(0)),
+        raw: Arc::clone(&raw),
+    })?;
+    canopy.core.attach(canopy.core.root, parent)?;
+    let leaf = canopy.core.create_detached(FailingLeaf)?;
+    canopy.core.attach(parent, leaf)?;
+    canopy.core.set_focus(leaf)?;
+    let key = key::Key::parse_spec("ctrl-x")?;
+    bind_intent(
+        &mut canopy,
+        key,
+        default_options(None, "Clear", None)?,
+        CLEAR,
+    )?;
+
+    canopy.key(None, key)?;
+
+    let entries = canopy.core.notices.entries();
+    let notice = entries.last().expect("the failure posts a notice");
+    assert!(notice.message.contains("nothing to clear"), "{notice:?}");
+    assert_eq!(notice.failure.and_then(|failure| failure.node), Some(leaf));
+    assert_eq!(
+        raw.load(Ordering::Relaxed),
+        0,
+        "the accepted key stops at the leaf"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_script_names_only_registered_intents() -> Result<()> {
+    let mut canopy = clear_intent_app();
+    let clear = r#"canopy.bind("ctrl-x", { description = "Clear" }, "test.clear")"#;
+    canopy.eval_script(clear)?;
+    for (script, message) in [
+        (
+            r#"canopy.bind("x", { description = "Other" }, "test.other" :: any)"#,
+            "intent `test.other` is not registered in this application",
+        ),
+        (
+            r#"canopy.key_for("test.other" :: any)"#,
+            "intent `test.other` is not registered in this application",
+        ),
+        (
+            r#"canopy.keymap({
+                { key = "x", description = "Clear", action = "test.clear" },
+                { key = "y", description = "Other", action = "test.other" :: any },
+            })"#,
+            "keymap entry 2 uses unregistered intent `test.other`",
+        ),
+        (
+            r#"canopy.keymap({
+                { key = "x", description = "Clear", action = "\xff" :: any },
+            })"#,
+            "keymap entry 1 ",
+        ),
+        // A name with a bad shape was never registered either.
+        (
+            r#"canopy.bind("x", { description = "Clear" }, "clear" :: any)"#,
+            "intent `clear` is not registered in this application",
+        ),
+    ] {
+        let error = canopy.eval_script(script).expect_err(script).to_string();
+        assert!(error.contains(message), "{script}: {error}");
+    }
+    assert!(
+        canopy
+            .core
+            .input_map
+            .bindings()
+            .iter()
+            .filter(|binding| binding.action.intent() == Some(CLEAR.into()))
+            .count()
+            == 1,
+        "a refused script installs no binding"
+    );
+    Ok(())
 }
 
 #[test]

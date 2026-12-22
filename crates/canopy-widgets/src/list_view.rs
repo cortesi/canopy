@@ -13,7 +13,7 @@ use canopy::{
     error::{Error, Result},
     geom::{Line, Point, PointI32, Size},
     input::{
-        BindingAction, BindingOptions, BindingTier, Event, FrameworkBindingGroup, IntentName,
+        BindingAction, BindingOptions, BindingTier, Event, FrameworkBindingGroup, Intent,
         NavIntent, key::Key, mouse,
     },
     layout::{
@@ -136,7 +136,7 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
                 Key::parse_spec(key)?,
                 BindingOptions::new(BindingTier::Framework(Self::BINDINGS), description)
                     .with_path("**/list/**/".parse()?),
-                BindingAction::Intent(IntentName::new(intent.name())?),
+                BindingAction::Intent(intent.into()),
             )?;
         }
         Ok(())
@@ -764,19 +764,19 @@ impl<W: Selectable + 'static, K: Eq + Hash + Clone + ToArgValue + 'static> Regis
 }
 
 impl<W: Selectable + 'static, K: Eq + Hash + Clone + ToArgValue + 'static> Widget for List<W, K> {
-    fn accepts_intent(&self, intent: &str, _ctx: &dyn ViewContext) -> bool {
+    fn accepts_intent(&self, intent: Intent, _ctx: &dyn ViewContext) -> bool {
         !self.items.is_empty() && CursorMove::of(intent).is_some()
     }
 
-    fn on_intent(&mut self, intent: &str, ctx: &mut dyn Context) -> Result<EventOutcome> {
+    fn on_intent(&mut self, intent: Intent, ctx: &mut dyn Context) -> Result<()> {
         match CursorMove::of(intent) {
             Some(CursorMove::By(delta)) => self.select_by(ctx, delta)?,
             Some(CursorMove::Page(delta)) => self.page(ctx, delta)?,
             Some(CursorMove::First) => self.select_first(ctx)?,
             Some(CursorMove::Last) => self.select_last(ctx)?,
-            None => return Ok(EventOutcome::Ignore),
+            None => {}
         }
-        Ok(EventOutcome::Handle)
+        Ok(())
     }
 
     fn semantics(&self, ctx: &dyn ViewContext) -> Result<WidgetSemantics> {

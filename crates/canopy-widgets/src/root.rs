@@ -5,7 +5,7 @@ use canopy::{
     geom::Point,
     input::{
         BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup,
-        IntentName, ModalBindings, ModalOptions, ModalToken, NavIntent, key::Key,
+        ModalBindings, ModalOptions, ModalToken, NavIntent, key::Key,
     },
     layout::{Direction, Layout, LayoutOverride, ScrollOp},
     style::effects,
@@ -535,24 +535,28 @@ fn sync_mode_help(context: &mut dyn Context) -> Result<()> {
 type PanelKey = (&'static str, String, BindingAction, bool);
 
 /// Return the scroll keys of a read-only panel whose rows are `item`s.
-fn panel_scroll_keys(item: &str) -> Result<Vec<PanelKey>> {
-    let nav = |intent: NavIntent| IntentName::new(intent.name()).map(BindingAction::Intent);
-    let key = |key, description: &str, intent| -> Result<PanelKey> {
-        Ok((key, description.to_string(), nav(intent)?, true))
+fn panel_scroll_keys(item: &str) -> Vec<PanelKey> {
+    let key = |key, description: &str, intent: NavIntent| -> PanelKey {
+        (
+            key,
+            description.to_string(),
+            BindingAction::Intent(intent.into()),
+            true,
+        )
     };
-    Ok(vec![
-        key("Up", "Scroll up", NavIntent::Up)?,
-        key("k", "Scroll up", NavIntent::Up)?,
-        key("Down", "Scroll down", NavIntent::Down)?,
-        key("j", "Scroll down", NavIntent::Down)?,
-        key("PageUp", "Page up", NavIntent::PageUp)?,
-        key("PageDown", "Page down", NavIntent::PageDown)?,
-        key("Space", "Page down", NavIntent::PageDown)?,
-        key("Home", &format!("First {item}"), NavIntent::First)?,
-        key("g", &format!("First {item}"), NavIntent::First)?,
-        key("End", &format!("Last {item}"), NavIntent::Last)?,
-        key("G", &format!("Last {item}"), NavIntent::Last)?,
-    ])
+    vec![
+        key("Up", "Scroll up", NavIntent::Up),
+        key("k", "Scroll up", NavIntent::Up),
+        key("Down", "Scroll down", NavIntent::Down),
+        key("j", "Scroll down", NavIntent::Down),
+        key("PageUp", "Page up", NavIntent::PageUp),
+        key("PageDown", "Page down", NavIntent::PageDown),
+        key("Space", "Page down", NavIntent::PageDown),
+        key("Home", &format!("First {item}"), NavIntent::First),
+        key("g", &format!("First {item}"), NavIntent::First),
+        key("End", &format!("Last {item}"), NavIntent::Last),
+        key("G", &format!("Last {item}"), NavIntent::Last),
+    ]
 }
 
 /// Bind `keys` in `group`, for the panel under `path`.
@@ -580,7 +584,7 @@ fn bind_panel_keys(
 /// and as its own cancel. While the field has the keyboard, the scroll keys
 /// it does not use scroll the results instead.
 fn register_help_bindings(setup: &mut Setup) -> Result<()> {
-    let mut keys = panel_scroll_keys("binding")?;
+    let mut keys = panel_scroll_keys("binding");
     keys.push((
         "Ctrl+g",
         "Close help".into(),
@@ -651,7 +655,7 @@ fn bind_help_key(
 
 /// Register the Root-owned controls admitted by the notice log.
 fn register_notice_bindings(setup: &mut Setup) -> Result<()> {
-    let mut keys = panel_scroll_keys("notice")?;
+    let mut keys = panel_scroll_keys("notice");
     keys.push((
         "Esc",
         "Close the notice log".into(),

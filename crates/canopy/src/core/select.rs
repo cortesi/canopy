@@ -1,7 +1,7 @@
 //! Consumer-aware binding selection shared by routing and analysis.
 //!
 //! The registry ranks candidates. An intent candidate is eligible only
-//! when the node's widget accepts the action in its current state, and a
+//! when the node's widget accepts the intent in its current state, and a
 //! command candidate only when its command has a target that shows. Routing,
 //! route explanation, help, checked dispatch, and diagnostics all select
 //! through this module, so they cannot disagree about the winner.
@@ -16,7 +16,7 @@ use crate::{
         world::{CoreOwner, WidgetOperation},
     },
     error::Result,
-    input::{BindingAction, BindingId, Event, InputSpec, NavIntent, key::Key},
+    input::{BindingAction, Event, InputSpec, Intent, NavIntent, key::Key},
     path::Path,
     widget::EventOutcome,
 };
@@ -30,7 +30,7 @@ impl Core {
         key: Key,
         focus: NodeId,
     ) -> Option<&BindingRecord> {
-        self.select_binding(node, path, InputSpec::Key(key), focus, &[])
+        self.select_binding(node, path, InputSpec::Key(key), focus)
     }
 
     /// Select the first eligible binding for `input` at `node`.
@@ -40,23 +40,19 @@ impl Core {
     /// shows. An ineligible candidate is dormant: it falls through to the next
     /// candidate, so it never shadows a usable binding, and help never lists
     /// it. `focus` is the route start, so acceptance answers for the route the
-    /// caller inspects. `excluded` names action bindings already attempted at
-    /// this node after a release mismatch.
+    /// caller inspects.
     pub(crate) fn select_binding(
         &self,
         node: NodeId,
         path: &Path,
         input: InputSpec,
         focus: NodeId,
-        excluded: &[BindingId],
     ) -> Option<&BindingRecord> {
         self.input_map
             .candidates(path, input)
             .into_iter()
             .map(|candidate| candidate.record)
-            .find(|record| {
-                !excluded.contains(&record.id) && self.binding_eligible(record, node, focus)
-            })
+            .find(|record| self.binding_eligible(record, node, focus))
     }
 
     /// Return whether a candidate bound at `node` can act now.
@@ -67,7 +63,7 @@ impl Core {
         focus: NodeId,
     ) -> bool {
         match &record.action {
-            BindingAction::Intent(action) => self.node_accepts_intent(node, action.as_str(), focus),
+            BindingAction::Intent(intent) => self.node_accepts_intent(node, *intent, focus),
             BindingAction::Command(call) => self.command_has_target(call, node),
             BindingAction::Script(_) | BindingAction::Menu(_) => true,
         }
@@ -121,20 +117,20 @@ impl Core {
     /// Return the widget's key prediction for analysis.
     ///
     /// A widget that cannot be read, because it is running the callback that
-    /// asks, predicts [`EventOutcome::Ignore`], as it would decline an action.
+    /// asks, predicts [`EventOutcome::Ignore`], as it would decline an intent.
     pub(crate) fn predict_key(&self, node: NodeId, key: Key, focus: NodeId) -> EventOutcome {
         self.node_key_outcome(node, key, focus)
             .unwrap_or(EventOutcome::Ignore)
     }
 
-    /// Return whether the widget at `node` accepts `action` on `focus`'s
-    /// route.
+    /// Return whether `node` consumes `intent` on `focus`'s route: its widget
+    /// accepts it, or its view scrolls with a navigation intent.
     ///
-    /// A widget that cannot be read declines. Selection and dispatch share
-    /// this test, so an unreadable widget never becomes an action consumer.
-    pub(crate) fn node_accepts_intent(&self, node: NodeId, action: &str, focus: NodeId) -> bool {
-        self.widget_accepts_intent(node, action, focus)
-            || NavIntent::from_name(action).is_some_and(|nav| {
+    /// A widget that cannot be read declines, so it never becomes the consumer
+    /// of an intent.
+    pub(crate) fn node_accepts_intent(&self, node: NodeId, intent: Intent, focus: NodeId) -> bool {
+        self.widget_accepts_intent(node, intent, focus)
+            || intent.nav().is_some_and(|nav| {
                 self.nav_scroll(self.nav_scroll_target(node, nav, focus), nav)
                     .is_some()
             })
@@ -156,41 +152,42 @@ impl Core {
         .unwrap_or(node)
     }
 
-    /// Return whether the widget at `node` itself accepts `action`.
-    fn widget_accepts_intent(&self, node: NodeId, action: &str, focus: NodeId) -> bool {
+    /// Return whether the widget at `node` itself accepts `intent`.
+    fn widget_accepts_intent(&self, node: NodeId, intent: Intent, focus: NodeId) -> bool {
         let context = CoreViewContext::with_focus(self, node, focus);
         self.with_widget(
             node,
-            WidgetOperation::access("action selection"),
-            |widget, _| widget.accepts_intent(action, &context),
+            WidgetOperation::access("intent selection"),
+            |widget, _| widget.accepts_intent(intent, &context),
         )
         .unwrap_or(false)
     }
 
-    /// Dispatch one intent to a node, for the route that `focus` started.
+    /// Run one intent on the node that accepted it, for the route that `focus`
+    /// started.
     ///
     /// Selection admitted the intent for that route focus, so dispatch asks
     /// the same question of it, even when a widget earlier on the route has
     /// moved the live focus since.
-    pub(crate) fn dispatch_action_on_node(
+    pub(crate) fn dispatch_intent_on_node(
         &mut self,
         node: NodeId,
-        action: &str,
+        intent: Intent,
         event: &Event,
         focus: NodeId,
-    ) -> Result<EventOutcome> {
+    ) -> Result<()> {
         // A navigation intent the widget declines is the runtime's default:
         // it scrolls the widget's scroll target, or else the node's view.
-        if let Some(nav) = NavIntent::from_name(action)
-            && !self.widget_accepts_intent(node, action, focus)
+        if let Some(nav) = intent.nav()
+            && !self.widget_accepts_intent(node, intent, focus)
         {
             let target = self.nav_scroll_target(node, nav, focus);
             if let Some(op) = self.nav_scroll(target, nav) {
                 self.scroll(target, op);
-                return Ok(EventOutcome::Handle);
             }
+            return Ok(());
         }
         self.enter_event(event)
-            .with_widget_ctx(node, |widget, context| widget.on_intent(action, context))?
+            .with_widget_ctx(node, |widget, context| widget.on_intent(intent, context))?
     }
 }

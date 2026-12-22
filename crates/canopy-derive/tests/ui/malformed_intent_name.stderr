@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: an intent name must be dotted, such as canopy.clear
+ --> tests/ui/malformed_intent_name.rs:3:31
+  |
+3 | pub const CLEAR: IntentName = IntentName::new("clear");
+  |                               ^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `CLEAR` failed here

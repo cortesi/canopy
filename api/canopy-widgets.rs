@@ -25,7 +25,7 @@ use canopy::{
     Canopy, ChangeOutcome, Context, EventOutcome, Line, NodeId, Point, Rect, Register, Setup, Size,
     TypedId, ViewContext, Widget,
     commands::{CommandCall, CommandNode, CommandSpec, CommandType, FromArgValue, ToArgValue},
-    input::{FrameworkBindingGroup, IntentName, ModalToken, NavIntent, mouse::MouseEvent},
+    input::{FrameworkBindingGroup, Intent, ModalToken, NavIntent, mouse::MouseEvent},
     layout::{
         Align, Edges, Layout, RevealAlign, ScrollAxis, ScrollDirection, ScrollMark, ScrollOp,
     },
@@ -47,7 +47,7 @@ use syntect::{SyntaxReference, SyntaxSet};
 /// Every widget that accepts it registers it with [`register_clear_intent`],
 /// and an application binds a key to it. The route offers the intent to the
 /// first accepting widget, which clears or resets its own state.
-pub const CLEAR_INTENT: &str = "canopy.clear";
+pub const CLEAR_INTENT: Intent = _;
 
 /// An item that renders as one line of text.
 pub trait ItemLabel {
@@ -2205,8 +2205,8 @@ impl KeyHint {
     /// Construct a hint for the key that runs `call`.
     pub fn for_command(call: CommandCall, label: impl Into<String>) -> Self;
 
-    /// Construct a hint for the key that offers the intent `name`.
-    pub fn for_intent(name: IntentName, label: impl Into<String>) -> Self;
+    /// Construct a hint for the key that offers `intent`.
+    pub fn for_intent(intent: impl Into<Intent>, label: impl Into<String>) -> Self;
 
     /// Return the label of the key last resolved.
     pub fn key(&self) -> &str;

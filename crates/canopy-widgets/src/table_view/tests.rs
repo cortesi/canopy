@@ -810,7 +810,7 @@ fn scrollbar_escape_releases_capture_without_moving_cursor() -> Result<()> {
     // before the checks.
     with(&mut h, |v, c| {
         assert!(v.accepts_intent(CLEAR_INTENT, c));
-        assert_eq!(v.on_intent(CLEAR_INTENT, c)?, EventOutcome::Handle);
+        v.on_intent(CLEAR_INTENT, c)?;
         assert!(!c.has_mouse_capture());
         assert_eq!(v.gesture, Gesture::Idle);
         assert!(

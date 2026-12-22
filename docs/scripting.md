@@ -165,8 +165,9 @@ script runs. Keep functions for composed actions.
 
 A widget that implements an intent registers it with `Setup::register_intent`
 in its `Register` impl, before the script API finalizes. Registering the same
-intent again is harmless. A string action names one of those registered
-intents:
+intent again is harmless. A second description for a name, and the name of a
+built-in navigation intent, are errors. A string action names one of those
+registered intents:
 
 ```luau
 canopy.keymap({
@@ -177,9 +178,10 @@ canopy.keymap({
 An intent takes keys only and always runs `before_widget`, so an explicit
 `phase = "after_widget"` on one is an error. The route offers it to the widget
 at each route node. A widget that accepts it consumes the key, and a dormant
-intent lets the route fall through to the next binding. An
-unregistered name fails at binding registration. Registered names appear in the
-rendered `canopy.api()` and in `canopy.bindings()` output.
+intent lets the route fall through to the next binding. An unregistered name
+raises an error in `canopy.bind`, `canopy.keymap`, and `canopy.key_for`.
+Registered names appear in the rendered `canopy.api()` and in
+`canopy.bindings()` output.
 
 Every application has the built-in navigation intents: `canopy.nav.up`,
 `down`, `left`, `right`, `page_up`, `page_down`, `first`, and `last`. A cursor
@@ -401,8 +403,9 @@ node at a time.
 
 `canopy.key_for(action)` returns the label of a key that reaches a
 `CommandCall` or a registered intent name from the current focus, such as
-`"ctrl+g"`, or nil when no key does. Messages and hints use it to name keys
-that follow the bindings rather than repeating them.
+`"ctrl+g"`, or nil when no key does. An unregistered name is an error. Messages
+and hints use it to name keys that follow the bindings rather than repeating
+them.
 
 `canopy.route_trace()` reports what routing actually did. Each entry has a
 `kind`: `start`, `before_widget_binding`, `offer_intent`, `widget`,

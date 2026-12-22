@@ -262,12 +262,11 @@ impl Core {
         let InputSpec::Key(key) = record.input else {
             return BindingVerdict::RegistryOnly;
         };
-        if let Some(action) = record.action.intent() {
-            // The route offers the action at every node whose path it matches
+        if let Some(intent) = record.action.intent() {
+            // The route offers the intent at every node whose path it matches
             // on the way up, so any accepting node keeps it reachable.
             let consumer = self.route(target).any(|(node, path)| {
-                record.path_match(&path).is_some()
-                    && self.node_accepts_intent(node, action.as_str(), target)
+                record.path_match(&path).is_some() && self.node_accepts_intent(node, intent, target)
             });
             if !consumer {
                 return BindingVerdict::NoConsumer;

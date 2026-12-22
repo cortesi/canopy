@@ -4,7 +4,7 @@ use canopy::{
     Context, EventOutcome, NodeName, Register, Setup, ViewContext, Widget, derive_commands,
     error::Result,
     geom::{Line, Point, Rect, Size},
-    input::{Event, key, mouse},
+    input::{Event, Intent, key, mouse},
     layout::{CanvasContext, MeasureConstraints, Measurement, RevealAlign, ScrollAxis, ScrollMark},
     render::{
         Render,
@@ -530,14 +530,11 @@ impl Editor {
 
     /// Clear what the editor edits, for [`CLEAR_INTENT`]: the field of an
     /// open prompt, or else the whole text, as one edit that undo reverses.
-    /// A waiting vi prefix and visual mode end, and insert mode stays. Returns
-    /// false when the editor is read-only.
-    fn clear(&mut self, ctx: &mut dyn Context) -> bool {
-        if self.config.interaction.read_only() {
-            return false;
-        }
-        if self.clear_prompt() {
-            return true;
+    /// A waiting vi prefix and visual mode end, and insert mode stays. A
+    /// read-only editor changes nothing.
+    fn clear(&mut self, ctx: &mut dyn Context) {
+        if self.config.interaction.read_only() || self.clear_prompt() {
+            return;
         }
         self.vi.pending = None;
         if let Some(ViMode::Visual(_)) = self.vi_mode() {
@@ -553,7 +550,6 @@ impl Editor {
         }
         self.update_preferred_column();
         self.ensure_cursor_visible(ctx);
-        true
     }
 
     /// Install a syntax highlighter.
@@ -1756,16 +1752,15 @@ impl Widget for Editor {
         }
     }
 
-    fn accepts_intent(&self, intent: &str, _context: &dyn ViewContext) -> bool {
+    fn accepts_intent(&self, intent: Intent, _context: &dyn ViewContext) -> bool {
         intent == CLEAR_INTENT && !self.config.interaction.read_only()
     }
 
-    fn on_intent(&mut self, intent: &str, context: &mut dyn Context) -> Result<EventOutcome> {
-        if intent == CLEAR_INTENT && self.clear(context) {
-            Ok(EventOutcome::Handle)
-        } else {
-            Ok(EventOutcome::Ignore)
+    fn on_intent(&mut self, intent: Intent, context: &mut dyn Context) -> Result<()> {
+        if intent == CLEAR_INTENT {
+            self.clear(context);
         }
+        Ok(())
     }
 
     fn name(&self) -> NodeName {

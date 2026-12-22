@@ -12,7 +12,7 @@ use crate::{
 };
 
 mod intent;
-pub use intent::{IntentCatalog, IntentName, IntentSpec, NavIntent};
+pub use intent::{Intent, IntentCatalog, IntentName, IntentSpec, NavIntent};
 
 /// Default mode name.
 const DEFAULT_MODE: &str = "";
@@ -182,8 +182,8 @@ pub enum BindingAction {
     Script(LuauFunctionId),
     /// Rust command call.
     Command(CommandCall),
-    /// Named operation the route offers to widgets on the way up.
-    Intent(IntentName),
+    /// Operation the route offers to widgets on the way up.
+    Intent(Intent),
     /// Open a menu: push the named mode as a transient mode, which waits for
     /// one key. A binding that opens a menu leads to another choice rather
     /// than acting, so help marks it apart from the bindings that act.
@@ -197,7 +197,7 @@ pub enum BindingActionKind {
     Script,
     /// Rust command call.
     Command,
-    /// Named operation offered to widgets on the route.
+    /// Operation offered to widgets on the route.
     Intent,
     /// Transient mode that waits for one key.
     Menu,
@@ -233,11 +233,11 @@ impl BindingAction {
         BindingActionKind::of(self).label()
     }
 
-    /// Return the intent name, when this action is an intent.
+    /// Return the intent, when this action is one.
     #[must_use]
-    pub fn intent(&self) -> Option<&IntentName> {
+    pub fn intent(&self) -> Option<Intent> {
         match self {
-            Self::Intent(name) => Some(name),
+            Self::Intent(intent) => Some(*intent),
             Self::Script(_) | Self::Command(_) | Self::Menu(_) => None,
         }
     }
@@ -275,7 +275,7 @@ impl BindingRecord {
             BindingAction::Intent(intent) => {
                 return ResolvedBinding::Offer {
                     id: self.id,
-                    intent: intent.clone(),
+                    intent: *intent,
                 };
             }
             BindingAction::Script(function) => RunTarget::Script(*function),
@@ -343,7 +343,7 @@ pub enum ResolvedBinding {
         /// Binding identifier.
         id: BindingId,
         /// Offered intent.
-        intent: IntentName,
+        intent: Intent,
     },
     /// A command or callback that runs at its phase.
     Run(RunBinding),
@@ -668,15 +668,15 @@ impl InputMap {
         if matches!(&target, BindingAction::Menu(mode) if mode.is_empty()) {
             return Err(Error::Invalid("a menu must name its mode".to_string()));
         }
-        if let BindingAction::Intent(name) = &target {
+        if let BindingAction::Intent(intent) = target {
             if matches!(input, InputSpec::Mouse(_)) {
                 return Err(Error::Invalid(
                     "intent bindings accept keys only".to_string(),
                 ));
             }
-            if !self.intents.contains(name) {
+            if self.intents.resolve(intent.name()) != Some(intent) {
                 return Err(Error::Invalid(format!(
-                    "intent {name} is not registered in this application"
+                    "intent `{intent}` is not registered in this application"
                 )));
             }
         }
@@ -974,7 +974,7 @@ impl InputMap {
                 BindingTier::Mode(_) | BindingTier::Default => record
                     .action
                     .intent()
-                    .is_some_and(|name| intents.contains(&name.as_str())),
+                    .is_some_and(|intent| intents.contains(&intent)),
             },
             Some(ModalBindings::Scoped { groups }) => match &record.tier {
                 BindingTier::Framework(record_group) => groups.contains(record_group),
@@ -1420,21 +1420,21 @@ fn compare_candidates(left: BindingCandidate<'_>, right: BindingCandidate<'_>) -
 /// Validate the options and target of one application binding without
 /// installing it.
 ///
-/// `action` is the intent name for an action target, and `None` for a
-/// command or callback target.
+/// `intent` is the intent of an intent target, and `None` for a command or
+/// callback target.
 pub fn validate_application_binding(
     options: &BindingOptions,
-    action: Option<&IntentName>,
+    intent: Option<Intent>,
 ) -> Result<()> {
     let path_filter = options.path.as_ref().map_or("", PathFilter::as_str);
     validate_application_tier(&options.tier, path_filter)?;
-    validate_record(options, action)
+    validate_record(options, intent)
 }
 
 /// Validate the description and phase of one binding in any tier.
-fn validate_record(options: &BindingOptions, action: Option<&IntentName>) -> Result<()> {
+fn validate_record(options: &BindingOptions, intent: Option<Intent>) -> Result<()> {
     validate_description(&options.description)?;
-    if action.is_some() && options.phase == Some(BindingPhase::AfterWidget) {
+    if intent.is_some() && options.phase == Some(BindingPhase::AfterWidget) {
         return Err(Error::Invalid(
             "intent bindings run before the widget and cannot take after_widget".to_string(),
         ));

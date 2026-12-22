@@ -115,7 +115,8 @@ impl Setup {
     /// The catalog carries names and descriptions; widgets decide whether
     /// they consume an intent. A widget type registers each intent it
     /// implements from its `Register` impl. Registering the same intent again
-    /// is harmless; a different description for the same name is an error.
+    /// is harmless. A different description for the same name, and the name of
+    /// a built-in navigation intent, are errors.
     pub fn register_intent(&mut self, spec: inputmap::IntentSpec) -> Result<()> {
         self.canopy.core.input_map.register_intent(spec)
     }

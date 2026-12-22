@@ -4,7 +4,7 @@ use canopy::{
     Context, EventOutcome, NodeName, Register, Setup, ViewContext, Widget, derive_commands,
     error::{Error, Result},
     geom::Size,
-    input::{Event, mouse},
+    input::{Event, Intent, mouse},
     layout::{MeasureConstraints, Measurement},
     render::Render,
     style::roles,
@@ -202,19 +202,19 @@ impl<T> Widget for Dropdown<T>
 where
     T: ItemLabel + 'static,
 {
-    fn accepts_intent(&self, intent: &str, _ctx: &dyn ViewContext) -> bool {
+    fn accepts_intent(&self, intent: Intent, _ctx: &dyn ViewContext) -> bool {
         self.expanded() && CursorMove::of(intent).is_some()
     }
 
-    fn on_intent(&mut self, intent: &str, ctx: &mut dyn Context) -> Result<EventOutcome> {
+    fn on_intent(&mut self, intent: Intent, ctx: &mut dyn Context) -> Result<()> {
         match CursorMove::of(intent) {
             Some(CursorMove::By(delta)) => self.select_by(ctx, delta)?,
             Some(CursorMove::Page(delta)) => self.page(ctx, delta)?,
             Some(CursorMove::First) => self.select_first(ctx)?,
             Some(CursorMove::Last) => self.select_last(ctx)?,
-            None => return Ok(EventOutcome::Ignore),
+            None => {}
         }
-        Ok(EventOutcome::Handle)
+        Ok(())
     }
 
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {

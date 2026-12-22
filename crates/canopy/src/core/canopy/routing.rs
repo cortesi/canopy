@@ -16,7 +16,7 @@ use crate::{
     error::{Error, Result},
     geom::{Point, PointI32, Size},
     input::{
-        BindingActionKind, BindingId, BindingPhase, Event, IntentName, KeyDispatchDivergence,
+        BindingActionKind, BindingId, BindingPhase, Event, Intent, KeyDispatchDivergence,
         KeyExpectation, KeyRouteExplanation, KeyRouteStep, RouteOutcome, StepBinding, key, mouse,
     },
     path::Path,
@@ -31,7 +31,7 @@ pub enum RouteTraceKind {
     Start,
     /// A before-widget binding matched.
     BeforeWidgetBinding,
-    /// An intent was offered to the node's widget, or declined there.
+    /// An intent was offered to the node, which accepted it.
     OfferIntent,
     /// The event was offered to the node's widget, or the widget's key
     /// prediction disagreed with its result.
@@ -274,7 +274,6 @@ impl Canopy {
         );
 
         let mut target = start;
-        let mut excluded: Vec<BindingId> = Vec::new();
         while let Some(id) = target {
             if !self.core.nodes.contains_key(id) {
                 self.trace_route(
@@ -294,86 +293,48 @@ impl Canopy {
 
             let event = input.event_for_node(&self.core, id);
             let route_focus = start.unwrap_or(id);
-            let mut fallback_binding = None;
-            let mut selected = self.select_at(input, id, &path, route_focus, &excluded);
-            while let Some(binding) = selected {
-                match binding {
-                    ResolvedBinding::Offer {
-                        id: binding_id,
-                        intent,
-                    } => {
-                        self.trace_route(
-                            RouteTraceKind::OfferIntent,
-                            Some(id),
-                            &path,
-                            format!("offered intent {intent}"),
-                        );
-                        let outcome = match self.offer_intent(
-                            binding_id,
-                            &intent,
-                            id,
-                            route_focus,
-                            input,
-                            &mut guard,
-                        ) {
-                            Ok(Some(outcome)) => outcome,
-                            Ok(None) => return Ok(true),
-                            Err(error) => {
-                                return self.route_notice(error, NoticeSource::Widget, id, &path);
-                            }
-                        };
-                        if outcome == EventOutcome::Handle {
-                            self.trace_route(
-                                RouteTraceKind::Handled,
-                                Some(id),
-                                &path,
-                                format!("intent {intent} handled"),
-                            );
+            // An intent and a before-widget binding end the route here. An
+            // after-widget binding waits for the widget to decline.
+            let fallback_binding = match self.select_at(input, id, &path, route_focus) {
+                Some(ResolvedBinding::Offer {
+                    id: binding,
+                    intent,
+                }) => {
+                    self.trace_route(
+                        RouteTraceKind::OfferIntent,
+                        Some(id),
+                        &path,
+                        format!("offered intent {intent}"),
+                    );
+                    if let Some(guard) = guard.as_deref_mut() {
+                        guard.observe_intent(binding, id);
+                        if guard.tripped() {
                             return Ok(true);
                         }
-                        self.trace_route(
-                            RouteTraceKind::OfferIntent,
-                            Some(id),
-                            &path,
-                            format!("intent {intent} declined after acceptance"),
-                        );
-                        excluded.push(binding_id);
-                        if !self.core.nodes.contains_key(id) {
-                            self.trace_route(
-                                RouteTraceKind::Unhandled,
-                                Some(id),
-                                &path,
-                                "node removed while running an intent",
-                            );
-                            return Ok(true);
-                        }
-                        selected = self.select_at(input, id, &path, route_focus, &excluded);
                     }
-                    ResolvedBinding::Run(binding) => match binding.phase {
-                        BindingPhase::BeforeWidget => {
-                            self.trace_route(
-                                RouteTraceKind::BeforeWidgetBinding,
-                                Some(id),
-                                &path,
-                                "matched before widget event",
-                            );
-                            if let Some(guard) = guard.as_deref_mut() {
-                                guard.observe_binding(binding.id, BindingPhase::BeforeWidget);
-                                if guard.tripped() {
-                                    return Ok(true);
-                                }
-                            }
-                            return self.execute_routed_binding_with_scope(
-                                id, &path, input, binding, scope,
-                            );
-                        }
-                        BindingPhase::AfterWidget => {
-                            fallback_binding = Some(binding);
-                            break;
-                        }
-                    },
+                    return self.run_intent(intent, id, &path, route_focus, input);
                 }
-            }
+                Some(ResolvedBinding::Run(binding))
+                    if binding.phase == BindingPhase::BeforeWidget =>
+                {
+                    self.trace_route(
+                        RouteTraceKind::BeforeWidgetBinding,
+                        Some(id),
+                        &path,
+                        "matched before widget event",
+                    );
+                    if let Some(guard) = guard.as_deref_mut() {
+                        guard.observe_binding(binding.id, BindingPhase::BeforeWidget);
+                        if guard.tripped() {
+                            return Ok(true);
+                        }
+                    }
+                    return self
+                        .execute_routed_binding_with_scope(id, &path, input, binding, scope);
+                }
+                Some(ResolvedBinding::Run(binding)) => Some(binding),
+                None => None,
+            };
             self.trace_route(
                 RouteTraceKind::Widget,
                 Some(id),
@@ -621,7 +582,7 @@ impl Canopy {
         }
         let binding = match binding {
             ResolvedBinding::Offer {
-                id: binding_id,
+                id: binding,
                 intent,
             } => {
                 self.trace_route(
@@ -630,24 +591,13 @@ impl Canopy {
                     &path,
                     format!("offered intent {intent} in a transient mode"),
                 );
-                let outcome =
-                    match self.offer_intent(binding_id, &intent, id, start, input, &mut guard) {
-                        Ok(Some(outcome)) => outcome,
-                        Ok(None) => return Ok(true),
-                        Err(error) => {
-                            return self.route_notice(error, NoticeSource::Widget, id, &path);
-                        }
-                    };
-                // A transient decision is spent once the mode pops, so a
-                // declined intent ends the key as a transient dismissal. It
-                // does not reselect into the default tier or run raw.
-                let detail = if outcome == EventOutcome::Handle {
-                    format!("intent {intent} handled")
-                } else {
-                    format!("intent {intent} declined after acceptance")
-                };
-                self.trace_route(RouteTraceKind::Handled, Some(id), &path, detail);
-                return Ok(true);
+                if let Some(guard) = guard {
+                    guard.observe_intent(binding, id);
+                    if guard.tripped() {
+                        return Ok(true);
+                    }
+                }
+                return self.run_intent(intent, id, &path, start, input);
             }
             ResolvedBinding::Run(binding) => binding,
         };
@@ -834,41 +784,35 @@ impl Canopy {
         Ok(self.core.focus.unwrap_or(self.core.root))
     }
 
-    /// Offer one selected intent to its consumer, for the route that `focus`
-    /// started.
-    ///
-    /// Returns the consumer's outcome, or `None` when a checked-route guard
-    /// tripped; the caller then ends the route without acting further.
-    fn offer_intent(
+    /// Run one selected intent on the node that accepted it, for the route
+    /// that `focus` started. The input is consumed, also when the widget
+    /// fails.
+    fn run_intent(
         &mut self,
-        binding: BindingId,
-        action: &IntentName,
+        intent: Intent,
         node: NodeId,
+        path: &Path,
         focus: NodeId,
         input: RoutedInput,
-        guard: &mut Option<&mut KeyRouteGuard>,
-    ) -> Result<Option<EventOutcome>> {
+    ) -> Result<bool> {
         let event = input.event_for_node(&self.core, node);
-        let outcome = self
+        let dispatched = self
             .enter_notice(NoticeSource::Widget)
             .with_dispatch_boundary(|canopy| {
                 canopy
                     .core
-                    .dispatch_action_on_node(node, action.as_str(), &event, focus)
+                    .dispatch_intent_on_node(node, intent, &event, focus)
             });
-        let outcome = outcome?;
-        debug_assert_eq!(
-            outcome,
-            EventOutcome::Handle,
-            "accepts_intent promised Handle for {action} at {node:?}"
-        );
-        if let Some(guard) = guard.as_deref_mut() {
-            guard.observe_action(binding, node);
-            if guard.tripped() {
-                return Ok(None);
-            }
+        if let Err(error) = dispatched {
+            return self.route_notice(error, NoticeSource::Widget, node, path);
         }
-        Ok(Some(outcome))
+        self.trace_route(
+            RouteTraceKind::Handled,
+            Some(node),
+            path,
+            format!("intent {intent} handled"),
+        );
+        Ok(true)
     }
 
     /// Select the first eligible binding at one route node, and copy it to
@@ -879,10 +823,9 @@ impl Canopy {
         node: NodeId,
         path: &Path,
         focus: NodeId,
-        excluded: &[BindingId],
     ) -> Option<ResolvedBinding> {
         self.core
-            .select_binding(node, path, input.input_spec(), focus, excluded)
+            .select_binding(node, path, input.input_spec(), focus)
             .map(inputmap::BindingRecord::resolved)
     }
 
@@ -1003,8 +946,8 @@ enum GuardEvent {
     Node(NodeId),
     /// Route resolved and executed a binding.
     Binding(BindingId, BindingPhase),
-    /// Route offered an action to a consumer node.
-    Action(BindingId, NodeId),
+    /// Route offered an intent to a consumer node.
+    Intent(BindingId, NodeId),
     /// Widget returned an outcome.
     Widget(EventOutcome),
     /// Route ended without a handler.
@@ -1037,7 +980,7 @@ impl KeyRouteGuard {
                     id,
                     kind: BindingActionKind::Intent,
                     ..
-                }) => push(GuardEvent::Action(id, step.node)),
+                }) => push(GuardEvent::Intent(id, step.node)),
                 Some(StepBinding {
                     id,
                     phase: BindingPhase::BeforeWidget,
@@ -1066,7 +1009,7 @@ impl KeyRouteGuard {
             RouteOutcome::Transient(winner) => {
                 events.push((GuardEvent::Node(winner.node), None));
                 let event = match winner.kind {
-                    BindingActionKind::Intent => GuardEvent::Action(winner.binding, winner.node),
+                    BindingActionKind::Intent => GuardEvent::Intent(winner.binding, winner.node),
                     BindingActionKind::Script
                     | BindingActionKind::Command
                     | BindingActionKind::Menu => {
@@ -1104,9 +1047,9 @@ impl KeyRouteGuard {
         self.expect(&GuardEvent::Binding(binding, phase), None, Some(binding));
     }
 
-    /// Observe one action offered to a consumer node.
-    fn observe_action(&mut self, binding: BindingId, node: NodeId) {
-        self.expect(&GuardEvent::Action(binding, node), None, Some(binding));
+    /// Observe one intent offered to a consumer node.
+    fn observe_intent(&mut self, binding: BindingId, node: NodeId) {
+        self.expect(&GuardEvent::Intent(binding, node), None, Some(binding));
     }
 
     /// Observe one widget outcome before the route acts on it.

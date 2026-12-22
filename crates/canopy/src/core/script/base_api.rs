@@ -501,8 +501,9 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         name: "key_for",
         docs: Some(
             "Return the label of a key that reaches a CommandCall or a registered intent \
-             name from the current focus, or nil when no key does. Hints and messages use \
-             it to name keys that follow the bindings.",
+             name from the current focus, or nil when no key does. An unregistered name is \
+             an error. Hints and messages use this function to name keys that follow the \
+             bindings.",
         ),
         signature: || {
             FunctionSignature::new()
@@ -1707,15 +1708,15 @@ fn host_menu<'s>(
 /// host stores when the binding installs.
 #[derive(Clone)]
 enum ScriptAction<'s> {
-    /// A command call, a menu, or a registered intent name.
+    /// A command call, a menu, or a registered intent.
     Target(inputmap::BindingAction),
     /// A Luau function.
     Function(Function<'s>),
 }
 
 impl ScriptAction<'_> {
-    /// Return the intent name, when this action names one.
-    fn intent(&self) -> Option<&inputmap::IntentName> {
+    /// Return the intent, when this action is one.
+    fn intent(&self) -> Option<inputmap::Intent> {
         match self {
             Self::Target(target) => target.intent(),
             Self::Function(_) => None,
@@ -1723,13 +1724,28 @@ impl ScriptAction<'_> {
     }
 }
 
-/// Read an intent name from one script value.
-fn read_intent_name<'s>(
+/// Return the intent that the application registered as `name`.
+fn registered_intent(
+    scope: &Scope<'_>,
+    name: &str,
+) -> StdResult<Option<inputmap::Intent>, RuntimeError> {
+    with_current_canopy(scope, |canopy, _| {
+        Ok(canopy.core.input_map.intents().resolve(name))
+    })
+    .map_err(RuntimeError::from)
+}
+
+/// Read the name of a registered intent from one script value.
+fn read_intent<'s>(
     scope: &Scope<'s>,
     value: ScopedValue<'s>,
-) -> StdResult<inputmap::IntentName, RuntimeError> {
+) -> StdResult<inputmap::Intent, RuntimeError> {
     let name = String::from_lua(value, scope)?;
-    inputmap::IntentName::new(name).map_err(|error| RuntimeError::runtime(error.to_string()))
+    registered_intent(scope, &name)?.ok_or_else(|| {
+        RuntimeError::runtime(format!(
+            "intent `{name}` is not registered in this application"
+        ))
+    })
 }
 
 /// Convert one script value into a binding action: a `CommandCall`, a
@@ -1749,7 +1765,7 @@ fn action_from_value<'s>(
     match value {
         ScopedValue::Function(function) => Ok(ScriptAction::Function(function)),
         ScopedValue::String(_) => Ok(ScriptAction::Target(inputmap::BindingAction::Intent(
-            read_intent_name(scope, value)?,
+            read_intent(scope, value)?,
         ))),
         other => Err(RuntimeError::runtime(format!(
             "`action` must be a CommandCall, a MenuAction, a function, or an intent name, got {}",
@@ -1950,17 +1966,15 @@ fn plan_keymap_entry<'s>(
         .ok_or_else(|| entry_error("has no `description`".to_string()))?;
     let action = match entry.get::<_, ScopedValue<'_>>(scope, "action")? {
         ScopedValue::Nil => return Err(entry_error("has no `action`".to_string())),
+        value @ ScopedValue::String(_) => {
+            let name =
+                String::from_lua(value, scope).map_err(|err| entry_error(err.to_string()))?;
+            let intent = registered_intent(scope, &name)?
+                .ok_or_else(|| entry_error(format!("uses unregistered intent `{name}`")))?;
+            ScriptAction::Target(inputmap::BindingAction::Intent(intent))
+        }
         value => action_from_value(scope, value).map_err(|err| entry_error(err.to_string()))?,
     };
-    if let Some(name) = action.intent() {
-        let registered = with_current_canopy(scope, |canopy, _| {
-            Ok(canopy.core.input_map.intents().contains(name))
-        })
-        .map_err(RuntimeError::from)?;
-        if !registered {
-            return Err(entry_error(format!("uses unregistered intent `{name}`")));
-        }
-    }
     let mut options = options.clone();
     options.description = description;
     if let Some(show) = entry.get::<_, Option<bool>>(scope, "show_in_help")? {
@@ -2297,7 +2311,7 @@ fn host_key_for<'s>(
         .ok_or_else(|| RuntimeError::runtime("argument `action` is required"))?;
     let target = match userdata_clone::<ScriptCommandCall>(scope, &value) {
         Some(call) => BindingTarget::Command(call.0),
-        None => BindingTarget::Intent(read_intent_name(scope, value)?),
+        None => BindingTarget::Intent(read_intent(scope, value)?),
     };
     host_value(scope, |canopy, _| {
         Ok(canopy

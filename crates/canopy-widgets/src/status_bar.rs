@@ -7,7 +7,7 @@ use canopy::{
     commands::CommandCall,
     error::Result,
     geom::{Line, Size},
-    input::{BindingTarget, IntentName},
+    input::{BindingTarget, Intent},
     layout::{Layout, LayoutOverride, MeasureConstraints, Measurement, Sizing},
     render::Render,
     style::roles,
@@ -153,9 +153,9 @@ impl KeyHint {
         Self::new(BindingTarget::Command(call), label)
     }
 
-    /// Construct a hint for the key that offers the intent `name`.
-    pub fn for_intent(name: IntentName, label: impl Into<String>) -> Self {
-        Self::new(BindingTarget::Intent(name), label)
+    /// Construct a hint for the key that offers `intent`.
+    pub fn for_intent(intent: impl Into<Intent>, label: impl Into<String>) -> Self {
+        Self::new(BindingTarget::Intent(intent.into()), label)
     }
 
     /// Construct a hint for `target`, with no key resolved yet.
@@ -276,7 +276,7 @@ mod tests {
 
     /// A hint for a placeholder intent, with `key` resolved.
     fn hint(key: &str, label: &str) -> KeyHint {
-        let mut hint = KeyHint::for_intent(IntentName::new("app.help").unwrap(), label);
+        let mut hint = KeyHint::for_intent(IntentName::new("app.help"), label);
         hint.key = key.into();
         hint
     }

@@ -114,16 +114,17 @@ pub trait Widget: Any {
     /// keys, and mouse capture do not change.
     fn accept_pointer(&self, _ctx: &dyn ViewContext) -> bool {}
 
-    /// Return whether this widget consumes `intent` in its current state.
+    /// Return whether this widget consumes `intent` now.
     ///
-    /// This is a pure promise. When it returns true, the next routed
-    /// [`Widget::on_intent`] call for the same intent and state must return
-    /// [`EventOutcome::Handle`]. The default says the widget consumes no
-    /// intent, so intent bindings stay dormant on its route.
+    /// This is a pure read: routing, key help, and key explanation all ask it.
+    /// The route runs [`Widget::on_intent`] after an accept, and the key is
+    /// then consumed. A navigation intent that the widget declines scrolls
+    /// the view instead. The default declines every intent, so the bindings of
+    /// named intents stay dormant at this node.
     ///
     /// `ctx` is a read-only view bound to this widget's node. Its focus
     /// answers follow the route focus the caller is asking about.
-    fn accepts_intent(&self, _intent: &str, _ctx: &dyn ViewContext) -> bool {}
+    fn accepts_intent(&self, _intent: Intent, _ctx: &dyn ViewContext) -> bool {}
 
     /// Canvas size in content coordinates (for scrolling).
     ///
@@ -179,17 +180,13 @@ pub trait Widget: Any {
     ) -> crate::error::Result<EventOutcome> {
     }
 
-    /// Perform one intent the route offered to this widget.
+    /// Act on an intent.
     ///
-    /// Routing calls this only after [`Widget::accepts_intent`] returned true
-    /// for the same intent and state. A widget that does not know the intent
-    /// returns [`EventOutcome::Ignore`].
-    fn on_intent(
-        &mut self,
-        _intent: &str,
-        _ctx: &mut dyn Context,
-    ) -> crate::error::Result<EventOutcome> {
-    }
+    /// The route calls this after [`Widget::accepts_intent`] accepts the
+    /// intent, and consumes the key, also when this fails. A host may call it
+    /// directly: a widget with nothing to do for the intent does nothing, and
+    /// that is no error.
+    fn on_intent(&mut self, _intent: Intent, _ctx: &mut dyn Context) -> crate::error::Result<()> {}
 
     /// Called when the widget is mounted in the tree, before its first render.
     ///
@@ -843,7 +840,8 @@ impl Setup {
     /// The catalog carries names and descriptions; widgets decide whether
     /// they consume an intent. A widget type registers each intent it
     /// implements from its `Register` impl. Registering the same intent again
-    /// is harmless; a different description for the same name is an error.
+    /// is harmless. A different description for the same name, and the name of
+    /// a built-in navigation intent, are errors.
     pub fn register_intent(&mut self, spec: IntentSpec) -> crate::error::Result<()>;
 
     /// Register a hook that runs against the root context before the next
@@ -1959,8 +1957,8 @@ pub mod input {
         pub route_path: Path,
         /// Kind of action this binding runs.
         pub action: BindingActionKind,
-        /// Intent name, present when the action is an intent.
-        pub intent: Option<IntentName>,
+        /// The intent, present when the action is one.
+        pub intent: Option<Intent>,
         /// Menu name, present when the action opens a menu.
         pub menu: Option<String>,
         /// Phase relative to widget input handling.
@@ -1979,8 +1977,8 @@ pub mod input {
         Script(LuauFunctionId),
         /// Rust command call.
         Command(CommandCall),
-        /// Named operation the route offers to widgets on the way up.
-        Intent(IntentName),
+        /// Operation the route offers to widgets on the way up.
+        Intent(Intent),
         /// Open a menu: push the named mode as a transient mode, which waits for
         /// one key. A binding that opens a menu leads to another choice rather
         /// than acting, so help marks it apart from the bindings that act.
@@ -1988,9 +1986,9 @@ pub mod input {
     }
 
     impl BindingAction {
-        /// Return the intent name, when this action is an intent.
+        /// Return the intent, when this action is one.
         #[must_use]
-        pub fn intent(&self) -> Option<&IntentName>;
+        pub fn intent(&self) -> Option<Intent>;
 
         /// Return a stable target-kind label.
         pub fn label(&self) -> &'static str;
@@ -2003,7 +2001,7 @@ pub mod input {
         Script,
         /// Rust command call.
         Command,
-        /// Named operation offered to widgets on the route.
+        /// Operation offered to widgets on the route.
         Intent,
         /// Transient mode that waits for one key.
         Menu,
@@ -2134,13 +2132,13 @@ pub mod input {
     pub enum BindingTarget {
         /// A command call, matched by command and arguments.
         Command(CommandCall),
-        /// A registered intent, matched by name.
-        Intent(IntentName),
+        /// A registered intent.
+        Intent(Intent),
     }
 
     impl From<CommandCall> for BindingTarget {}
 
-    impl From<IntentName> for BindingTarget {}
+    impl From<Intent> for BindingTarget {}
 
     /// Resolution tier for one binding.
     ///
@@ -2228,32 +2226,58 @@ pub mod input {
 
     impl From<char> for InputSpec {}
 
-    /// Validated name of a bindable intent.
+    /// What a key asks of the focused route.
+    #[derive(Clone, Copy, Debug, Display, Eq, Hash, PartialEq)]
+    pub enum Intent {
+        /// A built-in navigation intent.
+        Nav(NavIntent),
+        /// An intent that an application or a widget registers by name.
+        Named(IntentName),
+    }
+
+    impl Intent {
+        /// Return the name that a script binds, such as `canopy.nav.up`.
+        #[must_use]
+        pub const fn name(self) -> &'static str;
+
+        /// Return the navigation intent, if this is one.
+        #[must_use]
+        pub const fn nav(self) -> Option<NavIntent>;
+    }
+
+    impl From<IntentName> for Intent {}
+
+    impl From<NavIntent> for Intent {}
+
+    /// Name of an application's intent, such as `canopy.clear`.
     ///
-    /// A name is nonempty and dotted, such as `canopy.clear`. The dotted
-    /// form names the namespace that owns the behavior.
-    #[derive(Clone, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    /// A name is dotted, and each segment is nonempty printable ASCII with no
+    /// spaces. The first segment names the owner of the behavior.
+    #[derive(Clone, Copy, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd)]
     pub struct IntentName(_);
 
     impl IntentName {
-        /// Return the intent name.
+        /// Return the name.
         #[must_use]
-        pub fn as_str(&self) -> &str;
+        pub const fn as_str(self) -> &'static str;
 
-        /// Validate `name` and return it.
-        pub fn new(name: impl Into<String>) -> crate::error::Result<Self>;
+        /// Name an intent.
+        ///
+        /// # Panics
+        ///
+        /// Panics when `name` is malformed. In a constant, that is a compile
+        /// error.
+        #[must_use]
+        pub const fn new(name: &'static str) -> Self;
     }
 
-    /// One intent an application registers as bindable.
+    /// One named intent an application registers as bindable.
     #[derive(Clone, Debug, Eq, PartialEq)]
     pub struct IntentSpec {/* private fields */}
 
     impl IntentSpec {
-        /// Build a spec from a name and a description.
-        pub fn new(
-            name: impl Into<String>,
-            description: impl Into<String>,
-        ) -> crate::error::Result<Self>;
+        /// Build a spec from a name and a nonempty description.
+        pub fn new(name: IntentName, description: impl Into<String>) -> crate::error::Result<Self>;
     }
 
     /// A checked key dispatch diverged from its prospective analysis.
@@ -2324,8 +2348,8 @@ pub mod input {
         Framework {
             /// Framework groups the modal admits, the owner's first.
             groups: &'static [FrameworkBindingGroup],
-            /// Exact intent names the modal admits from application bindings.
-            intents: &'static [&'static str],
+            /// Intents the modal admits from application bindings.
+            intents: &'static [Intent],
         },
         /// Admit these framework groups first, then every global binding, the
         /// application bindings scoped to the owner's subtree, and the bindings
@@ -2415,7 +2439,7 @@ pub mod input {
     /// that accepts one handles it: a cursor widget moves its selection.
     /// Otherwise the runtime scrolls that node's view when it can move, as the
     /// wheel does, and a view that cannot move declines so the route continues.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
     pub enum NavIntent {
         /// Move up one row.
         Up,
@@ -2438,10 +2462,6 @@ pub mod input {
     impl NavIntent {
         /// Every navigation intent.
         pub const ALL: [Self; 8] = _;
-        /// Return the navigation intent named `name`, if it is one.
-        #[must_use]
-        pub fn from_name(name: &str) -> Option<Self>;
-
         /// Return the intent name, such as `canopy.nav.up`.
         #[must_use]
         pub const fn name(self) -> &'static str;
@@ -2504,7 +2524,7 @@ pub mod input {
         Start,
         /// A before-widget binding matched.
         BeforeWidgetBinding,
-        /// An intent was offered to the node's widget, or declined there.
+        /// An intent was offered to the node, which accepted it.
         OfferIntent,
         /// The event was offered to the node's widget, or the widget's key
         /// prediction disagreed with its result.

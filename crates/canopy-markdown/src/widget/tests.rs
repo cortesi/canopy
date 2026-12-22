@@ -2264,6 +2264,11 @@ fn replacement_disables_source_copy_until_new_epoch_has_a_displayed_revision() {
     );
 }
 
+/// Moves the focus of [`TraversalHost`] forward.
+const FOCUS_NEXT: IntentName = IntentName::new("test.focus_next");
+/// Moves the focus of [`TraversalHost`] backward.
+const FOCUS_PREVIOUS: IntentName = IntentName::new("test.focus_previous");
+
 struct TraversalHost {
     reader: Option<Markdown>,
     after: Option<NodeId>,
@@ -2287,17 +2292,17 @@ impl Widget for TraversalHost {
         );
         Ok(())
     }
-    fn accepts_intent(&self, intent: &str, _: &dyn ViewContext) -> bool {
-        intent == "test.focus_next" || intent == "test.focus_previous"
+    fn accepts_intent(&self, intent: Intent, _: &dyn ViewContext) -> bool {
+        matches!(intent, Intent::Named(FOCUS_NEXT | FOCUS_PREVIOUS))
     }
-    fn on_intent(&mut self, intent: &str, ctx: &mut dyn Context) -> Result<EventOutcome> {
+    fn on_intent(&mut self, intent: Intent, ctx: &mut dyn Context) -> Result<()> {
         let direction = match intent {
-            "test.focus_next" => FocusDirection::Next,
-            "test.focus_previous" => FocusDirection::Prev,
-            _ => return Ok(EventOutcome::Ignore),
+            Intent::Named(FOCUS_NEXT) => FocusDirection::Next,
+            Intent::Named(FOCUS_PREVIOUS) => FocusDirection::Prev,
+            _ => return Ok(()),
         };
         ctx.focus_move(FocusScope::Root, direction)?;
-        Ok(EventOutcome::Handle)
+        Ok(())
     }
 }
 
@@ -2305,10 +2310,7 @@ impl Register for TraversalHost {
     fn register(setup: &mut Setup) -> Result<()> {
         Markdown::register(setup)?;
         canopy_widgets::Button::register(setup)?;
-        for (key, name) in [
-            ("Tab", "test.focus_next"),
-            ("shift-Tab", "test.focus_previous"),
-        ] {
+        for (key, name) in [("Tab", FOCUS_NEXT), ("shift-Tab", FOCUS_PREVIOUS)] {
             setup.register_intent(IntentSpec::new(name, "Host focus traversal")?)?;
             setup.bind(
                 Key::parse_spec(key)?,
@@ -2320,7 +2322,7 @@ impl Register for TraversalHost {
                     source: None,
                     phase: None,
                 },
-                BindingAction::Intent(IntentName::new(name)?),
+                BindingAction::Intent(name.into()),
             )?;
         }
         Ok(())
@@ -2387,8 +2389,8 @@ fn source_enter_and_tab_do_not_activate_or_navigate_cached_rendered_objects() {
                     reader.rendered_action_status(ctx)?,
                     CommandStatus::Disabled(_)
                 ));
-                assert!(!reader.accepts_intent(ACTIVATE_INTENT, ctx));
-                assert!(!reader.accepts_intent(NEXT_OBJECT_INTENT, ctx));
+                assert!(!reader.accepts_intent(ACTIVATE.into(), ctx));
+                assert!(!reader.accepts_intent(NEXT_OBJECT.into(), ctx));
                 ctx.set_focus(reader.navigation_node().unwrap())?;
                 reader.activate(ctx)?;
                 reader.next_object(ctx, 1)?;

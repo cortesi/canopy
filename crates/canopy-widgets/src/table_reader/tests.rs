@@ -279,7 +279,7 @@ fn interact_selects_a_cell_and_moves_it_with_the_intents() {
     assert!(h.tbuf().contains_text_style("Key5", &cursor));
     assert!(!h.tbuf().contains_text_style("Key6", &cursor));
     let nav = |h: &mut Harness, nav: NavIntent| {
-        with(h, |reader, ctx| reader.on_intent(nav.name(), ctx).unwrap());
+        with(h, |reader, ctx| reader.on_intent(nav.into(), ctx).unwrap());
         h.render().unwrap();
     };
     nav(&mut h, NavIntent::Right);

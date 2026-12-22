@@ -6,7 +6,7 @@ use canopy::{
     derive_commands,
     error::Result,
     geom::{Line, Point, Size},
-    input::{Event, IntentSpec, key},
+    input::{Event, Intent, IntentName, IntentSpec, key},
     layout::{Layout, MeasureConstraints, Measurement},
     render::{
         Render,
@@ -204,19 +204,22 @@ impl InputBuffer {
     }
 }
 
+/// Name of [`CLEAR_INTENT`].
+const CLEAR: IntentName = IntentName::new("canopy.clear");
+
 /// Intent that clears the focused field, or resets what the focused widget
 /// shows.
 ///
 /// Every widget that accepts it registers it with [`register_clear_intent`],
 /// and an application binds a key to it. The route offers the intent to the
 /// first accepting widget, which clears or resets its own state.
-pub const CLEAR_INTENT: &str = "canopy.clear";
+pub const CLEAR_INTENT: Intent = Intent::Named(CLEAR);
 
 /// Register [`CLEAR_INTENT`]. Each widget type that accepts the intent calls
 /// this from its `Register` impl; registering it again is harmless.
 pub fn register_clear_intent(setup: &mut Setup) -> Result<()> {
     setup.register_intent(IntentSpec::new(
-        CLEAR_INTENT,
+        CLEAR,
         "Clear the focused field, or reset what the focused widget shows",
     )?)
 }
@@ -629,19 +632,16 @@ impl Widget for Input {
         }
     }
 
-    fn accepts_intent(&self, intent: &str, _context: &dyn ViewContext) -> bool {
+    fn accepts_intent(&self, intent: Intent, _context: &dyn ViewContext) -> bool {
         intent == CLEAR_INTENT
     }
 
-    fn on_intent(&mut self, intent: &str, context: &mut dyn Context) -> Result<EventOutcome> {
-        if intent != CLEAR_INTENT {
-            return Ok(EventOutcome::Ignore);
-        }
-        if !self.value().is_empty() {
+    fn on_intent(&mut self, intent: Intent, context: &mut dyn Context) -> Result<()> {
+        if intent == CLEAR_INTENT && !self.value().is_empty() {
             self.set_value("");
             self.changed(context)?;
         }
-        Ok(EventOutcome::Handle)
+        Ok(())
     }
 
     fn layout(&self) -> Layout {
@@ -670,7 +670,7 @@ mod tests {
         CanopyBuilder, EventOutcome, NodeId, Setup, Widget,
         error::Result,
         geom::Point,
-        input::{Event, key},
+        input::{Event, Intent, IntentName, key},
         runtime::TurnInput,
         style::{ResolvedStyle, themes},
         testing::harness::Harness,
@@ -829,20 +829,18 @@ mod tests {
     }
 
     #[test]
-    fn the_clear_action_resets_the_value() -> Result<()> {
+    fn the_clear_intent_resets_the_value() -> Result<()> {
+        let other = Intent::Named(IntentName::new("canopy.text.other"));
         let mut input = Input::new("typed text");
         CanopyBuilder::new().build()?.with_root_context(|ctx| {
             assert!(input.accepts_intent(CLEAR_INTENT, ctx));
-            assert!(!input.accepts_intent("canopy.text.other", ctx));
-            assert_eq!(input.on_intent(CLEAR_INTENT, ctx)?, EventOutcome::Handle);
+            assert!(!input.accepts_intent(other, ctx));
+            input.on_intent(CLEAR_INTENT, ctx)?;
             assert_eq!(input.value(), "");
 
-            // An unknown action is ignored and changes nothing.
+            // Any other intent changes nothing.
             input.set_value("kept");
-            assert_eq!(
-                input.on_intent("canopy.text.other", ctx)?,
-                EventOutcome::Ignore
-            );
+            input.on_intent(other, ctx)?;
             assert_eq!(input.value(), "kept");
             Ok(())
         })

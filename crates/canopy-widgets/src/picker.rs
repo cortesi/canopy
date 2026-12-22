@@ -23,7 +23,7 @@ use canopy::{
     geom::{Line, Point, Rect, Size},
     input::{
         BindingAction, BindingOptions, BindingPhase, BindingTier, Event, FrameworkBindingGroup,
-        IntentName, NavIntent,
+        Intent, NavIntent,
         key::{self, Key, KeyCode},
     },
     layout::{
@@ -985,18 +985,16 @@ where
         setup.add_commands::<Self>()?;
         setup.add_commands::<Picker<T>>()?;
         register_clear_intent(setup)?;
-        let nav = |intent: NavIntent| -> Result<BindingAction> {
-            Ok(BindingAction::Intent(IntentName::new(intent.name())?))
-        };
+        let nav = |intent: NavIntent| BindingAction::Intent(intent.into());
         let bindings: [(&str, &str, BindingAction); 11] = [
-            ("Up", "Previous entry", nav(NavIntent::Up)?),
-            ("k", "Previous entry", nav(NavIntent::Up)?),
-            ("Down", "Next entry", nav(NavIntent::Down)?),
-            ("j", "Next entry", nav(NavIntent::Down)?),
-            ("PageUp", "Page up", nav(NavIntent::PageUp)?),
-            ("PageDown", "Page down", nav(NavIntent::PageDown)?),
-            ("Home", "First entry", nav(NavIntent::First)?),
-            ("End", "Last entry", nav(NavIntent::Last)?),
+            ("Up", "Previous entry", nav(NavIntent::Up)),
+            ("k", "Previous entry", nav(NavIntent::Up)),
+            ("Down", "Next entry", nav(NavIntent::Down)),
+            ("j", "Next entry", nav(NavIntent::Down)),
+            ("PageUp", "Page up", nav(NavIntent::PageUp)),
+            ("PageDown", "Page down", nav(NavIntent::PageDown)),
+            ("Home", "First entry", nav(NavIntent::First)),
+            ("End", "Last entry", nav(NavIntent::Last)),
             (
                 "/",
                 "Filter the list",
@@ -1176,7 +1174,7 @@ where
         }
     }
 
-    fn accepts_intent(&self, intent: &str, _context: &dyn ViewContext) -> bool {
+    fn accepts_intent(&self, intent: Intent, _context: &dyn ViewContext) -> bool {
         // While the filter is open, a navigation intent could come from a
         // letter such as `j`, which is filter text. The filter moves the
         // selection for the navigation keys itself.
@@ -1187,17 +1185,14 @@ where
         }
     }
 
-    fn on_intent(&mut self, intent: &str, context: &mut dyn Context) -> Result<EventOutcome> {
+    fn on_intent(&mut self, intent: Intent, context: &mut dyn Context) -> Result<()> {
         if let Some(movement) = CursorMove::of(intent) {
             self.apply_move(context, movement)?;
-            return Ok(EventOutcome::Handle);
+        } else if intent == crate::CLEAR_INTENT && self.filter.editing() {
+            // The filter stays open, so the next key narrows the list again.
+            self.set_filter(context, String::new())?;
         }
-        if !self.filter.editing() || intent != crate::CLEAR_INTENT {
-            return Ok(EventOutcome::Ignore);
-        }
-        // The filter stays open, so the next key narrows the list again.
-        self.set_filter(context, String::new())?;
-        Ok(EventOutcome::Handle)
+        Ok(())
     }
 
     fn on_unmount(&mut self, _context: &mut dyn Context) {
@@ -1546,11 +1541,7 @@ mod tests {
                     list.accepts_intent(crate::CLEAR_INTENT, context),
                     "the open filter consumes the clear action"
                 );
-                assert_eq!(
-                    list.on_intent(crate::CLEAR_INTENT, context)?,
-                    EventOutcome::Handle
-                );
-                Ok(())
+                list.on_intent(crate::CLEAR_INTENT, context)
             })
         })?;
         harness.render()?;
@@ -1568,7 +1559,7 @@ mod tests {
     #[test]
     fn an_open_filter_types_letters_and_moves_on_the_navigation_keys() -> Result<()> {
         let mut harness = picker(&["alpha", "jade", "kilo"], 40, 12)?;
-        let down = NavIntent::Down.name();
+        let down = Intent::Nav(NavIntent::Down);
         harness.with_root_widget_context(|picker: &mut Picker<String>, context| {
             let list = picker.list()?;
             context.with_widget(list, |list: &PickerList<String>| {

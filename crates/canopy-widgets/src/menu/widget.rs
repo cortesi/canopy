@@ -6,7 +6,7 @@ use canopy::{
     geom::{Line, Point, Rect, Size},
     input::{
         BindingAction, BindingOptions, BindingPhase, BindingTier, Event, FrameworkBindingGroup,
-        IntentName, NavIntent,
+        Intent, NavIntent,
         key::{Key, KeyCode},
     },
     layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement, ScrollOp},
@@ -467,18 +467,16 @@ impl Register for MenuList {
     fn register(setup: &mut Setup) -> Result<()> {
         setup.add_commands::<Self>()?;
         setup.widget_styles(style_rules);
-        let nav = |intent: NavIntent| -> Result<BindingAction> {
-            Ok(BindingAction::Intent(IntentName::new(intent.name())?))
-        };
+        let nav = |intent: NavIntent| BindingAction::Intent(intent.into());
         let bindings: [(&str, &str, BindingAction); 12] = [
-            ("Up", "Previous row", nav(NavIntent::Up)?),
-            ("k", "Previous row", nav(NavIntent::Up)?),
-            ("Down", "Next row", nav(NavIntent::Down)?),
-            ("j", "Next row", nav(NavIntent::Down)?),
-            ("PageUp", "Page up", nav(NavIntent::PageUp)?),
-            ("PageDown", "Page down", nav(NavIntent::PageDown)?),
-            ("Home", "First row", nav(NavIntent::First)?),
-            ("End", "Last row", nav(NavIntent::Last)?),
+            ("Up", "Previous row", nav(NavIntent::Up)),
+            ("k", "Previous row", nav(NavIntent::Up)),
+            ("Down", "Next row", nav(NavIntent::Down)),
+            ("j", "Next row", nav(NavIntent::Down)),
+            ("PageUp", "Page up", nav(NavIntent::PageUp)),
+            ("PageDown", "Page down", nav(NavIntent::PageDown)),
+            ("Home", "First row", nav(NavIntent::First)),
+            ("End", "Last row", nav(NavIntent::Last)),
             (
                 "Enter",
                 "Activate the selected row",
@@ -557,21 +555,21 @@ impl Widget for MenuList {
         Ok(EventOutcome::Handle)
     }
 
-    fn accepts_intent(&self, intent: &str, _context: &dyn ViewContext) -> bool {
+    fn accepts_intent(&self, intent: Intent, _context: &dyn ViewContext) -> bool {
         self.selectable && !self.items.is_empty() && CursorMove::of(intent).is_some()
     }
 
-    fn on_intent(&mut self, intent: &str, context: &mut dyn Context) -> Result<EventOutcome> {
+    fn on_intent(&mut self, intent: Intent, context: &mut dyn Context) -> Result<()> {
         let rows = context.view().view_rect().h;
         match CursorMove::of(intent) {
             Some(CursorMove::By(delta)) => self.cursor.select_by(delta),
             Some(CursorMove::Page(delta)) => self.cursor.page(delta, rows),
             Some(CursorMove::First) => self.cursor.select_first(),
             Some(CursorMove::Last) => self.cursor.select_last(),
-            None => return Ok(EventOutcome::Ignore),
+            None => return Ok(()),
         }
         self.cursor.reveal(context);
-        Ok(EventOutcome::Handle)
+        Ok(())
     }
 
     fn render(&mut self, render: &mut Render, context: &dyn ViewContext) -> Result<()> {

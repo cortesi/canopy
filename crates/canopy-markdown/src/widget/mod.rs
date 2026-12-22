@@ -17,7 +17,7 @@ use canopy::{
     derive_commands,
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
-    input::{Event, IntentSpec, NavIntent, key::Key, mouse},
+    input::{Event, Intent, IntentName, IntentSpec, NavIntent, key::Key, mouse},
     layout::{
         Constraint, Direction, Edges, Layout, MeasureConstraints, Measurement, RevealAlign,
         ScrollOp, View,
@@ -361,11 +361,11 @@ fn embedded_section(text: &str, anchor: Option<&str>) -> Vec<String> {
         .collect()
 }
 /// Conditional Rendered activation route that Source can decline.
-const ACTIVATE_INTENT: &str = "markdown.activate";
+const ACTIVATE: IntentName = IntentName::new("markdown.activate");
 /// Conditional forward Rendered object traversal route.
-const NEXT_OBJECT_INTENT: &str = "markdown.object_next";
+const NEXT_OBJECT: IntentName = IntentName::new("markdown.object_next");
 /// Conditional backward Rendered object traversal route.
-const PREVIOUS_OBJECT_INTENT: &str = "markdown.object_previous";
+const PREVIOUS_OBJECT: IntentName = IntentName::new("markdown.object_previous");
 
 #[derive_commands]
 impl Markdown {
@@ -3484,21 +3484,19 @@ impl Widget for Markdown {
         }
         EventOutcome::Ignore
     }
-    fn accepts_intent(&self, intent: &str, ctx: &dyn ViewContext) -> bool {
+    fn accepts_intent(&self, intent: Intent, ctx: &dyn ViewContext) -> bool {
         // A prompt is a sibling of the reading surface. Reader navigation must
         // not claim its ordinary text keys when bubbling through the
         // controller.
         if !self.holds_focus(ctx) {
             return false;
         }
-        if matches!(
-            intent,
-            ACTIVATE_INTENT | NEXT_OBJECT_INTENT | PREVIOUS_OBJECT_INTENT
-        ) {
-            return self.rendered_actions_available();
-        }
-        let Some(nav) = NavIntent::from_name(intent) else {
-            return false;
+        let nav = match intent {
+            Intent::Nav(nav) => nav,
+            Intent::Named(name) => {
+                return matches!(name, ACTIVATE | NEXT_OBJECT | PREVIOUS_OBJECT)
+                    && self.rendered_actions_available();
+            }
         };
         // Source's vi editor owns line and edge motions, but it has no
         // paging, so the reader pages its view.
@@ -3512,24 +3510,14 @@ impl Widget for Markdown {
             .and_then(|node| ctx.scroll_outcome(node, nav.scroll_op()))
             .is_some_and(|outcome| outcome == canopy::ChangeOutcome::Changed)
     }
-    fn on_intent(&mut self, intent: &str, ctx: &mut dyn Context) -> Result<EventOutcome> {
-        if matches!(
-            intent,
-            ACTIVATE_INTENT | NEXT_OBJECT_INTENT | PREVIOUS_OBJECT_INTENT
-        ) {
-            if !self.rendered_actions_available() {
-                return Ok(EventOutcome::Ignore);
-            }
-            match intent {
-                ACTIVATE_INTENT => self.activate(ctx)?,
-                NEXT_OBJECT_INTENT => self.next_object(ctx, 1)?,
-                PREVIOUS_OBJECT_INTENT => self.next_object(ctx, -1)?,
-                _ => unreachable!(),
-            }
-            return Ok(EventOutcome::Handle);
-        }
-        let Some(nav) = NavIntent::from_name(intent) else {
-            return Ok(EventOutcome::Ignore);
+    fn on_intent(&mut self, intent: Intent, ctx: &mut dyn Context) -> Result<()> {
+        let nav = match intent {
+            Intent::Nav(nav) => nav,
+            Intent::Named(_) if !self.rendered_actions_available() => return Ok(()),
+            Intent::Named(ACTIVATE) => return self.activate(ctx),
+            Intent::Named(NEXT_OBJECT) => return self.next_object(ctx, 1),
+            Intent::Named(PREVIOUS_OBJECT) => return self.next_object(ctx, -1),
+            Intent::Named(_) => return Ok(()),
         };
         if self.active == ViewType::Rendered {
             if let Some(nodes) = &self.nodes {
@@ -3540,7 +3528,7 @@ impl Widget for Markdown {
         } else {
             self.scroll_view(ctx, nav.scroll_op())?;
         }
-        Ok(EventOutcome::Handle)
+        Ok(())
     }
     fn semantics(&self, _: &dyn ViewContext) -> Result<WidgetSemantics> {
         Ok(WidgetSemantics {
@@ -3635,12 +3623,9 @@ impl Register for Markdown {
         Confirm::register(setup)?;
         crate::register_styles(setup);
         for (name, description) in [
-            (ACTIVATE_INTENT, "Inspect the selected Rendered object"),
-            (NEXT_OBJECT_INTENT, "Next Rendered object or focus target"),
-            (
-                PREVIOUS_OBJECT_INTENT,
-                "Previous Rendered object or focus target",
-            ),
+            (ACTIVATE, "Inspect the selected Rendered object"),
+            (NEXT_OBJECT, "Next Rendered object or focus target"),
+            (PREVIOUS_OBJECT, "Previous Rendered object or focus target"),
         ] {
             setup.register_intent(IntentSpec::new(name, description)?)?;
         }
