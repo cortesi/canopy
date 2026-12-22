@@ -529,18 +529,19 @@ reads as one surface: an unfocused answer takes the border of an unfocused
 frame, and the focused answer takes the accent. A filled answer keeps its
 face, and its key keeps the key colour.
 
-`Confirm`, `Picker`, and the help overlay are dialogs. `Confirm` also pushes
-`confirm` around its dialog, and its question paints `message`, which resolves
-`confirm/message`. Its answers are an `Answers` row: a centred row of buttons,
-which take the `dialog/button/...` paths. They are solid buttons, unless
-`Confirm::with_look` gives another look; the dialog then takes the rows of that
-look. A question in `Tone::Error` pushes
-`error` after `confirm`, so its frame resolves `error/dialog/frame`,
-`error/dialog/frame/focused`, and `error/dialog/frame/title`. The built-in
-themes give all three the red of the palette on the panel, and make the title
-bold. `Picker` pushes `picker` on its body, inside the dialog, so its list and
-filter keep the `picker/*` paths while its frame takes the shared dialog
-rules.
+`Confirm`, `Picker`, `Prompt`, and the help overlay are dialogs. `Confirm` also
+pushes `confirm` around its dialog, and its question paints `message`, which
+resolves `confirm/message`. Its answers are an `Answers` row: a centred row of
+buttons, which take the `dialog/button/...` paths. They are solid buttons,
+unless `Confirm::with_look` gives another look; the dialog then takes the rows
+of that look. A question in `Tone::Error` pushes `error` after `confirm`, so its
+frame resolves `error/dialog/frame`, `error/dialog/frame/focused`, and
+`error/dialog/frame/title`. The built-in themes give all three the red of the
+palette on the panel, and make the title bold. `Picker` pushes `picker` on its
+body, inside the dialog, so its list and filter keep the `picker/*` paths while
+its frame takes the shared dialog rules. `Prompt` pushes `prompt` around its
+dialog, and its message resolves `prompt/message`. Its field takes the `input/*`
+paths.
 
 ## Columns
 

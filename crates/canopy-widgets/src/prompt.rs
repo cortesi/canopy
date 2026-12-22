@@ -249,7 +249,6 @@ impl Widget for Prompt {
             let body = Container::new(
                 Layout::fill()
                     .direction(Direction::Column)
-                    .gap(MESSAGE_GAP_ROWS)
                     .padding(Edges::symmetric(0, SIDE_PADDING)),
             )
             .with_fill()
@@ -273,8 +272,15 @@ impl Widget for Prompt {
                     .with_wrap_options(WrapOptions::PROSE),
             )?;
             // The field keeps its rows, and the message takes what is left, so
-            // a message too long for the view does not push the field out.
-            ctx.set_layout_override(message, LayoutOverride::fill())?;
+            // a message too long for the view does not push the field out. The
+            // blank rows belong to the message, so they give way with it.
+            ctx.set_layout_override(
+                message,
+                LayoutOverride::fill().padding(Edges {
+                    bottom: MESSAGE_GAP_ROWS,
+                    ..Edges::all(0)
+                }),
+            )?;
             let field = ctx.add_child(
                 body,
                 Input::new("")
@@ -580,6 +586,8 @@ mod tests {
         })?;
         assert!(harness.tbuf().contains_text("old 0"));
         assert_eq!(field(&harness), Some(6), "above the frame and the margin");
+        let above = rows(&harness)[5].replace(['│', '█', ' '], "");
+        assert_eq!(above, "", "the message keeps its blank row");
 
         let text = harness.find_nodes("**/prompt/**/text")?[0];
         harness
@@ -591,6 +599,23 @@ mod tests {
         press(&mut harness, &["Escape"])?;
         open(&mut harness, |request| request.with_message(message("new")))?;
         assert!(harness.tbuf().contains_text("new 0"), "from the first line");
+        Ok(())
+    }
+
+    #[test]
+    fn a_short_view_shows_the_field_and_its_error_before_the_message() -> Result<()> {
+        // The margin and the frame take four rows, so the field has one row
+        // here, and then one more for its error.
+        let mut harness = hosting(30, 5)?;
+        open(&mut harness, |request| {
+            request.with_message("The message.").with_value("taken")
+        })?;
+        assert!(harness.tbuf().contains_text("taken"));
+
+        harness.canopy.set_screen_size(Size::new(30, 6))?;
+        press(&mut harness, &["Enter"])?;
+        assert!(harness.tbuf().contains_text("taken"));
+        assert!(harness.tbuf().contains_text("the name exists"));
         Ok(())
     }
 
