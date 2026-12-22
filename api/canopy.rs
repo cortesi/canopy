@@ -826,8 +826,8 @@ pub trait Widget: Any {
 
     /// Name of the node, which is its segment in paths.
     ///
-    /// The commands that the widget's type registered reach the node under any
-    /// name. The name takes commands only for a type that registered none.
+    /// The name does not decide which commands the node takes: it takes those
+    /// that the widget's type registered, under any name.
     fn name(&self) -> NodeName {}
 
     /// Handle events.
@@ -1429,8 +1429,15 @@ impl Setup {
     /// Register the commands of a widget type under its owner name.
     ///
     /// Every node of this type then takes the commands, whatever the node is
-    /// called. Registering an equivalent definition again is a no-op. A
-    /// conflicting definition is an error and registers nothing.
+    /// called. A node of a type that is not registered takes none, so an
+    /// application registers each type of a generic widget that it mounts, such
+    /// as `Selector<String>` and `Selector<Theme>`. They share the names of
+    /// their commands, and a call runs the command of the type of the node that
+    /// it reaches.
+    ///
+    /// Registering a type again is a no-op. Two types that share a command must
+    /// agree on its owner, name, parameters, result, and documentation. A
+    /// conflict is an error and registers nothing.
     pub fn add_commands<T: 'static + CommandNode>(&mut self) -> crate::error::Result<()>;
 
     /// Install one binding for `input`.
@@ -1612,7 +1619,8 @@ pub mod commands {
 
     /// The CommandNode trait is implemented by widgets to expose commands.
     pub trait CommandNode {
-        /// Return a list of commands for this node, which all name one owner.
+        /// Return a list of commands for this node, which all name one owner and
+        /// have entrypoints that take a widget of this type.
         fn commands() -> &'static [&'static CommandSpec]
         where
             Self: Sized;
@@ -1828,7 +1836,8 @@ pub mod commands {
     /// Command availability from a given focus context.
     #[derive(Clone, Debug)]
     pub struct CommandAvailability {
-        /// Command specification.
+        /// Command specification: the one that the type of the target registered,
+        /// or any of them when no target exists.
         pub spec: &'static CommandSpec,
         /// Resolution if the command has a target, or `None` if no target exists.
         pub resolution: Option<CommandResolution>,
@@ -1880,7 +1889,8 @@ pub mod commands {
             /// Requested command id.
             id: String,
         },
-        /// A command ID was registered with a different specification.
+        /// Two types registered a command ID with different contracts, or one type
+        /// registered it twice.
         #[error("conflicting command definition: {id}")]
         ConflictingCommand {
             /// Conflicting command id.
@@ -1917,6 +1927,20 @@ pub mod commands {
             node: NodeId,
             /// Required owner name.
             expected: String,
+        },
+        /// A node has the name of the command's owner, but the application did not
+        /// register the commands of its widget type.
+        #[error(
+            "node {node:?} is called `{owner}`, but its widget type registered no commands, so it \
+         does not take {id}; `Setup::add_commands` registers a type"
+        )]
+        UnregisteredType {
+            /// Requested command identifier.
+            id: String,
+            /// Node that the call reached.
+            node: NodeId,
+            /// Name of the owner, and of the node.
+            owner: String,
         },
         /// Eligibility changed or the command was already disabled.
         #[error("command {id} is disabled: {reason}")]
@@ -1974,7 +1998,7 @@ pub mod commands {
             /// Error message.
             message: String,
         },
-        /// The command target did not have the registered owner type.
+        /// The entrypoint of a command got a widget of another type than its own.
         #[error("command target type mismatch")]
         TargetTypeMismatch,
         /// Command execution failure.
@@ -2075,7 +2099,11 @@ pub mod commands {
         Value(CommandTypeSpec),
     }
 
-    /// Static metadata for a command.
+    /// The definition of a command by one widget type.
+    ///
+    /// The entrypoints take a widget of that type only. Several types can define
+    /// one command, such as the instances of a generic widget. Their definitions
+    /// then agree on everything but the entrypoints.
     #[derive(Clone, Copy, Debug)]
     pub struct CommandSpec {
         /// Command identifier.
@@ -2083,8 +2111,7 @@ pub mod commands {
         /// Command name.
         pub name: &'static str,
         /// Name of the owner of the command. Dispatch routes the command to a
-        /// node whose widget type registered the commands of this owner, whatever
-        /// the node is called.
+        /// node whose widget type registered it, whatever the node is called.
         pub owner: &'static str,
         /// Parameter specs.
         pub params: &'static [CommandParamSpec],
@@ -2522,6 +2549,9 @@ pub mod error {
         /// An exact node does not own the command.
         #[serde(rename = "wrong_owner")]
         WrongOwner,
+        /// The widget type of the node registered no commands.
+        #[serde(rename = "unregistered_type")]
+        UnregisteredType,
         /// The command is currently disabled.
         #[serde(rename = "command_disabled")]
         DisabledCommand,

@@ -97,8 +97,7 @@ pub struct Node {
 
     /// Node visibility.
     pub(crate) hidden: bool,
-    /// Node name for paths, and for commands when the widget's type
-    /// registered none.
+    /// Node name, which is its segment in paths.
     pub(crate) name: NodeName,
     /// Where the widget is in its lifecycle.
     pub(crate) lifecycle: Lifecycle,

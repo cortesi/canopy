@@ -1,5 +1,5 @@
 use canopy::{
-    ContextExt, Register, ViewContextExt,
+    Context, ContextExt, Register, TypedId, ViewContextExt, Widget,
     error::Result,
     geom::{Point, PointI32, Size},
     input::{key, key::KeyCode, mouse},
@@ -217,6 +217,41 @@ fn palette_and_rules_follow_the_selected_theme() -> Result<()> {
     show_tab(&mut harness, RULES)?;
     assert_on_screen(&harness, "/button/focused/face");
     assert_on_screen(&harness, blue);
+    Ok(())
+}
+
+/// Focus the only widget of type `W`, and return its node.
+fn focus_unique<W: Widget + 'static>(ctx: &mut dyn Context) -> Result<TypedId<W>> {
+    let node = ctx
+        .unique_descendant::<W>(ctx.node_id())?
+        .expect("the widget is mounted");
+    ctx.set_focus(node.into())?;
+    Ok(node)
+}
+
+#[test]
+fn enter_chooses_in_the_sample_selector_and_the_effects_selector() -> Result<()> {
+    let mut harness = setup_harness(Size::new(120, 40))?;
+    show_tab(&mut harness, WIDGETS)?;
+
+    let sample = harness
+        .with_root_widget_context(|_: &mut Stylegym, ctx| focus_unique::<Selector<String>>(ctx))?;
+    press(&mut harness, 'j', 1)?;
+    harness.key(key::KeyCode::Enter)?;
+    harness.with_widget(sample, |selector: &mut Selector<String>| {
+        assert_eq!(selector.chosen().map(String::as_str), Some("Also offered"));
+    });
+    assert_eq!(harness.canopy.notices(), []);
+
+    let effects = harness.with_root_widget_context(|_: &mut Stylegym, ctx| {
+        focus_unique::<Selector<EffectOption>>(ctx)
+    })?;
+    press(&mut harness, 'j', 2)?;
+    harness.key(key::KeyCode::Enter)?;
+    harness.with_widget(effects, |selector: &mut Selector<EffectOption>| {
+        assert_eq!(selector.chosen_index(), Some(2));
+    });
+    assert_eq!(harness.canopy.notices(), []);
     Ok(())
 }
 

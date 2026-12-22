@@ -64,8 +64,15 @@ impl Setup {
     /// Register the commands of a widget type under its owner name.
     ///
     /// Every node of this type then takes the commands, whatever the node is
-    /// called. Registering an equivalent definition again is a no-op. A
-    /// conflicting definition is an error and registers nothing.
+    /// called. A node of a type that is not registered takes none, so an
+    /// application registers each type of a generic widget that it mounts, such
+    /// as `Selector<String>` and `Selector<Theme>`. They share the names of
+    /// their commands, and a call runs the command of the type of the node that
+    /// it reaches.
+    ///
+    /// Registering a type again is a no-op. Two types that share a command must
+    /// agree on its owner, name, parameters, result, and documentation. A
+    /// conflict is an error and registers nothing.
     pub fn add_commands<T: commands::CommandNode + 'static>(&mut self) -> Result<()> {
         Ok(self.canopy.core.commands.add::<T>()?)
     }

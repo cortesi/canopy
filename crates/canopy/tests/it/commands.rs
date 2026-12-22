@@ -2,17 +2,19 @@
 
 #[cfg(test)]
 mod tests {
-    use std::{any::Any, cell::RefCell, collections::BTreeMap};
+    use std::{any::Any, cell::RefCell, collections::BTreeMap, marker::PhantomData};
 
     use canopy::{
-        Canopy, CanopyBuilder, CommandEnum, Context, ContextExt, NodeName, ViewContext, Widget,
+        Canopy, CanopyBuilder, CommandEnum, Context, ContextExt, NodeId, NodeName, Setup, TypedId,
+        ViewContext, ViewContextExt, Widget,
         commands::{
-            ArgValue, CommandArgs, CommandError, CommandResolution, CommandStatus, CommandTarget,
-            FromArgValue, ToArgValue,
+            ArgValue, CommandArgs, CommandError, CommandNode, CommandResolution, CommandStatus,
+            CommandTarget, CommandType, FromArgValue, ToArgValue,
         },
         derive_commands,
-        error::{Error, Result},
+        error::{Error, Result, ScriptErrorKind},
         input::Event,
+        testing::harness::Harness,
     };
 
     /// Run `f` against the root context of an empty application.
@@ -579,5 +581,474 @@ mod tests {
             ctx.dispatch_exact(impostor.into(), &Impostor::call_idle())?;
             Ok(())
         })
+    }
+
+    /// The items of a [`Tray`].
+    trait Item: 'static {
+        /// What the tray holds.
+        const KIND: &'static str;
+        /// How many items the tray holds.
+        const HELD: i64;
+    }
+
+    struct Cup;
+
+    impl Item for Cup {
+        const KIND: &'static str = "cup";
+        const HELD: i64 = 100;
+    }
+
+    struct Plate;
+
+    impl Item for Plate {
+        const KIND: &'static str = "plate";
+        const HELD: i64 = 3;
+    }
+
+    /// A widget that is generic over its items, so each item type is a widget
+    /// type with commands of its own.
+    struct Tray<T> {
+        /// How many items were taken.
+        taken: i64,
+        item: PhantomData<T>,
+    }
+
+    #[derive_commands]
+    impl<T: Item> Tray<T> {
+        fn new() -> Self {
+            Self {
+                taken: 0,
+                item: PhantomData,
+            }
+        }
+
+        fn can_take(&self, _ctx: &dyn ViewContext) -> Result<CommandStatus> {
+            Ok(if self.taken < T::HELD {
+                CommandStatus::Enabled
+            } else {
+                CommandStatus::Disabled(format!("no {} is left", T::KIND))
+            })
+        }
+
+        /// Take items, and return what they are and how many were taken.
+        #[command(enabled = "can_take")]
+        fn take(&mut self, count: i64) -> String {
+            self.taken += count;
+            format!("{} {}", T::KIND, self.taken)
+        }
+    }
+
+    impl<T: Item> Widget for Tray<T> {
+        fn name(&self) -> NodeName {
+            NodeName::convert("tray")
+        }
+
+        fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
+            true
+        }
+    }
+
+    /// Register the commands of a tray of cups and a tray of plates.
+    fn add_trays(setup: &mut Setup) -> Result<()> {
+        setup.add_commands::<Tray<Cup>>()?;
+        setup.add_commands::<Tray<Plate>>()
+    }
+
+    /// Return how many items were taken from the tray at `node`.
+    fn taken<T: Item>(app: &Canopy, node: TypedId<Tray<T>>) -> Result<i64> {
+        app.with_root_view(|ctx| ctx.with_widget(node, |tray: &Tray<T>| Ok(tray.taken)))
+    }
+
+    #[test]
+    fn each_item_type_of_a_widget_takes_its_own_commands() -> Result<()> {
+        let mut app = CanopyBuilder::new().configure(add_trays).build()?;
+        let (cups, plates) = app.with_root_context(|ctx| {
+            let cups = ctx.add_child(ctx.node_id(), Tray::<Cup>::new())?;
+            let plates = ctx.add_child(ctx.node_id(), Tray::<Plate>::new())?;
+            ctx.set_focus(plates.into())?;
+            Ok((cups, plates))
+        })?;
+        let (cups, plates) = (NodeId::from(cups), NodeId::from(plates));
+        // The types share one identifier and one contract.
+        assert_eq!(Tray::<Cup>::call_take(1), Tray::<Plate>::call_take(1));
+        let call = Tray::<Cup>::call_take(1);
+        for (target, node, taken) in [
+            (CommandTarget::Exact(cups), cups, "cup 1"),
+            (CommandTarget::Exact(plates), plates, "plate 1"),
+            (CommandTarget::From(cups), cups, "cup 2"),
+            (CommandTarget::From(plates), plates, "plate 2"),
+            // The search meets the cups first.
+            (CommandTarget::From(app.root_id()), cups, "cup 3"),
+            (CommandTarget::Focus, plates, "plate 3"),
+        ] {
+            let availability = app.command_availability(target)?;
+            let listed = availability
+                .iter()
+                .find(|entry| entry.spec.id == call.id)
+                .expect("the command is listed");
+            assert_eq!(
+                listed.resolution.map(CommandResolution::target),
+                Some(node),
+                "{target:?}"
+            );
+            assert_eq!(listed.status, Some(CommandStatus::Enabled), "{target:?}");
+            let result =
+                app.with_root_context(|ctx| Ok(ctx.dispatch(&call.clone().with_target(target))?))?;
+            assert_eq!(result, ArgValue::String(taken.into()), "{target:?}");
+        }
+
+        // Each type judges its own state.
+        app.with_root_context(|ctx| {
+            let exact = |node| call.clone().with_target(CommandTarget::Exact(node));
+            assert_eq!(ctx.command_status(&exact(cups))?, CommandStatus::Enabled);
+            assert_eq!(
+                ctx.command_status(&exact(plates))?,
+                CommandStatus::Disabled("no plate is left".into())
+            );
+            assert!(matches!(
+                ctx.dispatch(&exact(plates)),
+                Err(CommandError::Disabled { reason, .. }) if reason == "no plate is left"
+            ));
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    #[test]
+    fn posts_bindings_and_scripts_reach_each_item_type_of_a_widget() -> Result<()> {
+        let mut harness = Harness::builder(Tray::<Cup>::new())
+            .configure(add_trays)
+            .script(
+                "trays",
+                r#"
+                canopy.keymap({
+                    path = "tray",
+                    { key = "t", description = "Take one", action = command.tray.take(1) },
+                    {
+                        key = "u",
+                        description = "Take one from a script",
+                        action = function()
+                            tray.take(1)
+                        end,
+                    },
+                })
+                "#,
+            )
+            .size(10, 4)
+            .build()?;
+        let (cups, plates) = harness.canopy.with_root_context(|ctx| {
+            let cups = ctx.add_child(ctx.node_id(), Tray::<Cup>::new())?;
+            let plates = ctx.add_child(ctx.node_id(), Tray::<Plate>::new())?;
+            Ok((cups, plates))
+        })?;
+        for node in [cups.into(), plates.into()] {
+            harness.canopy.with_root_context(|ctx| {
+                ctx.set_focus(node)?;
+                ctx.post(&Tray::<Cup>::call_take(1).with_target(CommandTarget::Exact(node)))
+            })?;
+            harness.key('t')?;
+        }
+        assert_eq!(taken(&harness.canopy, cups)?, 2);
+        assert_eq!(taken(&harness.canopy, plates)?, 2);
+
+        harness.canopy.with_root_context(|ctx| {
+            ctx.set_focus(plates.into())?;
+            Ok(())
+        })?;
+        harness.key('u')?;
+        assert_eq!(taken(&harness.canopy, plates)?, 3);
+        assert_eq!(harness.canopy.notices(), []);
+
+        let results = harness.canopy.eval_script(
+            r#"
+            local trays = canopy.find_nodes("*/tray")
+            local cups = trays[1]
+            return {
+                canopy.call_exact(cups, "tray::take", 1),
+                canopy.call_from(cups, "tray::take", 1),
+                canopy.call_named("tray::take", { count = 1 }, { kind = "exact", node = cups }),
+            }
+            "#,
+        )?;
+        assert_eq!(
+            results,
+            ArgValue::Array(
+                ["cup 3", "cup 4", "cup 5"]
+                    .map(|taken| ArgValue::String(taken.into()))
+                    .into()
+            )
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_widget_of_an_unregistered_type_takes_no_command() -> Result<()> {
+        let mut app = CanopyBuilder::new()
+            .configure(|setup| setup.add_commands::<Tray<Cup>>())
+            .build()?;
+        let call = Tray::<Cup>::call_take(1);
+        let plates =
+            app.with_root_context(|ctx| ctx.add_child(ctx.node_id(), Tray::<Plate>::new()))?;
+        // The node has the name of the owner, but no definition of the command
+        // takes its widget.
+        for target in [
+            CommandTarget::Exact(plates.into()),
+            CommandTarget::From(app.root_id()),
+        ] {
+            let call = call.clone().with_target(target);
+            let error = app
+                .with_root_context(|ctx| Ok(ctx.dispatch(&call)))?
+                .unwrap_err();
+            assert!(
+                matches!(error, CommandError::UnregisteredType { node, .. } if node == plates.into()),
+                "{target:?}: {error}"
+            );
+            assert!(error.to_string().contains("registered no commands"));
+            assert_eq!(
+                app.with_root_view(|ctx| ctx.command_status(&call))?,
+                CommandStatus::Disabled(error.to_string())
+            );
+        }
+        let error = app
+            .eval_script(r#"return tray.take(1)"#)
+            .expect_err("no tray takes the command");
+        assert!(matches!(
+            error,
+            Error::ScriptStructured {
+                kind: ScriptErrorKind::UnregisteredType,
+                ..
+            }
+        ));
+        assert_eq!(
+            app.eval_script(r#"return canopy.target("tray")"#)?,
+            ArgValue::Null
+        );
+
+        // A search passes it, and ends at a tray that takes the command.
+        app.with_root_context(|ctx| {
+            ctx.add_child(ctx.node_id(), Tray::<Cup>::new())?;
+            assert_eq!(ctx.dispatch(&call)?, ArgValue::String("cup 1".into()));
+            Ok(())
+        })?;
+        assert_eq!(taken(&app, plates)?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_binding_passes_a_widget_of_an_unregistered_type() -> Result<()> {
+        let script = r#"
+            canopy.keymap({
+                path = "tray",
+                { key = "t", description = "Take one", action = command.tray.take(1) },
+            })
+            "#;
+        let mut harness = Harness::builder(Tray::<Cup>::new())
+            .configure(|setup| setup.add_commands::<Tray<Cup>>())
+            .script("trays", script)
+            .size(10, 4)
+            .build()?;
+        let plates = harness.canopy.with_root_context(|ctx| {
+            let plates = ctx.add_child(ctx.node_id(), Tray::<Plate>::new())?;
+            ctx.set_focus(plates.into())?;
+            Ok(plates)
+        })?;
+        // The binding matches at the plates, and its command goes to the cups.
+        harness.key('t')?;
+        assert_eq!(taken(&harness.canopy, plates)?, 0);
+        harness.with_root_widget(|cups: &mut Tray<Cup>| assert_eq!(cups.taken, 1));
+
+        // With no other tray, the binding is dormant and the key does nothing.
+        let mut harness = Harness::builder(Tray::<Plate>::new())
+            .configure(|setup| setup.add_commands::<Tray<Cup>>())
+            .script("trays", script)
+            .size(10, 4)
+            .build()?;
+        harness.key('t')?;
+        harness.with_root_widget(|plates: &mut Tray<Plate>| assert_eq!(plates.taken, 0));
+        assert_eq!(harness.canopy.notices(), []);
+        Ok(())
+    }
+
+    /// A widget with a number, which each number type decodes for itself.
+    struct Meter<N> {
+        value: Option<N>,
+    }
+
+    #[derive_commands]
+    impl<N: CommandType + FromArgValue + ToArgValue + Copy + 'static> Meter<N> {
+        /// Set the number.
+        #[command]
+        fn set(&mut self, value: N) {
+            self.value = Some(value);
+        }
+    }
+
+    impl<N: 'static> Widget for Meter<N> {
+        fn name(&self) -> NodeName {
+            NodeName::convert("meter")
+        }
+    }
+
+    #[test]
+    fn an_argument_converts_as_the_type_of_the_target_takes_it() -> Result<()> {
+        let mut app = CanopyBuilder::new()
+            .configure(|setup| {
+                setup.add_commands::<Meter<u8>>()?;
+                setup.add_commands::<Meter<u32>>()
+            })
+            .build()?;
+        let (small, large) = app.with_root_context(|ctx| {
+            let small = ctx.add_child(ctx.node_id(), Meter::<u8> { value: None })?;
+            let large = ctx.add_child(ctx.node_id(), Meter::<u32> { value: None })?;
+            Ok((small, large))
+        })?;
+        let call = Meter::<u32>::call_set(300);
+        app.with_root_context(|ctx| {
+            let exact = |node| call.clone().with_target(CommandTarget::Exact(node));
+            ctx.dispatch(&exact(large.into()))?;
+            assert!(matches!(
+                ctx.dispatch(&exact(small.into())),
+                Err(CommandError::Conversion { .. })
+            ));
+            ctx.post(&exact(large.into()))?;
+            assert!(matches!(
+                ctx.post(&exact(small.into())),
+                Err(Error::Command(CommandError::Conversion { .. }))
+            ));
+            ctx.with_widget(large, |meter: &Meter<u32>| {
+                assert_eq!(meter.value, Some(300));
+                Ok(())
+            })
+        })?;
+
+        // A constructor has no target yet, so it takes what any type takes.
+        app.eval_script(r#"command.meter.set(300)"#)?;
+        let error = app
+            .eval_script(r#"command.meter.set(-1)"#)
+            .expect_err("no meter takes a negative number");
+        assert!(matches!(
+            error,
+            Error::ScriptStructured {
+                kind: ScriptErrorKind::Conversion,
+                ..
+            }
+        ));
+        Ok(())
+    }
+
+    /// Trays whose commands do not agree with those of the generic one.
+    mod other {
+        use canopy::{Widget, derive_commands};
+
+        /// Takes a float.
+        pub mod parameter {
+            use super::*;
+
+            pub struct Tray;
+
+            #[derive_commands]
+            impl Tray {
+                /// Take items, and return what they are and how many were
+                /// taken.
+                #[command]
+                fn take(&self, count: f64) -> String {
+                    count.to_string()
+                }
+            }
+
+            impl Widget for Tray {}
+        }
+
+        /// Returns nothing.
+        pub mod result {
+            use super::*;
+
+            pub struct Tray;
+
+            #[derive_commands]
+            impl Tray {
+                /// Take items, and return what they are and how many were
+                /// taken.
+                #[command]
+                fn take(&self, _count: i64) {}
+            }
+
+            impl Widget for Tray {}
+        }
+
+        /// Documents the command in other words, and has one more.
+        pub mod documentation {
+            use super::*;
+
+            pub struct Tray;
+
+            #[derive_commands]
+            impl Tray {
+                /// Fill the tray.
+                #[command]
+                fn fill(&self) {}
+
+                /// Take from this tray.
+                #[command]
+                fn take(&self, count: i64) -> String {
+                    count.to_string()
+                }
+            }
+
+            impl Widget for Tray {}
+        }
+    }
+
+    #[test]
+    fn types_that_share_a_command_must_agree_on_its_contract() -> Result<()> {
+        /// Build an application with the commands of a tray of cups and of `T`.
+        fn build_with<T: CommandNode + 'static>() -> Result<Canopy> {
+            CanopyBuilder::new()
+                .configure(|setup| {
+                    setup.add_commands::<Tray<Cup>>()?;
+                    setup.add_commands::<T>()
+                })
+                .build()
+        }
+
+        build_with::<Tray<Cup>>()?;
+        build_with::<Tray<Plate>>()?;
+        for refused in [
+            build_with::<other::parameter::Tray>(),
+            build_with::<other::result::Tray>(),
+            build_with::<other::documentation::Tray>(),
+        ] {
+            assert!(matches!(
+                refused.err(),
+                Some(Error::Command(CommandError::ConflictingCommand { id })) if id == "tray::take"
+            ));
+        }
+
+        // A refused type registers none of its commands.
+        let mut app = CanopyBuilder::new()
+            .configure(|setup| {
+                setup.add_commands::<Tray<Cup>>()?;
+                setup
+                    .add_commands::<other::documentation::Tray>()
+                    .expect_err("the documentation differs");
+                Ok(())
+            })
+            .build()?;
+        let commands = app.command_availability(CommandTarget::Focus)?;
+        assert_eq!(
+            commands
+                .iter()
+                .map(|entry| entry.spec.id.0)
+                .collect::<Vec<_>>(),
+            ["tray::take"]
+        );
+        let error = app
+            .with_root_context(|ctx| {
+                let refused = ctx.add_child(ctx.node_id(), other::documentation::Tray)?;
+                Ok(ctx.dispatch_exact(refused.into(), &Tray::<Cup>::call_take(1)))
+            })?
+            .unwrap_err();
+        assert!(matches!(error, CommandError::UnregisteredType { .. }));
+        Ok(())
     }
 }

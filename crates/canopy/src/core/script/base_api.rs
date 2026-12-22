@@ -2424,14 +2424,18 @@ pub(super) fn build_command_module(commands: &CommandSet) -> Result<Arc<dyn Nati
                 field = field.doc(documentation);
             }
             fields.push(field);
+            let checks = commands.checks(spec);
             builder.borrowed_function(
                 spec.name,
                 Binding::hidden(hidden.clone()),
                 move |scope: &Scope<'_>, args: MultiValue<'_>| {
                     let values = values_to_args(scope, args.into_vec())?;
                     let args = commands::CommandArgs::Positional(values);
-                    (spec.check)(&args)
-                        .map_err(|err| RuntimeError::from(error::Error::from(err)))?;
+                    // The call has no target yet, so it is wrong only when
+                    // no type takes its arguments.
+                    if !checks.iter().any(|check| check(&args).is_ok()) {
+                        (spec.check)(&args).map_err(error::Error::from)?;
+                    }
                     let call = ScriptCommandCall(spec.call_with(args));
                     Ok(MultiValue::one(ScopedValue::Userdata(
                         scope.create_userdata(call)?,

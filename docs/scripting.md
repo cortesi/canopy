@@ -88,8 +88,13 @@ unwinds.
 
 A command is a typed operation that a widget type owns. A node takes the
 commands that its widget type registered, whatever the node is called: an input
-named `find_field` still takes `input.left()`. Luau reaches a command in two
-forms:
+named `find_field` still takes `input.left()`. The types of a generic widget
+share their commands: `selector.choose()` acts on the selector that it reaches,
+whatever its items are. An application registers each type that it mounts. A
+call that reaches only a widget of an unregistered type fails with the kind
+`unregistered_type`.
+
+Luau reaches a command in two forms:
 
 - `owner.command(...)` runs the command now. It dispatches from the script
   origin, which is the root for a top-level evaluation and the route node for

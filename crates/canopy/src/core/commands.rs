@@ -2,7 +2,7 @@ use std::{
     any::{Any, TypeId, type_name},
     collections::{BTreeMap, HashMap, HashSet},
     error::Error as StdError,
-    fmt, ptr,
+    fmt,
 };
 
 pub use ruau::declaration;
@@ -838,7 +838,11 @@ pub type InvokeFn = fn(
 /// command's invoke function. It needs no target, context, or call.
 pub type CheckFn = fn(args: &CommandArgs) -> Result<(), CommandError>;
 
-/// Static metadata for a command.
+/// The definition of a command by one widget type.
+///
+/// The entrypoints take a widget of that type only. Several types can define
+/// one command, such as the instances of a generic widget. Their definitions
+/// then agree on everything but the entrypoints.
 #[derive(Clone, Copy, Debug)]
 pub struct CommandSpec {
     /// Command identifier.
@@ -846,8 +850,7 @@ pub struct CommandSpec {
     /// Command name.
     pub name: &'static str,
     /// Name of the owner of the command. Dispatch routes the command to a
-    /// node whose widget type registered the commands of this owner, whatever
-    /// the node is called.
+    /// node whose widget type registered it, whatever the node is called.
     pub owner: &'static str,
     /// Parameter specs.
     pub params: &'static [CommandParamSpec],
@@ -886,7 +889,8 @@ pub enum CommandResolution {
 /// Command availability from a given focus context.
 #[derive(Clone, Debug)]
 pub struct CommandAvailability {
-    /// Command specification.
+    /// Command specification: the one that the type of the target registered,
+    /// or any of them when no target exists.
     pub spec: &'static CommandSpec,
     /// Resolution if the command has a target, or `None` if no target exists.
     pub resolution: Option<CommandResolution>,
@@ -905,7 +909,20 @@ impl CommandResolution {
     }
 }
 
+/// A command that has a target.
+#[derive(Clone, Copy)]
+struct ResolvedCommand {
+    /// Where the command goes.
+    resolution: CommandResolution,
+    /// The definition that the type of the target registered, so its
+    /// entrypoints take the widget of the target.
+    spec: &'static CommandSpec,
+}
+
 /// Resolves command targets relative to a starting node.
+///
+/// A node takes the commands that its widget type registered, whatever the node
+/// is called. A node whose type registered none is never a target.
 pub(crate) struct CommandResolver<'a> {
     /// Core tree and command registry.
     core: &'a Core,
@@ -929,39 +946,49 @@ impl<'a> CommandResolver<'a> {
         }
     }
 
-    /// Resolve a command specification to the target dispatch would use.
-    pub(crate) fn resolve(&self, spec: &CommandSpec) -> Option<CommandResolution> {
-        if let CommandTarget::Exact(node) = self.target {
-            return self
-                .core
-                .nodes
-                .get(node)
-                .is_some_and(|node| self.owns(node, spec.owner))
-                .then_some(CommandResolution::Exact { target: node });
-        }
-        self.resolve_owner(spec.owner)
+    /// Return whether a command has a target that dispatch would use.
+    pub(crate) fn has_target(&self, command: &CommandSpec) -> bool {
+        self.resolve(command).is_some()
     }
 
-    /// Return whether `node` takes the commands of `owner`.
-    ///
-    /// A node takes the commands that its widget type registered, whatever the
-    /// node is called. The name of a node decides only when its type
-    /// registered none.
-    fn owns(&self, node: &Node, owner: &str) -> bool {
-        match self.core.commands.owner_of(node.widget_type) {
-            Some(registered) => registered == owner,
-            None => node.name == owner,
-        }
+    /// Resolve a command to the target dispatch would use, and to the
+    /// definition that the type of the target registered.
+    fn resolve(&self, command: &CommandSpec) -> Option<ResolvedCommand> {
+        let commands = &self.core.commands;
+        self.find(|node| commands.definition(node.widget_type, command))
+            .map(|(resolution, spec)| ResolvedCommand { resolution, spec })
     }
 
-    /// Resolve a command owner with subtree targets preferred over ancestors.
-    ///
-    /// A hidden node, and everything under it, takes no commands: a widget
-    /// the user cannot see offers nothing to act on. So a command whose only
-    /// owner is hidden has no target, and a binding to it is dormant until the
-    /// owner shows. An exact target names its node outright and is resolved
-    /// by [`Self::resolve`] whether or not the node shows.
+    /// Resolve the node that takes the commands of `owner`.
     pub(crate) fn resolve_owner(&self, owner: &str) -> Option<CommandResolution> {
+        let commands = &self.core.commands;
+        self.find(|node| (commands.owner_of(node.widget_type) == Some(owner)).then_some(()))
+            .map(|(resolution, ())| resolution)
+    }
+
+    /// Return a node that has the name of `owner` and whose type registered no
+    /// commands, where the target policy looks for a target.
+    fn unregistered(&self, owner: &str) -> Option<NodeId> {
+        let commands = &self.core.commands;
+        self.find(|node| {
+            (node.name == owner && commands.owner_of(node.widget_type).is_none()).then_some(())
+        })
+        .map(|(resolution, ())| resolution.target())
+    }
+
+    /// Return the first node that `accept` takes under the target policy, with
+    /// what it took. A search prefers the subtree over the ancestors.
+    ///
+    /// A search skips a hidden node, and everything under it: a widget the
+    /// user cannot see offers nothing to act on. So a command whose only
+    /// owner is hidden has no target, and a binding to it is dormant until the
+    /// owner shows. An exact target names its node outright, whether or not
+    /// the node shows.
+    fn find<T>(&self, accept: impl Fn(&Node) -> Option<T>) -> Option<(CommandResolution, T)> {
+        if let CommandTarget::Exact(target) = self.target {
+            let taken = accept(self.core.nodes.get(target)?)?;
+            return Some((CommandResolution::Exact { target }, taken));
+        }
         if !self.core.nodes.contains_key(self.start) {
             return None;
         }
@@ -972,8 +999,8 @@ impl<'a> CommandResolver<'a> {
             if node.hidden {
                 continue;
             }
-            if self.owns(node, owner) {
-                return Some(CommandResolution::Subtree { target: node_id });
+            if let Some(taken) = accept(node) {
+                return Some((CommandResolution::Subtree { target: node_id }, taken));
             }
             for child in node.children.iter().rev() {
                 stack.push(*child);
@@ -983,8 +1010,10 @@ impl<'a> CommandResolver<'a> {
         let mut current = self.core.nodes[self.start].parent;
         while let Some(node_id) = current {
             let node = &self.core.nodes[node_id];
-            if !node.hidden && self.owns(node, owner) {
-                return Some(CommandResolution::Ancestor { target: node_id });
+            if !node.hidden
+                && let Some(taken) = accept(node)
+            {
+                return Some((CommandResolution::Ancestor { target: node_id }, taken));
             }
             current = node.parent;
         }
@@ -1010,14 +1039,14 @@ impl<'a> CommandResolver<'a> {
         spec: &'static CommandSpec,
         args: &CommandArgs,
     ) -> CoreResult<CommandAvailability> {
-        let resolution = self.resolve(spec);
-        let status = match resolution {
-            Some(resolution) => Some(status_at(self.core, spec, resolution, args)?),
+        let resolved = self.resolve(spec);
+        let status = match resolved {
+            Some(resolved) => Some(status_at(self.core, resolved, args)?),
             None => None,
         };
         Ok(CommandAvailability {
-            spec,
-            resolution,
+            spec: resolved.map_or(spec, |resolved| resolved.spec),
+            resolution: resolved.map(|resolved| resolved.resolution),
             status,
             missing_requirements: missing_requirements(self.core, spec),
         })
@@ -1026,28 +1055,25 @@ impl<'a> CommandResolver<'a> {
 
 /// The CommandNode trait is implemented by widgets to expose commands.
 pub trait CommandNode {
-    /// Return a list of commands for this node, which all name one owner.
+    /// Return a list of commands for this node, which all name one owner and
+    /// have entrypoints that take a widget of this type.
     fn commands() -> &'static [&'static CommandSpec]
     where
         Self: Sized;
 }
 
 impl CommandSpec {
-    /// Return whether two specifications define the same command contract.
-    fn equivalent(&self, other: &Self) -> bool {
+    /// Return whether two definitions agree on the contract of a command:
+    /// everything that a caller, a script, or a listing reads. The entrypoints,
+    /// the eligibility hook included, belong to the type that each definition
+    /// is for, and do not count.
+    fn agrees(&self, other: &Self) -> bool {
         self.id == other.id
             && self.name == other.name
             && self.owner == other.owner
             && self.params == other.params
             && self.ret == other.ret
             && self.doc == other.doc
-            && ptr::fn_addr_eq(self.invoke, other.invoke)
-            && ptr::fn_addr_eq(self.check, other.check)
-            && match (self.status, other.status) {
-                (Some(a), Some(b)) => ptr::fn_addr_eq(a, b),
-                (None, None) => true,
-                _ => false,
-            }
     }
 
     /// Build a call to this command with no arguments.
@@ -1065,23 +1091,29 @@ impl CommandSpec {
     }
 }
 
-/// Collection of available commands keyed by id, with the owner that each
-/// widget type registered.
+/// The commands that widget types registered.
+///
+/// Several types can register one command, such as the instances of a generic
+/// widget. The set then holds one contract for the command, on which they all
+/// agree, and the definition of each type.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CommandSet {
-    /// Registry of command specs by id.
-    commands: BTreeMap<&'static str, &'static CommandSpec>,
-    /// Owner of the commands of each widget type that registered some.
-    owners: foldhash::HashMap<TypeId, &'static str>,
+    /// Contract of each command by id: the definition that came first. Its
+    /// entrypoints take one widget type only, so a call never runs them from
+    /// here, but takes the definition of the type that it reaches.
+    contracts: BTreeMap<&'static str, &'static CommandSpec>,
+    /// Definitions of each widget type that registered some. A list is never
+    /// empty, and its definitions all name one owner.
+    types: foldhash::HashMap<TypeId, &'static [&'static CommandSpec]>,
 }
 
 impl CommandSet {
-    /// Add the commands of a widget type atomically, and record their owner
-    /// as the type's.
+    /// Add the commands of a widget type atomically.
     ///
-    /// Repeating an equivalent definition is idempotent. A conflicting or
-    /// invalid definition, or a type whose commands name several owners,
-    /// leaves the set unchanged.
+    /// Another type can have registered a command already, when the two
+    /// definitions agree on its contract. A repeated type is a no-op. A
+    /// conflicting or invalid definition, or a type whose commands name
+    /// several owners, leaves the set unchanged.
     pub fn add<T: CommandNode + 'static>(&mut self) -> Result<(), CommandError> {
         let specs = T::commands();
         let Some(first) = specs.first() else {
@@ -1096,60 +1128,76 @@ impl CommandSet {
                 ),
             });
         }
-        self.add_specs(specs)?;
-        self.owners.insert(TypeId::of::<T>(), first.owner);
+        self.check_specs(specs)?;
+        for spec in specs {
+            self.contracts.entry(spec.id.0).or_insert(spec);
+        }
+        self.types.insert(TypeId::of::<T>(), specs);
         Ok(())
     }
 
     /// Return the owner of the commands that a widget type registered, or
     /// `None` for a type that registered none.
     fn owner_of(&self, widget_type: TypeId) -> Option<&'static str> {
-        self.owners.get(&widget_type).copied()
+        self.types.get(&widget_type).map(|specs| specs[0].owner)
     }
 
-    /// Add a command batch atomically.
+    /// Return the definition of `command` that a widget type registered.
+    fn definition(
+        &self,
+        widget_type: TypeId,
+        command: &CommandSpec,
+    ) -> Option<&'static CommandSpec> {
+        let specs = *self.types.get(&widget_type)?;
+        if specs[0].owner != command.owner {
+            return None;
+        }
+        specs.iter().copied().find(|spec| spec.id == command.id)
+    }
+
+    /// Return the argument checks of the types that registered `command`.
     ///
-    /// Repeating an equivalent definition is idempotent. A conflicting
-    /// definition or invalid batch leaves the set unchanged.
-    fn add_specs(&mut self, specs: &'static [&'static CommandSpec]) -> Result<(), CommandError> {
-        let mut batch = HashMap::with_capacity(specs.len());
+    /// The types agree on the parameters, but the conversion of a generic one
+    /// can differ: one type takes a `u32` where another takes a `u64`.
+    pub(crate) fn checks(&self, command: &CommandSpec) -> Vec<CheckFn> {
+        self.types
+            .keys()
+            .filter_map(|widget_type| self.definition(*widget_type, command))
+            .map(|spec| spec.check)
+            .collect()
+    }
+
+    /// Check each command of one widget type, and check that it agrees with
+    /// the contract that the set holds.
+    fn check_specs(&self, specs: &[&'static CommandSpec]) -> Result<(), CommandError> {
+        let mut ids = HashSet::with_capacity(specs.len());
         for spec in specs {
             validate_command_spec(spec)?;
-            if let Some(previous) = batch.insert(spec.id.0, *spec)
-                && !previous.equivalent(spec)
-            {
+            let agrees = self.get(spec.id.0).is_none_or(|known| known.agrees(spec));
+            if !agrees || !ids.insert(spec.id) {
                 return Err(CommandError::ConflictingCommand {
                     id: spec.id.0.to_string(),
                 });
             }
-            if let Some(previous) = self.commands.get(spec.id.0)
-                && !previous.equivalent(spec)
-            {
-                return Err(CommandError::ConflictingCommand {
-                    id: spec.id.0.to_string(),
-                });
-            }
-        }
-        for (id, spec) in batch {
-            self.commands.entry(id).or_insert(spec);
         }
         Ok(())
     }
 
-    /// Get a command by id.
+    /// Get the contract of a command by id.
     pub fn get(&self, id: &str) -> Option<&'static CommandSpec> {
-        self.commands.get(id).copied()
+        self.contracts.get(id).copied()
     }
 
-    /// Get a command by id, or fail with [`CommandError::UnknownCommand`].
+    /// Get the contract of a command by id, or fail with
+    /// [`CommandError::UnknownCommand`].
     pub(crate) fn require(&self, id: &str) -> Result<&'static CommandSpec, CommandError> {
         self.get(id)
             .ok_or_else(|| CommandError::UnknownCommand { id: id.to_string() })
     }
 
-    /// Iterate over all command specs.
+    /// Iterate over the contracts of all commands.
     pub fn iter(&self) -> impl Iterator<Item = (&'static str, &'static CommandSpec)> + '_ {
-        self.commands.iter().map(|(k, v)| (*k, *v))
+        self.contracts.iter().map(|(k, v)| (*k, *v))
     }
 }
 
@@ -1183,7 +1231,8 @@ pub enum CommandError {
         id: String,
     },
 
-    /// A command ID was registered with a different specification.
+    /// Two types registered a command ID with different contracts, or one type
+    /// registered it twice.
     #[error("conflicting command definition: {id}")]
     ConflictingCommand {
         /// Conflicting command id.
@@ -1225,6 +1274,22 @@ pub enum CommandError {
         /// Required owner name.
         expected: String,
     },
+
+    /// A node has the name of the command's owner, but the application did not
+    /// register the commands of its widget type.
+    #[error(
+        "node {node:?} is called `{owner}`, but its widget type registered no commands, so it \
+         does not take {id}; `Setup::add_commands` registers a type"
+    )]
+    UnregisteredType {
+        /// Requested command identifier.
+        id: String,
+        /// Node that the call reached.
+        node: NodeId,
+        /// Name of the owner, and of the node.
+        owner: String,
+    },
+
     /// Eligibility changed or the command was already disabled.
     #[error("command {id} is disabled: {reason}")]
     Disabled {
@@ -1287,7 +1352,7 @@ pub enum CommandError {
         message: String,
     },
 
-    /// The command target did not have the registered owner type.
+    /// The entrypoint of a command got a widget of another type than its own.
     #[error("command target type mismatch")]
     TargetTypeMismatch,
 
@@ -1306,6 +1371,7 @@ impl CommandError {
             Self::NoTarget { .. } => ScriptErrorKind::NoTarget,
             Self::InvalidNode { .. } => ScriptErrorKind::InvalidNode,
             Self::WrongOwner { .. } => ScriptErrorKind::WrongOwner,
+            Self::UnregisteredType { .. } => ScriptErrorKind::UnregisteredType,
             Self::Disabled { .. } => ScriptErrorKind::DisabledCommand,
             Self::ArityMismatch { .. } => ScriptErrorKind::ArityMismatch,
             Self::MissingNamedArg { .. } => ScriptErrorKind::MissingNamedArgument,
@@ -1481,20 +1547,21 @@ pub(crate) fn dispatch(
 
 /// Resolve and check a call that runs later, as [`dispatch`] would now.
 ///
-/// The command must exist, its arguments must convert, its node arguments
-/// must be live, and its target must resolve. A call without a target
-/// resolves from `origin`. The command's status is not read, because its
-/// owner can still be borrowed.
+/// The command must exist, its node arguments must be live, its target must
+/// resolve, and its arguments must convert as the type of the target takes
+/// them. A call without a target resolves from `origin`. The command's status
+/// is not read, because its owner can still be borrowed.
 pub(crate) fn resolve_posted(
     core: &Core,
     origin: NodeId,
     call: &CommandCall,
 ) -> Result<NodeId, CommandError> {
-    let spec = core.commands.require(call.id.0)?;
-    (spec.check)(&call.args)?;
+    let command = core.commands.require(call.id.0)?;
     validate_node_args(core, &call.args)?;
     let resolver = CommandResolver::for_target(core, call.target_or(origin));
-    Ok(checked_resolution(&resolver, spec)?.target())
+    let resolved = checked_resolution(&resolver, command)?;
+    (resolved.spec.check)(&call.args)?;
+    Ok(resolved.resolution.target())
 }
 
 /// Invoke one command inside an established completion boundary.
@@ -1503,31 +1570,39 @@ fn dispatch_inner(
     target: CommandTarget,
     call: &CommandCall,
 ) -> Result<ArgValue, CommandError> {
-    let spec = core.commands.require(call.id.0)?;
+    let command = core.commands.require(call.id.0)?;
     validate_node_args(core, &call.args)?;
-    let resolution = checked_resolution(&CommandResolver::for_target(core, target), spec)?;
-    dispatch_on_node(core, resolution.target(), spec, &call.args)
+    let resolved = checked_resolution(&CommandResolver::for_target(core, target), command)?;
+    dispatch_resolved(core, resolved, &call.args)
 }
 
-/// Reject stale and wrong exact owners before invocation or inspection.
+/// Resolve a command, or say why it has no target: a stale start, a widget
+/// whose type is not registered, a wrong exact owner, or no owner at all.
 fn checked_resolution(
     resolver: &CommandResolver<'_>,
-    spec: &CommandSpec,
-) -> Result<CommandResolution, CommandError> {
+    command: &CommandSpec,
+) -> Result<ResolvedCommand, CommandError> {
     if !resolver.core.nodes.contains_key(resolver.start) {
         return Err(CommandError::InvalidNode { id: resolver.start });
     }
-    resolver.resolve(spec).ok_or_else(|| match resolver.target {
-        CommandTarget::Exact(node) => CommandError::WrongOwner {
-            id: spec.id.0.to_string(),
-            node,
-            expected: spec.owner.to_string(),
+    if let Some(resolved) = resolver.resolve(command) {
+        return Ok(resolved);
+    }
+    let id = command.id.0.to_string();
+    let owner = command.owner.to_string();
+    Err(
+        match (resolver.unregistered(command.owner), resolver.target) {
+            (Some(node), _) => CommandError::UnregisteredType { id, node, owner },
+            (None, CommandTarget::Exact(node)) => CommandError::WrongOwner {
+                id,
+                node,
+                expected: owner,
+            },
+            (None, CommandTarget::From(_) | CommandTarget::Focus) => {
+                CommandError::NoTarget { id, owner }
+            }
         },
-        _ => CommandError::NoTarget {
-            id: spec.id.0.to_string(),
-            owner: spec.owner.to_string(),
-        },
-    })
+    )
 }
 
 /// Report an unavailable call target as disabled without hiding hook
@@ -1537,30 +1612,28 @@ pub(crate) fn command_status(
     origin: NodeId,
     call: &CommandCall,
 ) -> CoreResult<CommandStatus> {
-    let spec = match core.commands.require(call.id.0) {
-        Ok(spec) => spec,
-        Err(error) => return Ok(CommandStatus::Disabled(error.to_string())),
-    };
-    let target = call.target_or(origin);
-    let resolution = match checked_resolution(&CommandResolver::for_target(core, target), spec) {
-        Ok(resolution) => resolution,
-        Err(error) => return Ok(CommandStatus::Disabled(error.to_string())),
-    };
-    status_at(core, spec, resolution, &call.args)
+    let resolver = CommandResolver::for_target(core, call.target_or(origin));
+    let resolved = core
+        .commands
+        .require(call.id.0)
+        .and_then(|command| checked_resolution(&resolver, command));
+    match resolved {
+        Ok(resolved) => status_at(core, resolved, &call.args),
+        Err(error) => Ok(CommandStatus::Disabled(error.to_string())),
+    }
 }
 
-/// Run the optional read-only hook on a resolved owner, for a call with
-/// `args`.
+/// Run the optional read-only hook of a resolved command on its target, for a
+/// call with `args`.
 fn status_at(
     core: &Core,
-    spec: &CommandSpec,
-    resolution: CommandResolution,
+    resolved: ResolvedCommand,
     args: &CommandArgs,
 ) -> CoreResult<CommandStatus> {
-    let Some(status) = spec.status else {
+    let Some(status) = resolved.spec.status else {
         return Ok(CommandStatus::Enabled);
     };
-    let node = resolution.target();
+    let node = resolved.resolution.target();
     core.with_widget(
         node,
         WidgetOperation::access("command status"),
@@ -1589,14 +1662,14 @@ fn missing_requirements(core: &Core, spec: &CommandSpec) -> Vec<CommandRequireme
     missing
 }
 
-/// Dispatch a node-routed command to a resolved node.
-fn dispatch_on_node(
+/// Run a resolved command on its target.
+fn dispatch_resolved(
     core: &mut Core,
-    node_id: NodeId,
-    spec: &CommandSpec,
+    resolved: ResolvedCommand,
     args: &CommandArgs,
 ) -> Result<ArgValue, CommandError> {
-    core.with_widget_ctx(node_id, |widget, ctx| {
+    let spec = resolved.spec;
+    core.with_widget_ctx(resolved.resolution.target(), |widget, ctx| {
         if let Some(status) = spec.status
             && let CommandStatus::Disabled(reason) =
                 status(widget as &dyn Any, ctx, args).map_err(CommandError::execution)?
@@ -1697,8 +1770,7 @@ mod tests {
     #[test]
     fn command_status_disables_resolution_failures_but_preserves_hook_errors() -> CoreResult<()> {
         let mut core = Core::new();
-        // No type registers these commands, so their owner is a node's name.
-        core.commands.add_specs(FAILING_COMMANDS)?;
+        core.commands.add::<StatusOwner>()?;
         let owner = core.create_detached(StatusOwner)?;
         let missing = core.create_detached(StatusOwner)?;
         core.remove_subtree(missing)?;
@@ -1772,37 +1844,76 @@ mod tests {
         check: registry_check,
         status: None,
     };
-    static REGISTRY_A_BATCH: &[&CommandSpec] = &[&REGISTRY_A];
-    static REGISTRY_CONFLICT_BATCH: &[&CommandSpec] = &[&REGISTRY_B, &REGISTRY_A_CONFLICT];
-    static REGISTRY_RETRY_BATCH: &[&CommandSpec] = &[&REGISTRY_B, &REGISTRY_A];
-    static REGISTRY_FORWARD_BATCH: &[&CommandSpec] = &[&REGISTRY_A, &REGISTRY_B];
-    static REGISTRY_REVERSE_BATCH: &[&CommandSpec] = &[&REGISTRY_B, &REGISTRY_A];
+
+    /// Implement `CommandNode` for a new type with these commands.
+    macro_rules! command_type {
+        ($name:ident, $doc:literal, $($spec:expr),+) => {
+            #[doc = $doc]
+            struct $name;
+
+            impl CommandNode for $name {
+                fn commands() -> &'static [&'static CommandSpec] {
+                    static COMMANDS: &[&CommandSpec] = &[$(&$spec),+];
+                    COMMANDS
+                }
+            }
+        };
+    }
+
+    command_type!(OnlyA, "Has one command.", REGISTRY_A);
+    command_type!(Forward, "Has two commands.", REGISTRY_A, REGISTRY_B);
+    command_type!(Reverse, "Lists them last first.", REGISTRY_B, REGISTRY_A);
+    command_type!(
+        Conflict,
+        "Documents a command in other words.",
+        REGISTRY_B,
+        REGISTRY_A_CONFLICT
+    );
+    command_type!(Twice, "Names one command twice.", REGISTRY_B, REGISTRY_B);
+    command_type!(TwoOwners, "Names two owners.", REGISTRY_A, FAILING_STATUS);
 
     #[test]
-    fn command_batches_are_atomic_conflict_aware_and_idempotent() {
+    fn a_type_registers_all_of_its_commands_or_none() -> Result<(), CommandError> {
         let mut commands = CommandSet::default();
-        commands.add_specs(REGISTRY_A_BATCH).unwrap();
-
-        let error = commands.add_specs(REGISTRY_CONFLICT_BATCH).unwrap_err();
-        assert!(matches!(error, CommandError::ConflictingCommand { .. }));
+        commands.add::<OnlyA>()?;
+        for error in [
+            commands.add::<Conflict>().unwrap_err(),
+            commands.add::<Twice>().unwrap_err(),
+        ] {
+            assert!(matches!(error, CommandError::ConflictingCommand { .. }));
+        }
         assert!(commands.get("registry.b").is_none());
+        assert_eq!(commands.owner_of(TypeId::of::<Conflict>()), None);
 
-        commands.add_specs(REGISTRY_RETRY_BATCH).unwrap();
-        commands.add_specs(REGISTRY_RETRY_BATCH).unwrap();
+        commands.add::<Reverse>()?;
+        commands.add::<Reverse>()?;
         assert!(commands.get("registry.a").is_some());
         assert!(commands.get("registry.b").is_some());
         assert_eq!(commands.iter().count(), 2);
+        Ok(())
     }
 
-    /// Names two owners for the commands of one type.
-    struct TwoOwners;
-
-    static TWO_OWNERS: &[&CommandSpec] = &[&REGISTRY_A, &FAILING_STATUS];
-
-    impl CommandNode for TwoOwners {
-        fn commands() -> &'static [&'static CommandSpec] {
-            TWO_OWNERS
-        }
+    #[test]
+    fn a_type_answers_only_for_the_commands_that_it_registered() -> Result<(), CommandError> {
+        let mut commands = CommandSet::default();
+        commands.add::<OnlyA>()?;
+        commands.add::<Forward>()?;
+        let ids = |widget_type| {
+            [&REGISTRY_A, &REGISTRY_B, &FAILING_STATUS].map(|command| {
+                commands
+                    .definition(widget_type, command)
+                    .map(|spec| spec.id.0)
+            })
+        };
+        assert_eq!(ids(TypeId::of::<OnlyA>()), [Some("registry.a"), None, None]);
+        assert_eq!(
+            ids(TypeId::of::<Forward>()),
+            [Some("registry.a"), Some("registry.b"), None]
+        );
+        assert_eq!(ids(TypeId::of::<Reverse>()), [None, None, None]);
+        assert_eq!(commands.checks(&REGISTRY_A).len(), 2);
+        assert_eq!(commands.checks(&REGISTRY_B).len(), 1);
+        Ok(())
     }
 
     #[test]
@@ -1826,9 +1937,9 @@ mod tests {
     #[test]
     fn command_availability_is_independent_of_registration_order() {
         let mut forward = Core::new();
-        forward.commands.add_specs(REGISTRY_FORWARD_BATCH).unwrap();
+        forward.commands.add::<Forward>().unwrap();
         let mut reverse = Core::new();
-        reverse.commands.add_specs(REGISTRY_REVERSE_BATCH).unwrap();
+        reverse.commands.add::<Reverse>().unwrap();
 
         let forward_ids = CommandResolver::for_target(&forward, CommandTarget::From(forward.root))
             .availability()

@@ -1089,6 +1089,7 @@ impl Register for Stylegym {
         setup.add_commands::<Self>()?;
         <Dropdown<ThemeOption>>::register(setup)?;
         <Selector<EffectOption>>::register(setup)?;
+        <Selector<String>>::register(setup)?;
         Tabs::register(setup)?;
         Input::register(setup)?;
         Editor::register(setup)?;

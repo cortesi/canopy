@@ -133,6 +133,8 @@ script_error_kinds! {
     NoTarget => "no_target",
     /// An exact node does not own the command.
     WrongOwner => "wrong_owner",
+    /// The widget type of the node registered no commands.
+    UnregisteredType => "unregistered_type",
     /// The command is currently disabled.
     DisabledCommand => "command_disabled",
     /// A command node handle is stale.

@@ -277,8 +277,8 @@ pub trait Widget: Any {
 
     /// Name of the node, which is its segment in paths.
     ///
-    /// The commands that the widget's type registered reach the node under any
-    /// name. The name takes commands only for a type that registered none.
+    /// The name does not decide which commands the node takes: it takes those
+    /// that the widget's type registered, under any name.
     fn name(&self) -> NodeName {
         let name = type_name::<Self>();
         let short = name.rsplit("::").next().unwrap_or(name);

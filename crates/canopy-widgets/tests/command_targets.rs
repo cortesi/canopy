@@ -5,8 +5,8 @@ mod tests {
     use std::any::Any;
 
     use canopy::{
-        Canopy, CanopyBuilder, ContextExt, NodeId, NodeName, Register, TypedId, ViewContext,
-        ViewContextExt, Widget,
+        Canopy, CanopyBuilder, Context, ContextExt, NodeId, NodeName, Register, TypedId,
+        ViewContext, ViewContextExt, Widget,
         commands::{CommandStatus, CommandTarget},
         derive_commands,
         error::Result,
@@ -15,7 +15,7 @@ mod tests {
         layout::{Direction, Layout},
         testing::harness::Harness,
     };
-    use canopy_widgets::{Button, List, Root, Text};
+    use canopy_widgets::{Button, List, Root, Selectable, Selector, Text};
 
     struct App;
 
@@ -202,5 +202,120 @@ mod tests {
             }
             Ok(())
         })
+    }
+
+    /// A list row that takes the focus. Each `KIND` is a row type of its own.
+    struct Row<const KIND: usize>;
+
+    impl<const KIND: usize> Widget for Row<KIND> {
+        fn layout(&self) -> Layout {
+            Layout::column().flex_horizontal(1).fixed_height(1)
+        }
+
+        fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
+            true
+        }
+
+        fn name(&self) -> NodeName {
+            NodeName::convert("row")
+        }
+    }
+
+    impl<const KIND: usize> Selectable for Row<KIND> {
+        fn set_selected(&mut self, _selected: bool) {}
+    }
+
+    /// Mount a list with three rows of one type.
+    fn add_list<const KIND: usize>(ctx: &mut dyn Context) -> Result<TypedId<List<Row<KIND>>>> {
+        let list = ctx.add_child(ctx.node_id(), List::<Row<KIND>>::new())?;
+        ctx.with_widget_mut(list, |list: &mut List<Row<KIND>>, ctx| {
+            for _ in 0..3 {
+                list.append(ctx, Row::<KIND>)?;
+            }
+            Ok(())
+        })?;
+        Ok(list)
+    }
+
+    /// Return the index of the row that a list selects.
+    fn selected<const KIND: usize>(
+        harness: &mut Harness,
+        list: TypedId<List<Row<KIND>>>,
+    ) -> Option<usize> {
+        harness.with_widget(list, |list: &mut List<Row<KIND>>| list.selected_index())
+    }
+
+    #[test]
+    fn lists_and_selectors_of_two_item_types_answer_in_one_application() -> Result<()> {
+        let mut harness = Harness::builder(App)
+            .register::<List<Row<0>>>()
+            .register::<List<Row<1>>>()
+            .register::<Selector<String>>()
+            .register::<Selector<&'static str>>()
+            .script(
+                "keys",
+                r#"
+                canopy.keymap({
+                    path = "list",
+                    { key = "j", description = "Next row", action = command.list.select_by(1) },
+                })
+                canopy.keymap({
+                    path = "selector",
+                    { key = "j", description = "Next", action = command.selector.select_by(1) },
+                    {
+                        key = "Enter",
+                        description = "Choose",
+                        action = function()
+                            selector.choose()
+                        end,
+                    },
+                })
+                "#,
+            )
+            .size(60, 8)
+            .build()?;
+        let (first, second, owned, borrowed) = harness.canopy.with_root_context(|ctx| {
+            let items = ["one", "two", "three"];
+            Ok((
+                add_list::<0>(ctx)?,
+                add_list::<1>(ctx)?,
+                ctx.add_child(
+                    ctx.node_id(),
+                    Selector::new(items.map(String::from).to_vec()),
+                )?,
+                ctx.add_child(ctx.node_id(), Selector::new(items.to_vec()))?,
+            ))
+        })?;
+        harness.render()?;
+
+        for (presses, list) in [(1, NodeId::from(first)), (2, second.into())] {
+            harness.canopy.with_root_context(|ctx| {
+                let row = ctx.children_of(list)[0];
+                ctx.set_focus(row).map(|_| ())
+            })?;
+            for _ in 0..presses {
+                harness.key('j')?;
+            }
+        }
+        assert_eq!(selected(&mut harness, first), Some(1));
+        assert_eq!(selected(&mut harness, second), Some(2));
+
+        for (presses, selector) in [(1, NodeId::from(owned)), (2, borrowed.into())] {
+            harness
+                .canopy
+                .with_root_context(|ctx| ctx.set_focus(selector).map(|_| ()))?;
+            for _ in 0..presses {
+                harness.key('j')?;
+            }
+            harness.key(key::KeyCode::Enter)?;
+        }
+        harness.with_widget(owned, |selector: &mut Selector<String>| {
+            assert_eq!(selector.chosen_index(), Some(1));
+        });
+        harness.with_widget(borrowed, |selector: &mut Selector<&'static str>| {
+            assert_eq!(selector.chosen_index(), Some(2));
+        });
+        assert_eq!(harness.canopy.notices(), []);
+        Ok(())
     }
 }

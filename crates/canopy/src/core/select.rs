@@ -80,9 +80,7 @@ impl Core {
     /// reports the mistake instead of the key falling through in silence.
     fn command_has_target(&self, call: &CommandCall, node: NodeId) -> bool {
         self.commands.get(call.id.0).is_none_or(|spec| {
-            CommandResolver::for_target(self, call.target_or(node))
-                .resolve(spec)
-                .is_some()
+            CommandResolver::for_target(self, call.target_or(node)).has_target(spec)
         })
     }
 

@@ -137,7 +137,8 @@ impl From<&commands::CommandError> for CanopyErrorPayload {
             | commands::CommandError::ConflictingCommand { id }
             | commands::CommandError::InvalidCommand { id, .. }
             | commands::CommandError::Disabled { id, .. } => payload.with_command(id.clone()),
-            commands::CommandError::NoTarget { id, owner } => {
+            commands::CommandError::NoTarget { id, owner }
+            | commands::CommandError::UnregisteredType { id, owner, .. } => {
                 payload.with_command(id.clone()).with_owner(owner.clone())
             }
             commands::CommandError::WrongOwner { id, expected, .. } => payload
