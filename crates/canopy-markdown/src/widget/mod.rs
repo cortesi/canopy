@@ -1227,11 +1227,13 @@ impl Markdown {
             }
         })
     }
+    /// The view of the scrolling surface, when it is mounted.
+    fn active_view(&self, ctx: &dyn ViewContext) -> Option<View> {
+        self.navigation_node().and_then(|node| ctx.view_of(node))
+    }
     /// Current vertical viewport offset in terminal rows.
     pub fn view_offset(&self, ctx: &dyn ViewContext) -> u32 {
-        self.navigation_node()
-            .and_then(|n| ctx.view_of(n))
-            .map_or(0, |v| v.scroll.y)
+        self.active_view(ctx).map_or(0, |view| view.scroll.y)
     }
     /// Scroll the active view while preserving object cursor and follow
     /// policy. The block cursor stays on a unit in view.
@@ -1292,9 +1294,8 @@ impl Markdown {
             });
         }
         let scroll = self
-            .navigation_node()
-            .and_then(|n| ctx.view_of(n))
-            .map_or(Point { x: 0, y: 0 }, |v| v.scroll);
+            .active_view(ctx)
+            .map_or(Point { x: 0, y: 0 }, |view| view.scroll);
         let source_byte = if self.active == ViewType::Source {
             if let Some(node) = self.navigation_node() {
                 ctx.with_widget(node, |source: &MarkdownSource| {
@@ -3313,7 +3314,7 @@ impl Widget for Markdown {
         let (vertical, horizontal) = self.tracks(ctx);
         self.vertical.render(render, ctx, &vertical)?;
         self.horizontal.render(render, ctx, &horizontal)?;
-        if let Some(view) = self.navigation_node().and_then(|node| ctx.view_of(node)) {
+        if let Some(view) = self.active_view(ctx) {
             if self
                 .last_scroll
                 .is_some_and(|previous| previous != view.scroll)
@@ -3445,16 +3446,16 @@ impl Widget for Markdown {
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
         if let Event::Mouse(event) = event {
             let (vertical, horizontal) = self.tracks(ctx);
-            let before = self.view_offset(ctx);
+            let before = self.active_view(ctx).map(|view| view.scroll);
             let handled = self.vertical.handle_mouse(ctx, event, &vertical)?
                 == EventOutcome::Handle
                 || self.horizontal.handle_mouse(ctx, event, &horizontal)? == EventOutcome::Handle;
             if handled {
-                if before != self.view_offset(ctx) {
+                if let Some(view) = self.active_view(ctx)
+                    && before != Some(view.scroll)
+                {
                     self.sync_cursor(ctx)?;
-                    if let Some(view) = self.navigation_node().and_then(|node| ctx.view_of(node)) {
-                        self.view_moved(&view);
-                    }
+                    self.view_moved(&view);
                 }
                 return Ok(EventOutcome::Handle);
             }

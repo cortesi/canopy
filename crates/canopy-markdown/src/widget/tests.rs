@@ -542,6 +542,59 @@ fn a_scroll_on_the_scrollbar_cancels_the_search_reveal() {
         .unwrap();
 }
 
+/// A narrower view scrolls sideways over the layout of the wider one, until the
+/// worker lays the document out again.
+#[test]
+fn a_drag_of_the_horizontal_scrollbar_cancels_the_search_reveal() {
+    let text = format!("{}needle\n", "Filler paragraph.\n\n".repeat(40));
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false, false, false);
+    settle(&mut harness, &manual);
+    harness
+        .with_root_widget_context(|reader: &mut Markdown, ctx| {
+            reader.set_search(ctx, "needle".into(), false)
+        })
+        .unwrap();
+    harness.canopy.set_screen_size(Size::new(20, 8)).unwrap();
+    harness.render().unwrap();
+    let track = harness
+        .with_root_widget_context(|reader: &mut Markdown, ctx| Ok(reader.tracks(ctx).1[0].1))
+        .unwrap();
+    for (action, column) in [
+        (mouse::Action::Down, 0),
+        (mouse::Action::Drag, 4),
+        (mouse::Action::Up, 4),
+    ] {
+        harness
+            .mouse(mouse::MouseEvent {
+                action,
+                button: mouse::Button::Left,
+                modifiers: key::Empty,
+                location: PointI32 {
+                    x: (track.tl.x + column) as i32,
+                    y: track.tl.y as i32,
+                },
+            })
+            .unwrap();
+    }
+    harness
+        .with_root_widget_context(|reader: &mut Markdown, ctx| {
+            let view = ctx.view_of(reader.navigation_node().unwrap()).unwrap();
+            assert!(view.scroll.x > 0, "{view:?}");
+            assert_eq!(view.scroll.y, 0);
+            Ok(())
+        })
+        .unwrap();
+    settle(&mut harness, &manual);
+    harness
+        .with_root_widget_context(|reader: &mut Markdown, ctx| {
+            assert_eq!(reader.search_matches(), 1);
+            assert_eq!(reader.search_position(), 0);
+            assert_eq!(reader.view_offset(ctx), 0);
+            Ok(())
+        })
+        .unwrap();
+}
+
 #[test]
 fn a_kept_position_keeps_the_current_match_through_a_reload() {
     let text = format!(
