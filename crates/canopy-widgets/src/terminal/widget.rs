@@ -318,8 +318,7 @@ impl Terminal {
         }
 
         let cfg = terminal_config(&self.config, self.last_size);
-        let mut session =
-            Session::from_config(&cfg).map_err(|error| Error::Internal(error.to_string()))?;
+        let mut session = Session::from_config(&cfg).map_err(Error::app)?;
         session.set_clipboard_handler(Arc::new(SystemClipboard));
         self.watch_output(&session);
 
@@ -1054,6 +1053,7 @@ mod tests {
 
     use canopy::{
         CanopyBuilder,
+        error::ScriptErrorKind,
         input::{key, mouse},
         layout::Layout,
         render::TermBuf,
@@ -1130,6 +1130,44 @@ mod tests {
             let terminal = ctx.add_child(ctx.node_id(), terminal)?;
             ctx.set_layout_override(terminal, Layout::fill().into())
         }
+    }
+
+    /// A host that opens a terminal on a key, for a program that does not
+    /// exist.
+    struct MissingShell;
+
+    impl Widget for MissingShell {
+        fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
+            true
+        }
+
+        fn accepts_key(&self, _key: key::Key, _ctx: &dyn ViewContext) -> bool {
+            true
+        }
+
+        fn on_key(&mut self, _key: key::Key, ctx: &mut dyn Context) -> Result<()> {
+            let config = TerminalConfig::new().with_program(["/nonexistent/shell"]);
+            ctx.add_child(ctx.node_id(), Terminal::new(config))?;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_program_that_does_not_start_is_a_notice() -> Result<()> {
+        let mut harness = Harness::builder(MissingShell).size(20, 6).build()?;
+        harness.key('t')?;
+        let notices = harness.canopy.notices();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        let failure = notices[0].failure.expect("a caught failure");
+        assert_eq!(failure.kind, ScriptErrorKind::App, "{notices:?}");
+        assert!(
+            harness
+                .canopy
+                .with_root_view(|ctx| ctx.children_of(harness.root))
+                .is_empty(),
+            "the terminal that failed to mount is not in the tree"
+        );
+        harness.render()
     }
 
     #[test]

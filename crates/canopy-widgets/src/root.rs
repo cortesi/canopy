@@ -171,7 +171,7 @@ impl Root {
     /// Main pane (app + inspector container) node id.
     fn main_pane_id(&self, c: &dyn Context) -> Result<NodeId> {
         c.child_slot_of(c.node_id(), KEY_MAIN_PANE)
-            .ok_or_else(|| Error::NotFound("main_pane".into()))
+            .ok_or_else(|| Error::Internal("the root has no main pane".into()))
     }
 
     /// Application node id (inside main pane).
@@ -179,7 +179,7 @@ impl Root {
     fn app_id(&self, c: &dyn Context) -> Result<NodeId> {
         let main_pane = self.main_pane_id(c)?;
         c.child_slot_of(main_pane, KEY_APP)
-            .ok_or_else(|| Error::NotFound("app".into()))
+            .ok_or_else(|| Error::Internal("the root has no application".into()))
     }
 
     /// Inspector node id (inside main pane).

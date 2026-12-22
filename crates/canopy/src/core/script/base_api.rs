@@ -1467,6 +1467,12 @@ fn binding_id_from_arg(value: Option<&ArgValue>) -> StdResult<BindingId, Runtime
     }
 }
 
+/// Convert the screen point of a mouse input that a script sends. A point past
+/// the coordinate range is an invalid argument.
+fn screen_location(at: Point) -> Result<PointI32> {
+    PointI32::try_from(at).map_err(|error| error::Error::Invalid(error.to_string()))
+}
+
 /// Send a left-button mouse action sequence through the reentrant guard.
 fn send_mouse_sequence(
     scope: &Scope<'_>,
@@ -1481,7 +1487,7 @@ fn send_mouse_sequence(
                 action,
                 button: mouse::Button::Left,
                 modifiers: key::Empty,
-                location: PointI32::try_from(at)?,
+                location: screen_location(at)?,
             },
         )?;
     }
@@ -1534,7 +1540,7 @@ fn host_send_scroll<'s>(
                 action,
                 button: mouse::Button::None,
                 modifiers: key::Empty,
-                location: PointI32::try_from(Point { x, y })?,
+                location: screen_location(Point { x, y })?,
             },
         )
     })

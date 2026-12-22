@@ -1,7 +1,7 @@
 //! The `options` command owner, which wraps the application and opens the
 //! options panel.
 
-use std::{fmt::Display, mem, rc::Rc, result::Result as StdResult, time::Duration};
+use std::{mem, rc::Rc, result::Result as StdResult, time::Duration};
 
 use canopy::{
     Context, Mount, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
@@ -18,7 +18,7 @@ use crate::{
     file::Scope,
     model::{Kind, Leaf, OptionGroup, Value},
     panel::{self, OptionsPanel},
-    store::{Backend, Cleared, Saved, Source, Store},
+    store::{Backend, Cleared, Saved, Source, Store, StoreError},
 };
 
 /// What `options.save` and `options.clear` return for a change that waits
@@ -395,9 +395,13 @@ impl Register for Options {
     }
 }
 
-/// Convert a store error into a command error.
-fn store_error(error: impl Display) -> Error {
-    Error::Invalid(error.to_string())
+/// Convert a store error into a command error. A file that fails is a failure
+/// of the application, and each other error refuses the request.
+fn store_error(error: StoreError) -> Error {
+    match error {
+        StoreError::File(_) => Error::app(error),
+        StoreError::Set { .. } | StoreError::NoFile(_) => Error::Invalid(error.to_string()),
+    }
 }
 
 /// Convert a value into a script value.
@@ -751,6 +755,15 @@ mod tests {
         assert!(harness.script("opener.close_options_and_fail()").is_err());
         assert!(panel_open(&mut harness));
         assert_eq!(store.backend().panel_closes(), 0);
+    }
+
+    #[test]
+    fn a_file_that_fails_is_the_applications_failure() {
+        let file = store_error(StoreError::File("options.toml: read-only".into()));
+        assert!(matches!(file, Error::App(_)), "{file:?}");
+        assert_eq!(file.to_string(), "options.toml: read-only");
+        let refused = store_error(StoreError::NoFile(Scope::Local));
+        assert!(matches!(refused, Error::Invalid(_)), "{refused:?}");
     }
 
     /// An application whose mount fails.

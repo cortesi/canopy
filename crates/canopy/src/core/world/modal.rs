@@ -408,7 +408,7 @@ impl Core {
             NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
                 next.checked_add(1)
             })
-            .map_err(|_| Error::Invalid("modal token space exhausted".into()))?,
+            .map_err(|_| Error::Internal("modal token space exhausted".into()))?,
         );
         let hidden = self.nodes[options.modal].hidden;
         let focus = self.focus;

@@ -311,7 +311,7 @@ impl LuauHost {
             return Err(error::Error::NodeDetached(origin));
         }
         let handle = invocation.state.handle().ok_or_else(|| {
-            error::Error::Invalid("script invocation is already complete".to_string())
+            error::Error::Internal("script invocation is already complete".to_string())
         })?;
         let mut runtime = self.runtime_mut("script VM re-entered without a live scope")?;
         invocation.options = mem::take(&mut invocation.options).limits(Limits {

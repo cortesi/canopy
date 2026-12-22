@@ -51,7 +51,7 @@ impl NoticeLog {
     pub(crate) fn list_id(context: &dyn Context, panel: NodeId) -> Result<TypedId<NoticeList>> {
         context
             .unique_descendant::<NoticeList>(panel)?
-            .ok_or_else(|| Error::NotFound("notice log list".into()))
+            .ok_or_else(|| Error::Internal("the notice log has no list".into()))
     }
 
     /// Copy the log into the panel at `panel`, newest first.

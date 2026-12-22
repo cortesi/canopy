@@ -63,10 +63,10 @@ impl ModeHelp {
 
         let dialog = context
             .unique_descendant::<Dialog>(overlay)?
-            .ok_or_else(|| Error::NotFound("mode help dialog".into()))?;
+            .ok_or_else(|| Error::Internal("the mode help has no dialog".into()))?;
         let list = context
             .unique_descendant::<MenuList>(overlay)?
-            .ok_or_else(|| Error::NotFound("mode help bindings".into()))?;
+            .ok_or_else(|| Error::Internal("the mode help has no list of keys".into()))?;
         Dialog::set_title(context, dialog.into(), mode)?;
         context.update(list, |list: &mut MenuList| list.set_rows(rows))?;
         if !context.set_hidden(overlay, false)?.changed() {

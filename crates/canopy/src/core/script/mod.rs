@@ -259,7 +259,7 @@ impl ScriptCache {
     ) -> Result<ScriptId> {
         let id = self.next_script_id;
         self.next_script_id = self.next_script_id.checked_add(1).ok_or_else(|| {
-            error::Error::Invalid("script identifier space exhausted".to_string())
+            error::Error::Internal("script identifier space exhausted".to_string())
         })?;
         let load = prepared.map_or(ScriptLoad::Source, ScriptLoad::Prepared);
         self.scripts.insert(
@@ -347,7 +347,7 @@ impl ClosureRegistry {
     fn insert(&mut self, stashed: StashedClosure) -> Result<LuauFunctionId> {
         let id = LuauFunctionId(self.next_function_id);
         self.next_function_id = self.next_function_id.checked_add(1).ok_or_else(|| {
-            error::Error::Invalid("closure identifier space exhausted".to_string())
+            error::Error::Internal("closure identifier space exhausted".to_string())
         })?;
         self.functions
             .insert(id, StoredFunctionTarget::Pending(stashed));

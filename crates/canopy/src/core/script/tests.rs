@@ -718,7 +718,7 @@ fn script_identifier_exhaustion_is_reported() -> Result<()> {
             .host
             .compile("return true")
             .expect_err("script identifier exhaustion should fail");
-        assert!(matches!(error, error::Error::Invalid(_)));
+        assert!(matches!(error, error::Error::Internal(_)));
         Ok(())
     })
 }

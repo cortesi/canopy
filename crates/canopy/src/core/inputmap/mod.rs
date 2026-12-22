@@ -1376,7 +1376,7 @@ impl InputMap {
         self.next_id = self
             .next_id
             .checked_add(1)
-            .ok_or_else(|| Error::Invalid("binding identifier space exhausted".to_string()))?;
+            .ok_or_else(|| Error::Internal("binding identifier space exhausted".to_string()))?;
         Ok(id)
     }
 }

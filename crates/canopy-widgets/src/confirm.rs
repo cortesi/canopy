@@ -419,7 +419,7 @@ impl Confirm {
                 row.arm_after(ctx, delay)?;
             }
             row.button(request.decline)
-                .ok_or_else(|| Error::NotFound("declining answer".into()))
+                .ok_or_else(|| Error::Internal("the question has no declining answer".into()))
         })?;
         self.show_text(ctx, &request.title, &request.message, request.message_width)?;
         Ok(focus)

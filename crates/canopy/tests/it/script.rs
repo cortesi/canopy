@@ -1273,6 +1273,17 @@ mod tests {
         assert_eq!(kind, ScriptErrorKind::TypeMismatch);
         assert_eq!(command, None);
 
+        // A point past the coordinate range is an argument that the script
+        // got wrong.
+        for call in [
+            "canopy.send_click(4294967295, 0)",
+            "canopy.send_scroll(\"down\", 0, 4294967295)",
+            "canopy.send_drag(0, 0, 4294967295, 0)",
+        ] {
+            let err = harness.script(call).expect_err(call);
+            assert_eq!(err.script_kind(), ScriptErrorKind::Invalid, "{call}");
+        }
+
         Ok(())
     }
 

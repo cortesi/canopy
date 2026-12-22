@@ -203,7 +203,7 @@ impl TermGym {
 
     /// Create and mount a new terminal instance.
     fn add_terminal(&mut self, c: &mut dyn Context) -> Result<()> {
-        let cwd = env::current_dir().map_err(|err| Error::Internal(err.to_string()))?;
+        let cwd = env::current_dir().map_err(Error::app)?;
         self.with_stack(c, |_, ctx| {
             let terminal_id = ctx.add_child(
                 ctx.node_id(),

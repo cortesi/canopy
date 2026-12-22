@@ -99,13 +99,13 @@ impl Help {
     ) -> Result<TypedId<BindingList>> {
         context
             .unique_descendant::<BindingList>(help)?
-            .ok_or_else(|| Error::NotFound("help binding list".into()))
+            .ok_or_else(|| Error::Internal("the help has no binding list".into()))
     }
 
     /// Return the installed parts, or an error before install.
     fn parts(&self) -> Result<Parts> {
         self.parts
-            .ok_or_else(|| Error::NotFound("help parts".into()))
+            .ok_or_else(|| Error::Internal("the help is not installed".into()))
     }
 
     /// Open the search bar with the current query, and give it the keyboard.
