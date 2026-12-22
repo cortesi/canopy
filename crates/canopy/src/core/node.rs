@@ -11,7 +11,7 @@ use crate::{
         },
     },
     geom::{Point, Rect, Size},
-    layout::{Layout, LayoutOverride, LayoutValidationError},
+    layout::{Edges, Layout, LayoutOverride, LayoutValidationError},
     runtime::{NodeWakeHandle, PollLifetime, WakeOutcome},
     widget::Widget,
 };
@@ -73,6 +73,12 @@ pub struct Node {
     pub(crate) floor: Option<NodeId>,
     /// Bottom padding that the floor asks for, from the last layout.
     pub(crate) floor_inset: u32,
+    /// Node that this node's content is placed against. See
+    /// `Context::set_layout_anchor`.
+    pub(crate) anchor: Option<NodeId>,
+    /// Padding that puts the content at its place by the anchor, from the last
+    /// layout. It adds to the padding that the node has without the anchor.
+    pub(crate) anchor_inset: Edges,
 
     /// Cached layout configuration for quick access.
     pub(crate) layout: Layout,
@@ -120,9 +126,24 @@ pub struct Node {
 }
 
 impl Node {
+    /// Return the layout that `base` takes with this node's overrides, floor,
+    /// and anchor: the padding of [`Self::unanchored_layout`], and the inset
+    /// of the anchor.
+    pub(crate) fn effective_layout(&self, base: Layout) -> Result<Layout, LayoutValidationError> {
+        let mut layout = self.unanchored_layout(base)?;
+        let (padding, inset) = (layout.padding, self.anchor_inset);
+        layout.padding = Edges {
+            top: padding.top.saturating_add(inset.top),
+            right: padding.right.saturating_add(inset.right),
+            bottom: padding.bottom.saturating_add(inset.bottom),
+            left: padding.left.saturating_add(inset.left),
+        };
+        Ok(layout)
+    }
+
     /// Return the layout that `base` takes with this node's overrides and
     /// floor: the floor raises the bottom padding to its inset.
-    pub(crate) fn effective_layout(&self, base: Layout) -> Result<Layout, LayoutValidationError> {
+    pub(crate) fn unanchored_layout(&self, base: Layout) -> Result<Layout, LayoutValidationError> {
         let mut layout = self.layout_override.apply(base)?;
         if self.floor_inset > layout.padding.bottom {
             layout.padding.bottom = self.floor_inset;
@@ -168,6 +189,8 @@ impl Node {
             layout_override: LayoutOverride::default(),
             floor: None,
             floor_inset: 0,
+            anchor: None,
+            anchor_inset: Edges::default(),
             rect: Rect::ZERO,
             content_size: Size::default(),
             canvas: Size::default(),
@@ -236,8 +259,9 @@ impl Node {
     /// The widget's identity, cached configuration, lifecycle, attachment,
     /// and reveals start fresh, as for a new node. The node takes the widget's
     /// own name and no layer, whatever its parent gave it. It keeps its place
-    /// in the tree, its geometry and view, its visibility, its layout floor,
-    /// its scroll, the observers of its scroll and its size, and its effects.
+    /// in the tree, its geometry and view, its visibility, its layout floor and
+    /// anchor, its scroll, the observers of its scroll and its size, and its
+    /// effects.
     /// The caller clears the node's identity and children first.
     pub(crate) fn replace(&mut self, widget: Box<dyn Widget>, incarnation: u64) {
         let fresh = Self::new(widget, incarnation);
@@ -247,6 +271,7 @@ impl Node {
             slots: mem::take(&mut self.slots),
             identity: self.identity.take(),
             floor: self.floor,
+            anchor: self.anchor,
             rect: self.rect,
             content_size: self.content_size,
             canvas: self.canvas,

@@ -2,6 +2,7 @@ use std::mem;
 
 use foldhash::HashMap;
 
+use self::anchor::anchored;
 use super::*;
 use crate::{
     core::{
@@ -11,10 +12,13 @@ use crate::{
     },
     geom::{Point, Rect, RectI32, Size},
     layout::{
-        Align, CanvasChild, CanvasContext, Constraint, Direction as LayoutDirection, Layout,
+        Align, CanvasChild, CanvasContext, Constraint, Direction as LayoutDirection, Edges, Layout,
         MeasureConstraints, MeasureOverflow, Measurement, Sizing,
     },
 };
+
+/// The place of content by its anchor.
+mod anchor;
 
 impl Core {
     /// Run layout computation and synchronize views.
@@ -35,6 +39,14 @@ impl Core {
         // A node with a floor reads the floor's published view. A changed
         // inset moves only the node's own content, so one more pass settles.
         if self.settle_floors()? {
+            let mut pass = LayoutPass::new(self);
+            pass.layout_node(root, screen_size, Overflow::none(), Some(screen_size.w))?;
+            pass.update_views(root, screen_view)?;
+        }
+
+        // An anchor can stand above a floor, so the anchors settle last. The
+        // inset of an anchor moves only the content of its own node too.
+        if self.settle_anchors(screen_size)? {
             let mut pass = LayoutPass::new(self);
             pass.layout_node(root, screen_size, Overflow::none(), Some(screen_size.w))?;
             pass.update_views(root, screen_view)?;
@@ -89,6 +101,78 @@ impl Core {
             }
         }
         Ok(changed)
+    }
+
+    /// Set the anchor inset of each node with an anchor that shows on a screen
+    /// of `screen_size`: what keeps its content at the place that [`anchored`]
+    /// gives. Returns whether an inset changed.
+    ///
+    /// The place depends on the views of the anchor and the node, and on the
+    /// size that the content measures. None of them depends on the inset, so a
+    /// place that stays costs one measurement and no pass.
+    fn settle_anchors(&mut self, screen_size: Size) -> Result<bool> {
+        let anchors = self
+            .nodes
+            .iter()
+            .filter_map(|(node_id, node)| node.anchor.map(|anchor| (node_id, anchor)))
+            .filter(|(node_id, _)| self.is_attached_to_root(*node_id))
+            .collect::<Vec<_>>();
+        let mut changed = false;
+        for (node_id, anchor) in anchors {
+            let node = &self.nodes[node_id];
+            let layout = node.unanchored_layout(node.base_layout)?;
+            let outer = node.view.outer;
+            let content_box = RectI32 {
+                tl: outer
+                    .tl
+                    .translate(layout.padding.left.into(), layout.padding.top.into()),
+                w: outer.w.saturating_sub(layout.padding.horizontal()),
+                h: outer.h.saturating_sub(layout.padding.vertical()),
+            };
+            // A hidden node has an empty view.
+            let Some(area) = content_box.intersect_rect(screen_size.rect()) else {
+                continue;
+            };
+            let constraints = MeasureConstraints {
+                width: Constraint::AtMost(area.w),
+                height: Constraint::AtMost(area.h),
+                glyphs: self.glyphs,
+            };
+            let content =
+                LayoutPass::new(self).measure_content(node_id, layout, constraints, area.size())?;
+            let place = anchored(area, self.shown_part(anchor, screen_size), content);
+            let gap = |from: i64, to: i64| u32::try_from(to - from).unwrap_or(0);
+            let inset = Edges::new(
+                gap(content_box.top(), place.tl.y.into()),
+                gap(place.right().into(), content_box.right()),
+                gap(place.bottom().into(), content_box.bottom()),
+                gap(content_box.left(), place.tl.x.into()),
+            );
+            let node = &mut self.nodes[node_id];
+            if inset != node.anchor_inset {
+                node.anchor_inset = inset;
+                node.layout = node.effective_layout(node.base_layout)?;
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Return the part of `node` that shows on a screen of `screen_size`: its
+    /// outer box, cut by the content box of each ancestor. Returns `None` when
+    /// the node is removed, detached, or hidden, or has no part in view.
+    fn shown_part(&self, node: NodeId, screen_size: Size) -> Option<Rect> {
+        if !self.is_attached_to_root(node) {
+            return None;
+        }
+        // The layout clears the view of a hidden node.
+        let mut current = &self.nodes[node];
+        let mut shown = current.view.outer.intersect_rect(screen_size.rect())?;
+        while let Some(parent) = current.parent {
+            current = &self.nodes[parent];
+            shown = current.view.content.intersect_rect(shown)?;
+        }
+        Some(shown)
     }
 
     /// Locate the deepest node under a screen-space point.

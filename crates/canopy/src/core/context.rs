@@ -876,6 +876,37 @@ impl dyn Context + '_ {
         self.core_mut().set_layout_floor(node.into(), floor)
     }
 
+    /// Place the content of `node` against `anchor`, or stop with `None`.
+    ///
+    /// After each layout, the content box of `node` becomes a rectangle by the
+    /// anchor: as large as the content needs, at least as wide as the anchor,
+    /// and never past the box that `node` has without the anchor. It lies below
+    /// the anchor when it fits there or when there is at least as much room as
+    /// above, and otherwise above it. It starts at the left edge of the anchor,
+    /// and moves left when it would pass the right edge. A side with too little
+    /// room cuts its height, and the content then scrolls.
+    ///
+    /// The content is centered while the anchor is hidden, detached, removed,
+    /// or out of view, and while it leaves no row above or below it. Only the
+    /// part of the anchor that shows counts.
+    ///
+    /// `node` must cover the area that the content may use, as an overlay does.
+    /// The anchor's place must not depend on `node`, and the anchor must not
+    /// lie in the content of another anchored node that lays out in the same
+    /// pass.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NodeNotFound`] when `node` does not exist. The anchor
+    /// is not checked, since it may attach later.
+    pub fn set_layout_anchor(
+        &mut self,
+        node: impl Into<NodeId>,
+        anchor: Option<NodeId>,
+    ) -> Result<()> {
+        self.core_mut().set_layout_anchor(node.into(), anchor)
+    }
+
     /// Create a new widget node detached from the tree. The node takes the
     /// widget's own name, and no layer.
     pub fn create_detached_boxed(&mut self, widget: Box<dyn Widget>) -> Result<NodeId> {

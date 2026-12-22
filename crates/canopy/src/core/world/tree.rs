@@ -21,7 +21,7 @@ use crate::{
         wake::PollOwner,
         widget_access::{WidgetCellPolicy, validate_slot},
     },
-    layout::LayoutOverride,
+    layout::{Edges, LayoutOverride},
     path::Path,
     runtime::PollLifetime,
     style::effects::Effect,
@@ -147,6 +147,20 @@ impl Core {
         let current = self.nodes.require_mut(node)?;
         if current.floor != floor {
             current.floor = floor;
+            self.invalidate(crate::Invalidation::Layout);
+        }
+        Ok(())
+    }
+
+    /// Place the content of `node` against `anchor`, or stop with `None`.
+    pub fn set_layout_anchor(&mut self, node: NodeId, anchor: Option<NodeId>) -> Result<()> {
+        let current = self.nodes.require_mut(node)?;
+        if current.anchor != anchor {
+            current.anchor = anchor;
+            if anchor.is_none() {
+                current.anchor_inset = Edges::default();
+                current.layout = current.effective_layout(current.base_layout)?;
+            }
             self.invalidate(crate::Invalidation::Layout);
         }
         Ok(())

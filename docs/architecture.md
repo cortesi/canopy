@@ -1240,6 +1240,15 @@ While a modal is open, pointer routing admits only the modal, so a click on a
 toast does nothing. Root's `toggle_notices` opens the notice log panel, which
 lists the whole log, newest first, with each notice's age.
 
+An anchor is the other layout bound. `Context::set_layout_anchor` places the
+content of an overlay by another node, such as the list of a dropdown by its
+field. The content lies below the anchor, or above it where only that side has
+the room. It is as large as it measures, and at least as wide as the anchor. A
+side with too little room cuts its height, and the content then scrolls. After
+the floors, each layout places the content by the part of the anchor that shows,
+and takes one more pass when a place changed. The content is centered while no
+part of its anchor shows.
+
 A failed command changes no structure. Its completion boundary drops the
 removals, modal closes, and notices it queued, while changes to widget state
 stand. A
