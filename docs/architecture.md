@@ -378,7 +378,8 @@ joins the same FIFO batch. It runs when the outermost dispatch completes, after
 every callback that led to it has returned. The host can then read, change, or
 remove the widget that posted. The stock widgets post every host call. These
 are a button's action, an input's change, submit, and cancel, a picker's
-accept and cancel, a list's activation, and a terminal's exit.
+accept and cancel, a list's activation, the selection of a tab, and a
+terminal's exit.
 
 `Context::dispatch` stays synchronous. A command that needs a result, or that
 must see its effect at once, dispatches. A notification posts.
@@ -403,14 +404,20 @@ names both nodes. It also panics when `Setup::add_commands` did not register the
 type of the host. In a release build, `post` refuses the calls of such a
 callback.
 
+Each event that takes a callback has two setters: one such as `with_on_submit`
+for a new widget, and one such as `set_on_submit`, which replaces the callback.
+Input and commands post events. A method that changes the widget for its host,
+such as `Input::set_value` or `Tabs::insert_tab`, posts nothing.
+
 `Input` and `SearchBar` take callbacks for three events. `on_change` and
-`on_submit` carry the text, and `on_cancel` carries nothing. Each event has two
-setters: `with_on_submit` for a new widget, and `set_on_submit`, which replaces
-the callback. An edit from a key, a paste, a command, or the clear intent posts
-`on_change` when it changed the text. A method that sets the text for the host,
-such as `Input::set_value`, posts nothing. A posted value shows wherever its call
-does, so the host of a credential takes `on_submit` without the value and reads
-the field.
+`on_submit` carry the text, and `on_cancel` carries nothing. An edit from a key,
+a paste, a command, or the clear intent posts `on_change` when it changed the
+text. A posted value shows wherever its call does, so the host of a credential
+takes `on_submit` without the value and reads the field.
+
+`Tabs` posts the index of a tab to `on_select` when a click, `Tabs::select`, or
+`Tabs::cycle` makes it active. `TabBar` posts the index of a clicked tab that is
+not active, and leaves the change to its host.
 
 `remove_after_dispatch` and `close_modal` remain the tools for a callback that
 ends its own subtree. A posted command borrows its target while it runs. It can

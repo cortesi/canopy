@@ -3,9 +3,9 @@
 
 use canopy::{
     Child, Context, EventOutcome, NodeId, Register, Setup, TypedId, ViewContext, Widget,
-    commands::CommandCall,
+    commands::Callback,
     derive_commands,
-    error::Result,
+    error::{Error, Result},
     geom::{Line, Point, Rect},
     input::Event,
     layout::{Edges, Layout, LayoutOverride},
@@ -72,7 +72,7 @@ impl TabsLook {
 /// `active/focused` suffixes.
 ///
 /// An owner that follows the active tab, whether a command or a click changes
-/// it, sets [`Tabs::with_on_change`].
+/// it, sets [`Tabs::with_on_select`].
 pub struct Tabs {
     /// The tabs, in bar order.
     tabs: Vec<Tab>,
@@ -80,8 +80,8 @@ pub struct Tabs {
     active: usize,
     /// How the bar draws.
     look: TabsLook,
-    /// Call posted with the index of the new tab after each change.
-    on_change: Option<CommandCall>,
+    /// Takes the index of a tab that a command or a click made active.
+    on_select: Option<Callback<usize>>,
 }
 
 /// One tab: its label, its page, and the node that held focus when the page
@@ -195,7 +195,7 @@ impl Tabs {
             tabs: Vec::new(),
             active: 0,
             look: TabsLook::default(),
-            on_change: None,
+            on_select: None,
         }
     }
 
@@ -206,34 +206,107 @@ impl Tabs {
         self
     }
 
-    /// Post `call` with the index of the new tab appended each time the
-    /// active tab changes, by a command or a click. The index is the last
-    /// positional argument, or `index` among named ones.
+    /// Post the index of the new tab to `callback` each time a click,
+    /// [`Tabs::select`], or [`Tabs::cycle`] makes another tab active.
+    ///
+    /// [`Tabs::insert_tab`] and [`Tabs::remove_tab`] change the tabs for the
+    /// owner, so they post nothing.
     #[must_use]
-    pub fn with_on_change(mut self, call: CommandCall) -> Self {
-        self.on_change = Some(call);
+    pub fn with_on_select(mut self, callback: Callback<usize>) -> Self {
+        self.set_on_select(callback);
         self
     }
 
-    /// Add `page` under a new tab at the end of the bar and return its node.
-    ///
-    /// The first page added is active. Later pages start hidden. `page` is a
-    /// widget, or a [`Child`] with a name or a layer.
+    /// Replace what [`Tabs::with_on_select`] sets.
+    pub fn set_on_select(&mut self, callback: Callback<usize>) {
+        self.on_select = Some(callback);
+    }
+
+    /// Add `page` under a new tab at the end of the bar and return its node, as
+    /// [`Tabs::insert_tab`] does.
     pub fn add_tab<W: Widget + 'static>(
         &mut self,
         c: &mut dyn Context,
         label: impl Into<String>,
         page: impl Into<Child<W>>,
     ) -> Result<TypedId<W>> {
+        self.insert_tab(c, self.tabs.len(), label, page)
+    }
+
+    /// Add `page` under a new tab at `index`, clamped to the end of the bar,
+    /// and return its node.
+    ///
+    /// The first page added is active. A later page starts hidden, and the
+    /// active page stays active, so its index grows by one when the new tab is
+    /// at or before it. `page` is a widget, or a [`Child`] with a name or a
+    /// layer.
+    pub fn insert_tab<W: Widget + 'static>(
+        &mut self,
+        c: &mut dyn Context,
+        index: usize,
+        label: impl Into<String>,
+        page: impl Into<Child<W>>,
+    ) -> Result<TypedId<W>> {
         let id = c.add_child(c.node_id(), page)?;
         c.set_layout_override(id, LayoutOverride::fill())?;
-        self.tabs.push(Tab {
-            label: label.into(),
-            page: id.into(),
-            focus: None,
-        });
-        self.sync(c, None)?;
+        let index = index.min(self.tabs.len());
+        if !self.tabs.is_empty() && index <= self.active {
+            self.active += 1;
+        }
+        self.tabs.insert(
+            index,
+            Tab {
+                label: label.into(),
+                page: id.into(),
+                focus: None,
+            },
+        );
+        self.show_active(c)?;
         Ok(id)
+    }
+
+    /// Remove the tab at `index` and its page.
+    ///
+    /// When the tab was active, the tab that takes its index becomes active, or
+    /// the last tab when there is none. Focus moves into that page when the
+    /// removed page held it. Tabs without a tab show an empty bar, and
+    /// [`Tabs::active`] is zero.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::Invalid`] when no tab has this index, and with the
+    /// error of the removal when the tree refuses it. A failure keeps the tab
+    /// and its page. A page whose widget runs a callback cannot go, so a page
+    /// that closes its own tab posts a call to the owner of the tabs.
+    pub fn remove_tab(&mut self, c: &mut dyn Context, index: usize) -> Result<()> {
+        let page = self.tab_mut(index)?.page;
+        let had_focus = c.focused_within(page).is_some();
+        c.remove_subtree(page)?;
+        self.tabs.remove(index);
+        if index < self.active {
+            self.active -= 1;
+        }
+        self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        self.show_active(c)?;
+        if had_focus {
+            self.focus_active(c)?;
+        }
+        Ok(())
+    }
+
+    /// Replace the label of the tab at `index`. Fails with [`Error::Invalid`]
+    /// when no tab has this index.
+    pub fn set_label(&mut self, index: usize, label: impl Into<String>) -> Result<()> {
+        self.tab_mut(index)?.label = label.into();
+        Ok(())
+    }
+
+    /// Borrow the tab at `index`, or fail when there is none.
+    fn tab_mut(&mut self, index: usize) -> Result<&mut Tab> {
+        let len = self.tabs.len();
+        self.tabs
+            .get_mut(index)
+            .ok_or_else(|| Error::Invalid(format!("no tab {index} among {len} tabs")))
     }
 
     /// Return the index of the active tab.
@@ -247,13 +320,20 @@ impl Tabs {
         let Some(last) = self.tabs.len().checked_sub(1) else {
             return Ok(());
         };
-        let previous = self.active;
-        self.active = index.min(last);
-        self.sync(c, Some(previous))?;
-        if let Some(call) = &self.on_change
-            && self.active != previous
-        {
-            c.post(&call.with_arg("index", self.active))?;
+        let index = index.min(last);
+        if index == self.active {
+            return Ok(());
+        }
+        let left = &mut self.tabs[self.active];
+        left.focus = c.focused_within(left.page);
+        let had_focus = left.focus.is_some();
+        self.active = index;
+        self.show_active(c)?;
+        if had_focus {
+            self.focus_active(c)?;
+        }
+        if let Some(callback) = &self.on_select {
+            c.post(&callback.call(index))?;
         }
         Ok(())
     }
@@ -269,33 +349,32 @@ impl Tabs {
         self.select(c, next)
     }
 
-    /// Show the active page, hide the rest, and move focus off a hidden page
-    /// into the active one.
-    fn sync(&mut self, c: &mut dyn Context, previous: Option<usize>) -> Result<()> {
-        let mut focus_left = false;
-        if let Some(tab) = previous
-            .filter(|previous| *previous != self.active)
-            .and_then(|previous| self.tabs.get_mut(previous))
-        {
-            tab.focus = c.focused_within(tab.page);
-            focus_left = tab.focus.is_some();
-        }
+    /// Show the active page, and hide the rest.
+    fn show_active(&self, c: &mut dyn Context) -> Result<()> {
         for (index, tab) in self.tabs.iter().enumerate() {
             c.set_hidden(tab.page, index != self.active)?;
         }
+        Ok(())
+    }
+
+    /// Move focus into the active page, which takes over from a page that is
+    /// hidden or gone: to the node that the page remembers, or else to its
+    /// first focusable node.
+    fn focus_active(&self, c: &mut dyn Context) -> Result<()> {
+        let Some(tab) = self.tabs.get(self.active) else {
+            return Ok(());
+        };
         // A page that was hidden has no view until the next layout, so the
         // target must not depend on one.
-        if focus_left && let Some(tab) = self.tabs.get(self.active) {
-            let restored = match tab
-                .focus
-                .filter(|node| c.is_attached(*node) && c.is_within(*node, tab.page))
-            {
-                Some(node) => c.focus_first(FocusScope::Node(node))?.changed(),
-                None => false,
-            };
-            if !restored {
-                c.focus_first(FocusScope::Node(tab.page))?;
-            }
+        let restored = match tab
+            .focus
+            .filter(|node| c.is_attached(*node) && c.is_within(*node, tab.page))
+        {
+            Some(node) => c.focus_first(FocusScope::Node(node))?.changed(),
+            None => false,
+        };
+        if !restored {
+            c.focus_first(FocusScope::Node(tab.page))?;
         }
         Ok(())
     }
@@ -358,8 +437,8 @@ pub struct TabBar {
     look: TabsLook,
     /// The node whose focus lights the active label.
     scope: Option<NodeId>,
-    /// Call posted with the index of a clicked tab that is not active.
-    on_select: Option<CommandCall>,
+    /// Takes the index of a clicked tab that is not active.
+    on_select: Option<Callback<usize>>,
 }
 
 impl TabBar {
@@ -383,14 +462,18 @@ impl TabBar {
         self
     }
 
-    /// Post `call` with the index of a clicked tab appended, when that tab is
-    /// not the active one. The index is the last positional argument, or
-    /// `index` among named ones. The owner then shows that tab and sets it
-    /// active with [`TabBar::set_tabs`].
+    /// Post the index of a clicked tab to `callback`, when that tab is not the
+    /// active one. The owner then shows that tab and sets it active with
+    /// [`TabBar::set_tabs`], which posts nothing.
     #[must_use]
-    pub fn with_on_select(mut self, call: CommandCall) -> Self {
-        self.on_select = Some(call);
+    pub fn with_on_select(mut self, callback: Callback<usize>) -> Self {
+        self.set_on_select(callback);
         self
+    }
+
+    /// Replace what [`TabBar::with_on_select`] sets.
+    pub fn set_on_select(&mut self, callback: Callback<usize>) {
+        self.on_select = Some(callback);
     }
 
     /// Show `labels`, with the tab at `active` marked, clamped to the last.
@@ -429,10 +512,10 @@ impl Widget for TabBar {
         let Some(index) = clicked(event, ctx, self.look, labels) else {
             return Ok(EventOutcome::Ignore);
         };
-        if let Some(call) = &self.on_select
+        if let Some(callback) = &self.on_select
             && index != self.active
         {
-            ctx.post(&call.with_arg("index", index))?;
+            ctx.post(&callback.call(index))?;
         }
         Ok(EventOutcome::Handle)
     }
@@ -444,7 +527,6 @@ mod tests {
 
     use canopy::{
         Register, Setup,
-        commands::CommandTarget,
         geom::PointI32,
         input::{key, mouse},
         testing::harness::Harness,
@@ -594,6 +676,245 @@ mod tests {
             .with_root_context(|c| c.set_hidden(second, true).map(|_| ()))?;
         select(&mut harness, 0)?;
         assert_eq!(focused(&harness), Some(first));
+
+        // A page that goes gives its focus to the node that the next page
+        // remembers.
+        harness.canopy.with_root_context(|c| {
+            c.set_hidden(second, false)?;
+            c.set_focus(second)
+        })?;
+        select(&mut harness, 1)?;
+        harness.with_unique(|tabs: &mut Tabs, c| tabs.remove_tab(c, 1))?;
+        assert_eq!(focused(&harness), Some(second));
+        Ok(())
+    }
+
+    /// A page that shows its name and takes focus.
+    struct Named {
+        /// The name, which the page shows.
+        name: &'static str,
+        /// Whether the page refuses to go.
+        stays: bool,
+    }
+
+    impl Named {
+        /// Construct a page that goes when its tab does.
+        fn new(name: &'static str) -> Self {
+            Self { name, stays: false }
+        }
+    }
+
+    impl Widget for Named {
+        fn layout(&self) -> Layout {
+            Layout::fill()
+        }
+
+        fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
+            true
+        }
+
+        fn pre_remove(&mut self, _ctx: &mut dyn Context) -> Result<()> {
+            if self.stays {
+                return Err(Error::Invalid(format!("{} stays", self.name)));
+            }
+            Ok(())
+        }
+
+        fn render(&mut self, rndr: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
+            rndr.text("text", ctx.view().view_rect_local().line(0), self.name)
+        }
+    }
+
+    /// Root that mounts tabs over a page beside them, and records what the
+    /// tabs post.
+    struct Board {
+        /// The name of the page of each tab, which is its label too.
+        pages: &'static [&'static str],
+        /// The page beside the tabs.
+        side: Option<NodeId>,
+        /// Indexes that the tabs posted, in order.
+        selections: Vec<usize>,
+    }
+
+    #[derive_commands]
+    impl Board {
+        /// Records a tab that became active.
+        /// @param tab The new tab.
+        #[command]
+        fn selected(&mut self, tab: usize) {
+            self.selections.push(tab);
+        }
+    }
+
+    impl Widget for Board {
+        fn layout(&self) -> Layout {
+            Layout::fill()
+        }
+
+        fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
+            let selected = Self::callback_selected(c);
+            let tabs = c.add_child(c.node_id(), Tabs::new().with_on_select(selected))?;
+            c.set_layout_override(tabs, LayoutOverride::fill())?;
+            c.with_widget_mut(tabs, |tabs: &mut Tabs, c| {
+                for page in self.pages {
+                    tabs.add_tab(c, *page, Named::new(page))?;
+                }
+                Ok(())
+            })?;
+            let side = c.add_child(c.node_id(), Named::new("side"))?;
+            c.set_layout_override(side, LayoutOverride::new().fixed_height(1))?;
+            self.side = Some(side.into());
+            Ok(())
+        }
+    }
+
+    impl Register for Board {
+        fn register(setup: &mut Setup) -> Result<()> {
+            Tabs::register(setup)?;
+            setup.add_commands::<Self>()
+        }
+    }
+
+    /// Returns a harness of tabs over `pages` with the tab at `active` active,
+    /// and focus in its page, or beside the tabs.
+    fn board(pages: &'static [&'static str], active: usize, beside: bool) -> Result<Harness> {
+        let mut harness = Harness::builder(Board {
+            pages,
+            side: None,
+            selections: Vec::new(),
+        })
+        .register::<Board>()
+        .size(20, 5)
+        .build()?;
+        harness.render()?;
+        harness.with_unique(|tabs: &mut Tabs, c| tabs.select(c, active))?;
+        if beside {
+            harness.with_root_widget_context(|board: &mut Board, c| {
+                c.set_focus(board.side.expect("mounted")).map(drop)
+            })?;
+        }
+        harness.with_root_widget(|board: &mut Board| board.selections.clear());
+        Ok(harness)
+    }
+
+    /// What tabs show: the bar, the index of the active tab, the page below
+    /// the bar, and the page that holds focus.
+    type Shown = (String, usize, String, Option<&'static str>);
+
+    /// Renders, and returns what the tabs of a board show. Fails the test when
+    /// the tabs posted anything.
+    fn shown(harness: &mut Harness) -> Result<Shown> {
+        harness.render()?;
+        let lines = harness.tbuf().lines();
+        let row = |row: usize| lines[row].trim().to_owned();
+        let (bar, page) = (row(0), row(1));
+        let selections = harness.with_root_widget(|board: &mut Board| board.selections.clone());
+        assert!(selections.is_empty(), "the owner made the change");
+        let active = harness.with_unique(|tabs: &mut Tabs, _| Ok(tabs.active()))?;
+        let focus = harness.canopy.with_root_view(|c| {
+            c.focused_node()
+                .map(|node| c.with_widget(node, |page: &Named| Ok(page.name)))
+                .transpose()
+        })?;
+        Ok((bar, active, page, focus))
+    }
+
+    #[test]
+    fn a_new_tab_leaves_the_active_page_active() -> Result<()> {
+        for (index, bar, active) in [
+            (0, "n   a   b   c", 2),
+            (1, "a   n   b   c", 2),
+            (2, "a   b   n   c", 1),
+            (3, "a   b   c   n", 1),
+            (9, "a   b   c   n", 1),
+        ] {
+            let mut harness = board(&["a", "b", "c"], 1, false)?;
+            let page = harness.with_unique(|tabs: &mut Tabs, c| {
+                tabs.insert_tab(c, index, "n", Named::new("n").named("added"))
+            })?;
+            assert_eq!(harness.find_nodes("**/added")?, [page.into()]);
+            let expected = (bar.to_owned(), active, "b".to_owned(), Some("b"));
+            assert_eq!(shown(&mut harness)?, expected, "a tab at {index}");
+        }
+
+        let mut harness = board(&[], 0, false)?;
+        harness.with_unique(|tabs: &mut Tabs, c| {
+            tabs.insert_tab(c, 0, "b", Named::new("b"))?;
+            tabs.insert_tab(c, 0, "a", Named::new("a"))
+        })?;
+        let (bar, active, page, _) = shown(&mut harness)?;
+        assert_eq!(
+            (bar.as_str(), active, page.as_str()),
+            ("a   b", 1, "b"),
+            "the first page added is active"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_tab_after_a_removed_active_one_takes_over() -> Result<()> {
+        const PAGES: &[&str] = &["a", "b", "c"];
+        for (pages, active, index, bar, next, page) in [
+            (PAGES, 0, 0, "b   c", 0, "b"),
+            (PAGES, 1, 1, "a   c", 1, "c"),
+            (PAGES, 2, 2, "a   b", 1, "b"),
+            (PAGES, 2, 0, "b   c", 1, "c"),
+            (PAGES, 0, 2, "a   b", 0, "a"),
+            (&["a"], 0, 0, "", 0, ""),
+        ] {
+            for beside in [false, true] {
+                let mut harness = board(pages, active, beside)?;
+                harness.with_unique(|tabs: &mut Tabs, c| tabs.remove_tab(c, index))?;
+                // The page beside the tabs takes the focus of the last page.
+                let focus = if beside || page.is_empty() {
+                    "side"
+                } else {
+                    page
+                };
+                assert_eq!(
+                    shown(&mut harness)?,
+                    (bar.to_owned(), next, page.to_owned(), Some(focus)),
+                    "{index} out of {pages:?} with {active} active"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_page_that_refuses_to_go_keeps_its_tab() -> Result<()> {
+        let mut harness = board(&["a", "b"], 0, false)?;
+        harness.with_unique(|tabs: &mut Tabs, c| {
+            let mut page = Named::new("c");
+            page.stays = true;
+            tabs.insert_tab(c, 1, "c", page)?;
+            tabs.select(c, 1)
+        })?;
+        harness.with_root_widget(|board: &mut Board| board.selections.clear());
+        let refused = harness.with_unique(|tabs: &mut Tabs, c| tabs.remove_tab(c, 1));
+        assert!(refused.is_err(), "{refused:?}");
+        let expected = ("a   c   b".to_owned(), 1, "c".to_owned(), Some("c"));
+        assert_eq!(shown(&mut harness)?, expected);
+
+        // The labels and the pages still name the same tabs.
+        harness.with_unique(|tabs: &mut Tabs, c| tabs.remove_tab(c, 0))?;
+        let expected = ("c   b".to_owned(), 0, "c".to_owned(), Some("c"));
+        assert_eq!(shown(&mut harness)?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn a_label_changes_and_an_index_without_a_tab_is_invalid() -> Result<()> {
+        let mut harness = board(&["a", "b"], 0, false)?;
+        harness.with_unique(|tabs: &mut Tabs, c| {
+            tabs.set_label(1, "wide")?;
+            for refused in [tabs.set_label(2, "x"), tabs.remove_tab(c, 2)] {
+                assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+            }
+            Ok(())
+        })?;
+        let expected = ("a   wide".to_owned(), 0, "a".to_owned(), Some("a"));
+        assert_eq!(shown(&mut harness)?, expected);
         Ok(())
     }
 
@@ -604,6 +925,8 @@ mod tests {
         look: TabsLook,
         /// Indexes that the tabs posted, in order.
         changes: Vec<usize>,
+        /// Indexes that a later callback took, in order.
+        later: Vec<usize>,
     }
 
     #[derive_commands]
@@ -614,6 +937,13 @@ mod tests {
         fn changed(&mut self, index: usize) {
             self.changes.push(index);
         }
+
+        /// Records one change that a later callback takes.
+        /// @param tab The new tab.
+        #[command]
+        fn changed_later(&mut self, tab: usize) {
+            self.later.push(tab);
+        }
     }
 
     impl Widget for Owner {
@@ -622,12 +952,11 @@ mod tests {
         }
 
         fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
-            let owner = CommandTarget::Exact(c.node_id());
             let tabs = c.add_child(
                 c.node_id(),
                 Tabs::new()
                     .with_look(self.look)
-                    .with_on_change(Self::spec_changed().call().with_target(owner)),
+                    .with_on_select(Self::callback_changed(c)),
             )?;
             c.set_layout_override(tabs, LayoutOverride::fill())?;
             c.with_widget_mut(tabs, |tabs: &mut Tabs, c| {
@@ -674,6 +1003,20 @@ mod tests {
             [1, 0],
             "a click on a label posts too"
         );
+        harness.script("tabs.cycle(-1)")?;
+        assert_eq!(changes(&mut harness), [1, 0, 1]);
+
+        harness.with_root_widget_context(|_: &mut Owner, c| {
+            let later = Owner::callback_changed_later(c);
+            c.with_unique_descendant(|tabs: &mut Tabs, _| {
+                tabs.set_on_select(later);
+                Ok(())
+            })
+        })?;
+        harness.script("tabs.cycle(1)")?;
+        assert_eq!(changes(&mut harness), [1, 0, 1]);
+        let later = harness.with_root_widget(|owner: &mut Owner| owner.later.clone());
+        assert_eq!(later, [0], "a set callback replaces the one before it");
         Ok(())
     }
 
@@ -716,6 +1059,8 @@ mod tests {
         nodes: Vec<NodeId>,
         /// Indexes that the bar posted, in order.
         selections: Vec<usize>,
+        /// Indexes that a later callback took, in order.
+        later: Vec<usize>,
     }
 
     #[derive_commands]
@@ -730,6 +1075,13 @@ mod tests {
                 bar.set_tabs(labels, index);
             })
         }
+
+        /// Records a click that a later callback takes.
+        /// @param tab The clicked tab.
+        #[command]
+        fn selected_later(&mut self, tab: usize) {
+            self.later.push(tab);
+        }
     }
 
     impl Widget for BarOwner {
@@ -738,12 +1090,11 @@ mod tests {
         }
 
         fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
-            let owner = CommandTarget::Exact(c.node_id());
             let scope = c.add_child(c.node_id(), Page)?;
             let other = c.add_child(c.node_id(), Page)?;
             let mut bar = TabBar::new()
                 .with_scope(scope.into())
-                .with_on_select(Self::spec_selected().call().with_target(owner));
+                .with_on_select(Self::callback_selected(c));
             bar.set_tabs(vec!["view".into(), "terminal".into()], 0);
             let bar = c.add_child(c.node_id(), bar)?;
             c.set_children(c.node_id(), vec![bar.into(), scope.into(), other.into()])?;
@@ -786,18 +1137,24 @@ mod tests {
         let inactive = harness.buf().get(Point { x: 9, y: 0 }).expect("cell").style;
         assert_ne!(unlit, inactive, "the active label stands out without focus");
 
-        let click = |harness: &mut Harness| {
-            harness.mouse(mouse::MouseEvent {
-                action: mouse::Action::Down,
-                button: mouse::Button::Left,
-                modifiers: key::Empty,
-                location: PointI32 { x: 9, y: 0 },
-            })
-        };
-        click(&mut harness)?;
-        click(&mut harness)?;
+        harness.click_text("terminal")?;
+        harness.click_text("terminal")?;
         let selections = harness.with_root_widget(|owner: &mut BarOwner| owner.selections.clone());
         assert_eq!(selections, [1], "a click on the active tab posts nothing");
+
+        harness.with_root_widget_context(|_: &mut BarOwner, c| {
+            let later = BarOwner::callback_selected_later(c);
+            c.update(nodes[0], |bar: &mut TabBar| bar.set_on_select(later))
+        })?;
+        harness.click_text("view")?;
+        let posted = harness.with_root_widget(|owner: &mut BarOwner| {
+            (owner.selections.clone(), owner.later.clone())
+        });
+        assert_eq!(
+            posted,
+            (vec![1], vec![0]),
+            "a set callback replaces the one before it"
+        );
         Ok(())
     }
 }

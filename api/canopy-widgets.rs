@@ -4110,6 +4110,9 @@ impl TabBar {
     /// Construct a bar with no tabs.
     pub fn new() -> Self;
 
+    /// Replace what [`TabBar::with_on_select`] sets.
+    pub fn set_on_select(&mut self, callback: Callback<usize>);
+
     /// Show `labels`, with the tab at `active` marked, clamped to the last.
     pub fn set_tabs(&mut self, labels: Vec<String>, active: usize);
 
@@ -4117,12 +4120,11 @@ impl TabBar {
     #[must_use]
     pub fn with_look(self, look: TabsLook) -> Self;
 
-    /// Post `call` with the index of a clicked tab appended, when that tab is
-    /// not the active one. The index is the last positional argument, or
-    /// `index` among named ones. The owner then shows that tab and sets it
-    /// active with [`TabBar::set_tabs`].
+    /// Post the index of a clicked tab to `callback`, when that tab is not the
+    /// active one. The owner then shows that tab and sets it active with
+    /// [`TabBar::set_tabs`], which posts nothing.
     #[must_use]
-    pub fn with_on_select(self, call: CommandCall) -> Self;
+    pub fn with_on_select(self, callback: Callback<usize>) -> Self;
 
     /// Light the active label while focus is within `scope`, such as the
     /// region that shows the pages.
@@ -4660,7 +4662,7 @@ impl !Sync for TableView {}
 /// `active/focused` suffixes.
 ///
 /// An owner that follows the active tab, whether a command or a click changes
-/// it, sets [`Tabs::with_on_change`].
+/// it, sets [`Tabs::with_on_select`].
 #[derive(Default)]
 pub struct Tabs {/* private fields */}
 
@@ -4688,10 +4690,8 @@ impl Tabs {
     /// Return the index of the active tab.
     pub fn active(&self) -> usize;
 
-    /// Add `page` under a new tab at the end of the bar and return its node.
-    ///
-    /// The first page added is active. Later pages start hidden. `page` is a
-    /// widget, or a [`Child`] with a name or a layer.
+    /// Add `page` under a new tab at the end of the bar and return its node, as
+    /// [`Tabs::insert_tab`] does.
     pub fn add_tab<W: 'static + Widget>(
         &mut self,
         c: &mut dyn Context,
@@ -4702,21 +4702,64 @@ impl Tabs {
     /// Move the active tab by a signed offset, wrapping around.
     pub fn cycle(&mut self, c: &mut dyn Context, delta: i32) -> canopy::error::Result<()>;
 
+    /// Add `page` under a new tab at `index`, clamped to the end of the bar,
+    /// and return its node.
+    ///
+    /// The first page added is active. A later page starts hidden, and the
+    /// active page stays active, so its index grows by one when the new tab is
+    /// at or before it. `page` is a widget, or a [`Child`] with a name or a
+    /// layer.
+    pub fn insert_tab<W: 'static + Widget>(
+        &mut self,
+        c: &mut dyn Context,
+        index: usize,
+        label: impl Into<String>,
+        page: impl Into<Child<W>>,
+    ) -> canopy::error::Result<TypedId<W>>;
+
     /// Construct tabs with no pages.
     pub fn new() -> Self;
 
+    /// Remove the tab at `index` and its page.
+    ///
+    /// When the tab was active, the tab that takes its index becomes active, or
+    /// the last tab when there is none. Focus moves into that page when the
+    /// removed page held it. Tabs without a tab show an empty bar, and
+    /// [`Tabs::active`] is zero.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::Invalid`] when no tab has this index, and with the
+    /// error of the removal when the tree refuses it. A failure keeps the tab
+    /// and its page. A page whose widget runs a callback cannot go, so a page
+    /// that closes its own tab posts a call to the owner of the tabs.
+    pub fn remove_tab(&mut self, c: &mut dyn Context, index: usize) -> canopy::error::Result<()>;
+
     /// Activate the tab at `index`, clamped to the last tab.
     pub fn select(&mut self, c: &mut dyn Context, index: usize) -> canopy::error::Result<()>;
+
+    /// Replace the label of the tab at `index`. Fails with [`Error::Invalid`]
+    /// when no tab has this index.
+    pub fn set_label(
+        &mut self,
+        index: usize,
+        label: impl Into<String>,
+    ) -> canopy::error::Result<()>;
+
+    /// Replace what [`Tabs::with_on_select`] sets.
+    pub fn set_on_select(&mut self, callback: Callback<usize>);
 
     /// Draw the bar in `look`.
     #[must_use]
     pub fn with_look(self, look: TabsLook) -> Self;
 
-    /// Post `call` with the index of the new tab appended each time the
-    /// active tab changes, by a command or a click. The index is the last
-    /// positional argument, or `index` among named ones.
+    /// Post the index of the new tab to `callback` each time a click,
+    /// [`Tabs::select`], or [`Tabs::cycle`] makes another tab active.
+    ///
+    /// [`Tabs::insert_tab`] and [`Tabs::remove_tab`] change the tabs for the
+    /// owner, so they post nothing.
     #[must_use]
-    pub fn with_on_change(self, call: CommandCall) -> Self;
+    pub fn with_on_select(self, callback: Callback<usize>) -> Self;
 }
 
 impl CommandNode for Tabs {}
