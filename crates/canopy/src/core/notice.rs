@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 
 use crate::{
     NodeId,
-    commands::CommandError,
     error::{Error, ScriptErrorKind},
 };
 
@@ -283,22 +282,16 @@ impl NoticeLog {
         node: Option<NodeId>,
         now: Instant,
     ) -> NoticeId {
-        // A command implementation's error is reported by its own message,
-        // without the dispatch wrapper, and a command's refusal of its input
-        // or state without the "invalid" label, as the user reads it.
-        let message = match error {
-            Error::Command(CommandError::Exec(source)) => match source.downcast_ref::<Error>() {
-                Some(Error::Invalid(message)) => message.clone(),
-                _ => source.to_string(),
-            },
-            other => other.to_string(),
-        };
         let failure = Failure {
             kind: error.script_kind(),
             source,
             node,
         };
-        self.post(NoticePost::error(message), Some(failure), now)
+        self.post(
+            NoticePost::error(error.notice_message()),
+            Some(failure),
+            now,
+        )
     }
 
     /// End the oldest live toasts until at most [`TOAST_LIMIT`] show.
@@ -363,7 +356,11 @@ impl NoticeLog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::id::NodeArena;
+    use crate::{
+        commands::CommandError,
+        core::id::{NodeArena, testing_node_id},
+        error::NodeOperationKind,
+    };
 
     /// A log, and a clock time to post at.
     fn log() -> (NoticeLog, Instant) {
@@ -494,11 +491,47 @@ mod tests {
             notice.failure.map(|failure| failure.kind),
             Some(ScriptErrorKind::CommandExecution)
         );
-        // A command's refusal reads without the "invalid" label.
-        let refused = Error::Command(CommandError::execution(Error::Invalid(
-            "no vault here".into(),
-        )));
-        log.record_failure(&refused, NoticeSource::Binding, None, now);
-        assert_eq!(log.entries()[1].message, "no vault here");
+    }
+
+    #[test]
+    fn a_refusal_reports_its_message_without_a_label() {
+        let access = |source: Error| Error::NodeOperation {
+            kind: NodeOperationKind::Access,
+            operation: "test",
+            node: testing_node_id(),
+            path: "/root".into(),
+            source: Box::new(source),
+        };
+        let command = |source: Error| Error::Command(CommandError::execution(source));
+        let (mut log, now) = log();
+        for refusal in [
+            || Error::Invalid("no vault here".into()),
+            || Error::NotFound("no vault here".into()),
+            || Error::app("no vault here"),
+        ] {
+            for error in [
+                refusal(),
+                access(refusal()),
+                command(refusal()),
+                command(access(command(refusal()))),
+            ] {
+                log.record_failure(&error, NoticeSource::Widget, None, now);
+                let notice = log.entries().last().expect("an entry");
+                assert_eq!(notice.message, "no vault here", "{error:?}");
+            }
+        }
+        // The message of a refused call names the call that the widget made.
+        log.record_failure(
+            &access(Error::ModalClosing),
+            NoticeSource::Widget,
+            None,
+            now,
+        );
+        let notice = log.entries().last().expect("an entry");
+        assert!(
+            notice.message.starts_with("widget access test for node"),
+            "{}",
+            notice.message
+        );
     }
 }

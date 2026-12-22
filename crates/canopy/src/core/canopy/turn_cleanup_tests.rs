@@ -61,7 +61,7 @@ impl Widget for CleanupProbe {
 
     fn on_key(&mut self, _key: Key, _ctx: &mut dyn Context) -> Result<()> {
         self.mutations.fetch_add(1, Ordering::Relaxed);
-        Err(Error::Invalid("input failed after mutation".into()))
+        Err(Error::Internal("input failed after mutation".into()))
     }
 }
 
@@ -523,7 +523,7 @@ impl Widget for ExitThenFail {
         if self.stage.get() == 1 {
             self.stage.set(0);
             ctx.exit(3);
-            return Err(Error::Invalid("key failed".into()));
+            return Err(Error::Internal("key failed".into()));
         }
         if self.stage.get() == 3 {
             ctx.exit(3);

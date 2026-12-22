@@ -267,9 +267,10 @@ pub trait Widget: Any {
     /// an explicit wake triggered this callback. Node wakes can still request
     /// an immediate poll without waiting for a timer.
     ///
-    /// A failure that [`Error::is_notice`](crate::error::Error::is_notice)
-    /// classifies becomes a notice, and polling continues at the delay the
-    /// last successful poll requested. Any other failure is fatal.
+    /// A refused request and an application's own failure become a notice, and
+    /// polling continues at the delay the last successful poll requested. Any
+    /// other failure ends the run; see
+    /// [`Error::is_notice`](crate::error::Error::is_notice).
     fn poll(&mut self, _ctx: &mut dyn Context) -> Result<Option<Duration>> {
         Ok(None)
     }

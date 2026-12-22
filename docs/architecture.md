@@ -211,7 +211,7 @@ Each successful `Widget::poll` result replaces its previous timer.
 rounded up to let the adapter sleep. `Ok(None)` cancels scheduled polling,
 including when an early node wake triggered the callback. A poll that fails
 with a notice keeps polling at the delay the last success requested; any other
-failure is fatal. Explicit wakes remain immediate.
+failure ends the run. Explicit wakes remain immediate.
 
 `Context::wake_handle(lifetime)` creates a `Send + Sync` `NodeWakeHandle` for the
 current widget incarnation. Attachment handles require an attached owner.
@@ -950,8 +950,8 @@ ancestor, so a control the user saw as unavailable cannot be acted on in its
 place. Help lists such a binding with the reason the command gives.
 Availability is read inside the event scope at dispatch, not taken from the last
 rendered frame, and the route trace records the reason. An invoked command's own
-failure, or an opaque script callback's, becomes a notice that consumes the
-input; see [Notices](#notices).
+failure, or an opaque script callback's, consumes the input and becomes a
+notice, unless it is fatal; see [Notices](#notices).
 
 Widget activation is a command like any other. `Button::press` runs the action a
 button was built with, and `button.default_bindings()` binds unmodified
@@ -1075,22 +1075,36 @@ script kind is `app`.
 ### Notices
 
 A failure is either a notice or fatal, and `Error::is_notice` is the one rule
-that decides:
+that decides. A refused request and an application's own failure are notices,
+and a broken invariant, a failure of the terminal, of layout, or of painting, a
+timeout, and a cancellation are fatal:
 
-- A command's failure (`Error::Command`), an application error
-  (`Error::App`), and an error a script raises are notices.
-- A widget operation failure takes the class of its source.
-- Timeouts, cancellation, and runtime invariant, backend, render, and layout
-  failures are fatal.
+- A refused request is `Error::Invalid`, `Error::NotFound`, a parse error, or
+  the refusal of a context call, such as `Error::NodeNotFound`. An
+  application's own failure is `Error::App`.
+- A command that is refused before it runs is a notice. The failure of a
+  command's own code, and of a widget access, takes the class of its source, so
+  `Error::Internal` ends the run from a command too.
+- An error that a script raises is a notice, unless its kind is `internal`,
+  `timeout`, `script_cancelled`, or `script_busy`.
+
+`Error::Internal` therefore reports only a state that cannot be right. A
+failure that a user or a system can cause, such as a shell that does not start,
+is `Error::Invalid` or `Error::App`.
 
 The runtime applies the rule where input and background work fail: a binding's
-command or callback, a widget's event or intent handler, and a widget's poll.
-It records a notice and keeps running. The failed input counts as consumed, and
-the route trace ends with a `Notice` entry. A failed poll keeps polling at the
-delay its last successful poll requested. A fatal failure still returns from
-`Canopy::turn`, which ends the terminal run loop. A script call is not input,
-so it raises every failure as a script error; a key that a script sends is
-input, so a failure it causes is a notice.
+command or callback, a widget's key, event, or intent handler, and a widget's
+poll. It records a notice and keeps running. The failed input counts as
+consumed, and the route trace ends with a `Notice` entry. A failed poll keeps
+polling at the delay its last successful poll requested. A fatal failure still
+returns from `Canopy::turn`, which ends the terminal run loop. A failure of a
+mount, a frame hook, layout, or render ends the run whatever its class. A script
+call is not input, so it raises every failure as a script error; a key that a
+script sends is input, so a failure it causes is a notice.
+
+The notice shows the message of `Error::Invalid`, `Error::NotFound`, and
+`Error::App` alone, without the command or the widget access that it passed
+through, so write that message for the user.
 
 The runtime records such a failure in the notice log as an error notice. The
 log is one ring buffer of the newest 100 notices of every level: info, warning,

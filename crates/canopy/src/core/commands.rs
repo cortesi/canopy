@@ -18,7 +18,7 @@ use crate::{
         node::Node,
         world::{CoreOwner, WidgetOperation},
     },
-    error::{Result as CoreResult, ScriptErrorKind},
+    error::{Error, Result as CoreResult, ScriptErrorKind},
     input::{Event, mouse::MouseEvent},
 };
 
@@ -1380,7 +1380,21 @@ impl CommandError {
             Self::MissingInjected { .. } => ScriptErrorKind::MissingInjected,
             Self::Conversion { .. } => ScriptErrorKind::Conversion,
             Self::TargetTypeMismatch => ScriptErrorKind::TargetTypeMismatch,
-            Self::Exec(_) => ScriptErrorKind::CommandExecution,
+            // A broken runtime keeps its kind, so that a script binding that
+            // raises it ends the run, as the command does without a script.
+            Self::Exec(_) => match self.source_error().map(Error::script_kind) {
+                Some(ScriptErrorKind::Internal) => ScriptErrorKind::Internal,
+                _ => ScriptErrorKind::CommandExecution,
+            },
+        }
+    }
+
+    /// Return the canopy error that a command's own code failed with. A
+    /// failure of the dispatch, and an error of another type, have none.
+    pub(crate) fn source_error(&self) -> Option<&Error> {
+        match self {
+            Self::Exec(source) => source.downcast_ref(),
+            _ => None,
         }
     }
 

@@ -230,9 +230,10 @@ pub trait Widget: Any {
     /// an explicit wake triggered this callback. Node wakes can still request
     /// an immediate poll without waiting for a timer.
     ///
-    /// A failure that [`Error::is_notice`](crate::error::Error::is_notice)
-    /// classifies becomes a notice, and polling continues at the delay the
-    /// last successful poll requested. Any other failure is fatal.
+    /// A refused request and an application's own failure become a notice, and
+    /// polling continues at the delay the last successful poll requested. Any
+    /// other failure ends the run; see
+    /// [`Error::is_notice`](crate::error::Error::is_notice).
     fn poll(&mut self, _ctx: &mut dyn Context) -> crate::error::Result<Option<Duration>> {}
 
     /// Lifetime of scheduled polling. Hiding never stops polling.
@@ -1654,7 +1655,11 @@ pub mod error {
         /// that could not start.
         #[error("driver: {0}")]
         Driver(String),
-        /// Internal failure, such as a broken core invariant.
+        /// Broken invariant of canopy or of a widget, which no input explains.
+        ///
+        /// It ends the run from every callback, also from a command, because the
+        /// state that it reports is wrong. A failure that a user or a system can
+        /// cause is [`Error::Invalid`], [`Error::NotFound`], or [`Error::app`].
         #[error("internal: {0}")]
         Internal(String),
         /// Re-entrant widget borrow attempt.
@@ -1686,14 +1691,12 @@ pub mod error {
             #[source]
             source: Box<Self>,
         },
-        /// Invalid input or operation. This is a fatal runtime error: a poll or
-        /// a handler that returns it ends the run. An application's own failure
-        /// is [`Error::app`], which the runtime reports as a notice.
+        /// Refused input or operation. From a command, a handler, or a poll it is
+        /// a notice that shows the message alone; see [`Error::is_notice`].
         #[error("invalid: {0}")]
         Invalid(String),
-        /// Requested item was not found. This is a fatal runtime error: a poll or
-        /// a handler that returns it ends the run. An application's own failure
-        /// is [`Error::app`], which the runtime reports as a notice.
+        /// Requested item was not found. From a command, a handler, or a poll it
+        /// is a notice that shows the message alone; see [`Error::is_notice`].
         #[error("not found: {0}")]
         NotFound(String),
         /// A live node stores a different widget type than requested.
@@ -1777,8 +1780,7 @@ pub mod error {
         /// An application's own failure, returned unwrapped from app code.
         ///
         /// Commands, widget handlers, and polls return I/O and domain errors this
-        /// way. From a binding or a poll, it is a notice rather than a fatal
-        /// failure.
+        /// way. It is a notice from each of them; see [`Error::is_notice`].
         #[error(transparent)]
         App(Box<dyn Send + std::error::Error + Sync>),
     }
@@ -1789,15 +1791,18 @@ pub mod error {
         /// A caller converts a foreign error with `.map_err(Error::app)`.
         pub fn app(error: impl Into<Box<dyn Send + std::error::Error + Sync>>) -> Self;
 
-        /// Return whether this failure is a notice: an operation's own failure,
-        /// which the runtime reports while the application keeps running.
+        /// Return whether this failure is a notice, which the runtime reports
+        /// while the application keeps running, rather than the end of the run.
         ///
-        /// A command's failure, an application error, and an error a script
-        /// raises are notices. A widget operation failure takes the class of its
-        /// source. Timeouts, cancellation, and runtime invariant, backend, render,
-        /// and layout failures are fatal. The runtime applies this rule to
-        /// failures from input bindings, widget handlers, and polls; a script
-        /// call raises every failure as a script error.
+        /// A refused request and an application's own failure are notices, and a
+        /// broken invariant, a failure of the terminal, of layout, or of painting,
+        /// a timeout, and a cancellation are fatal. A failure inside a command or
+        /// a widget access takes the class of its source.
+        ///
+        /// The runtime asks this for the failure of an input binding, a widget
+        /// handler, or a poll. A failure of a mount, a frame hook, layout, or
+        /// render ends the run without this question, and a script call raises
+        /// every failure as a script error.
         pub fn is_notice(&self) -> bool;
 
         /// Return the stable script-visible category of this error.
@@ -1884,6 +1889,9 @@ pub mod error {
         /// Unclassified Canopy failure.
         #[serde(rename = "canopy_error")]
         Canopy,
+        /// The runtime, its terminal, or its painting failed.
+        #[serde(rename = "internal")]
+        Internal,
         /// Unknown command identifier.
         #[serde(rename = "unknown_command")]
         UnknownCommand,

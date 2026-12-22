@@ -1069,6 +1069,120 @@ fn a_widget_handler_failure_is_a_notice_unless_it_is_a_runtime_failure() -> Resu
     Ok(())
 }
 
+/// Builds the error that a test fails with.
+type MakeError = fn() -> Error;
+
+/// Focusable widget whose key handler, poll, and command fail with one error
+/// while there is one.
+struct Failing {
+    /// Builds the error, once a test sets it.
+    error: Rc<Cell<Option<MakeError>>>,
+}
+
+#[derive_commands]
+impl Failing {
+    /// Fail with the error of the test.
+    #[command]
+    fn fail(&self) -> Result<()> {
+        self.error.get().map_or(Ok(()), |error| Err(error()))
+    }
+}
+
+impl Widget for Failing {
+    fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
+        true
+    }
+
+    fn accepts_key(&self, key: key::Key, _ctx: &dyn ViewContext) -> bool {
+        key == 'h'
+    }
+
+    fn on_key(&mut self, _key: key::Key, _ctx: &mut dyn Context) -> Result<()> {
+        self.fail()
+    }
+
+    fn poll(&mut self, _ctx: &mut dyn Context) -> Result<Option<Duration>> {
+        self.fail().map(|()| None)
+    }
+
+    fn name(&self) -> NodeName {
+        NodeName::convert("failing")
+    }
+}
+
+/// Build an application with one [`Failing`] widget, then give it its error.
+/// `b` runs its command, and `s` a script that calls the command.
+fn failing_app(error: MakeError) -> Result<(Canopy, NodeId)> {
+    let mut canopy = app_with(|setup| setup.add_commands::<Failing>());
+    let slot = Rc::new(Cell::new(None));
+    let child = canopy.core.create_detached(Failing {
+        error: Rc::clone(&slot),
+    })?;
+    let root = canopy.core.root;
+    canopy.core.set_children(root, vec![child])?;
+    canopy.core.set_focus(child)?;
+    canopy.set_screen_size(Size::new(10, 3))?;
+    canopy.turn(TurnInput::Prepare)?;
+    canopy.eval_script(
+        r#"
+        canopy.bind("b", { description = "Command" }, command.failing.fail())
+        canopy.bind("s", { description = "Script" }, function() failing.fail() end)
+        "#,
+    )?;
+    slot.set(Some(error));
+    Ok((canopy, child))
+}
+
+/// Make each part of a [`Failing`] application fail in a turn: its key
+/// handler, its command, the script that calls the command, and its poll.
+fn fail_everywhere(error: MakeError) -> Result<Vec<(Canopy, Result<()>)>> {
+    let mut failures = Vec::new();
+    for key in ['h', 'b', 's'] {
+        let (mut canopy, _) = failing_app(error)?;
+        let turn = canopy.turn(TurnInput::Events(vec![Event::Key(key.into())]));
+        failures.push((canopy, turn.map(|_| ()).map_err(Error::from)));
+    }
+    let (mut canopy, child) = failing_app(error)?;
+    canopy.with_context(child, |ctx| ctx.request_poll())?;
+    let turn = canopy.turn(TurnInput::Wake);
+    failures.push((canopy, turn.map(|_| ()).map_err(Error::from)));
+    Ok(failures)
+}
+
+#[test]
+fn a_refused_request_is_a_notice_with_its_plain_message() -> Result<()> {
+    let failures = fail_everywhere(|| Error::Invalid("no vault here".into()))?;
+    let mut messages = Vec::new();
+    for (canopy, turn) in &failures {
+        assert!(turn.is_ok(), "{turn:?}");
+        let [notice] = canopy.notices() else {
+            panic!("one notice: {:?}", canopy.notices());
+        };
+        messages.push(notice.message.as_str());
+    }
+    let [handler, command, script, poll] = messages[..] else {
+        panic!("four failures: {messages:?}");
+    };
+    assert_eq!([handler, command, poll], ["no vault here"; 3]);
+    assert!(script.contains("no vault here"), "{script}");
+    Ok(())
+}
+
+#[test]
+fn a_broken_invariant_ends_the_run_from_each_source() -> Result<()> {
+    for (canopy, turn) in fail_everywhere(|| Error::Internal("a rule broke".into()))? {
+        let failure = turn.expect_err("a broken invariant is fatal");
+        assert_eq!(
+            failure.script_kind(),
+            ScriptErrorKind::Internal,
+            "{failure}"
+        );
+        assert!(failure.to_string().contains("a rule broke"), "{failure}");
+        assert!(canopy.notices().is_empty(), "{:?}", canopy.notices());
+    }
+    Ok(())
+}
+
 #[test]
 fn a_script_call_still_raises_a_failing_command() -> Result<()> {
     let (mut canopy, _child) = faulty_app(false)?;

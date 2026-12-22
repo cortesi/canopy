@@ -123,6 +123,8 @@ script_error_kinds! {
     InvalidPhase => "invalid_phase",
     /// Unclassified Canopy failure.
     Canopy => "canopy_error",
+    /// The runtime, its terminal, or its painting failed.
+    Internal => "internal",
     /// Unknown command identifier.
     UnknownCommand => "unknown_command",
     /// Conflicting command definition.
@@ -235,7 +237,11 @@ pub enum Error {
     /// that could not start.
     #[error("driver: {0}")]
     Driver(String),
-    /// Internal failure, such as a broken core invariant.
+    /// Broken invariant of canopy or of a widget, which no input explains.
+    ///
+    /// It ends the run from every callback, also from a command, because the
+    /// state that it reports is wrong. A failure that a user or a system can
+    /// cause is [`Error::Invalid`], [`Error::NotFound`], or [`Error::app`].
     #[error("internal: {0}")]
     Internal(String),
     /// Re-entrant widget borrow attempt.
@@ -267,14 +273,12 @@ pub enum Error {
         #[source]
         source: Box<Self>,
     },
-    /// Invalid input or operation. This is a fatal runtime error: a poll or
-    /// a handler that returns it ends the run. An application's own failure
-    /// is [`Error::app`], which the runtime reports as a notice.
+    /// Refused input or operation. From a command, a handler, or a poll it is
+    /// a notice that shows the message alone; see [`Error::is_notice`].
     #[error("invalid: {0}")]
     Invalid(String),
-    /// Requested item was not found. This is a fatal runtime error: a poll or
-    /// a handler that returns it ends the run. An application's own failure
-    /// is [`Error::app`], which the runtime reports as a notice.
+    /// Requested item was not found. From a command, a handler, or a poll it
+    /// is a notice that shows the message alone; see [`Error::is_notice`].
     #[error("not found: {0}")]
     NotFound(String),
     /// A live node stores a different widget type than requested.
@@ -362,8 +366,7 @@ pub enum Error {
     /// An application's own failure, returned unwrapped from app code.
     ///
     /// Commands, widget handlers, and polls return I/O and domain errors this
-    /// way. From a binding or a poll, it is a notice rather than a fatal
-    /// failure.
+    /// way. It is a notice from each of them; see [`Error::is_notice`].
     #[error(transparent)]
     App(Box<dyn StdError + Send + Sync>),
 }
@@ -402,10 +405,10 @@ impl Error {
             | Self::RenderAllocation { .. }
             | Self::InvalidCellCharacter { .. }
             | Self::Geometry(_)
-            | Self::InvalidLayout(_)
             | Self::TerminalIo(_)
             | Self::Driver(_)
-            | Self::Internal(_)
+            | Self::Internal(_) => ScriptErrorKind::Internal,
+            Self::InvalidLayout(_)
             | Self::ReentrantWidgetBorrow(_)
             | Self::WidgetRunning(_)
             | Self::ModalClosing
@@ -420,44 +423,26 @@ impl Error {
         }
     }
 
-    /// Return whether this failure is a notice: an operation's own failure,
-    /// which the runtime reports while the application keeps running.
+    /// Return whether this failure is a notice, which the runtime reports
+    /// while the application keeps running, rather than the end of the run.
     ///
-    /// A command's failure, an application error, and an error a script
-    /// raises are notices. A widget operation failure takes the class of its
-    /// source. Timeouts, cancellation, and runtime invariant, backend, render,
-    /// and layout failures are fatal. The runtime applies this rule to
-    /// failures from input bindings, widget handlers, and polls; a script
-    /// call raises every failure as a script error.
+    /// A refused request and an application's own failure are notices, and a
+    /// broken invariant, a failure of the terminal, of layout, or of painting,
+    /// a timeout, and a cancellation are fatal. A failure inside a command or
+    /// a widget access takes the class of its source.
+    ///
+    /// The runtime asks this for the failure of an input binding, a widget
+    /// handler, or a poll. A failure of a mount, a frame hook, layout, or
+    /// render ends the run without this question, and a script call raises
+    /// every failure as a script error.
     pub fn is_notice(&self) -> bool {
         match self {
-            Self::Command(_) | Self::App(_) => true,
-            Self::ScriptStructured { kind, .. } => !matches!(
-                kind,
-                ScriptErrorKind::Timeout
-                    | ScriptErrorKind::ScriptCancelled
-                    | ScriptErrorKind::ScriptBusy
-            ),
-            Self::NodeOperation { source, .. } => source.is_notice(),
-            Self::ScriptCancelled
-            | Self::ScriptBusy(_)
-            | Self::ScriptTimeout { .. }
-            | Self::RenderWidthLimit { .. }
-            | Self::RenderHeightLimit { .. }
-            | Self::RenderCellCountOverflow { .. }
-            | Self::RenderCellLimit { .. }
-            | Self::RenderAllocation { .. }
-            | Self::InvalidCellCharacter { .. }
-            | Self::Geometry(_)
-            | Self::InvalidLayout(_)
-            | Self::TerminalIo(_)
-            | Self::Driver(_)
-            | Self::Internal(_)
-            | Self::ReentrantWidgetBorrow(_)
-            | Self::WidgetRunning(_)
-            | Self::ModalClosing
+            Self::App(_)
             | Self::Invalid(_)
             | Self::NotFound(_)
+            | Self::Parse(_)
+            | Self::NodeNotFound(_)
+            | Self::NodeDetached(_)
             | Self::NodeTypeMismatch { .. }
             | Self::MultipleMatches
             | Self::DuplicateSlot(_)
@@ -466,10 +451,64 @@ impl Error {
             | Self::WouldCreateCycle { .. }
             | Self::InvalidPhase { .. }
             | Self::TreeEditDuringRollback { .. }
+            | Self::ReentrantWidgetBorrow(_)
+            | Self::WidgetRunning(_)
+            | Self::ModalClosing
+            // A callback gets this one only from a call that sets a layout.
+            | Self::InvalidLayout(_) => true,
+            Self::Command(error) => error.source_error().is_none_or(Self::is_notice),
+            Self::NodeOperation { kind, source, .. } => match kind {
+                NodeOperationKind::Access => source.is_notice(),
+                NodeOperationKind::Layout | NodeOperationKind::Render => false,
+            },
+            Self::ScriptStructured { kind, .. } => !matches!(
+                kind,
+                ScriptErrorKind::Timeout
+                    | ScriptErrorKind::ScriptCancelled
+                    | ScriptErrorKind::ScriptBusy
+                    | ScriptErrorKind::Internal
+            ),
+            Self::Internal(_)
+            | Self::Geometry(_)
+            | Self::RenderWidthLimit { .. }
+            | Self::RenderHeightLimit { .. }
+            | Self::RenderCellCountOverflow { .. }
+            | Self::RenderCellLimit { .. }
+            | Self::RenderAllocation { .. }
+            | Self::InvalidCellCharacter { .. }
+            | Self::TerminalIo(_)
+            | Self::Driver(_)
             | Self::KeyDispatchDivergence(_)
-            | Self::Parse(_)
-            | Self::NodeNotFound(_)
-            | Self::NodeDetached(_) => false,
+            | Self::ScriptCancelled
+            | Self::ScriptBusy(_)
+            | Self::ScriptTimeout { .. } => false,
+        }
+    }
+
+    /// Return the message that a user reads in a notice.
+    ///
+    /// A refusal and an application's own failure read as they were written,
+    /// without the label of the error and without the command or the widget
+    /// access that they passed through. Any other failure keeps its context,
+    /// but for the label of a command's dispatch.
+    pub(crate) fn notice_message(&self) -> String {
+        let mut error = self;
+        // The failure below the last dispatch, which names its own context.
+        let mut reported: &dyn fmt::Display = self;
+        loop {
+            match error {
+                Self::Invalid(message) | Self::NotFound(message) => return message.clone(),
+                Self::App(source) => return source.to_string(),
+                Self::Command(CommandError::Exec(source)) => {
+                    reported = source;
+                    match source.downcast_ref::<Self>() {
+                        Some(source) => error = source,
+                        None => return reported.to_string(),
+                    }
+                }
+                Self::NodeOperation { source, .. } => error = source,
+                _ => return reported.to_string(),
+            }
         }
     }
 
@@ -500,38 +539,192 @@ impl Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::id::testing_node_id;
+    use crate::{core::id::testing_node_id, input::KeyExpectation};
+
+    /// Wrap `source` as the failure of a widget operation of `kind`.
+    fn operation(kind: NodeOperationKind, source: Error) -> Error {
+        Error::NodeOperation {
+            kind,
+            operation: "test",
+            node: testing_node_id(),
+            path: "/root".into(),
+            source: Box::new(source),
+        }
+    }
+
+    /// Wrap `source` as the failure of a command's own code.
+    fn command(source: Error) -> Error {
+        Error::Command(CommandError::execution(source))
+    }
+
+    /// Return one error of each variant that takes its own class, with
+    /// whether it is a notice.
+    fn classified() -> Vec<(Error, bool)> {
+        let node = testing_node_id();
+        vec![
+            (Error::app("disk full"), true),
+            (Error::Invalid("bad".into()), true),
+            (Error::NotFound("name".into()), true),
+            (Error::Parse(ParseError::new("bad")), true),
+            (Error::NodeNotFound(node), true),
+            (Error::NodeDetached(node), true),
+            (
+                Error::NodeTypeMismatch {
+                    node,
+                    expected: "List",
+                },
+                true,
+            ),
+            (Error::MultipleMatches, true),
+            (Error::DuplicateSlot("slot".into()), true),
+            (
+                Error::DuplicateChild {
+                    parent: node,
+                    child: node,
+                },
+                true,
+            ),
+            (Error::AlreadyAttached(node), true),
+            (
+                Error::WouldCreateCycle {
+                    parent: node,
+                    child: node,
+                },
+                true,
+            ),
+            (Error::InvalidPhase { operation: "test" }, true),
+            (Error::TreeEditDuringRollback { operation: "test" }, true),
+            (Error::ReentrantWidgetBorrow(node), true),
+            (Error::WidgetRunning(node), true),
+            (Error::ModalClosing, true),
+            (
+                Error::InvalidLayout(LayoutValidationError::MinExceedsMax {
+                    axis: "width",
+                    min: 2,
+                    max: 1,
+                }),
+                true,
+            ),
+            (Error::script("raised"), true),
+            (
+                Error::script_structured(ScriptErrorKind::CommandExecution, "failed"),
+                true,
+            ),
+            (
+                Error::Command(CommandError::UnknownCommand { id: "x::y".into() }),
+                true,
+            ),
+            (Error::Command(CommandError::TargetTypeMismatch), true),
+            (Error::Internal("broken".into()), false),
+            (Error::Geometry(geom::Error::ZeroLengthWindow), false),
+            (
+                Error::RenderWidthLimit {
+                    requested: 2,
+                    limit: 1,
+                },
+                false,
+            ),
+            (
+                Error::RenderHeightLimit {
+                    requested: 2,
+                    limit: 1,
+                },
+                false,
+            ),
+            (
+                Error::RenderCellCountOverflow {
+                    width: 1,
+                    height: 1,
+                },
+                false,
+            ),
+            (
+                Error::RenderCellLimit {
+                    requested: 2,
+                    limit: 1,
+                },
+                false,
+            ),
+            (Error::RenderAllocation { cells: 1 }, false),
+            (Error::InvalidCellCharacter { ch: 'x', width: 2 }, false),
+            (Error::TerminalIo(io::Error::other("gone")), false),
+            (Error::Driver("closed".into()), false),
+            (
+                Error::KeyDispatchDivergence(Box::new(KeyDispatchDivergence {
+                    expected: KeyExpectation::Unhandled,
+                    analysis_step: None,
+                    actual_accepts: None,
+                    actual_binding: None,
+                })),
+                false,
+            ),
+            (Error::ScriptTimeout { timeout_ms: 1 }, false),
+            (Error::ScriptCancelled, false),
+            (Error::ScriptBusy("busy".into()), false),
+            (
+                Error::script_structured(ScriptErrorKind::Timeout, "late"),
+                false,
+            ),
+            (
+                Error::script_structured(ScriptErrorKind::ScriptCancelled, "stopped"),
+                false,
+            ),
+            (
+                Error::script_structured(ScriptErrorKind::ScriptBusy, "busy"),
+                false,
+            ),
+            (
+                Error::script_structured(ScriptErrorKind::Internal, "broken"),
+                false,
+            ),
+        ]
+    }
 
     #[test]
-    fn notices_are_an_operations_own_failures() {
-        let app = Error::app("disk full");
-        assert!(app.is_notice());
-        assert_eq!(app.script_kind(), ScriptErrorKind::App);
-        assert_eq!(app.to_string(), "disk full");
-        assert!(Error::Command(CommandError::execution(Error::Internal("x".into()))).is_notice());
-        assert!(Error::script("raised").is_notice());
-        assert!(
-            Error::NodeOperation {
-                kind: NodeOperationKind::Access,
-                operation: "event",
-                node: testing_node_id(),
-                path: "/root".into(),
-                source: Box::new(Error::app("handler failed")),
-            }
-            .is_notice(),
-            "a widget operation failure takes its source's class"
-        );
-        for fatal in [
-            Error::Internal("broken".into()),
-            Error::Invalid("bad".into()),
-            Error::Driver("closed".into()),
-            Error::ScriptCancelled,
-            Error::ScriptTimeout { timeout_ms: 1 },
-            Error::script_structured(ScriptErrorKind::Timeout, "late"),
-            Error::TerminalIo(io::Error::other("gone")),
-        ] {
-            assert!(!fatal.is_notice(), "{fatal}");
+    fn a_refusal_is_a_notice_and_a_broken_runtime_is_fatal() {
+        for (error, notice) in classified() {
+            assert_eq!(error.is_notice(), notice, "{error:?}");
         }
+        for (error, notice) in classified() {
+            let error = command(error);
+            assert_eq!(error.is_notice(), notice, "{error:?}");
+        }
+        for (error, notice) in classified() {
+            let error = operation(NodeOperationKind::Access, error);
+            assert_eq!(error.is_notice(), notice, "{error:?}");
+        }
+        for kind in [NodeOperationKind::Layout, NodeOperationKind::Render] {
+            for (error, _) in classified() {
+                let error = command(operation(kind, error));
+                assert!(!error.is_notice(), "{error:?}");
+            }
+        }
+        // The error of an application is its own failure in each place.
+        let foreign = Error::Command(CommandError::execution(io::Error::other("gone")));
+        assert!(foreign.is_notice(), "{foreign:?}");
+    }
+
+    #[test]
+    fn a_broken_runtime_has_its_own_script_kind() {
+        for error in [
+            Error::Internal("broken".into()),
+            Error::Geometry(geom::Error::ZeroLengthWindow),
+            Error::RenderAllocation { cells: 1 },
+            Error::InvalidCellCharacter { ch: 'x', width: 2 },
+            Error::TerminalIo(io::Error::other("gone")),
+            Error::Driver("closed".into()),
+        ] {
+            assert_eq!(error.script_kind(), ScriptErrorKind::Internal, "{error:?}");
+            let nested = operation(NodeOperationKind::Access, command(command(error)));
+            assert_eq!(nested.script_kind(), ScriptErrorKind::Internal);
+        }
+        assert_eq!(ScriptErrorKind::Internal.label(), "internal");
+        assert_eq!(
+            command(Error::Invalid("bad".into())).script_kind(),
+            ScriptErrorKind::CommandExecution
+        );
+        assert_eq!(Error::app("disk full").script_kind(), ScriptErrorKind::App);
+        assert_eq!(Error::app("disk full").to_string(), "disk full");
     }
 
     #[test]

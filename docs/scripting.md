@@ -514,13 +514,13 @@ script. `canopyctl` does this for a live eval that names a fixture.
 `canopy.notices()` returns the notice log, oldest first: the newest 100
 notices of every level. Each `Notice` record has an `id`, a `message`, a
 `level` of `info`, `warning`, or `error`, a `repeats` count, and `live`, which
-is true while its toast shows. An error that
-the application reported and survived also has the failure's `kind` as script
-error payloads report it (`command_exec` for a failed command, `app` for an
-application error), a `source` of `binding`, `widget`, or `poll`, and the
-`node` when known. A binding's command or callback, a widget's event or intent
-handler, or a widget's poll can fail this way. A key a script sends is input,
-so a failure it causes is a notice rather than a script error:
+is true while its toast shows. An error that the application reported and
+survived also has the failure's `kind` as script error payloads report it
+(`command_exec` for a failed command, `app` for an application error,
+`invalid` for a refused request), a `source` of `binding`, `widget`, or `poll`,
+and the `node` when known. A binding's command or callback, a widget's key,
+event, or intent handler, or a widget's poll can fail this way. A key a script
+sends is input, so a failure it causes is a notice rather than a script error:
 
 ```luau
 canopy.send_key("d")
@@ -529,7 +529,10 @@ canopy.assert(notices[#notices].message:find("trash failed") ~= nil)
 ```
 
 A script call is not input, so the owner functions and the `canopy.call_*`
-functions still raise a failing command's error in the script.
+functions still raise a failing command's error in the script. An error of the
+kind `internal` reports a fault in canopy or in a widget, not in the script. If
+a function bound to a key raises one, the run ends. Any other error of such a
+function becomes a notice, except a timeout.
 
 `canopy.notify(message, options?)` posts a notice. `options.level` is `info`
 (the default), `warning`, or `error`, and `options.duration` is the number of

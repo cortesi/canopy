@@ -37,7 +37,7 @@ mod tests {
 
         fn on_key(&mut self, _key: key::Key, _ctx: &mut dyn Context) -> Result<()> {
             self.text = "failed".into();
-            Err(Error::Invalid("input failed".into()))
+            Err(Error::Internal("input failed".into()))
         }
 
         fn on_event(&mut self, event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {

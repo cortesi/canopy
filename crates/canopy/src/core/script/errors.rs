@@ -330,7 +330,8 @@ mod tests {
                 error::Error::Command(CommandError::UnknownCommand { id: "x::y".into() }),
                 "unknown_command",
             ),
-            (error::Error::Internal("oops".into()), "canopy_error"),
+            (error::Error::Internal("oops".into()), "internal"),
+            (error::Error::ModalClosing, "canopy_error"),
         ];
         for (err, label) in cases {
             let payload = CanopyErrorPayload::from(&err);
