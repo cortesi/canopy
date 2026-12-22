@@ -1,7 +1,7 @@
 use std::iter::repeat_n;
 
 use canopy::{
-    Context, EventOutcome, NodeName, Register, Setup, ViewContext, Widget,
+    Context, EventOutcome, Register, Setup, ViewContext, Widget,
     commands::CommandCall,
     derive_commands,
     error::Result,
@@ -271,8 +271,6 @@ pub struct Input {
     on_submit: Option<CommandCall>,
     /// Call posted by Esc.
     on_cancel: Option<CommandCall>,
-    /// Path segment for this node.
-    name: NodeName,
 }
 
 /// Policy for publishing an input value in semantic snapshots.
@@ -302,17 +300,7 @@ impl Input {
             on_change: None,
             on_submit: None,
             on_cancel: None,
-            name: NodeName::new("input"),
         }
-    }
-
-    /// Name this node's path segment, so scripts and bindings can tell
-    /// fields apart. The field keeps the commands of an input, and its style
-    /// layer stays `input`.
-    #[must_use]
-    pub fn with_name(mut self, name: &str) -> Self {
-        self.name = NodeName::convert(name);
-        self
     }
 
     /// Post `call` with the new value appended after every edit.
@@ -653,10 +641,6 @@ impl Widget for Input {
             .saturating_add(self.buffer.display_width())
             .saturating_add(1);
         c.clamp(Size::new(width, 1))
-    }
-
-    fn name(&self) -> NodeName {
-        self.name.clone()
     }
 }
 
@@ -1046,7 +1030,7 @@ mod tests {
     impl Widget for Form {
         fn on_mount(&mut self, c: &mut dyn canopy::Context) -> Result<()> {
             for name in ["find_field", "replace_field"] {
-                c.add_child(c.node_id(), Input::new("abc").with_name(name))?;
+                c.add_child(c.node_id(), Input::new("abc").named(name))?;
             }
             Ok(())
         }

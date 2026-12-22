@@ -1084,9 +1084,9 @@ impl ConfirmRequest {
 
 /// A widget that lays out its children and has no other behavior.
 ///
-/// Parents adjust how each child sizes through layout overrides. Use
-/// [`Container::with_name`] to keep a path segment that scripts or bindings
-/// match.
+/// Parents adjust how each child sizes through layout overrides. Name the node
+/// with [`Widget::named`] when scripts or bindings match its path, and put a
+/// style layer around the content with [`Child::with_layer`](canopy::Child::with_layer).
 ///
 /// A [focusable](Container::focusable) container holds focus itself, so its
 /// children can show, hide, and swap without moving focus. Bindings with a
@@ -1138,10 +1138,6 @@ impl Container {
     /// Accept focus as a node of its own, or not.
     #[must_use]
     pub fn with_focusable(self, focusable: bool) -> Self;
-
-    /// Name this node's path segment.
-    #[must_use]
-    pub fn with_name(self, name: &str) -> Self;
 }
 
 impl Widget for Container {}
@@ -2140,12 +2136,6 @@ impl Input {
     /// Set the semantic label without changing the displayed value.
     #[must_use]
     pub fn with_label(self, label: impl Into<String>) -> Self;
-
-    /// Name this node's path segment, so scripts and bindings can tell
-    /// fields apart. The field keeps the commands of an input, and its style
-    /// layer stays `input`.
-    #[must_use]
-    pub fn with_name(self, name: &str) -> Self;
 
     /// Post `call` when Esc is pressed in the field.
     #[must_use]
@@ -3419,11 +3409,6 @@ impl SearchBar {
     #[must_use]
     pub fn with_label(self, label: impl Into<String>) -> Self;
 
-    /// Name the node, so bindings and automation can tell bars apart. The
-    /// style layer stays `search_bar`.
-    #[must_use]
-    pub fn with_name(self, name: &str) -> Self;
-
     /// Post `call` when Esc is pressed in the field.
     #[must_use]
     pub fn with_on_cancel(self, call: CommandCall) -> Self;
@@ -3471,11 +3456,6 @@ impl SearchProgress {
 
     /// Return the text, without the spinner.
     pub fn text(&self) -> &str;
-
-    /// Name the node, so bindings and automation can tell rows apart. The
-    /// style layer stays `search_progress`.
-    #[must_use]
-    pub fn with_name(self, name: &str) -> Self;
 }
 
 impl Widget for SearchProgress {}

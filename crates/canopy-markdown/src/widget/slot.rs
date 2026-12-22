@@ -570,10 +570,7 @@ pub(super) fn open(reader: &mut Markdown, ctx: &mut dyn Context, opening: Openin
             shared: reader.shared.clone(),
         },
     )?;
-    let slot = ctx.add_child(
-        column,
-        Container::new(Layout::row()).with_name("markdown_slot"),
-    )?;
+    let slot = ctx.add_child(column, Container::new(Layout::row()).named("markdown_slot"))?;
     let bar = ctx.add_child(
         slot,
         SlotBar {

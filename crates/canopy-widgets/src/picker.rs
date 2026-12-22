@@ -36,7 +36,7 @@ use canopy::{
 };
 
 use crate::{
-    Dialog, ItemLabel, ItemVisibility,
+    Container, Dialog, ItemLabel, ItemVisibility,
     frame::Frame,
     input::{Input, register_clear_intent},
     row_cursor::{CursorMove, RowCursor, label_rows},
@@ -272,9 +272,19 @@ where
             // in a column, so the field sits outside whatever the list
             // scrolls. However many items the list holds, the field keeps its
             // row at the bottom of the frame.
-            let (dialog, body) = Dialog::new()
-                .with_margin(Edges::all(0))
-                .add(context, root, PickerBody)?;
+            //
+            // The column carries the picker's style layer. The layer starts
+            // there rather than at the picker's root, so an overlay a host adds
+            // beside the dialog is styled as its own widget rather than as a
+            // part of the picker, and the dialog's frame takes the shared
+            // dialog rules.
+            let (dialog, body) = Dialog::new().with_margin(Edges::all(0)).add(
+                context,
+                root,
+                Container::column()
+                    .named("picker_body")
+                    .with_layer("picker"),
+            )?;
             let dialog: NodeId = dialog.into();
             let frame: NodeId = Dialog::frame(context, dialog)?.into();
             let list = context.add_child(body, PickerList::<T>::new())?;
@@ -316,24 +326,6 @@ where
             Event::Mouse(_) => Ok(EventOutcome::Handle),
             _ => Ok(EventOutcome::Ignore),
         }
-    }
-}
-
-/// The body of a picker's dialog, which carries the picker's style layer.
-///
-/// The layer is pushed here rather than at the picker's root, so an overlay a
-/// host adds beside the dialog is styled as its own widget rather than as a
-/// part of the picker, and the dialog's frame takes the shared dialog rules.
-struct PickerBody;
-
-impl Widget for PickerBody {
-    fn layout(&self) -> Layout {
-        Layout::fill().direction(Direction::Column)
-    }
-
-    fn render(&mut self, render: &mut Render, _context: &dyn ViewContext) -> Result<()> {
-        render.push_layer("picker");
-        Ok(())
     }
 }
 

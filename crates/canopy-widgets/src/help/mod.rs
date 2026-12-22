@@ -18,13 +18,13 @@ use canopy::{
     error::{Error, Result},
     geom::Point,
     input::Event,
-    layout::{Direction, Edges, Layout, ScrollOp},
+    layout::{Edges, Layout, ScrollOp},
     render::Render,
 };
 pub use index::HelpTree;
 pub use mode::{ModeHelp, Shown};
 
-use crate::{Dialog, SearchBar};
+use crate::{Container, Dialog, SearchBar};
 
 /// Node name of the search bar, which the bindings of the field match.
 pub const SEARCH_NAME: &str = "help_search";
@@ -69,22 +69,23 @@ impl Help {
         // Two rows above and below keep the frame clear of the screen edges,
         // so a tall modal never fills the window, and the list scrolls only
         // once the content outgrows the room that leaves.
+        //
+        // The list and the bar are siblings in a column, so the bar keeps its
+        // row at the bottom of the frame while the list scrolls.
         let (_, body) = Dialog::new()
             .with_title("Keyboard shortcuts")
             .with_max_width(72)
             .with_margin(Edges::symmetric(2, 1))
-            .add(context, help.into(), HelpBody)?;
-        // The list and the bar are siblings in a column, so the bar keeps its
-        // row at the bottom of the frame while the list scrolls.
+            .add(context, help.into(), Container::column().named("help_body"))?;
         let list = context.add_child(body, BindingList::new())?;
         let bar = context.add_child(
             body,
             SearchBar::new()
-                .with_name(SEARCH_NAME)
                 .with_label("Search key bindings")
                 .with_on_change(Self::spec_search_changed().call().with_target(owner))
                 .with_on_submit(Self::call_search_submitted().with_target(owner))
-                .with_on_cancel(Self::call_search_cancelled().with_target(owner)),
+                .with_on_cancel(Self::call_search_cancelled().with_target(owner))
+                .named(SEARCH_NAME),
         )?;
         context.update(help, |help: &mut Self| {
             help.parts = Some(Parts { list, bar })
@@ -225,14 +226,5 @@ impl Widget for Help {
         } else {
             Ok(EventOutcome::Ignore)
         }
-    }
-}
-
-/// The body of the help panel: the list above the search bar.
-struct HelpBody;
-
-impl Widget for HelpBody {
-    fn layout(&self) -> Layout {
-        Layout::fill().direction(Direction::Column)
     }
 }

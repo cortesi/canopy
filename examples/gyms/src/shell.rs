@@ -141,7 +141,7 @@ impl Widget for DemoShell {
             let app = app
                 .take()
                 .ok_or_else(|| Error::Internal("the demo mounted once already".into()))?;
-            let content = c.add_child(c.node_id(), Container::column().with_name("gym_content"))?;
+            let content = c.add_child(c.node_id(), Container::column().named("gym_content"))?;
             let node = c.create_detached_boxed(app)?;
             c.attach(content, node)?;
             c.set_layout_override(node, flex_row(1))?;

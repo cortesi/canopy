@@ -1151,7 +1151,7 @@ mod tests {
     impl Widget for Guarded {
         fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
             let owner = ctx.node_id();
-            let dialog = ctx.add_child(ctx.node_id(), Container::column().with_name("dialog"))?;
+            let dialog = ctx.add_child(ctx.node_id(), Container::column().named("dialog"))?;
             let button = ctx.add_child(
                 dialog,
                 Button::new("Accept")

@@ -716,7 +716,7 @@ impl ChartGym {
     /// Adds the widgets page below `page` and returns its widgets, apart
     /// from the ones on other pages.
     fn widgets_page(c: &mut dyn Context, page: NodeId) -> Result<WidgetsPage> {
-        let row = c.add_child(page, Container::row().with_name("tiles"))?;
+        let row = c.add_child(page, Container::row().named("tiles"))?;
         c.set_layout_override(row, fixed_row(TILE_ROWS))?;
         let tokens = tile(c, row.into(), "tokens", Sparkline::bars())?;
         let cache = tile(
@@ -884,15 +884,15 @@ impl Widget for ChartGym {
                 let columns = tabs.add_tab(ctx, "columns", Scroll::vertical())?;
                 Ok((widgets, text, primitives, columns))
             })?;
-        let page = |name: &str| {
+        let page = |name: &'static str| {
             Container::new(
                 Layout::column()
                     .flex_horizontal(1)
                     .padding(Edges::new(1, 2, 1, 2))
                     .gap(1),
             )
-            .with_name(name)
             .with_focusable(true)
+            .named(name)
         };
         let widgets = c.add_child(widgets, page("widgets"))?;
         let text = c.add_child(text, page("text"))?;

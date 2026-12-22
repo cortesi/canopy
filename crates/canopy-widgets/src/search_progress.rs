@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use canopy::{
-    Context, NodeName, ViewContext, Widget,
+    Context, ViewContext, Widget,
     error::Result,
     geom::Size,
     layout::{CanvasContext, Layout, MeasureConstraints, Measurement},
@@ -30,8 +30,6 @@ const MIN_WIDTH: u32 = 12;
 ///
 /// The row pushes the `search_progress` layer and paints `text`.
 pub struct SearchProgress {
-    /// Node name, which bindings and automation match.
-    name: NodeName,
     /// What the search found.
     text: String,
     /// Whether the search runs, and when its spinner started.
@@ -50,19 +48,10 @@ impl SearchProgress {
     /// Construct an empty row for a search that does not run.
     pub fn new() -> Self {
         Self {
-            name: NodeName::new("search_progress"),
             text: String::new(),
             run: SpinnerRun::Idle,
             wake: None,
         }
-    }
-
-    /// Name the node, so bindings and automation can tell rows apart. The
-    /// style layer stays `search_progress`.
-    #[must_use]
-    pub fn with_name(mut self, name: &str) -> Self {
-        self.name = NodeName::convert(name);
-        self
     }
 
     /// Show `text`, and turn the spinner while `running` says that the
@@ -133,10 +122,6 @@ impl Widget for SearchProgress {
         self.wake = Some(ctx.wake_handle(PollLifetime::Node)?);
         Ok(())
     }
-
-    fn name(&self) -> NodeName {
-        self.name.clone()
-    }
 }
 
 #[cfg(test)]
@@ -164,10 +149,7 @@ mod tests {
         }
 
         fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
-            let row = ctx.add_child(
-                ctx.node_id(),
-                SearchProgress::new().with_name("find_status"),
-            )?;
+            let row = ctx.add_child(ctx.node_id(), SearchProgress::new().named("find_status"))?;
             self.row = Some(row);
             Ok(())
         }

@@ -767,8 +767,8 @@ impl Widget for BigGym {
         let input = c.add_child(
             field,
             Input::new(self.state.text.clone())
-                .with_name("big_gym_text")
-                .with_on_change(Self::spec_set_text().call().with_target(owner)),
+                .with_on_change(Self::spec_set_text().call().with_target(owner))
+                .named("big_gym_text"),
         )?;
         let body = c.add_child(
             node,
@@ -820,7 +820,7 @@ impl Widget for BigGym {
                     .padding(Edges::new(0, 1, 1, 1))
                     .gap(1),
             )
-            .with_name("big_gym_ladder"),
+            .named("big_gym_ladder"),
         )?;
         let mut steps = Vec::new();
         for _ in BigFace::ALL {

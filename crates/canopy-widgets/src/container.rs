@@ -1,7 +1,7 @@
 //! A container that supplies a layout and nothing else.
 
 use canopy::{
-    NodeName, ViewContext, Widget,
+    ViewContext, Widget,
     error::Result,
     layout::{Align, Direction, Edges, Layout},
     render::Render,
@@ -9,9 +9,9 @@ use canopy::{
 
 /// A widget that lays out its children and has no other behavior.
 ///
-/// Parents adjust how each child sizes through layout overrides. Use
-/// [`Container::with_name`] to keep a path segment that scripts or bindings
-/// match.
+/// Parents adjust how each child sizes through layout overrides. Name the node
+/// with [`Widget::named`] when scripts or bindings match its path, and put a
+/// style layer around the content with [`Child::with_layer`](canopy::Child::with_layer).
 ///
 /// A [focusable](Container::focusable) container holds focus itself, so its
 /// children can show, hide, and swap without moving focus. Bindings with a
@@ -21,8 +21,6 @@ use canopy::{
 pub struct Container {
     /// Layout applied to the children.
     layout: Layout,
-    /// Path segment for this node.
-    name: NodeName,
     /// Whether the container itself accepts focus.
     focusable: bool,
     /// Whether the container paints its area before its children.
@@ -34,7 +32,6 @@ impl Container {
     pub fn new(layout: Layout) -> Self {
         Self {
             layout,
-            name: NodeName::new("container"),
             focusable: false,
             filled: false,
         }
@@ -69,19 +66,11 @@ impl Container {
                 .align_horizontal(Align::Center)
                 .align_vertical(Align::Center),
         )
-        .with_name("center")
     }
 
     /// Fill the available space and inset the children by `padding`.
     pub fn padded(padding: Edges) -> Self {
-        Self::new(Layout::fill().padding(padding)).with_name("pad")
-    }
-
-    /// Name this node's path segment.
-    #[must_use]
-    pub fn with_name(mut self, name: &str) -> Self {
-        self.name = NodeName::convert(name);
-        self
+        Self::new(Layout::fill().padding(padding))
     }
 
     /// Paint the whole area with the `background` style before the children
@@ -126,10 +115,6 @@ impl Widget for Container {
             render.fill("background", ctx.view().outer_rect_local(), ' ')?;
         }
         Ok(())
-    }
-
-    fn name(&self) -> NodeName {
-        self.name.clone()
     }
 }
 

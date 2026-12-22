@@ -32,6 +32,8 @@ Widgets that push their layer: `button`, `input`, `picker`, `menu`, `confirm`,
 A parent can put a layer around a child with `Child::with_layer`. The layer is
 outside the layers that the child pushes, and it covers the descendants of the
 child. Use it to style a part that is a plain `Container`, which pushes nothing.
+`Picker` puts the `picker` layer around the column in its dialog in this way, so
+the frame of the dialog keeps the `dialog` rules.
 
 `pane` is a surface for foreign content. It pushes `pane` to fill its
 `background`, and then the name that its host gave it, so its content resolves

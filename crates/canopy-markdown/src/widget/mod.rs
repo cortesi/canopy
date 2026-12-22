@@ -3262,12 +3262,11 @@ impl Widget for Markdown {
         // it whole.
         let layers = ctx.add_child(
             owner,
-            Container::new(Layout::fill().direction(Direction::Stack)).with_name("markdown_layers"),
+            Container::new(Layout::fill().direction(Direction::Stack)).named("markdown_layers"),
         )?;
         let reader = ctx.add_child(
             layers,
-            Container::new(Layout::fill().direction(Direction::Column))
-                .with_name("markdown_reader"),
+            Container::new(Layout::fill().direction(Direction::Column)).named("markdown_reader"),
         )?;
         let search = ctx.add_child(
             reader,
@@ -3285,7 +3284,7 @@ impl Widget for Markdown {
                     .direction(Direction::Stack)
                     .padding(Edges::new(0, 1, 1, 0)),
             )
-            .with_name("markdown_body"),
+            .named("markdown_body"),
         )?;
         // The poll lays the document out again for a new width.
         ctx.observe_layout(body)?;

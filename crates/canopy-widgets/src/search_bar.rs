@@ -38,8 +38,6 @@ const LABEL: &str = "Search";
 /// input styles, and the status paints `status`, or `status/none` when the
 /// search found nothing.
 pub struct SearchBar {
-    /// Node name, which bindings and automation match.
-    name: NodeName,
     /// What the bar builds its field from, and the field and the status once
     /// it mounts.
     parts: Mount<FieldSpec, Parts>,
@@ -77,7 +75,6 @@ impl SearchBar {
     /// Construct a closed bar with the prompt ` / `.
     pub fn new() -> Self {
         Self {
-            name: NodeName::new("search_bar"),
             parts: Mount::new(FieldSpec {
                 prompt: PROMPT.to_owned(),
                 label: LABEL.to_owned(),
@@ -86,14 +83,6 @@ impl SearchBar {
                 on_cancel: None,
             }),
         }
-    }
-
-    /// Name the node, so bindings and automation can tell bars apart. The
-    /// style layer stays `search_bar`.
-    #[must_use]
-    pub fn with_name(mut self, name: &str) -> Self {
-        self.name = NodeName::convert(name);
-        self
     }
 
     /// Replace the label of the field in semantic snapshots, `Search` by
@@ -244,10 +233,6 @@ impl Widget for SearchBar {
     fn on_unmount(&mut self, _ctx: &mut dyn Context) {
         self.parts.unmount();
     }
-
-    fn name(&self) -> NodeName {
-        self.name.clone()
-    }
 }
 
 /// What a search found, at the right of a search bar.
@@ -339,10 +324,10 @@ mod tests {
             let bar = ctx.add_child(
                 ctx.node_id(),
                 SearchBar::new()
-                    .with_name("find_bar")
                     .with_on_change(Self::spec_changed().call().with_target(owner))
                     .with_on_submit(Self::call_submitted().with_target(owner))
-                    .with_on_cancel(Self::call_cancelled().with_target(owner)),
+                    .with_on_cancel(Self::call_cancelled().with_target(owner))
+                    .named("find_bar"),
             )?;
             self.bar = Some(bar);
             Ok(())
@@ -471,9 +456,9 @@ mod tests {
             let owner = CommandTarget::Exact(ctx.node_id());
             let bar = ctx.create_detached(
                 SearchBar::new()
-                    .with_name("retried_bar")
                     .with_on_change(Host::spec_changed().call().with_target(owner))
-                    .with_on_submit(Host::call_submitted().with_target(owner)),
+                    .with_on_submit(Host::call_submitted().with_target(owner))
+                    .named("retried_bar"),
             )?;
             attach_after_rollback(ctx, bar.into())?;
             ctx.with_widget_mut(bar, |bar: &mut SearchBar, ctx| bar.open(ctx, ""))?;

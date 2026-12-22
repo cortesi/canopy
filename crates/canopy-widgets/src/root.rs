@@ -426,7 +426,7 @@ impl Root {
             // ground, so the dim behind a modal reaches the cells the app
             // leaves blank.
             let main_pane: NodeId = context
-                .create_detached(Container::row().with_name("main_pane").with_fill())?
+                .create_detached(Container::row().with_fill().named("main_pane"))?
                 .into();
             context.attach_slot(main_pane, KEY_APP, app_id)?;
             #[cfg(feature = "devtools")]
