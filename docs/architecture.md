@@ -989,6 +989,24 @@ close, such as one stacked on another modal, registers a wake handle with
 commits, for a close, a retirement with an older modal, or the removal of its
 owner, and the widget reads `modal_retired` in its poll.
 
+A modal that closes returns the focus to its target, which is the node that had
+the focus when the modal opened. `Context::focus_when_admitted` gives a node the
+focus now, or makes it the target of the modal that refuses it, so a command
+that runs inside a modal can choose where the keys go after it. With nested
+modals, each keeps its own target. A close that ends several modals uses the
+target of the oldest one. `ViewContext::returning_focus` returns the node that
+has the focus once a node is admitted, so a pane under a modal can tell whether
+the keys come back to it.
+
+The close asks the target, and then its ancestors in turn. A node that takes
+focus gets it. Any other node passes it to the descendant that its
+`Widget::focus_target` names, or else to its first focusable descendant. The
+widget answers at the close, so it can change its mind while the modal is open.
+A target that was removed, replaced, or hidden falls back to its nearest
+ancestor, and is no error. A dispatch that fails drops its queued close but
+keeps the new target, so a command calls `focus_when_admitted` after the work
+that can fail.
+
 Key routing gives a transient mode the next key before any widget sees it. It
 pops the mode, then runs the binding that the key resolved to, if there is one.
 `Setup::register_mode_hook` registers a function that runs against the root

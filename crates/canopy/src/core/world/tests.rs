@@ -26,7 +26,7 @@ use crate::{
     },
     error::{Error, NodeOperationKind, Result},
     geom::Size,
-    input::{FrameworkBindingGroup, ModalBindings, ModalOptions},
+    input::{FrameworkBindingGroup, ModalBindings, ModalOptions, ModalToken},
     layout::{Layout, LayoutOverride, Measurement},
     path::Path,
     style::{effects, effects::Effect, themes},
@@ -1328,6 +1328,95 @@ fn focus_on_a_container_rests_on_the_node_it_names() -> Result<()> {
     core.set_focus(container)?;
     core.ensure_focus_valid()?;
     assert_eq!(core.focus, Some(first), "a container that names itself");
+    Ok(())
+}
+
+/// Open a modal over [`container_of_two`], with the focus on `prior`, and
+/// return its token.
+fn modal_over_container(core: &mut Core, prior: NodeId) -> Result<ModalToken> {
+    let modal = core.create_detached(FocusableWidget)?;
+    core.attach(core.root, modal)?;
+    core.set_focus(prior)?;
+    core.open_modal(ModalOptions {
+        owner: core.root,
+        modal,
+        initial_focus: modal,
+        dim_target: None,
+        bindings: ModalBindings::Application,
+    })
+}
+
+#[test]
+fn a_composite_names_the_child_that_takes_the_keys_when_a_modal_closes() -> Result<()> {
+    let (mut core, container, [first, second], target) = container_of_two()?;
+    let token = modal_over_container(&mut core, first)?;
+    let root = core.root;
+    // The composite answers for the state of the close, not of the call.
+    target.set(Some(first));
+    CoreContext::new(&mut core, root).focus_when_admitted(container)?;
+    assert_eq!(
+        CoreViewContext::new(&core, root).returning_focus(first),
+        Some(container)
+    );
+    target.set(Some(second));
+    core.close_modal_after_dispatch(token)?;
+    assert_eq!(core.focus, Some(second));
+    Ok(())
+}
+
+#[test]
+fn a_composite_that_removes_a_modal_itself_still_names_its_child() -> Result<()> {
+    let (mut core, container, [first, second], target) = container_of_two()?;
+    let token = modal_over_container(&mut core, first)?;
+    let modal = core.focus.expect("the modal has the focus");
+    target.set(Some(second));
+    // The callback holds the composite, so it answers only afterwards.
+    core.with_widget_ctx(container, |_, ctx| {
+        ctx.focus_when_admitted(ctx.node_id())?;
+        ctx.remove_subtree(modal)?;
+        assert!(ctx.modal_retired(token));
+        assert!(ctx.is_on_focus_path(ctx.node_id()));
+        Ok::<_, Error>(())
+    })??;
+    assert_eq!(core.focus, Some(second));
+    Ok(())
+}
+
+#[test]
+fn a_child_that_removes_a_modal_itself_takes_the_focus_of_its_composite() -> Result<()> {
+    for named in [false, true] {
+        let (mut core, container, [first, second], target) = container_of_two()?;
+        let token = modal_over_container(&mut core, second)?;
+        let modal = core.focus.expect("the modal has the focus");
+        // The composite names the child, or takes its first one.
+        let child = if named { second } else { first };
+        target.set(named.then_some(second));
+        // The callback holds the child, so it cannot say that it takes focus.
+        core.with_widget_ctx(child, |_, ctx| {
+            ctx.focus_when_admitted(container)?;
+            ctx.remove_subtree(modal)?;
+            assert!(ctx.modal_retired(token));
+            Ok::<_, Error>(())
+        })??;
+        assert_eq!(core.focus, Some(child));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_closed_modal_asks_the_composite_that_held_the_removed_focus() -> Result<()> {
+    let (mut core, container, [first, second], target) = container_of_two()?;
+    let third = core.create_detached(FocusableWidget)?;
+    core.attach(container, third)?;
+    let token = modal_over_container(&mut core, first)?;
+    core.remove_subtree(first)?;
+    target.set(Some(third));
+    core.close_modal_after_dispatch(token)?;
+    assert_eq!(
+        core.focus,
+        Some(third),
+        "not {second:?}, the first child left"
+    );
     Ok(())
 }
 

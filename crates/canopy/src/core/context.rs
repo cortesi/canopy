@@ -284,6 +284,20 @@ impl dyn ViewContext + '_ {
         this.focus_override.or(this.core.focus)
     }
 
+    /// Return the node that has the focus when the open modals admit `node`:
+    /// the focus now, or the node that the focus returns to when the modal
+    /// that refuses `node` closes. `None` when nothing has, or gets back, the
+    /// focus.
+    ///
+    /// A pane under a modal reads this to learn whether the keys come back to
+    /// it. A composite that gets the focus back is returned itself, because it
+    /// names its child only when the modal closes. A node that left the tree
+    /// is replaced by its nearest ancestor that is still there.
+    pub fn returning_focus(&self, node: impl Into<NodeId>) -> Option<NodeId> {
+        self.core()
+            .returning_focus(node.into(), self.focused_node())
+    }
+
     /// Does the current node hold mouse capture?
     pub fn has_mouse_capture(&self) -> bool {
         self.core().mouse_capture == Some(self.node_id())
@@ -661,6 +675,23 @@ impl dyn Context + '_ {
     /// Focus an attached node.
     pub fn set_focus(&mut self, node: impl Into<NodeId>) -> Result<ChangeOutcome> {
         self.core_mut().set_focus(node.into())
+    }
+
+    /// Give `node` the focus, now or as soon as the open modals admit it.
+    ///
+    /// While a modal refuses the node, this replaces the node that takes the
+    /// focus when that modal closes. A later call replaces an earlier one.
+    /// `node` may be a composite: its
+    /// [`Widget::focus_target`](crate::Widget::focus_target) is asked when the
+    /// modal closes, so it answers for the state of that moment. When the node
+    /// has left the tree, or nothing in it takes focus, its nearest ancestor
+    /// that can takes its place.
+    ///
+    /// The close may be queued already. A dispatch that fails drops its queued
+    /// close but keeps the new target, so call this after what can fail. Fails
+    /// and changes nothing when `node` is missing or detached.
+    pub fn focus_when_admitted(&mut self, node: impl Into<NodeId>) -> Result<()> {
+        self.core_mut().focus_when_admitted(node.into())
     }
 
     /// Move focus in a direction within an explicit scope. Focus stays where
@@ -1498,6 +1529,7 @@ mod tests {
         assert!(!context.is_on_focus_path(live));
         assert_eq!(context.focused_within(root), Some(asked));
         assert_eq!(context.focused_within(live), None);
+        assert_eq!(context.returning_focus(live), Some(asked));
         Ok(())
     }
 

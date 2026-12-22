@@ -271,15 +271,16 @@ impl Core {
     /// Return the node that takes the focus of `node`, as the widget's
     /// `focus_target` names it: the target, or its first descendant that
     /// takes focus. A target outside the descendants of `node` names
-    /// nothing.
-    fn named_focus(&self, node: NodeId, require_view: bool) -> Option<NodeId> {
+    /// nothing. A widget whose cell a callback holds counts as taking focus,
+    /// as [`can_rest_focus`] describes.
+    pub(super) fn named_focus(&self, node: NodeId, require_view: bool) -> Option<NodeId> {
         let target = focus_target(self, node)?;
         if target == node || !self.is_ancestor_or_self(node, target) {
             return None;
         }
         let accept = Candidates {
             require_view,
-            admit_taken: false,
+            admit_taken: true,
         };
         self.subtree_pre_order(target)
             .into_iter()
@@ -448,10 +449,10 @@ struct Candidates {
     /// Count a widget whose cell a callback holds as accepting focus.
     ///
     /// Such a widget cannot answer `accept_focus` until the callback returns.
-    /// Established focus stays on it, and recovery hints may name it, because
-    /// both are checked again once the cell returns. Candidate discovery
-    /// otherwise rejects it. Structural and interaction constraints never
-    /// wait.
+    /// Established focus stays on it, the close of a modal may give it the
+    /// focus, and recovery hints may name it, because all three are checked
+    /// again once the cell returns. Candidate discovery otherwise rejects it.
+    /// Structural and interaction constraints never wait.
     admit_taken: bool,
 }
 
@@ -571,6 +572,17 @@ pub(super) fn is_focus_candidate(core: &Core, node_id: NodeId, require_view: boo
     Candidates {
         require_view,
         admit_taken: false,
+    }
+    .admits(core, node_id)
+}
+
+/// Return whether focus can go to the node: it can take focus, or a callback
+/// holds its widget. Such a widget answers once its cell returns, and the
+/// repair that follows moves the focus on when the widget refuses it.
+pub(super) fn can_rest_focus(core: &Core, node_id: NodeId) -> bool {
+    Candidates {
+        require_view: false,
+        admit_taken: true,
     }
     .admits(core, node_id)
 }

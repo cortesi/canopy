@@ -174,13 +174,17 @@ pub trait Widget: Any {
     /// Return the descendant that takes this widget's focus, for a widget
     /// that takes none itself.
     ///
-    /// A focus that rests on a widget that refuses it moves on when the
-    /// runtime repairs it. The repair goes to the returned node, or to its
-    /// first descendant that takes focus. With no such node, as by default,
-    /// it goes to the next node in pre-order that takes focus, which is
-    /// usually the widget's first focusable descendant. A container uses this
-    /// to give its keys to the child that has them, wherever a host focuses
-    /// it.
+    /// The runtime asks at two moments. When it repairs a focus that rests on
+    /// a widget that refuses it, it asks that widget. When a modal closes, it
+    /// asks the node that gets the focus back, if that node refuses it, and
+    /// then the ancestors of that node, until one can pass the focus on.
+    ///
+    /// The focus goes to the returned node, or to its first descendant that
+    /// takes focus. With no such node, as by default, a repair goes to the
+    /// next node in pre-order that takes focus, which is usually the widget's
+    /// first focusable descendant, and a closing modal goes to that
+    /// descendant. A container uses this to give its keys to the child that
+    /// has them, wherever a host focuses it.
     fn focus_target(&self, _ctx: &dyn ViewContext) -> Option<NodeId> {
         None
     }

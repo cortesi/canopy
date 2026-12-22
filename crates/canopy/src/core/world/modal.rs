@@ -9,7 +9,11 @@ use std::{
     },
 };
 
-use super::{Core, completion::CompletionRequest, focus::is_focus_candidate};
+use super::{
+    Core,
+    completion::CompletionRequest,
+    focus::{can_rest_focus, is_focus_candidate},
+};
 use crate::{
     Invalidation, NodeId, WidgetStamp,
     error::{Error, Result},
@@ -110,7 +114,10 @@ struct ModalScope {
     dim: Option<WidgetStamp>,
     /// The dimming effect, kept for the scope's life so its fade runs once.
     dim_effect: Effect,
-    /// Exact prior focus followed by its nearest ancestors.
+    /// The node that takes the focus when the scope closes, followed by its
+    /// ancestors, nearest first: the focus from before the scope opened, or
+    /// what [`Core::focus_when_admitted`] put in its place. Empty when nothing
+    /// had the focus.
     focus_ancestry: Vec<WidgetStamp>,
     /// Handles woken once when the scope ends.
     close_wakes: Vec<NodeWakeHandle>,
@@ -396,12 +403,7 @@ impl Core {
                 "modal owner, subtree, and focus must form an admitted route".into(),
             ));
         }
-        let mut focus_ancestry = Vec::new();
-        let mut current = self.focus;
-        while let Some(node) = current {
-            focus_ancestry.push(self.modal_identity(node)?);
-            current = self.nodes[node].parent;
-        }
+        let focus_ancestry = self.focus_ancestry(self.focus)?;
         let token = ModalToken(
             NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
                 next.checked_add(1)
@@ -445,6 +447,57 @@ impl Core {
         Ok(token)
     }
 
+    /// Capture the identities of `node` and its ancestors, nearest first.
+    fn focus_ancestry(&self, node: Option<NodeId>) -> Result<Vec<WidgetStamp>> {
+        let mut ancestry = Vec::new();
+        let mut current = node;
+        while let Some(node) = current {
+            ancestry.push(self.modal_identity(node)?);
+            current = self.nodes[node].parent;
+        }
+        Ok(ancestry)
+    }
+
+    /// Return the stack position of the scope whose close admits `node`, or
+    /// `None` when the open modals admit it now.
+    ///
+    /// The scopes above the newest one that holds the node refuse it, and the
+    /// lowest of them closes last. A scope below that one does not count, even
+    /// when it does not hold the node: an overlay modal is not inside the
+    /// modal of its owner.
+    fn refusing_scope(&self, node: NodeId) -> Option<usize> {
+        let scopes = &self.modals.scopes;
+        let refusing = scopes
+            .iter()
+            .rposition(|scope| self.is_ancestor_or_self(scope.modal.node(), node))
+            .map_or(0, |holding| holding + 1);
+        (refusing < scopes.len()).then_some(refusing)
+    }
+
+    /// Focus an attached node now, or make it the node that takes the focus
+    /// when the scope that refuses it closes.
+    pub(crate) fn focus_when_admitted(&mut self, node: NodeId) -> Result<()> {
+        let Some(index) = self.refusing_scope(node) else {
+            return self.set_focus(node).map(drop);
+        };
+        let ancestry = self.focus_ancestry(Some(node))?;
+        self.modals.scopes[index].focus_ancestry = ancestry;
+        Ok(())
+    }
+
+    /// Return the node that has the focus when the open modals admit `node`,
+    /// where `focus` is the node that has it now.
+    pub(crate) fn returning_focus(&self, node: NodeId, focus: Option<NodeId>) -> Option<NodeId> {
+        let Some(index) = self.refusing_scope(node) else {
+            return focus;
+        };
+        self.modals.scopes[index]
+            .focus_ancestry
+            .iter()
+            .find(|identity| self.modal_identity_live(**identity))
+            .map(|identity| identity.node())
+    }
+
     /// Close the requested scope and all younger scopes after callbacks return.
     pub(crate) fn close_modal_now(&mut self, token: ModalToken) -> Result<()> {
         let Some(index) = self.modal_index(token) else {
@@ -464,21 +517,31 @@ impl Core {
             }
         }
         self.invalidate(Invalidation::Layout);
-        // The first focus candidate of a subtree, which is its root when the
-        // root can take focus. A candidate is one that the modals admit.
+        // The first node of a subtree that can take the focus, which is its
+        // root when the root can. The modals must admit it. A widget whose
+        // own callback removes the modal cannot answer yet, so it counts, and
+        // the focus rests on it until the callback returns.
         let first_in = |root: NodeId| {
             self.subtree_pre_order(root)
                 .into_iter()
-                .find(|node| is_focus_candidate(self, *node, false))
+                .find(|node| can_rest_focus(self, *node))
         };
-        // Focus returns to where it was, or else to the first candidate
-        // under the nearest ancestor of that node that still lives and has
-        // one, or else to the first candidate of the region left open.
+        // The node that takes the focus of `node`: the node itself, or else
+        // the one that its widget names, or else the first one below.
+        let focus_of = |node: NodeId| {
+            if can_rest_focus(self, node) {
+                return Some(node);
+            }
+            self.named_focus(node, false).or_else(|| first_in(node))
+        };
+        // Focus goes to the target of the scope, or else to its nearest
+        // ancestor that still lives and has a node to take it, or else to the
+        // first such node of the region left open.
         let focus = retired[0]
             .focus_ancestry
             .iter()
             .filter(|identity| self.modal_identity_live(**identity))
-            .find_map(|identity| first_in(identity.node()))
+            .find_map(|identity| focus_of(identity.node()))
             .or_else(|| first_in(self.modal_region().unwrap_or(self.root)));
         let focused = self.transition_focus(focus).map(drop);
         let woken = self.wake_ended_modals();
@@ -516,7 +579,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        Context, ViewContext, Widget,
+        Canopy, Context, ViewContext, Widget,
         core::world::CoreOwner,
         input::{Event, key, mouse},
         runtime::PollLifetime,
@@ -780,6 +843,11 @@ mod tests {
         })
     }
 
+    /// Takes no focus and names no target.
+    struct Silent;
+
+    impl Widget for Silent {}
+
     /// Records the paste events it declines.
     struct PasteLog {
         name: &'static str,
@@ -996,6 +1064,179 @@ mod tests {
             // A handle registered after the scope is gone wakes at once.
             core.wake_on_modal_close(token, wake_probe(core, tree.a)?)?;
             assert!(woke(core, tree.a)?);
+            Ok(())
+        })
+    }
+
+    /// Return the node that has the focus once the modals admit `node`.
+    fn returning(canopy: &Canopy, node: NodeId) -> Option<NodeId> {
+        canopy.with_root_view(|context| context.returning_focus(node))
+    }
+
+    /// Give `node` the focus from the root's context, now or later.
+    fn give_focus(canopy: &mut Canopy, node: NodeId) -> Result<()> {
+        canopy.with_root_context(|context| context.focus_when_admitted(node))
+    }
+
+    #[test]
+    fn a_refused_node_takes_the_focus_when_its_modal_closes() -> Result<()> {
+        run_ttree(|canopy, _, tree| {
+            // Without a modal, the focus moves at once.
+            give_focus(canopy, tree.a_a)?;
+            assert_eq!(canopy.core.focus, Some(tree.a_a));
+            assert_eq!(returning(canopy, tree.b_a), Some(tree.a_a));
+
+            let token = canopy
+                .core
+                .open_modal(modal_at(tree.root, tree.b, tree.b_a))?;
+            assert_eq!(returning(canopy, tree.a_b), Some(tree.a_a));
+            // The last call decides, and the focus stays in the modal.
+            give_focus(canopy, tree.a)?;
+            give_focus(canopy, tree.a_b)?;
+            assert_eq!(canopy.core.focus, Some(tree.b_a));
+            assert_eq!(returning(canopy, tree.a_a), Some(tree.a_b));
+            // The modal admits its own nodes, so they take the focus now.
+            give_focus(canopy, tree.b_b)?;
+            assert_eq!(canopy.core.focus, Some(tree.b_b));
+            assert_eq!(returning(canopy, tree.b), Some(tree.b_b));
+
+            canopy.core.close_modal_after_dispatch(token)?;
+            assert_eq!(canopy.core.focus, Some(tree.a_b));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn each_nested_modal_restores_its_own_target() -> Result<()> {
+        run_ttree(|canopy, _, tree| {
+            canopy.core.set_focus(tree.a_a)?;
+            for together in [false, true] {
+                let outer = canopy
+                    .core
+                    .open_modal(modal_at(tree.root, tree.b, tree.b_a))?;
+                let inner = canopy
+                    .core
+                    .open_modal(modal_at(tree.b, tree.b_b, tree.b_b))?;
+                // Outside both modals, between them, and inside the inner one.
+                give_focus(canopy, tree.a_b)?;
+                give_focus(canopy, tree.b)?;
+                give_focus(canopy, tree.b_b)?;
+                assert_eq!(canopy.core.focus, Some(tree.b_b));
+                assert_eq!(returning(canopy, tree.a), Some(tree.a_b));
+                assert_eq!(returning(canopy, tree.b_a), Some(tree.b));
+                if !together {
+                    canopy.core.close_modal_after_dispatch(inner)?;
+                    assert_eq!(canopy.core.focus, Some(tree.b));
+                }
+                canopy.core.close_modal_after_dispatch(outer)?;
+                assert_eq!(canopy.core.focus, Some(tree.a_b));
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn an_overlay_and_its_owner_restore_their_own_targets() -> Result<()> {
+        run_ttree(|canopy, _, tree| {
+            for together in [false, true] {
+                let (picker, question) = open_overlay_over_a(&mut canopy.core, &tree)?;
+                // The question is not inside the picker, so it alone refuses
+                // a node of the picker.
+                give_focus(canopy, tree.root)?;
+                give_focus(canopy, tree.a_b)?;
+                give_focus(canopy, tree.b_b)?;
+                assert_eq!(canopy.core.focus, Some(tree.b_b));
+                assert_eq!(returning(canopy, tree.root), Some(tree.root));
+                assert_eq!(returning(canopy, tree.a), Some(tree.a_b));
+                if !together {
+                    canopy.core.close_modal_after_dispatch(question)?;
+                    assert_eq!(canopy.core.focus, Some(tree.a_b));
+                }
+                canopy.core.close_modal_after_dispatch(picker)?;
+                assert_eq!(canopy.core.focus, Some(tree.root));
+                canopy.core.set_hidden(tree.a, false)?;
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_target_that_left_falls_back_and_a_missing_one_changes_nothing() -> Result<()> {
+        type Leave = fn(&mut Core, NodeId) -> Result<()>;
+        let ways: [Leave; 4] = [
+            Core::remove_subtree,
+            Core::detach,
+            |core, node| core.set_hidden(node, true).map(drop),
+            |core, node| core.replace_subtree(node, Silent),
+        ];
+        for leave in ways {
+            run_ttree(|canopy, _, tree| {
+                canopy.core.set_focus(tree.b_a)?;
+                let token = canopy
+                    .core
+                    .open_modal(modal_at(tree.b, tree.b_b, tree.b_b))?;
+                give_focus(canopy, tree.a_b)?;
+                leave(&mut canopy.core, tree.a_b)?;
+                canopy.core.close_modal_after_dispatch(token)?;
+                assert_eq!(canopy.core.focus, Some(tree.a), "its nearest ancestor");
+                Ok(())
+            })?;
+        }
+        run_ttree(|canopy, _, tree| {
+            canopy.core.set_focus(tree.a_a)?;
+            canopy.core.detach(tree.a_b)?;
+            for modal in [false, true] {
+                if modal {
+                    canopy
+                        .core
+                        .open_modal(modal_at(tree.root, tree.b, tree.b_a))?;
+                }
+                let focus = canopy.core.focus;
+                assert!(matches!(
+                    give_focus(canopy, tree.a_b),
+                    Err(Error::NodeDetached(node)) if node == tree.a_b
+                ));
+                assert_eq!(canopy.core.focus, focus);
+                assert_eq!(returning(canopy, tree.a), Some(tree.a_a));
+            }
+            canopy.core.remove_subtree(tree.a_b)?;
+            assert!(matches!(
+                give_focus(canopy, tree.a_b),
+                Err(Error::NodeNotFound(node)) if node == tree.a_b
+            ));
+            assert_eq!(returning(canopy, tree.a), Some(tree.a_a));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_failure_keeps_or_restores_the_focus_target() -> Result<()> {
+        run_ttree(|canopy, _, tree| {
+            canopy.core.set_focus(tree.a_a)?;
+            let token = canopy
+                .core
+                .open_modal(modal_at(tree.root, tree.b, tree.b_a))?;
+            // An edit that rolls back restores the target.
+            let failed: Result<()> = canopy.with_root_context(|context| {
+                context.edit_structure(|context| {
+                    context.focus_when_admitted(tree.a_b)?;
+                    assert_eq!(context.returning_focus(tree.a), Some(tree.a_b));
+                    Err(Error::Invalid("abandoned".into()))
+                })
+            });
+            assert!(failed.is_err());
+            assert_eq!(returning(canopy, tree.a), Some(tree.a_a));
+
+            // The target can change after the close is queued. A failed
+            // dispatch drops the close and keeps the target.
+            let mut scope = canopy.core.enter_dispatch();
+            scope.close_modal_after_dispatch(token)?;
+            scope.focus_when_admitted(tree.a_b)?;
+            scope.finish(false)?;
+            assert_eq!(canopy.core.focus, Some(tree.b_a));
+            assert_eq!(returning(canopy, tree.a), Some(tree.a_b));
+            canopy.core.close_modal_after_dispatch(token)?;
+            assert_eq!(canopy.core.focus, Some(tree.a_b));
             Ok(())
         })
     }
