@@ -189,8 +189,9 @@ impl TableGym {
                 ArgValue::UInt(table.table().data().rows().len() as u64),
             );
             map.insert(
+                // A script compares the 64-bit key, and a Luau number would round it.
                 "geometry".into(),
-                ArgValue::UInt(table.table().geometry_key()),
+                ArgValue::String(format!("{:016x}", table.table().geometry_key())),
             );
             map.insert(
                 "row_key".into(),
