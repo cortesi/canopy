@@ -33,7 +33,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use canopy::render::ScreenCapture;
 use canopy_mcp::{
     ApplyFixtureRequest, ApplyFixtureResponse, BootstrapRequest, EvalReport, READY_SOCKET_ENV,
-    ScreenSize, ScriptEvalRequest, SuiteConfig, plan_suite,
+    ScreenSize, ScriptErrorType, ScriptEvalRequest, SuiteConfig, plan_suite,
 };
 use canopy_term::{ReadySignal, TermHost};
 use clap::{Args, Parser, Subcommand};
@@ -70,9 +70,9 @@ const TOOL_SCREENSHOT: ScreenshotOptions = ScreenshotOptions {
 
 /// What stands before the source of a `screenshot` call, on its first line, so
 /// that its lines keep their numbers. The source is the body of a function, so
-/// it can return early. The return type accepts any values, and none, as the
-/// top level of a script does.
-const TOOL_SOURCE_PREFIX: &str = "(function(): (...any) ";
+/// it can return early. The function takes and returns any values, and none, as
+/// the top level of a script does.
+const TOOL_SOURCE_PREFIX: &str = "(function(...): (...any) ";
 
 /// Top-level CLI arguments.
 #[derive(Parser)]
@@ -519,11 +519,26 @@ impl CanopyctlMcpServer {
     async fn screenshot(&self, params: ScreenshotRequest) -> ToolResult<CallToolResult> {
         let _busy = self.sessions.busy();
         let session = self.sessions.session().await.map_err(tool_error)?;
-        let report = session.eval(params.into_eval()).await.map_err(tool_error)?;
+        let source = params.source.clone();
+        let mut report = session.eval(params.into_eval()).await.map_err(tool_error)?;
+        // The code around the source moves its columns, and closes what it
+        // leaves open. A source that fails the check has not run, and does not
+        // run now, so its check alone gives its own diagnostics.
+        if let Some(source) = source
+            && fails_check(&report)
+        {
+            let alone = session
+                .eval(ScriptEvalRequest::new(source))
+                .await
+                .map_err(tool_error)?;
+            if fails_check(&alone) {
+                report.diagnostics = alone.diagnostics;
+            }
+        }
         drop(session);
         match &report.outcome {
             Ok(frame) => draw_frame(frame).map_err(tool_error),
-            Err(_) => Ok(at_source_columns(report).to_tool_result()),
+            Err(_) => Ok(report.to_tool_result()),
         }
     }
 
@@ -1154,16 +1169,11 @@ fn draw_frame(frame: &Value) -> Result<CallToolResult> {
         .with_text_content(text))
 }
 
-/// Move the diagnostics on the first line of a `screenshot` source from their
-/// columns after [`TOOL_SOURCE_PREFIX`] to those of the source itself.
-fn at_source_columns(mut report: EvalReport) -> EvalReport {
-    for diagnostic in &mut report.diagnostics {
-        if diagnostic.line == 1 {
-            let column = diagnostic.column.saturating_sub(TOOL_SOURCE_PREFIX.len());
-            diagnostic.column = column.max(1);
-        }
-    }
+/// Return whether the type check refused a script, which then never ran.
+fn fails_check(report: &EvalReport) -> bool {
     report
+        .error()
+        .is_some_and(|error| error.error_type == ScriptErrorType::Typecheck)
 }
 
 #[cfg(test)]
@@ -1664,6 +1674,8 @@ mod tests {
         for source in [
             "--!strict\ncanopy.send_key(\"x\") -- press",
             "(canopy.send_key)(\"x\")",
+            // The top level of a script takes any arguments.
+            "local first = ...\nif first == nil then canopy.send_key(\"x\") end",
             // Not every path returns, and the two values differ in type.
             "canopy.send_key(\"x\")\n\
              if canopy.mode() == \"\" then return 1 end\n\
@@ -1686,6 +1698,11 @@ mod tests {
         for (source, position) in [
             ("return unknownValue", (1, 8)),
             ("local one = 1\nlocal text: string = one", (2, 22)),
+            // What the source leaves open is not closed after it.
+            ("return {1, (2}", (1, 14)),
+            ("canopy.send_key(\"x\"", (1, 20)),
+            ("if true then", (1, 13)),
+            ("end", (1, 1)),
         ] {
             let result = proxy.screenshot(after(source)).await?;
             assert!(result.is_error(), "{source}");
@@ -1696,6 +1713,11 @@ mod tests {
                 .map(|diagnostic| (diagnostic.line, diagnostic.column))
                 .collect();
             assert_eq!(positions, [position], "{source}");
+            let alone = proxy
+                .script_eval(&context(), ScriptEvalRequest::new(source))
+                .await?;
+            let alone = alone.extract_as::<EvalReport>(ToolResultMode::Structured)?;
+            assert_eq!(report.diagnostics, alone.diagnostics, "{source}");
         }
 
         let result = proxy
@@ -1750,6 +1772,14 @@ mod tests {
             assert!(
                 image_and_text(&kept).0 == pressed,
                 "the app keeps its state"
+            );
+
+            let source = "canopy.send_key(\"x\")\nreturn unknownValue";
+            assert!(proxy.screenshot(after(source)).await?.is_error());
+            let same = proxy.screenshot(ScreenshotRequest::default()).await?;
+            assert!(
+                image_and_text(&same).0 == pressed,
+                "a source that does not compile changes nothing"
             );
 
             let resized = proxy
