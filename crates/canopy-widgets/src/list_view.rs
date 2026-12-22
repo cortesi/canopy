@@ -7,7 +7,7 @@
 use std::{collections::HashSet, hash::Hash};
 
 use canopy::{
-    Context, EventOutcome, Register, Setup, TypedId, ViewContext, Widget,
+    Context, EventOutcome, NodeId, Register, Setup, TypedId, ViewContext, Widget,
     commands::{ArgValue, CommandCall, CommandStatus, ToArgValue},
     derive_commands,
     error::{Error, Result},
@@ -82,6 +82,11 @@ pub trait Selectable: Widget {
 ///
 /// Items must implement the [`Selectable`] trait so the list can manage their
 /// selection state independently of focus.
+///
+/// While the list has the focus, its selected item holds it. A list without
+/// items holds it itself, so the keys that are bound on its path still work,
+/// and the first item that arrives takes it. A list that does not have the
+/// focus takes none when its items change.
 pub struct List<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static = AutoKey> {
     /// Keyed list items in order.
     items: KeyedChildren<K, W>,
@@ -360,7 +365,9 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
             self.pending_activate = None;
             ctx.release_mouse()?;
         }
-        if selection_changed && had_focus {
+        if had_focus && self.items.is_empty() {
+            ctx.set_focus(ctx.node_id())?;
+        } else if selection_changed && had_focus {
             self.focus_selected(ctx)?;
         } else if let Some(focus) = previous_focus
             && ctx.is_attached(focus)
@@ -707,8 +714,6 @@ impl<W: Selectable> List<W, AutoKey> {
             .next_key
             .checked_add(1)
             .ok_or_else(|| Error::Internal("list automatic keys exhausted".into()))?;
-        let previous_focus = ctx.focused_node();
-        let was_empty = self.is_empty();
         let mut desired = self.items.keys().to_vec();
         desired.insert(index, key);
         let mut widget = Some(widget);
@@ -722,11 +727,6 @@ impl<W: Selectable> List<W, AutoKey> {
             },
             |_, _, _| Ok(()),
         )?;
-        if was_empty {
-            self.focus_selected(ctx)?;
-        } else if let Some(focus) = previous_focus {
-            ctx.set_focus(focus)?;
-        }
         Ok(ordered[index])
     }
 }
@@ -860,8 +860,12 @@ impl<W: Selectable + 'static, K: Eq + Hash + Clone + ToArgValue + 'static> Widge
     }
 
     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
-        // List itself doesn't accept focus; items do
-        false
+        // The items take the focus, and only a list without items keeps it.
+        self.items.is_empty()
+    }
+
+    fn focus_target(&self, _ctx: &dyn ViewContext) -> Option<NodeId> {
+        self.selected_item().map(Into::into)
     }
 }
 
@@ -880,7 +884,7 @@ fn drag_exceeded(origin: PointI32, current: PointI32, threshold: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use canopy::{
-        NodeId, Register, Setup, ViewContext,
+        Register, Setup, ViewContext,
         commands::{CommandNode, CommandSpec, CommandTarget},
         derive_commands,
         input::{ModalOptions, key},
@@ -889,7 +893,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::Text;
+    use crate::{Container, Text};
 
     struct ActivationRoot {
         fail: bool,
@@ -997,6 +1001,11 @@ mod tests {
     }
 
     impl Widget for Row {
+        fn measure(&self, c: MeasureConstraints) -> Measurement {
+            // A row without cells could not keep the focus.
+            c.clamp(Size::new(1, 1))
+        }
+
         fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
             true
         }
@@ -1836,6 +1845,115 @@ mod tests {
         assert_eq!(row_selection(&mut harness), [false, true]);
         assert_eq!(focused_row(&harness), Some(second.into()));
 
+        Ok(())
+    }
+
+    /// Mount a row that is not in a list, with the focus, beside an empty list.
+    /// Return the harness, that row, and the list.
+    fn beside_a_list() -> Result<(Harness, NodeId, TypedId<List<Row>>)> {
+        let mut harness = Harness::builder(Container::column())
+            .register::<List<Row>>()
+            .size(20, 10)
+            .build()?;
+        let (beside, list) = harness.canopy.with_root_context(|ctx| {
+            let beside = ctx.add_child(ctx.node_id(), Row::new())?.into();
+            let list = ctx.add_child(ctx.node_id(), List::<Row>::new())?;
+            ctx.set_focus(beside)?;
+            Ok((beside, list))
+        })?;
+        harness.render()?;
+        Ok((harness, beside, list))
+    }
+
+    /// Run `edit` on `list`, render, and return the node that has the focus.
+    fn focus_after<R>(
+        harness: &mut Harness,
+        list: TypedId<List<Row>>,
+        edit: impl FnOnce(&mut List<Row>, &mut dyn Context) -> Result<R>,
+    ) -> Result<Option<NodeId>> {
+        harness
+            .canopy
+            .with_context(list, |ctx| ctx.with_widget_mut(list, edit))?;
+        harness.render()?;
+        Ok(focused_row(harness))
+    }
+
+    #[test]
+    fn an_emptied_list_holds_the_focus_for_its_next_row() -> Result<()> {
+        type Emptying = fn(&mut List<Row>, &mut dyn Context) -> Result<()>;
+        let emptyings: [(&str, Emptying); 3] = [
+            ("clear", |list, ctx| list.clear(ctx)),
+            ("delete", |list, ctx| list.delete_selected(ctx).map(drop)),
+            ("reconcile", |list, ctx| {
+                list.reconcile(ctx, [], |_| Ok(Row::new()), |_, _, _| Ok(()))
+                    .map(drop)
+            }),
+        ];
+        let (mut harness, _, list) = beside_a_list()?;
+        focus_after(&mut harness, list, |list, ctx| {
+            list.append(ctx, Row::new())?;
+            list.select_first(ctx)
+        })?;
+        for (name, empty) in emptyings {
+            assert_eq!(
+                focus_after(&mut harness, list, empty)?,
+                Some(list.into()),
+                "{name}"
+            );
+            let mut row = None;
+            let focus = focus_after(&mut harness, list, |list, ctx| {
+                row = Some(list.append(ctx, Row::new())?.into());
+                Ok(())
+            })?;
+            assert_eq!(focus, row, "the first new row takes the focus");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_list_without_the_focus_takes_none() -> Result<()> {
+        let (mut harness, beside, list) = beside_a_list()?;
+        let focus = focus_after(&mut harness, list, |list, ctx| list.append(ctx, Row::new()))?;
+        assert_eq!(focus, Some(beside), "as the first row arrives");
+        let focus = focus_after(&mut harness, list, |list, ctx| list.clear(ctx))?;
+        assert_eq!(focus, Some(beside), "as the last row goes");
+        let focus = focus_after(&mut harness, list, |list, ctx| list.select_first(ctx))?;
+        assert_eq!(focus, Some(beside), "as the cursor of no rows moves");
+        Ok(())
+    }
+
+    #[test]
+    fn rows_that_change_under_a_modal_leave_the_focus_to_their_list() -> Result<()> {
+        let (mut harness, _, list) = beside_a_list()?;
+        focus_after(&mut harness, list, |list, ctx| {
+            list.append(ctx, Row::new())?;
+            list.select_first(ctx)
+        })?;
+        let modal = harness.canopy.with_root_context(|ctx| {
+            let modal: NodeId = ctx.add_child(ctx.node_id(), Row::new())?.into();
+            ctx.set_hidden(modal, true)?;
+            Ok(modal)
+        })?;
+        // Open the modal, change the rows under it, and close it.
+        let mut covered = |edit: fn(&mut List<Row>, &mut dyn Context) -> Result<()>| {
+            let token = harness.canopy.with_root_context(|ctx| {
+                ctx.open_modal(ModalOptions::new(ctx.node_id(), modal, modal))
+            })?;
+            assert_eq!(focus_after(&mut harness, list, edit)?, Some(modal));
+            harness
+                .canopy
+                .with_root_context(|ctx| ctx.close_modal(token))?;
+            harness.render()?;
+            Ok::<_, Error>(focused_row(&harness))
+        };
+        assert_eq!(covered(|list, ctx| list.clear(ctx))?, Some(list.into()));
+        let focus = covered(|list, ctx| {
+            list.append(ctx, Row::new())?;
+            list.append(ctx, Row::new())?;
+            list.select(ctx, 1)
+        })?;
+        let selected = harness.with_widget(list, |list: &mut List<Row>| list.selected_item());
+        assert_eq!(focus, selected.map(NodeId::from), "the selected row");
         Ok(())
     }
 }

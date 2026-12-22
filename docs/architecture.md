@@ -1110,6 +1110,11 @@ the same recovery candidates when they take the focused node out of the tree.
 Recovery prefers the next focusable node after the subtree, then the previous
 node, then a focusable ancestor, then the first focusable node.
 
+The items of a `List` take the focus, and the selected item holds it while the
+list has it. When the last item goes, the list holds the focus itself, so the
+keys bound on its path still work, and the first item that arrives takes it. A
+list that does not have the focus takes none when its items change.
+
 Structural changes check focus without views, because a node added or shown
 since the last layout has none. A widget can focus such a node, for example in
 `on_mount` or when it shows a page. Layout checks focus again after it publishes

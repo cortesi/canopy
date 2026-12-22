@@ -193,10 +193,6 @@ impl Intervals {
 }
 
 impl Widget for Intervals {
-    fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
-        true
-    }
-
     fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
         let root = c.node_id();
         let column = c.add_child(root, Container::column())?;

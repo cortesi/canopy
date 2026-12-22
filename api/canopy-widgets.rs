@@ -2285,6 +2285,11 @@ where
 ///
 /// Items must implement the [`Selectable`] trait so the list can manage their
 /// selection state independently of focus.
+///
+/// While the list has the focus, its selected item holds it. A list without
+/// items holds it itself, so the keys that are bound on its path still work,
+/// and the first item that arrives takes it. A list that does not have the
+/// focus takes none when its items change.
 #[derive(Default)]
 pub struct List<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue = AutoKey> {/* private fields */}
 

@@ -120,6 +120,31 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_list_keeps_the_focus_and_the_keys() -> AnyResult<()> {
+        /// Return the type of the node that has the focus.
+        fn focused(h: &Harness) -> Option<TypeId> {
+            h.canopy
+                .with_root_view(|ctx| ctx.type_id_of(ctx.focused_node()?))
+        }
+        let list = Some(TypeId::of::<List<TodoEntry, i64>>());
+        let (mut h, _store) = app()?;
+        assert_eq!(focused(&h), list, "an application without todos");
+        add(&mut h, "solo")?;
+        assert_eq!(focused(&h), Some(TypeId::of::<TodoEntry>()));
+        h.key('d')?;
+        assert_eq!(focused(&h), list, "the last todo is gone");
+        add(&mut h, "again")?;
+        assert_eq!(list_len(&mut h), 1);
+        assert_eq!(focused(&h), Some(TypeId::of::<TodoEntry>()));
+        for fixture in ["empty", "modal_open", "empty"] {
+            h.canopy.apply_fixture(fixture)?;
+            h.render()?;
+            assert_eq!(focused(&h) == list, fixture == "empty", "{fixture}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn delete_after_moving_focus() -> AnyResult<()> {
         let (mut h, _store) = app()?;
         add(&mut h, "first")?;

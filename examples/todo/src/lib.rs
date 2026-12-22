@@ -319,7 +319,6 @@ impl Todo {
         modal_open: bool,
     ) -> Result<()> {
         self.ensure_tree(c)?;
-        let empty = items.is_empty();
         self.reconcile_items(c, items)?;
         self.with_list(c, |list, ctx| list.select(ctx, 0))?;
         if modal_open {
@@ -328,11 +327,7 @@ impl Todo {
             let was_open = self.adder.is_some_and(|token| c.modal_is_open(token));
             self.close_adder(c)?;
             if !was_open {
-                if empty {
-                    c.set_focus(c.node_id())?;
-                } else {
-                    self.with_list(c, |list, ctx| list.select_first(ctx))?;
-                }
+                self.with_list(c, |list, ctx| list.select_first(ctx))?;
             }
         }
         Ok(())
@@ -449,10 +444,6 @@ impl Widget for Todo {
         // frame, and the follower then hears the changes after it.
         self.ensure_tree(c)?;
         self.options.follow(c, Self::apply_options)
-    }
-
-    fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
-        true
     }
 }
 
