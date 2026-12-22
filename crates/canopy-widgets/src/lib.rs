@@ -29,7 +29,7 @@ mod dialog;
 pub mod diff;
 /// Diff view widget over the line-diff row model.
 mod diff_view;
-/// Dropdown selection widget.
+/// One-line choice whose items open in a popup.
 mod dropdown;
 pub mod editor;
 /// ASCII font rasterization helpers.
@@ -76,8 +76,6 @@ mod picker;
 pub mod regex_search;
 /// Application root widget.
 mod root;
-/// The cursor over the open rows of a dropdown.
-mod row_cursor;
 pub mod rows;
 /// Shared line painter for Editor and DiffView.
 mod run_paint;

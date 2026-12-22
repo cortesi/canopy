@@ -224,7 +224,7 @@ mod tests {
             }
         }
         check(&Selector::new(vec![String::new()]));
-        check(&Dropdown::new(vec![String::new()])?);
+        check(&Dropdown::new(vec![String::new()]));
         check(&List::<Row<0>>::new());
         check(&Picker::<String>::new());
         check(&PickerList::<String>::new());

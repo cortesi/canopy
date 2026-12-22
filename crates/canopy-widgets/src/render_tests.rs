@@ -15,8 +15,8 @@ mod tests {
     };
 
     use crate::{
-        BoxGlyphs, Button, ButtonLook, Dialog, DiffView, Dropdown, Editor, Frame, Input, ItemLabel,
-        KeyHint, List, Root, Selector, StatusBar, Text,
+        BoxGlyphs, Button, ButtonLook, Dialog, DiffView, Editor, Frame, Input, ItemLabel, KeyHint,
+        List, Root, Selector, StatusBar, Text,
         diff::{DiffLayout, DiffModel, Scope},
         editor::{EditorConfig, TextPosition, WrapMode},
     };
@@ -28,51 +28,6 @@ mod tests {
             modifiers: key::Empty,
             location: PointI32::try_from(location).expect("test points fit"),
         }
-    }
-
-    #[test]
-    fn dropdown_scrolls_labels_and_selects_the_visible_row() -> Result<()> {
-        let items = [
-            "00-Alpha-long",
-            "01-Bravo-long",
-            "02-Charlie-long",
-            "03-Delta-long",
-        ]
-        .map(String::from)
-        .to_vec();
-        let root = SnapshotRoot::new(Dropdown::new(items)?);
-        let mut harness = Harness::builder(root).size(10, 4).build()?;
-        harness.with_root_widget_context(|_root: &mut SnapshotRoot<Dropdown<String>>, ctx| {
-            ctx.with_unique_descendant::<Dropdown<String>, _>(|dropdown, ctx| dropdown.toggle(ctx))
-        })?;
-        harness.render()?;
-        harness.with_root_widget_context(|_root: &mut SnapshotRoot<Dropdown<String>>, ctx| {
-            ctx.with_unique_descendant::<Dropdown<String>, _>(|_, ctx| {
-                ctx.set_layout_override(
-                    ctx.node_id(),
-                    LayoutOverride::fill().padding(Edges::all(1)),
-                )
-            })
-        })?;
-        harness.render()?;
-        harness.with_root_widget_context(|_root: &mut SnapshotRoot<Dropdown<String>>, ctx| {
-            ctx.with_unique_descendant::<Dropdown<String>, _>(|_, ctx| {
-                assert!(ctx.scroll(ScrollOp::To(Point { x: 3, y: 2 })).changed());
-                Ok(())
-            })
-        })?;
-        harness.render()?;
-        assert!(harness.tbuf().contains_text("Charlie-"));
-        assert_eq!(harness.buf().get(Point { x: 1, y: 1 }).unwrap().ch, 'C');
-        harness.mouse(click_at(Point { x: 1, y: 1 }))?;
-        harness.with_root_widget_context(|_root: &mut SnapshotRoot<Dropdown<String>>, ctx| {
-            ctx.with_unique_descendant::<Dropdown<String>, _>(|dropdown, _| {
-                assert_eq!(dropdown.selected_index(), 2);
-                Ok(())
-            })
-        })?;
-        assert!(harness.tbuf().contains_text("Charlie-"));
-        Ok(())
     }
 
     #[test]
@@ -213,45 +168,6 @@ mod tests {
         })?;
         harness.render()?;
         assert!(harness.tbuf().contains_text("( ) First"));
-        Ok(())
-    }
-
-    #[test]
-    fn dropdown_navigation_reveals_the_active_row_after_expanding() -> Result<()> {
-        let items = ["First", "Second", "Third", "Fourth", "Fifth"]
-            .map(String::from)
-            .to_vec();
-        let mut harness = Harness::builder(SnapshotRoot::new(Dropdown::new(items)?))
-            .size(12, 2)
-            .build()?;
-        harness.render()?;
-        // Expansion and navigation can happen in the same command turn,
-        // before the expanded canvas has been measured.
-        harness.with_root_widget_context(|_: &mut SnapshotRoot<Dropdown<String>>, ctx| {
-            ctx.with_unique_descendant::<Dropdown<String>, _>(|dropdown, ctx| {
-                dropdown.toggle(ctx)?;
-                dropdown.select_by(ctx, 4)
-            })
-        })?;
-        harness.render()?;
-        assert!(harness.tbuf().contains_text("Fifth"));
-        harness.with_root_widget_context(|_: &mut SnapshotRoot<Dropdown<String>>, ctx| {
-            ctx.with_unique_descendant::<Dropdown<String>, _>(|dropdown, _ctx| dropdown.confirm())
-        })?;
-        harness.render()?;
-        assert!(harness.tbuf().contains_text("Fifth ▼"));
-        harness.with_root_widget_context(|_: &mut SnapshotRoot<Dropdown<String>>, ctx| {
-            ctx.with_unique_descendant::<Dropdown<String>, _>(|dropdown, ctx| dropdown.toggle(ctx))
-        })?;
-        harness.render()?;
-        assert!(harness.tbuf().contains_text("Fifth"));
-        harness.with_root_widget_context(|_: &mut SnapshotRoot<Dropdown<String>>, ctx| {
-            ctx.with_unique_descendant::<Dropdown<String>, _>(|dropdown, ctx| {
-                dropdown.select_by(ctx, -4)
-            })
-        })?;
-        harness.render()?;
-        assert!(harness.tbuf().contains_text("First"));
         Ok(())
     }
 

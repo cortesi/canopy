@@ -200,7 +200,7 @@ impl Palette {
             .fg("/selector/chosen", p.accent)
             .fg("/selector/muted", p.muted_fg)
             .fg("/dropdown", p.fg)
-            .fg("/dropdown/chosen", p.accent)
+            .fg("/dropdown/muted", p.muted_fg)
             .style(
                 "/tabs/bar",
                 PartialStyle::new().fg(p.muted_fg).bg(p.panel_bg),

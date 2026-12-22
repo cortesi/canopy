@@ -1,13 +1,15 @@
 //! Selector widget for choosing one value from a visible list.
 
+use std::rc::Rc;
+
 use canopy::{
     Context, EventOutcome, Register, Setup, ViewContext, Widget,
     commands::{Callback, CommandStatus},
     derive_commands,
     error::Result,
-    geom::{Rect, Size},
+    geom::{Point, Rect, Size},
     input::{Event, Intent},
-    layout::{CanvasContext, MeasureConstraints, Measurement},
+    layout::{CanvasContext, MeasureConstraints, Measurement, ScrollOp},
     render::Render,
     runtime::WidgetSemantics,
     style::roles,
@@ -37,8 +39,8 @@ pub struct Selector<T>
 where
     T: ItemLabel,
 {
-    /// Available items.
-    items: Vec<T>,
+    /// Available items, which a dropdown shares with its popup.
+    items: Rc<[T]>,
     /// A row for each item, with the item's key.
     rows: Rows<String>,
     /// The chosen index, if any.
@@ -58,15 +60,20 @@ where
 {
     /// Create a new selector with the given items and no choice.
     pub fn new(items: Vec<T>) -> Self {
+        Self::shared(items.into())
+    }
+
+    /// Create a new selector of items that its host holds too, with no choice.
+    pub(crate) fn shared(items: Rc<[T]>) -> Self {
         let mut selector = Self {
-            items: Vec::new(),
+            items: Rc::new([]),
             rows: Rows::new(),
             chosen: None,
             label: None,
             glyphs: CHOICE_GLYPHS,
             on_choose: None,
         };
-        selector.set_items(items, None);
+        selector.set_shared(items, None);
         selector
     }
 
@@ -116,6 +123,19 @@ where
     /// A choice outside the new items is dropped. The selection moves to the
     /// choice, or to the first item without one.
     pub fn set_items(&mut self, items: Vec<T>, chosen: Option<usize>) {
+        self.set_shared(items.into(), chosen);
+    }
+
+    /// Replace the items and the choice as [`Selector::set_items`] does, and
+    /// scroll from the top only as far as the selection needs.
+    pub(crate) fn show(&mut self, c: &mut dyn Context, items: Rc<[T]>, chosen: Option<usize>) {
+        self.set_shared(items, chosen);
+        c.scroll(ScrollOp::To(Point::ZERO));
+        self.rows.reveal(c);
+    }
+
+    /// Replace the items and the choice, as [`Selector::set_items`] says.
+    fn set_shared(&mut self, items: Rc<[T]>, chosen: Option<usize>) {
         self.rows = Rows::new();
         self.rows.set(items.iter().map(|item| Row::new(item.key())));
         self.chosen = chosen.filter(|&index| self.rows.select_row(index));

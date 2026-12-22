@@ -1453,11 +1453,24 @@ impl Widget for DiffView {}
 impl !Send for DiffView {}
 impl !Sync for DiffView {}
 
-/// A dropdown widget for single-value selection.
+/// A choice of one item, which shows on one line.
 ///
-/// When collapsed, displays the currently selected item with a dropdown
-/// indicator. When expanded, displays all options for selection.
-/// Opening and navigation scroll the highlighted row into view after layout.
+/// The line shows the chosen item, and [`Dropdown::open`] or a click shows all
+/// the items in a popup below it, or above it where only that side has the
+/// room. In the popup, the arrows, `j` and `k`, and the page keys move the
+/// selection, Enter, Space, or a click on an item chooses it, and Esc or a
+/// press outside the popup closes it and keeps the choice. While the popup is
+/// closed, the dropdown binds no key: an application binds a key to `open`.
+/// A host that acts on a choice sets [`Dropdown::with_on_choose`].
+///
+/// The dropdown is as wide as its widest label needs, so a choice moves nothing
+/// beside it. A label too wide for the line is cut.
+///
+/// The popup is a modal in the overlay layer, as [`Context::add_modal`]
+/// describes, so the root of the application must stack its children, as
+/// [`Root`](crate::Root) does. The type registers before it mounts:
+/// `Dropdown::<T>::register` adds the commands of the dropdown, and the
+/// commands and keys of its popup.
 pub struct Dropdown<T>
 where
     T: ItemLabel, {/* private fields */}
@@ -1470,103 +1483,92 @@ where
     pub fn call_cancel() -> CommandCall;
 
     /// Build a positional call with typed user arguments.
-    pub fn call_confirm() -> CommandCall;
+    pub fn call_choose(index: usize) -> CommandCall;
 
     /// Build a positional call with typed user arguments.
-    pub fn call_page(delta: i32) -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_select_by(delta: i32) -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_select_first() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_select_last() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_toggle() -> CommandCall;
+    pub fn call_open() -> CommandCall;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_cancel(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_confirm(ctx: &dyn ViewContext) -> Callback<()>;
+    pub fn callback_choose(ctx: &dyn ViewContext) -> Callback<usize>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_page(ctx: &dyn ViewContext) -> Callback<i32>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_select_by(ctx: &dyn ViewContext) -> Callback<i32>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_select_first(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_select_last(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_toggle(ctx: &dyn ViewContext) -> Callback<()>;
+    pub fn callback_open(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Return the command spec for this command.
     pub fn spec_cancel() -> &'static CommandSpec;
 
     /// Return the command spec for this command.
-    pub fn spec_confirm() -> &'static CommandSpec;
+    pub fn spec_choose() -> &'static CommandSpec;
 
     /// Return the command spec for this command.
-    pub fn spec_page() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_select_by() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_select_first() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_select_last() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_toggle() -> &'static CommandSpec;
+    pub fn spec_open() -> &'static CommandSpec;
 }
 
 impl<T> Dropdown<T>
 where
     T: 'static + ItemLabel,
 {
-    /// Collapse without changing selection.
-    pub fn cancel(&mut self) -> canopy::error::Result<()>;
+    /// Close the popup and keep the choice. This does nothing while the popup
+    /// is closed.
+    pub fn cancel(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
-    /// Confirm the highlighted selection and collapse.
-    pub fn confirm(&mut self) -> canopy::error::Result<()>;
+    /// Choose the item at `index`, close the popup if it is open, and post the
+    /// key of the item to the host of the dropdown.
+    /// @param index Position of the item, from 0. An index past the end is an
+    /// error, and changes nothing.
+    pub fn choose(&mut self, ctx: &mut dyn Context, index: usize) -> canopy::error::Result<()>;
 
-    /// Create a new dropdown with the given items.
+    /// Return the chosen item, or `None` without items.
+    #[must_use]
+    pub fn chosen(&self) -> Option<&T>;
+
+    /// Return the index of the chosen item, or `None` without items.
+    #[must_use]
+    pub fn chosen_index(&self) -> Option<usize>;
+
+    /// Create a dropdown of `items` with the first one chosen, or with no
+    /// choice when there are none.
+    #[must_use]
+    pub fn new(items: Vec<T>) -> Self;
+
+    /// Open the popup with the chosen item selected. This does nothing without
+    /// items, and while the popup is open or closing. It is an error while
+    /// another modal closes, or keeps the input from the dropdown.
+    pub fn open(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
+
+    /// Replace the items, and close the popup. This posts nothing.
     ///
-    /// Returns an error if `items` is empty.
-    pub fn new(items: Vec<T>) -> canopy::error::Result<Self>;
+    /// The item at `chosen` is the choice, or the first item if `chosen` is
+    /// `None` or past the end.
+    pub fn set_items(
+        &mut self,
+        ctx: &mut dyn Context,
+        items: Vec<T>,
+        chosen: Option<usize>,
+    ) -> canopy::error::Result<()>;
 
-    /// Move the highlight by whole pages (when expanded).
-    /// @param delta Negative values move up; positive values move down.
-    pub fn page(&mut self, c: &mut dyn Context, delta: i32) -> canopy::error::Result<()>;
+    /// Replace what [`Dropdown::with_on_choose`] sets.
+    pub fn set_on_choose(&mut self, callback: Callback<String>);
 
-    /// Move highlight by a signed offset (when expanded).
-    pub fn select_by(&mut self, c: &mut dyn Context, delta: i32) -> canopy::error::Result<()>;
+    /// Start with the item at `index` chosen. An index past the end is ignored.
+    #[must_use]
+    pub fn with_chosen(self, index: usize) -> Self;
 
-    /// Move the highlight to the first item (when expanded).
-    pub fn select_first(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
+    /// Set the semantic label.
+    #[must_use]
+    pub fn with_label(self, label: impl Into<String>) -> Self;
 
-    /// Move the highlight to the last item (when expanded).
-    pub fn select_last(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
-
-    /// Get the currently selected item.
-    pub fn selected(&self) -> &T;
-
-    /// Get the currently selected index.
-    pub fn selected_index(&self) -> usize;
-
-    /// Toggle the dropdown expanded state. Collapsing keeps the selection,
-    /// as [`Self::cancel`] does.
-    pub fn toggle(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
+    /// Post the key of an item to `callback` each time the popup or
+    /// [`Dropdown::choose`] chooses it, also when it was the choice already.
+    ///
+    /// The key is that of [`ItemLabel::key`]. The popup is closed when the
+    /// callback runs. A host that needs more than the key drops it with
+    /// [`Callback::without_value`], and reads [`Dropdown::chosen`].
+    #[must_use]
+    pub fn with_on_choose(self, callback: Callback<String>) -> Self;
 }
 
 impl<T> CommandNode for Dropdown<T> where T: 'static + ItemLabel {}
@@ -1574,6 +1576,9 @@ impl<T> CommandNode for Dropdown<T> where T: 'static + ItemLabel {}
 impl<T> Register for Dropdown<T> where T: 'static + ItemLabel {}
 
 impl<T> Widget for Dropdown<T> where T: 'static + ItemLabel {}
+
+impl !Send for Dropdown {}
+impl !Sync for Dropdown {}
 
 /// Editor widget implementation.
 ///
@@ -4029,6 +4034,9 @@ impl<T> CommandNode for Selector<T> where T: 'static + ItemLabel {}
 impl<T> Register for Selector<T> where T: 'static + ItemLabel {}
 
 impl<T> Widget for Selector<T> where T: 'static + ItemLabel {}
+
+impl !Send for Selector {}
+impl !Sync for Selector {}
 
 /// One line of spans: spans from the left edge, spans that end at the right
 /// edge, and an optional glyph that fills the space between them.

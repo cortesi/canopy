@@ -9,7 +9,7 @@ mod tests {
 
     fn finalized_surfaces() -> Result<(Canopy, Canopy, Canopy), Box<dyn Error>> {
         let dropdown = CanopyBuilder::new()
-            .configure(|setup| setup.add_commands::<Dropdown<String>>())
+            .configure(<Dropdown<String>>::register)
             .build()?;
 
         let list = CanopyBuilder::new()

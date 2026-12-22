@@ -457,6 +457,15 @@ does nothing for a cell that is gone. The command `activate` is disabled while
 the table has no cells, while no callback is set, and while the host's command
 is disabled.
 
+`Dropdown` shows its choice on one line, and its items in a popup. `open` or a
+click opens the popup, which is a modal in the overlay layer, anchored to the
+dropdown. An item that the user takes there, or `Dropdown::choose` with the index
+of an item, closes the popup and posts the key of the item to `on_choose`, as a
+selector does. `cancel`, Esc, and a press outside the popup close it, and post
+nothing. The popup has a private framework group for its keys, so a host binds a
+key to `open` and nothing else. `Dropdown::<T>::register` registers the popup
+too, and a dropdown must be registered before it mounts.
+
 `ColumnChart` posts to `on_move` when the cursor or the hover moved. One input
 can move both, so the event carries nothing, and the host reads them from the
 chart. `Terminal` posts its own node to `on_exit`, once, in the poll that sees

@@ -25,9 +25,9 @@ One rule names every stock widget's styles:
 
 Widgets that push their layer: `button`, `input`, `picker`, `menu`, `confirm`,
 `help`, `dialog`, `notice_log`, `status_bar`, `search_bar`, `search_progress`,
-`selector`, `dropdown`, `editor`, `diff_view`, `spans`, `sparkline`, `meter`,
-`big_text`, and `column_chart`. Containers that paint prefixed paths: `frame`,
-`tabs`, `columns`, and `root`.
+`selector`, `dropdown`, `dropdown_popup`, `editor`, `diff_view`, `spans`,
+`sparkline`, `meter`, `big_text`, and `column_chart`. Containers that paint
+prefixed paths: `frame`, `tabs`, `columns`, and `root`.
 
 A parent can put a layer around a child with `Child::with_layer`. The layer is
 outside the layers that the child pushes, and it covers the descendants of the
@@ -338,11 +338,16 @@ path under the line's layer, so inside a `StatusBar` a span in the style
 
 ## Selectors and dropdowns
 
-`Selector` and `Dropdown` push `selector` and `dropdown`. The cursor row paints
-`roles::selection(active)`, the chosen item paints `chosen`, and other items
-paint `text`. A muted item of a selector paints `muted`. The built-in themes
-define `selector/chosen`, `selector/muted`, and `dropdown/chosen`; the cursor
-takes the shared selection colours.
+`Selector` pushes `selector`. The cursor row paints `roles::selection(active)`,
+the chosen item paints `chosen`, a muted item paints `muted`, and other items
+paint `text`. The built-in themes define `selector/chosen` and `selector/muted`;
+the cursor takes the shared selection colours.
+
+`Dropdown` pushes `dropdown`, and paints the chosen item as `text`, or as `muted`
+for a muted item. The `▼` after it paints `text`, or `muted` in a dropdown
+without items. The popup pushes `dropdown_popup` and fills `background`. It holds
+a `Frame` and a `Selector`, so its parts resolve `dropdown_popup/frame` before
+`frame`, and `dropdown_popup/selector/chosen` before `selector/chosen`.
 
 ## Diffs
 

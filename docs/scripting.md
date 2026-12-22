@@ -198,12 +198,11 @@ Registered names appear in the rendered `canopy.api()` and in
 
 Every application has the built-in navigation intents: `canopy.nav.up`,
 `down`, `left`, `right`, `page_up`, `page_down`, `first`, and `last`. A cursor
-widget (List, Selector, PickerList, TableView, an open Dropdown) moves its
-selection. Any other node on the route whose view can move scrolls, as the
-wheel does, and a view that cannot move declines. A widget that takes the key
-itself, such as an Editor or an Input, keeps it: a letter stays text, and an
-arrow moves the caret. One keymap entry serves every scrollable and cursor
-widget on the focus route:
+widget (List, Selector, PickerList, TableView) moves its selection. Any other
+node on the route whose view can move scrolls, as the wheel does, and a view
+that cannot move declines. A widget that takes the key itself, such as an Editor
+or an Input, keeps it: a letter stays text, and an arrow moves the caret. One
+keymap entry serves every scrollable and cursor widget on the focus route:
 
 ```luau
 canopy.keymap({
@@ -214,11 +213,14 @@ canopy.keymap({
 
 Cursor widgets keep `select_by`, `select_first`, `select_last`, and `page`
 commands for scripts and buttons. `list.activate()`, `picker.activate()`, and
-`selector.choose()` act on the selected row, and are disabled without one. A
-TableView moves by cells instead, with `move_cursor`, `next_cell`, `page`, and
-`goto`, and `table_view.activate()` acts on the cell under its cursor. A view off
-the focus route, such as a preview beside a list, is moved by an application
-command that calls `scroll_node`.
+`selector.choose()` act on the selected row, and are disabled without one.
+`dropdown.choose(index)` takes the index of an item, counted from 0, and works
+with the popup open or closed. `dropdown.open()` opens the popup, which moves its
+selection by keys of its own, and `dropdown.cancel()` closes it. A TableView
+moves by cells instead, with `move_cursor`, `next_cell`, `page`, and `goto`, and
+`table_view.activate()` acts on the cell under its cursor. A view off the focus
+route, such as a preview beside a list, is moved by an application command that
+calls `scroll_node`.
 
 Use `canopy.keymap` to write a keymap. The named fields of the table are the
 fields that every entry shares: `mode`, `path`, `phase`, `tier`, and

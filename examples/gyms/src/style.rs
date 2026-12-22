@@ -9,9 +9,9 @@ use canopy::{
     CanopyBuilder, Context, NodeId, Register, Setup, TypedId, ViewContext, Widget,
     commands::{CommandStatus, CommandTarget},
     derive_commands,
-    error::Result,
+    error::{Error, Result},
     geom::{Line, Point, Rect, Size},
-    layout::{CanvasContext, Direction, Layout, LayoutOverride, Sizing, View},
+    layout::{CanvasContext, Direction, Layout, LayoutOverride, View},
     render::Render,
     style::{
         AttrSet, Color, PartialStyle, ResolvedStyle, StyleMap, StyleRules, effects,
@@ -76,22 +76,7 @@ canopy.keymap({
 
 canopy.keymap({
     path = "dropdown",
-    phase = "before_widget",
-    {
-        key = "Enter",
-        description = "Apply theme",
-        action = function()
-            dropdown.confirm()
-            stylegym.apply_theme()
-        end,
-    },
-    { key = "Space", description = "Toggle dropdown", action = command.dropdown.toggle() },
-    { key = { "j", "Down" }, description = "Next option", action = command.dropdown.select_by(1) },
-    { key = { "k", "Up" }, description = "Previous option", action = command.dropdown.select_by(-1) },
-})
-canopy.keymap({
-    path = "dropdown",
-    { mouse = "LeftDown", description = "Apply theme", action = function() stylegym.apply_theme() end },
+    { key = { "Enter", "Space" }, description = "Choose theme", action = command.dropdown.open() },
 })
 
 canopy.keymap({
@@ -132,12 +117,7 @@ const PALETTE: &[(&str, &[&str])] = &[
     ),
     (
         "Selection",
-        &[
-            "selection",
-            "selection/dimmed",
-            "selector/chosen",
-            "dropdown/chosen",
-        ],
+        &["selection", "selection/dimmed", "selector/chosen"],
     ),
     (
         "Editor",
@@ -812,8 +792,6 @@ fn add_syntax_samples(c: &mut dyn Context, parent: NodeId) -> Result<()> {
 pub struct Stylegym {
     /// Whether the modal is currently shown.
     modal_visible: bool,
-    /// Current theme index.
-    current_theme: usize,
     /// The rules page, once mounted.
     rules: Option<TypedId<StyleSheet>>,
 }
@@ -830,7 +808,6 @@ impl Stylegym {
     pub fn new() -> Self {
         Self {
             modal_visible: false,
-            current_theme: 0,
             rules: None,
         }
     }
@@ -944,21 +921,15 @@ impl Stylegym {
         self.with_tabs(c, |_tabs, ctx| ctx.set_effect(ctx.node_id(), DIM, None))
     }
 
-    /// Apply the selected theme from the dropdown.
+    /// Apply a theme by its name, as the theme dropdown does.
+    /// @param theme Display name of the theme.
     #[command]
-    pub(crate) fn apply_theme(&mut self, c: &mut dyn Context) -> Result<()> {
-        let Some(dropdown) = c.unique_descendant::<Dropdown<ThemeOption>>(c.node_id())? else {
-            return Ok(());
-        };
-        let (index, builder) = c.with_widget(dropdown, |dropdown: &Dropdown<ThemeOption>| {
-            Ok((dropdown.selected_index(), dropdown.selected().builder))
-        })?;
-
-        if index != self.current_theme {
-            self.current_theme = index;
-            self.install_theme(c, builder)?;
+    pub(crate) fn apply_theme(&self, c: &mut dyn Context, theme: String) -> Result<()> {
+        let mut themes = available_themes().into_iter();
+        match themes.find(|option| option.name == theme) {
+            Some(chosen) => self.install_theme(c, chosen.builder),
+            None => Err(Error::NotFound(theme)),
         }
-        Ok(())
     }
 
     /// Apply the chosen effect from the selector to the style pages.
@@ -999,17 +970,17 @@ impl Widget for Stylegym {
             LayoutOverride::new().fixed_width(32).flex_vertical(1),
         )?;
 
-        // Create theme dropdown with its own frame - no fixed height so it can
-        // expand
+        // Create theme dropdown with its own frame
+        let themes = available_themes();
+        let first_theme = themes[0].builder;
         let theme_frame_id =
             c.add_slot::<ThemeFrameSlot>(left_frame_id, Frame::new().with_title("Theme"))?;
-        c.add_slot::<ThemeDropdownSlot>(theme_frame_id, Dropdown::new(available_themes())?)?;
-        c.set_layout_override(
+        let apply = Self::callback_apply_theme(c);
+        c.add_slot::<ThemeDropdownSlot>(
             theme_frame_id,
-            LayoutOverride::new()
-                .flex_horizontal(1)
-                .height(Sizing::Measure),
+            Dropdown::new(themes).with_on_choose(apply),
         )?;
+        c.set_layout_override(theme_frame_id, crate::fixed_row(3))?;
 
         // Create effects selector with its own frame
         let effects_frame_id =
@@ -1045,7 +1016,7 @@ impl Widget for Stylegym {
         self.rules = Some(rules);
         // Start in the main pane so the scroll keys reach the palette.
         c.set_focus(palette)?;
-        self.install_theme(c, available_themes()[self.current_theme].builder)
+        self.install_theme(c, first_theme)
     }
 }
 

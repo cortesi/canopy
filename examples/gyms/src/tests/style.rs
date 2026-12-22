@@ -6,7 +6,7 @@ use canopy::{
     style::{Attr, AttrSet, PartialStyle, ResolvedStyle, themes},
     testing::harness::Harness,
 };
-use canopy_widgets::{Dropdown, Selector};
+use canopy_widgets::{Dropdown, Selector, Tabs};
 
 use super::{Mount, root_harness};
 use crate::style::{EffectOption, Stylegym, ThemeOption, available_themes, binding_setup};
@@ -184,14 +184,7 @@ fn palette_and_rules_follow_the_selected_theme() -> Result<()> {
     assert_on_screen(&harness, &accent);
     assert_off_screen(&harness, blue);
 
-    harness.with_root_widget_context(|stylegym: &mut Stylegym, ctx| {
-        ctx.with_unique_descendant::<Dropdown<ThemeOption>, _>(|dropdown, ctx| {
-            dropdown.toggle(ctx)?;
-            dropdown.select_by(ctx, 1)?;
-            dropdown.confirm()
-        })?;
-        stylegym.apply_theme(ctx)
-    })?;
+    harness.with_unique(|dropdown: &mut Dropdown<ThemeOption>, ctx| dropdown.choose(ctx, 1))?;
     harness.render()?;
     assert_on_screen(&harness, blue);
     assert_off_screen(&harness, &accent);
@@ -209,6 +202,36 @@ fn focus_unique<W: Widget + 'static>(ctx: &mut dyn Context) -> Result<TypedId<W>
         .expect("the widget is mounted");
     ctx.set_focus(node)?;
     Ok(node)
+}
+
+#[test]
+fn the_theme_dropdown_applies_the_theme_that_the_user_chooses() -> Result<()> {
+    let mut harness = root_harness(
+        Stylegym::new(),
+        |builder| binding_setup(builder.configure(Stylegym::register)),
+        Size::new(80, 24),
+        Mount::Wrap,
+    )?;
+    let effects = harness.locate("Effects").expect("the effects");
+    let blue = "#268bd2";
+    assert_off_screen(&harness, blue);
+
+    harness.click_text("Default Dark ▼")?;
+    assert_on_screen(&harness, "✓ Default Dark");
+    harness.key('j')?;
+    harness.key(key::KeyCode::Enter)?;
+    assert_on_screen(&harness, "Solarized Dark ▼");
+    assert_off_screen(&harness, "✓");
+    assert_on_screen(&harness, blue);
+    assert_eq!(harness.locate("Effects"), Some(effects), "nothing moves");
+
+    // The press gave the dropdown the keys.
+    harness.key(' ')?;
+    harness.click_text("Dracula")?;
+    assert_on_screen(&harness, "Dracula ▼");
+    assert_off_screen(&harness, blue);
+    assert_eq!(harness.canopy.notices(), []);
+    Ok(())
 }
 
 #[test]
@@ -288,8 +311,9 @@ fn italic_effect_excludes_styles_frame() -> Result<()> {
 
 fn sample_and_frame_style(harness: &Harness) -> (ResolvedStyle, ResolvedStyle) {
     let frame = harness.canopy.with_root_view(|ctx| {
-        let right = ctx.children_of(ctx.node_id())[1];
-        let frame = ctx.children_of(right)[0];
+        let tabs = ctx.unique_descendant::<Tabs>(ctx.node_id());
+        let tabs = tabs.expect("one row of tabs").expect("the tabs");
+        let frame = ctx.parent_of(tabs).expect("the frame of the tabs");
         ctx.view_of(frame).expect("styles frame view").outer
     });
     let content = harness.locate("████ Red").expect("the red sample").tl;
