@@ -1035,11 +1035,13 @@ closes the modal, declines it, or goes back.
 An inline widget, such as Button, Selector, or TableView, keeps a default-binding
 script at the application tier instead, as Root does. Its script binds the keys
 that are its own, and `nav.default_bindings()` binds the shared navigation keys
-for all of them. The script of a widget leaves out a key whose command would be
-disabled in a common state, such as Escape on a closed Dropdown: a disabled
-command keeps its key, so the host would not get it. The keys of the answers of
-an `Answers` row depend on their labels, so the row accepts them itself rather
-than as bindings, and help does not list them.
+for all of them. A command keeps its key also when it is disabled or has nothing
+to do, so the scripts of Dropdown and TableReader leave out Escape, which the
+host then gets. The script of TableView binds Escape to `CLEAR_INTENT`, which a
+table with nothing to clear declines. Its Enter runs `activate` and stays with
+the table, also when no callback is set. The keys of the answers of an `Answers`
+row depend on their labels, so the row accepts them itself rather than as
+bindings, and help does not list them.
 
 `Confirm`, `Menu`, `Picker`, and `Prompt` open their own modal. Each has an `open`
 function that takes the widget, the owner of the modal, and a request, and
