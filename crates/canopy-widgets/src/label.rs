@@ -1,11 +1,29 @@
-//! Display labels for list-style widgets.
+//! Display labels for list-style widgets, and the drawing of one.
 
-use canopy::text::Span;
+use std::iter;
+
+use canopy::{
+    error::Result,
+    geom::Line,
+    render::Render,
+    style::roles,
+    text::{self, Span, SpanLine, Truncate},
+};
 
 /// An item that renders as one line of text.
 pub trait ItemLabel {
     /// Return the display label for this item.
     fn label(&self) -> &str;
+
+    /// Return what names the item in its list when its label, its state, or
+    /// its place changes. A list keeps its selection by this key.
+    ///
+    /// The default is the label. An item whose label can change, or that can
+    /// share its label with another item of the list, returns something else.
+    /// When two items share a key, the key names the first of them.
+    fn key(&self) -> String {
+        self.label().to_owned()
+    }
 
     /// Return whether the item shows muted, such as an item that cannot be
     /// used now. A muted item can still be selected.
@@ -73,5 +91,75 @@ impl ItemLabel for String {
 impl ItemLabel for &str {
     fn label(&self) -> &str {
         self
+    }
+}
+
+/// Return the columns of the widest label of `items`, or 0 without items.
+pub fn widest<T: ItemLabel>(items: &[T]) -> u32 {
+    items
+        .iter()
+        .map(|item| text::width(item.label()))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Draw `item` as one row of a list, over the whole of `line`.
+///
+/// `state` is the style of a row that stands out, such as the selection. Any
+/// other row takes `muted` for a muted item, and `text` for the rest. The row
+/// shows `lead` and then the label, whose spans paint beneath the style of the
+/// row, as [`ItemLabel::spans`] says. A label too wide for the line is cut at
+/// the end that `truncate` names, and leaves `gutter` columns blank after it.
+pub fn paint(
+    render: &mut Render,
+    line: Line,
+    state: Option<&str>,
+    lead: &str,
+    item: &impl ItemLabel,
+    gutter: u32,
+    truncate: Truncate,
+) -> Result<()> {
+    let style = match state {
+        Some(state) => state,
+        None if item.muted() => "muted",
+        None => roles::TEXT,
+    };
+    let label = item.label();
+    let spans = item.spans();
+    let joined = spans.iter().flat_map(|span| span.text.chars());
+    let shown: SpanLine<'_> = if joined.eq(label.chars()) {
+        spans
+            .iter()
+            .map(|span| Span::new(format!("{style}/{}", span.style), &*span.text))
+            .collect()
+    } else {
+        Span::new(style, label).into()
+    };
+    let room = line
+        .w
+        .saturating_sub(text::width(lead))
+        .saturating_sub(gutter);
+    let shown = shown.fit(room, truncate);
+    let lead = Span::new(style, lead);
+    render.fill(style, line.rect(), ' ')?;
+    render.spans_over(line, style, iter::once(&lead).chain(&shown))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_widest_label_measures_display_columns() {
+        assert_eq!(widest::<&str>(&[]), 0);
+        assert_eq!(widest(&["ab", "abcd", "a"]), 4);
+        assert_eq!(widest(&["日本"]), 4, "wide graphemes count double");
+    }
+
+    #[test]
+    fn an_item_is_named_by_its_label_unless_it_says_otherwise() {
+        assert_eq!("one".key(), "one");
+        assert_eq!(String::from("two").key(), "two");
     }
 }

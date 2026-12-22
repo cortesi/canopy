@@ -102,9 +102,13 @@ impl DemoShell {
         let Some((_, selector)) = self.mount.mounted()?.selector else {
             return Ok(());
         };
-        self.view = c.update(selector, |selector: &mut Selector<&'static str>| {
+        let selected = c.update(selector, |selector: &mut Selector<&'static str>| {
             selector.selected_index()
         })?;
+        let Some(view) = selected else {
+            return Ok(());
+        };
+        self.view = view;
         // The cap sits on the root, so help, notices, and modals such as
         // inspectors share the simulated terminal with the gym.
         let cap = match self.view {

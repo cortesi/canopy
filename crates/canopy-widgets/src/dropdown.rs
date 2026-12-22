@@ -12,8 +12,8 @@ use canopy::{
 };
 
 use crate::{
-    label::ItemLabel,
-    row_cursor::{CursorMove, RowCursor, widest_label},
+    label::{self, ItemLabel},
+    row_cursor::{CursorMove, RowCursor},
     rows::is_primary_click,
 };
 
@@ -169,8 +169,7 @@ where
 
     /// Return the unclamped size required to render the current dropdown state.
     fn content_size(&self) -> Size {
-        let max_label_width = widest_label(self.items.iter().map(ItemLabel::label));
-        let width = max_label_width.saturating_add(2);
+        let width = label::widest(&self.items).saturating_add(2);
         let height = if self.expanded() {
             u32::try_from(self.items.len()).unwrap_or(u32::MAX)
         } else {

@@ -1,24 +1,16 @@
-//! A cursor over a widget's rows, and helpers for measuring and rendering
-//! label lists.
-//!
-//! [`RowCursor`] replaces the near-identical navigation, reveal, and
-//! click-to-row code that Selector, Dropdown, and PickerList each copied.
-//! [`widest_label`] and [`label_rows`] replace their near-identical width
-//! measurement and visible-row iteration.
+//! The cursor over the open rows of a [`Dropdown`](crate::Dropdown).
 
 use canopy::{
     Context,
     geom::{PointI32, Rect},
     input::{Intent, NavIntent},
     layout::{RevealAlign, View},
-    text,
 };
 
 /// A cursor over a fixed count of rows.
 ///
-/// The cursor holds no items of its own: `len` is however many rows a widget
-/// currently shows, which can be fewer than its item count when rows are
-/// filtered. The current row is `None` exactly when there are no rows.
+/// The cursor holds no items of its own. The current row is `None` exactly
+/// when there are no rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RowCursor {
     /// Row count the cursor moves over.
@@ -36,11 +28,6 @@ impl RowCursor {
         };
         cursor.set_len(len);
         cursor
-    }
-
-    /// The row count the cursor moves over.
-    pub fn len(&self) -> usize {
-        self.len
     }
 
     /// True when there are no rows to select.
@@ -88,20 +75,6 @@ impl RowCursor {
         );
     }
 
-    /// Move to the first row.
-    pub fn select_first(&mut self) {
-        if !self.is_empty() {
-            self.index = Some(0);
-        }
-    }
-
-    /// Move to the last row.
-    pub fn select_last(&mut self) {
-        if !self.is_empty() {
-            self.index = Some(self.len - 1);
-        }
-    }
-
     /// Move by whole pages of `page_rows` visible rows.
     pub fn page(&mut self, delta: i32, page_rows: u32) {
         let page = i32::try_from(page_rows.max(1)).unwrap_or(i32::MAX);
@@ -130,24 +103,6 @@ impl RowCursor {
         let row = point.y as usize;
         (row < self.len).then_some(row)
     }
-}
-
-/// The widest of `labels`, in display columns, or 0 when there are none.
-pub fn widest_label<'a>(labels: impl IntoIterator<Item = &'a str>) -> u32 {
-    labels.into_iter().map(text::width).max().unwrap_or(0)
-}
-
-/// Rows visible in a view `height` rows tall, starting at `scroll_y`, over
-/// `len` total rows.
-///
-/// Yields `(offset, row)` pairs, where `offset` is the position within the
-/// view and `row` the row index, stopping at the height or the row count,
-/// whichever comes first.
-pub fn label_rows(len: usize, scroll_y: u32, height: u32) -> impl Iterator<Item = (u32, usize)> {
-    (scroll_y as usize..len)
-        .take(height as usize)
-        .enumerate()
-        .map(|(offset, row)| (offset as u32, row))
 }
 
 /// The selection move a navigation intent asks a cursor widget for.
@@ -189,7 +144,6 @@ mod tests {
     fn new_opens_at_the_first_row_or_none_when_empty() {
         assert_eq!(RowCursor::new(0).index(), None);
         assert_eq!(RowCursor::new(3).index(), Some(0));
-        assert_eq!(RowCursor::new(3).len(), 3);
         assert!(RowCursor::new(0).is_empty());
         assert!(!RowCursor::new(1).is_empty());
     }
@@ -210,21 +164,6 @@ mod tests {
         let mut cursor = RowCursor::new(0);
         cursor.select_by(1);
         assert_eq!(cursor.index(), None);
-    }
-
-    #[test]
-    fn select_first_and_last_move_to_the_ends() {
-        let mut cursor = RowCursor::new(5);
-        cursor.set_index(2);
-        cursor.select_last();
-        assert_eq!(cursor.index(), Some(4));
-        cursor.select_first();
-        assert_eq!(cursor.index(), Some(0));
-
-        let mut empty = RowCursor::new(0);
-        empty.select_first();
-        empty.select_last();
-        assert_eq!(empty.index(), None);
     }
 
     #[test]
@@ -287,32 +226,5 @@ mod tests {
             Some(2),
             "an untouched range keeps its row"
         );
-    }
-
-    #[test]
-    fn label_rows_stops_at_the_height_and_the_row_count() {
-        let rows: Vec<_> = label_rows(3, 0, 10).collect();
-        assert_eq!(rows, vec![(0, 0), (1, 1), (2, 2)]);
-
-        let rows: Vec<_> = label_rows(10, 0, 3).collect();
-        assert_eq!(rows, vec![(0, 0), (1, 1), (2, 2)]);
-
-        let rows: Vec<_> = label_rows(5, 3, 10).collect();
-        assert_eq!(
-            rows,
-            vec![(0, 3), (1, 4)],
-            "scroll offsets the starting row"
-        );
-
-        let rows: Vec<_> = label_rows(3, 99, 10).collect();
-        assert!(rows.is_empty(), "scrolled past the end shows nothing");
-    }
-
-    #[test]
-    fn widest_label_measures_display_columns() {
-        let empty: [&str; 0] = [];
-        assert_eq!(widest_label(empty), 0);
-        assert_eq!(widest_label(["ab", "abcd", "a"]), 4);
-        assert_eq!(widest_label(["日本"]), 4, "wide graphemes count double");
     }
 }

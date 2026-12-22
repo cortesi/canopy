@@ -198,6 +198,7 @@ impl Palette {
             .fg("/button/disabled/key", p.muted_fg)
             .fg("/selector", p.fg)
             .fg("/selector/chosen", p.accent)
+            .fg("/selector/muted", p.muted_fg)
             .fg("/dropdown", p.fg)
             .fg("/dropdown/chosen", p.accent)
             .style(

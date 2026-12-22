@@ -236,10 +236,11 @@ takes filter text, so it resolves `picker/input/*` before the plain `input/*`
 paths. Use the standard roles instead of copying a
 second focus state into every row or resetting selection when focus moves.
 
-A `Picker` item can show its label in styled spans through `ItemLabel::spans`,
-such as a name in one colour and a badge in another. The style of a span is a
-role, and the list paints the span with that role beneath the style of the row:
-`text/<role>`, `muted/<role>`, or `selection/<role>`. A span takes its
+An item of a `Picker` or a `Selector` can show its label in styled spans
+through `ItemLabel::spans`, such as a name in one colour and a badge in
+another. The style of a span is a role, and the list paints the span with that
+role beneath the style of the row: `text/<role>`, `muted/<role>`,
+`selection/<role>`, or `chosen/<role>` in a `Selector`. A span takes its
 foreground from that path and the ground of the row. A role without a rule
 takes the style of the row, so a muted or selected row reads as one unless a
 rule such as `muted/badge` keeps a colour. In a label too wide for the list,
@@ -330,8 +331,9 @@ path under the line's layer, so inside a `StatusBar` a span in the style
 
 `Selector` and `Dropdown` push `selector` and `dropdown`. The cursor row paints
 `roles::selection(active)`, the chosen item paints `chosen`, and other items
-paint `text`. The built-in themes define `selector/chosen` and
-`dropdown/chosen`; the cursor takes the shared selection colours.
+paint `text`. A muted item of a selector paints `muted`. The built-in themes
+define `selector/chosen`, `selector/muted`, and `dropdown/chosen`; the cursor
+takes the shared selection colours.
 
 ## Diffs
 

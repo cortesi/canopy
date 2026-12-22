@@ -60,6 +60,14 @@ pub trait ItemLabel {
     /// keep each group together.
     fn group(&self) -> Option<&str> {}
 
+    /// Return what names the item in its list when its label, its state, or
+    /// its place changes. A list keeps its selection by this key.
+    ///
+    /// The default is the label. An item whose label can change, or that can
+    /// share its label with another item of the list, returns something else.
+    /// When two items share a key, the key names the first of them.
+    fn key(&self) -> String {}
+
     /// Return the display label for this item.
     fn label(&self) -> &str;
 
@@ -2870,7 +2878,7 @@ where
         &mut self,
         context: &mut dyn Context,
         title: impl Into<String>,
-        placeholder: &'static str,
+        placeholder: impl Into<Cow<'static, str>>,
         items: Vec<T>,
     ) -> canopy::error::Result<()>;
 
@@ -2901,9 +2909,8 @@ where
         &mut self,
         context: &mut dyn Context,
         title: impl Into<String>,
-        placeholder: &'static str,
+        placeholder: impl Into<Cow<'static, str>>,
         items: Vec<T>,
-        same: impl Fn(&T, &T) -> bool,
     ) -> canopy::error::Result<()>;
 
     /// Build a picker whose rows drop the given end when they do not fit.
@@ -3053,8 +3060,8 @@ where
     /// Drop the selected item from the list.
     ///
     /// The host removes it from its own storage, and asks first if it wants
-    /// to. The selection stays on the row, which now holds the item below, so
-    /// repeated removals work without moving the hand.
+    /// to. The selection moves to the item below, so repeated removals work
+    /// without moving the hand, or to the item above at the end of the list.
     pub fn remove_selected(&mut self, context: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Move the selection by a signed row count, saturating at both ends.
@@ -3065,13 +3072,13 @@ where
     /// Select the first item.
     pub fn select_first(&mut self, context: &mut dyn Context) -> canopy::error::Result<()>;
 
-    /// Select the item at `item` in the items the list holds, and return
-    /// whether the filter shows it. An item that the filter hides leaves the
-    /// selection alone.
-    pub fn select_item(
+    /// Select the item with `key`, and return whether the list shows it. An
+    /// item that the filter hides leaves the selection alone. See
+    /// [`ItemLabel::key`].
+    pub fn select_key(
         &mut self,
         context: &mut dyn Context,
-        item: usize,
+        key: &str,
     ) -> canopy::error::Result<bool>;
 
     /// Select the last item.
@@ -3080,6 +3087,10 @@ where
     /// Return the selected item.
     #[must_use]
     pub fn selected(&self) -> Option<&T>;
+
+    /// Return the key of the selected item.
+    #[must_use]
+    pub fn selected_key(&self) -> Option<&str>;
 
     /// Return the selected item's label, for automation.
     /// @return The label, or an empty string when the list shows none.
@@ -3095,7 +3106,8 @@ where
 
     /// Show only the items that match `text`. The filter splits `text` at
     /// spaces, and an item matches when each word is in its search text or
-    /// its group, ignoring case.
+    /// its group, ignoring case. The selection stays on its item, or moves to
+    /// a neighbor of one that the filter hides.
     /// @param text Words an item must contain. Empty text shows every item.
     pub fn set_filter(
         &mut self,
@@ -3108,7 +3120,7 @@ where
         &mut self,
         context: &mut dyn Context,
         title: impl Into<String>,
-        placeholder: &'static str,
+        placeholder: impl Into<Cow<'static, str>>,
         items: Vec<T>,
     ) -> canopy::error::Result<()>;
 
@@ -3130,16 +3142,16 @@ where
     pub fn start_filter(&mut self, context: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Show `items` under `title` in place of the current items, and keep
-    /// the filter and the selected item, which `same` finds among the new
-    /// items. A selected item that left the list leaves the selection at its
-    /// row.
+    /// the filter and the selected item, which its [`ItemLabel::key`] finds
+    /// among the new items. If the selected item left the list, the selection
+    /// moves to the nearest item below it that is still here, or else above
+    /// it.
     pub fn update_items(
         &mut self,
         context: &mut dyn Context,
         title: impl Into<String>,
-        placeholder: &'static str,
+        placeholder: impl Into<Cow<'static, str>>,
         items: Vec<T>,
-        same: impl Fn(&T, &T) -> bool,
     ) -> canopy::error::Result<()>;
 }
 
@@ -3465,8 +3477,9 @@ impl Widget for SearchProgress {}
 ///
 /// The selection is the cursor that navigation moves; [`Selector::choose`]
 /// makes the selected item the choice. Navigation scrolls the selected row
-/// into view after layout. A host that changes its item set calls
-/// [`Selector::set_items`], which reinstalls both the items and the choice.
+/// into view after layout. A label too wide for the view is cut. A host that
+/// changes its item set calls [`Selector::set_items`], which reinstalls both
+/// the items and the choice.
 pub struct Selector<T>
 where
     T: ItemLabel, {/* private fields */}
@@ -3477,9 +3490,6 @@ where
 {
     /// Build a positional call with typed user arguments.
     pub fn call_choose() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_clear_choice() -> CommandCall;
 
     /// Build a positional call with typed user arguments.
     pub fn call_page(delta: i32) -> CommandCall;
@@ -3495,9 +3505,6 @@ where
 
     /// Return the command spec for this command.
     pub fn spec_choose() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_clear_choice() -> &'static CommandSpec;
 
     /// Return the command spec for this command.
     pub fn spec_page() -> &'static CommandSpec;
@@ -3516,7 +3523,7 @@ impl<T> Selector<T>
 where
     T: 'static + ItemLabel,
 {
-    /// Make the selected item the choice.
+    /// Make the selected item the choice. Without items this does nothing.
     pub fn choose(&mut self, _c: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Return the chosen item.
@@ -3526,9 +3533,6 @@ where
     /// Return the chosen index.
     #[must_use]
     pub fn chosen_index(&self) -> Option<usize>;
-
-    /// Clear the choice.
-    pub fn clear_choice(&mut self, _c: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Create a new selector with the given items and no choice.
     pub fn new(items: Vec<T>) -> Self;
@@ -3546,9 +3550,9 @@ where
     /// Select the last item.
     pub fn select_last(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
 
-    /// Return the selected item index, or 0 for an empty selector.
+    /// Return the index of the selected item, or `None` without items.
     #[must_use]
-    pub fn selected_index(&self) -> usize;
+    pub fn selected_index(&self) -> Option<usize>;
 
     /// Replace the items and the chosen index, in place.
     ///

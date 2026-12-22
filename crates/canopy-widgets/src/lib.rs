@@ -55,6 +55,7 @@ mod input;
 mod inspector;
 /// Keyed child reconciler used by List.
 mod keyed;
+/// The items of a list: their labels, their keys, and their drawing.
 mod label;
 /// Typed list container with selection.
 mod list_view;
@@ -75,7 +76,7 @@ mod picker;
 pub mod regex_search;
 /// Application root widget.
 mod root;
-/// Shared row cursor and label helpers for Selector, Dropdown, and PickerList.
+/// The cursor over the open rows of a dropdown.
 mod row_cursor;
 pub mod rows;
 /// Shared line painter for Editor and DiffView.

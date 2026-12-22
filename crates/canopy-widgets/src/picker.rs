@@ -13,7 +13,7 @@
 //! owner: the list keeps its filter and selection under it, and takes the
 //! keyboard back when the overlay closes.
 
-use std::{iter, mem};
+use std::{borrow::Cow, mem};
 
 use canopy::{
     Context, EventOutcome, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
@@ -28,18 +28,19 @@ use canopy::{
     },
     layout::{
         CanvasContext, Direction, Edges, Layout, LayoutOverride, MeasureConstraints, Measurement,
-        RevealAlign, ScrollOp,
+        ScrollOp,
     },
     render::Render,
     style::roles,
-    text::{self, Span, SpanLine, Truncate},
+    text::{self, Truncate},
 };
 
 use crate::{
     Container, Dialog, ItemLabel, ItemVisibility,
     frame::Frame,
     input::{Input, register_clear_intent},
-    row_cursor::{CursorMove, RowCursor, label_rows},
+    label,
+    rows::{Row, Rows},
 };
 
 /// Columns a row spends on its blank lead column and a trailing gutter.
@@ -128,11 +129,11 @@ where
         &mut self,
         context: &mut dyn Context,
         title: impl Into<String>,
-        placeholder: &'static str,
+        placeholder: impl Into<Cow<'static, str>>,
         items: Vec<T>,
     ) -> Result<()> {
         let list = self.typed_list()?;
-        let title = title.into();
+        let (title, placeholder) = (title.into(), placeholder.into());
         context.with_widget_mut(list, |list: &mut PickerList<T>, context| {
             list.set_items(context, title, placeholder, items)
         })
@@ -144,14 +145,13 @@ where
         &mut self,
         context: &mut dyn Context,
         title: impl Into<String>,
-        placeholder: &'static str,
+        placeholder: impl Into<Cow<'static, str>>,
         items: Vec<T>,
-        same: impl Fn(&T, &T) -> bool,
     ) -> Result<()> {
         let list = self.typed_list()?;
-        let title = title.into();
+        let (title, placeholder) = (title.into(), placeholder.into());
         context.with_widget_mut(list, |list: &mut PickerList<T>, context| {
-            list.update_items(context, title, placeholder, items, same)
+            list.update_items(context, title, placeholder, items)
         })
     }
 
@@ -329,13 +329,12 @@ where
     }
 }
 
-/// One row of a picker's list.
+/// What one row of a picker's list shows, as a position in `items`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Row {
-    /// The heading of the group that opens with the item at this position in
-    /// `items`.
+enum Shown {
+    /// The heading of the group that opens with this item.
     Heading(usize),
-    /// The item at this position in `shown`.
+    /// This item.
     Item(usize),
 }
 
@@ -450,19 +449,17 @@ where
 {
     /// Every item the host supplied.
     items: Vec<T>,
-    /// Positions in `items` that the filter passes, in order.
-    shown: Vec<usize>,
-    /// The rows the list shows: each shown item, after its group's heading
-    /// where a group starts.
-    rows: Vec<Row>,
-    /// Cursor over `shown`, giving a position within it, not within `items`.
-    cursor: RowCursor,
+    /// What each row shows: each item that the filter passes, in order, after
+    /// its group's heading where a group starts.
+    shown: Vec<Shown>,
+    /// The rows, one for each of `shown`, with the keys of the items.
+    rows: Rows<String>,
     /// The filter, and whether the field takes its text.
     filter: PickerFilter,
     /// What the frame's title calls this list.
     label: String,
     /// Text shown in place of an empty list.
-    placeholder: &'static str,
+    placeholder: Cow<'static, str>,
     /// The frame this list titles and the field it writes, once the picker
     /// that holds the list gives them.
     chrome: Option<Chrome>,
@@ -497,11 +494,10 @@ where
         Self {
             items: Vec::new(),
             shown: Vec::new(),
-            rows: Vec::new(),
-            cursor: RowCursor::new(0),
+            rows: Rows::new(),
             filter: PickerFilter::Off,
             label: String::new(),
-            placeholder: "",
+            placeholder: Cow::Borrowed(""),
             chrome: None,
             truncate: Truncate::default(),
             fitted_width: 0,
@@ -513,76 +509,48 @@ where
     /// Select the first item.
     #[command]
     pub fn select_first(&mut self, context: &mut dyn Context) -> Result<()> {
-        self.cursor.select_first();
-        self.refresh(context)
+        self.rows.select_first(context);
+        Ok(())
     }
 
     /// Select the last item.
     #[command]
     pub fn select_last(&mut self, context: &mut dyn Context) -> Result<()> {
-        self.cursor.select_last();
-        self.refresh(context)
+        self.rows.select_last(context);
+        Ok(())
     }
 
-    /// Select the item at `item` in the items the list holds, and return
-    /// whether the filter shows it. An item that the filter hides leaves the
-    /// selection alone.
-    pub fn select_item(&mut self, context: &mut dyn Context, item: usize) -> Result<bool> {
-        let Some(shown) = self.shown.iter().position(|&index| index == item) else {
-            return Ok(false);
-        };
-        self.cursor.set_index(shown);
-        self.refresh(context)?;
-        Ok(true)
+    /// Select the item with `key`, and return whether the list shows it. An
+    /// item that the filter hides leaves the selection alone. See
+    /// [`ItemLabel::key`].
+    pub fn select_key(&mut self, context: &mut dyn Context, key: &str) -> Result<bool> {
+        let shown = self.rows.select(key);
+        if shown {
+            self.rows.reveal(context);
+        }
+        Ok(shown)
+    }
+
+    /// Return the key of the selected item.
+    #[must_use]
+    pub fn selected_key(&self) -> Option<&str> {
+        self.rows.selected().map(String::as_str)
     }
 
     /// Move the selection by a signed row count, saturating at both ends.
     /// @param delta Negative values move up; positive values move down.
     #[command]
     pub fn select_by(&mut self, context: &mut dyn Context, delta: i32) -> Result<()> {
-        self.cursor.select_by(delta);
-        self.refresh(context)
+        self.rows.select_by(context, delta);
+        Ok(())
     }
 
     /// Move the selection by whole pages.
     /// @param delta Negative values move up; positive values move down.
     #[command]
     pub fn page(&mut self, context: &mut dyn Context, delta: i32) -> Result<()> {
-        let items = self.page_items(delta, context.view().view_rect().h);
-        self.cursor.select_by(items);
-        self.refresh(context)
-    }
-
-    /// Return the selected item's row, counting group headings.
-    fn selected_row(&self) -> Option<usize> {
-        let selected = self.cursor.index()?;
-        self.rows.iter().position(|row| *row == Row::Item(selected))
-    }
-
-    /// Return how many items `delta` pages of `height` rows pass from the
-    /// selected item, signed as `delta` is.
-    ///
-    /// The rows hold group headings as well as items, so a page counts the
-    /// items among its rows. Each page passes at least one item, so a page
-    /// of one row still moves past a heading.
-    fn page_items(&self, delta: i32, height: u32) -> i32 {
-        let Some(row) = self.selected_row() else {
-            return 0;
-        };
-        let span = (height.max(1) as usize).saturating_mul(delta.unsigned_abs() as usize);
-        let passed = if delta < 0 {
-            row.saturating_sub(span)..row
-        } else {
-            let end = row.saturating_add(span).saturating_add(1);
-            row + 1..end.min(self.rows.len())
-        };
-        let items = self.rows[passed]
-            .iter()
-            .filter(|row| matches!(row, Row::Item(_)))
-            .count()
-            .max(usize::from(delta != 0));
-        let items = i32::try_from(items).unwrap_or(i32::MAX);
-        if delta < 0 { -items } else { items }
+        self.rows.page(context, delta);
+        Ok(())
     }
 
     /// Open the filter field. Typed text narrows the list to the items that
@@ -595,7 +563,8 @@ where
 
     /// Show only the items that match `text`. The filter splits `text` at
     /// spaces, and an item matches when each word is in its search text or
-    /// its group, ignoring case.
+    /// its group, ignoring case. The selection stays on its item, or moves to
+    /// a neighbor of one that the filter hides.
     /// @param text Words an item must contain. Empty text shows every item.
     #[command]
     pub fn set_filter(&mut self, context: &mut dyn Context, text: String) -> Result<()> {
@@ -629,7 +598,10 @@ where
     #[command]
     #[must_use]
     pub fn shown_count(&self) -> usize {
-        self.shown.len()
+        self.shown
+            .iter()
+            .filter(|shown| matches!(shown, Shown::Item(_)))
+            .count()
     }
 
     /// Return the filter text, for automation.
@@ -645,56 +617,44 @@ where
         &mut self,
         context: &mut dyn Context,
         title: impl Into<String>,
-        placeholder: &'static str,
+        placeholder: impl Into<Cow<'static, str>>,
         items: Vec<T>,
     ) -> Result<()> {
         self.items = items;
         self.label = title.into();
-        self.placeholder = placeholder;
+        self.placeholder = placeholder.into();
         self.filter = PickerFilter::Off;
-        self.apply_filter();
         // The list is new, so it opens at its first row rather than wherever
         // the last one was left.
-        self.cursor = RowCursor::new(self.shown.len());
+        self.rows = Rows::new();
+        self.apply_filter();
         context.scroll(ScrollOp::To(Point { x: 0, y: 0 }));
         self.refresh(context)
     }
 
     /// Show `items` under `title` in place of the current items, and keep
-    /// the filter and the selected item, which `same` finds among the new
-    /// items. A selected item that left the list leaves the selection at its
-    /// row.
+    /// the filter and the selected item, which its [`ItemLabel::key`] finds
+    /// among the new items. If the selected item left the list, the selection
+    /// moves to the nearest item below it that is still here, or else above
+    /// it.
     pub fn update_items(
         &mut self,
         context: &mut dyn Context,
         title: impl Into<String>,
-        placeholder: &'static str,
+        placeholder: impl Into<Cow<'static, str>>,
         items: Vec<T>,
-        same: impl Fn(&T, &T) -> bool,
     ) -> Result<()> {
-        let row = self.cursor.index();
-        let kept = self
-            .selected()
-            .and_then(|old| items.iter().position(|new| same(old, new)));
         self.items = items;
         self.label = title.into();
-        self.placeholder = placeholder;
+        self.placeholder = placeholder.into();
         self.apply_filter();
-        match kept.and_then(|item| self.shown.iter().position(|&shown| shown == item)) {
-            Some(shown) => self.cursor.set_index(shown),
-            None => {
-                if let Some(row) = row.filter(|_| !self.shown.is_empty()) {
-                    self.cursor.set_index(row.min(self.shown.len() - 1));
-                }
-            }
-        }
         self.refresh(context)
     }
 
     /// Show the item count in the title, or the label alone.
     pub fn set_counted(&mut self, context: &mut dyn Context, counted: bool) -> Result<()> {
         self.counted = counted;
-        self.apply_filter();
+        self.fit_width();
         self.republish(context)
     }
 
@@ -703,26 +663,31 @@ where
     /// items keep the note.
     pub fn set_note(&mut self, context: &mut dyn Context, note: String) -> Result<()> {
         self.note = note;
-        self.apply_filter();
+        self.fit_width();
         self.republish(context)
     }
 
     /// Return the selected item.
     #[must_use]
     pub fn selected(&self) -> Option<&T> {
-        self.cursor
-            .index()
-            .and_then(|row| self.shown.get(row))
-            .and_then(|&item| self.items.get(item))
+        self.items.get(self.selected_item()?)
+    }
+
+    /// Return the position of the selected item in `items`.
+    fn selected_item(&self) -> Option<usize> {
+        match self.shown[self.rows.selected_row()?] {
+            Shown::Item(item) => Some(item),
+            Shown::Heading(_) => None,
+        }
     }
 
     /// Drop the selected item from the list.
     ///
     /// The host removes it from its own storage, and asks first if it wants
-    /// to. The selection stays on the row, which now holds the item below, so
-    /// repeated removals work without moving the hand.
+    /// to. The selection moves to the item below, so repeated removals work
+    /// without moving the hand, or to the item above at the end of the list.
     pub fn remove_selected(&mut self, context: &mut dyn Context) -> Result<()> {
-        let Some(&item) = self.cursor.index().and_then(|row| self.shown.get(row)) else {
+        let Some(item) = self.selected_item() else {
             return self.republish(context);
         };
         self.items.remove(item);
@@ -730,48 +695,55 @@ where
         self.refresh(context)
     }
 
-    /// Rebuild the shown rows from the filter.
+    /// Rebuild the shown rows from the filter, and keep the selection by its
+    /// key.
     ///
     /// A group's text passes all its items, so a filter can name a group.
     fn apply_filter(&mut self) {
         let words = self.filter.words();
-        self.shown = self
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| matches_words(words, *item))
-            .map(|(index, _)| index)
-            .collect();
-        self.rows.clear();
+        self.shown.clear();
         let mut group = None;
-        let mut widest = text::width(self.placeholder);
-        for (position, &index) in self.shown.iter().enumerate() {
-            let item = &self.items[index];
-            let width = text::width(item.label());
-            if let Some(heading) = item.group() {
-                if group != Some(heading) {
-                    self.rows.push(Row::Heading(index));
-                    widest = widest.max(text::width(heading));
-                }
-                widest = widest.max(width.saturating_add(text::width(GROUP_INDENT)));
-            } else {
-                widest = widest.max(width);
+        for (index, item) in self.items.iter().enumerate() {
+            if !matches_words(words, item) {
+                continue;
+            }
+            if item.group().is_some() && item.group() != group {
+                self.shown.push(Shown::Heading(index));
             }
             group = item.group();
-            self.rows.push(Row::Item(position));
+            self.shown.push(Shown::Item(index));
         }
+        self.rows.set(self.shown.iter().map(|shown| match *shown {
+            Shown::Heading(_) => Row::heading(),
+            Shown::Item(item) => Row::new(self.items[item].key()),
+        }));
+        self.fit_width();
+    }
+
+    /// Measure the width that shows every row and the title unclipped.
+    fn fit_width(&mut self) {
+        let widest = self
+            .shown
+            .iter()
+            .map(|shown| match *shown {
+                Shown::Heading(item) => text::width(self.items[item].group().unwrap_or_default()),
+                Shown::Item(item) => {
+                    let item = &self.items[item];
+                    text::width(indent(item)).saturating_add(text::width(item.label()))
+                }
+            })
+            .max()
+            .unwrap_or(0)
+            .max(text::width(&self.placeholder));
         // The frame draws the title with a space on each side, and one
         // border cell beyond it shows that the title ends.
         let title = text::width(&self.title()).saturating_add(3);
         self.fitted_width = widest.saturating_add(ROW_PADDING).max(title);
-        // A filter that hides the selected row pulls the selection back into
-        // range rather than leaving it past the end.
-        self.cursor.set_len(self.shown.len());
     }
 
     /// Redraw the title and the field, re-measure, and reveal the selection.
     fn refresh(&self, context: &mut dyn Context) -> Result<()> {
-        context.reveal_anchor(RevealAlign::Nearest);
+        self.rows.reveal(context);
         self.republish(context)
     }
 
@@ -814,7 +786,7 @@ where
                 .filter(|item| visible(item.visibility(), filtered))
                 .count();
             if filtered {
-                title.push_str(&format!(" · {} of {total}", self.shown.len()));
+                title.push_str(&format!(" · {} of {total}", self.shown_count()));
             } else {
                 title.push_str(&format!(" · {total}"));
             }
@@ -841,30 +813,24 @@ where
             KeyCode::Backspace if self.filter.text().is_empty() => Some(FilterCommand::Clear),
             KeyCode::Backspace => Some(FilterCommand::Backspace),
             KeyCode::Char(_) => key.text_char().map(FilterCommand::Push),
-            KeyCode::Up => Some(FilterCommand::Move(CursorMove::By(-1))),
-            KeyCode::Down => Some(FilterCommand::Move(CursorMove::By(1))),
-            KeyCode::PageUp => Some(FilterCommand::Move(CursorMove::Page(-1))),
-            KeyCode::PageDown => Some(FilterCommand::Move(CursorMove::Page(1))),
-            KeyCode::Home => Some(FilterCommand::Move(CursorMove::First)),
-            KeyCode::End => Some(FilterCommand::Move(CursorMove::Last)),
+            KeyCode::Up => Some(FilterCommand::Move(NavIntent::Up)),
+            KeyCode::Down => Some(FilterCommand::Move(NavIntent::Down)),
+            KeyCode::PageUp => Some(FilterCommand::Move(NavIntent::PageUp)),
+            KeyCode::PageDown => Some(FilterCommand::Move(NavIntent::PageDown)),
+            KeyCode::Home => Some(FilterCommand::Move(NavIntent::First)),
+            KeyCode::End => Some(FilterCommand::Move(NavIntent::Last)),
             _ => None,
         }
     }
+}
 
-    /// Moves the selection by `movement`.
-    fn apply_move(&mut self, context: &mut dyn Context, movement: CursorMove) -> Result<()> {
-        match movement {
-            CursorMove::By(delta) => self.select_by(context, delta),
-            CursorMove::Page(delta) => self.page(context, delta),
-            CursorMove::First => self.select_first(context),
-            CursorMove::Last => self.select_last(context),
-        }
-    }
-
-    /// Return the row count: one per item and heading, or one placeholder
-    /// row.
-    fn row_count(&self) -> u32 {
-        u32::try_from(self.rows.len().max(1)).unwrap_or(u32::MAX)
+/// Return what sets `item` in from the edge of its list, under the heading of
+/// its group.
+fn indent(item: &impl ItemLabel) -> &'static str {
+    if item.group().is_some() {
+        GROUP_INDENT
+    } else {
+        ""
     }
 }
 
@@ -906,7 +872,7 @@ enum FilterCommand {
     /// Append one character to the filter.
     Push(char),
     /// Move the selection, for a navigation key that is not text.
-    Move(CursorMove),
+    Move(NavIntent),
 }
 
 impl<T> Register for PickerList<T>
@@ -978,26 +944,19 @@ where
     fn measure(&self, c: MeasureConstraints) -> Measurement {
         c.clamp(Size::new(
             self.fitted_width.max(MIN_FRAME_WIDTH),
-            self.row_count(),
+            // The placeholder of an empty list takes a row.
+            self.rows.height().max(1),
         ))
     }
 
     fn canvas(&self, view: Size, _context: &CanvasContext) -> Size {
         // Rows are trimmed to the view rather than scrolled sideways, so only
         // the row count can exceed it.
-        Size::new(view.w, self.row_count().max(view.h))
+        Size::new(view.w, self.rows.height())
     }
 
     fn reveal_anchor(&self, content: Size) -> Option<Rect> {
-        // The filter can take a row in this turn. Include the heading only
-        // when the final view can show it and the selected item together.
-        let row = self.selected_row()?;
-        let y = u32::try_from(row).ok()?;
-        if content.h > 1 && row > 0 && matches!(self.rows[row - 1], Row::Heading(_)) {
-            Some(Rect::new(0, y - 1, 1, 2))
-        } else {
-            Some(Rect::new(0, y, 1, 1))
-        }
+        self.rows.anchor(content)
     }
 
     fn render(&mut self, render: &mut Render, context: &dyn ViewContext) -> Result<()> {
@@ -1007,7 +966,7 @@ where
         if area.w == 0 || area.h == 0 {
             return Ok(());
         }
-        if self.shown.is_empty() {
+        if self.rows.is_empty() {
             return render.text(
                 "placeholder",
                 area.line(0),
@@ -1015,54 +974,31 @@ where
             );
         }
 
-        let budget = area.w.saturating_sub(ROW_PADDING);
-        for (offset, row) in label_rows(self.rows.len(), view.scroll.y, area.h) {
-            let line = area.line(offset);
-            let position = match self.rows[row] {
-                Row::Heading(index) => {
-                    let heading = self.items[index].group().unwrap_or_default();
-                    let shown = self.truncate.apply(heading, budget as usize);
+        // A filter taking keys leaves the list holding its place rather than
+        // driving it, so the selection dims until the keys come back.
+        let selection = roles::selection(context.is_focused() && !self.filter.editing());
+        for visible in self.rows.visible(&view) {
+            let line = visible.area.line(0);
+            match self.shown[visible.row] {
+                Shown::Heading(item) => {
+                    let heading = self.items[item].group().unwrap_or_default();
+                    let room = line.w.saturating_sub(ROW_PADDING);
+                    let shown = self.truncate.apply(heading, room as usize);
                     render.text("group", line, &format!(" {shown}"))?;
-                    continue;
                 }
-                Row::Item(position) => position,
-            };
-            let item = &self.items[self.shown[position]];
-            // A filter taking keys leaves the list holding its place rather
-            // than driving it, so the selection dims until the keys come back.
-            let style = if self.cursor.index() == Some(position) {
-                roles::selection(context.is_focused() && !self.filter.editing())
-            } else if item.muted() {
-                "muted"
-            } else {
-                "text"
-            };
-            let indent = if item.group().is_some() {
-                GROUP_INDENT
-            } else {
-                ""
-            };
-            let lead = format!(" {indent}");
-            let label = item.label();
-            // Spans that join to the label paint beneath the style of the row.
-            // Any other label paints as one span.
-            let spans = item.spans();
-            let joined = spans.iter().flat_map(|span| span.text.chars());
-            let shown: SpanLine<'_> = if joined.eq(label.chars()) {
-                spans
-                    .iter()
-                    .map(|span| Span::new(format!("{style}/{}", span.style), &*span.text))
-                    .collect()
-            } else {
-                Span::new(style, label).into()
-            };
-            let shown = shown.fit(budget.saturating_sub(text::width(indent)), self.truncate);
-            render.fill(style, line.rect(), ' ')?;
-            render.spans_over(
-                line,
-                style,
-                iter::once(&Span::new(style, lead.as_str())).chain(&shown),
-            )?;
+                Shown::Item(item) => {
+                    let item = &self.items[item];
+                    label::paint(
+                        render,
+                        line,
+                        visible.selected.then_some(selection),
+                        &format!(" {}", indent(item)),
+                        item,
+                        1,
+                        self.truncate,
+                    )?;
+                }
+            }
         }
         Ok(())
     }
@@ -1101,7 +1037,10 @@ where
                 return self.refresh(context);
             }
             FilterCommand::Clear => return self.clear_filter(context),
-            FilterCommand::Move(movement) => return self.apply_move(context, movement),
+            FilterCommand::Move(nav) => {
+                self.rows.navigate(context, nav);
+                return Ok(());
+            }
             FilterCommand::Backspace => {
                 text.pop();
             }
@@ -1117,13 +1056,13 @@ where
         if self.filter.editing() {
             intent == crate::CLEAR_INTENT
         } else {
-            !self.shown.is_empty() && CursorMove::of(intent).is_some()
+            intent.nav().is_some_and(|nav| self.rows.accepts(nav))
         }
     }
 
     fn on_intent(&mut self, intent: Intent, context: &mut dyn Context) -> Result<()> {
-        if let Some(movement) = CursorMove::of(intent) {
-            self.apply_move(context, movement)?;
+        if let Some(nav) = intent.nav() {
+            self.rows.navigate(context, nav);
         } else if intent == crate::CLEAR_INTENT && self.filter.editing() {
             // The filter stays open, so the next key narrows the list again.
             self.set_filter(context, String::new())?;
@@ -1140,7 +1079,7 @@ where
 mod tests {
     use canopy::{
         commands::CommandTarget, error::Error, geom::Size, render::cursor,
-        testing::harness::Harness,
+        testing::harness::Harness, text::Span,
     };
 
     use super::*;
@@ -1744,13 +1683,142 @@ mod tests {
             .map(str::to_owned)
             .to_vec();
         harness.with_root_widget_context(|picker: &mut Picker<String>, context| {
-            picker.update_items(context, "Bookmarks", "<none>", items, |old, new| old == new)
+            picker.update_items(context, "Bookmarks", "<none>", items)
         })?;
         on_list(&mut harness, |list, _| {
             assert_eq!(list.filter(), "a", "the filter stays");
             assert_eq!(list.selected_name(), "/tmp/beta", "the selected item stays");
             Ok(())
         })
+    }
+
+    #[test]
+    fn a_filter_change_follows_the_selected_item() -> Result<()> {
+        let mut harness = picker(&["/tmp/a1", "/var/x", "/tmp/a2", "/tmp/b"], 40, 12)?;
+        // Move the selection by `step`, then filter by `text`.
+        let mut filter = |step: i32, text: &str| -> Result<String> {
+            on_list(&mut harness, |list, context| {
+                list.select_by(context, step)?;
+                list.set_filter(context, text.to_owned())
+            })?;
+            Ok(from_list(&mut harness, PickerList::selected_name))
+        };
+        assert_eq!(filter(2, "tmp")?, "/tmp/a2", "the item still shows");
+        assert_eq!(filter(0, "")?, "/tmp/a2", "the filter goes");
+        assert_eq!(filter(-1, "a")?, "/var/x", "the item still shows");
+        assert_eq!(filter(0, "tmp")?, "/tmp/a2", "the next item below");
+        assert_eq!(filter(0, "")?, "/tmp/a2");
+        assert_eq!(filter(1, "a2")?, "/tmp/a2", "the nearest item above");
+        assert_eq!(filter(0, "")?, "/tmp/a2");
+        assert_eq!(
+            filter(-2, "/x")?,
+            "/var/x",
+            "from the first, the first match"
+        );
+        Ok(())
+    }
+
+    /// An item with a key of its own.
+    struct Place {
+        /// What the host calls the place.
+        id: u32,
+        /// Label.
+        label: &'static str,
+    }
+
+    impl ItemLabel for Place {
+        fn label(&self) -> &str {
+            self.label
+        }
+
+        fn key(&self) -> String {
+            self.id.to_string()
+        }
+    }
+
+    #[test]
+    fn an_update_finds_the_selected_item_by_its_key() -> Result<()> {
+        let mut harness = Harness::builder(Picker::<Place>::new())
+            .size(40, 12)
+            .build()?;
+        harness.render()?;
+        let places = |places: &[(u32, &'static str)]| -> Vec<Place> {
+            places
+                .iter()
+                .map(|&(id, label)| Place { id, label })
+                .collect()
+        };
+        let first = places(&[(1, "one"), (2, "same"), (3, "same"), (4, "four")]);
+        harness.with_root_widget_context(|picker: &mut Picker<Place>, context| {
+            picker.set_items(context, "Places", "<none>", first)?;
+            let list = picker.list()?;
+            context.with_widget_mut(list, |list: &mut PickerList<Place>, context| {
+                assert_eq!(list.selected_key(), Some("1"));
+                assert!(list.select_key(context, "3")?, "labels can repeat");
+                assert!(!list.select_key(context, "same")?, "a label is no key");
+                Ok(())
+            })
+        })?;
+        for (items, expected, why) in [
+            (
+                &[
+                    (5, "new"),
+                    (1, "one"),
+                    (2, "same"),
+                    (3, "same"),
+                    (4, "four"),
+                ][..],
+                Some("3"),
+                "a row came in above",
+            ),
+            (
+                &[(1, "one"), (3, "renamed"), (2, "same"), (4, "four")],
+                Some("3"),
+                "the item has another label and another place",
+            ),
+            (
+                &[(1, "one"), (4, "four"), (2, "same")],
+                Some("2"),
+                "the next row below",
+            ),
+            (
+                &[(1, "one"), (4, "four")],
+                Some("4"),
+                "the nearest row above",
+            ),
+            (&[], None, "no items"),
+            (&[(7, "seven"), (8, "eight")], Some("7"), "the first item"),
+        ] {
+            let items = places(items);
+            let key = harness.with_root_widget_context(|picker: &mut Picker<Place>, context| {
+                picker.update_items(context, "Places", "<none>", items)?;
+                let list = picker.list()?;
+                context.with_widget(list, |list: &PickerList<Place>| {
+                    Ok(list.selected_key().map(str::to_owned))
+                })
+            })?;
+            assert_eq!(key.as_deref(), expected, "{why}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_host_can_compute_the_placeholder() -> Result<()> {
+        let mut harness = picker(&[], 40, 12)?;
+        assert!(harness.tbuf().contains_text("<no bookmarks>"));
+        for (update, text) in [(false, "<none in /tmp>"), (true, "<none in /var>")] {
+            let placeholder = text.to_owned();
+            harness.with_root_widget_context(|picker: &mut Picker<String>, context| {
+                if update {
+                    picker.update_items(context, "Bookmarks", placeholder, Vec::new())
+                } else {
+                    picker.set_items(context, "Bookmarks", placeholder, Vec::new())
+                }
+            })?;
+            harness.render()?;
+            assert!(harness.tbuf().contains_text(text), "{}", harness.screen());
+        }
+        Ok(())
     }
 
     #[test]
@@ -2335,6 +2403,10 @@ mod tests {
             self.label
         }
 
+        fn key(&self) -> String {
+            format!("{}/{}", self.group, self.label)
+        }
+
         fn group(&self) -> Option<&str> {
             Some(self.group)
         }
@@ -2711,7 +2783,7 @@ mod tests {
     }
 
     #[test]
-    fn an_item_selects_by_its_place_among_the_items_under_a_filter() -> Result<()> {
+    fn an_item_selects_by_its_key_under_a_filter() -> Result<()> {
         let mut harness = grouped(
             &[
                 ("~/fh", "terminal"),
@@ -2722,11 +2794,13 @@ mod tests {
         )?;
         let selected = on_grouped(&mut harness, |list, context| {
             list.set_filter(context, "terminal".into())?;
-            list.select_item(context, 2)
+            list.select_key(context, "~/canopy/terminal")
         })?;
         assert!(selected);
         assert_eq!(grouped_selection(&mut harness)?, "~/canopy/terminal");
-        let selected = on_grouped(&mut harness, |list, context| list.select_item(context, 1))?;
+        let selected = on_grouped(&mut harness, |list, context| {
+            list.select_key(context, "~/fh/editor")
+        })?;
         assert!(!selected, "the filter hides the editor");
         assert_eq!(grouped_selection(&mut harness)?, "~/canopy/terminal");
         Ok(())

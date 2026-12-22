@@ -9,12 +9,14 @@ mod tests {
         geom::{Point, PointI32, Size},
         input::{Event, NavIntent, key, mouse},
         layout::{Edges, Layout, LayoutOverride, ScrollOp, Sizing},
+        style::Color,
         testing::harness::Harness,
+        text::Span,
     };
 
     use crate::{
-        BoxGlyphs, Button, ButtonLook, Dialog, DiffView, Dropdown, Frame, KeyHint, List, Root,
-        Selector, StatusBar, Text,
+        BoxGlyphs, Button, ButtonLook, Dialog, DiffView, Dropdown, Frame, ItemLabel, KeyHint, List,
+        Root, Selector, StatusBar, Text,
         diff::{DiffLayout, DiffModel, Scope},
     };
 
@@ -73,7 +75,7 @@ mod tests {
     }
 
     #[test]
-    fn selector_scrolls_labels_and_chooses_the_visible_row() -> Result<()> {
+    fn a_selector_cuts_labels_and_chooses_the_visible_row() -> Result<()> {
         let items = ["Alpha-long", "Bravo-long", "Charlie-long", "Delta-long"]
             .map(String::from)
             .to_vec();
@@ -95,8 +97,12 @@ mod tests {
             })
         })?;
         harness.render()?;
-        assert!(harness.tbuf().contains_text("Charlie-"));
-        assert_eq!(harness.buf().get(Point { x: 1, y: 1 }).unwrap().ch, 'C');
+        let row = harness.locate("( ) Ch …").expect("the label is cut").tl;
+        assert_eq!(
+            row,
+            Point { x: 1, y: 1 },
+            "the rows scroll up and down only"
+        );
         harness.mouse(click_at(Point { x: 1, y: 1 }))?;
         harness.with_root_widget_context(|_root: &mut SnapshotRoot<Selector<String>>, ctx| {
             ctx.with_unique_descendant::<Selector<String>, _>(|selector, _| {
@@ -104,6 +110,73 @@ mod tests {
                 Ok(())
             })
         })?;
+        Ok(())
+    }
+
+    /// An item of a selector with a tag, in styled spans.
+    struct Tagged {
+        /// Label.
+        label: &'static str,
+        /// The label in spans, each styled by its role.
+        spans: [Span<'static>; 2],
+        /// Whether the item shows muted.
+        muted: bool,
+    }
+
+    impl ItemLabel for Tagged {
+        fn label(&self) -> &str {
+            self.label
+        }
+
+        fn spans(&self) -> &[Span<'_>] {
+            &self.spans
+        }
+
+        fn muted(&self) -> bool {
+            self.muted
+        }
+    }
+
+    #[test]
+    fn a_selector_paints_the_spans_and_the_muted_style_of_its_items() -> Result<()> {
+        let item = |label, name, tag, muted| Tagged {
+            label,
+            spans: [Span::new("", name), Span::new("tag", tag)],
+            muted,
+        };
+        let items = vec![
+            item("aaA", "aa", "A", false),
+            item("bbB", "bb", "B", false),
+            item("ccC", "cc", "C", true),
+            item("ddD", "dd", "D", true),
+        ];
+        let mut harness = Harness::builder(SnapshotRoot::new(Selector::new(items).with_chosen(3)))
+            .configure(|setup| {
+                setup.widget_styles(|_, rules| {
+                    rules
+                        .fg("selector/text", Color::White)
+                        .fg("selector/text/tag", Color::Red)
+                        .fg("selector/muted", Color::Blue)
+                        .fg("selector/chosen", Color::Green)
+                        .apply();
+                });
+                Ok(())
+            })
+            .size(12, 4)
+            .build()?;
+        harness.with_root_widget_context(|_: &mut SnapshotRoot<Selector<Tagged>>, ctx| {
+            ctx.with_unique_descendant::<Selector<Tagged>, _>(|selector, ctx| {
+                selector.select_first(ctx)
+            })
+        })?;
+        harness.render()?;
+        let color = |text: &str| harness.tbuf().style_of(text).expect("the row renders").fg;
+        assert_eq!(color("bb"), Color::White);
+        assert_eq!(color("B"), Color::Red, "a span takes its role");
+        assert_eq!(color("cc"), Color::Blue, "a muted item");
+        assert_eq!(color("C"), Color::Blue, "a role without a rule");
+        assert_eq!(color("dd"), Color::Green, "the choice shows over muted");
+        assert_eq!(color("aa"), color("A"), "the selection reads as one");
         Ok(())
     }
 
