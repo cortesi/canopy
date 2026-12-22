@@ -606,6 +606,24 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         handler: Handler::Sync(host_unbind_mouse),
     },
     BaseFunction {
+        name: "rebind",
+        docs: Some(
+            "Move the bindings of a key that the selector matches to another key, or to each key \
+             of an array, and return the new binding ids. An array that contains the old key keeps \
+             it. The bindings change nothing but their keys. It is an error when nothing matches \
+             and when another binding of the same tier and path holds a new key, and an error \
+             moves nothing. The Escape of a framework group stays where it is.",
+        ),
+        signature: || {
+            FunctionSignature::new()
+                .param(("from", Type::String))
+                .param(("to", Type::union([Type::String, Type::String.array()])))
+                .param(("selector", Type::named("RebindSelector").optional()))
+                .ret(Type::Number.array())
+        },
+        handler: Handler::Sync(host_rebind),
+    },
+    BaseFunction {
         name: "clear_bindings",
         docs: Some(
             "Remove every application binding and clear the mode stack. Framework bindings stay.",
@@ -761,6 +779,9 @@ fn shared_options<'s>(
     Ok(shared)
 }
 
+/// Fields of a `BindingSelector`. A `RebindSelector` has `group` too.
+const SELECTOR_FIELDS: [&str; 3] = ["mode", "path", "tier"];
+
 /// Read a `BindingSelector` argument. Without one, it matches the bindings
 /// outside every mode.
 fn read_selector<'s>(
@@ -770,8 +791,50 @@ fn read_selector<'s>(
     let Some(table) = args.optional::<Table<'_>>("selector")? else {
         return Ok(inputmap::BindingSelector::default());
     };
-    option_fields(scope, &table, "binding selector", &["mode", "path", "tier"])?;
-    let field = |name: &str| optional_string_field(scope, &table, name);
+    option_fields(scope, &table, "binding selector", &SELECTOR_FIELDS)?;
+    application_selector(scope, &table)
+}
+
+/// Read a `RebindSelector` argument, which selects application bindings as a
+/// `BindingSelector` does, or the bindings of one framework group.
+fn read_rebind_selector<'s>(
+    scope: &Scope<'s>,
+    args: &mut HostArgCursor<'_, 's>,
+) -> StdResult<inputmap::BindingSelector, RuntimeError> {
+    let Some(table) = args.optional::<Table<'_>>("selector")? else {
+        return Ok(inputmap::BindingSelector::default());
+    };
+    option_fields(
+        scope,
+        &table,
+        "rebind selector",
+        &[&SELECTOR_FIELDS[..], &["group"]].concat(),
+    )?;
+    let selector = application_selector(scope, &table)?;
+    let Some(name) = optional_string_field(scope, &table, "group")? else {
+        return Ok(selector);
+    };
+    if selector.tier.is_some() {
+        return Err(RuntimeError::runtime(
+            "a rebind selector with a `group` takes no `mode` and no `tier`",
+        ));
+    }
+    let group = with_current_canopy(scope, |canopy, _| {
+        canopy.core.input_map.framework_group(&name)
+    })
+    .map_err(RuntimeError::from)?;
+    Ok(inputmap::BindingSelector {
+        tier: Some(inputmap::BindingTier::Framework(group)),
+        ..selector
+    })
+}
+
+/// Read the fields that select application bindings.
+fn application_selector<'s>(
+    scope: &Scope<'s>,
+    table: &Table<'s>,
+) -> StdResult<inputmap::BindingSelector, RuntimeError> {
+    let field = |name: &str| optional_string_field(scope, table, name);
     let mode = field("mode")?.filter(|mode| !mode.is_empty());
     let tier = match (field("tier")?.as_deref(), mode) {
         (None, mode) => mode.map(inputmap::BindingTier::Mode),
@@ -2145,6 +2208,33 @@ fn host_unbind_mouse<'s>(
     host_value(scope, |canopy, _| {
         let input = inputmap::InputSpec::Mouse(mouse::Mouse::parse_spec(&mouse)?);
         Ok(count_arg(canopy.unbind_input(input, &selector)))
+    })
+}
+
+/// `canopy.rebind`: move the key bindings that a selector matches.
+fn host_rebind<'s>(
+    scope: &Scope<'s>,
+    args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    let mut args = HostArgCursor::new(scope, args);
+    let from = args.required::<String>("from")?;
+    let to = args.required::<ScopedValue<'_>>("to")?;
+    let to = string_or_array(scope, to, "`to`")?;
+    let selector = read_rebind_selector(scope, &mut args)?;
+    let source = script_callback_label(scope);
+    host_value(scope, |canopy, _| {
+        let from = key::Key::parse_spec(&from)?;
+        let to = to
+            .iter()
+            .map(|spec| key::Key::parse_spec(spec))
+            .collect::<StdResult<Vec<_>, _>>()?;
+        let ids = canopy
+            .core
+            .input_map
+            .rebind(from, &to, &selector, Some(&source))?;
+        Ok(ArgValue::Array(
+            ids.into_iter().map(binding_id_arg).collect(),
+        ))
     })
 }
 

@@ -13,7 +13,7 @@ mod tests {
         geom::{Line, Size},
         input::{
             BindingAction, BindingOptions, BindingPhase, BindingTier, Event, FrameworkBindingGroup,
-            key::Key, mouse,
+            NavIntent, key::Key, mouse,
         },
         layout::{Layout, LayoutOverride},
         render::Render,
@@ -803,6 +803,227 @@ mod tests {
                 .expect_err("an invalid selector should fail");
             assert!(error.to_string().contains(expected), "{source}: {error}");
         }
+        Ok(())
+    }
+
+    /// Build an application with framework keys on its leaves: `Escape` and `j`
+    /// in the group `test.dialog`, and `d` in `test.extra`.
+    fn framework_harness() -> Result<Harness> {
+        Harness::builder(ApiRoot)
+            .register::<ApiRoot>()
+            .configure(|setup| {
+                setup
+                    .keys(FrameworkBindingGroup::new("test.dialog"), "**/api_leaf/**/")
+                    .key("Escape", "Close", ApiLeaf::call_set(0))
+                    .key("j", "Down", NavIntent::Down)
+                    .bind()?;
+                setup
+                    .keys(FrameworkBindingGroup::new("test.extra"), "**/api_leaf/**/")
+                    .key("d", "Delete", ApiLeaf::call_set(-1))
+                    .bind()
+            })
+            .size(20, 5)
+            .build()
+    }
+
+    #[test]
+    fn a_rebind_moves_the_bindings_of_a_key_and_returns_their_ids() -> Result<()> {
+        let mut harness = framework_harness()?;
+        harness.render()?;
+        let logs = logged(
+            &mut harness,
+            r#"
+            local old = canopy.keymap({
+                path = { "**/api_leaf/", "api_root/" },
+                phase = "before_widget",
+                { key = "d", description = "Set five", action = function() api_leaf.set(5) end },
+            })
+            local menu = canopy.bind({ key = "d", mode = "menu", description = "In a menu", action = command.api_leaf.set(6) })
+            local function record(id: number): BindingInfo?
+                for _, binding in canopy.bindings() do
+                    if binding.id == id then
+                        return binding
+                    end
+                end
+                return nil
+            end
+            local before = record(old[1])
+            local moved = canopy.rebind("d", { "x", "y" })
+            log_bindings(moved)
+            log_bindings(menu)
+            canopy.assert(record(old[1]) == nil, "an old id is dead")
+            local after = record(moved[1])
+            assert(before and after)
+            canopy.assert(after.phase == "before_widget")
+            canopy.assert(after.tier == "default")
+            canopy.assert(after.source ~= before.source, "the source is the script that moved it")
+            log_bindings(canopy.rebind("d", "F2", { group = "test.extra" }))
+            log_bindings(canopy.rebind("Escape", { "Escape", "q" }, { group = "test.dialog", path = "**/api_leaf/**/" }))
+            canopy.clear_bindings()
+            canopy.assert(#canopy.bindings() == 4, "the moved framework keys stay")
+            "#,
+        )?;
+        assert_eq!(
+            logs,
+            [
+                "**/api_leaf/ x Set five",
+                "**/api_leaf/ y Set five",
+                "api_root/ x Set five",
+                "api_root/ y Set five",
+                " d In a menu",
+                "**/api_leaf/**/ F2 Delete",
+                "**/api_leaf/**/ Esc Close",
+                "**/api_leaf/**/ q Close",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_rebind_reports_why_and_moves_nothing() -> Result<()> {
+        let mut harness = framework_harness()?;
+        harness.render()?;
+        harness.script(
+            r#"
+            canopy.bind({ key = "a", description = "Add", action = command.api_leaf.add(1) })
+            canopy.bind({ key = "x", path = "log/", description = "Cut", action = command.api_leaf.set(1) })
+            canopy.bind({ key = "a", path = "log/", description = "Append", action = command.api_leaf.set(2) })
+            "#,
+        )?;
+        let bindings = r#"
+            local out = {}
+            for _, binding in canopy.bindings() do
+                table.insert(out, binding.id .. " " .. binding.input)
+            end
+            return table.concat(out, ", ")
+        "#;
+        let before = harness.canopy.eval_script(bindings)?;
+        for (call, expected) in [
+            (r#""NoSuchKey", "x""#, "unknown key"),
+            (r#""a", "NoSuchKey""#, "unknown key"),
+            (r#""a", {}"#, "`to` is an empty array"),
+            (r#""a", { "y", "y" }"#, "cannot move to y twice"),
+            (
+                r#""a", "x""#,
+                "x is bound to 'Cut' at path `log/`; unbind it first",
+            ),
+            (
+                r#""a", "y", { path = "tree/" }"#,
+                "no binding of a matches path `tree/`",
+            ),
+            (
+                r#""d", "y""#,
+                "no binding of d; it is bound in group test.extra",
+            ),
+            (
+                r#""a", "y", { group = "test.dialog" }"#,
+                "no binding of a in group test.dialog",
+            ),
+            (
+                r#""a", "y", { group = "dialog" }"#,
+                "unknown framework group `dialog`; the groups are test.dialog, test.extra",
+            ),
+            (
+                r#""d", "y", { group = "test.extra", mode = "menu" }"#,
+                "takes no `mode` and no `tier`",
+            ),
+            (
+                r#""d", "y", { group = "test.extra", tier = "global" }"#,
+                "takes no `mode` and no `tier`",
+            ),
+            (
+                r#""a", "y", { mode = "menu", tier = "global" }"#,
+                "takes `mode` or `tier`, not both",
+            ),
+            (
+                r#""Escape", "F10", { group = "test.dialog" }"#,
+                r#"Escape is the way out of group test.dialog; keep it, as in { "Escape", "F10" }"#,
+            ),
+            (
+                r#""d", "Escape", { group = "test.extra" }"#,
+                "no framework key moves onto it",
+            ),
+        ] {
+            let error = harness
+                .canopy
+                .eval_script(&format!("canopy.rebind({call})"))
+                .expect_err("the move should fail");
+            assert!(error.to_string().contains(expected), "{call}: {error}");
+            assert_eq!(harness.canopy.eval_script(bindings)?, before, "{call}");
+        }
+        let error = harness
+            .canopy
+            .eval_script(r#"canopy.rebind("a", "y", { pth = "log/" } :: any)"#)
+            .expect_err("an unknown field should fail");
+        assert!(error.to_string().contains("unknown field `pth`"), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_binding_can_move_its_own_key_as_it_runs() -> Result<()> {
+        let mut harness = Harness::builder(ApiRoot)
+            .register::<ApiRoot>()
+            .size(20, 5)
+            .build()?;
+        harness.render()?;
+        harness.script(
+            r#"
+            canopy.bind({ key = "a", description = "Move on", action = function()
+                canopy.rebind("a", "b")
+                api_leaf.add(1)
+            end })
+            "#,
+        )?;
+        harness.key('a')?;
+        assert_eq!(leaf_values(&mut harness), [1, 0], "the call finishes");
+        harness.key('a')?;
+        assert_eq!(leaf_values(&mut harness), [1, 0], "the old key is free");
+        // Both keys now run the function, and its move of `a` fails while the
+        // other binding holds `b`.
+        harness.script(r#"canopy.rebind("b", { "a", "b" })"#)?;
+        harness.key('b')?;
+        assert_eq!(
+            leaf_values(&mut harness),
+            [1, 0],
+            "the call stops at its move"
+        );
+        harness.script(r#"canopy.unbind_key("b")"#)?;
+        harness.key('a')?;
+        assert_eq!(leaf_values(&mut harness), [2, 0], "the callback lives on");
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_startup_puts_back_the_framework_keys_that_it_moved() -> Result<()> {
+        let mut canopy = leaf_builder()
+            .configure(|setup| {
+                setup
+                    .keys(FrameworkBindingGroup::new("test.dialog"), "**/api_leaf/**/")
+                    .key("j", "Down", NavIntent::Down)
+                    .bind()?;
+                setup.register_startup_script(
+                    "failing",
+                    r#"
+                    function setup()
+                        canopy.rebind("j", "n", { group = "test.dialog" })
+                        canopy.assert(#canopy.rebind("n", { "n", "m" }, { group = "test.dialog" }) == 2)
+                        error("startup failed")
+                    end
+                    "#,
+                )
+            })
+            .build()?;
+        assert!(
+            canopy.turn(TurnInput::Prepare).is_err(),
+            "startup execution should fail"
+        );
+        canopy.eval_script(
+            r#"
+            local bindings = canopy.bindings()
+            canopy.assert(#bindings == 1)
+            canopy.assert(bindings[1].input == "j")
+            "#,
+        )?;
         Ok(())
     }
 

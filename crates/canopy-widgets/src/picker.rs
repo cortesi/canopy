@@ -1162,6 +1162,8 @@ mod tests {
         accepted: Vec<String>,
         /// Whether an accept removes the picker.
         close_on_accept: bool,
+        /// How often the user cancelled.
+        cancels: usize,
     }
 
     #[canopy::derive_commands]
@@ -1185,9 +1187,11 @@ mod tests {
             Ok(())
         }
 
-        /// Ignore a cancel.
+        /// Count a cancel, and keep the picker.
         #[command]
-        fn cancelled(&self) {}
+        fn cancelled(&mut self) {
+            self.cancels += 1;
+        }
     }
 
     impl Widget for PickerHost {
@@ -1224,6 +1228,19 @@ mod tests {
         })?;
         harness.render()?;
         Ok((harness, picker))
+    }
+
+    /// Open the hosted `picker` as a modal that admits its framework keys, and
+    /// return its list.
+    fn open_as_modal(harness: &mut Harness, picker: NodeId) -> Result<NodeId> {
+        let owner = harness.root;
+        harness.canopy.with_root_context(|ctx| {
+            let list = ctx.with_widget(picker, |picker: &Picker<String>| picker.list())?;
+            ctx.open_modal(
+                ModalOptions::new(owner, picker, list).with_groups([Picker::<String>::BINDINGS]),
+            )?;
+            Ok(list)
+        })
     }
 
     #[test]
@@ -1515,23 +1532,16 @@ mod tests {
             .size(40, 10)
             .build()?;
         harness.render()?;
-        let owner = harness.root;
         let picker = harness
             .with_root_widget(|host: &mut PickerHost| host.picker)
             .expect("the picker mounted");
-        let list = harness.canopy.with_context(picker, |ctx| {
+        harness.canopy.with_context(picker, |ctx| {
             ctx.with_widget_mut(picker, |picker: &mut Picker<String>, ctx| {
                 let items = (0..30).map(|row| format!("Gig j{row}")).collect();
-                picker.set_items(ctx, "Pick", "<none>", items)?;
-                picker.list()
+                picker.set_items(ctx, "Pick", "<none>", items)
             })
         })?;
-        harness.canopy.with_root_context(|ctx| {
-            ctx.open_modal(
-                ModalOptions::new(owner, picker, list).with_groups([Picker::<String>::BINDINGS]),
-            )
-            .map(|_| ())
-        })?;
+        let list = open_as_modal(&mut harness, picker)?;
         harness.render()?;
         let selected = |harness: &mut Harness| {
             harness.with_widget(list, |list: &mut PickerList<String>| list.selected_name())
@@ -1556,6 +1566,51 @@ mod tests {
         });
         assert_eq!(filter, "Gig j");
         assert_eq!(shown, 30);
+        Ok(())
+    }
+
+    #[test]
+    fn a_script_moves_the_keys_of_an_open_picker_but_not_its_way_out() -> Result<()> {
+        let (mut harness, picker) = hosting(false)?;
+        let list = open_as_modal(&mut harness, picker)?;
+        let press = |harness: &mut Harness, specs: &[&str]| -> Result<usize> {
+            for spec in specs {
+                harness.key(key::Key::parse_spec(spec)?)?;
+            }
+            Ok(harness.with_root_widget(|host: &mut PickerHost| host.cancels))
+        };
+        let selected = |harness: &mut Harness| {
+            harness.with_widget(list, |list: &mut PickerList<String>| list.selected_name())
+        };
+
+        assert_eq!(press(&mut harness, &["q"])?, 0);
+        harness.script(r#"canopy.rebind("Escape", { "Escape", "q" }, { group = "picker" })"#)?;
+        assert_eq!(press(&mut harness, &["Escape", "q"])?, 2, "both close it");
+        harness.script(r#"canopy.rebind("q", "x", { group = "picker" })"#)?;
+        assert_eq!(press(&mut harness, &["q"])?, 2);
+        assert_eq!(press(&mut harness, &["Escape", "x"])?, 4);
+
+        for (call, expected) in [
+            (r#""Escape", "F10""#, "the way out of group picker"),
+            (r#""/", "Escape""#, "the way out of a modal"),
+        ] {
+            let error = harness
+                .script(&format!(r#"canopy.rebind({call}, {{ group = "picker" }})"#))
+                .expect_err("Escape stays where it is");
+            assert!(error.to_string().contains(expected), "{call}: {error}");
+        }
+        assert_eq!(press(&mut harness, &["Escape"])?, 5);
+
+        harness.script(r#"canopy.rebind("j", "n", { group = "picker" })"#)?;
+        press(&mut harness, &["j"])?;
+        assert_eq!(selected(&mut harness), "/a");
+        press(&mut harness, &["n"])?;
+        assert_eq!(selected(&mut harness), "/b");
+
+        // An open filter still takes the moved keys as text.
+        assert_eq!(press(&mut harness, &["/", "n", "x"])?, 5);
+        let filter = harness.with_widget(list, |list: &mut PickerList<String>| list.filter());
+        assert_eq!(filter, "nx");
         Ok(())
     }
 

@@ -75,7 +75,8 @@ impl<'s> KeyTable<'s> {
     /// a table can take over one of the navigation keys.
     ///
     /// `Escape` closes, declines, or goes back in every framework table that
-    /// binds it, because it is the user's way out of the modal.
+    /// binds it, because it is the user's way out of the modal. A script can
+    /// thus give its action a second key, but cannot take `Escape` from it.
     pub fn key(
         self,
         key: &str,

@@ -870,7 +870,9 @@ Path specificity and insertion order select a winner within one tier.
 idempotently and takes a command or an intent, and an application tier replaces
 any binding with the same tier, input, and path. `Setup::keys` installs a table
 of framework bindings that share a group and a path. Scripts install only the
-three application tiers.
+three application tiers. `canopy.rebind` moves the bindings of a key in any tier
+to other keys. It never takes Escape from a framework group, nor gives Escape to
+another action of one, because Escape is the way out of a modal.
 
 The binding phase chooses dispatch before widget input or after the widget
 ignores it. The default phase is `after_widget`, and the path filter has no
@@ -939,7 +941,8 @@ the shared keys of a list: the arrows, `j` and `k`, the page keys and Space, Hom
 and `g`, and End and `G`. `scroll(item)` adds the same keys for a view without a
 selection. A later entry replaces an earlier one for the same key, so a table
 can give Space another action. The commands of a table run after the widget,
-unless the table has `before_widget()`.
+unless the table has `before_widget()`. A table that binds Escape binds it to the
+action that closes the modal, declines it, or goes back.
 
 An inline widget, such as Button or Root, keeps a default-binding script at the
 application tier instead. `Confirm::open` asks a question in a modal of a named

@@ -479,11 +479,68 @@ canopy.unbind_key("d", { mode = "copy" })
 ```
 
 `canopy.clear_bindings()` removes every application binding and clears the mode
-stack. Scripts cannot remove or replace framework-owned bindings.
+stack. Scripts cannot remove or replace a framework binding, but they can move
+one to another key.
 
 Registered widget default bindings appear as `owner.default_bindings()` in the
 generated API. Calling that helper installs the Rust-registered default binding
 script for that owner.
+
+### Moving keys
+
+`canopy.rebind(from, to, selector?)` moves the bindings of the key `from` to
+another key, or to each key of an array, and returns the new binding ids. An
+array that contains the old key keeps it, so a binding can get a second key:
+
+```luau
+canopy.rebind("d", "x")
+canopy.rebind("q", { "q", "ctrl-q" })
+canopy.rebind("n", "]", { path = "**/log/" })
+canopy.rebind("/", "f", { group = "picker" })
+```
+
+The selector works as in `canopy.unbind_key`. Without one, the call moves the
+bindings of the key at every path, but not those of a mode. Mouse bindings do not
+move.
+
+A moved binding keeps its action, description, path, tier, phase, and help
+visibility. Its source is the script that moved it, and its old id is dead. It
+counts as the newest binding, so it wins a precedence tie.
+
+These are errors, and an error moves nothing:
+
+- No binding matches.
+- `to` lists a key twice.
+- Another binding of the same tier and path holds a key of `to`. The message
+  names it. Unbind it or move it first. To swap two keys, move one of them to a
+  spare key first.
+
+A binding of a new key at another path is no error, because the more specific
+path wins. Move a key after the call of `owner.default_bindings()` that binds it,
+because a later call binds the old key again.
+
+With `group`, the selector matches the keys of one framework group in place of
+the application bindings. A framework group holds the keys of one kind of modal,
+such as `picker`. `canopy.bindings()` reports the `group` of each framework
+binding, and an unknown name is an error that lists the groups. `group` excludes
+`mode` and `tier`. `canopy.clear_bindings()` leaves a moved framework key where
+it is.
+
+Escape is the way out of a modal. With `group`, it therefore stays where it is,
+and no other key moves onto it:
+
+| Call | Result |
+| --- | --- |
+| `canopy.rebind("Escape", { "Escape", "q" }, { group = "picker" })` | Escape and `q` both close a picker. |
+| `canopy.rebind("Escape", "F10", { group = "picker" })` | An error: Escape must stay. |
+| `canopy.rebind("/", "Escape", { group = "picker" })` | An error: Escape has its own action. |
+
+A move acts from the next key on, also while a modal or a menu is open. A
+function can move its own key as it runs.
+
+A key that a widget reads itself is not a binding, so it does not move. Examples
+are Escape and the text keys in an open filter, the letters of answers and of
+menu rows, and the vi keys of an editor.
 
 ## Persistent Modules
 

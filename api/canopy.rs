@@ -2410,8 +2410,9 @@ pub mod input {
     ///
     /// Variant order is resolution order: the framework group an open modal
     /// admits, then the global tier, then active modes newest first, then the
-    /// default tier. Only framework-tier records belong to the framework; every
-    /// other tier holds application bindings that script APIs can change.
+    /// default tier. Only framework-tier records belong to the framework, and a
+    /// script can move them to other keys but not add or remove one. Every other
+    /// tier holds application bindings that scripts can change.
     #[derive(Clone, Debug, Eq, Hash, PartialEq)]
     pub enum BindingTier {
         /// Framework-owned bindings that only a modal admits.
@@ -2630,7 +2631,8 @@ pub mod input {
         /// a table can take over one of the navigation keys.
         ///
         /// `Escape` closes, declines, or goes back in every framework table that
-        /// binds it, because it is the user's way out of the modal.
+        /// binds it, because it is the user's way out of the modal. A script can
+        /// thus give its action a second key, but cannot take `Escape` from it.
         pub fn key(
             self,
             key: &str,

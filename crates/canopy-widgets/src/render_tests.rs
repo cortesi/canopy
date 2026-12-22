@@ -822,6 +822,9 @@ mod tests {
         )?;
         harness.render()?;
         harness.tbuf().assert_matches(buf!["demo        f1: help"]);
+        harness.script(r#"canopy.rebind("F1", "F2")"#)?;
+        harness.render()?;
+        harness.tbuf().assert_matches(buf!["demo        f2: help"]);
         Ok(())
     }
 

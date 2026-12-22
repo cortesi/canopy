@@ -1,6 +1,6 @@
 //! Tests for the Luau scripting host.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::{
     prelude::*,
@@ -26,6 +26,7 @@ use crate::{
 enum ClosureOperation {
     Bind(u8),
     Unbind(u8),
+    Rebind { from: u8, to: u8, keep: bool },
     ClearBindings,
     OnStart,
     InvalidKey,
@@ -36,14 +37,18 @@ enum ClosureOperation {
 
 #[derive(Debug)]
 struct ClosureModel {
-    bound_keys: BTreeSet<char>,
+    /// The callback of each bound key. Keys share one after a move that keeps
+    /// the old key.
+    bound_keys: BTreeMap<char, usize>,
+    next_callback: usize,
     on_start_hooks: usize,
 }
 
 impl ClosureModel {
     fn new() -> Self {
         Self {
-            bound_keys: BTreeSet::new(),
+            bound_keys: BTreeMap::new(),
+            next_callback: 0,
             on_start_hooks: 0,
         }
     }
@@ -54,6 +59,8 @@ fn closure_operation_strategy() -> impl Strategy<Value = Vec<ClosureOperation>> 
         prop_oneof![
             (0_u8..3).prop_map(ClosureOperation::Bind),
             (0_u8..3).prop_map(ClosureOperation::Unbind),
+            (0_u8..3, 0_u8..3, any::<bool>())
+                .prop_map(|(from, to, keep)| ClosureOperation::Rebind { from, to, keep }),
             Just(ClosureOperation::ClearBindings),
             Just(ClosureOperation::OnStart),
             Just(ClosureOperation::InvalidKey),
@@ -79,7 +86,7 @@ fn assert_closure_model(canopy: &Canopy, host: &LuauHost, model: &ClosureModel) 
     prop_assert_eq!(state.on_start_hooks.len(), model.on_start_hooks);
     prop_assert_eq!(
         state.closures.functions.len(),
-        model.bound_keys.len() + model.on_start_hooks
+        model.bound_keys.values().collect::<BTreeSet<_>>().len() + model.on_start_hooks
     );
     prop_assert_eq!(
         canopy.core.input_map.bindings().len(),
@@ -105,7 +112,8 @@ fn apply_closure_operation(
                 ),
             );
             prop_assert!(result.is_ok(), "{result:?}");
-            model.bound_keys.insert(key);
+            model.bound_keys.insert(key, model.next_callback);
+            model.next_callback += 1;
         }
         ClosureOperation::Unbind(index) => {
             let key = closure_key(index);
@@ -113,6 +121,33 @@ fn apply_closure_operation(
                 execute_registry_script(canopy, host, &format!(r#"canopy.unbind_key("{key}")"#));
             prop_assert!(result.is_ok(), "{result:?}");
             model.bound_keys.remove(&key);
+        }
+        ClosureOperation::Rebind { from, to, keep } => {
+            let (from, to) = (closure_key(from), closure_key(to));
+            let keys = if keep {
+                format!(r#"{{ "{from}", "{to}" }}"#)
+            } else {
+                format!(r#""{to}""#)
+            };
+            let result = execute_registry_script(
+                canopy,
+                host,
+                &format!(r#"canopy.rebind("{from}", {keys})"#),
+            );
+            let callback = model.bound_keys.get(&from).copied();
+            // A key moves onto itself, but not twice.
+            let free = if from == to {
+                !keep
+            } else {
+                !model.bound_keys.contains_key(&to)
+            };
+            prop_assert_eq!(result.is_ok(), callback.is_some() && free, "{:?}", result);
+            if let Some(callback) = callback.filter(|_| free) {
+                if !keep {
+                    model.bound_keys.remove(&from);
+                }
+                model.bound_keys.insert(to, callback);
+            }
         }
         ClosureOperation::ClearBindings => {
             let result = execute_registry_script(canopy, host, "canopy.clear_bindings()");
@@ -726,13 +761,10 @@ fn a_shared_callback_lives_until_its_last_binding_goes() -> Result<()> {
     let mut canopy = CanopyBuilder::new().build()?;
     let share = |canopy: &mut Canopy| -> Result<()> {
         canopy.eval_script(
-            r#"canopy.bind({ key = "a", description = "Shared", action = function() canopy.log("ran") end })"#,
-        )?;
-        let action = canopy.core.input_map.bindings()[0].action.clone();
-        canopy.core.input_map.bind(
-            inputmap::InputSpec::from('b'),
-            inputmap::BindingOptions::new(inputmap::BindingTier::Default, "Shared"),
-            action,
+            r#"
+            canopy.bind({ key = "a", description = "Shared", action = function() canopy.log("ran") end })
+            canopy.rebind("a", { "a", "b" })
+            "#,
         )?;
         assert_eq!(stored_closures(canopy), 1);
         Ok(())

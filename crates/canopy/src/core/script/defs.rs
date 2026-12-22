@@ -191,22 +191,25 @@ pub(super) fn register_framework_declarations(
     registry.framework_alias(
         declaration::Alias::new(
             "BindingSelector",
-            declaration::Type::table([
-                declaration::Field::new("mode", declaration::Type::String.optional())
-                    .doc("Named mode to match. It excludes `tier`."),
-                declaration::Field::new("path", declaration::Type::String.optional()).doc(
-                    "Exact text of the path filter to match, as `canopy.bindings()` reports it.",
-                ),
-                declaration::Field::new(
-                    "tier",
-                    declaration::Type::literals(["global", "default"]).optional(),
-                )
-                .doc("Tier to match."),
-            ]),
+            declaration::Type::table(selector_fields()),
         )
         .doc(
             "Application bindings to change. Without `mode` and `tier`, it matches the bindings \
              outside every mode.",
+        ),
+    );
+    let mut rebind_fields = selector_fields();
+    rebind_fields.push(
+        declaration::Field::new("group", declaration::Type::String.optional()).doc(
+            "Framework group to match in place of the application bindings, such as `picker`. \
+             `canopy.bindings()` reports the group of each framework binding. It excludes `mode` \
+             and `tier`.",
+        ),
+    );
+    registry.framework_alias(
+        declaration::Alias::new("RebindSelector", declaration::Type::table(rebind_fields)).doc(
+            "Bindings to move. Without `group`, it matches application bindings as a \
+             `BindingSelector` does.",
         ),
     );
     registry.framework_alias(declaration::Alias::new(
@@ -275,6 +278,21 @@ pub(super) fn register_framework_declarations(
     register_binding_info(registry);
     register_command_info(registry);
     register_observation_info(registry);
+}
+
+/// Return the fields that select application bindings.
+fn selector_fields() -> Vec<declaration::Field> {
+    vec![
+        declaration::Field::new("mode", declaration::Type::String.optional())
+            .doc("Named mode to match. It excludes `tier`."),
+        declaration::Field::new("path", declaration::Type::String.optional())
+            .doc("Exact text of the path filter to match, as `canopy.bindings()` reports it."),
+        declaration::Field::new(
+            "tier",
+            declaration::Type::literals(["global", "default"]).optional(),
+        )
+        .doc("Tier to match."),
+    ]
 }
 
 /// Return a field type that takes one `item` or an array of them.

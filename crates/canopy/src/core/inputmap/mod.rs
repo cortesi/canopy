@@ -1,3 +1,8 @@
+#![expect(
+    clippy::multiple_inherent_impl,
+    reason = "the moves of bindings have their own module"
+)]
+
 #[cfg(test)]
 use std::mem;
 use std::{cmp::Ordering, collections::HashSet, fmt, hash::Hash};
@@ -13,6 +18,7 @@ use crate::{
 };
 
 mod intent;
+mod rebind;
 mod table;
 pub use intent::{Intent, IntentCatalog, IntentName, IntentSpec, NavIntent};
 pub use table::KeyTable;
@@ -77,8 +83,9 @@ impl fmt::Display for FrameworkBindingGroup {
 ///
 /// Variant order is resolution order: the framework group an open modal
 /// admits, then the global tier, then active modes newest first, then the
-/// default tier. Only framework-tier records belong to the framework; every
-/// other tier holds application bindings that script APIs can change.
+/// default tier. Only framework-tier records belong to the framework, and a
+/// script can move them to other keys but not add or remove one. Every other
+/// tier holds application bindings that scripts can change.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum BindingTier {
     /// Framework-owned bindings that only a modal admits.
