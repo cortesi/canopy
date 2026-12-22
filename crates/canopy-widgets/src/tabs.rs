@@ -14,7 +14,7 @@ use canopy::{
     tree::FocusScope,
 };
 
-use crate::{border::BoxGlyphs, row_cursor::is_primary_click};
+use crate::{border::BoxGlyphs, rows::is_primary_click};
 
 /// Columns left blank between tab labels.
 const TAB_GAP: u32 = 1;

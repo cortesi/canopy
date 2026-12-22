@@ -9,7 +9,7 @@
 use canopy::{
     Context,
     geom::{PointI32, Rect},
-    input::{Intent, NavIntent, mouse},
+    input::{Intent, NavIntent},
     layout::{RevealAlign, View},
     text,
 };
@@ -130,12 +130,6 @@ impl RowCursor {
         let row = point.y as usize;
         (row < self.len).then_some(row)
     }
-}
-
-/// True for the mouse-down, left-button click that selects or activates a
-/// row.
-pub fn is_primary_click(event: mouse::MouseEvent) -> bool {
-    event.action == mouse::Action::Down && event.button == mouse::Button::Left
 }
 
 /// The widest of `labels`, in display columns, or 0 when there are none.

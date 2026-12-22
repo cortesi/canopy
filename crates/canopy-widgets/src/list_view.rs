@@ -24,7 +24,7 @@ use canopy::{
     text,
 };
 
-use crate::{keyed::KeyedChildren, row_cursor::CursorMove};
+use crate::{keyed::KeyedChildren, rows::is_vertical};
 
 /// List selection indicator configuration.
 struct SelectionIndicator {
@@ -765,18 +765,19 @@ impl<W: Selectable + 'static, K: Eq + Hash + Clone + ToArgValue + 'static> Regis
 
 impl<W: Selectable + 'static, K: Eq + Hash + Clone + ToArgValue + 'static> Widget for List<W, K> {
     fn accepts_intent(&self, intent: Intent, _ctx: &dyn ViewContext) -> bool {
-        !self.items.is_empty() && CursorMove::of(intent).is_some()
+        !self.items.is_empty() && intent.nav().is_some_and(is_vertical)
     }
 
     fn on_intent(&mut self, intent: Intent, ctx: &mut dyn Context) -> Result<()> {
-        match CursorMove::of(intent) {
-            Some(CursorMove::By(delta)) => self.select_by(ctx, delta)?,
-            Some(CursorMove::Page(delta)) => self.page(ctx, delta)?,
-            Some(CursorMove::First) => self.select_first(ctx)?,
-            Some(CursorMove::Last) => self.select_last(ctx)?,
-            None => {}
+        match intent.nav() {
+            Some(NavIntent::Up) => self.select_by(ctx, -1),
+            Some(NavIntent::Down) => self.select_by(ctx, 1),
+            Some(NavIntent::PageUp) => self.page(ctx, -1),
+            Some(NavIntent::PageDown) => self.page(ctx, 1),
+            Some(NavIntent::First) => self.select_first(ctx),
+            Some(NavIntent::Last) => self.select_last(ctx),
+            Some(NavIntent::Left | NavIntent::Right) | None => Ok(()),
         }
-        Ok(())
     }
 
     fn semantics(&self, ctx: &dyn ViewContext) -> Result<WidgetSemantics> {

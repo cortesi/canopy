@@ -12,7 +12,7 @@
 //! user interfaces with canopy.
 
 use std::{
-    borrow::Cow,
+    borrow::{Borrow, Cow},
     fmt::{Debug, Display},
     hash::Hash,
     ops::Range,
@@ -27,7 +27,7 @@ use canopy::{
     commands::{CommandCall, CommandNode, CommandSpec, ScriptEnum, ToArgValue, Variant},
     input::{FrameworkBindingGroup, Intent, ModalToken, NavIntent, mouse::MouseEvent},
     layout::{
-        Align, Edges, Layout, RevealAlign, ScrollAxis, ScrollDirection, ScrollMark, ScrollOp,
+        Align, Edges, Layout, RevealAlign, ScrollAxis, ScrollDirection, ScrollMark, ScrollOp, View,
     },
     render::{Glyphs, Render},
     runtime::{NodeWakeHandle, NoticePost},
@@ -2587,7 +2587,8 @@ impl MenuList {
     #[must_use]
     pub fn selected(&self) -> Option<usize>;
 
-    /// Show `items`, with the row at `selected` selected.
+    /// Show `items`, with the row at `selected` selected. An index past the
+    /// end selects the last row.
     pub fn set_items(&mut self, items: Vec<MenuItem>, selected: usize);
 
     /// Set the call that closes the menu: the list posts it after a row's
@@ -2636,7 +2637,7 @@ pub struct MenuRow {
     pub muted: bool,
     /// A mark in the gutter after the row, such as where a value comes from.
     /// It shows only in a list that shows marks.
-    pub mark: &'static str,
+    pub mark: Cow<'static, str>,
 }
 
 impl MenuRow {
@@ -2655,7 +2656,7 @@ impl MenuRow {
 
     /// Return the row with `mark` in its gutter.
     #[must_use]
-    pub const fn with_mark(self, mark: &'static str) -> Self;
+    pub fn with_mark(self, mark: impl Into<Cow<'static, str>>) -> Self;
 
     /// Return the row with its value muted, or not.
     #[must_use]
@@ -5980,6 +5981,291 @@ pub mod regex_search {
     /// does. Only literal letters count, so an escape such as `\S` leaves a
     /// lowercase expression ignoring case.
     pub fn smart_matcher(pattern: &str) -> Result<RegexMatcher, Error>;
+}
+
+pub mod rows {
+    //! The rows of a list that draws itself: their keys, their lines, and the
+    //! cursor over them.
+    //!
+    //! A widget that draws each of its rows, rather than hold a node for each,
+    //! embeds a [`Rows`]. The engine knows which row is selected, which lines each
+    //! row covers, which row a press lands on, and which rows are in view. It is
+    //! not a widget, and it draws nothing. A list whose rows are nodes is a
+    //! [`List`](crate::List).
+    //!
+    //! Each row has a key that stays the same when the row moves, so new rows keep
+    //! the selection on the same row. A row without a key is a heading, and the
+    //! cursor passes over it.
+    //!
+    //! A widget that holds rows must do two things:
+    //!
+    //! - return [`Rows::anchor`] from [`Widget::reveal_anchor`]. Without it, a move
+    //!   of the cursor does not scroll the view.
+    //! - return [`Rows::height`] from [`Widget::canvas`]. Without it, the view does
+    //!   not scroll at all.
+    //!
+    //! [`Widget::reveal_anchor`]: canopy::Widget::reveal_anchor
+    //! [`Widget::canvas`]: canopy::Widget::canvas
+    //!
+    //! ```
+    //! use canopy::{
+    //!     Context, EventOutcome, ViewContext, Widget,
+    //!     error::Result,
+    //!     geom::{Rect, Size},
+    //!     input::{Event, Intent},
+    //!     layout::CanvasContext,
+    //!     render::Render,
+    //!     style::roles,
+    //! };
+    //! use canopy_widgets::rows::{Row, Rows};
+    //!
+    //! /// A list of names, one on each line.
+    //! struct Names {
+    //!     names: Vec<String>,
+    //!     rows: Rows<String>,
+    //! }
+    //!
+    //! impl Names {
+    //!     fn new() -> Self {
+    //!         Self {
+    //!             names: Vec::new(),
+    //!             rows: Rows::new(),
+    //!         }
+    //!     }
+    //!
+    //!     /// Show `names`, and keep the selected name if it is still here.
+    //!     fn set(&mut self, names: Vec<String>) {
+    //!         self.rows.set(names.iter().cloned().map(Row::new));
+    //!         self.names = names;
+    //!     }
+    //! }
+    //!
+    //! impl Widget for Names {
+    //!     fn canvas(&self, view: Size, _ctx: &CanvasContext) -> Size {
+    //!         Size::new(view.w, self.rows.height())
+    //!     }
+    //!
+    //!     fn reveal_anchor(&self, content: Size) -> Option<Rect> {
+    //!         self.rows.anchor(content)
+    //!     }
+    //!
+    //!     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
+    //!         true
+    //!     }
+    //!
+    //!     fn accepts_intent(&self, intent: Intent, _ctx: &dyn ViewContext) -> bool {
+    //!         intent.nav().is_some_and(|nav| self.rows.accepts(nav))
+    //!     }
+    //!
+    //!     fn on_intent(&mut self, intent: Intent, ctx: &mut dyn Context) -> Result<()> {
+    //!         if let Some(nav) = intent.nav() {
+    //!             self.rows.navigate(ctx, nav);
+    //!         }
+    //!         Ok(())
+    //!     }
+    //!
+    //!     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
+    //!         let Event::Mouse(mouse) = event else {
+    //!             return Ok(EventOutcome::Ignore);
+    //!         };
+    //!         Ok(EventOutcome::from_handled(
+    //!             self.rows.press(ctx, mouse).is_some(),
+    //!         ))
+    //!     }
+    //!
+    //!     fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
+    //!         for visible in self.rows.visible(&ctx.view()) {
+    //!             let style = if visible.selected {
+    //!                 roles::selection(ctx.is_focused())
+    //!             } else {
+    //!                 roles::TEXT
+    //!             };
+    //!             render.fill(style, visible.area, ' ')?;
+    //!             render.text(style, visible.area.line(0), &self.names[visible.row])?;
+    //!         }
+    //!         Ok(())
+    //!     }
+    //! }
+    //! ```
+
+    /// What a press on a row did.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum Press {
+        /// The row took the selection.
+        Selected,
+        /// The row had the selection already.
+        Again,
+    }
+
+    /// One row for [`Rows::set`]: its key and its height.
+    ///
+    /// A row without a key is a heading: the cursor passes over it.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct Row<K> {/* private fields */}
+
+    impl<K> Row<K> {
+        /// Return a heading of one line.
+        pub const fn heading() -> Self;
+
+        /// Return a row of one line that the cursor can select by `key`.
+        pub const fn new(key: K) -> Self;
+
+        /// Return the row with `height` lines. A height of 0 counts as 1.
+        #[must_use]
+        pub const fn with_height(self, height: u32) -> Self;
+    }
+
+    /// The cursor, the lines, and the scroll of rows with stable keys.
+    ///
+    /// A row is named by its key, or by its index among all rows, headings
+    /// included. There is always a selected row while some row has a key, so
+    /// [`Rows::selected`] is `None` exactly when [`Rows::is_empty`]. Two rows can
+    /// have equal keys, and then a key names the first of them.
+    ///
+    /// Heights add up to `u32::MAX` lines, and the cursor cannot show a row past
+    /// that line.
+    ///
+    /// The rows are state of the widget that holds them. A command that fails
+    /// leaves them as it leaves any other field, so change them last. A list that
+    /// opens anew starts from a new `Rows`, so that it opens on its first row.
+    ///
+    /// See the [module](self) for what the widget must do.
+    #[derive(Clone, Debug, Default)]
+    pub struct Rows<K> {/* private fields */}
+
+    impl<K> Rows<K> {
+        /// Return whether [`Rows::navigate`] takes `nav`: a vertical one, while the
+        /// rows are not empty.
+        pub const fn accepts(&self, nav: NavIntent) -> bool;
+
+        /// Return the area for `Widget::reveal_anchor`, which passes `content`: the
+        /// selected row, and the heading directly above it when `content` has room
+        /// for both.
+        ///
+        /// The area starts at column 0 and is as wide as `content`. A row that is
+        /// taller than the view leaves a view inside it alone, and otherwise shows
+        /// its nearer end.
+        pub fn anchor(&self, content: Size) -> Option<Rect>;
+
+        /// Return the lines of all rows and the gaps between them, which is the
+        /// height of the canvas.
+        pub fn height(&self) -> u32;
+
+        /// Return whether no row can be selected. Headings alone are empty.
+        pub const fn is_empty(&self) -> bool;
+
+        /// Return the number of rows, headings included.
+        pub const fn len(&self) -> usize;
+
+        /// Return the content lines of `row`, without its gap, or `None` past the
+        /// last row.
+        pub fn lines(&self, row: usize) -> Option<Range<u32>>;
+
+        /// Make the move that `nav` asks for, and return whether the cursor moved.
+        /// A horizontal one does nothing.
+        pub fn navigate(&mut self, ctx: &mut dyn Context, nav: NavIntent) -> bool;
+
+        /// Return an empty list with no gap between rows.
+        #[must_use]
+        pub const fn new() -> Self;
+
+        /// Move the cursor by `pages` views, down for a positive count, and stop at
+        /// both ends.
+        ///
+        /// Down goes to the last row whose top is at most that many view heights
+        /// below the top of the selected row, and up mirrors it. A move that is not
+        /// at an end passes at least one row, also in a view that has no height
+        /// yet. For rows of one line, a page is as many rows as the view shows.
+        pub fn page(&mut self, ctx: &mut dyn Context, pages: i32) -> bool;
+
+        /// Take a press of the left button on a row that can be selected: select
+        /// the row, and reveal it.
+        ///
+        /// Any other event gives `None` and changes nothing, and so does a press on
+        /// a heading, on a gap, or outside the rows.
+        pub fn press(&mut self, ctx: &mut dyn Context, event: &MouseEvent) -> Option<Press>;
+
+        /// Ask for the selection to show after the next layout, by the least
+        /// scroll. The widget must return [`Rows::anchor`] from its
+        /// `reveal_anchor`.
+        pub fn reveal(&self, ctx: &mut dyn Context);
+
+        /// Return the row on content line `y`, or `None` on a gap and past the last
+        /// row. A heading is a row.
+        pub fn row_at(&self, y: u32) -> Option<usize>;
+
+        /// Select the row with `key`, and return whether it is here. Otherwise
+        /// nothing changes. This reveals nothing.
+        pub fn select<Q>(&mut self, key: &Q) -> bool
+        where
+            K: Borrow<Q>,
+            Q: ?Sized + Eq;
+
+        /// Move the cursor by `delta` rows, down for a positive count, and stop at
+        /// both ends. The count leaves headings out.
+        ///
+        /// Like every move, this reveals the selection even when it stays, and
+        /// returns whether it moved.
+        pub fn select_by(&mut self, ctx: &mut dyn Context, delta: i32) -> bool;
+
+        /// Move the cursor to the first row that is no heading. See
+        /// [`Rows::select_by`].
+        pub fn select_first(&mut self, ctx: &mut dyn Context) -> bool;
+
+        /// Move the cursor to the last row that is no heading. See
+        /// [`Rows::select_by`].
+        pub fn select_last(&mut self, ctx: &mut dyn Context) -> bool;
+
+        /// Select the row at index `row`, and return whether it is here and is no
+        /// heading. Otherwise nothing changes. This reveals nothing.
+        pub fn select_row(&mut self, row: usize) -> bool;
+
+        /// Return the key of the selected row.
+        pub fn selected(&self) -> Option<&K>;
+
+        /// Return the index of the selected row among all rows.
+        pub const fn selected_row(&self) -> Option<usize>;
+
+        /// Replace the rows, and keep the selection.
+        ///
+        /// The row with the key of the selected row takes the selection. If it is
+        /// gone, the selection moves to the first old row below it that is still
+        /// here, or else to the nearest old row above it that is, or else to the
+        /// first row.
+        ///
+        /// Call this again with the same keys when heights change, as after a
+        /// change of width. A widget that learns its width where it cannot change,
+        /// as in `canvas`, keeps its rows in a `RefCell`. This reveals nothing. Its
+        /// cost is linear in the number of rows.
+        pub fn set(&mut self, rows: impl IntoIterator<Item = Row<K>>)
+        where
+            K: Eq + Hash;
+
+        /// Return the rows in view, from the top.
+        ///
+        /// The first is found by binary search, so the cost is that of the rows in
+        /// view. A view without cells shows no row.
+        pub fn visible(&self, view: &View) -> impl Iterator<Item = VisibleRow>;
+
+        /// Return the list with `gap` blank lines between two rows, which the next
+        /// [`Rows::set`] leaves.
+        #[must_use]
+        pub const fn with_gap(self, gap: u32) -> Self;
+    }
+
+    /// A row in view.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct VisibleRow {
+        /// Index of the row among all rows, headings included.
+        pub row: usize,
+        /// The part of the row in view, in the coordinates that a widget renders
+        /// in. It is as wide as the view.
+        pub area: Rect,
+        /// Lines of the row above the view.
+        pub skip: u32,
+        /// Whether the row is selected.
+        pub selected: bool,
+    }
 }
 
 pub mod scrollbar {

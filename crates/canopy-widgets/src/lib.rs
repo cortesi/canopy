@@ -77,6 +77,7 @@ pub mod regex_search;
 mod root;
 /// Shared row cursor and label helpers for Selector, Dropdown, and PickerList.
 mod row_cursor;
+pub mod rows;
 /// Shared line painter for Editor and DiffView.
 mod run_paint;
 /// Scrolling container.

@@ -39,7 +39,7 @@ and `rgb!`. Everything else lives in the module that owns its concept:
 `canopy_widgets` follows the same rule: every widget is exported at its crate
 root once, and a module is public only when it carries a family of supporting
 types: `chart`, `diff`, `editor`, `font`, `fuzzy`, `highlight`, `list`, `menu`,
-`mosaic`, `paged`, `regex_search`, `scrollbar`, `table`, `terminal`, and
+`mosaic`, `paged`, `regex_search`, `rows`, `scrollbar`, `table`, `terminal`, and
 `view_search`. `canopy_widgets::format` holds formats of values for
 display: ages (`AgeFormat`, `AgeUnits`), counts (`count`, `grouped`), sizes
 (`bytes`), durations (`duration`), and paths below a home directory (`Home`).
@@ -117,7 +117,7 @@ re-exports only `TextPosition` and `TextRange`, which `Editor::set_matches`
 and `Editor::set_marks` take. Every widget is exported at the crate root
 once, and a module is public only when it carries a family of supporting
 types: `chart`, `diff`, `editor`, `font`, `fuzzy`, `highlight`, `list`, `menu`,
-`mosaic`, `paged`, `regex_search`, `scrollbar`, `table`, `terminal`, and
+`mosaic`, `paged`, `regex_search`, `rows`, `scrollbar`, `table`, `terminal`, and
 `view_search`. Every widget measures
 text with `canopy::text::width`, and tab-aware cells with
 `canopy::text::cell_width`, so measurement and painting agree.
@@ -489,6 +489,14 @@ one line, so consecutive pages keep one line of overlap. `Context::reveal_area()
 settles the geometry they show, so a widget can change content and reveal it in
 the same turn. `reveal_anchor()` asks `Widget::reveal_anchor()` for a rectangle
 using the final content size. The editor reveals its cursor this way.
+
+A widget that draws its own rows embeds a `canopy_widgets::rows::Rows`. It holds
+a key and a height for each row, and the selected row. `set` replaces the rows
+and keeps the selection by its key, or moves it to a neighbor of a row that is
+gone. The moves pass over headings, which have no key, and reveal the selection.
+`press` finds the row under a click, and `visible` gives the rows in view. The
+widget returns `Rows::anchor` from `reveal_anchor()` and `Rows::height` from
+`canvas()`, and draws. A list whose rows are nodes is a `List`.
 
 Neither operation can express the other: a scroll moves now, and a reveal waits
 for layout. A scrollbar owner scrolls a node other than itself, so

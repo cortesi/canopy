@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use canopy::{
     Context, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
     commands::CommandCall,
@@ -18,7 +20,7 @@ use canopy::{
 use crate::{
     Dialog,
     frame::Frame,
-    row_cursor::{CursorMove, RowCursor, label_rows},
+    rows::{Row, Rows},
 };
 
 /// Columns of the mark gutter after a row, for a list that shows marks. `●`
@@ -43,7 +45,7 @@ pub struct MenuRow {
     pub muted: bool,
     /// A mark in the gutter after the row, such as where a value comes from.
     /// It shows only in a list that shows marks.
-    pub mark: &'static str,
+    pub mark: Cow<'static, str>,
 }
 
 impl MenuRow {
@@ -80,8 +82,8 @@ impl MenuRow {
 
     /// Return the row with `mark` in its gutter.
     #[must_use]
-    pub const fn with_mark(mut self, mark: &'static str) -> Self {
-        self.mark = mark;
+    pub fn with_mark(mut self, mark: impl Into<Cow<'static, str>>) -> Self {
+        self.mark = mark.into();
         self
     }
 
@@ -184,7 +186,7 @@ pub fn render_row(
                 y,
                 1.min(area.w.saturating_sub(key_columns)),
             ),
-            row.mark,
+            &row.mark,
         )?;
     }
     Ok(())
@@ -301,7 +303,7 @@ impl Menu {
             // New rows open at the top, scrolled only as far as the
             // selection needs.
             context.scroll(ScrollOp::To(Point::ZERO));
-            list.cursor.reveal(context);
+            list.rows.reveal(context);
             Ok(())
         })
     }
@@ -340,10 +342,12 @@ impl Widget for Menu {
 /// activates rows. A list without selection takes no focus and no keys, and
 /// only shows its rows, in the same columns and styles.
 pub struct MenuList {
-    /// The rows.
+    /// What each row shows and does.
     items: Vec<MenuItem>,
-    /// The selected row.
-    cursor: RowCursor,
+    /// The rows, keyed by their index in `items`. A note is a row that the
+    /// cursor can stand on, so that a long menu of notes scrolls by its
+    /// cursor.
+    rows: Rows<usize>,
     /// The call that closes the menu.
     close: Option<CommandCall>,
     /// The columns the rows share.
@@ -359,7 +363,7 @@ impl MenuList {
     pub fn new() -> Self {
         Self {
             items: Vec::new(),
-            cursor: RowCursor::new(0),
+            rows: Rows::new(),
             close: None,
             layout: RowLayout::fit([]),
             selectable: true,
@@ -373,11 +377,14 @@ impl MenuList {
         self
     }
 
-    /// Show `items`, with the row at `selected` selected.
+    /// Show `items`, with the row at `selected` selected. An index past the
+    /// end selects the last row.
     pub fn set_items(&mut self, items: Vec<MenuItem>, selected: usize) {
         self.layout = RowLayout::fit(items.iter().map(|item| &item.row));
-        self.cursor = RowCursor::new(items.len());
-        self.cursor.set_index(selected);
+        self.rows = Rows::new();
+        self.rows.set((0..items.len()).map(Row::new));
+        self.rows
+            .select_row(selected.min(items.len().saturating_sub(1)));
         self.items = items;
     }
 
@@ -395,7 +402,7 @@ impl MenuList {
     /// Return the index of the selected row, if the list has a selection.
     #[must_use]
     pub fn selected(&self) -> Option<usize> {
-        self.cursor.index().filter(|_| self.selectable)
+        self.rows.selected_row().filter(|_| self.selectable)
     }
 
     /// Activate the selected row: post its call, then the close call.
@@ -422,7 +429,7 @@ impl MenuList {
         let Some(call) = self.items.get(index).and_then(|item| item.call.clone()) else {
             return Ok(());
         };
-        self.cursor.set_index(index);
+        self.rows.select_row(index);
         context.post(&call)?;
         self.cancel(context)
     }
@@ -517,15 +524,17 @@ impl Widget for MenuList {
     }
 
     fn measure(&self, constraints: MeasureConstraints) -> Measurement {
-        let rows = u32::try_from(self.items.len().max(1)).unwrap_or(u32::MAX);
-        constraints.clamp(Size::new(self.natural_width(), rows))
+        constraints.clamp(Size::new(self.natural_width(), self.rows.height().max(1)))
     }
 
     fn canvas(&self, view: Size, _context: &CanvasContext) -> Size {
         // Rows are trimmed to the view rather than scrolled sideways, so only
         // the row count can exceed it.
-        let rows = u32::try_from(self.items.len()).unwrap_or(u32::MAX);
-        Size::new(view.w, rows.max(view.h))
+        Size::new(view.w, self.rows.height())
+    }
+
+    fn reveal_anchor(&self, content: Size) -> Option<Rect> {
+        self.rows.anchor(content)
     }
 
     fn accept_focus(&self, _context: &dyn ViewContext) -> bool {
@@ -544,19 +553,13 @@ impl Widget for MenuList {
     }
 
     fn accepts_intent(&self, intent: Intent, _context: &dyn ViewContext) -> bool {
-        self.selectable && !self.items.is_empty() && CursorMove::of(intent).is_some()
+        self.selectable && intent.nav().is_some_and(|nav| self.rows.accepts(nav))
     }
 
     fn on_intent(&mut self, intent: Intent, context: &mut dyn Context) -> Result<()> {
-        let rows = context.view().view_rect().h;
-        match CursorMove::of(intent) {
-            Some(CursorMove::By(delta)) => self.cursor.select_by(delta),
-            Some(CursorMove::Page(delta)) => self.cursor.page(delta, rows),
-            Some(CursorMove::First) => self.cursor.select_first(),
-            Some(CursorMove::Last) => self.cursor.select_last(),
-            None => return Ok(()),
+        if let Some(nav) = intent.nav() {
+            self.rows.navigate(context, nav);
         }
-        self.cursor.reveal(context);
         Ok(())
     }
 
@@ -565,18 +568,13 @@ impl Widget for MenuList {
         render.push_layer("menu");
         let view = context.view();
         render.fill("background", view.outer_rect_local(), ' ')?;
-        let rect = view.view_rect_local();
-        if rect.w == 0 || rect.h == 0 {
-            return Ok(());
-        }
-        let selected = self.selected();
-        for (offset, index) in label_rows(self.items.len(), view.scroll.y, rect.h) {
+        for visible in self.rows.visible(&view) {
             render_row(
                 render,
-                rect.line(offset).rect(),
-                &self.items[index].row,
+                visible.area,
+                &self.items[visible.row].row,
                 self.layout,
-                selected == Some(index),
+                visible.selected && self.selectable,
                 None,
             )?;
         }
@@ -711,7 +709,7 @@ mod tests {
         assert_eq!(posted(&mut harness), ["a", "closed"]);
         harness.canopy.with_context(list, |ctx| {
             ctx.with_widget_mut(list, |list: &mut MenuList, ctx| {
-                list.cursor.set_index(2);
+                assert!(list.rows.select_row(2));
                 list.activate(ctx)?;
                 list.cancel(ctx)
             })
@@ -823,6 +821,24 @@ mod tests {
         let next = MenuRow::keyed("j, down", "next");
         let wide = RowLayout::fit([&row, &next]);
         assert_eq!(wide.key_columns, 8, "the widest key sets the column");
+        let owned = MenuRow::new(None, "note").with_mark(String::from("●"));
+        assert!(RowLayout::fit([&owned]).marks, "a mark can be computed");
+    }
+
+    #[test]
+    fn a_selection_past_the_end_opens_on_the_last_row() {
+        let notes = |count: usize| {
+            (0..count)
+                .map(|row| MenuItem::note(MenuRow::new(None, row.to_string())))
+                .collect()
+        };
+        let mut list = MenuList::new();
+        list.set_items(notes(3), 9);
+        assert_eq!(list.selected(), Some(2));
+        list.set_items(notes(3), 1);
+        assert_eq!(list.selected(), Some(1));
+        list.set_items(notes(0), 1);
+        assert_eq!(list.selected(), None);
     }
 
     #[test]

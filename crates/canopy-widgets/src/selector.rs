@@ -14,7 +14,8 @@ use canopy::{
 
 use crate::{
     label::ItemLabel,
-    row_cursor::{CursorMove, RowCursor, is_primary_click, widest_label},
+    row_cursor::{CursorMove, RowCursor, widest_label},
+    rows::is_primary_click,
 };
 
 /// The glyphs a selector draws before an unchosen and the chosen item.
