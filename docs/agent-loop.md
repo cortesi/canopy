@@ -226,9 +226,14 @@ such as `j`, `enter`, `esc`, `up`, or `ctrl+c`, or `:` and text to type as it
 stands, such as `:/needle`. A lone `:` presses the colon key. `--screen`
 prints the screen once the app has drawn the keys, and `screen` prints it at
 any time. `--until TEXT` on either waits until the screen shows the text, for
-a result that arrives later, such as a worker's. `eval`, `smoke`, and
-`replay` take `--socket` to run against the hosted app. `stop` hangs up the
-terminal, which ends the app.
+a result that arrives later, such as a worker's. `stop` hangs up the terminal,
+which ends the app.
+
+`bootstrap`, `fixtures`, `api`, `eval`, `smoke`, and `replay` start a headless
+app, from the configured `[app].headless` command or the command after `--`.
+`--socket` makes each of them read a live app instead, such as the hosted one. A
+live app keeps the size of its terminal, so `eval` refuses `--screen` with
+`--socket`.
 
 The terminal belongs to the host and not to a person, so the host sets
 `CANOPY_LOG_DESKTOP` in the environment of the app. What the app copies, and the
@@ -279,6 +284,29 @@ does not wait for the cancelled one.
 The global `-C DIR` option runs canopyctl as if started in `DIR`, so
 an MCP configuration can select an app by its `.canopyctl.toml`. This
 repository's `.mcp.json` registers a server for each example.
+
+## Screenshots
+
+The `screenshot` tool of `canopyctl mcp` draws the app's current frame as a PNG
+image, for what text does not show, such as colors and alignment. A line of text
+beside the image gives its size in cells and in pixels, and the characters that
+the screenshot font lacks, which show as boxes. Moving cells show at rest, as in
+the gallery.
+
+`source` is Luau that runs first, and its return value is ignored. A headless
+app starts new for each call, so the source brings it to the state to draw:
+
+```json
+{ "fixture": "with_items", "source": "canopy.send_key(\"ctrl-g\")" }
+```
+
+`fixture`, `screen`, and `timeout_ms` are as in `script_eval`. A live app, such
+as one that `launch` started, is drawn as it is, at the size of its terminal,
+and it refuses any other `screen`. A source that fails returns its evaluation
+report, with its diagnostics, and no image.
+
+The MCP server of an application has no such tool, so register `canopyctl mcp`
+to have it. To write images to files, use the gallery below.
 
 ## Replay
 

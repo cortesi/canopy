@@ -116,6 +116,14 @@ impl Matches {
         }
     }
 
+    /// The place that waits for the next matches.
+    pub(super) fn kept(&self) -> Option<MatchPlace> {
+        match self {
+            Self::Pending { kept } => *kept,
+            _ => None,
+        }
+    }
+
     /// Keep `place` for the next matches, while they wait. Return the place
     /// to restore now, among Rendered matches that have published already;
     /// with no `place`, no Rendered match stays current. Source keeps no

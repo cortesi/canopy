@@ -98,6 +98,17 @@ impl Setup {
         self.canopy.script.register_default_bindings(owner, script)
     }
 
+    /// Register the default configuration, which scripts run as
+    /// `canopy.default_config()`.
+    ///
+    /// The source defines `setup()`, as a startup script does, and an error in
+    /// it fails the build. Registration alone runs nothing: the configuration
+    /// of the user calls it, and then changes what it bound. Registering the
+    /// same source again is a no-op, and a different one is an error.
+    pub fn register_default_config(&mut self, source: &str) -> Result<()> {
+        self.canopy.script.register_default_config(source)
+    }
+
     /// Register an application startup script.
     ///
     /// Startup scripts define a `setup()` global and run during the first

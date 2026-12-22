@@ -459,8 +459,8 @@ impl Register for Todo {
 /// Name of the application, which its configuration home is named after.
 pub const APP: &str = "todo";
 
-/// Default configuration: the startup script that runs when the user has no
-/// `init.luau`.
+/// Default configuration, which binds the default keys. The user's `init.luau`
+/// runs it as `canopy.default_config()`, and it runs alone without that file.
 pub const DEFAULT_CONFIG: &str = include_str!("default_config.luau");
 
 /// Install the todo application's style rules.
@@ -536,7 +536,8 @@ fn app_builder(home: Option<&ConfigHome>) -> CanopyBuilder {
 }
 
 /// Create a todo application with an explicit database. A `home` holding
-/// `init.luau` replaces [`DEFAULT_CONFIG`], and its `options.toml` holds the
+/// `init.luau` is mounted as the user's configuration, and otherwise
+/// [`DEFAULT_CONFIG`] runs alone. The `options.toml` of the home holds the
 /// options. Without a `home`, the options keep no file.
 pub fn create_app(store: store::Store, home: Option<&ConfigHome>) -> AnyResult<Canopy> {
     let options = options::load(home.map(ConfigHome::path));

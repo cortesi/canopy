@@ -46,6 +46,26 @@ pub struct Launch {
     pub home: Option<ConfigHome>,
 }
 
+impl Launch {
+    /// Write the first `init.luau` of the user, unless one exists. A comment in
+    /// it names `<app> --default-config` as the command that prints the
+    /// defaults.
+    ///
+    /// Does nothing for a headless run or without a home. A failure is a
+    /// warning on stderr, because a run without the file acts the same.
+    pub fn write_stub(&self, app: &str) {
+        let (LaunchMode::Run { .. }, Some(home)) = (&self.mode, &self.home) else {
+            return;
+        };
+        if let Err(error) = home.write_stub(&format!("{app} --default-config")) {
+            eprintln!(
+                "warning: cannot write {}: {error}",
+                home.init_path().display()
+            );
+        }
+    }
+}
+
 impl LaunchArgs {
     /// Resolve the launch of `app`. `headless` is true under the `mcp`
     /// subcommand of the application.
@@ -53,8 +73,9 @@ impl LaunchArgs {
     /// Headless MCP is hermetic: it resolves to no home, and refuses
     /// `--config-home` and `--mcp` with [`Error::Config`]. `--no-config` also
     /// resolves to no home. Otherwise the home is `--config-home`, then the
-    /// environment variable `<APP>_CONFIG_HOME`, then `$HOME/.<app>`. The
-    /// variable of an app such as `my-app` is `MY_APP_CONFIG_HOME`.
+    /// environment variable `<APP>_CONFIG_HOME`, then `$HOME/.<app>`. An empty
+    /// variable counts as unset. The variable of an app such as `my-app` is
+    /// `MY_APP_CONFIG_HOME`.
     ///
     /// An interactive run takes the default [`RunOptions`]. This touches no
     /// file.
@@ -98,20 +119,25 @@ impl LaunchArgs {
 
 /// Return the configuration home of `app`: `flag`, then the directory that its
 /// environment variable names, then a directory in the user's home. `variable`
-/// reads an environment variable.
+/// reads an environment variable, and an empty one counts as unset.
 fn config_home(
     app: &str,
     flag: Option<PathBuf>,
     variable: impl Fn(&str) -> Option<OsString>,
 ) -> Result<ConfigHome> {
+    let directory = |name: &str| {
+        variable(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
     let name = home_variable(app);
-    if let Some(path) = flag.or_else(|| variable(&name).map(PathBuf::from)) {
+    if let Some(path) = flag.or_else(|| directory(&name)) {
         return Ok(ConfigHome::new(path));
     }
-    let home = variable("HOME").ok_or_else(|| {
+    let home = directory("HOME").ok_or_else(|| {
         Error::Config(format!("HOME is not set; set {name} or pass --config-home"))
     })?;
-    Ok(ConfigHome::new(PathBuf::from(home).join(format!(".{app}"))))
+    Ok(ConfigHome::new(home.join(format!(".{app}"))))
 }
 
 /// Return the environment variable that names the configuration home of `app`:
@@ -123,9 +149,10 @@ fn home_variable(app: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{iter, path::Path, result::Result as StdResult};
+    use std::{fs, iter, path::Path, result::Result as StdResult};
 
     use clap::{CommandFactory, Parser, Subcommand, error::ErrorKind};
+    use tempfile::tempdir;
 
     use super::*;
 
@@ -200,6 +227,20 @@ mod tests {
     }
 
     #[test]
+    fn regression_an_empty_variable_names_no_directory() -> Result<()> {
+        // An empty path is the working directory, whose `init.luau` would run
+        // as the trusted configuration of the user.
+        let home = config_home("app", None, |name| match name {
+            "HOME" => Some("/user".into()),
+            _ => Some(OsString::new()),
+        })?;
+        assert_eq!(home.path(), Path::new("/user/.app"));
+
+        config_home("app", None, |_| Some(OsString::new())).expect_err("no home resolves");
+        Ok(())
+    }
+
+    #[test]
     fn regression_a_shell_can_set_the_variable_of_a_hyphenated_app() {
         assert_eq!(home_variable("fh"), "FH_CONFIG_HOME");
         assert_eq!(home_variable("verber-cli"), "VERBER_CLI_CONFIG_HOME");
@@ -245,6 +286,45 @@ mod tests {
                 "{line}: {error}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn only_an_interactive_run_with_a_home_writes_a_stub() -> Result<()> {
+        let directory = tempdir()?;
+        let home = ConfigHome::new(directory.path().join("home"));
+        let run = || LaunchMode::Run {
+            mcp_socket: None,
+            options: RunOptions::default(),
+        };
+        for (mode, home) in [(LaunchMode::HeadlessMcp, Some(home.clone())), (run(), None)] {
+            Launch { mode, home }.write_stub("app");
+        }
+        assert!(!home.path().exists());
+
+        let launch = Launch {
+            mode: run(),
+            home: Some(home.clone()),
+        };
+        launch.write_stub("app");
+        let stub = fs::read_to_string(home.init_path())?;
+        assert!(stub.contains("app --default-config\n"), "{stub}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_home_that_it_cannot_write_does_not_stop_a_run() -> Result<()> {
+        let directory = tempdir()?;
+        let file = directory.path().join("file");
+        fs::write(&file, "kept")?;
+        let launch = LaunchArgs {
+            config_home: Some(file.clone()),
+            ..LaunchArgs::default()
+        }
+        .resolve("app", false)?;
+        launch.write_stub("app");
+        assert_eq!(fs::read_to_string(&file)?, "kept");
+        assert!(launch.home.is_some_and(|home| !home.has_init()));
         Ok(())
     }
 

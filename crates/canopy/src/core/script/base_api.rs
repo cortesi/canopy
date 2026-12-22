@@ -632,6 +632,17 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         handler: Handler::Sync(host_clear_bindings),
     },
     BaseFunction {
+        name: "default_config",
+        docs: Some(
+            "Run the default configuration of the application, which binds its default keys. \
+             Call it first in `setup()`, and put your changes after it, because it binds a key \
+             again that you moved or replaced. It is an error when the application registers no \
+             default configuration.",
+        ),
+        signature: FunctionSignature::new,
+        handler: Handler::Sync(host_default_config),
+    },
+    BaseFunction {
         name: "on_start",
         docs: Some("Register a callback that runs after the first live render."),
         signature: || {
@@ -1165,15 +1176,29 @@ type HostHandler =
 
 /// Run an owner's default-bindings script inside the current live scope.
 fn run_default_bindings_in_scope(scope: &Scope<'_>, owner: &str) -> Result<()> {
-    let run = with_current_canopy(scope, |canopy, _| {
-        canopy.prepare_registered_default_bindings(owner)
-    })?;
+    let run = with_current_canopy(scope, |canopy, _| canopy.begin_default_bindings(owner))?;
     let result = run.host.execute_in_scope(scope, run.root_id, run.script_id);
     with_current_canopy(scope, |canopy, _| {
-        canopy.record_registered_default_bindings(owner, &run, &result);
+        canopy.end_nested_run(run, &result);
         Ok(())
     })?;
     result
+}
+
+/// `canopy.default_config`: run the default configuration of the application
+/// inside the current live scope.
+fn host_default_config<'s>(
+    scope: &Scope<'s>,
+    _args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    let run = with_current_canopy(scope, |canopy, _| canopy.begin_default_config())?;
+    let result = run.host.execute_in_scope(scope, run.root_id, run.script_id);
+    with_current_canopy(scope, |canopy, _| {
+        canopy.end_default_config(run, &result);
+        Ok(())
+    })?;
+    result?;
+    Ok(MultiValue::new())
 }
 
 /// Install a binding, replacing any binding with the same input selector.

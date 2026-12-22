@@ -7,12 +7,9 @@
 //! above the table, and pages sideways through the rest. The label and the
 //! header stay at the top while the rows scroll beneath them.
 //!
-//! The reader searches as every searchable view does, by the conventions of
-//! [`view_search`](crate::view_search): the host installs the matches that
-//! its matcher finds in the cells, with
-//! [`cell_matches`](crate::regex_search::cell_matches), and the reader marks
-//! them, steps between them, centres the current one beneath the pinned
-//! rows, and marks their rows on a scrollbar.
+//! The reader searches as every [`Searchable`] view does. It finds a query in
+//! the text of its cells, marks the matches, steps between them, centres the
+//! current one beneath the pinned rows, and marks their rows on a scrollbar.
 //!
 //! In interact mode the reader selects one cell, and the navigation intents
 //! move the selection instead of the rows: a cell at a time, a page of rows
@@ -38,11 +35,12 @@ use canopy::{
 };
 
 use crate::{
+    regex_search::{CompiledQuery, SearchQuery, cell_matches},
     table::{
         CellMark, CellRange, FlowOptions, FlowTable, TableData, TableGlyphs, TableOverlay,
         style_rules,
     },
-    view_search,
+    view_search::{self, Keep, SearchStatus, Searchable},
 };
 
 /// Cells of margin on each side of the table, when the view has room.
@@ -57,12 +55,12 @@ fn inner(width: u32) -> u32 {
     }
 }
 
-/// Return whether `matches` lie in reading order: by cell, then by first
-/// byte.
-fn in_reading_order(matches: &[CellRange]) -> bool {
-    matches
-        .windows(2)
-        .all(|pair| (pair[0].cell(), pair[0].bytes.start) <= (pair[1].cell(), pair[1].bytes.start))
+/// Where a match starts: its cell, in reading order, and its first byte there.
+type Place = ((Option<usize>, usize), usize);
+
+/// Return where `found` starts.
+fn place_of(found: &CellRange) -> Place {
+    (found.cell(), found.bytes.start)
 }
 
 /// A flowed table laid out for one width and first column.
@@ -145,6 +143,11 @@ pub struct TableReader {
     matches: Vec<CellRange>,
     /// The index of the current match.
     current: Option<usize>,
+    /// Where the match that was current started, once a new table dropped it.
+    /// The next search takes it.
+    place: Option<Place>,
+    /// Why the last query cannot run, until the next search.
+    error: Option<String>,
     /// The selected cell in interact mode, by body row and data column.
     cursor: Option<(usize, usize)>,
     /// What the next reveal shows.
@@ -162,6 +165,8 @@ impl TableReader {
             laid: RefCell::new(None),
             matches: Vec::new(),
             current: None,
+            place: None,
+            error: None,
             cursor: None,
             reveal: Cell::new(Reveal::Match),
         }
@@ -173,10 +178,11 @@ impl TableReader {
     }
 
     /// Show `data` from its first column, dropping the search matches and
-    /// the selected cell, which address the table they were found in. The
-    /// scroll offset stays, so a host that shows a new table scrolls to its
-    /// top.
+    /// the selected cell, which address the table they were found in.
+    /// [`Searchable`] says what waits for the next search. The scroll offset
+    /// stays, so a host that shows a new table scrolls to its top.
     pub fn set_data(&mut self, data: Arc<TableData>) {
+        self.place = self.search_place();
         self.data = data;
         self.first.set(0);
         self.show_column.set(None);
@@ -237,70 +243,45 @@ impl TableReader {
         ctx.scroll(op)
     }
 
-    /// Highlight `matches`, which arrive in reading order: header cells
-    /// first, then each row's cells from left to right. The first match at
-    /// or below the top of the rows becomes current, and the reader reveals
-    /// it.
-    pub fn set_matches(&mut self, ctx: &mut dyn Context, matches: Vec<CellRange>) {
-        debug_assert!(
-            in_reading_order(&matches),
-            "matches arrive in reading order"
-        );
-        self.matches = matches;
-        let view = ctx.view();
-        self.current = {
-            let laid = self.laid(view.content.w);
-            // Rows scroll beneath the pinned rows, so the first row in view
-            // is past them, but at the top the header itself is in view.
-            let top = match view.scroll.y {
-                0 => 0,
-                scroll => scroll + laid.pinned(),
-            };
-            view_search::first_at_or_below(
-                self.matches.iter().map(|found| laid.row(found.row)),
-                top,
-            )
-        };
-        self.reveal(ctx);
-    }
-
-    /// Highlight `matches`, which arrive as for [`Self::set_matches`],
-    /// without moving the view, as when the table reloads beneath a held
-    /// search. The first match at or after `current`, the match that was
-    /// current before, becomes current, or the first match when none
-    /// follows; with no `current`, no match is.
-    pub fn restore_matches(&mut self, matches: Vec<CellRange>, current: Option<&CellRange>) {
-        debug_assert!(
-            in_reading_order(&matches),
-            "matches arrive in reading order"
-        );
-        self.current = current.and_then(|current| {
-            let at = (current.cell(), current.bytes.start);
-            let index = matches.partition_point(|found| (found.cell(), found.bytes.start) < at);
-            (!matches.is_empty()).then(|| index % matches.len())
-        });
-        self.matches = matches;
-    }
-
     /// Return the current search match.
-    pub fn current_match(&self) -> Option<&CellRange> {
+    fn current_match(&self) -> Option<&CellRange> {
         self.current.and_then(|index| self.matches.get(index))
+    }
+
+    /// Return where the current match starts, or else where the one that a new
+    /// table dropped did.
+    fn search_place(&self) -> Option<Place> {
+        self.current_match().map(place_of).or(self.place)
+    }
+
+    /// Return the first match at or below the top of the rows in view, which
+    /// `ctx` serves, or the first match when none lies there.
+    fn first_in_view(&self, ctx: &dyn ViewContext) -> Option<usize> {
+        let view = ctx.view();
+        let laid = self.laid(view.content.w);
+        // Rows scroll beneath the pinned rows, so the first row in view is past
+        // them, but at the top the header itself is in view.
+        let top = match view.scroll.y {
+            0 => 0,
+            scroll => scroll + laid.pinned(),
+        };
+        view_search::first_at_or_below(self.matches.iter().map(|found| laid.row(found.row)), top)
     }
 
     /// Make another search match current and reveal it. While the reader
     /// selects a cell, a match in the rows selects its cell.
     /// @param delta Matches to move; negative values move backward.
     #[command]
-    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) {
+    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> Result<()> {
         self.current = view_search::step(self.current, self.matches.len(), delta);
         self.reveal(ctx);
+        Ok(())
     }
 
     /// Remove the search and its highlights.
     #[command]
-    pub fn clear_search(&mut self, _ctx: &mut dyn Context) {
-        self.matches.clear();
-        self.current = None;
+    pub fn clear_search(&mut self, ctx: &mut dyn Context) -> Result<()> {
+        self.set_search(ctx, SearchQuery::default(), Keep::Nothing)
     }
 
     /// Select a cell, so the navigation intents move the selection instead
@@ -728,6 +709,44 @@ impl Widget for TableReader {
                 .priority(41)
                 .span("label", format!("row {} · {label}", row + 1)),
         ]
+    }
+}
+
+impl Searchable for TableReader {
+    fn set_search(&mut self, ctx: &mut dyn Context, query: SearchQuery, keep: Keep) -> Result<()> {
+        let place = self.search_place();
+        self.place = None;
+        self.current = None;
+        (self.matches, self.error) = match CompiledQuery::new(&query) {
+            Ok(query) => (cell_matches(&query, &self.data), None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
+        match keep {
+            Keep::Nothing => {
+                self.current = self.first_in_view(ctx);
+                self.reveal(ctx);
+            }
+            Keep::Place => {
+                self.current = place.and_then(|place| {
+                    view_search::first_at_or_after(self.matches.iter().map(place_of), &place)
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> Result<()> {
+        // The method of the widget, which its command runs too.
+        Self::search_next(self, ctx, delta)
+    }
+
+    fn search_status(&self) -> SearchStatus {
+        SearchStatus {
+            count: self.search_matches(),
+            position: self.search_position(),
+            pending: false,
+            error: self.error.clone(),
+        }
     }
 }
 

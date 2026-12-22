@@ -454,17 +454,16 @@ impl Core {
             .scopes
             .iter()
             .position(|scope| scope.modal.node() == options.modal);
-        if !formed || !admitted || duplicate.is_some() {
+        let closing = self.closing_from();
+        if !formed || !admitted || duplicate.is_some() || closing.is_some() {
             // A scope whose close is queued still holds its subtree and its
-            // region until the close commits. The open waits for that close
-            // only when the region the stack has after it admits the modal.
-            let closing = self.closing_from();
-            let held_by_closing = duplicate
-                .is_some_and(|index| closing.is_some_and(|closing| closing <= index))
-                || (duplicate.is_none()
-                    && !admitted
-                    && closing.is_some()
-                    && admitted_in(self.region_after_closes()));
+            // region until the close commits, and that close would end a scope
+            // opened over it. The open waits for the close only when the region
+            // the stack has after it admits the modal.
+            let held_by_closing = closing.is_some_and(|closing| match duplicate {
+                Some(index) => closing <= index,
+                None => admitted_in(self.region_after_closes()),
+            });
             if formed && held_by_closing {
                 return Err(Error::ModalClosing);
             }
@@ -1015,6 +1014,27 @@ mod tests {
                 scope.open_modal(ModalOptions::new(tree.a, tree.a_b, tree.a_b)),
                 Err(Error::ModalClosing)
             ));
+            scope.finish(true)
+        })
+    }
+
+    #[test]
+    fn regression_an_open_from_inside_a_closing_modal_waits_for_the_close() -> Result<()> {
+        run_ttree(|canopy, _, tree| {
+            let core = &mut canopy.core;
+            core.set_focus(tree.a_a)?;
+            core.set_hidden(tree.b, true)?;
+            let picker = core.open_modal(ModalOptions::new(tree.root, tree.a, tree.a_a))?;
+            let mut scope = core.enter_dispatch();
+            scope.close_modal_after_dispatch(picker)?;
+            // The queued close would end each of these with the picker.
+            let overlay = ModalOptions::new(owner_for(&mut scope, tree.a_b), tree.b, tree.b_a);
+            let nested = ModalOptions::new(tree.a, tree.a_b, tree.a_b);
+            for options in [overlay, nested] {
+                let opened = scope.open_modal(options);
+                assert!(matches!(opened, Err(Error::ModalClosing)), "{opened:?}");
+            }
+            assert!(scope.nodes[tree.b].hidden, "a refused open shows nothing");
             scope.finish(true)
         })
     }

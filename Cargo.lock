@@ -411,8 +411,6 @@ dependencies = [
  "canopy",
  "canopy-widgets",
  "canopy-xmark",
- "grep-matcher",
- "grep-regex",
  "proptest",
  "unicode-segmentation",
  "url",
@@ -527,6 +525,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.22.1",
  "canopy",
  "canopy-mcp",
  "canopy-mosaic",

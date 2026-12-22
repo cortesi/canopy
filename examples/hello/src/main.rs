@@ -3,8 +3,8 @@
 
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
-use canopy_mcp::{Launch, LaunchArgs, launch};
+use anyhow::Result;
+use canopy_mcp::{LaunchArgs, launch};
 use clap::{Parser, Subcommand};
 
 /// Minimal Canopy application.
@@ -42,15 +42,12 @@ fn main() -> Result<ExitCode> {
     }
 
     // Headless mode resolves no home, so automation runs stay hermetic. An
-    // interactive first run writes the defaults for the user to edit.
+    // interactive first run writes a file for the user's own changes.
     let headless = matches!(args.command, Some(Command::Mcp));
-    let Launch { mode, home } = args.launch.resolve(hello::APP, headless)?;
-    if let Some(home) = &home {
-        home.write_defaults(hello::DEFAULT_CONFIG)
-            .with_context(|| format!("write default config to {}", home.path().display()))?;
-    }
+    let run = args.launch.resolve(hello::APP, headless)?;
+    run.write_stub(hello::APP);
 
-    Ok(launch(hello::factory(home), mode)?)
+    Ok(launch(hello::factory(run.home), run.mode)?)
 }
 
 #[cfg(test)]

@@ -29,6 +29,8 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use canopy::render::ScreenCapture;
 use canopy_mcp::{
     ApplyFixtureRequest, ApplyFixtureResponse, BootstrapRequest, EvalReport, READY_SOCKET_ENV,
     ScreenSize, ScriptEvalRequest, SuiteConfig, plan_suite,
@@ -36,13 +38,20 @@ use canopy_mcp::{
 use canopy_term::{ReadySignal, TermHost};
 use clap::{Args, Parser, Subcommand};
 use ruau_script_api::{ScriptApiQuery, ScriptApiResponse};
+use serde::Deserialize;
+use serde_json::Value;
 use tempfile::TempDir;
-use tmcp::{ServerCtx, ToolError, ToolResult, mcp_server, schema::CallToolResult, tool_params};
+use tmcp::{
+    ServerCtx, ToolError, ToolResult, mcp_server,
+    schema::{CallToolResult, ContentBlock},
+    tool_params,
+};
 
 use crate::{
     config::LoadedConfig,
     failure::write_failure,
     replay::{ReplayEnvelope, ReplayStep, load_replay, write_replay},
+    screenshot::{Screenshot, ScreenshotOptions},
     session::{Session, SessionKind, SessionManager},
     term::{Read, TermRequest},
 };
@@ -51,6 +60,19 @@ use crate::{
 /// the `launch` tool and of a headless start, and the default of
 /// `run --ready-timeout`.
 const READY_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// How the `screenshot` tool draws a frame. The default screen, 120x40, takes
+/// 1560x1120 pixels, near the largest image that an agent reads well.
+const TOOL_SCREENSHOT: ScreenshotOptions = ScreenshotOptions {
+    font_size: 14.0,
+    scale: 1.5,
+};
+
+/// What stands before the source of a `screenshot` call, on its first line, so
+/// that its lines keep their numbers. The source is the body of a function, so
+/// it can return early. The return type accepts any values, and none, as the
+/// top level of a script does.
+const TOOL_SOURCE_PREFIX: &str = "(function(): (...any) ";
 
 /// Top-level CLI arguments.
 #[derive(Parser)]
@@ -72,20 +94,20 @@ enum Commands {
     Run(RunArgs),
     /// Expose `canopyctl` itself as an MCP server on stdio.
     Mcp,
-    /// Execute a Luau smoke suite through the headless MCP server.
+    /// Execute a Luau smoke suite against an app.
     Smoke(SmokeArgs),
     /// Capture the shots of the gallery scripts as PNG images, and write a
     /// viewer beside them.
     Gallery(GalleryArgs),
     /// Replay a versioned envelope against an explicit live or headless target.
     Replay(ReplayArgs),
-    /// Print MCP bootstrap information from a headless app instance.
-    Bootstrap(SpawnArgs),
-    /// List registered fixtures from a headless app instance.
-    Fixtures(SpawnArgs),
-    /// Evaluate one Luau script against a headless app instance.
+    /// Print the MCP bootstrap information of an app.
+    Bootstrap(TargetArgs),
+    /// List the fixtures that an app registers.
+    Fixtures(TargetArgs),
+    /// Evaluate one Luau script against an app.
     Eval(EvalArgs),
-    /// Discover the checked Luau API of a headless app instance.
+    /// Discover the checked Luau API of an app.
     Api(ApiArgs),
     /// Press keys in an app hosted with `run --pty`, through its terminal.
     Keys(KeysArgs),
@@ -160,11 +182,14 @@ struct KeysArgs {
     keys: Vec<String>,
 }
 
-/// Shared arguments for subcommands that only need an optional command
-/// override.
-#[derive(Args)]
-struct SpawnArgs {
-    /// Command override passed after `--`.
+/// The app that a command reads: a live one, or a headless one that the
+/// command starts and ends.
+#[derive(Args, Default)]
+struct TargetArgs {
+    /// Use the live app at this socket instead of a headless app.
+    #[arg(long, conflicts_with = "command")]
+    socket: Option<PathBuf>,
+    /// Command override for the headless app, passed after `--`.
     #[arg(last = true)]
     command: Vec<String>,
 }
@@ -178,9 +203,9 @@ struct ApiArgs {
     /// Show one exact or unambiguous source or item.
     #[arg(long)]
     filter: Option<String>,
-    /// Command override passed after `--`.
-    #[arg(last = true)]
-    command: Vec<String>,
+    /// The app whose API it shows.
+    #[command(flatten)]
+    target: TargetArgs,
 }
 
 /// Arguments for `canopyctl smoke`.
@@ -197,12 +222,9 @@ struct SmokeArgs {
     /// Optional per-script timeout override in milliseconds.
     #[arg(long)]
     timeout_ms: Option<u64>,
-    /// Run the suite against this live socket instead of a headless app.
-    #[arg(long, conflicts_with = "command")]
-    socket: Option<PathBuf>,
-    /// Command override passed after `--`.
-    #[arg(last = true)]
-    command: Vec<String>,
+    /// The app that runs the suite.
+    #[command(flatten)]
+    target: TargetArgs,
 }
 
 /// Arguments for `canopyctl gallery`.
@@ -230,9 +252,6 @@ struct GalleryArgs {
 /// Arguments for `canopyctl replay`.
 #[derive(Args, Default)]
 struct ReplayArgs {
-    /// Connect to this live socket instead of spawning a headless command.
-    #[arg(long, conflicts_with = "command")]
-    socket: Option<PathBuf>,
     /// Report and permit each compatibility mismatch before executing sources.
     #[arg(long)]
     allow_mismatch: bool,
@@ -247,9 +266,9 @@ struct ReplayArgs {
     /// Optional per-entry timeout override in milliseconds.
     #[arg(long)]
     timeout_ms: Option<u64>,
-    /// Command override passed after `--`.
-    #[arg(last = true)]
-    command: Vec<String>,
+    /// The app that replays the journal.
+    #[command(flatten)]
+    target: TargetArgs,
 }
 
 /// Arguments for `canopyctl eval`.
@@ -266,18 +285,15 @@ struct EvalArgs {
     /// Optional evaluation timeout override in milliseconds.
     #[arg(long)]
     timeout_ms: Option<u64>,
-    /// Optional headless screen as WIDTHxHEIGHT.
-    #[arg(long, value_parser = parse_screen)]
+    /// Optional headless screen as WIDTHxHEIGHT. A live app keeps its own.
+    #[arg(long, value_parser = parse_screen, conflicts_with = "socket")]
     screen: Option<ScreenSize>,
     /// Write a versioned replay envelope containing this evaluation.
     #[arg(long)]
     replay_out: Option<PathBuf>,
-    /// Evaluate against this live socket instead of a headless app.
-    #[arg(long, conflicts_with_all = ["command", "screen"])]
-    socket: Option<PathBuf>,
-    /// Command override passed after `--`.
-    #[arg(last = true)]
-    command: Vec<String>,
+    /// The app that evaluates the script.
+    #[command(flatten)]
+    target: TargetArgs,
 }
 
 /// MCP proxy server implementation for `canopyctl mcp`.
@@ -323,6 +339,38 @@ struct ScreenRequest {
     /// Wait until the screen shows this text, for a result that arrives
     /// later, such as a worker's.
     until: Option<String>,
+}
+
+/// Tool params for the `screenshot` tool.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[tool_params]
+struct ScreenshotRequest {
+    /// Luau to run first, such as key presses. Its return value is ignored.
+    source: Option<String>,
+    /// Fixture to apply before the source.
+    fixture: Option<String>,
+    /// Screen size of a headless app, 120x40 by default. A live app is drawn
+    /// at its own size, and refuses any other.
+    screen: Option<ScreenSize>,
+    /// Timeout of the source in milliseconds.
+    timeout_ms: Option<u64>,
+}
+
+impl ScreenshotRequest {
+    /// Return the evaluation that runs the source and then captures the frame.
+    /// One evaluation does both, because a headless app is new for each.
+    fn into_eval(self) -> ScriptEvalRequest {
+        let capture = "return canopy.capture()";
+        ScriptEvalRequest {
+            fixture: self.fixture,
+            screen: self.screen,
+            timeout_ms: self.timeout_ms,
+            ..ScriptEvalRequest::new(match self.source {
+                Some(source) => format!("{TOOL_SOURCE_PREFIX}{source}\nend)()\n{capture}"),
+                None => capture.to_owned(),
+            })
+        }
+    }
 }
 
 /// Tool params for the `connect` tool.
@@ -464,6 +512,22 @@ impl CanopyctlMcpServer {
     }
 
     #[tool]
+    /// Draw the app's current frame as a PNG image, for what its text does not
+    /// show, such as colors. A headless app starts new for each call, so
+    /// `source` first brings it to the state to draw. Moving cells show at
+    /// rest.
+    async fn screenshot(&self, params: ScreenshotRequest) -> ToolResult<CallToolResult> {
+        let _busy = self.sessions.busy();
+        let session = self.sessions.session().await.map_err(tool_error)?;
+        let report = session.eval(params.into_eval()).await.map_err(tool_error)?;
+        drop(session);
+        match &report.outcome {
+            Ok(frame) => draw_frame(frame).map_err(tool_error),
+            Err(_) => Ok(at_source_columns(report).to_tool_result()),
+        }
+    }
+
+    #[tool]
     /// Return bootstrap information for the active session.
     async fn bootstrap(
         &self,
@@ -526,10 +590,10 @@ async fn main() -> Result<()> {
         Commands::Smoke(args) => smoke_command(config, args).await,
         Commands::Gallery(args) => gallery_command(config, args).await,
         Commands::Replay(args) => replay_command(config, args).await,
-        Commands::Bootstrap(args) => bootstrap_command(config, args).await,
-        Commands::Fixtures(args) => fixtures_command(config, args).await,
+        Commands::Bootstrap(args) => bootstrap_command(config, &args, &mut io::stdout()).await,
+        Commands::Fixtures(args) => fixtures_command(config, &args, &mut io::stdout()).await,
         Commands::Eval(args) => eval_command(config, args).await,
-        Commands::Api(args) => api_command(config, args).await,
+        Commands::Api(args) => api_command(config, args, &mut io::stdout()).await,
         Commands::Keys(args) => keys_command(args).await,
         Commands::Screen(args) => screen_command(args).await,
         Commands::Stop(args) => stop_command(args).await,
@@ -701,21 +765,17 @@ async fn stop_command(args: HostArgs) -> Result<()> {
     Ok(())
 }
 
-/// Connect to a live socket, or start the configured headless app.
-async fn connect_or_spawn(
-    config: &LoadedConfig,
-    socket: Option<&Path>,
-    command: &[String],
-) -> Result<Session> {
-    match socket {
+/// Connect to the live app of `target`, or start its headless app.
+async fn connect_or_spawn(config: &LoadedConfig, target: &TargetArgs) -> Result<Session> {
+    match &target.socket {
         Some(socket) => Session::connect_live(socket).await,
-        None => Session::spawn_headless(&config.headless_command(command)?).await,
+        None => Session::spawn_headless(&config.headless_command(&target.command)?).await,
     }
 }
 
 /// Execute `canopyctl smoke`.
 async fn smoke_command(config: LoadedConfig, args: SmokeArgs) -> Result<()> {
-    let session = connect_or_spawn(&config, args.socket.as_deref(), &args.command).await?;
+    let session = connect_or_spawn(&config, &args.target).await?;
     let suite_dir = config.smoke_suite_dir(args.suite.as_deref());
     let mut suite = SuiteConfig::new(&suite_dir);
     suite.scripts = args.scripts;
@@ -835,7 +895,7 @@ fn parse_screen(text: &str) -> result::Result<ScreenSize, String> {
 /// Execute `canopyctl replay` after parsing all sources and assumptions.
 async fn replay_command(config: LoadedConfig, args: ReplayArgs) -> Result<()> {
     let envelope = load_replay(&args.journal)?;
-    let session = connect_or_spawn(&config, args.socket.as_deref(), &args.command).await?;
+    let session = connect_or_spawn(&config, &args.target).await?;
     let result = replay_file(&session, envelope, &args).await;
     session.shutdown().await;
     result
@@ -925,12 +985,15 @@ async fn replay_entries(
     Ok(())
 }
 
-/// Execute `canopyctl bootstrap`.
-async fn bootstrap_command(config: LoadedConfig, args: SpawnArgs) -> Result<()> {
-    let command = config.headless_command(&args.command)?;
-    let session = Session::spawn_headless(&command).await?;
+/// Execute `canopyctl bootstrap`, and write its result to `output`.
+async fn bootstrap_command(
+    config: LoadedConfig,
+    target: &TargetArgs,
+    output: &mut impl Write,
+) -> Result<()> {
+    let session = connect_or_spawn(&config, target).await?;
     let bootstrap = session.bootstrap(BootstrapRequest::default()).await?;
-    println!("{}", serde_json::to_string_pretty(&bootstrap)?);
+    writeln!(output, "{}", serde_json::to_string_pretty(&bootstrap)?)?;
     Ok(())
 }
 
@@ -945,13 +1008,16 @@ fn smoke_test_name(suite_dir: &Path, script_path: &Path, fixture: Option<&str>) 
         .to_string()
 }
 
-/// Execute `canopyctl fixtures`.
-async fn fixtures_command(config: LoadedConfig, args: SpawnArgs) -> Result<()> {
-    let command = config.headless_command(&args.command)?;
-    let session = Session::spawn_headless(&command).await?;
+/// Execute `canopyctl fixtures`, and write one line for each to `output`.
+async fn fixtures_command(
+    config: LoadedConfig,
+    target: &TargetArgs,
+    output: &mut impl Write,
+) -> Result<()> {
+    let session = connect_or_spawn(&config, target).await?;
     let bootstrap = session.bootstrap(BootstrapRequest::default()).await?;
     for fixture in bootstrap.fixtures {
-        println!("{}\t{}", fixture.name, fixture.description);
+        writeln!(output, "{}\t{}", fixture.name, fixture.description)?;
     }
     Ok(())
 }
@@ -959,7 +1025,7 @@ async fn fixtures_command(config: LoadedConfig, args: SpawnArgs) -> Result<()> {
 /// Execute `canopyctl eval`.
 async fn eval_command(config: LoadedConfig, args: EvalArgs) -> Result<()> {
     let script = read_eval_script(args.file.as_deref(), args.script.as_deref())?;
-    let session = connect_or_spawn(&config, args.socket.as_deref(), &args.command).await?;
+    let session = connect_or_spawn(&config, &args.target).await?;
     let outcome = session
         .eval(ScriptEvalRequest {
             fixture: args.fixture.clone(),
@@ -998,10 +1064,9 @@ fn write_eval_output(
     Ok(())
 }
 
-/// Execute `canopyctl api`.
-async fn api_command(config: LoadedConfig, args: ApiArgs) -> Result<()> {
-    let command = config.headless_command(&args.command)?;
-    let session = Session::spawn_headless(&command).await?;
+/// Execute `canopyctl api`, and write its answer to `output`.
+async fn api_command(config: LoadedConfig, args: ApiArgs, output: &mut impl Write) -> Result<()> {
+    let session = connect_or_spawn(&config, &args.target).await?;
     let result = session
         .api(&ScriptApiQuery {
             list: args.list,
@@ -1016,12 +1081,13 @@ async fn api_command(config: LoadedConfig, args: ApiArgs) -> Result<()> {
                 .unwrap_or_else(|| "script_api failed".to_owned())
         );
     }
-    print!(
+    write!(
+        output,
         "{}",
         result
             .text()
             .ok_or_else(|| anyhow::anyhow!("script_api returned no text"))?
-    );
+    )?;
     Ok(())
 }
 
@@ -1069,10 +1135,41 @@ fn tool_error(error: impl Display) -> ToolError {
     ToolError::new(error.to_string())
 }
 
+/// Draw a frame from `canopy.capture()` as a PNG image. A line of text gives
+/// its size, and the characters that show as boxes.
+fn draw_frame(frame: &Value) -> Result<CallToolResult> {
+    let capture = ScreenCapture::deserialize(frame).context("read the captured frame")?;
+    let png = Screenshot::new(TOOL_SCREENSHOT)?.png(&capture)?;
+    let mut text = format!(
+        "{}x{} cells, {}x{} pixels",
+        capture.width, capture.height, png.width, png.height
+    );
+    if !png.missing.is_empty() {
+        let missing: String = png.missing.iter().collect();
+        text.push_str("; the screenshot font lacks ");
+        text.push_str(&missing);
+    }
+    Ok(CallToolResult::new()
+        .with_content(ContentBlock::image(STANDARD.encode(&png.data), "image/png"))
+        .with_text_content(text))
+}
+
+/// Move the diagnostics on the first line of a `screenshot` source from their
+/// columns after [`TOOL_SOURCE_PREFIX`] to those of the source itself.
+fn at_source_columns(mut report: EvalReport) -> EvalReport {
+    for diagnostic in &mut report.diagnostics {
+        if diagnostic.line == 1 {
+            let column = diagnostic.column.saturating_sub(TOOL_SOURCE_PREFIX.len());
+            diagnostic.column = column.max(1);
+        }
+    }
+    report
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
-        panic::{AssertUnwindSafe, catch_unwind},
+        panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
         sync::{
             atomic::{AtomicUsize, Ordering},
             mpsc,
@@ -1082,9 +1179,9 @@ mod tests {
 
     use async_trait::async_trait;
     use canopy::{
-        CanopyBuilder, geom::Size, runtime::TurnInput, script::Fixture, testing::contracts,
+        Canopy, CanopyBuilder, geom::Size, runtime::TurnInput, script::Fixture, testing::contracts,
     };
-    use canopy_mcp::{AppMetadata, ExecutionMode, ResetPolicy, serve_uds};
+    use canopy_mcp::{AppMetadata, BootstrapResponse, ExecutionMode, ResetPolicy, serve_uds};
     use futures::{StreamExt, executor};
     use tmcp::{
         Arguments, Client, ClientCtx, ClientHandler,
@@ -1398,6 +1495,50 @@ mod tests {
         Ok(())
     }
 
+    /// Serve `canopy` at a live socket, and take its turns until `client` ends.
+    /// The client runs on a thread of its own, as another process would.
+    fn serve_live(
+        canopy: &mut Canopy,
+        client: impl AsyncFnOnce(PathBuf) -> Result<()> + Send + 'static,
+    ) -> Result<()> {
+        canopy.turn(TurnInput::Prepare)?;
+        let automation = canopy.automation_handle();
+        let mut events = canopy.take_event_receiver().expect("test owns events");
+        let directory = tempfile::tempdir()?;
+        let socket = directory.path().join("live.sock");
+        let listener = serve_uds(
+            &socket,
+            automation.clone(),
+            AppMetadata {
+                app: "canopyctl-test".into(),
+                reset: ResetPolicy::External,
+            },
+        )?;
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
+                Builder::new_current_thread()
+                    .enable_all()
+                    .build()?
+                    .block_on(client(socket))
+            }));
+            done_tx.send(result).expect("test observer connected");
+            automation
+                .submit(Box::new(|_| {}))
+                .expect("wake test observer");
+        });
+        let result = loop {
+            if let Ok(result) = done_rx.try_recv() {
+                break result;
+            }
+            executor::block_on(events.next()).expect("live MCP wakes the UI");
+            canopy.turn(TurnInput::Wake)?;
+        };
+        worker.join().expect("live client exits");
+        listener.stop()?;
+        result.unwrap_or_else(|panic| resume_unwind(panic))
+    }
+
     #[test]
     fn live_replay_applies_fixture_once_and_preserves_state_between_steps() -> Result<()> {
         let applications = Arc::new(AtomicUsize::new(0));
@@ -1412,59 +1553,214 @@ mod tests {
             })
             .build()?;
         canopy.set_screen_size(Size::new(20, 5))?;
-        canopy.turn(TurnInput::Prepare)?;
-        let automation = canopy.automation_handle();
-        let mut events = canopy.take_event_receiver().expect("test owns events");
-        let directory = tempfile::tempdir()?;
-        let socket = directory.path().join("replay.sock");
-        let listener = serve_uds(
-            &socket,
-            automation.clone(),
-            AppMetadata {
-                app: "canopyctl-test".into(),
+        serve_live(&mut canopy, async |socket| {
+            let session = Session::connect_live(&socket).await?;
+            assert_eq!(session.kind(), SessionKind::Live);
+            let bootstrap = session.bootstrap(BootstrapRequest::default()).await?;
+            let envelope = ReplayEnvelope {
+                schema: "canopy.replay/1".into(),
+                app: bootstrap.metadata.app,
+                api_digest: bootstrap.metadata.api_digest.expect("live digest"),
+                execution: ExecutionMode::LiveSession,
+                screen: bootstrap.metadata.screen.context("live screen")?,
+                fixture: Some("seed".into()),
                 reset: ResetPolicy::External,
-            },
-        )?;
-        let (done_tx, done_rx) = mpsc::channel();
-        let worker = thread::spawn(move || {
-            let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
-                Builder::new_current_thread().enable_all().build()?.block_on(async {
-                    let session = Session::connect_live(&socket).await?;
-                    assert_eq!(session.kind(), SessionKind::Live);
-                    let bootstrap = session.bootstrap(BootstrapRequest::default()).await?;
-                    let envelope = ReplayEnvelope {
-                        schema: "canopy.replay/1".into(), app: bootstrap.metadata.app,
-                        api_digest: bootstrap.metadata.api_digest.expect("live digest"),
-                        execution: ExecutionMode::LiveSession,
-                        screen: bootstrap.metadata.screen.context("live screen")?,
-                        fixture: Some("seed".into()), reset: ResetPolicy::External,
-                        steps: [
-                            "canopy.assert(canopy.mode() == \"seed\"); canopy.enter_mode(\"first\")",
-                            "canopy.assert(canopy.mode() == \"first\"); canopy.enter_mode(\"second\")",
-                        ].into_iter().map(|source| ReplayStep { source: source.into(), expect: ReplayExpectation { success: true } }).collect(),
-                    };
-                    let args = ReplayArgs { socket: Some(socket), ..ReplayArgs::default() };
-                    replay_file(&session, envelope, &args).await
+                steps: [
+                    "canopy.assert(canopy.mode() == \"seed\"); canopy.enter_mode(\"first\")",
+                    "canopy.assert(canopy.mode() == \"first\"); canopy.enter_mode(\"second\")",
+                ]
+                .into_iter()
+                .map(|source| ReplayStep {
+                    source: source.into(),
+                    expect: ReplayExpectation { success: true },
                 })
-            }));
-            done_tx.send(result).expect("test observer connected");
-            automation
-                .submit(Box::new(|_| {}))
-                .expect("wake test observer");
-        });
-        let result = loop {
-            if let Ok(result) = done_rx.try_recv() {
-                break result;
-            }
-            executor::block_on(events.next()).expect("live MCP wakes the UI");
-            canopy.turn(TurnInput::Wake)?;
-        };
-        worker.join().expect("live replay worker exits");
-        listener.stop()?;
-        result.expect("live replay client did not panic")?;
+                .collect(),
+            };
+            replay_file(&session, envelope, &ReplayArgs::default()).await
+        })?;
         assert_eq!(applications.load(Ordering::Relaxed), 1);
         assert_eq!(canopy.mode(), "second");
         Ok(())
+    }
+
+    #[test]
+    fn a_live_app_answers_bootstrap_fixtures_and_api() -> Result<()> {
+        let mut canopy = CanopyBuilder::new()
+            .configure(|setup| {
+                setup.register_fixture(Fixture::new("seed", "Seed live state", |_| Ok(())))
+            })
+            .build()?;
+        canopy.set_screen_size(Size::new(20, 5))?;
+        serve_live(&mut canopy, async |socket| {
+            let config = LoadedConfig::from_toml("", Path::new("."));
+            let target = || TargetArgs {
+                socket: Some(socket.clone()),
+                command: Vec::new(),
+            };
+            let mut output = Vec::new();
+            bootstrap_command(config.clone(), &target(), &mut output).await?;
+            let bootstrap: BootstrapResponse = serde_json::from_slice(&output)?;
+            assert_eq!(bootstrap.metadata.execution, ExecutionMode::LiveSession);
+            assert_eq!(bootstrap.metadata.app, "canopyctl-test");
+
+            output.clear();
+            fixtures_command(config.clone(), &target(), &mut output).await?;
+            assert_eq!(str::from_utf8(&output)?, "seed\tSeed live state\n");
+
+            output.clear();
+            let args = ApiArgs {
+                list: false,
+                filter: Some("canopy.mode".into()),
+                target: target(),
+            };
+            api_command(config, args, &mut output).await?;
+            let api = str::from_utf8(&output)?;
+            assert!(api.contains("mode: () -> string"), "{api}");
+            Ok(())
+        })
+    }
+
+    /// Return the PNG file and the line of text of a screenshot.
+    fn image_and_text(result: &CallToolResult) -> (Vec<u8>, &str) {
+        let [ContentBlock::Image(image), ContentBlock::Text(text)] = result.content.as_slice()
+        else {
+            panic!("an image and a text: {result:?}");
+        };
+        assert_eq!(image.mime_type, "image/png");
+        let data = STANDARD.decode(&image.data).expect("base64 image data");
+        (data, &text.text)
+    }
+
+    /// Return a screenshot request that runs `source` first.
+    fn after(source: &str) -> ScreenshotRequest {
+        ScreenshotRequest {
+            source: Some(source.to_owned()),
+            screen: Some(ScreenSize {
+                width: 12,
+                height: 3,
+            }),
+            ..ScreenshotRequest::default()
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_screenshot_shows_the_frame_after_its_source() -> Result<()> {
+        let (session, _, peer) = factory_session().await?;
+        let proxy = CanopyctlMcpServer {
+            sessions: manager_with_session(session).await?,
+        };
+        let result = proxy.screenshot(ScreenshotRequest::default()).await?;
+        let (data, text) = image_and_text(&result);
+        assert_eq!(text, "120x40 cells, 1560x1120 pixels");
+        let image = image::load_from_memory(&data)?;
+        assert_eq!((image.width(), image.height()), (1560, 1120));
+
+        let blank = proxy.screenshot(after("")).await?;
+        let (blank, text) = image_and_text(&blank);
+        assert_eq!(text, "12x3 cells, 156x84 pixels");
+        let pressed = proxy.screenshot(after("canopy.send_key(\"x\")")).await?;
+        let (pressed, _) = image_and_text(&pressed);
+        assert!(blank != pressed, "the key press shows");
+        for source in [
+            "--!strict\ncanopy.send_key(\"x\") -- press",
+            "(canopy.send_key)(\"x\")",
+            // Not every path returns, and the two values differ in type.
+            "canopy.send_key(\"x\")\n\
+             if canopy.mode() == \"\" then return 1 end\n\
+             if canopy.mode() == \"other\" then return \"two\" end\n\
+             canopy.send_key(\"x\")",
+        ] {
+            let result = proxy.screenshot(after(source)).await?;
+            assert!(image_and_text(&result).0 == pressed, "{source}");
+        }
+        peer.abort();
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_screenshot_of_a_failing_source_returns_its_report() -> Result<()> {
+        let (session, _, peer) = factory_session().await?;
+        let proxy = CanopyctlMcpServer {
+            sessions: manager_with_session(session).await?,
+        };
+        for (source, position) in [
+            ("return unknownValue", (1, 8)),
+            ("local one = 1\nlocal text: string = one", (2, 22)),
+        ] {
+            let result = proxy.screenshot(after(source)).await?;
+            assert!(result.is_error(), "{source}");
+            let report = result.extract_as::<EvalReport>(ToolResultMode::Structured)?;
+            let positions: Vec<_> = report
+                .diagnostics
+                .iter()
+                .map(|diagnostic| (diagnostic.line, diagnostic.column))
+                .collect();
+            assert_eq!(positions, [position], "{source}");
+        }
+
+        let result = proxy
+            .screenshot(after("canopy.log(\"before\")\nerror(\"boom\")"))
+            .await?;
+        assert!(result.is_error());
+        assert!(
+            !result
+                .content
+                .iter()
+                .any(|block| matches!(block, ContentBlock::Image(_))),
+            "a failure has no image"
+        );
+        let report = result.extract_as::<EvalReport>(ToolResultMode::Structured)?;
+        assert_eq!(report.logs, ["before"]);
+        let message = &report.error().context("the source fails")?.message;
+        assert!(message.contains("canopy:2: boom"), "{message}");
+        peer.abort();
+        Ok(())
+    }
+
+    #[test]
+    fn a_screenshot_names_the_characters_that_its_font_lacks() -> Result<()> {
+        let result = draw_frame(&serde_json::json!({
+            "width": 2,
+            "height": 1,
+            "styles": [{ "fg": "#ffffff", "bg": "#000000" }],
+            "rows": [[{ "text": "界", "style": 0, "cells": 2 }]],
+        }))?;
+        assert_eq!(
+            image_and_text(&result).1,
+            "2x1 cells, 26x28 pixels; the screenshot font lacks 界"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_screenshot_of_a_live_app_draws_it_as_it_is() -> Result<()> {
+        serve_live(&mut contracts::app()?, async |socket| {
+            let config = LoadedConfig::from_toml("", Path::new("."));
+            let proxy = CanopyctlMcpServer {
+                sessions: Arc::new(SessionManager::new(config)),
+            };
+            proxy.sessions.connect_live(&socket).await?;
+            let before = proxy.screenshot(ScreenshotRequest::default()).await?;
+            let (before, text) = image_and_text(&before);
+            assert_eq!(text, "12x3 cells, 156x84 pixels");
+            let pressed = proxy.screenshot(after("canopy.send_key(\"x\")")).await?;
+            let (pressed, _) = image_and_text(&pressed);
+            assert!(before != pressed, "the key press shows");
+            let kept = proxy.screenshot(ScreenshotRequest::default()).await?;
+            assert!(
+                image_and_text(&kept).0 == pressed,
+                "the app keeps its state"
+            );
+
+            let resized = proxy
+                .screenshot(ScreenshotRequest {
+                    screen: Some(ScreenSize::default()),
+                    ..ScreenshotRequest::default()
+                })
+                .await?;
+            assert!(resized.is_error(), "a live app keeps its size");
+            Ok(())
+        })
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1576,35 +1872,36 @@ mod tests {
     }
 
     #[test]
-    fn replay_cli_selects_live_or_headless() -> Result<()> {
-        let cli = Cli::try_parse_from([
-            "canopyctl",
-            "replay",
-            "trace.json",
-            "--socket",
-            "/tmp/app.sock",
-        ])?;
-        let Commands::Replay(args) = cli.command else {
-            panic!("replay command");
-        };
-        assert_eq!(args.socket, Some(PathBuf::from("/tmp/app.sock")));
-        assert!(
-            Cli::try_parse_from([
-                "canopyctl",
-                "replay",
-                "trace.json",
-                "--socket",
-                "/tmp/app.sock",
-                "--",
-                "todo",
-                "mcp"
-            ])
-            .is_err()
-        );
+    fn commands_that_read_an_app_take_a_socket_or_a_command() {
+        for command in [
+            &["bootstrap"][..],
+            &["fixtures"],
+            &["api"],
+            &["smoke"],
+            &["replay", "trace.json"],
+            &["eval", "return 1"],
+        ] {
+            let parse = |rest: &[&str]| {
+                Cli::try_parse_from([&["canopyctl"], command, rest].concat()).map(|_| ())
+            };
+            parse(&["--socket", "app.sock"]).expect("a live app");
+            parse(&["--", "todo", "mcp"]).expect("a headless app");
+            assert!(
+                parse(&["--socket", "app.sock", "--", "todo", "mcp"]).is_err(),
+                "{command:?} takes one app"
+            );
+        }
+        // A live app has the size of its terminal.
+        let sized = ["canopyctl", "eval", "return 1", "--screen", "80x24"];
+        assert!(Cli::try_parse_from(sized).is_ok());
+        assert!(Cli::try_parse_from([&sized[..], &["--socket", "app.sock"]].concat()).is_err());
+    }
+
+    #[test]
+    fn a_screen_has_both_dimensions() {
         assert!(parse_screen("0x3").is_err());
         assert!(parse_screen("12x0").is_err());
         assert!(parse_screen("12x3").is_ok());
-        Ok(())
     }
 
     #[tokio::test]
@@ -1800,6 +2097,6 @@ mod tests {
         };
         assert_eq!(args.filter.as_deref(), Some("canopy.screen_text"));
         assert!(!args.list);
-        assert_eq!(args.command, ["todo", "mcp"]);
+        assert_eq!(args.target.command, ["todo", "mcp"]);
     }
 }

@@ -1,8 +1,9 @@
 //! A one-row search field, with what the search found beside it.
 
 use canopy::{
-    Context, Mount, NodeName, TypedId, ViewContext, Widget,
+    Context, Mount, NodeName, Register, Setup, TypedId, ViewContext, Widget,
     commands::Callback,
+    derive_commands,
     error::Result,
     geom::{Line, Size},
     layout::{Layout, LayoutOverride, MeasureConstraints, Measurement},
@@ -11,7 +12,11 @@ use canopy::{
     text,
 };
 
-use crate::input::{Input, ValueExposure};
+use crate::{
+    input::{Input, ValueExposure},
+    regex_search::SearchQuery,
+    view_search::{Keep, SearchStatus, SearchTarget},
+};
 
 /// Prompt of a search bar that names none.
 const PROMPT: &str = " / ";
@@ -21,12 +26,17 @@ const LABEL: &str = "Search";
 /// A one-row bar that takes a search query: a prompt, the query field, and on
 /// the right what the search found, such as `3 of 12`.
 ///
-/// The bar runs no search. Its owner runs the query on what it searches, such
-/// as the text of an [`Editor`](crate::Editor) or the rows of a list,
-/// and says what it found with [`SearchBar::set_status`]. The bar posts the
-/// query after each edit to the callback of [`SearchBar::with_on_change`], and
-/// at Enter to the one of [`SearchBar::with_on_submit`]. Esc posts to the one
-/// of [`SearchBar::with_on_cancel`].
+/// A bar with a [target](SearchBar::set_target) searches that view, such as an
+/// [`Editor`](crate::Editor). It runs the query as a
+/// [regular expression](SearchQuery::regex) after each edit, and shows what the
+/// target found. A bar without one runs no search. Its owner runs the query on
+/// what it searches, such as the rows of a list, and says what it found with
+/// [`SearchBar::set_status`].
+///
+/// The bar posts the query after each edit to the callback of
+/// [`SearchBar::with_on_change`], and at Enter to the one of
+/// [`SearchBar::with_on_submit`]. Esc posts to the one of
+/// [`SearchBar::with_on_cancel`].
 ///
 /// [`SearchBar::open`] shows the bar with a field that takes the keyboard,
 /// and [`SearchBar::close`] hides it. An owner that keeps a query
@@ -37,10 +47,18 @@ const LABEL: &str = "Search";
 /// field has the keyboard. Its ground is `background`, the field takes the
 /// input styles, and the status paints `status`, or `status/none` when the
 /// search found nothing.
+///
+/// The bar hears its field through a command of its own, so an application that
+/// mounts one registers it. [`Root`](crate::Root) does, for the search of the
+/// help.
 pub struct SearchBar {
     /// What the bar builds its field from, and the field and the status once
     /// it mounts.
     parts: Mount<FieldSpec, Parts>,
+    /// Takes the query after each edit.
+    on_change: Option<Callback<String>>,
+    /// The view that the bar searches.
+    target: Option<SearchTarget>,
 }
 
 /// What a search bar builds its query field from.
@@ -49,8 +67,6 @@ struct FieldSpec {
     prompt: String,
     /// Label of the field in semantic snapshots.
     label: String,
-    /// Takes the query after each edit.
-    on_change: Option<Callback<String>>,
     /// Takes the query at Enter.
     on_submit: Option<Callback<String>>,
     /// Takes Esc.
@@ -71,6 +87,7 @@ impl Default for SearchBar {
     }
 }
 
+#[derive_commands]
 impl SearchBar {
     /// Construct a closed bar with the prompt ` / `.
     pub fn new() -> Self {
@@ -78,10 +95,11 @@ impl SearchBar {
             parts: Mount::new(FieldSpec {
                 prompt: PROMPT.to_owned(),
                 label: LABEL.to_owned(),
-                on_change: None,
                 on_submit: None,
                 on_cancel: None,
             }),
+            on_change: None,
+            target: None,
         }
     }
 
@@ -101,22 +119,16 @@ impl SearchBar {
     }
 
     /// Post the query to `callback` after each edit, as
-    /// [`Input::with_on_change`] does.
+    /// [`Input::with_on_change`] does, once the target has searched for it.
     #[must_use]
     pub fn with_on_change(mut self, callback: Callback<String>) -> Self {
-        self.parts.pending_mut().on_change = Some(callback);
+        self.set_on_change(callback);
         self
     }
 
-    /// Replace what [`SearchBar::with_on_change`] sets, before or after the bar
-    /// mounts.
-    pub fn set_on_change(
-        &mut self,
-        ctx: &mut dyn Context,
-        callback: Callback<String>,
-    ) -> Result<()> {
-        self.parts.pending_mut().on_change = Some(callback.clone());
-        self.update_field(ctx, |field| field.set_on_change(callback))
+    /// Replace what [`SearchBar::with_on_change`] sets.
+    pub fn set_on_change(&mut self, callback: Callback<String>) {
+        self.on_change = Some(callback);
     }
 
     /// Post the query to `callback` when Enter is pressed in the field, as
@@ -172,16 +184,124 @@ impl SearchBar {
         ctx.with_widget(self.field()?, |field: &Input| Ok(field.value().to_owned()))
     }
 
-    /// Put `query` in the field without posting a change, as an owner does
-    /// when the query comes from elsewhere.
+    /// Search `target` from now on, or nothing, before or after the bar mounts.
+    ///
+    /// This runs no query, and the matches in the target before stay. Another
+    /// target clears the status, which then belongs to the bar, or to the owner
+    /// without a target. A target whose node is gone counts as none.
+    pub fn set_target(
+        &mut self,
+        ctx: &mut dyn Context,
+        target: Option<SearchTarget>,
+    ) -> Result<()> {
+        if self.target == target {
+            return Ok(());
+        }
+        self.target = target;
+        if self.parts.is_mounted() {
+            self.show_search(ctx, &SearchStatus::default(), false)?;
+        }
+        Ok(())
+    }
+
+    /// Put `query` in the field, run it on the target as
+    /// [`SearchQuery::regex`], and show what it found. This posts nothing, and
+    /// leaves the bar open or closed.
+    pub fn search(&mut self, ctx: &mut dyn Context, query: &str, keep: Keep) -> Result<()> {
+        // The caret stays where it is in a query that is there already.
+        if self.query(ctx)? != query {
+            self.set_query(ctx, query)?;
+        }
+        if let Some(target) = self.live_target(ctx)? {
+            target.set_search(ctx, SearchQuery::regex(query), keep)?;
+        }
+        self.refresh(ctx)
+    }
+
+    /// Make the match of the target `delta` steps away current, and show its
+    /// position. Without a target or a query, this does nothing.
+    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> Result<()> {
+        if self.query(ctx)?.is_empty() {
+            return Ok(());
+        }
+        if let Some(target) = self.live_target(ctx)? {
+            target.search_next(ctx, delta)?;
+        }
+        self.refresh(ctx)
+    }
+
+    /// Show what the target has found by now. This searches nothing and moves
+    /// nothing, and does nothing without a target.
+    ///
+    /// An owner calls it when it opens the bar again, changes the content of
+    /// the target without a search, or is woken by a target that publishes its
+    /// matches later.
+    pub fn refresh(&mut self, ctx: &mut dyn Context) -> Result<()> {
+        let Some(target) = self.live_target(ctx)? else {
+            return Ok(());
+        };
+        let searching = !self.query(ctx)?.is_empty();
+        let status = target.search_status(ctx)?;
+        self.show_search(ctx, &status, searching)
+    }
+
+    /// Search for an edited query, and tell the owner.
+    /// @param query The query after the edit.
+    #[command]
+    pub fn edited(&mut self, ctx: &mut dyn Context, query: String) -> Result<()> {
+        // The bar may have closed since the edit, or its owner may have put
+        // another query in the field, which this one must not replace.
+        if self.query(ctx)? == query {
+            self.search(ctx, &query, Keep::Nothing)?;
+        }
+        if let Some(callback) = &self.on_change {
+            ctx.post(&callback.call(query))?;
+        }
+        Ok(())
+    }
+
+    /// Return the target. One whose node is gone goes, with its status.
+    fn live_target(&mut self, ctx: &mut dyn Context) -> Result<Option<SearchTarget>> {
+        if self.target.is_some_and(|target| !target.is_live(ctx)) {
+            self.set_target(ctx, None)?;
+        }
+        Ok(self.target)
+    }
+
+    /// Show `status` of a target, or nothing unless the bar holds a query, and
+    /// mark a query that cannot run.
+    fn show_search(
+        &mut self,
+        ctx: &mut dyn Context,
+        status: &SearchStatus,
+        searching: bool,
+    ) -> Result<()> {
+        let invalid = searching && status.error.is_some();
+        let (text, found) = match (status.count, status.position) {
+            _ if invalid => ("invalid regex".to_owned(), false),
+            _ if !searching || status.pending => (String::new(), true),
+            (0, _) => ("no matches".to_owned(), false),
+            (1, 0) => ("1 match".to_owned(), true),
+            (count, 0) => (format!("{count} matches"), true),
+            (count, position) => (format!("{position} of {count}"), true),
+        };
+        ctx.update(self.field()?, |field: &mut Input| {
+            field.set_invalid(invalid);
+        })?;
+        self.set_status(ctx, text, found)
+    }
+
+    /// Put `query` in the field without posting a change or searching, as an
+    /// owner does when the query comes from elsewhere.
     pub fn set_query(&mut self, ctx: &mut dyn Context, query: &str) -> Result<()> {
         ctx.update(self.field()?, |field: &mut Input| field.set_value(query))
     }
 
     /// Show the bar with `query` in the field, and give the field the
     /// keyboard. An owner that holds a query from an earlier search passes it,
-    /// so the operator can refine it; the status stays until the owner sets
-    /// it.
+    /// so the operator can refine it. This searches nothing, and the status
+    /// stays until the next search, [`SearchBar::refresh`], or
+    /// [`SearchBar::set_status`].
     pub fn open(&mut self, ctx: &mut dyn Context, query: &str) -> Result<()> {
         let field = self.field()?;
         self.show(ctx, query)?;
@@ -199,9 +319,10 @@ impl SearchBar {
         Ok(())
     }
 
-    /// Hide the bar, and forget its query and its status.
+    /// Hide the bar, and forget its query and its status. The search of its
+    /// target ends.
     pub fn close(&mut self, ctx: &mut dyn Context) -> Result<()> {
-        self.set_query(ctx, "")?;
+        self.search(ctx, "", Keep::Nothing)?;
         self.set_status(ctx, "", true)?;
         ctx.set_hidden(ctx.node_id(), true)?;
         Ok(())
@@ -209,7 +330,7 @@ impl SearchBar {
 
     /// Show what the search found, such as `3 of 12`. `found` says whether it
     /// found anything, which sets the style of the status. Empty text shows
-    /// nothing.
+    /// nothing. The next search of a target replaces it.
     pub fn set_status(
         &mut self,
         ctx: &mut dyn Context,
@@ -222,6 +343,12 @@ impl SearchBar {
             status.text = text;
             status.found = found;
         })
+    }
+}
+
+impl Register for SearchBar {
+    fn register(setup: &mut Setup) -> Result<()> {
+        setup.add_commands::<Self>()
     }
 }
 
@@ -248,10 +375,8 @@ impl Widget for SearchBar {
             let mut field = Input::new("")
                 .with_prompt(spec.prompt.clone())
                 .with_label(spec.label.clone())
-                .with_value_exposure(ValueExposure::Public);
-            if let Some(callback) = &spec.on_change {
-                field.set_on_change(callback.clone());
-            }
+                .with_value_exposure(ValueExposure::Public)
+                .with_on_change(Self::callback_edited(ctx));
             if let Some(callback) = &spec.on_submit {
                 field.set_on_submit(callback.clone());
             }
@@ -314,13 +439,15 @@ impl Widget for Status {
 
 #[cfg(test)]
 mod tests {
-    use canopy::{
-        Register, Setup, derive_commands, error::Error, input::key::KeyCode, layout::Direction,
-        testing::harness::Harness,
-    };
+    use canopy::{error::Error, input::key::KeyCode, layout::Direction, testing::harness::Harness};
 
     use super::*;
-    use crate::remount_test_support::attach_after_rollback;
+    use crate::{
+        Editor,
+        editor::{EditorConfig, Interaction},
+        remount_test_support::attach_after_rollback,
+        view_search::Searchable,
+    };
 
     /// A host that records what its search bar posts.
     #[derive(Default)]
@@ -385,6 +512,7 @@ mod tests {
 
     impl Register for Host {
         fn register(setup: &mut Setup) -> Result<()> {
+            SearchBar::register(setup)?;
             setup.add_commands::<Self>()
         }
     }
@@ -506,7 +634,7 @@ mod tests {
             let changed = Host::callback_changed(ctx);
             let submitted = Host::callback_submitted(ctx);
             ctx.with_widget_mut(bar, |bar: &mut SearchBar, ctx| {
-                bar.set_on_change(ctx, changed)?;
+                bar.set_on_change(changed);
                 bar.set_on_submit(ctx, submitted)
             })?;
             attach_after_rollback(ctx, bar.into())?;
@@ -520,7 +648,7 @@ mod tests {
             let changed = Host::callback_changed_again(ctx);
             let cancelled = Host::callback_cancelled(ctx);
             ctx.with_widget_mut(bar, |bar: &mut SearchBar, ctx| {
-                bar.set_on_change(ctx, changed)?;
+                bar.set_on_change(changed);
                 bar.set_on_cancel(ctx, cancelled)
             })
         })?;
@@ -544,9 +672,7 @@ mod tests {
             let changed = Host::callback_changed(ctx);
             let failed: Result<()> = ctx.edit_structure(|ctx| {
                 ctx.attach(parent, bar)?;
-                ctx.with_widget_mut(bar, |bar: &mut SearchBar, ctx| {
-                    bar.set_on_change(ctx, changed)
-                })?;
+                ctx.update(bar, |bar: &mut SearchBar| bar.set_on_change(changed))?;
                 Err(Error::Invalid("the edit fails".into()))
             });
             assert!(failed.is_err());
@@ -630,6 +756,277 @@ mod tests {
             ctx.with_widget(bar, |bar: &SearchBar| bar.query(ctx))
         })?;
         assert_eq!(query, "abc", "horizontal scrolling keeps the whole query");
+        Ok(())
+    }
+
+    /// A host whose bar searches an editor.
+    #[derive(Default)]
+    struct Searcher {
+        /// The bar and the editor, after the host mounts.
+        parts: Option<(TypedId<SearchBar>, TypedId<Editor>)>,
+        /// Each query, with the matches that the editor showed as it came.
+        events: Vec<(String, usize)>,
+    }
+
+    #[derive_commands]
+    impl Searcher {
+        /// Records one query.
+        /// @param query The query.
+        #[command]
+        fn changed(&mut self, ctx: &dyn ViewContext, query: String) -> Result<()> {
+            let (_, editor) = self.parts.expect("mounted");
+            let found = ctx.with_widget(editor, |editor: &Editor| Ok(editor.search_matches()))?;
+            self.events.push((query, found));
+            Ok(())
+        }
+    }
+
+    impl Widget for Searcher {
+        fn layout(&self) -> Layout {
+            Layout::fill().direction(Direction::Column)
+        }
+
+        fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
+            let config = EditorConfig::new().with_interaction(Interaction::Display);
+            let text = "one\ntwo one\nthree\none";
+            let editor = ctx.add_child(ctx.node_id(), Editor::new(text, config))?;
+            let bar = SearchBar::new().with_on_change(Self::callback_changed(ctx));
+            let bar = ctx.add_child(ctx.node_id(), bar)?;
+            ctx.with_widget_mut(bar, |bar: &mut SearchBar, ctx| {
+                bar.set_target(ctx, Some(SearchTarget::new(editor)))
+            })?;
+            self.parts = Some((bar, editor));
+            Ok(())
+        }
+    }
+
+    impl Register for Searcher {
+        fn register(setup: &mut Setup) -> Result<()> {
+            SearchBar::register(setup)?;
+            Editor::register(setup)?;
+            setup.add_commands::<Self>()
+        }
+    }
+
+    /// Runs `f` on the bar of a [`Searcher`], and renders.
+    fn on_bar<R>(
+        harness: &mut Harness,
+        f: impl FnOnce(&mut SearchBar, &mut dyn Context) -> Result<R>,
+    ) -> Result<R> {
+        let result = harness.with_root_widget_context(|host: &mut Searcher, ctx| {
+            let (bar, _) = host.parts.expect("mounted");
+            ctx.with_widget_mut(bar, f)
+        })?;
+        harness.render()?;
+        Ok(result)
+    }
+
+    /// Runs `f` on the editor of a [`Searcher`], and renders.
+    fn on_editor<R>(
+        harness: &mut Harness,
+        f: impl FnOnce(&mut Editor, &mut dyn Context) -> Result<R>,
+    ) -> Result<R> {
+        let result = harness.with_root_widget_context(|host: &mut Searcher, ctx| {
+            let (_, editor) = host.parts.expect("mounted");
+            ctx.with_widget_mut(editor, f)
+        })?;
+        harness.render()?;
+        Ok(result)
+    }
+
+    /// Returns the status that a bar shows, whether the search found anything,
+    /// and whether the field is marked invalid.
+    fn shown(harness: &mut Harness) -> Result<(String, bool, bool)> {
+        on_bar(harness, |bar, ctx| {
+            let parts = bar.parts.mounted()?;
+            let invalid = ctx.with_widget(parts.field, |field: &Input| Ok(field.is_invalid()))?;
+            ctx.with_widget(parts.status, |status: &Status| {
+                Ok((status.text.clone(), status.found, invalid))
+            })
+        })
+    }
+
+    /// Builds a [`Searcher`] with its bar open.
+    fn searching() -> Result<Harness> {
+        let mut harness = Harness::builder(Searcher::default())
+            .register::<Searcher>()
+            .size(40, 6)
+            .build()?;
+        harness.render()?;
+        on_bar(&mut harness, |bar, ctx| bar.open(ctx, ""))?;
+        Ok(harness)
+    }
+
+    #[test]
+    fn typing_searches_the_target_and_then_tells_the_owner() -> Result<()> {
+        let mut harness = searching()?;
+        harness.type_text("oN")?;
+        harness.key(KeyCode::Backspace)?;
+        harness.type_text("n")?;
+        harness.render()?;
+        let events = harness.with_root_widget(|host: &mut Searcher| host.events.clone());
+        let expected = [("o", 4), ("oN", 0), ("o", 4), ("on", 3)];
+        assert_eq!(
+            events,
+            expected.map(|(query, found)| (query.to_owned(), found)),
+            "the owner hears of a query that the target shows"
+        );
+        assert_eq!(shown(&mut harness)?, ("1 of 3".into(), true, false));
+        assert!(harness.tbuf().contains_text("1 of 3"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_status_says_what_the_target_found() -> Result<()> {
+        let mut harness = searching()?;
+        for (query, keep, text, found, invalid) in [
+            ("one", Keep::Nothing, "1 of 3", true, false),
+            ("(", Keep::Nothing, "invalid regex", false, true),
+            ("one", Keep::Place, "3 matches", true, false),
+            ("three", Keep::Place, "1 match", true, false),
+            ("three", Keep::Nothing, "1 of 1", true, false),
+            ("four", Keep::Nothing, "no matches", false, false),
+            ("(", Keep::Nothing, "invalid regex", false, true),
+            ("", Keep::Nothing, "", true, false),
+        ] {
+            on_bar(&mut harness, |bar, ctx| bar.search(ctx, query, keep))?;
+            let expected = (text.to_owned(), found, invalid);
+            assert_eq!(shown(&mut harness)?, expected, "{query:?} with {keep:?}");
+        }
+        let events = harness.with_root_widget(|host: &mut Searcher| host.events.clone());
+        assert_eq!(events, [], "a search that the owner runs posts nothing");
+        Ok(())
+    }
+
+    #[test]
+    fn the_bar_steps_and_follows_the_target() -> Result<()> {
+        let mut harness = searching()?;
+        on_bar(&mut harness, |bar, ctx| bar.search_next(ctx, 1))?;
+        assert_eq!(shown(&mut harness)?.0, "", "no query, no step");
+        on_bar(&mut harness, |bar, ctx| {
+            bar.search(ctx, "one", Keep::Nothing)?;
+            bar.search_next(ctx, -1)
+        })?;
+        assert_eq!(shown(&mut harness)?.0, "3 of 3");
+
+        // The bar reads the target again only when it is asked to.
+        on_editor(&mut harness, |editor, ctx| editor.search_next(ctx, 2))?;
+        assert_eq!(shown(&mut harness)?.0, "3 of 3");
+        on_bar(&mut harness, SearchBar::refresh)?;
+        assert_eq!(shown(&mut harness)?.0, "2 of 3");
+
+        // An error outlives the text that it was found in.
+        on_bar(&mut harness, |bar, ctx| bar.search(ctx, "(", Keep::Nothing))?;
+        on_editor(&mut harness, |editor, _| {
+            editor.set_text("one");
+            Ok(())
+        })?;
+        on_bar(&mut harness, SearchBar::refresh)?;
+        assert_eq!(shown(&mut harness)?.0, "invalid regex");
+        Ok(())
+    }
+
+    #[test]
+    fn a_search_of_the_same_query_leaves_the_caret() -> Result<()> {
+        let mut harness = searching()?;
+        harness.type_text("oe")?;
+        harness.key(KeyCode::Left)?;
+        harness.type_text("n")?;
+        on_bar(&mut harness, |bar, ctx| {
+            let query = bar.query(ctx)?;
+            bar.search(ctx, &query, Keep::Place)
+        })?;
+        harness.type_text(".")?;
+        let query = on_bar(&mut harness, |bar, ctx| bar.query(ctx))?;
+        assert_eq!(query, "on.e");
+        Ok(())
+    }
+
+    #[test]
+    fn closing_the_bar_ends_the_search_of_its_target() -> Result<()> {
+        for query in ["one", "("] {
+            let mut harness = searching()?;
+            harness.type_text(query)?;
+            on_bar(&mut harness, SearchBar::close)?;
+            assert_eq!(shown(&mut harness)?, (String::new(), true, false));
+            let status = on_editor(&mut harness, |editor, _| Ok(editor.search_status()))?;
+            assert_eq!(status, SearchStatus::default(), "{query}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_edit_that_the_owner_has_replaced_searches_nothing() -> Result<()> {
+        let mut harness = searching()?;
+        let status = harness.with_root_widget_context(|host: &mut Searcher, ctx| {
+            let (bar, editor) = host.parts.expect("mounted");
+            ctx.with_widget_mut(bar, |bar: &mut SearchBar, ctx| {
+                bar.search(ctx, "one", Keep::Nothing)?;
+                bar.close(ctx)?;
+                // The post of an edit that came before the bar closed.
+                bar.edited(ctx, "one".to_owned())
+            })?;
+            ctx.with_widget(editor, |editor: &Editor| Ok(editor.search_status()))
+        })?;
+        assert_eq!(status, SearchStatus::default());
+        Ok(())
+    }
+
+    #[test]
+    fn another_target_clears_the_status_and_a_lost_one_counts_as_none() -> Result<()> {
+        let mut harness = searching()?;
+        on_bar(&mut harness, |bar, ctx| bar.search(ctx, "(", Keep::Nothing))?;
+        assert!(shown(&mut harness)?.2);
+        let target = on_bar(&mut harness, |bar, ctx| {
+            let target = bar.target;
+            bar.set_target(ctx, None)?;
+            Ok(target)
+        })?;
+        assert_eq!(shown(&mut harness)?, (String::new(), true, false));
+
+        // Without a target the status is the owner's.
+        on_bar(&mut harness, |bar, ctx| {
+            bar.set_status(ctx, "of the owner", true)?;
+            bar.search(ctx, "one", Keep::Nothing)?;
+            bar.search_next(ctx, 1)?;
+            bar.refresh(ctx)
+        })?;
+        assert_eq!(shown(&mut harness)?.0, "of the owner");
+
+        on_bar(&mut harness, |bar, ctx| {
+            bar.set_target(ctx, target)?;
+            bar.refresh(ctx)
+        })?;
+        assert_eq!(shown(&mut harness)?.0, "invalid regex");
+        harness.with_root_widget_context(|host: &mut Searcher, ctx| {
+            let (_, editor) = host.parts.expect("mounted");
+            ctx.remove_subtree(editor)
+        })?;
+        on_bar(&mut harness, SearchBar::refresh)?;
+        assert_eq!(shown(&mut harness)?, (String::new(), true, false));
+        on_bar(&mut harness, |bar, ctx| {
+            bar.search(ctx, "one", Keep::Nothing)?;
+            bar.search_next(ctx, 1)?;
+            bar.close(ctx)
+        })
+    }
+
+    #[test]
+    fn a_bar_that_mounts_again_searches_its_target() -> Result<()> {
+        let mut harness = searching()?;
+        harness.with_root_widget_context(|host: &mut Searcher, ctx| {
+            let (_, editor) = host.parts.expect("mounted");
+            let bar = ctx.create_detached(SearchBar::new())?;
+            ctx.with_widget_mut(bar, |bar: &mut SearchBar, ctx| {
+                bar.set_target(ctx, Some(SearchTarget::new(editor)))
+            })?;
+            attach_after_rollback(ctx, bar.into())?;
+            ctx.with_widget_mut(bar, |bar: &mut SearchBar, ctx| bar.open(ctx, ""))?;
+            host.parts = Some((bar, editor));
+            Ok(())
+        })?;
+        harness.type_text("one")?;
+        assert_eq!(shown(&mut harness)?.0, "1 of 3");
         Ok(())
     }
 }

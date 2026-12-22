@@ -29,6 +29,10 @@ use canopy_markdown::{
     source_store::{SourceSnapshot, SourceStore},
     source_view::{MarkdownSource, PreparedSource, SourceOptions},
 };
+use canopy_widgets::{
+    regex_search::SearchQuery,
+    view_search::{Keep, Searchable},
+};
 
 /// Deterministic fixture seed, recorded with every report.
 const SEED: u64 = 0x4d41_524b_444f_574e;
@@ -968,7 +972,7 @@ fn controller(report: &mut Report, config: &Config) {
     report.record("source_inspector_open", "mixed", bytes, samples, None);
     for (kind, query) in [("code", "let value = 17;"), ("table", "right")] {
         control(&mut harness, |reader, ctx| {
-            reader.set_search(ctx, query.into(), false)
+            reader.set_search(ctx, SearchQuery::literal(query), Keep::Nothing)
         });
         settle(&mut harness, false);
         control(&mut harness, |reader, ctx| reader.search_next(ctx, 1));

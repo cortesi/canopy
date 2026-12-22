@@ -93,10 +93,6 @@ pub struct MarkdownOptions {
     pub cache_limit: usize,
     /// Maximum automatic highlighting per source document.
     pub syntax_limit: usize,
-    /// Maximum retained search results.
-    pub search_limit: usize,
-    /// Maximum query length, in bytes.
-    pub query_limit: usize,
     /// Maximum copies in preparation and followed links awaiting a reply,
     /// together.
     pub action_limit: usize,
@@ -146,8 +142,6 @@ impl Default for MarkdownOptions {
             parse_limits: ParseLimits::default(),
             cache_limit: 32 * 1024 * 1024,
             syntax_limit: 256 * 1024,
-            search_limit: 10_000,
-            query_limit: 4096,
             action_limit: 16,
             copy_limit: 4 * 1024 * 1024,
             coalesce: Duration::from_millis(33),

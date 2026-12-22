@@ -1,8 +1,8 @@
--- Hello's default configuration.
+-- Hello's default configuration, which canopy.default_config() runs.
 --
--- Hello reads ~/.hello/init.luau when that file exists, and uses these defaults
--- otherwise. The first interactive run writes them there for you to edit. Set
--- HELLO_CONFIG_HOME to read the file from another directory.
+-- Your own configuration is ~/.hello/init.luau. The first interactive run writes
+-- one that calls canopy.default_config(), and your changes go after that call.
+-- Set HELLO_CONFIG_HOME to read the file from another directory.
 
 function setup()
     root.default_bindings()

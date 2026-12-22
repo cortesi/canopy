@@ -269,8 +269,8 @@ impl Tabs {
     ///
     /// When the tab was active, the tab that takes its index becomes active, or
     /// the last tab when there is none. Focus moves into that page when the
-    /// removed page held it. Tabs without a tab show an empty bar, and
-    /// [`Tabs::active`] is zero.
+    /// removed page held it, or would get it back as an open modal closes.
+    /// Tabs without a tab show an empty bar, and [`Tabs::active`] is zero.
     ///
     /// # Errors
     ///
@@ -280,7 +280,11 @@ impl Tabs {
     /// that closes its own tab posts a call to the owner of the tabs.
     pub fn remove_tab(&mut self, c: &mut dyn Context, index: usize) -> Result<()> {
         let page = self.tab_mut(index)?.page;
-        let had_focus = c.focused_within(page).is_some();
+        // A modal of the page goes with it, and the focus that the modal would
+        // give back is the page's too.
+        let had_focus = c
+            .returning_focus(page)
+            .is_some_and(|node| c.is_within(node, page));
         c.remove_subtree(page)?;
         self.tabs.remove(index);
         if index < self.active {
@@ -528,7 +532,7 @@ mod tests {
     use canopy::{
         Register, Setup,
         geom::PointI32,
-        input::{key, mouse},
+        input::{ModalOptions, ModalToken, key, mouse},
         testing::harness::Harness,
     };
 
@@ -878,6 +882,41 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// Opens a modal over the board, owned by the node that `owner` picks
+    /// from the root and the page that holds focus.
+    fn open_over(
+        harness: &mut Harness,
+        owner: impl FnOnce(NodeId, NodeId) -> NodeId,
+    ) -> Result<ModalToken> {
+        harness.canopy.with_root_context(|c| {
+            let page = c.focused_node().expect("a page holds focus");
+            let owner = owner(c.node_id(), page);
+            c.with_widget_dyn_mut(owner, |_, c| {
+                let modal = c.add_modal(Named::new("modal"))?;
+                c.open_modal(ModalOptions::new(owner, modal, modal))
+            })
+        })
+    }
+
+    #[test]
+    fn a_page_removed_under_a_modal_leaves_its_focus_to_the_next_page() -> Result<()> {
+        // The modal of the page goes with the page.
+        let mut harness = board(&["a", "b", "c"], 1, false)?;
+        open_over(&mut harness, |_, page| page)?;
+        harness.with_unique(|tabs: &mut Tabs, c| tabs.remove_tab(c, 1))?;
+        let expected = ("a   c".to_owned(), 1, "c".to_owned(), Some("c"));
+        let of_page = shown(&mut harness)?;
+
+        // The modal of the host stays, and gives the focus back as it closes.
+        let mut harness = board(&["a", "b", "c"], 1, false)?;
+        let token = open_over(&mut harness, |board, _| board)?;
+        harness.with_unique(|tabs: &mut Tabs, c| tabs.remove_tab(c, 1))?;
+        harness.with_root_widget_context(|_: &mut Board, c| c.close_modal(token))?;
+        let of_host = shown(&mut harness)?;
+        assert_eq!((of_page, of_host), (expected.clone(), expected));
         Ok(())
     }
 

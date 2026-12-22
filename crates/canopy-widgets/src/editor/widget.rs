@@ -26,9 +26,10 @@ use crate::{
     CLEAR_INTENT,
     click::ClickTracker,
     highlight::{HighlightSpan, Highlighter, SpanWalk},
+    regex_search::{CompiledQuery, SearchQuery, match_ranges},
     register_clear_intent, run_paint,
     text_buffer::{Selection, TextBuffer, TextPosition, TextRange, single_line},
-    view_search,
+    view_search::{self, Keep, SearchStatus, Searchable},
 };
 
 /// One text-entry action.
@@ -381,12 +382,14 @@ impl Editor {
     /// Replace the buffer contents.
     ///
     /// An open prompt closes and a pointer drag ends. The mode stays, and
-    /// the typing of an insert ends.
+    /// the typing of an insert ends. The search matches go, and
+    /// [`Searchable`] says what waits for the next search.
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.close_prompt();
         self.mouse.end_drag();
         self.end_entry();
         self.prepared_width = None;
+        self.search.update(&self.buffer);
         let revision = self.buffer.revision();
         self.buffer = TextBuffer::new(text);
         self.buffer.follow_revision(revision);
@@ -394,7 +397,7 @@ impl Editor {
         self.update_preferred_column();
         self.highlight_cache.clear();
         self.layout = LayoutCache::new();
-        self.search = SearchState::new();
+        self.search.leave_text(self.buffer.revision());
     }
 
     /// Prepare text and wrapping without a mounted editor or UI context.
@@ -427,6 +430,7 @@ impl Editor {
     pub fn publish_view(&mut self, prepared: PreparedEditorView, preserve: bool) {
         self.close_prompt();
         self.end_entry();
+        self.search.update(&self.buffer);
         let selection = self.buffer.selection();
         self.buffer = prepared.buffer;
         self.layout = prepared.layout;
@@ -441,7 +445,7 @@ impl Editor {
             self.yank.clear();
             self.yank_linewise = false;
         }
-        self.search = SearchState::new();
+        self.search.leave_text(self.buffer.revision());
         self.highlighter = None;
         self.highlight_cache.clear();
         self.cursor_view_point = None;
@@ -522,10 +526,13 @@ impl Editor {
         self.highlight_cache.revision = Some(self.buffer.revision());
     }
 
-    /// Install matches without revealing them or moving the selection.
-    pub fn set_matches_preserving_position(&mut self, matches: Vec<TextRange>) {
+    /// Highlight matches that a caller found in the prepared text, without
+    /// moving the view or the cursor. The first at or after the cursor becomes
+    /// current. They arrive in ascending order without spanning lines, and go
+    /// with the next edit. Any other host searches through [`Searchable`].
+    pub fn set_matches(&mut self, matches: Vec<TextRange>) {
         let cursor = self.buffer.cursor();
-        self.search.set_matches(&self.buffer, matches, cursor);
+        self.search.set_matches(&self.buffer, matches, Some(cursor));
     }
 
     /// Clear what the editor edits, for [`CLEAR_INTENT`]: the field of an
@@ -1418,49 +1425,14 @@ impl Editor {
         TextPosition::new(line, 0)
     }
 
-    /// Highlight precomputed match ranges.
-    ///
-    /// The first match at or below the top of the view becomes current, and
-    /// the view scrolls to it. Ranges must arrive in ascending order without
-    /// spanning lines. An empty set clears the search. Unlike [`Self::search`],
-    /// the ranges need not come from a literal query, so callers can
-    /// highlight regular-expression matches.
-    pub fn set_matches(&mut self, ctx: &mut dyn Context, matches: Vec<TextRange>) {
-        if matches.is_empty() {
-            self.search = SearchState::new();
-            return;
-        }
-        let top = self.view_top(ctx);
-        self.search.set_matches(&self.buffer, matches, top);
-        self.reveal_search_match(ctx);
-    }
-
-    /// Highlight precomputed match ranges without moving the view, as when
-    /// the text reloads beneath a held search.
-    ///
-    /// The first match at or after `current`, the match that was current
-    /// before, becomes current, or the first match when none follows; with
-    /// no `current`, no match is. Ranges arrive as for [`Self::set_matches`].
-    pub fn restore_matches(&mut self, matches: Vec<TextRange>, current: Option<TextRange>) {
-        let from = current.map_or(TextPosition::new(0, 0), |range| range.start);
-        self.search.set_matches(&self.buffer, matches, from);
-        if current.is_none() {
-            self.search.set_current(None);
-        }
-    }
-
-    /// Return the current search match.
-    pub fn current_match(&self) -> Option<TextRange> {
-        self.search.current_match()
-    }
-
     /// Make another search match current and scroll to it.
     /// @param delta Matches to move; negative values move backward.
     #[command]
-    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) {
+    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> Result<()> {
+        self.search.update(&self.buffer);
         let count = self.search.match_count();
         if count == 0 {
-            return;
+            return Ok(());
         }
         if self.search.current_index().is_none() {
             self.search
@@ -1471,12 +1443,13 @@ impl Editor {
             }
         }
         self.reveal_search_match(ctx);
+        Ok(())
     }
 
     /// Remove the search and its highlights.
     #[command]
-    pub fn clear_search(&mut self, _ctx: &mut dyn Context) {
-        self.search = SearchState::new();
+    pub fn clear_search(&mut self, ctx: &mut dyn Context) -> Result<()> {
+        self.set_search(ctx, SearchQuery::default(), Keep::Nothing)
     }
 
     /// Return the number of search matches.
@@ -1762,6 +1735,49 @@ impl Widget for Editor {
             self.clear(context);
         }
         Ok(())
+    }
+}
+
+impl Searchable for Editor {
+    fn set_search(&mut self, ctx: &mut dyn Context, query: SearchQuery, keep: Keep) -> Result<()> {
+        // An edit since the last layout has dropped the matches it moved.
+        self.search.update(&self.buffer);
+        let place = self.search.place();
+        self.search = SearchState::new();
+        if query.text.is_empty() {
+            return Ok(());
+        }
+        let query = match CompiledQuery::new(&query) {
+            Ok(query) => query,
+            Err(error) => {
+                self.search = SearchState::failed(error.to_string());
+                return Ok(());
+            }
+        };
+        let matches = match_ranges(&query, &self.text());
+        match keep {
+            Keep::Nothing => {
+                let top = self.view_top(ctx);
+                self.search.set_matches(&self.buffer, matches, Some(top));
+                self.reveal_search_match(ctx);
+            }
+            Keep::Place => self.search.set_matches(&self.buffer, matches, place),
+        }
+        Ok(())
+    }
+
+    fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> Result<()> {
+        // The method of the widget, which its command runs too.
+        Self::search_next(self, ctx, delta)
+    }
+
+    fn search_status(&self) -> SearchStatus {
+        SearchStatus {
+            count: self.search_matches(),
+            position: self.search_position(),
+            pending: false,
+            error: self.search.error().map(str::to_owned),
+        }
     }
 }
 

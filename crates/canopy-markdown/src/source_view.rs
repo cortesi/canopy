@@ -22,9 +22,10 @@ use canopy_widgets::{
         TextPosition, TextRange, ViMode, WrapMode,
     },
     highlight::{self, HighlightSpan},
+    regex_search::CompiledQuery,
 };
 
-use crate::search::{CompiledQuery, SearchLimits, SearchQuery};
+use crate::search::{SearchLimits, whole_lines};
 
 /// Geometry and automatic syntax-work bounds for a source presentation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,10 +81,6 @@ pub enum SourceError {
     InvalidRange,
     /// Exact output would exceed its configured byte budget.
     OutputLimit,
-    /// The query exceeds its configured byte budget.
-    QueryLimit,
-    /// A regular expression failed to compile or match.
-    Regex(String),
 }
 
 impl fmt::Display for SourceError {
@@ -95,8 +92,6 @@ impl fmt::Display for SourceError {
             Self::WrongEpoch => f.write_str("source location belongs to another epoch"),
             Self::InvalidRange => f.write_str("invalid UTF-8 source range"),
             Self::OutputLimit => f.write_str("source copy exceeds the output limit"),
-            Self::QueryLimit => f.write_str("source query exceeds the query limit"),
-            Self::Regex(error) => f.write_str(error),
         }
     }
 }
@@ -727,68 +722,27 @@ impl MarkdownSource {
         self.copy_range(0..self.source.len(), limit)
     }
 
-    /// Prepare bounded matching over raw source lines, independent of
-    /// rendering.
+    /// Find the matches of `query` in the raw lines of `source`, within
+    /// `limits`, independent of rendering.
     pub fn find_matches(
         epoch: u64,
         revision: u64,
         source: &str,
-        query: &SearchQuery,
+        query: &CompiledQuery,
         limits: &SearchLimits,
-    ) -> Result<SourceMatches, SourceError> {
-        if query.text.len() > limits.max_query_bytes {
-            return Err(SourceError::QueryLimit);
-        }
-        let mut result = SourceMatches {
+    ) -> SourceMatches {
+        let lines = whole_lines(source, limits.max_scan_bytes);
+        let mut found = query
+            .matches(lines)
+            .map(|found| found.start + found.bytes.start..found.start + found.bytes.end);
+        let ranges = found.by_ref().take(limits.max_matches).collect();
+        let scanned = query.matcher().is_none() || source.len() <= limits.max_scan_bytes;
+        SourceMatches {
             epoch,
             revision,
-            ranges: Vec::new(),
-            complete: true,
-        };
-        if query.text.is_empty() {
-            return Ok(result);
+            ranges,
+            complete: scanned && found.next().is_none(),
         }
-        let matcher = CompiledQuery::new(query, limits)
-            .map_err(|error| SourceError::Regex(error.to_string()))?;
-        let mut scanned = limits.max_scan_bytes.min(source.len());
-        while !source.is_char_boundary(scanned) {
-            scanned -= 1;
-        }
-        result.complete = scanned == source.len();
-        let mut offset = 0;
-        for line in source[..scanned].split_inclusive('\n') {
-            // A truncated logical line has no known ending within the work
-            // budget, so it cannot safely supply regex end/word context.
-            if !result.complete && !line.ends_with('\n') && offset + line.len() == scanned {
-                break;
-            }
-            let raw = line
-                .strip_suffix('\n')
-                .map(|raw| raw.strip_suffix('\r').unwrap_or(raw))
-                .unwrap_or(line);
-            let mut start = 0;
-            while start < raw.len() {
-                let found = matcher
-                    .find_at(raw, start)
-                    .map_err(|error| SourceError::Regex(error.to_string()))?;
-                let Some(found) = found else { break };
-                if found.is_empty() {
-                    start = found.end + 1;
-                    while start < raw.len() && !raw.is_char_boundary(start) {
-                        start += 1;
-                    }
-                    continue;
-                }
-                if result.ranges.len() == limits.max_matches {
-                    result.complete = false;
-                    return Ok(result);
-                }
-                result.ranges.push(offset + found.start..offset + found.end);
-                start = found.end;
-            }
-            offset += line.len();
-        }
-        Ok(result)
     }
 
     /// Publish precomputed source matches without moving the reader.
@@ -813,7 +767,7 @@ impl MarkdownSource {
             }
             ranges.push(TextRange::new(start, end));
         }
-        self.editor.set_matches_preserving_position(ranges);
+        self.editor.set_matches(ranges);
         self.search_bytes = self
             .editor
             .search_matches()
@@ -821,22 +775,21 @@ impl MarkdownSource {
         Ok(())
     }
     /// Navigate the current match window and reveal the activated result.
-    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) {
+    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> UiResult<()> {
         self.retained_selection = None;
-        self.editor.search_next(ctx, delta);
+        self.editor.search_next(ctx, delta)
     }
     /// Activate an explicit zero-based result without depending on Editor's
     /// retained match cursor. Out-of-range indices are ignored.
-    pub fn activate_match(&mut self, ctx: &mut dyn Context, index: usize) {
+    pub fn activate_match(&mut self, ctx: &mut dyn Context, index: usize) -> UiResult<()> {
         if index >= self.editor.search_matches() {
-            return;
+            return Ok(());
         }
         let current = self.editor.search_position().saturating_sub(1);
         let Ok(delta) = i32::try_from(index as i64 - current as i64) else {
-            return;
+            return Ok(());
         };
-        self.retained_selection = None;
-        self.editor.search_next(ctx, delta);
+        self.search_next(ctx, delta)
     }
     /// Return the stored match count.
     pub fn search_matches(&self) -> usize {
@@ -847,9 +800,9 @@ impl MarkdownSource {
         self.editor.search_position()
     }
     /// Clear stored search results without moving the reader.
-    pub fn clear_search(&mut self, ctx: &mut dyn Context) {
+    pub fn clear_search(&mut self, ctx: &mut dyn Context) -> UiResult<()> {
         self.search_bytes = 0;
-        self.editor.clear_search(ctx);
+        self.editor.clear_search(ctx)
     }
 
     /// Request preparation at a newly allocated width, or withdraw the request
@@ -963,15 +916,18 @@ mod tests {
     use canopy::{layout::ScrollOp, testing::harness::Harness};
     #[cfg(feature = "syntax")]
     use canopy_widgets::highlight::SpanStyle;
+    use canopy_widgets::regex_search::SearchQuery;
 
     use super::*;
-    use crate::search::{SearchCase, SearchMode};
 
-    fn literal(text: &str) -> SearchQuery {
-        SearchQuery {
-            text: text.into(),
-            ..SearchQuery::default()
-        }
+    /// Compile the query for `text` as it stands.
+    fn literal(text: &str) -> CompiledQuery {
+        CompiledQuery::new(&SearchQuery::literal(text)).unwrap()
+    }
+
+    /// Compile the query for the expression `text`.
+    fn regex(text: &str) -> CompiledQuery {
+        CompiledQuery::new(&SearchQuery::regex(text)).unwrap()
     }
 
     fn prepared(epoch: u64, revision: u64, text: &str) -> PreparedSource {
@@ -1211,53 +1167,38 @@ mod tests {
     #[test]
     fn bounded_search_uses_raw_source_smart_case_and_skips_empty_matches() {
         let source = "[Link](DEST)\r\nDest destination\n";
-        let mut query = SearchQuery {
-            text: "dest".into(),
-            mode: SearchMode::Regex,
-            case: SearchCase::Smart,
-        };
+        let query = regex("dest");
         let mut limits = SearchLimits::default();
-        let found = MarkdownSource::find_matches(1, 2, source, &query, &limits).unwrap();
+        let found = MarkdownSource::find_matches(1, 2, source, &query, &limits);
         assert_eq!(found.ranges.len(), 3);
         assert!(found.complete);
+        limits.max_matches = 3;
+        let found = MarkdownSource::find_matches(1, 2, source, &query, &limits);
+        assert!(found.complete, "a store that is just full holds them all");
         limits.max_matches = 1;
-        let found = MarkdownSource::find_matches(1, 2, source, &query, &limits).unwrap();
+        let found = MarkdownSource::find_matches(1, 2, source, &query, &limits);
         assert_eq!(found.ranges, vec![7..11]);
         assert!(!found.complete);
-        query.text = "x*".into();
-        assert!(
-            MarkdownSource::find_matches(1, 2, source, &query, &limits)
-                .unwrap()
-                .ranges
-                .is_empty()
-        );
-        query.text = "(".into();
-        assert!(matches!(
-            MarkdownSource::find_matches(1, 2, source, &query, &limits),
-            Err(SourceError::Regex(_))
-        ));
+        let found = MarkdownSource::find_matches(1, 2, source, &regex("x*"), &limits);
+        assert!(found.ranges.is_empty());
     }
 
     #[test]
     fn scan_cutoff_does_not_invent_regex_endings() {
         for pattern in ["foo$", r"foo\b"] {
-            let query = SearchQuery {
-                text: pattern.into(),
-                mode: SearchMode::Regex,
-                ..SearchQuery::default()
-            };
+            let query = regex(pattern);
             let limits = SearchLimits {
                 max_scan_bytes: 3,
                 ..SearchLimits::default()
             };
-            let found = MarkdownSource::find_matches(1, 0, "foobar", &query, &limits).unwrap();
+            let found = MarkdownSource::find_matches(1, 0, "foobar", &query, &limits);
             assert!(found.ranges.is_empty());
             assert!(!found.complete);
             let limits = SearchLimits {
                 max_scan_bytes: 7,
                 ..limits
             };
-            let found = MarkdownSource::find_matches(1, 0, "foo\nfoobar", &query, &limits).unwrap();
+            let found = MarkdownSource::find_matches(1, 0, "foo\nfoobar", &query, &limits);
             assert_eq!(found.ranges, vec![0..3]);
             assert!(!found.complete);
         }
@@ -1301,8 +1242,7 @@ mod tests {
         let mut source = MarkdownSource::from_prepared(wrapped);
         assert_eq!(source.derived_bytes(), prepared_bytes);
         let found =
-            MarkdownSource::find_matches(1, 0, &text, &literal("word"), &SearchLimits::default())
-                .unwrap();
+            MarkdownSource::find_matches(1, 0, &text, &literal("word"), &SearchLimits::default());
         source.publish_matches(found).unwrap();
         assert!(source.derived_bytes() > prepared_bytes);
         assert!(Arc::ptr_eq(&source.source_text(), &text));
@@ -1318,16 +1258,14 @@ mod tests {
     fn explicit_match_activation_reveals_its_prepared_content_point() {
         let text = format!("{}needle\n", "filler\n".repeat(30));
         let found =
-            MarkdownSource::find_matches(1, 0, &text, &literal("needle"), &SearchLimits::default())
-                .unwrap();
+            MarkdownSource::find_matches(1, 0, &text, &literal("needle"), &SearchLimits::default());
         let source = MarkdownSource::from_prepared(prepared(1, 0, &text));
         let mut harness = Harness::builder(source).size(12, 4).build().unwrap();
         harness
             .with_root_widget_context(|source: &mut MarkdownSource, ctx| {
                 source.publish_matches(found).unwrap();
                 assert_eq!(ctx.view().scroll.y, 0);
-                source.activate_match(ctx, 0);
-                Ok(())
+                source.activate_match(ctx, 0)
             })
             .unwrap();
         harness.render().unwrap();

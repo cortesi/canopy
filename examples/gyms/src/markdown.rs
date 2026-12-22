@@ -12,7 +12,11 @@ use canopy_markdown::{
     host::{HostAction, HostOutcome, HostReply, HostRequest, Resource, ResourceKind},
     presentation::GlyphPreset,
 };
-use canopy_widgets::{Text, image};
+use canopy_widgets::{
+    Text, image,
+    regex_search::SearchQuery,
+    view_search::{Keep, Searchable},
+};
 
 use crate::{fixed_row, flex_row};
 
@@ -428,7 +432,9 @@ impl MarkdownGym {
     #[command]
     /// Search the active readable projection with a literal query.
     pub fn search(&self, ctx: &mut dyn Context, query: String) -> Result<()> {
-        reader(ctx, |md, ctx| md.set_search(ctx, query, false))
+        reader(ctx, |md, ctx| {
+            md.set_search(ctx, SearchQuery::literal(query), Keep::Nothing)
+        })
     }
     #[command]
     /// Enter the block cursor through the public controller.

@@ -75,6 +75,18 @@ mod tests {
     }
 
     #[test]
+    fn the_file_of_a_first_run_acts_as_no_file() -> AnyResult<()> {
+        const BINDINGS: &str = "return canopy.bindings()";
+        let root = tempfile::tempdir()?;
+        let home = ConfigHome::new(root.path());
+        let without = app(&[], Some(&home))?.canopy.eval_script(BINDINGS)?;
+        assert!(home.write_stub("todo --default-config")?);
+        let with = app(&[], Some(&home))?.canopy.eval_script(BINDINGS)?;
+        assert_eq!(with, without);
+        Ok(())
+    }
+
+    #[test]
     fn a_run_without_a_config_home_keeps_no_file() -> AnyResult<()> {
         let mut harness = app(&["first", "second"], None)?;
         assert_eq!(

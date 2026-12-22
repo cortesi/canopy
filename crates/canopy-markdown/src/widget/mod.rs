@@ -31,9 +31,10 @@ use canopy_widgets::{
     Confirm, Container, Editor, SearchBar, TableView, copied_notice,
     editor::{LineNumbers, WrapMode},
     mosaic::{Tier, tier_for},
+    regex_search::SearchQuery,
     scrollbar::Scrollbar,
     table::{self, CellKey, PreparedTable, TableLayoutOptions, TableOverlay},
-    view_search,
+    view_search::{self, Keep, SearchStatus, Searchable},
 };
 
 use self::{
@@ -55,7 +56,7 @@ use crate::{
     },
     inspector::{Inspector, InspectorContent, InspectorEvent, InspectorHandle, InspectorOptions},
     presentation::GeometryKey,
-    search::{SearchAddress, SearchCase, SearchLimits, SearchMatch, SearchMode, SearchQuery},
+    search::{SearchAddress, SearchLimits, SearchMatch},
     source_store::{Lifecycle, SourceSnapshot, SourceStore},
     source_view::{MarkdownSource, SourceAnchor, SourceOptions},
     surface::{Focus, Interaction, Pending, PendingMark, RenderedSurface, SurfaceState, at_tail},
@@ -1220,48 +1221,10 @@ impl Markdown {
         self.restoring = true;
         Ok(())
     }
-    /// Retain a literal or fh-compatible smart-case regex query.
-    ///
-    /// Once the Rendered matches publish, the first match at or below the
-    /// top of the view becomes current and the reader reveals it, as a text
-    /// view does. Reader navigation before then, a followed tail, or
-    /// [`Self::keep_search_position`] leaves the reader where it is. Then no
-    /// match is current until the next step, except the one that a kept
-    /// position names.
-    pub fn set_search(&mut self, ctx: &mut dyn Context, query: String, regex: bool) -> Result<()> {
-        if query.len() > self.options.query_limit {
-            return Err(invalid("Search query exceeds the configured limit"));
-        }
-        self.query = SearchQuery {
-            text: query,
-            mode: if regex {
-                SearchMode::Regex
-            } else {
-                SearchMode::Literal
-            },
-            case: if regex {
-                SearchCase::Smart
-            } else {
-                SearchCase::Sensitive
-            },
-        };
-        self.matches.requery();
-        self.query_generation += 1;
-        self.shared.borrow_mut().search_reveal = !self.query.text.is_empty();
-        self.clear_search_overlay();
-        if let Some(node) = self.nodes.as_ref().and_then(|nodes| nodes.source) {
-            ctx.with_widget_mut(node, |source: &mut MarkdownSource, ctx| {
-                source.clear_search(ctx);
-                Ok(())
-            })?;
-        }
-        self.submission.invalidate();
-        self.schedule(ctx, true)
-    }
     /// Edit the built-in search field using literal matching.
     #[command]
     pub fn search_changed(&mut self, ctx: &mut dyn Context, query: String) -> Result<()> {
-        self.set_search(ctx, query, false)
+        self.set_search(ctx, SearchQuery::literal(query), Keep::Nothing)
     }
     /// Show the built-in search field, retaining the current query.
     #[command]
@@ -1290,7 +1253,7 @@ impl Markdown {
     /// Drop the query and close the built-in field.
     #[command]
     pub fn clear_search(&mut self, ctx: &mut dyn Context) -> Result<()> {
-        self.set_search(ctx, String::new(), false)?;
+        self.set_search(ctx, SearchQuery::default(), Keep::Nothing)?;
         if let Some(nodes) = &self.nodes {
             ctx.with_widget_mut(nodes.search, |bar: &mut SearchBar, ctx| bar.close(ctx))?;
         }
@@ -1326,7 +1289,7 @@ impl Markdown {
     }
     /// Cancel the reveal that the held query's next matches would make, as
     /// when a host reloads the document and restores its own position. Call
-    /// it after [`Self::set_search`], which drops a kept place.
+    /// it after a search of another query, which drops a kept place.
     ///
     /// The match at `place`, which [`Self::search_place`] gave before the
     /// reload, is the match of that rank among those at its byte, or else
@@ -1375,8 +1338,7 @@ impl Markdown {
             self.matches.set_current(Some(next));
             if let Some(node) = self.navigation_node() {
                 ctx.with_widget_mut(node, |source: &mut MarkdownSource, ctx| {
-                    source.activate_match(ctx, next);
-                    Ok(())
+                    source.activate_match(ctx, next)
                 })?;
             }
         } else {
@@ -2234,9 +2196,8 @@ impl Markdown {
             query: self.query.clone(),
             generation: self.query_generation,
             limits: SearchLimits {
-                max_query_bytes: self.options.query_limit,
-                max_matches: self.options.search_limit,
                 max_scan_bytes: self.options.source_limit,
+                ..SearchLimits::default()
             },
         });
         let previous_source = self
@@ -3383,6 +3344,59 @@ impl Display for ActionStatus {
 /// `markdown.default_bindings()`, or replaces with its own.
 const DEFAULT_BINDINGS: &str = include_str!("bindings.luau");
 
+/// The reader holds its query, and searches each new text and each view that
+/// it switches to by itself. A worker finds the matches, so a search is pending
+/// until they publish, and a query that cannot run shows its error then.
+impl Searchable for Markdown {
+    /// Search for `query` in the readable text in Rendered, and in the Markdown
+    /// text in Source.
+    ///
+    /// - With [`Keep::Nothing`] in Rendered, the first match becomes current
+    ///   and the reader reveals it once the matches publish. Reader navigation
+    ///   before then, or a followed tail, leaves the reader where it is, and no
+    ///   match current.
+    /// - With [`Keep::Place`], the query that the reader holds changes nothing,
+    ///   as the reader searches by itself.
+    /// - Source keeps no place and does not move, so no match is current until
+    ///   the next step, whatever `keep` says.
+    fn set_search(&mut self, ctx: &mut dyn Context, query: SearchQuery, keep: Keep) -> Result<()> {
+        let kept = keep == Keep::Place && !query.text.is_empty();
+        if kept && query == self.query {
+            return Ok(());
+        }
+        let place = self.search_place().or(self.matches.kept());
+        self.query = query;
+        self.matches.requery();
+        self.query_generation += 1;
+        self.shared.borrow_mut().search_reveal = !self.query.text.is_empty();
+        self.clear_search_overlay();
+        if let Some(node) = self.nodes.as_ref().and_then(|nodes| nodes.source) {
+            ctx.with_widget_mut(node, |source: &mut MarkdownSource, ctx| {
+                source.clear_search(ctx)
+            })?;
+        }
+        if kept {
+            self.keep_search_position(place);
+        }
+        self.submission.invalidate();
+        self.schedule(ctx, true)
+    }
+
+    fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> Result<()> {
+        // The method of the widget, which its command runs too.
+        Self::search_next(self, ctx, delta)
+    }
+
+    fn search_status(&self) -> SearchStatus {
+        SearchStatus {
+            count: self.search_matches(),
+            position: self.search_position(),
+            pending: self.search_pending(),
+            error: self.search_error().map(str::to_owned),
+        }
+    }
+}
+
 impl Register for Markdown {
     fn register(setup: &mut Setup) -> Result<()> {
         setup.add_commands::<Self>()?;
@@ -3390,6 +3404,7 @@ impl Register for Markdown {
         Inspector::register(setup)?;
         TableView::register(setup)?;
         Confirm::register(setup)?;
+        SearchBar::register(setup)?;
         crate::register_styles(setup);
         for (name, description) in [
             (ACTIVATE, "Inspect the selected Rendered object"),
@@ -3479,6 +3494,8 @@ mod submission;
 mod cursor_tests;
 #[cfg(test)]
 mod edit_props;
+#[cfg(test)]
+mod search_tests;
 #[cfg(test)]
 mod slot_tests;
 #[cfg(test)]

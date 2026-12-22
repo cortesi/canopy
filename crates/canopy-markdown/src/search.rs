@@ -1,49 +1,17 @@
-//! Bounded, line-local matching shared by source and readable projections.
-use std::{error::Error as StdError, fmt, iter, ops::Range};
+//! Bounded scans for the matches of a query, shared by source and readable
+//! projections.
+use std::{iter, ops::Range};
 
-use grep_matcher::Matcher as _;
-use grep_regex::{RegexMatcher, RegexMatcherBuilder};
+use canopy_widgets::regex_search::CompiledQuery;
 
 use crate::{
     document::{BlockKind, DocumentSnapshot, UnitKind},
     source_store::SourceSnapshot,
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-/// How a query interprets its text.
-pub enum SearchMode {
-    #[default]
-    /// Match the query as literal text.
-    Literal,
-    /// Use the same ripgrep regular-expression syntax as fh.
-    Regex,
-}
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-/// Case sensitivity shared by Source and Rendered search.
-pub enum SearchCase {
-    #[default]
-    /// Match case exactly.
-    Sensitive,
-    /// Ignore letter case.
-    Insensitive,
-    /// Match case only when the expression contains literal uppercase letters.
-    Smart,
-}
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-/// A retained query with explicit matching semantics.
-pub struct SearchQuery {
-    /// Readable text, excluding generated terminal decoration.
-    pub text: String,
-    /// Literal or regular-expression matching.
-    pub mode: SearchMode,
-    /// Explicit case-sensitivity policy.
-    pub case: SearchCase,
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-/// Bounds on query compilation, scanned bytes, and result storage.
+/// Bounds on scanned bytes and result storage.
 pub struct SearchLimits {
-    /// Maximum UTF-8 query size before compilation.
-    pub max_query_bytes: usize,
     /// Maximum stored match records; covered matches are still counted.
     pub max_matches: usize,
     /// Maximum source or readable bytes examined in this run.
@@ -52,103 +20,26 @@ pub struct SearchLimits {
 impl Default for SearchLimits {
     fn default() -> Self {
         Self {
-            max_query_bytes: 4096,
             max_matches: 10_000,
             max_scan_bytes: 16 * 1024 * 1024,
         }
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
-/// A query validation, compilation, or matching diagnostic.
-pub struct SearchError(
-    /// Human-readable diagnostic retained with the query.
-    pub String,
-);
-impl fmt::Display for SearchError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+/// Return the lines of `text` that a scan of at most `budget` bytes holds
+/// whole.
+///
+/// The budget can end inside a line. Where that line ends is then unknown, and
+/// a match of its start could take the end of the budget for the end of a line
+/// or of a word, so the line does not count.
+pub(crate) fn whole_lines(text: &str, budget: usize) -> &str {
+    if text.len() <= budget {
+        return text;
     }
-}
-impl StdError for SearchError {}
-
-/// A compiled line-local matcher reusable across source revisions.
-pub struct CompiledQuery {
-    /// The compiled expression, absent for an empty query.
-    matcher: Option<RegexMatcher>,
-}
-impl CompiledQuery {
-    /// Return the next match whose endpoints preserve UTF-8 boundaries.
-    pub(crate) fn find_at(
-        &self,
-        text: &str,
-        start: usize,
-    ) -> Result<Option<Range<usize>>, SearchError> {
-        let Some(matcher) = &self.matcher else {
-            return Ok(None);
-        };
-        let mut at = start;
-        while at <= text.len() {
-            while at < text.len() && !text.is_char_boundary(at) {
-                at += 1;
-            }
-            let Some(found) = matcher
-                .find_at(text.as_bytes(), at)
-                .map_err(|error| SearchError(error.to_string()))?
-            else {
-                return Ok(None);
-            };
-            if text.is_char_boundary(found.start()) && text.is_char_boundary(found.end()) {
-                return Ok(Some(found.start()..found.end()));
-            }
-            at = found.start().saturating_add(1);
-        }
-        Ok(None)
-    }
-
-    /// Compile one bounded query; reject multiline text and invalid regex.
-    pub fn new(query: &SearchQuery, limits: &SearchLimits) -> Result<Self, SearchError> {
-        if query.text.len() > limits.max_query_bytes {
-            return Err(SearchError(format!(
-                "Query exceeds {} bytes",
-                limits.max_query_bytes
-            )));
-        }
-        if query.text.contains(['\n', '\r']) {
-            return Err(SearchError("Multiline queries are not supported".into()));
-        }
-        if query.text.is_empty() {
-            return Ok(Self { matcher: None });
-        }
-        let pattern = if query.mode == SearchMode::Literal {
-            escape_regex(&query.text)
-        } else {
-            query.text.clone()
-        };
-        let mut builder = RegexMatcherBuilder::new();
-        builder
-            .case_insensitive(query.case == SearchCase::Insensitive)
-            .case_smart(query.case == SearchCase::Smart);
-        let matcher = builder
-            .build(&pattern)
-            .map_err(|error| SearchError(error.to_string()))?;
-        Ok(Self {
-            matcher: Some(matcher),
-        })
-    }
-}
-/// Escape literal query characters using the shared regex syntax.
-fn escape_regex(text: &str) -> String {
-    let mut out = String::new();
-    for c in text.chars() {
-        if matches!(
-            c,
-            '.' | '+' | '*' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '^' | '$' | '|' | '\\'
-        ) {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
+    let end = text.as_bytes()[..budget]
+        .iter()
+        .rposition(|&byte| byte == b'\n')
+        .map_or(0, |at| at + 1);
+    &text[..end]
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// The readable location containing one search match.
@@ -258,96 +149,50 @@ impl<'a> Run<'a> {
             },
         }
     }
-    /// Match one already charged logical line and retain exact source mapping
-    /// when known. Returns false when matching fails.
-    fn line(
-        &mut self,
-        line: &str,
-        address: &SearchAddress,
-        offset: usize,
-        source_start: Option<usize>,
-    ) -> bool {
-        let mut at = 0;
-        // Stored matches advance one character cursor, so their columns cost
-        // linear time per line rather than a rescan from the line start.
-        let (mut column_byte, mut column) = (0, 0);
-        while at <= line.len() {
-            let found = match self.query.find_at(line, at) {
-                Ok(Some(found)) => found,
-                Ok(None) => break,
-                Err(_) => {
-                    self.result.coverage_complete = false;
-                    return false;
-                }
-            };
-            if found.start == found.end {
-                if found.end == line.len() {
-                    break;
-                }
-                at = found.end + line[found.end..].chars().next().map_or(1, char::len_utf8);
-                continue;
-            }
-            self.result.count += 1;
-            if self.result.matches.len() < self.limits.max_matches {
-                let start = column + line[column_byte..found.start].chars().count();
-                let end = start + line[found.start..found.end].chars().count();
-                (column_byte, column) = (found.end, end);
-                self.result.matches.push(SearchMatch {
-                    address: address.clone(),
-                    source_range: source_start.map(|base| base + found.start..base + found.end),
-                    range: offset + found.start..offset + found.end,
-                    char_range: start..end,
-                });
-            } else {
-                self.result.storage_limited = true;
-            }
-            at = found.end;
-        }
-        true
-    }
-    /// Scan line-local matches while charging separators to the byte budget.
+    /// Scan the lines of `text`, and charge the bytes that it takes of the
+    /// budget. Return false once the budget is spent.
     fn lines(
         &mut self,
         text: &str,
-        mut address: impl FnMut(usize) -> SearchAddress,
+        address: impl Fn(usize) -> SearchAddress,
         unit_offsets: bool,
         source_base: Option<usize>,
     ) -> bool {
-        if self.query.matcher.is_none() {
+        if self.query.matcher().is_none() {
             return true;
         }
-        let remaining = self
+        let budget = self
             .limits
             .max_scan_bytes
             .saturating_sub(self.result.scanned_bytes);
-        let mut end = text.len().min(remaining);
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        let truncated = end < text.len();
-        let mut offset = 0;
-        for (index, raw) in text[..end].split('\n').enumerate() {
-            // Every piece lies within `end`, so charging it and its preceding
-            // newline never exceeds the remaining budget.
-            self.result.scanned_bytes += raw.len() + usize::from(index > 0);
-            // A budget boundary is not an actual line ending. Matching its
-            // prefix would invent `$` and word-boundary matches. Do not scan
-            // beyond the budget to find the rest of this logical line.
-            if truncated && offset + raw.len() == end {
-                self.result.coverage_complete = false;
-                return false;
+        // One cursor runs along each line, so the columns of the stored matches
+        // cost one pass over it.
+        let (mut line, mut byte, mut column) = (0, 0, 0);
+        for found in self.query.matches(whole_lines(text, budget)) {
+            self.result.count += 1;
+            if self.result.matches.len() == self.limits.max_matches {
+                self.result.storage_limited = true;
+                continue;
             }
-            if !self.line(
-                raw.strip_suffix('\r').unwrap_or(raw),
-                &address(index),
-                if unit_offsets { offset } else { 0 },
-                source_base.map(|base| base + offset),
-            ) {
-                return false;
+            if found.index != line {
+                (line, byte, column) = (found.index, 0, 0);
             }
-            offset += raw.len() + 1;
+            let Range { start, end } = found.bytes;
+            let first = column + found.line[byte..start].chars().count();
+            let last = first + found.line[start..end].chars().count();
+            (byte, column) = (end, last);
+            let offset = if unit_offsets { found.start } else { 0 };
+            self.result.matches.push(SearchMatch {
+                source_range: source_base
+                    .map(|base| base + found.start + start..base + found.start + end),
+                address: address(line),
+                range: offset + start..offset + end,
+                char_range: first..last,
+            });
         }
-        true
+        self.result.scanned_bytes += text.floor_char_boundary(budget);
+        self.result.coverage_complete = text.len() <= budget;
+        self.result.coverage_complete
     }
 }
 /// Search readable units, code lines, and table cells independently.
@@ -422,43 +267,115 @@ pub fn search_document(
 
 #[cfg(test)]
 mod tests {
+    use canopy_widgets::{
+        editor::{TextPosition, TextRange},
+        regex_search::{SearchCase, SearchMode, SearchQuery, match_ranges},
+    };
+
     use super::*;
-    use crate::{document::parse_document, source_store::SourceStore, source_view::MarkdownSource};
-    fn results(pattern: &str, mode: SearchMode, case: SearchCase, text: &str) -> SearchResults {
-        let limits = SearchLimits::default();
-        let query = CompiledQuery::new(
-            &SearchQuery {
-                text: pattern.into(),
-                mode,
-                case,
-            },
-            &limits,
-        )
-        .unwrap();
+    use crate::{
+        document::parse_document, source_store::SourceStore, source_view::MarkdownSource,
+        units::range_of,
+    };
+
+    /// Compile `query`, which must run.
+    fn compiled(query: &SearchQuery) -> CompiledQuery {
+        CompiledQuery::new(query).unwrap()
+    }
+    /// The Rendered matches of `query` in `text`.
+    fn rendered(query: &CompiledQuery, text: &str, limits: &SearchLimits) -> SearchResults {
         let source = SourceStore::complete(text).unwrap().snapshot();
         search_document(
             &parse_document(&source, &Default::default(), None),
-            &query,
+            query,
             7,
-            &limits,
+            limits,
         )
+    }
+    fn results(pattern: &str, mode: SearchMode, case: SearchCase, text: &str) -> SearchResults {
+        let query = compiled(&SearchQuery {
+            text: pattern.into(),
+            mode,
+            case,
+        });
+        rendered(&query, text, &SearchLimits::default())
     }
     /// Raw-source ranges found by the Source projection's matcher.
     fn source_ranges(source: &SourceSnapshot, text: &str) -> Vec<Range<usize>> {
-        let query = SearchQuery {
-            text: text.into(),
-            ..Default::default()
-        };
         MarkdownSource::find_matches(
             source.epoch,
             source.revision,
             &source.text(),
-            &query,
+            &compiled(&SearchQuery::literal(text)),
             &SearchLimits::default(),
         )
-        .unwrap()
         .ranges
     }
+
+    #[test]
+    fn both_views_match_as_text_does() {
+        let cased = "needle Needle NEEDLE";
+        for (query, text) in [
+            (SearchQuery::default(), "abc"),
+            (SearchQuery::literal("a.b"), "a.b axb"),
+            (SearchQuery::regex("a.b"), "a.b axb"),
+            (SearchQuery::literal("needle"), cased),
+            (SearchQuery::regex("needle"), cased),
+            (SearchQuery::regex("Needle"), cased),
+            (
+                SearchQuery {
+                    case: SearchCase::Insensitive,
+                    ..SearchQuery::literal("needle")
+                },
+                cased,
+            ),
+            (SearchQuery::regex("x$"), "x\r\nax\r\nxa"),
+            (SearchQuery::regex("x*"), "axx終x\nab"),
+            (SearchQuery::regex("é+"), "終éé é"),
+            (SearchQuery::literal("e\u{301}"), "e e\u{301}"),
+        ] {
+            let compiled = compiled(&query);
+            let expected = match_ranges(&compiled, text);
+            assert_eq!(expected.is_empty(), query.text.is_empty(), "{query:?}");
+            let limits = SearchLimits::default();
+            let source = MarkdownSource::find_matches(1, 1, text, &compiled, &limits)
+                .ranges
+                .iter()
+                .map(|bytes| range_of(text, bytes))
+                .collect::<Vec<_>>();
+            assert_eq!(source, expected, "{query:?} in the source");
+            // A code card shows the lines of the text as they are.
+            let card = rendered(&compiled, &format!("```\n{text}\n```\n"), &limits)
+                .matches
+                .into_iter()
+                .map(|found| {
+                    let SearchAddress::CodeLine { line, .. } = found.address else {
+                        panic!("a match outside the code: {found:?}");
+                    };
+                    let at = |column| TextPosition::new(line, column);
+                    TextRange::new(at(found.char_range.start), at(found.char_range.end))
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(card, expected, "{query:?} in a code card");
+        }
+    }
+
+    #[test]
+    fn a_budget_holds_whole_lines() {
+        for (budget, whole) in [
+            (0, ""),
+            (2, ""),
+            (3, ""),
+            (4, "foo\n"),
+            (6, "foo\n"),
+            (8, "foo\n"),
+            (9, "foo\né終"),
+            (99, "foo\né終"),
+        ] {
+            assert_eq!(whole_lines("foo\né終", budget), whole, "{budget}");
+        }
+    }
+
     #[test]
     fn literal_regex_and_smart_case_share_line_matching() {
         assert_eq!(
@@ -505,45 +422,14 @@ mod tests {
         assert_eq!(columns, vec![1..2, 3..4, 7..8]);
     }
     #[test]
-    fn invalid_multiline_and_limits_are_explicit() {
+    fn a_spent_budget_and_a_full_store_are_explicit() {
         let limits = SearchLimits {
-            max_query_bytes: 4,
             max_matches: 1,
             max_scan_bytes: 5,
         };
-        assert!(
-            CompiledQuery::new(
-                &SearchQuery {
-                    text: "(".into(),
-                    mode: SearchMode::Regex,
-                    case: SearchCase::Smart
-                },
-                &limits
-            )
-            .is_err()
-        );
-        assert!(
-            CompiledQuery::new(
-                &SearchQuery {
-                    text: "a\nb".into(),
-                    ..Default::default()
-                },
-                &limits
-            )
-            .is_err()
-        );
-        let query = CompiledQuery::new(
-            &SearchQuery {
-                text: "a".into(),
-                ..Default::default()
-            },
-            &limits,
-        )
-        .unwrap();
+        let query = compiled(&SearchQuery::literal("a"));
         // The second paragraph is cut by the scan budget.
-        let source = SourceStore::complete("aaaa\n\nxy").unwrap().snapshot();
-        let document = parse_document(&source, &Default::default(), None);
-        let result = search_document(&document, &query, 1, &limits);
+        let result = rendered(&query, "aaaa\n\nxy", &limits);
         assert_eq!(result.count, 4);
         assert_eq!(result.matches.len(), 1);
         assert!(!result.coverage_complete);
@@ -557,18 +443,8 @@ mod tests {
                 max_scan_bytes: 3,
                 ..Default::default()
             };
-            let query = CompiledQuery::new(
-                &SearchQuery {
-                    text: pattern.into(),
-                    mode: SearchMode::Regex,
-                    ..Default::default()
-                },
-                &limits,
-            )
-            .unwrap();
-            let source = SourceStore::complete("foobar").unwrap().snapshot();
-            let document = parse_document(&source, &Default::default(), None);
-            let result = search_document(&document, &query, 1, &limits);
+            let query = compiled(&SearchQuery::regex(pattern));
+            let result = rendered(&query, "foobar", &limits);
             assert_eq!(result.count, 0);
             assert!(result.matches.is_empty());
             assert!(!result.coverage_complete);
@@ -584,14 +460,7 @@ mod tests {
         .snapshot();
         let doc = parse_document(&source, &Default::default(), None);
         let limits = SearchLimits::default();
-        let query = CompiledQuery::new(
-            &SearchQuery {
-                text: "x".into(),
-                ..Default::default()
-            },
-            &limits,
-        )
-        .unwrap();
+        let query = compiled(&SearchQuery::literal("x"));
         let result = search_document(&doc, &query, 9, &limits);
         assert_eq!(result.count, 3);
         assert!(matches!(
@@ -609,14 +478,7 @@ mod tests {
             result.matches[2].address,
             SearchAddress::CodeLine { line: 1, .. }
         ));
-        let query = CompiledQuery::new(
-            &SearchQuery {
-                text: "secret".into(),
-                ..Default::default()
-            },
-            &limits,
-        )
-        .unwrap();
+        let query = compiled(&SearchQuery::literal("secret"));
         assert_eq!(search_document(&doc, &query, 9, &limits).count, 0);
         assert_eq!(source_ranges(&source, "secret").len(), 1);
     }
@@ -627,14 +489,7 @@ mod tests {
             .snapshot();
         let document = parse_document(&source, &Default::default(), None);
         let limits = SearchLimits::default();
-        let query = CompiledQuery::new(
-            &SearchQuery {
-                text: "needle".into(),
-                ..Default::default()
-            },
-            &limits,
-        )
-        .unwrap();
+        let query = compiled(&SearchQuery::literal("needle"));
         let result = search_document(&document, &query, 1, &limits);
         assert_eq!(result.matches.len(), 1);
         assert_eq!(result.matches[0].source_range, Some(15..21));

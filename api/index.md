@@ -34,7 +34,7 @@ Canopy: A terminal UI library.
 - Workspace dependencies: canopy-derive, canopy-geom
 - Workspace dependents: canopy (dev), canopy-derive (dev), canopy-markdown, canopy-mcp, canopy-options, canopy-widgets, canopyctl, gyms, hello, mosaic-score, todo
 - Unnameable: crate::core::commands::sealed::Inject, crate::core::context::sealed::Context, crate::core::context::sealed::ViewContext, crate::core::world::scope::CoreOwner
-- Items: 797
+- Items: 798
 - Exposes: canopy-geom, futures-channel, ruau, ruau-declaration, schemars, serde_core, serde_json
 
 ## canopy-mcp
@@ -45,7 +45,7 @@ MCP and smoke-test helpers for canopy applications.
 - Declared features: clap
 - Workspace dependencies: canopy
 - Workspace dependents: canopy-term, canopyctl, gyms, hello, todo
-- Items: 63
+- Items: 64
 - Exposes: canopy, clap_builder, ruau-script-api, schemars, serde_core, serde_json, tmcp
 
 ## canopy-mosaic
@@ -97,7 +97,7 @@ Built-in widgets for canopy applications.
 - Declared features: default, devtools, graphics, syntax, terminal-widget
 - Workspace dependencies: canopy, canopy-mosaic, canopy-xmark (optional)
 - Workspace dependents: canopy-markdown, canopy-options, gyms, hello, todo
-- Items: 1310
+- Items: 1338
 - Exposes: canopy, canopy-mosaic, grep-regex, image, syntect
 
 ## canopy-markdown
@@ -108,7 +108,7 @@ Interactive Markdown reading and exact source viewing for Canopy.
 - Declared features: default, syntax, testing
 - Workspace dependencies: canopy, canopy-widgets, canopy-xmark
 - Workspace dependents: gyms
-- Items: 434
+- Items: 427
 - Exposes: canopy, canopy-widgets, canopy-xmark
 
 ## canopy-options

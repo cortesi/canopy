@@ -8,6 +8,7 @@ description = "Run, automate, and smoke-test Canopy applications"
 
 [dependencies]
 anyhow.workspace = true
+base64.workspace = true
 canopy.workspace = true
 canopy-mcp.workspace = true
 canopy-mosaic.workspace = true

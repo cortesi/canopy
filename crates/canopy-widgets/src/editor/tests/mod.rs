@@ -28,10 +28,10 @@ use crate::{
     click::DEFAULT_THRESHOLD,
     editor::{EditMode, EditorConfig, Interaction, LineNumbers, MARK_STYLE, WrapMode},
     highlight::{HighlightSpan, Highlighter},
-    regex_search::{match_ranges, smart_matcher},
+    regex_search::SearchQuery,
     scrollbar::ScrollbarGlyphs,
     text_buffer::{Selection, TextPosition, TextRange},
-    view_search,
+    view_search::{self, Keep, Searchable},
 };
 
 /// Keys in Vim notation, and the application that runs them.
@@ -2170,12 +2170,12 @@ fn a_span_with_a_path_takes_the_theme_where_it_paints() {
 /// current position, and top display row.
 fn run_search(
     harness: &mut Harness,
-    operation: impl FnOnce(&mut Editor, &mut dyn Context),
+    operation: impl FnOnce(&mut Editor, &mut dyn Context) -> Result<()>,
 ) -> (usize, usize, u32) {
     let (matches, position) = harness
         .with_root_widget_context(|_root: &mut EditorHost, ctx| {
             ctx.with_slot::<EditorSlot, _>(ctx.node_id(), |editor, ctx| {
-                operation(editor, ctx);
+                operation(editor, ctx)?;
                 Ok((editor.search_matches(), editor.search_position()))
             })
         })
@@ -2296,6 +2296,7 @@ fn search_command_uses_smart_case_and_scrolls_to_matches() {
 
     let (matches, position, top) = run_search(&mut harness, |editor, ctx| {
         editor.search(ctx, "target".into());
+        Ok(())
     });
     assert_eq!(matches, 5, "a lowercase query ignores case");
     assert_eq!(position, 1);
@@ -2312,6 +2313,7 @@ fn search_command_uses_smart_case_and_scrolls_to_matches() {
 
     let (matches, position, _) = run_search(&mut harness, |editor, ctx| {
         editor.search(ctx, "Target".into());
+        Ok(())
     });
     assert_eq!(matches, 4, "an uppercase letter makes the query match case");
     assert_eq!(
@@ -2342,37 +2344,26 @@ fn revealed_search_match_sits_near_the_middle_of_the_view() {
 
     let (matches, position, top) = run_search(&mut harness, |editor, ctx| {
         editor.search(ctx, "target".into());
+        Ok(())
     });
     assert_eq!((matches, position), (1, 1));
     assert_eq!(top, 20, "row 24 sits in the middle of eight rows");
 
     let (matches, position, top) = run_search(&mut harness, |editor, ctx| {
-        editor.set_matches(
-            ctx,
-            vec![TextRange::new(
-                TextPosition::new(1, 0),
-                TextPosition::new(1, 6),
-            )],
-        );
+        editor.set_search(ctx, SearchQuery::regex("^line 2$"), Keep::Nothing)
     });
     assert_eq!((matches, position), (1, 1));
     assert_eq!(top, 0, "matches near the start clamp to the top");
 
     let (matches, position, top) = run_search(&mut harness, |editor, ctx| {
-        editor.set_matches(
-            ctx,
-            vec![TextRange::new(
-                TextPosition::new(39, 0),
-                TextPosition::new(39, 6),
-            )],
-        );
+        editor.set_search(ctx, SearchQuery::literal("line 40"), Keep::Nothing)
     });
     assert_eq!((matches, position), (1, 1));
     assert_eq!(top, 32, "matches near the end clamp to the edge");
 }
 
 #[test]
-fn restored_matches_keep_the_view_and_the_current_match() {
+fn a_reloaded_text_keeps_the_view_and_the_current_match() {
     let text = (0..40)
         .map(|line| format!("line {line} target"))
         .collect::<Vec<_>>()
@@ -2381,28 +2372,70 @@ fn restored_matches_keep_the_view_and_the_current_match() {
         .with_interaction(Interaction::Display)
         .with_wrap(WrapMode::None);
     let mut harness = build_harness(&text, config, 24, 8);
-    let found = |text: &str| match_ranges(&smart_matcher("target").unwrap(), text);
+    let query = || SearchQuery::regex("target");
     let (_, position, top) = run_search(&mut harness, |editor, ctx| {
-        editor.set_matches(ctx, found(&text));
-        editor.search_next(ctx, 20);
+        editor.set_search(ctx, query(), Keep::Nothing)?;
+        editor.search_next(ctx, 20)
     });
     assert_eq!(position, 21);
     // The reloaded text has one more line above the match.
     let reloaded = format!("new\n{text}");
     let (matches, position, after) = run_search(&mut harness, |editor, ctx| {
-        let current = editor.current_match();
         editor.set_text(reloaded.clone());
         ctx.scroll(ScrollOp::To(Point::new(0, top)));
-        editor.restore_matches(found(&reloaded), current);
+        editor.set_search(ctx, query(), Keep::Place)
     });
     assert_eq!((matches, position, after), (40, 20, top));
     // With none current, none is, and a step goes to the first match.
-    let (_, position, _) = run_search(&mut harness, |editor, _| {
-        editor.restore_matches(found(&reloaded), None);
+    let (_, position, _) = run_search(&mut harness, |editor, ctx| {
+        editor.clear_search(ctx)?;
+        editor.set_search(ctx, query(), Keep::Place)
     });
     assert_eq!(position, 0);
     let (_, position, _) = run_search(&mut harness, |editor, ctx| editor.search_next(ctx, 1));
     assert_eq!(position, 1);
+}
+
+#[test]
+fn a_typed_edit_drops_the_matches_and_their_place() {
+    let config = EditorConfig::new().with_wrap(WrapMode::None);
+    let mut harness = build_harness("target\ntarget\ntarget", config, 24, 8);
+    let search = |keep| {
+        move |editor: &mut Editor, ctx: &mut dyn Context| {
+            editor.set_search(ctx, SearchQuery::literal("target"), keep)
+        }
+    };
+    run_search(&mut harness, search(Keep::Nothing));
+    let (_, position, _) = run_search(&mut harness, |editor, ctx| editor.search_next(ctx, 1));
+    assert_eq!(position, 2);
+    let (matches, position, _) = run_search(&mut harness, |editor, ctx| {
+        editor.replace_range(
+            TextRange::new(TextPosition::new(0, 0), TextPosition::new(0, 0)),
+            "x",
+        );
+        search(Keep::Place)(editor, ctx)
+    });
+    assert_eq!(
+        (matches, position),
+        (3, 0),
+        "the edit dropped the current match"
+    );
+}
+
+#[test]
+fn a_search_of_the_editor_itself_ends_the_error_of_a_host_search() {
+    let config = EditorConfig::new().with_wrap(WrapMode::None);
+    let mut harness = build_harness("one two", config, 24, 8);
+    run_search(&mut harness, |editor, ctx| {
+        editor.set_search(ctx, SearchQuery::regex("("), Keep::Nothing)?;
+        assert_eq!(
+            editor.search_status().error.as_deref(),
+            Some("unclosed group")
+        );
+        editor.search(ctx, "two".into());
+        assert_eq!(editor.search_status().error, None);
+        Ok(())
+    });
 }
 
 #[test]
@@ -2640,7 +2673,7 @@ fn scroll_marks_skip_matches_past_the_buffer() {
             TextRange::new(TextPosition::new(0, 0), TextPosition::new(0, 2)),
             TextRange::new(TextPosition::new(9, 0), TextPosition::new(9, 2)),
         ],
-        TextPosition::new(0, 0),
+        Some(TextPosition::new(0, 0)),
     );
     let marks = editor.scroll_marks(ScrollAxis::Vertical, Size::new(80, 24));
     assert_eq!(marks.len(), 1);

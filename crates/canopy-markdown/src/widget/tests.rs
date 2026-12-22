@@ -344,7 +344,7 @@ fn rendered_search_publication_reveals_its_first_match_once() {
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
             assert_eq!(reader.view_offset(ctx), 0);
-            reader.set_search(ctx, "needle".into(), false)
+            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
         })
         .unwrap();
     let held = next_work(&mut harness, &manual);
@@ -422,7 +422,7 @@ fn source_search_publication_does_not_navigate() {
         .unwrap();
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.set_search(ctx, "needle".into(), false)
+            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
         })
         .unwrap();
     settle(&mut harness, &manual);
@@ -466,7 +466,7 @@ fn reader_navigation_or_a_kept_position_cancels_the_search_reveal() {
         settle(&mut harness, &manual);
         harness
             .with_root_widget_context(|reader: &mut Markdown, ctx| {
-                reader.set_search(ctx, "needle".into(), false)?;
+                reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)?;
                 if keep {
                     reader.keep_search_position(None);
                     Ok(())
@@ -495,7 +495,7 @@ fn a_scroll_on_the_scrollbar_cancels_the_search_reveal() {
     settle(&mut harness, &manual);
     let track = harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.set_search(ctx, "needle".into(), false)?;
+            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)?;
             Ok(reader.tracks(ctx).0[0].1)
         })
         .unwrap();
@@ -778,7 +778,7 @@ fn a_drag_of_the_horizontal_scrollbar_cancels_the_search_reveal() {
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.set_search(ctx, "needle".into(), false)
+            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
         })
         .unwrap();
     harness.canopy.set_screen_size(Size::new(20, 8)).unwrap();
@@ -833,7 +833,7 @@ fn a_kept_position_keeps_the_current_match_through_a_reload() {
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.set_search(ctx, "needle".into(), false)
+            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
         })
         .unwrap();
     settle(&mut harness, &manual);
@@ -849,7 +849,7 @@ fn a_kept_position_keeps_the_current_match_through_a_reload() {
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
             reader.replace(ctx, DocumentInput::Complete(text.clone()))?;
-            reader.set_search(ctx, "needle".into(), false)?;
+            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)?;
             reader.keep_search_position(row);
             Ok(())
         })
@@ -867,7 +867,7 @@ fn a_kept_place_applies_at_once_to_published_rendered_matches() {
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.set_search(ctx, "needle".into(), false)
+            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
         })
         .unwrap();
     settle(&mut harness, &manual);
@@ -901,7 +901,7 @@ fn a_kept_position_keeps_a_table_match_among_its_neighbours_through_an_edit() {
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.set_search(ctx, "needle".into(), false)
+            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
         })
         .unwrap();
     settle(&mut harness, &manual);
@@ -923,7 +923,7 @@ fn a_kept_position_keeps_a_table_match_among_its_neighbours_through_an_edit() {
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
             reader.replace(ctx, DocumentInput::Complete(format!("{added}{text}")))?;
-            reader.set_search(ctx, "needle".into(), false)?;
+            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)?;
             reader.keep_search_position(place);
             Ok(())
         })
@@ -944,7 +944,7 @@ fn rendered_search_marks_the_scrollbar_beside_each_match_row() {
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.set_search(ctx, "needle".into(), false)
+            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
         })
         .unwrap();
     settle(&mut harness, &manual);
@@ -994,7 +994,7 @@ fn search_without_matches_keeps_follow_and_saved_anchors() {
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
             reader.follow(ctx)?;
-            reader.set_search(ctx, "absent".into(), false)
+            reader.set_search(ctx, SearchQuery::literal("absent"), Keep::Nothing)
         })
         .unwrap();
     settle(&mut harness, &manual);
@@ -1017,7 +1017,7 @@ fn search_failure_replaces_matches_and_success_clears_the_error() {
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.set_search(ctx, "needle".into(), false)
+            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
         })
         .unwrap();
     settle(&mut harness, &manual);
@@ -1052,7 +1052,7 @@ fn search_activation_uses_the_matching_link_and_declines_plain_prose() {
     for (query, destination) in [("needle", Some("https://second.test")), ("plainword", None)] {
         harness
             .with_root_widget_context(|reader: &mut Markdown, ctx| {
-                reader.set_search(ctx, query.into(), false)
+                reader.set_search(ctx, SearchQuery::literal(query), Keep::Nothing)
             })
             .unwrap();
         settle(&mut harness, &manual);
@@ -1086,7 +1086,7 @@ fn rendered_search_highlights_code_table_and_source_cards() {
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.set_search(ctx, "needle".into(), false)
+            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
         })
         .unwrap();
     settle(&mut harness, &manual);
@@ -1122,7 +1122,7 @@ fn provisional_source_search_keeps_line_offsets_and_highlights_only_matching_tex
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.set_search(ctx, "needle".into(), false)
+            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
         })
         .unwrap();
     settle(&mut harness, &manual);
@@ -1163,7 +1163,7 @@ fn changed_query_clears_source_highlights_before_work_and_cached_return() {
         settle(&mut harness, &manual);
         harness
             .with_root_widget_context(|reader: &mut Markdown, ctx| {
-                reader.set_search(ctx, "needle".into(), false)
+                reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
             })
             .unwrap();
         settle(&mut harness, &manual);
@@ -1182,7 +1182,7 @@ fn changed_query_clears_source_highlights_before_work_and_cached_return() {
                     assert_eq!(source.search_matches(), 1);
                     Ok(())
                 })?;
-                reader.set_search(ctx, String::new(), false)?;
+                reader.set_search(ctx, SearchQuery::default(), Keep::Nothing)?;
                 assert_eq!(reader.search_matches(), 0);
                 ctx.with_widget(source, |source: &MarkdownSource| {
                     assert_eq!(source.search_matches(), 0);
@@ -3109,7 +3109,9 @@ fn accepted_publication_wakes_host_but_stale_results_and_queries_do_not() {
     assert_eq!(polls.get(), 1, "pure queries must not create a wake loop");
 
     harness
-        .with_unique(|reader: &mut Markdown, ctx| reader.set_search(ctx, "needle".into(), false))
+        .with_unique(|reader: &mut Markdown, ctx| {
+            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
+        })
         .unwrap();
     next_child_work(&mut harness, &manual).finish();
     for _ in 0..2 {
@@ -3128,7 +3130,9 @@ fn accepted_publication_wakes_host_but_stale_results_and_queries_do_not() {
     );
 
     harness
-        .with_unique(|reader: &mut Markdown, ctx| reader.set_search(ctx, "next".into(), false))
+        .with_unique(|reader: &mut Markdown, ctx| {
+            reader.set_search(ctx, SearchQuery::literal("next"), Keep::Nothing)
+        })
         .unwrap();
     next_child_work(&mut harness, &manual).fail("injected preparation failure");
     for _ in 0..2 {
@@ -3438,7 +3442,7 @@ fn table_matches_mark_their_words_and_rows_beside_the_object_ground() {
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.set_search(ctx, "front".into(), false)
+            reader.set_search(ctx, SearchQuery::literal("front"), Keep::Nothing)
         })
         .unwrap();
     settle(&mut harness, &manual);
@@ -3497,7 +3501,7 @@ fn a_table_inspector_keeps_the_matches_across_publications() {
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.set_search(ctx, "needle".into(), false)
+            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
         })
         .unwrap();
     settle(&mut harness, &manual);
@@ -3537,7 +3541,7 @@ fn a_match_in_a_cut_column_marks_the_margin_of_its_row() {
     settle(&mut harness, &manual);
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.set_search(ctx, "needle".into(), false)
+            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
         })
         .unwrap();
     settle(&mut harness, &manual);
@@ -3567,7 +3571,7 @@ fn a_kept_position_over_failed_or_empty_matches_makes_none_current() {
         settle(&mut harness, &manual);
         harness
             .with_root_widget_context(|reader: &mut Markdown, ctx| {
-                reader.set_search(ctx, "needle".into(), false)?;
+                reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)?;
                 Ok(())
             })
             .unwrap();
@@ -3577,7 +3581,7 @@ fn a_kept_position_over_failed_or_empty_matches_makes_none_current() {
         harness
             .with_root_widget_context(|reader: &mut Markdown, ctx| {
                 reader.replace(ctx, DocumentInput::Complete(next.into()))?;
-                reader.set_search(ctx, "needle".into(), false)?;
+                reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)?;
                 reader.keep_search_position(place);
                 if failed {
                     reader.apply_search(ctx, Err("scan failed".into()))?;
@@ -3666,7 +3670,11 @@ mod search_model {
                     .with_root_widget_context(|reader: &mut Markdown, ctx| {
                         match step {
                             SearchStep::Query(query) => {
-                                reader.set_search(ctx, (*query).into(), query.contains('+'))
+                                let query = match query.contains('+') {
+                                    true => SearchQuery::regex(*query),
+                                    false => SearchQuery::literal(*query),
+                                };
+                                reader.set_search(ctx, query, Keep::Nothing)
                             }
                             SearchStep::Next(delta) => reader.search_next(ctx, *delta),
                             SearchStep::Switch => {

@@ -1,10 +1,7 @@
 use canopy::{style::PartialStyle, testing::harness::Harness};
 
 use super::*;
-use crate::{
-    regex_search::{cell_matches, smart_matcher},
-    table::{TableColumn, TableRow},
-};
+use crate::table::{TableColumn, TableRow};
 
 /// A table of `rows` rows whose cells name their row and column.
 fn data(columns: &[&str], rows: usize) -> Arc<TableData> {
@@ -45,12 +42,12 @@ fn with<R>(h: &mut Harness, f: impl FnOnce(&mut TableReader, &mut dyn Context) -
         .unwrap()
 }
 
-/// Install the matches of `pattern`.
+/// Search for `pattern` as a new query.
 fn search(h: &mut Harness, pattern: &str) {
     with(h, |reader, ctx| {
-        let matches = cell_matches(&smart_matcher(pattern).unwrap(), reader.data());
-        reader.set_matches(ctx, matches);
-    });
+        reader.set_search(ctx, SearchQuery::regex(pattern), Keep::Nothing)
+    })
+    .unwrap();
     h.render().unwrap();
 }
 
@@ -151,7 +148,7 @@ fn search_marks_cell_text_and_steps_between_matches() {
     assert!(!h.tbuf().contains_text_style("Key1", &other));
     // A step reveals the match near the middle of the rows.
     for _ in 0..5 {
-        with(&mut h, |reader, ctx| reader.search_next(ctx, 1));
+        with(&mut h, |reader, ctx| reader.search_next(ctx, 1)).unwrap();
     }
     h.render().unwrap();
     let y = h.locate("Value14").unwrap().tl.y;
@@ -162,7 +159,7 @@ fn search_marks_cell_text_and_steps_between_matches() {
         reader.scroll_marks(ScrollAxis::Vertical, ctx.view().content.size())
     });
     assert_eq!(marks.len(), 11);
-    with(&mut h, |reader, ctx| reader.clear_search(ctx));
+    with(&mut h, |reader, ctx| reader.clear_search(ctx)).unwrap();
     h.render().unwrap();
     assert!(!h.tbuf().contains_text_style("Value14", &current));
 }
@@ -200,11 +197,7 @@ fn a_search_before_layout_keeps_the_columns_that_fit() {
     // The matches arrive before the reader has a width, as when a host
     // shows a new table and runs its held query at once.
     let mut h = harness(data(&["Key", "Value", "Notes"], 30), 60, 8);
-    with(&mut h, |reader, ctx| {
-        let matches = cell_matches(&smart_matcher("Notes20").unwrap(), reader.data());
-        reader.set_matches(ctx, matches);
-    });
-    h.render().unwrap();
+    search(&mut h, "Notes20");
     assert_eq!(with(&mut h, |reader, _| reader.first_column()), 0);
     assert!(h.tbuf().contains_text("Notes20"));
     assert!(h.tbuf().contains_text("Key20"));
@@ -232,7 +225,7 @@ fn a_reload_keeps_the_current_match_and_the_view() {
     let mut h = harness(data(&["Key", "Value"], 60), 30, 10);
     search(&mut h, "Value1");
     for _ in 0..4 {
-        with(&mut h, |reader, ctx| reader.search_next(ctx, 1));
+        with(&mut h, |reader, ctx| reader.search_next(ctx, 1)).unwrap();
     }
     h.render().unwrap();
     let (current, offset) = with(&mut h, |reader, ctx| {
@@ -241,21 +234,24 @@ fn a_reload_keeps_the_current_match_and_the_view() {
     assert_eq!(current.as_ref().map(|found| found.row), Some(Some(13)));
     // The new revision holds one more row above the match.
     let next = data(&["Key", "Value"], 61);
-    with(&mut h, |reader, _| {
+    let query = || SearchQuery::regex("Value1");
+    with(&mut h, |reader, ctx| {
         reader.set_data(next.clone());
-        let found = cell_matches(&smart_matcher("Value1").unwrap(), &next);
-        reader.restore_matches(found, current.as_ref());
-    });
+        reader.set_search(ctx, query(), Keep::Place)
+    })
+    .unwrap();
     h.render().unwrap();
     let (position, scroll) = with(&mut h, |reader, ctx| {
         (reader.search_position(), ctx.view().scroll.y)
     });
     assert_eq!((position, scroll), (5, offset));
-    // With none current before, none is after.
-    with(&mut h, |reader, _| {
-        let found = cell_matches(&smart_matcher("Value1").unwrap(), &next);
-        reader.restore_matches(found, None);
-    });
+    // A cleared search leaves no place, so the next one makes none current.
+    with(&mut h, |reader, ctx| {
+        reader.clear_search(ctx)?;
+        reader.set_data(next.clone());
+        reader.set_search(ctx, query(), Keep::Place)
+    })
+    .unwrap();
     assert_eq!(with(&mut h, |reader, _| reader.search_position()), 0);
 }
 

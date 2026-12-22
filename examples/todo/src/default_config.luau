@@ -1,6 +1,8 @@
--- Todo's default configuration. Todo reads ~/.todo/init.luau when that file
--- exists, and uses these defaults otherwise. Set TODO_CONFIG_HOME to read the
--- file from another directory.
+-- Todo's default configuration, which canopy.default_config() runs.
+--
+-- Your own configuration is ~/.todo/init.luau. The first interactive run writes
+-- one that calls canopy.default_config(), and your changes go after that call.
+-- Set TODO_CONFIG_HOME to read the file from another directory.
 --
 -- The o key opens the options panel, which shows and changes the order of the
 -- list and whether a long todo wraps, and saves them to ~/.todo/options.toml.

@@ -2,15 +2,16 @@
 
 use std::ops::Range;
 
-use canopy::{ViewContext, commands::ArgValue, error::Result};
+use canopy::{
+    ViewContext,
+    commands::{ArgValue, ScriptEnum},
+    error::Result,
+};
 
 use super::{Markdown, ReaderPosition};
 use crate::{
-    FinishOutcome, Follow, Mode, ViewType,
-    document::ObjectKind,
-    search::{SearchAddress, SearchCase, SearchMode},
-    source_store::Lifecycle,
-    source_view::MarkdownSource,
+    FinishOutcome, Follow, Mode, ViewType, document::ObjectKind, search::SearchAddress,
+    source_store::Lifecycle, source_view::MarkdownSource,
 };
 
 /// Maximum records returned by any explicit collection query.
@@ -457,21 +458,8 @@ pub(super) fn search(reader: &Markdown, offset: usize, limit: usize) -> ArgValue
     if let ArgValue::Map(fields) = &mut result {
         fields.insert("query".into(), text(&reader.query.text));
         fields.insert("query_bytes".into(), number(reader.query.text.len()));
-        fields.insert(
-            "mode".into(),
-            text(match reader.query.mode {
-                SearchMode::Literal => "literal",
-                SearchMode::Regex => "regex",
-            }),
-        );
-        fields.insert(
-            "case".into(),
-            text(match reader.query.case {
-                SearchCase::Sensitive => "sensitive",
-                SearchCase::Insensitive => "insensitive",
-                SearchCase::Smart => "smart",
-            }),
-        );
+        fields.insert("mode".into(), text(reader.query.mode.name()));
+        fields.insert("case".into(), text(reader.query.case.name()));
         fields.insert("generation".into(), ArgValue::UInt(reader.query_generation));
         fields.insert(
             "result_generation".into(),

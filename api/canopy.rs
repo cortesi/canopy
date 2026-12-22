@@ -904,6 +904,15 @@ impl Setup {
         script: &str,
     ) -> crate::error::Result<()>;
 
+    /// Register the default configuration, which scripts run as
+    /// `canopy.default_config()`.
+    ///
+    /// The source defines `setup()`, as a startup script does, and an error in
+    /// it fails the build. Registration alone runs nothing: the configuration
+    /// of the user calls it, and then changes what it bound. Registering the
+    /// same source again is a no-op, and a different one is an error.
+    pub fn register_default_config(&mut self, source: &str) -> crate::error::Result<()>;
+
     /// Register a named fixture available to headless and live automation.
     pub fn register_fixture(&mut self, fixture: Fixture) -> crate::error::Result<()>;
 

@@ -11,7 +11,10 @@ use canopy::{
 };
 
 use super::widget::{Editor, prompt_text};
-use crate::text_buffer::{Selection, TextBuffer, TextPosition, TextRange};
+use crate::{
+    text_buffer::{Selection, TextBuffer, TextPosition, TextRange},
+    view_search,
+};
 
 /// One prompt action in vi mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +69,11 @@ pub struct SearchState {
     current: Option<usize>,
     /// Buffer revision that matches were computed for.
     revision: u64,
+    /// Where the match that was current started, once a new text dropped it.
+    /// The next search takes it.
+    place: Option<TextPosition>,
+    /// Why the last query cannot run, until the next search.
+    error: Option<String>,
 }
 
 impl SearchState {
@@ -76,7 +84,39 @@ impl SearchState {
             matches: Vec::new(),
             current: None,
             revision: 0,
+            place: None,
+            error: None,
         }
+    }
+
+    /// Construct the state of a query that cannot run, for the reason `error`.
+    pub fn failed(error: String) -> Self {
+        Self {
+            error: Some(error),
+            ..Self::new()
+        }
+    }
+
+    /// Return why the last query cannot run.
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// Return where the current match starts, or else where the one that a new
+    /// text dropped did.
+    pub fn place(&self) -> Option<TextPosition> {
+        self.current_match().map(|range| range.start).or(self.place)
+    }
+
+    /// Drop the matches for another text, which the buffer holds at `revision`.
+    /// The place of the current match and the error stay.
+    pub fn leave_text(&mut self, revision: u64) {
+        *self = Self {
+            place: self.place(),
+            error: self.error.take(),
+            revision,
+            ..Self::new()
+        };
     }
 
     /// Return where the matches come from.
@@ -100,10 +140,14 @@ impl SearchState {
         query: impl Into<String>,
         direction: SearchDirection,
     ) {
-        self.source = Source::Query {
+        let source = Source::Query {
             text: query.into(),
             direction,
             ignore_case: false,
+        };
+        *self = Self {
+            source,
+            ..Self::new()
         };
         self.recompute(buffer);
         self.current = if self.matches.is_empty() {
@@ -127,17 +171,21 @@ impl SearchState {
         from: TextPosition,
     ) {
         let text = query.into();
-        self.source = Source::Query {
+        let source = Source::Query {
             ignore_case: !text.chars().any(char::is_uppercase),
             text,
             direction: SearchDirection::Forward,
+        };
+        *self = Self {
+            source,
+            ..Self::new()
         };
         self.recompute(buffer);
         self.current = self.first_at_or_after(from);
     }
 
     /// Install precomputed match ranges, making the first match at or after
-    /// `from` current.
+    /// `from` current, or none without `from`.
     ///
     /// The ranges must arrive in ascending order without spanning lines, the
     /// way [`find_matches`] produces them, because the per-line renderer
@@ -148,7 +196,7 @@ impl SearchState {
         &mut self,
         buffer: &TextBuffer,
         matches: Vec<TextRange>,
-        from: TextPosition,
+        from: Option<TextPosition>,
     ) {
         debug_assert!(
             matches
@@ -156,10 +204,13 @@ impl SearchState {
                 .all(|pair| pair[0].start <= pair[1].start),
             "installed matches must arrive in ascending order"
         );
-        self.source = Source::Installed;
-        self.matches = matches;
-        self.revision = buffer.revision();
-        self.current = self.first_at_or_after(from);
+        *self = Self {
+            source: Source::Installed,
+            matches,
+            revision: buffer.revision(),
+            ..Self::new()
+        };
+        self.current = from.and_then(|from| self.first_at_or_after(from));
     }
 
     /// Return the number of matches.
@@ -183,13 +234,13 @@ impl SearchState {
     }
 
     /// Update match cache if the buffer changed: search a query again, and
-    /// drop installed matches.
+    /// drop installed matches, or a place that waits, which the edit moved.
     pub fn update(&mut self, buffer: &TextBuffer) {
         if self.revision == buffer.revision() {
             return;
         }
         match self.source {
-            Source::None => {}
+            Source::None => self.place = None,
             Source::Installed => *self = Self::new(),
             Source::Query { .. } => {
                 let current_range = self.current_match();
@@ -279,12 +330,7 @@ impl SearchState {
     /// Return the index of the first match at or after `from`, wrapping to
     /// the first match when none follows.
     fn first_at_or_after(&self, from: TextPosition) -> Option<usize> {
-        (!self.matches.is_empty()).then(|| {
-            self.matches
-                .iter()
-                .position(|range| range.start >= from)
-                .unwrap_or(0)
-        })
+        view_search::first_at_or_after(self.matches.iter().map(|range| range.start), &from)
     }
 
     /// Recompute match cache for the current query.
@@ -690,7 +736,7 @@ mod tests {
         let ranges = find_matches(&buffer, "one");
         assert_eq!(ranges.len(), 2);
         let mut state = SearchState::new();
-        state.set_matches(&buffer, ranges.clone(), TextPosition::new(0, 4));
+        state.set_matches(&buffer, ranges.clone(), Some(TextPosition::new(0, 4)));
         assert_eq!(state.match_count(), 2);
         assert_eq!(state.current_index(), Some(1));
         assert_eq!(state.current_match(), Some(ranges[1]));
@@ -701,7 +747,7 @@ mod tests {
         let buffer = TextBuffer::new("one two one");
         let ranges = find_matches(&buffer, "one");
         let mut state = SearchState::new();
-        state.set_matches(&buffer, ranges.clone(), TextPosition::new(0, 99));
+        state.set_matches(&buffer, ranges.clone(), Some(TextPosition::new(0, 99)));
         assert_eq!(state.current_match(), Some(ranges[0]));
         // The buffer did not change, so navigation keeps the installed set
         // instead of recomputing a literal query.
@@ -716,7 +762,7 @@ mod tests {
         let mut buffer = TextBuffer::new("one two one");
         let ranges = find_matches(&buffer, "one");
         let mut state = SearchState::new();
-        state.set_matches(&buffer, ranges, TextPosition::new(0, 0));
+        state.set_matches(&buffer, ranges, Some(TextPosition::new(0, 0)));
         assert_eq!(state.source(), &Source::Installed);
         state.update(&buffer);
         assert_eq!(state.match_count(), 2, "an unchanged text keeps them");

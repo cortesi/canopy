@@ -28,6 +28,7 @@ use canopy::{
 use canopy_widgets::{
     Container, TableView, Text,
     editor::{LineNumbers, WrapMode},
+    regex_search::SearchQuery,
     table::{CellKey, PreparedTable, TableEvent, TableOverlay, TableViewOptions},
 };
 
@@ -36,7 +37,7 @@ use crate::{
     document::ParseLimits,
     executor::{MarkdownExecutor, PreparedView, SearchOutput, WorkHandle, WorkRequest, WorkSearch},
     presentation::GeometryKey,
-    search::{SearchLimits, SearchQuery},
+    search::SearchLimits,
     source_store::{SourceSnapshot, SourceStore},
     source_view::{MarkdownSource, SourceAnchor, SourceOptions},
     widget::invalid,
@@ -699,10 +700,7 @@ impl MarkdownInspector {
             PromptKind::Search => {
                 if self.source_reader().is_some() {
                     self.search = Search::Running(WorkSearch {
-                        query: SearchQuery {
-                            text: prompt.value.clone(),
-                            ..SearchQuery::default()
-                        },
+                        query: SearchQuery::literal(prompt.value.clone()),
                         generation: self.generation + 1,
                         limits: SearchLimits::default(),
                     });
@@ -741,8 +739,7 @@ impl MarkdownInspector {
                 )?;
             if matches > 0 {
                 ctx.with_widget_mut(source, |source: &mut MarkdownSource, ctx| {
-                    source.clear_search(ctx);
-                    Ok(())
+                    source.clear_search(ctx)
                 })?;
                 self.search = Search::Idle;
                 self.generation += 1;
@@ -899,8 +896,7 @@ impl MarkdownInspector {
                 delta
             };
             ctx.with_widget_mut(source, |source: &mut MarkdownSource, ctx| {
-                source.search_next(ctx, delta);
-                Ok(())
+                source.search_next(ctx, delta)
             })?;
             if matches!(self.search, Search::Fresh) {
                 self.search = Search::Idle;

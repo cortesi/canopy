@@ -516,8 +516,9 @@ These are errors, and an error moves nothing:
   spare key first.
 
 A binding of a new key at another path is no error, because the more specific
-path wins. Move a key after the call of `owner.default_bindings()` that binds it,
-because a later call binds the old key again.
+path wins. Move a key after the call of `owner.default_bindings()` or
+`canopy.default_config()` that binds it, because a later call binds the old key
+again.
 
 With `group`, the selector matches the keys of one framework group in place of
 the application bindings. A framework group holds the keys of one kind of modal,
@@ -547,8 +548,8 @@ menu rows, and the vi keys of an editor.
 `CanopyBuilder` makes setup order explicit. Its owned `configure` callbacks
 receive a `Setup` handle. `Setup` holds every registration that the API fixes
 when it finalizes: commands, default bindings, framework and application
-bindings, intents, startup scripts, fixtures, mode hooks, render limits,
-and the initial styles. A type registers what it needs in its `Register` impl.
+bindings, intents, the default configuration, startup scripts, fixtures, mode
+hooks, render limits, and the initial styles. A type registers what it needs in its `Register` impl.
 Named `bindings` and `config` sources run after finalization, in insertion
 order. Owned `assemble` callbacks then create the widget tree on the finalized
 `Canopy`. `build()` consumes the builder and returns no application on failure.
@@ -606,6 +607,53 @@ conformance contract; they do not need their own `setup`.
 
 A startup script that fails leaves the bindings of every tier, the modes, and the
 `on_start` callbacks as they were before it ran. Its other effects stay.
+
+### Default configuration
+
+An application registers its default configuration with
+`Setup::register_default_config(source)`. The source defines `setup()`, as a
+startup script does, and an error in it fails the build. Registration runs
+nothing. A script runs the defaults with `canopy.default_config()`, so the
+configuration of a user is a layer over them:
+
+```luau
+function setup()
+    canopy.default_config()
+    canopy.rebind("d", "x")
+end
+```
+
+Call `canopy.default_config()` first. It binds every default key again, so a
+second call puts back a key that the script moved or replaced. An error in the
+defaults fails the script that runs them. The call is an error in an application
+that registers no default configuration, and in the default configuration itself.
+The journal records each run as `startup:default_config`.
+
+`CanopyBuilder::user_config(home, defaults)`, from `canopy_mcp::UserConfig`,
+registers `defaults`. Then it mounts `home` as `@user` when that directory holds
+`init.luau`, and otherwise registers a startup script that only runs the defaults.
+A user file that never calls `canopy.default_config()` gets no default key.
+
+`ConfigHome::write_stub(print_defaults)` writes a first `init.luau`, unless one
+exists. The argument is the command that prints the defaults. For an application
+that takes the shared launch arguments, `Launch::write_stub(app)` writes the file
+on an interactive run with a home. A failure is a warning there, because a run
+without the file acts the same. This is the file for `fh`:
+
+```luau
+-- Your configuration, which runs as the application starts.
+-- canopy.default_config() binds the default keys. This command prints them:
+--     fh --default-config
+
+function setup()
+    canopy.default_config()
+    -- Put your changes after it. For example, move a key, give a key a second
+    -- one, or change a key of the pickers:
+    -- canopy.rebind("d", "x")
+    -- canopy.rebind("q", { "q", "ctrl-q" })
+    -- canopy.rebind("/", "f", { group = "picker" })
+end
+```
 
 ## Fixtures
 

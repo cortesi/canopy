@@ -20,8 +20,6 @@ canopy-xmark.workspace = true
 canopy.workspace = true
 canopy-widgets = { workspace = true, features = ["graphics"] }
 url = "2.5"
-grep-matcher = "0.1.9"
-grep-regex = "0.1.14"
 unicode-segmentation.workspace = true
 proptest = { workspace = true, optional = true }
 

@@ -14,7 +14,7 @@ use canopy::{
 #[cfg(feature = "devtools")]
 use crate::inspector::Inspector;
 use crate::{
-    Button, Container, KeyHint,
+    Button, Container, KeyHint, SearchBar,
     help::{self, BindingList, Help, HelpTree, ModeHelp, Shown},
     menu,
     notice_log::{self, NoticeLog},
@@ -423,6 +423,7 @@ impl Register for Root {
         // The help of a menu takes the styles of the menu widget.
         setup.widget_styles(menu::style_rules);
         setup.add_commands::<Help>()?;
+        SearchBar::register(setup)?;
         register_help_bindings(setup)?;
         register_notice_bindings(setup)?;
         setup.register_mode_hook("root.mode_help", sync_mode_help);

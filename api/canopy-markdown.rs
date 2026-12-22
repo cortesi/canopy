@@ -35,7 +35,9 @@ use canopy_widgets::{
     editor::{EditorConfig, LineNumbers, TextPosition, TextRange, WrapMode},
     image::RgbaImage,
     mosaic::Tier,
+    regex_search::{CompiledQuery, SearchQuery},
     table::PreparedTable,
+    view_search::Searchable,
 };
 use canopy_xmark::BlockQuoteKind;
 
@@ -283,7 +285,7 @@ impl Markdown {
 
     /// Cancel the reveal that the held query's next matches would make, as
     /// when a host reloads the document and restores its own position. Call
-    /// it after [`Self::set_search`], which drops a kept place.
+    /// it after a search of another query, which drops a kept place.
     ///
     /// The match at `place`, which [`Self::search_place`] gave before the
     /// reload, is the match of that rank among those at its byte, or else
@@ -454,21 +456,6 @@ impl Markdown {
     /// view, with a block editor open, or with an inspector over the reader
     /// for `Interact`, it changes nothing.
     pub fn set_mode(&mut self, ctx: &mut dyn Context, mode: Mode) -> canopy::error::Result<()>;
-
-    /// Retain a literal or fh-compatible smart-case regex query.
-    ///
-    /// Once the Rendered matches publish, the first match at or below the
-    /// top of the view becomes current and the reader reveals it, as a text
-    /// view does. Reader navigation before then, a followed tail, or
-    /// [`Self::keep_search_position`] leaves the reader where it is. Then no
-    /// match is current until the next step, except the one that a kept
-    /// position names.
-    pub fn set_search(
-        &mut self,
-        ctx: &mut dyn Context,
-        query: String,
-        regex: bool,
-    ) -> canopy::error::Result<()>;
 
     /// Restrict a partial document to its exact retained source range.
     pub fn set_source_only(
@@ -986,6 +973,11 @@ impl CommandNode for Markdown {}
 
 impl Register for Markdown {}
 
+/// The reader holds its query, and searches each new text and each view that
+/// it switches to by itself. A worker finds the matches, so a search is pending
+/// until they publish, and a query that cannot run shows its error then.
+impl Searchable for Markdown {}
+
 impl Widget for Markdown {}
 
 impl !Send for Markdown {}
@@ -1039,10 +1031,6 @@ pub struct MarkdownOptions {
     pub cache_limit: usize,
     /// Maximum automatic highlighting per source document.
     pub syntax_limit: usize,
-    /// Maximum retained search results.
-    pub search_limit: usize,
-    /// Maximum query length, in bytes.
-    pub query_limit: usize,
     /// Maximum copies in preparation and followed links awaiting a reply,
     /// together.
     pub action_limit: usize,
@@ -1829,7 +1817,7 @@ pub mod executor {
         pub query: SearchQuery,
         /// Owner query generation used to reject obsolete results.
         pub generation: u64,
-        /// Bounds on query compilation, scan bytes, and stored matches.
+        /// Bounds on scanned bytes and stored matches.
         pub limits: SearchLimits,
     }
 
@@ -2210,15 +2198,8 @@ pub mod presentation {
 
 pub mod search {
     //! Bounded literal and regex queries.
-    //! Bounded, line-local matching shared by source and readable projections.
-
-    /// A compiled line-local matcher reusable across source revisions.
-    pub struct CompiledQuery {/* private fields */}
-
-    impl CompiledQuery {
-        /// Compile one bounded query; reject multiline text and invalid regex.
-        pub fn new(query: &SearchQuery, limits: &SearchLimits) -> Result<Self, SearchError>;
-    }
+    //! Bounded scans for the matches of a query, shared by source and readable
+    //! projections.
 
     /// The readable location containing one search match.
     #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2253,27 +2234,9 @@ pub mod search {
         },
     }
 
-    /// Case sensitivity shared by Source and Rendered search.
-    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-    pub enum SearchCase {
-        /// Match case exactly.
-        #[default]
-        Sensitive,
-        /// Ignore letter case.
-        Insensitive,
-        /// Match case only when the expression contains literal uppercase letters.
-        Smart,
-    }
-
-    /// A query validation, compilation, or matching diagnostic.
-    #[derive(Clone, Debug, Display, Eq, Error, PartialEq)]
-    pub struct SearchError(pub String);
-
-    /// Bounds on query compilation, scanned bytes, and result storage.
+    /// Bounds on scanned bytes and result storage.
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
     pub struct SearchLimits {
-        /// Maximum UTF-8 query size before compilation.
-        pub max_query_bytes: usize,
         /// Maximum stored match records; covered matches are still counted.
         pub max_matches: usize,
         /// Maximum source or readable bytes examined in this run.
@@ -2291,27 +2254,6 @@ pub mod search {
         pub range: Range<usize>,
         /// Zero-based character columns within the matched line.
         pub char_range: Range<usize>,
-    }
-
-    /// How a query interprets its text.
-    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-    pub enum SearchMode {
-        /// Match the query as literal text.
-        #[default]
-        Literal,
-        /// Use the same ripgrep regular-expression syntax as fh.
-        Regex,
-    }
-
-    /// A retained query with explicit matching semantics.
-    #[derive(Clone, Debug, Default, Eq, PartialEq)]
-    pub struct SearchQuery {
-        /// Readable text, excluding generated terminal decoration.
-        pub text: String,
-        /// Literal or regular-expression matching.
-        pub mode: SearchMode,
-        /// Explicit case-sensitivity policy.
-        pub case: SearchCase,
     }
 
     /// Revision-addressed results with explicit coverage and storage bounds.
@@ -2460,14 +2402,18 @@ pub mod source_view {
     impl MarkdownSource {
         /// Activate an explicit zero-based result without depending on Editor's
         /// retained match cursor. Out-of-range indices are ignored.
-        pub fn activate_match(&mut self, ctx: &mut dyn Context, index: usize);
+        pub fn activate_match(
+            &mut self,
+            ctx: &mut dyn Context,
+            index: usize,
+        ) -> canopy::error::Result<()>;
 
         /// Cancel a pointer gesture and release its capture before replacement or
         /// dismissal.
         pub fn cancel_drag(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
         /// Clear stored search results without moving the reader.
-        pub fn clear_search(&mut self, ctx: &mut dyn Context);
+        pub fn clear_search(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
         /// Copy an exact byte range only when its full output fits the budget.
         pub fn copy_range(&self, range: Range<usize>, limit: usize) -> Result<String, SourceError>;
@@ -2489,15 +2435,15 @@ pub mod source_view {
         /// Return the displayed epoch.
         pub fn epoch(&self) -> u64;
 
-        /// Prepare bounded matching over raw source lines, independent of
-        /// rendering.
+        /// Find the matches of `query` in the raw lines of `source`, within
+        /// `limits`, independent of rendering.
         pub fn find_matches(
             epoch: u64,
             revision: u64,
             source: &str,
-            query: &SearchQuery,
+            query: &CompiledQuery,
             limits: &SearchLimits,
-        ) -> Result<SourceMatches, SourceError>;
+        ) -> SourceMatches;
 
         /// Mount already prepared data without scanning its text.
         pub fn from_prepared(prepared: PreparedSource) -> Self;
@@ -2542,7 +2488,11 @@ pub mod source_view {
         pub fn search_matches(&self) -> usize;
 
         /// Navigate the current match window and reveal the activated result.
-        pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32);
+        pub fn search_next(
+            &mut self,
+            ctx: &mut dyn Context,
+            delta: i32,
+        ) -> canopy::error::Result<()>;
 
         /// Return the current one-based match index, or zero when there is none.
         pub fn search_position(&self) -> usize;
@@ -2642,10 +2592,6 @@ pub mod source_view {
         InvalidRange,
         /// Exact output would exceed its configured byte budget.
         OutputLimit,
-        /// The query exceeds its configured byte budget.
-        QueryLimit,
-        /// A regular expression failed to compile or match.
-        Regex(String),
     }
 
     /// A bounded match window over a specific immutable revision.

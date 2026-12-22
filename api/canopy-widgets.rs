@@ -13,6 +13,7 @@
 
 use std::{
     borrow::{Borrow, Cow},
+    error::Error,
     fmt::{Debug, Display},
     hash::Hash,
     ops::Range,
@@ -1305,7 +1306,7 @@ impl DiffView {
 
 impl DiffView {
     /// Remove the search and its highlights without moving the view.
-    pub fn clear_search(&mut self, _ctx: &mut dyn Context);
+    pub fn clear_search(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Return the diff being shown: the first section's.
     #[must_use]
@@ -1350,20 +1351,11 @@ impl DiffView {
     pub fn search_matches(&self) -> usize;
 
     /// Move between matches, wrapping at either end, and reveal the match.
-    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32);
+    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> canopy::error::Result<()>;
 
     /// Return the one-based current match position, or zero with no match.
     #[must_use]
     pub fn search_position(&self) -> usize;
-
-    /// Return the displayed source text in unified row order.
-    ///
-    /// Hidden context is omitted. Headers, gaps, and the rows above a
-    /// section's body contribute empty lines, and a message or text
-    /// contributes none. In a view of one diff, each text line then has the
-    /// same index as its unified display row.
-    #[must_use]
-    pub fn search_text(&self) -> String;
 
     /// Return the canvas row each section starts at, in a view `width`
     /// columns wide: the row of its title, or its first row without one.
@@ -1391,11 +1383,6 @@ impl DiffView {
     /// The view repaints itself to turn the spinner while motion is active.
     /// At rest, as in headless runs, the spinner shows its first frame.
     pub fn set_loading(&mut self);
-
-    /// Highlight matches over [`Self::search_text`] and reveal the first at
-    /// or below the top of the view. Ranges use character columns and must
-    /// stay within one source line. Side-by-side layout maps them to its rows.
-    pub fn set_matches(&mut self, ctx: &mut dyn Context, ranges: Vec<TextRange>);
 
     /// Show `message` in place of the diff, such as for a binary file.
     ///
@@ -1455,6 +1442,8 @@ impl DiffView {
 impl CommandNode for DiffView {}
 
 impl Register for DiffView {}
+
+impl Searchable for DiffView {}
 
 impl Widget for DiffView {}
 
@@ -1675,13 +1664,10 @@ impl Editor {
 
 impl Editor {
     /// Remove the search and its highlights.
-    pub fn clear_search(&mut self, _ctx: &mut dyn Context);
+    pub fn clear_search(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Return the current editor configuration.
     pub fn config(&self) -> &EditorConfig;
-
-    /// Return the current search match.
-    pub fn current_match(&self) -> Option<TextRange>;
 
     /// Return the cursor position.
     pub fn cursor(&self) -> TextPosition;
@@ -1771,14 +1757,6 @@ impl Editor {
     /// read-only editor ignores it. An open prompt closes.
     pub fn replace(&mut self, ctx: &mut dyn Context, range: TextRange, text: &str);
 
-    /// Highlight precomputed match ranges without moving the view, as when
-    /// the text reloads beneath a held search.
-    ///
-    /// The first match at or after `current`, the match that was current
-    /// before, becomes current, or the first match when none follows; with
-    /// no `current`, no match is. Ranges arrive as for [`Self::set_matches`].
-    pub fn restore_matches(&mut self, matches: Vec<TextRange>, current: Option<TextRange>);
-
     /// Return the revision of the text. It rises with each change, an undo,
     /// a redo, or [`Self::set_text`], and never repeats, so a caller can
     /// cache work on the text by its revision.
@@ -1797,7 +1775,7 @@ impl Editor {
 
     /// Make another search match current and scroll to it.
     /// @param delta Matches to move; negative values move backward.
-    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32);
+    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> canopy::error::Result<()>;
 
     /// Return the one-based position of the current search match.
     /// @return The position, or 0 when there is no current match.
@@ -1850,17 +1828,11 @@ impl Editor {
     /// A range may span lines.
     pub fn set_marks(&mut self, ranges: Vec<TextRange>);
 
-    /// Highlight precomputed match ranges.
-    ///
-    /// The first match at or below the top of the view becomes current, and
-    /// the view scrolls to it. Ranges must arrive in ascending order without
-    /// spanning lines. An empty set clears the search. Unlike [`Self::search`],
-    /// the ranges need not come from a literal query, so callers can
-    /// highlight regular-expression matches.
-    pub fn set_matches(&mut self, ctx: &mut dyn Context, matches: Vec<TextRange>);
-
-    /// Install matches without revealing them or moving the selection.
-    pub fn set_matches_preserving_position(&mut self, matches: Vec<TextRange>);
+    /// Highlight matches that a caller found in the prepared text, without
+    /// moving the view or the cursor. The first at or after the cursor becomes
+    /// current. They arrive in ascending order without spanning lines, and go
+    /// with the next edit. Any other host searches through [`Searchable`].
+    pub fn set_matches(&mut self, matches: Vec<TextRange>);
 
     /// Replace selection endpoints without scrolling or taking focus.
     ///
@@ -1877,7 +1849,8 @@ impl Editor {
     /// Replace the buffer contents.
     ///
     /// An open prompt closes and a pointer drag ends. The mode stays, and
-    /// the typing of an insert ends.
+    /// the typing of an insert ends. The search matches go, and
+    /// [`Searchable`] says what waits for the next search.
     pub fn set_text(&mut self, text: impl Into<String>);
 
     /// Switch a vi editor to `mode`, as its keys would. Leaving insert mode
@@ -1901,6 +1874,8 @@ impl Editor {
 impl CommandNode for Editor {}
 
 impl Register for Editor {}
+
+impl Searchable for Editor {}
 
 impl Widget for Editor {}
 
@@ -3638,12 +3613,17 @@ impl Widget for Scroll {}
 /// A one-row bar that takes a search query: a prompt, the query field, and on
 /// the right what the search found, such as `3 of 12`.
 ///
-/// The bar runs no search. Its owner runs the query on what it searches, such
-/// as the text of an [`Editor`](crate::Editor) or the rows of a list,
-/// and says what it found with [`SearchBar::set_status`]. The bar posts the
-/// query after each edit to the callback of [`SearchBar::with_on_change`], and
-/// at Enter to the one of [`SearchBar::with_on_submit`]. Esc posts to the one
-/// of [`SearchBar::with_on_cancel`].
+/// A bar with a [target](SearchBar::set_target) searches that view, such as an
+/// [`Editor`](crate::Editor). It runs the query as a
+/// [regular expression](SearchQuery::regex) after each edit, and shows what the
+/// target found. A bar without one runs no search. Its owner runs the query on
+/// what it searches, such as the rows of a list, and says what it found with
+/// [`SearchBar::set_status`].
+///
+/// The bar posts the query after each edit to the callback of
+/// [`SearchBar::with_on_change`], and at Enter to the one of
+/// [`SearchBar::with_on_submit`]. Esc posts to the one of
+/// [`SearchBar::with_on_cancel`].
 ///
 /// [`SearchBar::open`] shows the bar with a field that takes the keyboard,
 /// and [`SearchBar::close`] hides it. An owner that keeps a query
@@ -3654,12 +3634,32 @@ impl Widget for Scroll {}
 /// field has the keyboard. Its ground is `background`, the field takes the
 /// input styles, and the status paints `status`, or `status/none` when the
 /// search found nothing.
+///
+/// The bar hears its field through a command of its own, so an application that
+/// mounts one registers it. [`Root`](crate::Root) does, for the search of the
+/// help.
 #[derive(Default)]
 pub struct SearchBar {/* private fields */}
 
 impl SearchBar {
-    /// Hide the bar, and forget its query and its status.
+    /// Build a positional call with typed user arguments.
+    pub fn call_edited(query: String) -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_edited(ctx: &dyn ViewContext) -> Callback<String>;
+
+    /// Return the command spec for this command.
+    pub fn spec_edited() -> &'static CommandSpec;
+}
+
+impl SearchBar {
+    /// Hide the bar, and forget its query and its status. The search of its
+    /// target ends.
     pub fn close(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
+
+    /// Search for an edited query, and tell the owner.
+    /// @param query The query after the edit.
+    pub fn edited(&mut self, ctx: &mut dyn Context, query: String) -> canopy::error::Result<()>;
 
     /// Return the query field, or an error before the bar mounts.
     pub fn field(&self) -> canopy::error::Result<TypedId<Input>>;
@@ -3669,12 +3669,35 @@ impl SearchBar {
 
     /// Show the bar with `query` in the field, and give the field the
     /// keyboard. An owner that holds a query from an earlier search passes it,
-    /// so the operator can refine it; the status stays until the owner sets
-    /// it.
+    /// so the operator can refine it. This searches nothing, and the status
+    /// stays until the next search, [`SearchBar::refresh`], or
+    /// [`SearchBar::set_status`].
     pub fn open(&mut self, ctx: &mut dyn Context, query: &str) -> canopy::error::Result<()>;
 
     /// Return the query.
     pub fn query(&self, ctx: &dyn ViewContext) -> canopy::error::Result<String>;
+
+    /// Show what the target has found by now. This searches nothing and moves
+    /// nothing, and does nothing without a target.
+    ///
+    /// An owner calls it when it opens the bar again, changes the content of
+    /// the target without a search, or is woken by a target that publishes its
+    /// matches later.
+    pub fn refresh(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
+
+    /// Put `query` in the field, run it on the target as
+    /// [`SearchQuery::regex`], and show what it found. This posts nothing, and
+    /// leaves the bar open or closed.
+    pub fn search(
+        &mut self,
+        ctx: &mut dyn Context,
+        query: &str,
+        keep: Keep,
+    ) -> canopy::error::Result<()>;
+
+    /// Make the match of the target `delta` steps away current, and show its
+    /// position. Without a target or a query, this does nothing.
+    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> canopy::error::Result<()>;
 
     /// Replace what [`SearchBar::with_on_cancel`] sets, before or after the bar
     /// mounts.
@@ -3684,13 +3707,8 @@ impl SearchBar {
         callback: Callback<()>,
     ) -> canopy::error::Result<()>;
 
-    /// Replace what [`SearchBar::with_on_change`] sets, before or after the bar
-    /// mounts.
-    pub fn set_on_change(
-        &mut self,
-        ctx: &mut dyn Context,
-        callback: Callback<String>,
-    ) -> canopy::error::Result<()>;
+    /// Replace what [`SearchBar::with_on_change`] sets.
+    pub fn set_on_change(&mut self, callback: Callback<String>);
 
     /// Replace what [`SearchBar::with_on_submit`] sets, before or after the bar
     /// mounts.
@@ -3700,18 +3718,29 @@ impl SearchBar {
         callback: Callback<String>,
     ) -> canopy::error::Result<()>;
 
-    /// Put `query` in the field without posting a change, as an owner does
-    /// when the query comes from elsewhere.
+    /// Put `query` in the field without posting a change or searching, as an
+    /// owner does when the query comes from elsewhere.
     pub fn set_query(&mut self, ctx: &mut dyn Context, query: &str) -> canopy::error::Result<()>;
 
     /// Show what the search found, such as `3 of 12`. `found` says whether it
     /// found anything, which sets the style of the status. Empty text shows
-    /// nothing.
+    /// nothing. The next search of a target replaces it.
     pub fn set_status(
         &mut self,
         ctx: &mut dyn Context,
         text: impl Into<String>,
         found: bool,
+    ) -> canopy::error::Result<()>;
+
+    /// Search `target` from now on, or nothing, before or after the bar mounts.
+    ///
+    /// This runs no query, and the matches in the target before stay. Another
+    /// target clears the status, which then belongs to the bar, or to the owner
+    /// without a target. A target whose node is gone counts as none.
+    pub fn set_target(
+        &mut self,
+        ctx: &mut dyn Context,
+        target: Option<SearchTarget>,
     ) -> canopy::error::Result<()>;
 
     /// Show the bar with `query` in the field, and leave the keyboard where it
@@ -3731,7 +3760,7 @@ impl SearchBar {
     pub fn with_on_cancel(self, callback: Callback<()>) -> Self;
 
     /// Post the query to `callback` after each edit, as
-    /// [`Input::with_on_change`] does.
+    /// [`Input::with_on_change`] does, once the target has searched for it.
     #[must_use]
     pub fn with_on_change(self, callback: Callback<String>) -> Self;
 
@@ -3744,6 +3773,10 @@ impl SearchBar {
     #[must_use]
     pub fn with_prompt(self, prompt: impl Into<String>) -> Self;
 }
+
+impl CommandNode for SearchBar {}
+
+impl Register for SearchBar {}
 
 impl Widget for SearchBar {}
 
@@ -4238,10 +4271,7 @@ impl TableReader {
 
 impl TableReader {
     /// Remove the search and its highlights.
-    pub fn clear_search(&mut self, _ctx: &mut dyn Context);
-
-    /// Return the current search match.
-    pub fn current_match(&self) -> Option<&CellRange>;
+    pub fn clear_search(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Return the selected cell, by body row and data column.
     pub fn cursor(&self) -> Option<(usize, usize)>;
@@ -4283,13 +4313,6 @@ impl TableReader {
     /// Construct a reader of `data`.
     pub fn new(data: Arc<TableData>) -> Self;
 
-    /// Highlight `matches`, which arrive as for [`Self::set_matches`],
-    /// without moving the view, as when the table reloads beneath a held
-    /// search. The first match at or after `current`, the match that was
-    /// current before, becomes current, or the first match when none
-    /// follows; with no `current`, no match is.
-    pub fn restore_matches(&mut self, matches: Vec<CellRange>, current: Option<&CellRange>);
-
     /// Scroll the rows by `op`. A page is the height of the rows that show
     /// beneath the pinned label and header, less one row.
     pub fn scroll(&mut self, ctx: &mut dyn Context, op: ScrollOp) -> ChangeOutcome;
@@ -4300,7 +4323,7 @@ impl TableReader {
     /// Make another search match current and reveal it. While the reader
     /// selects a cell, a match in the rows selects its cell.
     /// @param delta Matches to move; negative values move backward.
-    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32);
+    pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> canopy::error::Result<()>;
 
     /// Return the one-based position of the current search match.
     /// @return The position, or 0 when there is no current match.
@@ -4315,19 +4338,13 @@ impl TableReader {
     pub fn set_cursor(&mut self, cell: Option<(usize, usize)>);
 
     /// Show `data` from its first column, dropping the search matches and
-    /// the selected cell, which address the table they were found in. The
-    /// scroll offset stays, so a host that shows a new table scrolls to its
-    /// top.
+    /// the selected cell, which address the table they were found in.
+    /// [`Searchable`] says what waits for the next search. The scroll offset
+    /// stays, so a host that shows a new table scrolls to its top.
     pub fn set_data(&mut self, data: Arc<TableData>);
 
     /// Show the columns from `first`, within the table.
     pub fn set_first_column(&mut self, first: usize);
-
-    /// Highlight `matches`, which arrive in reading order: header cells
-    /// first, then each row's cells from left to right. The first match at
-    /// or below the top of the rows becomes current, and the reader reveals
-    /// it.
-    pub fn set_matches(&mut self, ctx: &mut dyn Context, matches: Vec<CellRange>);
 
     /// Show the columns from `delta` columns past the first one shown,
     /// within the table.
@@ -4338,6 +4355,8 @@ impl TableReader {
 impl CommandNode for TableReader {}
 
 impl Register for TableReader {}
+
+impl Searchable for TableReader {}
 
 impl Widget for TableReader {}
 
@@ -4731,8 +4750,8 @@ impl Tabs {
     ///
     /// When the tab was active, the tab that takes its index becomes active, or
     /// the last tab when there is none. Focus moves into that page when the
-    /// removed page held it. Tabs without a tab show an empty bar, and
-    /// [`Tabs::active`] is zero.
+    /// removed page held it, or would get it back as an open modal closes.
+    /// Tabs without a tab show an empty bar, and [`Tabs::active`] is zero.
     ///
     /// # Errors
     ///
@@ -6208,7 +6227,7 @@ pub mod paged {
     }
 
     /// A reply violated the bounded, unique-key page contract.
-    #[derive(Clone, Copy, Debug, Display, Eq, PartialEq, std::error::Error)]
+    #[derive(Clone, Copy, Debug, Display, Eq, Error, PartialEq)]
     pub enum PageError {
         /// A page contained more items than its request permitted.
         TooLarge,
@@ -6400,41 +6419,121 @@ pub mod paged {
 }
 
 pub mod regex_search {
-    //! Regular expressions that match text as ripgrep does, and the ranges that
-    //! they highlight.
+    //! One engine that finds a query in text as ripgrep does, and the ranges that
+    //! its matches highlight.
     //!
-    //! An application that searches files or documents with a typed expression,
-    //! and then highlights what it found in an [`Editor`](crate::Editor)
-    //! or a [`DiffView`](crate::DiffView), compiles the expression once with
-    //! [`smart_matcher`]. The same matcher can drive `grep-searcher` over files,
-    //! so a result list and the text that shows a result match alike.
-    //! [`match_ranges`] turns its matches in shown text into the ranges that
-    //! [`Editor::set_matches`](crate::Editor::set_matches) takes.
+    //! A view that searches what it shows takes a [`SearchQuery`], as
+    //! [`view_search`](crate::view_search) describes. An application that searches
+    //! files compiles the same query into a [`CompiledQuery`], and runs its
+    //! [matcher](CompiledQuery::matcher) in `grep-searcher`, so a result list and
+    //! the view that shows a result match alike. [`match_ranges`] finds the matches
+    //! in a text of its own.
 
-    pub use grep_regex::{Error, RegexMatcher};
-    /// Return the matches of `matcher` in the cells of `data`, in reading order:
-    /// the header's cells, then each row's, from left to right.
-    ///
-    /// A value matches one line at a time, as text does, and empty matches are
-    /// skipped. Each match names its cell and its bytes in the cell's value, as
-    /// a [`TableReader`](crate::TableReader) takes them.
-    pub fn cell_matches(matcher: &RegexMatcher, data: &TableData) -> Vec<CellRange>;
+    pub use grep_regex::RegexMatcher;
+    /// The longest query, in bytes.
+    pub const QUERY_LIMIT: usize = 4096;
 
-    /// Return the ranges of the matches of `matcher` in `text`, one line at a
-    /// time.
-    ///
-    /// Columns count characters, and no range spans lines, as the editor's own
-    /// matches do. The ranges arrive in ascending order. Empty matches are
-    /// skipped: they mark positions rather than text worth highlighting.
-    pub fn match_ranges(matcher: &RegexMatcher, text: &str) -> Vec<TextRange>;
+    /// A query, ready to run. A clone is cheap.
+    #[derive(Clone, Debug)]
+    pub struct CompiledQuery {/* private fields */}
 
-    /// Compile a ripgrep expression that matches case smartly.
-    ///
-    /// The expression uses `grep-regex` syntax. An expression with an uppercase
-    /// letter matches case, and one without ignores it, as ripgrep's smart case
-    /// does. Only literal letters count, so an escape such as `\S` leaves a
-    /// lowercase expression ignoring case.
-    pub fn smart_matcher(pattern: &str) -> Result<RegexMatcher, Error>;
+    impl CompiledQuery {
+        /// Return the matcher, which `grep-searcher` can run over files, or `None`
+        /// for an empty query.
+        pub fn matcher(&self) -> Option<&RegexMatcher>;
+
+        /// Yield the matches in `text` in order, one line at a time.
+        ///
+        /// No match spans lines. A match that is empty, or that cuts a character,
+        /// is skipped: it marks a position rather than text worth highlighting.
+        pub fn matches<'a>(&self, text: &'a str) -> impl 'a + Iterator<Item = LineMatch<'a>>;
+
+        /// Compile `query`.
+        ///
+        /// This fails for an expression that does not compile, for a text over
+        /// [`QUERY_LIMIT`], and for a text with a line break, as a match lies in
+        /// one line.
+        pub fn new(query: &SearchQuery) -> Result<Self, SearchError>;
+    }
+
+    /// A match in one line of a text.
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub struct LineMatch<'a> {
+        /// The index of the line.
+        pub index: usize,
+        /// The byte of the text where the line starts.
+        pub start: usize,
+        /// The line, without its `\n` or `\r\n`.
+        pub line: &'a str,
+        /// The bytes of the match in the line.
+        pub bytes: Range<usize>,
+    }
+
+    /// How a query matches the case of letters.
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub enum SearchCase {
+        /// Match case.
+        #[default]
+        Sensitive,
+        /// Ignore case.
+        Insensitive,
+        /// Match case only when the query has an uppercase letter. Only literal
+        /// letters count, so an escape such as `\S` leaves a lowercase expression
+        /// ignoring case.
+        Smart,
+    }
+
+    impl ScriptEnum for SearchCase {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = SearchCase;
+        const VARIANTS: &'static [Variant] = _;
+    }
+
+    /// Why a query cannot run, in one line, such as `unclosed group`.
+    #[derive(Clone, Debug, Display, Eq, Error, PartialEq)]
+    pub struct SearchError(pub String);
+
+    /// How a query reads its text.
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub enum SearchMode {
+        /// Find the text as it stands.
+        #[default]
+        Literal,
+        /// Find what the text matches as a ripgrep expression, in the syntax of
+        /// `grep-regex`.
+        Regex,
+    }
+
+    impl ScriptEnum for SearchMode {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = SearchMode;
+        const VARIANTS: &'static [Variant] = _;
+    }
+
+    /// What to find: a text or a ripgrep expression, and how it matches case. An
+    /// empty text finds nothing.
+    #[derive(Clone, Debug, Default, Eq, PartialEq)]
+    pub struct SearchQuery {
+        /// The text or the expression.
+        pub text: String,
+        /// Which of the two the text is.
+        pub mode: SearchMode,
+        /// How the query matches case.
+        pub case: SearchCase,
+    }
+
+    impl SearchQuery {
+        /// Find `text` as it stands, with its case.
+        pub fn literal(text: impl Into<String>) -> Self;
+
+        /// Find the ripgrep expression `text`, and match case only if it has an
+        /// uppercase letter.
+        pub fn regex(text: impl Into<String>) -> Self;
+    }
+
+    /// Return the ranges of the matches in `text`, in character columns, in
+    /// ascending order.
+    pub fn match_ranges(query: &CompiledQuery, text: &str) -> Vec<TextRange>;
 }
 
 pub mod rows {
@@ -7396,15 +7495,20 @@ pub mod terminal {
 pub mod view_search {
     //! What every searchable view shares, so a search reads the same in each.
     //!
-    //! A view that highlights search matches, such as the
-    //! [`Editor`](crate::Editor), the [`DiffView`](crate::DiffView), or a
-    //! rendered Markdown document, follows five conventions:
+    //! [`Searchable`] is the search of a view: the [`Editor`](crate::Editor), the
+    //! [`TableReader`](crate::TableReader), the [`DiffView`](crate::DiffView), and a
+    //! rendered Markdown document each find a [`SearchQuery`] in what they show. A
+    //! [`SearchTarget`] names such a view whatever its widget, so a
+    //! [`SearchBar`](crate::SearchBar) or a host drives them all with one path.
     //!
-    //! - It paints the current match with [`CURRENT`] and every other match with
-    //!   [`MATCH`]. The theme gives both roles one hue, and the current match takes
-    //!   it at full strength.
-    //! - A new set of matches makes the first one at or below the top of the view
-    //!   current, as [`first_at_or_below`] finds it.
+    //! The views follow five conventions:
+    //!
+    //! - A view paints the current match with [`CURRENT`] and every other match
+    //!   with [`MATCH`]. The theme gives both roles one hue, and the current match
+    //!   takes it at full strength.
+    //! - A new search makes the first match at or below the top of the view
+    //!   current, as [`first_at_or_below`] finds it. [`Keep::Place`] searches again
+    //!   without moving the reader.
     //! - It moves between matches as [`step`] does, wrapping at either end.
     //! - It reveals the current match with [`REVEAL`], so the match lands near the
     //!   middle of the view with its surroundings on both sides.
@@ -7428,6 +7532,91 @@ pub mod view_search {
     /// How a view reveals the current match: centred, so the text before and
     /// after it both show.
     pub const REVEAL: RevealAlign = RevealAlign::Center;
+
+    /// A view that finds a query in what it shows, with the conventions of this
+    /// module.
+    ///
+    /// A view whose content changes drops its matches, unless it searches by
+    /// itself, and its host searches again. The place of the match that was current
+    /// then waits for that search, which uses it up. An error stays until the next
+    /// search, whatever the content does.
+    ///
+    /// A hidden or detached view searches too, and reveals the match when it shows.
+    pub trait Searchable: Widget {
+        /// Make the match `delta` steps away current, and reveal it. It wraps at
+        /// either end. With no match, it does nothing.
+        fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> canopy::error::Result<()>;
+
+        /// Return what the view shows of its search.
+        fn search_status(&self) -> SearchStatus;
+
+        /// Highlight the matches of `query` in place of those of the query before.
+        ///
+        /// An empty query clears the search and forgets the place, whatever `keep`
+        /// says, and the view does not move. A query that cannot run highlights
+        /// nothing, and is no `Err`: [`Searchable::search_status`] has the reason.
+        fn set_search(
+            &mut self,
+            ctx: &mut dyn Context,
+            query: SearchQuery,
+            keep: Keep,
+        ) -> canopy::error::Result<()>;
+    }
+
+    /// What a view keeps when it searches again.
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub enum Keep {
+        /// Nothing. The first match at or below the top of the view becomes
+        /// current, and the view reveals it.
+        #[default]
+        Nothing,
+        /// The reader's place. The view does not move. The first match at or after
+        /// the one that was current becomes current, or the first match when none
+        /// follows. None becomes current when none was.
+        Place,
+    }
+
+    /// What a view shows of its search. A query that cannot run has no matches.
+    #[derive(Clone, Debug, Default, Eq, PartialEq)]
+    pub struct SearchStatus {
+        /// How many matches the view shows.
+        pub count: usize,
+        /// The one-based position of the current match, or 0 with none.
+        pub position: usize,
+        /// Whether the view has yet to publish the matches.
+        pub pending: bool,
+        /// Why the query cannot run, in one line.
+        pub error: Option<String>,
+    }
+
+    /// A searchable node, whatever its widget. Two targets are equal when they name
+    /// one node.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct SearchTarget {/* private fields */}
+
+    impl SearchTarget {
+        /// Name the view `view`.
+        pub fn new<W: 'static + Searchable>(view: TypedId<W>) -> Self;
+
+        /// Return the node of the view.
+        pub fn node(self) -> NodeId;
+
+        /// Run [`Searchable::search_next`] on the view.
+        pub fn search_next(self, ctx: &mut dyn Context, delta: i32) -> canopy::error::Result<()>;
+
+        /// Return [`Searchable::search_status`] of the view.
+        pub fn search_status(self, ctx: &dyn ViewContext) -> canopy::error::Result<SearchStatus>;
+
+        /// Run [`Searchable::set_search`] on the view. This fails when the node is
+        /// gone, and while a callback of the view runs, as every call on a target
+        /// does.
+        pub fn set_search(
+            self,
+            ctx: &mut dyn Context,
+            query: SearchQuery,
+            keep: Keep,
+        ) -> canopy::error::Result<()>;
+    }
 
     /// Return the index of the first match at or below the view's `top` row,
     /// from the canvas rows of the matches in order, or the first match when
