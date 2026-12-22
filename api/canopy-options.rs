@@ -888,7 +888,8 @@ pub fn check_range(value: &Value, min: i64, max: i64) -> Result<(), SetError>;
 #[must_use]
 pub fn default_document<T: crate::OptionGroup>() -> String;
 
-/// Convert a choice value into an enum.
+/// Convert a choice value into an enum. An unknown name fails with the message
+/// that a command gives for its argument.
 #[doc(hidden)]
 pub fn enum_from_value<E: ScriptEnum>(value: &Value) -> Result<E, String>;
 

@@ -284,10 +284,13 @@ fn defaults_paths_and_checks() {
         root.set("programs.editor", &Value::List(Vec::new())),
         Err(SetError::Invalid(_))
     ));
-    assert!(matches!(
+    // A choice is refused in the words that a command uses for its argument.
+    assert_eq!(
         root.set("listing.order", &Value::Choice("sideways".into())),
-        Err(SetError::Invalid(_))
-    ));
+        Err(SetError::Invalid(
+            "unknown value `sideways`; expected one of natural, size, modified".into()
+        ))
+    );
     assert_eq!(
         root.set("listing.nothing", &Value::Bool(true)),
         Err(SetError::UnknownPath)

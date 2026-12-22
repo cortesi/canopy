@@ -3,7 +3,7 @@
 
 use std::{error::Error, fmt, iter, marker::PhantomData};
 
-use canopy::commands::{ScriptEnum, Variant};
+use canopy::commands::{ArgValue, CommandError, FromArgValue, ScriptEnum, Variant};
 
 /// Keys that the options panel always binds, and that no option or variant
 /// can take as its accelerator: the navigation keys, revert all, save, and
@@ -554,17 +554,15 @@ pub fn enum_to_value<E: ScriptEnum>(variant: E) -> Value {
 }
 
 #[doc(hidden)]
-/// Convert a choice value into an enum.
+/// Convert a choice value into an enum. An unknown name fails with the message
+/// that a command gives for its argument.
 pub fn enum_from_value<E: ScriptEnum>(value: &Value) -> Result<E, String> {
     let (Value::Choice(name) | Value::Text(name)) = value else {
         return Err(format!("expected a choice, got {value:?}"));
     };
-    E::from_name(name).ok_or_else(|| {
-        let names: Vec<&str> = E::VARIANTS.iter().map(|variant| variant.name).collect();
-        format!(
-            "unknown choice {name:?}, expected one of {}",
-            names.join(", ")
-        )
+    E::from_arg_value(&ArgValue::String(name.clone())).map_err(|error| match error {
+        CommandError::Conversion { message, .. } => message,
+        error => error.to_string(),
     })
 }
 
