@@ -555,8 +555,8 @@ impl Editor {
 
     /// Classify one visual-mode key of a selection of kind `mode`.
     ///
-    /// After a prefix, Esc and every plain character complete or cancel it.
-    /// Chords with Ctrl or Alt reach the host's bindings.
+    /// After a prefix, every key completes or cancels it. With nothing
+    /// pending, chords with Ctrl or Alt reach the host's bindings.
     pub(in crate::editor) fn visual_command(
         &self,
         mode: VisualMode,
@@ -564,16 +564,12 @@ impl Editor {
     ) -> Option<VisualCommand> {
         let chord = key.mods.ctrl || key.mods.alt;
         if let Some(pending) = self.vi.pending {
-            if key.key == key::KeyCode::Esc {
-                return Some(VisualCommand::ClearPending);
-            }
-            let key::KeyCode::Char(character) = key.key else {
-                return None;
-            };
-            if chord {
-                return None;
-            }
-            return Some(Self::visual_pending_command(pending, character));
+            return Some(match key.key {
+                key::KeyCode::Char(character) if !chord => {
+                    Self::visual_pending_command(pending, character)
+                }
+                _ => VisualCommand::ClearPending,
+            });
         }
         if chord {
             return None;

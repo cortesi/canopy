@@ -1737,8 +1737,9 @@ impl Editor {
     /// Mark `ranges` of the text with [`MARK_STYLE`], under the selection
     /// and the search matches. A host marks text that it put in place, or
     /// text that it is about to change. The marks last until the editor takes
-    /// a key, its text changes, or the host marks other ranges. A range may
-    /// span lines.
+    /// a key, its text changes, or the host marks other ranges. A key that
+    /// the editor declines, such as a chord that the host binds, leaves them.
+    /// A range may span lines.
     pub fn set_marks(&mut self, ranges: Vec<TextRange>);
 
     /// Highlight precomputed match ranges.
@@ -4971,9 +4972,9 @@ pub mod editor {
         /// Whether Up and Down reach the application's bindings where they
         /// step through a history of the host instead of moving the cursor. In
         /// text mode, Up on the top row and Down on the bottom row reach the
-        /// bindings. In vi normal mode, Up and Down always reach them, and j
-        /// and k still move the cursor. Vi insert and visual modes keep the
-        /// arrows.
+        /// bindings. In vi normal mode, Up and Down reach them unless a prefix
+        /// waits for its key, and j and k still move the cursor. Vi insert and
+        /// visual modes keep the arrows.
         pub history_arrows: bool,
         /// Wrapping mode.
         pub wrap: WrapMode,

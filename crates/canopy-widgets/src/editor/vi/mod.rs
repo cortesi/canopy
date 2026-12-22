@@ -539,18 +539,22 @@ impl ViState {
 impl Editor {
     /// Classify one key in vi mode, accounting for prompt state and pending
     /// prefixes, without running its effect.
+    ///
+    /// While a prefix waits, every key has a command, as in Vim: a key that
+    /// completes nothing cancels the prefix.
     pub(super) fn vi_command(&self, key: key::Key) -> Option<ViCommand> {
         if self.prompt.is_some() {
             return self.prompt_command(key).map(ViCommand::Prompt);
         }
         // A read-only buffer declines edit commands, so their keys reach the
-        // host's bindings, as they do in text mode.
-        let read_only = self.config.interaction.read_only();
+        // host's bindings, as they do in text mode. The key of a waiting
+        // prefix is the editor's even so, and edits nothing.
+        let declines_edits = self.config.interaction.read_only() && self.vi.pending.is_none();
         match self.vi.mode() {
             ViMode::Insert => self.insert_command(key).map(ViCommand::Insert),
             ViMode::Visual(mode) => self
                 .visual_command(mode, key)
-                .filter(|command| !(read_only && command.edits()))
+                .filter(|command| !(declines_edits && command.edits()))
                 .map(|command| ViCommand::Visual(mode, command)),
             ViMode::Normal => self.normal_command(key).map(ViCommand::Normal),
         }
@@ -576,28 +580,22 @@ impl Editor {
 
     /// Classify one normal-mode key, resolving a pending prefix first.
     ///
-    /// Pending matches ignore modifiers, exactly as the handler does, so a
-    /// chord that would otherwise fall through completes the prefix. Esc
-    /// clears a pending prefix. With nothing pending it has no work, so it
-    /// reaches the host's bindings, which can use it to cancel or close.
-    /// With history arrows, Up and Down reach the host's bindings too, and j
-    /// and k move the cursor.
+    /// A key that does not complete the prefix cancels it, Esc and every
+    /// chord with Ctrl or Alt included. With nothing pending, Esc has no
+    /// work, so it reaches the host's bindings, which can use it to cancel or
+    /// close. With history arrows, Up and Down reach the host's bindings too,
+    /// and j and k move the cursor.
     fn normal_command(&self, key: key::Key) -> Option<NormalCommand> {
         if let Some(pending) = self.vi.pending {
-            if key.key == key::KeyCode::Esc {
-                return Some(NormalCommand::Plain(PlainCommand::ClearPending));
-            }
-            if key.mods.ctrl || key.mods.alt {
-                return None;
-            }
-            if let Some(command) = Self::pending_command(pending, key) {
-                return Some(NormalCommand::Pending(command));
-            }
-            return matches!(key.key, key::KeyCode::Char(_))
-                .then_some(NormalCommand::Plain(PlainCommand::ClearPending));
-        }
-        if key.key == key::KeyCode::Esc {
-            return None;
+            let completed = if key.mods.ctrl || key.mods.alt {
+                None
+            } else {
+                Self::pending_command(pending, key)
+            };
+            return Some(completed.map_or(
+                NormalCommand::Plain(PlainCommand::ClearPending),
+                NormalCommand::Pending,
+            ));
         }
         if self.config.history_arrows && matches!(key.key, key::KeyCode::Up | key::KeyCode::Down) {
             return None;
@@ -716,7 +714,6 @@ impl Editor {
             return None;
         }
         Some(match key.key {
-            key::KeyCode::Esc => PlainCommand::ClearPending,
             key::KeyCode::Left => PlainCommand::Motion(Motion::Left),
             key::KeyCode::Right => PlainCommand::Motion(Motion::Right),
             key::KeyCode::Up => PlainCommand::Motion(Motion::Row(-1)),
@@ -810,7 +807,8 @@ impl Editor {
                 self.ensure_cursor_visible(ctx);
                 return EventOutcome::Handle;
             }
-            self.reset_unmatched_pending();
+            // Only a key completes a prefix.
+            self.vi.pending = None;
             return EventOutcome::Ignore;
         };
         match self.vi_command(*key) {
@@ -818,17 +816,7 @@ impl Editor {
                 self.execute_vi_command(command, ctx);
                 EventOutcome::Handle
             }
-            None => {
-                self.reset_unmatched_pending();
-                EventOutcome::Ignore
-            }
-        }
-    }
-
-    /// Clear a pending vi prefix when its follow-up key is not part of it.
-    fn reset_unmatched_pending(&mut self) {
-        if self.prompt.is_none() && self.vi.mode() != ViMode::Insert && self.vi.pending.is_some() {
-            self.vi.pending = None;
+            None => EventOutcome::Ignore,
         }
     }
 

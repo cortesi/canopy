@@ -67,6 +67,7 @@ pub(super) fn step(token: &str) -> Step {
         "<Up>" => key::KeyCode::Up.into(),
         "<Down>" => key::KeyCode::Down.into(),
         "<C-r>" => key::Ctrl + 'r',
+        "<C-s>" => key::Ctrl + 's',
         _ => {
             let mut chars = token.chars();
             let key = chars.next().expect("a token").into();

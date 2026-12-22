@@ -180,6 +180,22 @@ fn assert_relocation_ends_typing(relocate: impl FnOnce(&mut Harness)) {
 }
 
 #[test]
+fn a_key_that_text_mode_declines_keeps_the_undo_step() {
+    // Regression: a chord of the host split the typing around it into two
+    // steps.
+    let mut editor = Editor::new("", EditorConfig::new());
+    drive(&mut editor, "ab<C-s><Esc>cd<Undo>");
+    assert_eq!(editor.text(), "");
+}
+
+#[test]
+fn a_move_ends_the_typing_of_text_mode() {
+    let mut editor = Editor::new("", EditorConfig::new());
+    drive(&mut editor, "ab<Left>cd<Undo>");
+    assert_eq!(editor.text(), "ab");
+}
+
+#[test]
 fn a_click_ends_the_typing_of_text_mode() {
     // Regression: the typing, the click, and more typing undid as one step.
     assert_relocation_ends_typing(|harness| {

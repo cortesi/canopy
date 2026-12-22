@@ -8,7 +8,7 @@ use std::{
 };
 
 use canopy::{
-    CanopyBuilder, Context, NodeName, Register, Setup, Widget, buf, derive_commands,
+    CanopyBuilder, Context, EventOutcome, NodeName, Register, Setup, Widget, buf, derive_commands,
     error::Result,
     geom::{Point, PointI32, Rect, Size},
     input::{Event, key, mouse},
@@ -305,7 +305,56 @@ fn key_capture_matches_event_handling_in_every_mode() {
     assert_capture_matches(EditMode::Vi, false, &["d"]);
     assert_capture_matches(EditMode::Vi, false, &["c"]);
     assert_capture_matches(EditMode::Vi, false, &["y"]);
+    assert_capture_matches(EditMode::Vi, false, &["v", "g"]);
     assert_capture_matches(EditMode::Vi, true, &["i"]);
+}
+
+#[test]
+fn a_waiting_prefix_takes_every_key() {
+    // Regression: a chord, a function key, or an arrow that completed nothing
+    // passed to the host.
+    let normal = ["d", "dg", "di", "df", "g", "f", "r"];
+    let visual = ["vg", "vf", "vr", "vi"];
+    for prefix in normal.into_iter().chain(visual) {
+        for spec in CAPTURE_KEYS {
+            let probe = key::Key::parse_spec(spec).expect("valid key spec");
+            let mut editor = Editor::new("alpha", EditorConfig::new().with_mode(EditMode::Vi));
+            keys::drive(&mut editor, prefix);
+            let predicted = keys::in_root(|ctx| Ok(editor.key_outcome(probe, ctx)));
+            assert_eq!(predicted, EventOutcome::Handle, "{spec} after {prefix}");
+        }
+        // A key that completes nothing ends the prefix, and does nothing else.
+        for spec in ["ctrl-s", "alt-x", "f1", "pagedown", "tab", "esc"] {
+            let probe = key::Key::parse_spec(spec).expect("valid key spec");
+            let mut editor = Editor::new("alpha", EditorConfig::new().with_mode(EditMode::Vi));
+            keys::drive(&mut editor, prefix);
+            let mode = editor.vi_mode();
+            keys::in_root(|ctx| editor.on_event(&Event::Key(probe), ctx));
+            assert_eq!(editor.vi.pending, None, "{spec} after {prefix}");
+            assert_eq!(editor.vi_mode(), mode, "{spec} after {prefix}");
+            assert_eq!(editor.text(), "alpha", "{spec} after {prefix}");
+            assert_eq!(
+                editor.cursor(),
+                TextPosition::new(0, 0),
+                "{spec} after {prefix}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_prefix_that_outlives_its_editable_text_still_takes_its_key() {
+    for prefix in ["r", "d", "vr"] {
+        let config = EditorConfig::new().with_mode(EditMode::Vi);
+        let mut editor = Editor::new("alpha", config.clone());
+        keys::drive(&mut editor, prefix);
+        editor.set_config(config.with_interaction(Interaction::View));
+        let predicted = keys::in_root(|ctx| Ok(editor.key_outcome('w'.into(), ctx)));
+        assert_eq!(predicted, EventOutcome::Handle, "{prefix}");
+        keys::drive(&mut editor, "w");
+        assert_eq!(editor.vi.pending, None, "{prefix}");
+        assert_eq!(editor.text(), "alpha", "{prefix}");
+    }
 }
 
 #[test]
@@ -854,6 +903,19 @@ fn the_clear_intent_keeps_insert_mode_and_ends_visual_mode() {
 }
 
 #[test]
+fn the_clear_intent_ends_a_waiting_prefix() {
+    // Regression: the prefix outlived the text, and took the next key.
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("alpha", config, 20, 2);
+    bind_clear(&mut harness);
+    harness.key('d').unwrap();
+    harness.key(key::Ctrl + 'x').unwrap();
+    harness.key('i').unwrap();
+    harness.type_text("w").unwrap();
+    assert_eq!(editor_text(&mut harness), "w");
+}
+
+#[test]
 fn enter_reaches_the_bindings_when_it_adds_no_line() {
     let config = EditorConfig::new().with_enter_newline(false);
     let mut harness = build_harness("", config, 10, 2);
@@ -881,6 +943,41 @@ fn escape_in_normal_mode_reaches_the_bindings_unless_it_has_work() {
     // With nothing to do, Esc reaches the host.
     harness.key(key::KeyCode::Esc).unwrap();
     assert_eq!(host_binding_hits(&mut harness), 1);
+}
+
+#[test]
+fn a_chord_between_two_keys_of_an_operator_deletes_nothing() {
+    // Regression: the chord ran the host's binding.
+    let mut harness = build_harness(
+        "one\ntwo",
+        EditorConfig::new().with_mode(EditMode::Vi),
+        10,
+        2,
+    );
+    bind_to_host(&mut harness, "ctrl-s");
+    harness.key('d').unwrap();
+    harness.key(key::Ctrl + 's').unwrap();
+    harness.key('d').unwrap();
+    assert_eq!(editor_text(&mut harness), "one\ntwo");
+    assert_eq!(host_binding_hits(&mut harness), 0);
+    // With no prefix, the chord is the host's.
+    harness.key(key::KeyCode::Esc).unwrap();
+    harness.key(key::Ctrl + 's').unwrap();
+    assert_eq!(host_binding_hits(&mut harness), 1);
+}
+
+#[test]
+fn a_click_between_two_keys_of_an_operator_deletes_nothing() {
+    // Regression: the second key deleted the line of the click.
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("one\ntwo", config, 10, 2);
+    harness.key('d').unwrap();
+    harness
+        .mouse(mouse_event(mouse::Action::Down, 0, 1))
+        .unwrap();
+    harness.mouse(mouse_event(mouse::Action::Up, 0, 1)).unwrap();
+    harness.key('d').unwrap();
+    assert_eq!(editor_text(&mut harness), "one\ntwo");
 }
 
 #[test]
@@ -2246,6 +2343,29 @@ fn marks_end_at_a_key_or_a_change_of_the_text() {
         with_editor(&mut harness, |editor| editor.marks().to_vec()),
         [other]
     );
+}
+
+#[test]
+fn marks_outlive_a_key_that_the_editor_declines() {
+    // Regression: a chord of the host, such as the one that saves, ended them.
+    let range = TextRange::new(TextPosition::new(0, 0), TextPosition::new(0, 3));
+    let vi = EditorConfig::new().with_mode(EditMode::Vi);
+    for (config, mode, taken) in [
+        (EditorConfig::new(), "", "<Right>"),
+        (vi.clone(), "", "l"),
+        (vi.clone(), "i", "<Right>"),
+        (vi.clone(), "v", "l"),
+        (vi, "/", "o"),
+    ] {
+        let case = format!("{:?} after {mode:?}", config.mode);
+        let mut editor = Editor::new("one two", config);
+        keys::drive(&mut editor, mode);
+        editor.set_marks(vec![range]);
+        keys::drive(&mut editor, "<C-s>");
+        assert_eq!(editor.marks(), [range], "{case}");
+        keys::drive(&mut editor, taken);
+        assert!(editor.marks().is_empty(), "{case}");
+    }
 }
 
 #[test]

@@ -109,9 +109,9 @@ pub struct EditorConfig {
     /// Whether Up and Down reach the application's bindings where they
     /// step through a history of the host instead of moving the cursor. In
     /// text mode, Up on the top row and Down on the bottom row reach the
-    /// bindings. In vi normal mode, Up and Down always reach them, and j
-    /// and k still move the cursor. Vi insert and visual modes keep the
-    /// arrows.
+    /// bindings. In vi normal mode, Up and Down reach them unless a prefix
+    /// waits for its key, and j and k still move the cursor. Vi insert and
+    /// visual modes keep the arrows.
     pub history_arrows: bool,
     /// Wrapping mode.
     pub wrap: WrapMode,

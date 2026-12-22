@@ -327,8 +327,9 @@ impl Editor {
     /// Mark `ranges` of the text with [`MARK_STYLE`], under the selection
     /// and the search matches. A host marks text that it put in place, or
     /// text that it is about to change. The marks last until the editor takes
-    /// a key, its text changes, or the host marks other ranges. A range may
-    /// span lines.
+    /// a key, its text changes, or the host marks other ranges. A key that
+    /// the editor declines, such as a chord that the host binds, leaves them.
+    /// A range may span lines.
     pub fn set_marks(&mut self, ranges: Vec<TextRange>) {
         self.marks = (ranges, self.buffer.revision());
     }
@@ -529,8 +530,8 @@ impl Editor {
 
     /// Clear what the editor edits, for [`CLEAR_INTENT`]: the field of an
     /// open prompt, or else the whole text, as one edit that undo reverses.
-    /// Visual mode ends, and insert mode stays. Returns false when the editor
-    /// is read-only.
+    /// A waiting vi prefix and visual mode end, and insert mode stays. Returns
+    /// false when the editor is read-only.
     fn clear(&mut self, ctx: &mut dyn Context) -> bool {
         if self.config.interaction.read_only() {
             return false;
@@ -538,6 +539,7 @@ impl Editor {
         if self.clear_prompt() {
             return true;
         }
+        self.vi.pending = None;
         if let Some(ViMode::Visual(_)) = self.vi_mode() {
             self.exit_visual();
         }
@@ -957,6 +959,7 @@ impl Editor {
     /// Handle events in text-entry mode.
     ///
     /// A read-only editor ignores edit input, so application bindings see it.
+    /// A key that the editor ignores leaves the undo step open.
     fn handle_text_entry_event(&mut self, event: &Event, ctx: &mut dyn Context) -> EventOutcome {
         match event {
             Event::Key(key) => match self.text_command(*key, ctx.view().view_rect().w) {
@@ -1030,15 +1033,7 @@ impl Editor {
                     self.ensure_cursor_visible(ctx);
                     EventOutcome::Handle
                 }
-                None => {
-                    // Every other key commits the active transaction before it
-                    // bubbles, including Esc. A read-only edit key returns
-                    // before the commit.
-                    if !(self.config.interaction.read_only() && Self::is_text_edit_key(*key)) {
-                        self.end_entry();
-                    }
-                    EventOutcome::Ignore
-                }
+                None => EventOutcome::Ignore,
             },
             Event::Paste(_) if self.config.interaction.read_only() => EventOutcome::Ignore,
             Event::Paste(content) => {
@@ -1076,10 +1071,12 @@ impl Editor {
             mouse::Action::Down if event.button == mouse::Button::Left => {
                 ctx.set_focus(ctx.node_id())?;
                 // A click ends visual mode, so the pointer selects plain
-                // ranges.
+                // ranges. It ends a waiting prefix too, whose next key would
+                // act on the place of the click.
                 if self.visual_mode().is_some() {
                     self.transition(Target::Normal);
                 }
+                self.vi.pending = None;
                 self.end_entry();
                 let (anchor, head) = match self.mouse.click_state.count(content_point, ctx.now()) {
                     2 => {
@@ -1727,9 +1724,6 @@ impl Widget for Editor {
     }
 
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
-        if matches!(event, Event::Key(_)) {
-            self.marks.0.clear();
-        }
         if let Event::Mouse(mouse_event) = event {
             let handled = self.handle_mouse_event(mouse_event, ctx)?;
             if handled {
@@ -1738,10 +1732,14 @@ impl Widget for Editor {
             }
         }
 
-        Ok(match self.config.mode {
+        let outcome = match self.config.mode {
             EditMode::Text => self.handle_text_entry_event(event, ctx),
             EditMode::Vi => self.handle_vi_event(event, ctx),
-        })
+        };
+        if matches!(event, Event::Key(_)) && outcome == EventOutcome::Handle {
+            self.marks.0.clear();
+        }
+        Ok(outcome)
     }
 
     fn key_outcome(&self, key: key::Key, context: &dyn ViewContext) -> EventOutcome {

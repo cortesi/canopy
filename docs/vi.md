@@ -18,8 +18,10 @@ Numeric counts are not supported yet.
 | `v` / `V` | Visual | Normal or switch | Same key exits; other key switches kind |
 | `o` / `O` | Visual | Visual | Swap anchor and cursor |
 | `Esc` | Insert / Visual | Normal | Exit mode |
-| `Esc` | Normal (pending) | Normal | Cancel pending operator or prefix |
+| `Esc` | Normal / Visual (pending) | Same | Cancel pending operator or prefix |
 | `Esc` | Normal (idle) | Host | Passes through to host bindings |
+
+While an operator or a prefix waits for its next key, the editor takes every key, chords included. A key that completes nothing cancels the prefix and does nothing else, as in Vim. With nothing pending, a chord that the editor does not use passes to the host.
 
 ## Motions
 
