@@ -13,8 +13,8 @@ use arboard::{Clipboard, ImageData};
 
 use crate::error::{Error, Result};
 
-/// Longest text, in bytes, that goes to the terminal as an OSC 52 write. Its
-/// write takes 100,000 bytes, which is the limit of common terminals.
+/// Longest text, in bytes, that goes to the terminal as an OSC 52 write. In
+/// base64 it takes 99,992 bytes, and common terminals take a string of 100,000.
 const OSC52_LIMIT: usize = 74_994;
 
 /// What starts a URL that opens.
