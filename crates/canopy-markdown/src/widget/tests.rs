@@ -25,12 +25,13 @@ use crate::{
     presentation::GlyphPreset,
 };
 
-fn fixture(text: &str, view: ViewType, receiving: bool) -> (Harness, ManualExecutor) {
+/// A reader over `text` that shows it as `view`, and whether it still arrives.
+pub(super) fn fixture(text: &str, view: ViewType, receiving: bool) -> (Harness, ManualExecutor) {
     configured(text, view, receiving, |_| {})
 }
 
 /// A reader over `text` whose options `configure` adjusts.
-fn configured(
+pub(super) fn configured(
     text: &str,
     view: ViewType,
     receiving: bool,
@@ -64,7 +65,8 @@ fn configured(
     (harness, manual)
 }
 
-fn next_work(harness: &mut Harness, manual: &ManualExecutor) -> HeldWork {
+/// Prepare until the reader asks for work, and hold it.
+pub(super) fn next_work(harness: &mut Harness, manual: &ManualExecutor) -> HeldWork {
     for _ in 0..8 {
         service(harness);
         if let Some(work) = manual.start_next() {
@@ -312,7 +314,11 @@ fn replacement_rejects_a_held_result_from_the_old_epoch() {
     let old_epoch = held.request().unwrap().source.epoch;
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            let next = reader.replace(ctx, DocumentInput::Complete("# New\n".into()))?;
+            let next = reader.replace(
+                ctx,
+                DocumentInput::Complete("# New\n".into()),
+                Keep::Nothing,
+            )?;
             assert_ne!(next, old_epoch);
             Ok(())
         })
@@ -386,7 +392,7 @@ fn rendered_search_publication_reveals_its_first_match_once() {
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
             reader.scroll_view(ctx, ScrollOp::To(Point::ZERO))?;
             reader
-                .replace(ctx, DocumentInput::Complete(text.clone()))
+                .replace(ctx, DocumentInput::Complete(text.clone()), Keep::Nothing)
                 .map(|_| ())
         })
         .unwrap();
@@ -460,24 +466,24 @@ fn source_search_publication_does_not_navigate() {
 }
 
 #[test]
-fn reader_navigation_or_a_kept_position_cancels_the_search_reveal() {
+fn reader_navigation_or_a_restored_position_cancels_the_search_reveal() {
     let text = format!("{}needle\n", "Filler paragraph.\n\n".repeat(40));
-    for keep in [false, true] {
+    for restore in [false, true] {
         let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
         settle(&mut harness, &manual);
         harness
             .with_root_widget_context(|reader: &mut Markdown, ctx| {
                 reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)?;
-                if keep {
-                    reader.keep_search_position(None);
-                    Ok(())
+                if restore {
+                    let position = reader.position(ctx)?;
+                    reader.restore_position(ctx, position)
                 } else {
                     reader.scroll_view(ctx, ScrollOp::By(0, 2))
                 }
             })
             .unwrap();
         settle(&mut harness, &manual);
-        let expected = if keep { 0 } else { 2 };
+        let expected = if restore { 0 } else { 2 };
         harness
             .with_root_widget_context(|reader: &mut Markdown, ctx| {
                 assert_eq!(reader.search_matches(), 1);
@@ -652,7 +658,7 @@ fn a_new_text_drops_what_the_old_one_held_and_an_edit_keeps_what_shows() {
                 reader.apply_edit(ctx, epoch, 0, 0, "New. ".into())
             } else {
                 reader
-                    .replace(ctx, DocumentInput::Complete(text.clone()))
+                    .replace(ctx, DocumentInput::Complete(text.clone()), Keep::Nothing)
                     .map(drop)
             }
         });
@@ -840,55 +846,17 @@ fn a_kept_position_keeps_the_current_match_through_a_reload() {
         .with_root_widget_context(|reader: &mut Markdown, ctx| reader.search_next(ctx, 1))
         .unwrap();
     service(&mut harness);
-    let row = harness.with_root_widget(|reader: &mut Markdown| {
-        assert_eq!(reader.search_position(), 2);
-        reader.search_place()
-    });
-    assert!(row.is_some());
+    harness.with_root_widget(|reader: &mut Markdown| assert_eq!(reader.search_position(), 2));
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.replace(ctx, DocumentInput::Complete(text.clone()))?;
-            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)?;
-            reader.keep_search_position(row);
-            Ok(())
+            reader
+                .replace(ctx, DocumentInput::Complete(text.clone()), Keep::Place)
+                .map(drop)
         })
         .unwrap();
     settle(&mut harness, &manual);
     harness.with_root_widget(|reader: &mut Markdown| {
         assert_eq!((reader.search_matches(), reader.search_position()), (2, 2));
-    });
-}
-
-#[test]
-fn a_kept_place_applies_at_once_to_published_rendered_matches() {
-    let text = format!("needle first\n\n{}needle second\n", "Filler.\n\n".repeat(4));
-    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
-    settle(&mut harness, &manual);
-    harness
-        .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
-        })
-        .unwrap();
-    settle(&mut harness, &manual);
-    let second = harness
-        .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.search_next(ctx, 1)?;
-            let place = reader.search_place();
-            reader.search_next(ctx, -1)?;
-            Ok(place)
-        })
-        .unwrap();
-    harness.with_root_widget(|reader: &mut Markdown| {
-        assert_eq!(reader.search_position(), 1);
-        reader.keep_search_position(second);
-        assert_eq!(reader.search_position(), 2, "the kept place is current");
-        reader.keep_search_position(None);
-        assert_eq!(
-            reader.search_position(),
-            0,
-            "no place leaves no match current"
-        );
-        assert_eq!(reader.shared.borrow().overlays.search_current, None);
     });
 }
 
@@ -913,18 +881,11 @@ fn a_kept_position_keeps_a_table_match_among_its_neighbours_through_an_edit() {
         reader.search_place()
     });
     assert_eq!(place.map(|place| place.rank), Some(1));
-    // A paragraph lands above the table, and the host shifts the place.
-    let added = "Added.\n\n";
-    let place = place.map(|place| MatchPlace {
-        source_byte: place.source_byte + added.len(),
-        ..place
-    });
+    // A paragraph lands above the table.
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
-            reader.replace(ctx, DocumentInput::Complete(format!("{added}{text}")))?;
-            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)?;
-            reader.keep_search_position(place);
-            Ok(())
+            let input = DocumentInput::Complete(format!("Added.\n\n{text}"));
+            reader.replace(ctx, input, Keep::Place).map(drop)
         })
         .unwrap();
     settle(&mut harness, &manual);
@@ -1031,12 +992,12 @@ fn search_failure_replaces_matches_and_success_clears_the_error() {
             assert_eq!(reader.search_position(), 2);
             let results = reader.matches.rendered().cloned().unwrap();
             reader.apply_search(ctx, Err("scan failed".into()))?;
-            assert_eq!(reader.search_error(), Some("scan failed"));
+            assert_eq!(reader.matches.error(), Some("scan failed"));
             assert_eq!(reader.search_matches(), 0);
             assert_eq!(reader.search_position(), 0);
             assert!(reader.shared.borrow().overlays.search.is_empty());
             reader.apply_search(ctx, Ok(SearchOutput::Rendered(results)))?;
-            assert_eq!(reader.search_error(), None);
+            assert_eq!(reader.matches.error(), None);
             assert_eq!(reader.search_matches(), 2);
             Ok(())
         })
@@ -1537,7 +1498,7 @@ fn a_copy_that_completes_after_a_replacement_copies_nothing() {
         let held = hold_copy(&mut harness, &manual);
         reader(&mut harness, |reader, ctx| {
             reader
-                .replace(ctx, DocumentInput::Complete("new".into()))
+                .replace(ctx, DocumentInput::Complete("new".into()), Keep::Nothing)
                 .map(|_| ())
         });
         if fails {
@@ -1606,7 +1567,7 @@ fn the_answer_of_the_host_to_a_followed_link_is_its_status() {
                 assert_eq!(reader.action_status(), "Following");
                 let id = take_follows(&events)[0].id;
                 if replaced {
-                    reader.replace(ctx, DocumentInput::Complete("new".into()))?;
+                    reader.replace(ctx, DocumentInput::Complete("new".into()), Keep::Nothing)?;
                 }
                 for _ in 0..2 {
                     reader.reply(ctx, id, reply.clone())?;
@@ -2085,7 +2046,11 @@ fn an_answer_for_a_replaced_document_changes_nothing() {
     harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| {
             reader
-                .replace(ctx, DocumentInput::Complete("[[Gone]]\n".into()))
+                .replace(
+                    ctx,
+                    DocumentInput::Complete("[[Gone]]\n".into()),
+                    Keep::Nothing,
+                )
                 .map(drop)
         })
         .unwrap();
@@ -2694,7 +2659,11 @@ fn replacement_disables_source_copy_until_new_epoch_has_a_displayed_revision() {
                 reader.navigation_node().unwrap(),
                 |source: &mut MarkdownSource, _| source.set_selection(0, 3).map_err(invalid),
             )?;
-            reader.replace(ctx, DocumentInput::Receiving("new source".into()))?;
+            reader.replace(
+                ctx,
+                DocumentInput::Receiving("new source".into()),
+                Keep::Nothing,
+            )?;
             assert!(reader.doc.displayed.is_none());
             assert!(matches!(
                 reader.copy_status(ctx)?,
@@ -3074,7 +3043,11 @@ fn accepted_publication_wakes_host_but_stale_results_and_queries_do_not() {
     harness
         .with_unique(|reader: &mut Markdown, ctx| {
             reader
-                .replace(ctx, DocumentInput::Complete("# New needle".into()))
+                .replace(
+                    ctx,
+                    DocumentInput::Complete("# New needle".into()),
+                    Keep::Nothing,
+                )
                 .map(|_| ())
         })
         .unwrap();
@@ -3573,13 +3546,10 @@ fn a_kept_position_over_failed_or_empty_matches_makes_none_current() {
             })
             .unwrap();
         settle(&mut harness, &manual);
-        let place = harness.with_root_widget(|reader: &mut Markdown| reader.search_place());
-        assert!(place.is_some());
         harness
             .with_root_widget_context(|reader: &mut Markdown, ctx| {
-                reader.replace(ctx, DocumentInput::Complete(next.into()))?;
-                reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)?;
-                reader.keep_search_position(place);
+                assert!(reader.search_place().is_some());
+                reader.replace(ctx, DocumentInput::Complete(next.into()), Keep::Place)?;
                 if failed {
                     reader.apply_search(ctx, Err("scan failed".into()))?;
                 }
@@ -3591,7 +3561,7 @@ fn a_kept_position_over_failed_or_empty_matches_makes_none_current() {
         }
         harness.with_root_widget(|reader: &mut Markdown| {
             assert_eq!(reader.search_position(), 0, "{next:?}");
-            assert_eq!(reader.search_error().is_some(), failed, "{next:?}");
+            assert_eq!(reader.matches.error().is_some(), failed, "{next:?}");
             assert_eq!(reader.shared.borrow().overlays.search_current, None);
         });
     }

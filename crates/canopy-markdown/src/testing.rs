@@ -14,6 +14,7 @@ use canopy::{
     runtime::{PollLifetime, TurnInput},
     testing::{ManualClock, harness::Harness},
 };
+use canopy_widgets::view_search::Keep;
 use proptest::{
     collection::vec,
     prelude::*,
@@ -789,7 +790,7 @@ impl EditCheck {
         self.edits.take();
         self.reader(|reader, ctx| {
             reader
-                .replace(ctx, DocumentInput::Complete(text.to_owned()))
+                .replace(ctx, DocumentInput::Complete(text.to_owned()), Keep::Nothing)
                 .map(|_| ())
         })?;
         self.settle("the text")?;

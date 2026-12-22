@@ -218,7 +218,6 @@ pub enum Pending {
 
 impl Pending {
     /// The mark that waits.
-    #[cfg(test)]
     pub fn mark(&self) -> Option<&PendingMark> {
         match self {
             Self::Mark(mark) | Self::Edit(mark) => Some(mark),
@@ -391,6 +390,17 @@ impl SurfaceState {
             resting: self.resting,
             ..Self::default()
         };
+    }
+
+    /// The view takes a position that waited for its text, which now shows.
+    /// Mark the unit at source byte `mark`, or with none, the first unit that
+    /// the position shows. A search match that became current as the text
+    /// showed has moved the block cursor, so what it holds goes.
+    pub fn arrive(&mut self, mark: Option<usize>) {
+        self.marked = mark;
+        if self.mode() == Mode::Interact {
+            self.set_object(None);
+        }
     }
 
     /// Whether a left-button press, and the drag it may start, lasts.
@@ -645,6 +655,15 @@ impl RenderedSurface {
             observed_scroll: None,
             pending_reading: None,
         }
+    }
+
+    /// Hold nothing of the view of the last document, as when another replaces
+    /// it. The canvas goes with the document, and the scroll that this makes is
+    /// not a move of the user.
+    pub fn clear_document(&mut self, ctx: &mut dyn Context) -> Result<()> {
+        self.observed_scroll = None;
+        self.pending_reading = None;
+        self.escape(ctx).map(drop)
     }
 
     /// Reconcile against state captured now, after any intervening input.

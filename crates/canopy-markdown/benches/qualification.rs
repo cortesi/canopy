@@ -1316,7 +1316,7 @@ fn soak(report: &mut Report, config: &Config, seconds: u64) {
     while started.elapsed() < Duration::from_secs(seconds) {
         let cycle = Instant::now();
         control(&mut harness, |reader, ctx| {
-            reader.replace(ctx, DocumentInput::Receiving(text.clone()))?;
+            reader.replace(ctx, DocumentInput::Receiving(text.clone()), Keep::Nothing)?;
             reader.append(ctx, "\nsoak append\n")?;
             reader.finish(ctx, FinishOutcome::Completed).map(|_| ())
         });

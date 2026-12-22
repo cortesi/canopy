@@ -28,6 +28,10 @@ pub(super) struct DocumentState {
     pub(super) saved_source_selection: Option<(usize, usize)>,
     /// Per-view logical anchors tagged with the navigation generation.
     pub(super) saved: [Option<(ReaderPosition, u64)>; 2],
+    /// The position to take once the text shows, tagged with the navigation
+    /// generation that asked for it. It waits only while the text does not
+    /// show.
+    pub(super) arrival: Option<(ReaderPosition, u64)>,
     /// One return anchor for a fragment or footnote jump.
     pub(super) return_position: Option<ReaderPosition>,
     /// How the last copy or followed link ended.
@@ -104,6 +108,7 @@ mod tests {
             last_document: Some(Arc::new(document)),
             saved_source_selection: Some((0, 1)),
             saved: [Some((position, 1)), None],
+            arrival: Some((position, 1)),
             return_position: Some(position),
             action_status: ActionStatus::Done,
             resources,
@@ -123,6 +128,7 @@ mod tests {
             last_document,
             saved_source_selection,
             saved,
+            arrival,
             return_position,
             action_status,
             resources,
@@ -137,6 +143,7 @@ mod tests {
             ("last_document", last_document.is_some()),
             ("saved_source_selection", saved_source_selection.is_some()),
             ("saved", saved.iter().any(Option::is_some)),
+            ("arrival", arrival.is_some()),
             ("return_position", return_position.is_some()),
             ("action_status", *action_status != ActionStatus::None),
             ("resources", resources.link_missing("n")),
@@ -150,7 +157,7 @@ mod tests {
 
     #[test]
     fn a_new_document_holds_nothing_and_an_edit_keeps_what_shows() {
-        assert_eq!(held(&full()).len(), 11);
+        assert_eq!(held(&full()).len(), 12);
         let mut store = SourceStore::complete("text\n").unwrap();
         let complete = store.snapshot();
         store

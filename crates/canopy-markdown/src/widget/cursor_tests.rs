@@ -951,6 +951,9 @@ enum Action {
     Search,
     /// A new text from the host.
     Replace(String),
+    /// Another text from the host, or with none the same one again, at the
+    /// place of the reader.
+    Reload(Option<String>),
     /// `Tab`, or `shift-Tab`.
     Tab(bool),
     /// `Esc`.
@@ -993,6 +996,7 @@ fn action() -> impl Strategy<Value = Action> {
         1 => (2..60u32, 2..14u32).prop_map(|(width, height)| Action::Resize(width, height)),
         1 => Just(Action::Search),
         1 => testing::document().prop_map(Action::Replace),
+        1 => option::of(testing::document()).prop_map(Action::Reload),
         1 => any::<bool>().prop_map(Action::Tab),
         1 => Just(Action::Escape),
         1 => any::<bool>().prop_map(Action::Select),
@@ -1076,6 +1080,54 @@ fn check_screen(harness: &mut Harness, width: u32) -> StdResult<(), TestCaseErro
             } else {
                 prop_assert!(bg != ground, "row {} takes the ground", top + y);
             }
+        }
+    }
+    Ok(())
+}
+
+/// Load `text`, or with none the same text again, at the place of the reader,
+/// and check that the place holds.
+fn reload(
+    harness: &mut Harness,
+    manual: &ManualExecutor,
+    resting: Mode,
+    text: Option<String>,
+) -> StdResult<(), TestCaseError> {
+    let before = observed(harness);
+    let (height, canvas) = sizes(harness);
+    let same = text.is_none();
+    let position = harness
+        .with_root_widget_context(|reader: &mut Markdown, ctx| {
+            let position = reader.position(ctx)?;
+            let text = text.unwrap_or_else(|| reader.accepted_source().to_string());
+            reader.replace(ctx, DocumentInput::Complete(text), Keep::Place)?;
+            Ok(position)
+        })
+        .unwrap();
+    settle(harness, manual);
+    let after = observed(harness);
+    let mode = match before.marked {
+        Some(_) if before.mode == Mode::Interact => Mode::Interact,
+        _ => resting,
+    };
+    prop_assert_eq!(after.mode, mode);
+    // The byte of a note that shows apart from its source names the row of its
+    // source, so a view on such a note moves. So does a view of labels alone,
+    // whose position is that of text below the view.
+    let row = harness.with_root_widget(|reader: &mut Markdown| {
+        let state = reader.shared.borrow();
+        let presentation = state.presentation.as_ref()?;
+        Some(presentation.row_for_source(position.source_byte))
+    });
+    let holds = position.viewport_row < height
+        && row.is_some_and(|row| {
+            let top = row.saturating_sub(position.viewport_row);
+            top.min(canvas.saturating_sub(height)) == before.top
+        });
+    if same && holds {
+        prop_assert_eq!(after.top, before.top, "the same text shows the same rows");
+        if before.mode == Mode::Interact {
+            prop_assert_eq!(after.marked, before.marked);
         }
     }
     Ok(())
@@ -1304,11 +1356,12 @@ fn step(
                 .unwrap();
             settle(harness, manual);
         }
+        Action::Reload(text) => reload(harness, manual, resting, text.clone())?,
         Action::Replace(text) => {
             harness
                 .with_root_widget_context(|reader: &mut Markdown, ctx| {
                     reader
-                        .replace(ctx, DocumentInput::Complete(text.clone()))
+                        .replace(ctx, DocumentInput::Complete(text.clone()), Keep::Nothing)
                         .map(|_| ())
                 })
                 .unwrap();

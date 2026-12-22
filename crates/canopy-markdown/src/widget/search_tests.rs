@@ -113,10 +113,16 @@ impl Subject for Markdown {
     }
 
     fn show(&mut self, ctx: &mut dyn Context, lines: &[String]) -> Result<()> {
-        let place = self.search_place().or(self.matches.kept());
-        self.replace(ctx, DocumentInput::Complete(lines.join("\n\n")))?;
-        self.keep_search_position(place);
-        Ok(())
+        let input = DocumentInput::Complete(lines.join("\n\n"));
+        let start = ReaderPosition {
+            epoch: self.replace(ctx, input, Keep::Place)?,
+            view: ViewType::Rendered,
+            source_byte: 0,
+            reading: None,
+            viewport_row: 0,
+            horizontal: 0,
+        };
+        self.restore_position(ctx, start)
     }
 
     /// A blank row sets each paragraph apart.

@@ -38,7 +38,7 @@ mod widget;
 use canopy::Setup;
 use canopy_widgets::{highlight, table};
 pub use options::{Follow, MarkdownOptions, Mode, ViewType};
-pub use widget::{BlockEdit, Markdown, MatchPlace, ReaderPosition};
+pub use widget::{BlockEdit, Markdown, ReaderPosition};
 
 /// Source replacement with an explicit initial lifecycle.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -205,7 +205,7 @@ impl MarkdownGym {
     fn load(&mut self, ctx: &mut dyn Context, input: DocumentInput, stream: Stream) -> Result<()> {
         reader(ctx, |md, ctx| {
             md.set_source_only(ctx, false, None)?;
-            md.replace(ctx, input).map(|_| ())
+            md.replace(ctx, input, Keep::Nothing).map(|_| ())
         })?;
         self.set_stream(ctx, stream)
     }

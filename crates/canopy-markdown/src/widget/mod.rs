@@ -38,7 +38,11 @@ use canopy_widgets::{
 };
 
 use self::{
-    document_state::DocumentState, events::Hosts, matches::Matches, resources::Change,
+    document_state::DocumentState,
+    events::Hosts,
+    matches::Matches,
+    place::{MatchPlace, Place},
+    resources::Change,
     submission::Submission,
 };
 use crate::{
@@ -76,20 +80,6 @@ pub struct ReaderPosition {
     pub viewport_row: u32,
     /// Horizontal viewport offset for an unwrapped view.
     pub horizontal: u32,
-}
-
-/// Where a Rendered search match lies, so a reload of the document can
-/// make the same match current again.
-///
-/// A host that edits the source between taking and keeping a place shifts
-/// `source_byte` through the edit, as it shifts a [`ReaderPosition`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MatchPlace {
-    /// The source byte the match maps to. Matches in a block without exact
-    /// source offsets, such as a table's cells, share the block's start.
-    pub source_byte: usize,
-    /// How many earlier matches map to the same byte.
-    pub rank: usize,
 }
 
 /// Nodes mounted under one persistent reader root.
@@ -386,10 +376,31 @@ impl Markdown {
         }
         Ok(self.store.snapshot().revision)
     }
-    /// Replace the document epoch, retaining host presentation and query
-    /// preferences.
-    pub fn replace(&mut self, ctx: &mut dyn Context, input: DocumentInput) -> Result<u64> {
+    /// Take another text as a new epoch, and return the epoch. The options, the
+    /// view, and the query stay. A text over the source limit is an error, and
+    /// changes nothing.
+    ///
+    /// - With [`Keep::Nothing`], the new text shows from its start, in the mode
+    ///   that the view rests in, or follows its tail while it still arrives.
+    /// - With [`Keep::Place`], as when a host loads a changed file again, the
+    ///   view, the block cursor, and the current match return to the text that
+    ///   they were on, or the nearest to it, once the new text shows. A reader
+    ///   that follows its tail goes on following. A place that still waits for
+    ///   the text before goes to the new one.
+    ///
+    /// Either way, the selection, the inspector, the block editor with its
+    /// draft, the resources, and the return position of a jump go.
+    pub fn replace(
+        &mut self,
+        ctx: &mut dyn Context,
+        input: DocumentInput,
+        keep: Keep,
+    ) -> Result<u64> {
         let receiving = matches!(input, DocumentInput::Receiving(_));
+        let place = match keep {
+            Keep::Nothing => None,
+            Keep::Place => Some(Place::of(self, ctx)?),
+        };
         self.store.replace(input).map_err(invalid)?;
         self.requests.replace();
         self.hosts.clear_document();
@@ -398,7 +409,7 @@ impl Markdown {
         self.dismiss_inspector(ctx)?;
         if let Some(nodes) = &self.nodes {
             ctx.with_widget_mut(nodes.rendered, |surface: &mut RenderedSurface, ctx| {
-                surface.escape(ctx)
+                surface.clear_document(ctx)
             })?;
         }
         if let Some(source) = self.nodes.as_ref().and_then(|n| n.source) {
@@ -410,11 +421,15 @@ impl Markdown {
         self.doc = DocumentState::new(&self.store.snapshot());
         self.generation += 1;
         self.submission.invalidate();
-        self.shared.borrow_mut().clear_document(if receiving {
-            Follow::Following
-        } else {
-            Follow::Paused
-        });
+        let follow = match &place {
+            Some(place) => place.follow(),
+            None if receiving => Follow::Following,
+            None => Follow::Paused,
+        };
+        self.shared.borrow_mut().clear_document(follow);
+        if let Some(place) = place {
+            place.keep(self);
+        }
         if let Some(nodes) = &self.nodes {
             ctx.set_hidden(nodes.rendered, self.active != ViewType::Rendered)?;
             if let Some(source) = nodes.source {
@@ -1066,6 +1081,7 @@ impl Markdown {
             return Ok(());
         }
         self.shared.borrow_mut().follow = Follow::Following;
+        self.doc.arrival = None;
         self.reveal_tail(ctx)?;
         self.update_chrome(ctx)
     }
@@ -1093,14 +1109,32 @@ impl Markdown {
     /// geometry.
     #[command]
     pub fn ready(&self) -> bool {
-        self.doc
-            .displayed
-            .as_ref()
-            .is_some_and(|s| s.epoch == self.epoch() && s.revision == self.accepted_revision())
+        self.text_shows()
+            && self.displayed_revision() == self.accepted_revision()
             && !self.submission.is_due()
             && !self.lane.as_ref().is_some_and(|lane| lane.is_pending())
             && self.doc.switching.is_none()
             && self.doc.failure.is_none()
+    }
+    /// Whether a revision of the accepted text shows, rather than nothing or
+    /// the text before it.
+    fn text_shows(&self) -> bool {
+        self.doc
+            .displayed
+            .as_ref()
+            .is_some_and(|shown| shown.epoch == self.epoch())
+    }
+    /// The position that waits for the accepted text to show. A reader that
+    /// moved since, or that follows its tail, takes none.
+    fn arrival(&self) -> Option<ReaderPosition> {
+        let state = self.shared.borrow();
+        let (position, navigation) = self.doc.arrival?;
+        (navigation == state.navigation && state.follow == Follow::Paused).then_some(position)
+    }
+    /// Return to `position` once the accepted text shows, unless the reader
+    /// moves before then.
+    fn await_position(&mut self, position: ReaderPosition) {
+        self.doc.arrival = Some((position, self.shared.borrow().navigation));
     }
     /// The actual scrolling surface, when it is mounted.
     pub fn navigation_node(&self) -> Option<NodeId> {
@@ -1162,8 +1196,12 @@ impl Markdown {
         }
         Ok(())
     }
-    /// Capture the current logical viewport anchor.
+    /// Return the position of the view, or the position that the reader takes
+    /// once its text shows, while one waits.
     pub fn position(&self, ctx: &dyn ViewContext) -> Result<ReaderPosition> {
+        if let Some(position) = self.arrival() {
+            return Ok(position);
+        }
         if self.doc.displayed.is_none() {
             return Ok(ReaderPosition {
                 epoch: self.epoch(),
@@ -1225,7 +1263,17 @@ impl Markdown {
             horizontal: scroll.x,
         })
     }
-    /// Restore a same-epoch logical source location in the active view.
+    /// Return to `position`, now, or once the text of its epoch shows. A
+    /// position of another epoch is an error. A source byte off the text goes
+    /// to the nearest one in it.
+    ///
+    /// A host can thus restore a place directly after [`Self::replace`], and
+    /// mark a block there with [`Self::select_block_at`]. While the position
+    /// waits, another one, a move of the reader, or [`Self::follow`] drops it.
+    /// A reader that follows its tail stays there.
+    ///
+    /// The position wins over the reveal of a new query's first match. That
+    /// match still becomes current when both wait for the text.
     pub fn restore_position(
         &mut self,
         ctx: &mut dyn Context,
@@ -1234,6 +1282,12 @@ impl Markdown {
         if position.epoch != self.epoch() {
             return Err(invalid("Reading position belongs to a replaced document"));
         }
+        // The other view was at a place that the reader now leaves.
+        self.doc.saved = [None; 2];
+        if !self.text_shows() {
+            self.await_position(position);
+            return Ok(());
+        }
         self.shared.borrow_mut().search_reveal = false;
         self.restore(ctx, position)
     }
@@ -1241,12 +1295,14 @@ impl Markdown {
     fn restore(&mut self, ctx: &mut dyn Context, position: ReaderPosition) -> Result<()> {
         if let Some(node) = self.navigation_node() {
             if self.active == ViewType::Source {
-                let anchor = SourceAnchor {
-                    epoch: self.epoch(),
-                    byte: position.source_byte,
-                };
+                let epoch = self.epoch();
                 let point = ctx.with_widget(node, |source: &MarkdownSource| {
-                    source.point_for_anchor(anchor).map_err(invalid)
+                    let byte = source
+                        .source_text()
+                        .floor_char_boundary(position.source_byte);
+                    source
+                        .point_for_anchor(SourceAnchor { epoch, byte })
+                        .map_err(invalid)
                 })?;
                 let width = self
                     .nodes
@@ -1322,10 +1378,9 @@ impl Markdown {
     pub fn search_position(&self) -> usize {
         self.matches.current().map_or(0, |i| i + 1)
     }
-    /// Return where the current Rendered match lies, for
-    /// [`Self::keep_search_position`]. Source keeps no place, so a reload
-    /// leaves no Source match current.
-    pub fn search_place(&self) -> Option<MatchPlace> {
+    /// Return where the current Rendered match lies. Source keeps no place, so
+    /// a new text or query leaves no Source match current.
+    fn search_place(&self) -> Option<MatchPlace> {
         if self.active != ViewType::Rendered {
             return None;
         }
@@ -1340,36 +1395,19 @@ impl Markdown {
             .count();
         Some(MatchPlace { source_byte, rank })
     }
-    /// Cancel the reveal that the held query's next matches would make, as
-    /// when a host reloads the document and restores its own position. Call
-    /// it after a search of another query, which drops a kept place.
-    ///
-    /// The match at `place`, which [`Self::search_place`] gave before the
-    /// reload, is the match of that rank among those at its byte, or else
-    /// the first after it, or the first match when none follows:
-    ///
-    /// - While the Rendered matches wait, the next matches make the match at
-    ///   `place` current, or none with no `place`.
-    /// - With Rendered matches published, the match at `place` becomes current
-    ///   at once, or none with no `place`.
-    /// - Source keeps no place, and a failed query has no matches, so the call
-    ///   leaves their current match as it is.
-    pub fn keep_search_position(&mut self, place: Option<MatchPlace>) {
+    /// Cancel the reveal that the next matches would make, and make the match
+    /// at `place` current among them, or none with no `place`: the match of
+    /// its rank among those at its byte, or else the first after it, or the
+    /// first match when none follows. A failed query has no matches, and keeps
+    /// no place.
+    fn keep_match(&mut self, place: Option<MatchPlace>) {
         self.shared.borrow_mut().search_reveal = false;
-        match self.matches.keep(place) {
-            Some(place) => self.restore_kept_match(place),
-            None if self.matches.rendered().is_some() => self.show_current(),
-            None => {}
-        }
+        self.matches.keep(place);
     }
     /// Whether a query waits for its first matches in the active view.
     #[command]
     pub fn search_pending(&self) -> bool {
         !self.query.text.is_empty() && self.matches.waits(self.active)
-    }
-    /// The current query error without changing the retained query.
-    pub fn search_error(&self) -> Option<&str> {
-        self.matches.error()
     }
     /// Visit a retained match in the active representation.
     #[command(enabled = "search_step_status")]
@@ -2222,6 +2260,10 @@ impl Markdown {
             }
         };
         let position = self.position(ctx)?;
+        // A position that waited for this text, and the mark that waited with
+        // it, which the surface takes as it publishes.
+        let arrival = self.arrival();
+        let mark = self.shared.borrow().pending().mark().map(|mark| mark.byte);
         let was_focused = self.holds_focus(ctx);
         // A pending mark enters the block cursor as `set_mode` would.
         let may_enter = self.inspector.is_none();
@@ -2310,7 +2352,7 @@ impl Markdown {
         }
         if self.shared.borrow().follow == Follow::Following {
             self.reveal_tail(ctx)?;
-        } else if switched || self.active == ViewType::Source {
+        } else if arrival.is_none() && (switched || self.active == ViewType::Source) {
             let navigation = self.shared.borrow().navigation;
             let restore = if switched {
                 self.doc.saved[index(self.active)]
@@ -2327,6 +2369,19 @@ impl Markdown {
             }
         } else {
             self.submission.resubmit();
+        }
+        self.doc.arrival = None;
+        if let Some(position) = arrival {
+            // The position wins over the reveal of a first match, now or in the
+            // matches to come, and over the move of the block cursor to it.
+            {
+                let mut state = self.shared.borrow_mut();
+                state.search_reveal = false;
+                if self.active == ViewType::Rendered {
+                    state.arrive(mark);
+                }
+            }
+            self.restore(ctx, position)?;
         }
         if self.accepted_revision() > self.displayed_revision() {
             self.submission.resubmit();
@@ -2469,7 +2524,7 @@ impl Markdown {
         self.reveal_rendered_match(ctx, first)
     }
     /// Make the Rendered match at `place` current, without a reveal, as
-    /// [`Self::keep_search_position`] describes.
+    /// [`Self::keep_match`] describes.
     fn restore_kept_match(&mut self, place: MatchPlace) {
         let state = self.shared.borrow();
         let bytes = match_bytes(&state);
@@ -3318,7 +3373,7 @@ impl Searchable for Markdown {
             })?;
         }
         if kept {
-            self.keep_search_position(place);
+            self.keep_match(place);
         }
         self.submission.invalidate();
         self.schedule(ctx, true)
@@ -3334,7 +3389,7 @@ impl Searchable for Markdown {
             count: self.search_matches(),
             position: self.search_position(),
             pending: self.search_pending(),
-            error: self.search_error().map(str::to_owned),
+            error: self.matches.error().map(str::to_owned),
         }
     }
 }
@@ -3429,6 +3484,7 @@ fn local_display(link: &LocalLink) -> String {
 mod document_state;
 mod events;
 mod matches;
+mod place;
 mod resources;
 mod slot;
 mod submission;
@@ -3439,6 +3495,8 @@ mod cursor_tests;
 mod edit_props;
 #[cfg(test)]
 mod event_tests;
+#[cfg(test)]
+mod place_tests;
 #[cfg(test)]
 mod search_tests;
 #[cfg(test)]

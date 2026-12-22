@@ -1,15 +1,14 @@
 //! The reader's search matches for its query and text, as one machine.
 
-use super::MatchPlace;
+use super::place::MatchPlace;
 use crate::{ViewType, search::SearchResults, source_view::SourceMatches};
 
 /// What the reader's search holds: nothing yet, an error, or the matches of
 /// one view and the current one.
 #[derive(Debug)]
 pub(super) enum Matches {
-    /// The matches of the current query and text have not published. A
-    /// host that reloads keeps the place that the first matches make
-    /// current.
+    /// The matches of the current query and text have not published. A new
+    /// text or query can keep the place that the first matches make current.
     Pending {
         /// Where the match lies that the next matches make current, without
         /// a reveal.
@@ -124,23 +123,11 @@ impl Matches {
         }
     }
 
-    /// Keep `place` for the next matches, while they wait. Return the place
-    /// to restore now, among Rendered matches that have published already;
-    /// with no `place`, no Rendered match stays current. Source keeps no
-    /// place, and an error has no matches.
-    pub(super) fn keep(&mut self, place: Option<MatchPlace>) -> Option<MatchPlace> {
-        match self {
-            Self::Pending { kept } => {
-                *kept = place;
-                None
-            }
-            Self::Rendered { current, .. } => {
-                if place.is_none() {
-                    *current = None;
-                }
-                place
-            }
-            Self::Source { .. } | Self::Failed(_) => None,
+    /// Keep `place` for the next matches, while they wait. An error has no
+    /// matches, and keeps none.
+    pub(super) fn keep(&mut self, place: Option<MatchPlace>) {
+        if let Self::Pending { kept } = self {
+            *kept = place;
         }
     }
 
@@ -265,15 +252,15 @@ mod tests {
 
     #[test]
     fn each_event_moves_each_state() {
-        // (after a query, after a text, after a view, kept now, after a keep)
+        // (after a query, after a text, after a view, after a keep)
         let expected = [
-            ("pending", "pending", "pending", None, "kept"),
-            ("pending", "pending", "kept", None, "kept"),
-            ("pending", "failed", "failed", None, "failed"),
-            ("pending", "pending", "pending", Some(PLACE), "rendered"),
-            ("pending", "pending", "pending", None, "source"),
+            ("pending", "pending", "pending", "kept"),
+            ("pending", "pending", "kept", "kept"),
+            ("pending", "failed", "failed", "failed"),
+            ("pending", "pending", "pending", "rendered"),
+            ("pending", "pending", "pending", "source"),
         ];
-        for (index, (query, text, view, now, keep)) in expected.into_iter().enumerate() {
+        for (index, (query, text, view, keep)) in expected.into_iter().enumerate() {
             let state = || states().into_iter().nth(index).unwrap();
             let before = kind(&state());
             let mut next = state();
@@ -286,7 +273,7 @@ mod tests {
             next.invalidate(true);
             assert_eq!(kind(&next), view, "a view from {before}");
             let mut next = state();
-            assert_eq!(next.keep(Some(PLACE)), now, "a keep from {before}");
+            next.keep(Some(PLACE));
             assert_eq!(kind(&next), keep, "a keep from {before}");
         }
     }

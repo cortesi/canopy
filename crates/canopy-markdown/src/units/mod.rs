@@ -17,10 +17,13 @@
 
 /// The block of a text at a position, in the positions of an editor.
 mod blocks;
+/// Where a byte of a text falls in an edit of the text.
+mod shift;
 
 use std::ops::Range;
 
 pub use blocks::{Block, block_at, paragraph, range_of, replace_block};
+pub(crate) use shift::shift_byte;
 
 use crate::{
     document::{BlockKind, DocumentSnapshot, ParseLimits, line_text_end, parse_document},

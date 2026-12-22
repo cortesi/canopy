@@ -38,7 +38,7 @@ use canopy_widgets::{
     mosaic::Tier,
     regex_search::{CompiledQuery, SearchQuery},
     table::PreparedTable,
-    view_search::Searchable,
+    view_search::{Keep, Searchable},
 };
 use canopy_xmark::BlockQuoteKind;
 
@@ -276,22 +276,6 @@ impl Markdown {
     /// before if that unit still shows.
     pub fn interact(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
-    /// Cancel the reveal that the held query's next matches would make, as
-    /// when a host reloads the document and restores its own position. Call
-    /// it after a search of another query, which drops a kept place.
-    ///
-    /// The match at `place`, which [`Self::search_place`] gave before the
-    /// reload, is the match of that rank among those at its byte, or else
-    /// the first after it, or the first match when none follows:
-    ///
-    /// - While the Rendered matches wait, the next matches make the match at
-    ///   `place` current, or none with no `place`.
-    /// - With Rendered matches published, the match at `place` becomes current
-    ///   at once, or none with no `place`.
-    /// - Source keeps no place, and a failed query has no matches, so the call
-    ///   leaves their current match as it is.
-    pub fn keep_search_position(&mut self, place: Option<MatchPlace>);
-
     /// Whether a local link to `destination` shows faint, because the host
     /// found nothing it names.
     #[must_use]
@@ -320,7 +304,8 @@ impl Markdown {
     /// Read a bounded page of rendered objects with its snapshot revision.
     pub fn object_window(&self, offset: usize, limit: usize) -> ArgValue;
 
-    /// Capture the current logical viewport anchor.
+    /// Return the position of the view, or the position that the reader takes
+    /// once its text shows, while one waits.
     pub fn position(&self, ctx: &dyn ViewContext) -> canopy::error::Result<ReaderPosition>;
 
     /// Whether the active view has caught up with accepted input and requested
@@ -336,12 +321,25 @@ impl Markdown {
         stale: impl Fn(ResourceKind, &str) -> bool,
     ) -> canopy::error::Result<()>;
 
-    /// Replace the document epoch, retaining host presentation and query
-    /// preferences.
+    /// Take another text as a new epoch, and return the epoch. The options, the
+    /// view, and the query stay. A text over the source limit is an error, and
+    /// changes nothing.
+    ///
+    /// - With [`Keep::Nothing`], the new text shows from its start, in the mode
+    ///   that the view rests in, or follows its tail while it still arrives.
+    /// - With [`Keep::Place`], as when a host loads a changed file again, the
+    ///   view, the block cursor, and the current match return to the text that
+    ///   they were on, or the nearest to it, once the new text shows. A reader
+    ///   that follows its tail goes on following. A place that still waits for
+    ///   the text before goes to the new one.
+    ///
+    /// Either way, the selection, the inspector, the block editor with its
+    /// draft, the resources, and the return position of a jump go.
     pub fn replace(
         &mut self,
         ctx: &mut dyn Context,
         input: DocumentInput,
+        keep: Keep,
     ) -> canopy::error::Result<u64>;
 
     /// Answer the followed link or the resource request `id`, as [`Reply`]
@@ -366,7 +364,17 @@ impl Markdown {
     /// unanswered.
     pub fn resources_pending(&self) -> bool;
 
-    /// Restore a same-epoch logical source location in the active view.
+    /// Return to `position`, now, or once the text of its epoch shows. A
+    /// position of another epoch is an error. A source byte off the text goes
+    /// to the nearest one in it.
+    ///
+    /// A host can thus restore a place directly after [`Self::replace`], and
+    /// mark a block there with [`Self::select_block_at`]. While the position
+    /// waits, another one, a move of the reader, or [`Self::follow`] drops it.
+    /// A reader that follows its tail stays there.
+    ///
+    /// The position wins over the reveal of a new query's first match. That
+    /// match still becomes current when both wait for the text.
     pub fn restore_position(
         &mut self,
         ctx: &mut dyn Context,
@@ -403,9 +411,6 @@ impl Markdown {
         query: String,
     ) -> canopy::error::Result<()>;
 
-    /// The current query error without changing the retained query.
-    pub fn search_error(&self) -> Option<&str>;
-
     /// Count of retained matches in the active projection.
     pub fn search_matches(&self) -> usize;
 
@@ -414,11 +419,6 @@ impl Markdown {
 
     /// Whether a query waits for its first matches in the active view.
     pub fn search_pending(&self) -> bool;
-
-    /// Return where the current Rendered match lies, for
-    /// [`Self::keep_search_position`]. Source keeps no place, so a reload
-    /// leaves no Source match current.
-    pub fn search_place(&self) -> Option<MatchPlace>;
 
     /// One-based current match, or zero while there is none.
     pub fn search_position(&self) -> usize;
@@ -1020,20 +1020,6 @@ pub struct MarkdownOptions {
     /// the last action. A host without it can show what matters of the same
     /// state from the reader's status items.
     pub status_row: bool,
-}
-
-/// Where a Rendered search match lies, so a reload of the document can
-/// make the same match current again.
-///
-/// A host that edits the source between taking and keeping a place shifts
-/// `source_byte` through the edit, as it shifts a [`ReaderPosition`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MatchPlace {
-    /// The source byte the match maps to. Matches in a block without exact
-    /// source offsets, such as a table's cells, share the block's start.
-    pub source_byte: usize,
-    /// How many earlier matches map to the same byte.
-    pub rank: usize,
 }
 
 /// Interaction within the rendered representation.

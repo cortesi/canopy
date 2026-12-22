@@ -900,7 +900,11 @@ fn e_does_nothing_where_the_reader_cannot_edit() {
     settle(&mut harness, &manual);
     reader(&mut harness, |reader, ctx| {
         reader
-            .replace(ctx, DocumentInput::Complete("# New\n".into()))
+            .replace(
+                ctx,
+                DocumentInput::Complete("# New\n".into()),
+                Keep::Nothing,
+            )
             .map(|_| ())
     });
     reader(&mut harness, |reader, ctx| reader.edit_block(ctx));
@@ -908,6 +912,23 @@ fn e_does_nothing_where_the_reader_cannot_edit() {
     settle(&mut harness, &manual);
     reader(&mut harness, |reader, ctx| reader.edit_block(ctx));
     assert!(open(&mut harness));
+}
+
+#[test]
+fn a_reload_drops_the_open_editor_and_keeps_the_marked_unit() {
+    let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
+    settle(&mut harness, &manual);
+    press(&mut harness, "j");
+    let (unit, _) = marked(&mut harness).unwrap();
+    press(&mut harness, "e");
+    assert!(harness.with_root_widget(|reader: &mut Markdown| reader.block_open()));
+    reader(&mut harness, |reader, ctx| {
+        let input = DocumentInput::Complete(format!("Added.\n\n{DOCUMENT}"));
+        reader.replace(ctx, input, Keep::Place).map(drop)
+    });
+    assert!(!harness.with_root_widget(|reader: &mut Markdown| reader.block_open()));
+    settle(&mut harness, &manual);
+    assert_eq!(marked(&mut harness).unwrap().0, unit + 1);
 }
 
 #[test]
@@ -1208,7 +1229,11 @@ fn a_document_that_is_still_arriving_cannot_be_edited() {
     settle(&mut harness, &manual);
     reader(&mut harness, |reader, ctx| {
         reader
-            .replace(ctx, DocumentInput::Receiving("# Live\n\nmore".into()))
+            .replace(
+                ctx,
+                DocumentInput::Receiving("# Live\n\nmore".into()),
+                Keep::Nothing,
+            )
             .map(|_| ())
     });
     settle(&mut harness, &manual);

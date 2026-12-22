@@ -369,7 +369,11 @@ fn a_new_text_keeps_the_edits_that_wait_and_an_edit_the_resources_too() {
         } else {
             rig.reader(|reader, ctx| {
                 reader
-                    .replace(ctx, DocumentInput::Complete("Other.\n".into()))
+                    .replace(
+                        ctx,
+                        DocumentInput::Complete("Other.\n".into()),
+                        Keep::Nothing,
+                    )
                     .map(drop)
             });
             assert_eq!(names(&events), ["edit New "]);

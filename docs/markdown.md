@@ -42,6 +42,22 @@ complete UTF-8 chunks and `finish` with `FinishOutcome::Completed` or
 Finish interprets the final bytes as EOF; it does not invent a closing fence.
 `replace` starts a new epoch and explicitly chooses Complete or Receiving input.
 
+`replace` also says what to keep. With `Keep::Nothing`, the new text shows from
+its start, or follows its tail while it still arrives. With `Keep::Place`, as
+when a host loads a changed file again, the view, the block cursor, and the
+current match return to the text that they were on, once the new text shows. A
+reader that follows its tail goes on following. The reader finds a place by the
+unchanged start and end of the two texts, and between them, by its line. The
+place holds through several replacements before a text shows. The selection, an
+inspector, a block editor with its draft, and the resources go in either case. A
+text over the source limit is an error, and changes nothing.
+
+`position` returns the place of the view, and `restore_position` returns to it.
+A host can restore a place directly after `replace`: the position waits for the
+text of its epoch to show. `select_block_at` waits in the same way, so a host
+that opens a document at a place calls both at once. While a position waits,
+another one, a move of the reader, or `follow` drops it.
+
 Rendered is the default. `set_view_type` and `toggle_view_type` request a switch;
 `view_type` reports the displayed view and `requested_view_type` reports its target.
 Inspectors and active pointer drags temporarily disable switching. A paused round
@@ -101,9 +117,8 @@ default, `Esc` leaves the block cursor. With Interact, a new document opens in
 the block cursor, and `Esc` keeps it.
 
 `select_block_at` marks the unit that `units::unit_at` finds for a source
-byte. A host uses it to restore a place after a reload. Before the document
-shows, the reader marks the unit once it does. `selected_block` returns the
-marked unit.
+byte, and shows it. Before the document shows, the reader marks the unit once it
+does. `selected_block` returns the marked unit.
 
 The object cursor works inside the block cursor. `Tab` and `shift-Tab` move
 it through the links, cards, and tables of the document, in source order, and
@@ -208,10 +223,9 @@ When the matches of a new query publish in Rendered, the first match at or below
 the top of the view becomes current, and the reader centres it, unless the
 reader has moved or follows its tail since the query. With `Keep::Place`, a new
 query does not move the reader, and the match that was current stays current, or
-the next one does. `keep_search_position` cancels the reveal, for a host that
-restores its own position after a reload. It takes the `MatchPlace` that
-`search_place` gave before the reload, shifted through the edit as a
-`ReaderPosition` is, and makes that match, or the next one, current.
+the next one does. A position that a host restores before the matches publish
+wins over the reveal. The first match still becomes current when both wait for a
+new text.
 
 The current match paints apart from the others, and the scrollbar
 marks every row that holds a match. A match in a code line or a table cell
