@@ -1,5 +1,8 @@
+mod span;
+
 use std::{borrow::Cow, iter::repeat_n};
 
+pub use span::{Span, SpanLine};
 use textwrap::{WordSeparator, WordSplitter, WrapAlgorithm, core::Word, word_splitters};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -274,8 +277,8 @@ pub fn truncate_start(s: &str, budget: usize) -> Cow<'_, str> {
 /// Return the kept head and the marker that shorten `s` to `budget` display
 /// columns by dropping its tail.
 ///
-/// The head borrows from `s`, so a caller can tell where it ends, as a row
-/// painted in styled runs needs. Text that fits keeps no marker. A budget of
+/// The head borrows from `s`, so a caller can tell where it ends, as a cut
+/// [`SpanLine`] needs. Text that fits keeps no marker. A budget of
 /// one or two columns holds the marker alone, as [`split_start`] describes.
 #[must_use]
 pub fn split_end(s: &str, budget: usize) -> (&str, &'static str) {

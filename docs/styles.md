@@ -36,6 +36,24 @@ The built-in themes are captured in `crates/canopy/src/core/style/themes.golden`
 Set `UPDATE_GOLDEN` when running the style tests to rewrite that capture from
 the themes rather than editing it.
 
+## Styled text
+
+`canopy::text::Span` is text in one style, and `SpanLine` is a line of spans.
+`Span::new(style, text)` names a style path, and `Span::plain(text)` takes the
+`text` part. Every API that takes styled text takes spans. The two painters
+differ in what a style gives:
+
+- `Render::spans` paints each span as `Render::text` does, with the ground and
+  the attributes of its own style.
+- `Render::spans_over` takes the foreground from each span, and the ground and
+  the attributes from one base style. Use it for a row that keeps its ground,
+  such as a selected one.
+
+Both cut at the end of the line and return the columns that they painted.
+`SpanLine::fit` cuts a line to a width at either end, by the same rules as
+`Truncate`. The marker of the cut takes the style of the span beside it.
+`SpanLine::pad` adds blanks up to a width.
+
 ## Cursor roles
 
 A cursor names what it means with a role, and the theme decides how the role
@@ -211,13 +229,15 @@ takes filter text, so it resolves `picker/input/*` before the plain `input/*`
 paths. Use the standard roles instead of copying a
 second focus state into every row or resetting selection when focus moves.
 
-A `Picker` item can show its label in styled runs through `ItemLabel::runs`,
-such as a name in one colour and a badge in another. The list paints each run
-with its role beneath the style of the row: `text/<role>`, `muted/<role>`, or
-`selection/<role>`. A run takes its foreground from that path and the ground
-of the row. A role without a rule takes the style of the row, so a muted or
-selected row reads as one unless a rule such as `muted/badge` keeps a colour.
-A label too wide for the list shows cut, as one run.
+A `Picker` item can show its label in styled spans through `ItemLabel::spans`,
+such as a name in one colour and a badge in another. The style of a span is a
+role, and the list paints the span with that role beneath the style of the row:
+`text/<role>`, `muted/<role>`, or `selection/<role>`. A span takes its
+foreground from that path and the ground of the row. A role without a rule
+takes the style of the row, so a muted or selected row reads as one unless a
+rule such as `muted/badge` keeps a colour. In a label too wide for the list,
+the spans keep their roles up to the cut. Spans that do not join to the label
+do not show, and the label shows as one span.
 
 ## Tabs
 
@@ -252,9 +272,9 @@ cell for such uses.
   an eighth of a cell, and a gradient on `fill` spans the whole bar. The line
   look, `MeterLook::Line`, draws a heavy line in whole cells over a line
   track, and each run takes the paint of its own path.
-- `Spans` pushes `spans`. Each run paints the style path it names, and the
-  fill between the left and right runs paints its own path, such as `rule`.
-- `BigText` pushes `big_text`. A plain run paints `text`, and a run with its
+- `Spans` pushes `spans`. Each span paints the style path it names, and the
+  fill between the left and right spans paints its own path, such as `rule`.
+- `BigText` pushes `big_text`. A plain span paints `text`, and a span with its
   own path paints that path, so a value can dim its unit with a rule such as
   `big_text/unit`. The `text` part also paints the rest of the area, and a
   gradient spans the whole block of text. See [Big text](#big-text).
@@ -289,14 +309,14 @@ rebind updates the hint. `Root::register` installs that resync; an app without
 nothing.
 
 A widget exposes status through `Widget::status`, which returns
-`canopy::status::StatusItem`s. An item is a group of `StatusSpan` runs, each a
-style path and its text, that gathers at the start or the end of a line, keeps
-its place by its priority, and may give a compact form. A `StatusLine` asks its
+`canopy::status::StatusItem`s. An item is a line of spans that gathers at the
+start or the end of a status line, keeps its place by its priority, and may
+give a compact form. A `StatusLine` asks its
 source widgets for their items as it renders, so it follows their state with no
 update calls. When the items do not fit, it shortens the item of lowest priority
-that has a compact form, and otherwise hides it. Each run resolves its style
-path under the line's layer, so inside a `StatusBar` a run named `value`
-resolves `status_bar/value`. The built-in themes style the roles `label`,
+that has a compact form, and otherwise hides it. Each span resolves its style
+path under the line's layer, so inside a `StatusBar` a span in the style
+`value` resolves `status_bar/value`. The built-in themes style the roles `label`,
 `value`, `unit`, `separator`, `warning`, and `badge`.
 
 ## Selectors and dropdowns

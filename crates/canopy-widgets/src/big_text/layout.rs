@@ -78,8 +78,8 @@ pub(super) struct Placed {
     pub(super) pen: i32,
     /// The glyph.
     pub(super) glyph: Glyph,
-    /// Index of the run that paints the glyph.
-    pub(super) run: usize,
+    /// Index of the span that paints the glyph.
+    pub(super) span: usize,
     /// The character that the glyph draws.
     pub(super) ch: char,
 }
@@ -95,12 +95,12 @@ pub(super) struct Line {
     pub(super) width: u32,
 }
 
-/// One pixel column of a line: the run that paints it, its pixels, and the
+/// One pixel column of a line: the span that paints it, its pixels, and the
 /// glyph column that it shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Column {
-    /// Index of the run that paints the column.
-    pub(super) run: usize,
+    /// Index of the span that paints the column.
+    pub(super) span: usize,
     /// Pixels from the top of the line box: bit `n` is pixel row `n`.
     pub(super) pixels: u64,
     /// Character and glyph column of the column. A gap between glyphs has
@@ -110,12 +110,12 @@ pub(super) struct Column {
 
 impl Line {
     /// Lay `chars` out in `face` and `weight` at scale 1. Each character has
-    /// the index of its run.
+    /// the index of its span.
     pub(super) fn new(face: BigFace, weight: BigWeight, chars: &[(usize, char)]) -> Self {
         let mut pen = 0_i32;
         let mut glyphs = Vec::with_capacity(chars.len());
         let mut ink: Option<(i32, i32)> = None;
-        for (run, ch) in chars {
+        for (span, ch) in chars {
             let glyph = face.glyph(weight, *ch);
             if glyph.has_ink() {
                 let left = pen + i32::from(glyph.x);
@@ -125,7 +125,7 @@ impl Line {
             glyphs.push(Placed {
                 pen,
                 glyph,
-                run: *run,
+                span: *span,
                 ch: *ch,
             });
             pen = pen.saturating_add(i32::from(glyph.advance));
@@ -164,7 +164,7 @@ pub(super) struct Laid {
 
 impl Laid {
     /// Lay `lines` out in `face` and `weight`. Each line is a list of
-    /// characters, each with the index of its run. The line box also holds
+    /// characters, each with the index of its span. The line box also holds
     /// the glyphs of `strut`.
     pub(super) fn new(
         face: BigFace,
@@ -267,7 +267,7 @@ impl Laid {
     pub(super) fn columns(&self, line: &Line) -> Vec<Column> {
         let mut columns = vec![
             Column {
-                run: 0,
+                span: 0,
                 pixels: 0,
                 slot: None,
             };
@@ -295,20 +295,20 @@ impl Laid {
                         }
                     }
                 }
-                column.run = placed.run;
+                column.span = placed.span;
                 column.slot = Some((placed.ch, x));
                 owned[index] = true;
             }
         }
-        // A gap takes the run of the glyph before it, and a leading gap the
-        // run of the first glyph.
-        let first = line.glyphs.first().map_or(0, |placed| placed.run);
-        let mut run = first;
+        // A gap takes the span of the glyph before it, and a leading gap the
+        // span of the first glyph.
+        let first = line.glyphs.first().map_or(0, |placed| placed.span);
+        let mut span = first;
         for (column, owned) in columns.iter_mut().zip(owned) {
             if owned {
-                run = column.run;
+                span = column.span;
             } else {
-                column.run = run;
+                column.span = span;
             }
         }
         columns

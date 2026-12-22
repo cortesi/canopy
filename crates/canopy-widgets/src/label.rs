@@ -1,5 +1,7 @@
 //! Display labels for list-style widgets.
 
+use canopy::text::Span;
+
 /// An item that renders as one line of text.
 pub trait ItemLabel {
     /// Return the display label for this item.
@@ -11,15 +13,17 @@ pub trait ItemLabel {
         false
     }
 
-    /// Return the label as runs of text, each with a style role, or `None`
-    /// to show it as one run. The runs join to [`ItemLabel::label`].
+    /// Return the label as styled spans, which join to [`ItemLabel::label`],
+    /// or nothing to show it as one span. Spans that do not join to the label
+    /// show nothing of their own, and the label shows as one span.
     ///
-    /// A list paints each run with its role beneath the style of the row:
-    /// `text/<role>`, `muted/<role>`, or the selection role and the run role.
-    /// A role without a rule of its own takes the style of the row, so a
-    /// muted or selected row reads as one unless a theme says otherwise.
-    fn runs(&self) -> Option<Vec<(&str, &str)>> {
-        None
+    /// The style of a span is a role. A list paints each span with its role
+    /// beneath the style of the row: `text/<role>`, `muted/<role>`, or the
+    /// selection role and the role of the span. A role without a rule of its
+    /// own takes the style of the row, so a muted or selected row reads as one
+    /// unless a theme says otherwise.
+    fn spans(&self) -> &[Span<'_>] {
+        &[]
     }
 
     /// Return the heading of the group the item belongs to, or `None` for an

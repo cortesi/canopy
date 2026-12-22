@@ -5,7 +5,7 @@
 //!
 //! - The widgets page shows stats tiles of `BigText`, `Meter`, and `Sparkline`,
 //!   and more sparklines and meters below them.
-//! - The text page shows every glyph of `BigText`, runs in their own styles,
+//! - The text page shows every glyph of `BigText`, spans in their own styles,
 //!   and a live clock.
 //! - The primitives page paints stacked bars, eighth-block ramps, gradient
 //!   bars, a mirrored column chart, and a braille line with
@@ -35,10 +35,11 @@ use canopy::{
         Attr, Color, GradientSpec, GradientStop, Mix, Paint, StyleRules,
         themes::{self, Palette},
     },
+    text::Span,
 };
 use canopy_widgets::{
     BigFace, BigSize, BigText, BigWeight, BoxGlyphs, ColumnChart, Container, Frame, Meter,
-    MeterLook, Scroll, Span, Spans, Sparkline, Tabs, Text,
+    MeterLook, Scroll, Spans, Sparkline, Tabs, Text,
     chart::{self, Base, Braille, Column, Marker, Scale, Segment, Tint},
 };
 
@@ -742,13 +743,10 @@ impl ChartGym {
         let line_stacked = Meter::new().with_look(MeterLook::Line);
         let line_stacked = labeled(c, page, "line, stacked", line_stacked, 1)?;
         heading(c, page, "spans")?;
-        let spans = Spans::new(vec![
-            Span::new("tokens", "name"),
-            Span::new("  12.5K", "amount"),
-        ])
-        .with_right(vec![Span::new("updated now", "meta")])
-        .with_fill('─', "rule");
-        labeled(c, page, "runs, rule", spans, 1)?;
+        let spans = Spans::new([Span::new("name", "tokens"), Span::new("amount", "  12.5K")])
+            .with_right(Span::new("meta", "updated now"))
+            .with_fill('─', "rule");
+        labeled(c, page, "spans, rule", spans, 1)?;
         Ok(WidgetsPage {
             tiles: [tokens, cache, output, context],
             bars,
@@ -824,16 +822,16 @@ impl ChartGym {
             .with_vertical_align(Align::Center);
         let node = c.add_child(page, fitted)?;
         c.set_layout_override(node, fixed_row(9))?;
-        heading(c, page, "runs in their own styles")?;
-        let runs = BigText::new("").with_runs([
-            ("text", "4.40"),
-            ("unit", "M"),
-            ("text", "  85.5"),
-            ("unit", "%"),
-            ("text", "  131"),
-            ("unit", "K"),
+        heading(c, page, "spans in their own styles")?;
+        let spans = BigText::new("").with_spans([
+            Span::plain("4.40"),
+            Span::new("unit", "M"),
+            Span::plain("  85.5"),
+            Span::new("unit", "%"),
+            Span::plain("  131"),
+            Span::new("unit", "K"),
         ]);
-        let node = c.add_child(page, runs)?;
+        let node = c.add_child(page, spans)?;
         c.set_layout_override(node, fixed_row(3))?;
         heading(c, page, "a live clock, centered")?;
         let clock = c.add_child(page, BigText::new("00:00:00").with_align(Align::Center))?;
@@ -1064,10 +1062,10 @@ fn replace_values(
 fn set_value(
     c: &mut dyn Context,
     text: TypedId<BigText>,
-    (number, unit): (String, &str),
+    (number, unit): (String, &'static str),
 ) -> Result<()> {
-    let runs = [("text", number), ("unit", unit.to_owned())];
-    c.update(text, |text: &mut BigText| text.set_runs(runs))
+    let spans = [Span::plain(number), Span::new("unit", unit)];
+    c.update(text, |text: &mut BigText| text.set_spans(spans))
 }
 
 /// Shows segments on a meter with a top and an optional label.

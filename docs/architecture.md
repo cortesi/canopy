@@ -25,12 +25,12 @@ else lives in the module that owns its concept:
 | `canopy::input` | Events (`Event`, `key`, `mouse`), `InputSpec`, bindings and their tiers, intents (`Intent`, `IntentName`, and the built-in `NavIntent`s), binding targets for key lookup (`BindingTarget`), modals and their framework groups, binding discovery, route analysis, and the route trace |
 | `canopy::tree` | `ChildSlot`, `NodeIdentity`, `FocusDirection`, `FocusScope` |
 | `canopy::layout` | Layout, `View`, scrolling (`ScrollOp`, `ScrollDirection`, `ScrollAxis`, `ScrollMark`), and `RevealAlign` |
-| `canopy::render` | `Render` (including `Render::runs`), `RenderBackend`, `NopBackend`, `TermBuf`, `Cell`, `RenderLimits`, and `cursor` |
+| `canopy::render` | `Render` (including `Render::spans` and `Render::spans_over`), `RenderBackend`, `NopBackend`, `TermBuf`, `Cell`, `RenderLimits`, and `cursor` |
 | `canopy::runtime` | `TurnInput`, `TurnOutcome`, `TurnError`, published frames (`FrameId`, `FrameSnapshot`, `NodeSnapshot`, `WidgetSemantics`), polls and wakes (`PollLifetime`, `NodeWakeHandle`), background work (`Watch`, `wake_channel`, `request_slot`), and notices |
 | `canopy::script` | Evaluation (`EvalRequest`, `EvalTicket`, `EvalOutcome`), automation, the script journal, trust, and fixtures |
 | `canopy::commands` | Command metadata, calls (`CommandCall::with_arg`), and arguments |
 | `canopy::style` | Style maps, `PartialStyle`, colors, effects, shared part `roles`, and `themes` with its `Palette` |
-| `canopy::text` | `width`, `cell_width`, truncation (`Truncate`), word wrapping (`wrap`, `wrap_with`, `WrapOptions`), grapheme slicing, and grapheme iteration (`graphemes`, `grapheme_indices`), which skips Unicode segmentation between ASCII characters |
+| `canopy::text` | Styled text (`Span`, `SpanLine`), `width`, `cell_width`, truncation (`Truncate`), word wrapping (`wrap`, `wrap_with`, `WrapOptions`), grapheme slicing, and grapheme iteration (`graphemes`, `grapheme_indices`), which skips Unicode segmentation between ASCII characters |
 | `canopy::geom`, `canopy::path`, `canopy::error` | Geometry, node paths, and errors |
 | `canopy::terminal` | The Crossterm run loop |
 

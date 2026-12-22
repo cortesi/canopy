@@ -148,7 +148,7 @@ pub use scroll::Scroll;
 pub use search_bar::SearchBar;
 pub use search_progress::SearchProgress;
 pub use selector::Selector;
-pub use spans::{Span, Spans};
+pub use spans::Spans;
 pub use sparkline::Sparkline;
 pub use spinner::Spinner;
 pub use status_bar::{KeyHint, StatusBar};

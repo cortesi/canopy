@@ -6,12 +6,12 @@ use canopy::{
     Context, NodeName, Register, Setup, ViewContext, Widget,
     commands::CommandCall,
     error::Result,
-    geom::{Line, Size},
+    geom::Size,
     input::{BindingTarget, Intent},
     layout::{Layout, LayoutOverride, MeasureConstraints, Measurement, Sizing},
     render::Render,
     style::roles,
-    text,
+    text::{self, Span, SpanLine},
 };
 
 use crate::Container;
@@ -203,28 +203,11 @@ impl Widget for KeyHint {
         if area.w == 0 || area.h == 0 || self.key.is_empty() {
             return Ok(());
         }
-        let row = area.line(0);
-        let key_width = text::width(&self.key).min(row.w);
-        if key_width > 0 {
-            rndr.text(
-                roles::KEY,
-                Line::new(row.tl.x, row.tl.y, key_width),
-                &self.key,
-            )?;
+        let mut hint = SpanLine::from(Span::new(roles::KEY, &*self.key));
+        if !self.label.is_empty() {
+            hint.push(roles::TEXT, format!(": {}", self.label));
         }
-        if self.label.is_empty() {
-            return Ok(());
-        }
-        let x = row.tl.x.saturating_add(key_width);
-        let width = text::width(": ").saturating_add(text::width(&self.label));
-        let width = width.min(row.tl.x.saturating_add(row.w).saturating_sub(x));
-        if width > 0 {
-            rndr.text(
-                roles::TEXT,
-                Line::new(x, row.tl.y, width),
-                &format!(": {}", self.label),
-            )?;
-        }
+        rndr.spans(area.line(0), &hint)?;
         Ok(())
     }
 

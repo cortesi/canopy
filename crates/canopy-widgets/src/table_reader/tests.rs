@@ -306,7 +306,7 @@ fn interact_selects_a_cell_and_moves_it_with_the_intents() {
     );
     assert_eq!((cursor_row, offset), (5, 5));
     let status = with(&mut h, |reader, ctx| reader.status(ctx));
-    assert_eq!(status[0].spans[0].text, "row 6 · Value");
+    assert_eq!(status[0].spans.text(), "row 6 · Value");
     with(&mut h, |reader, ctx| reader.leave_interact(ctx));
     h.render().unwrap();
     assert!(!h.tbuf().contains_text_style("Value5", &cursor));

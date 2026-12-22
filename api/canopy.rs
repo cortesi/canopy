@@ -39,7 +39,7 @@
 
 use std::{
     any::Any,
-    borrow::Cow,
+    borrow::{Borrow, Cow},
     collections::{BTreeMap, HashMap},
     fmt::{Debug, Display},
     hash::Hash,
@@ -52,6 +52,7 @@ use std::{
         mpmc::{SendError, TrySendError},
     },
     time::{Duration, Instant},
+    vec::IntoIter,
 };
 
 pub use canopy_derive::{CommandArg, CommandEnum, command, derive_commands};
@@ -3884,16 +3885,30 @@ pub mod render {
         /// Resolve a style by name and apply the current effect stack.
         pub fn resolve_style(&self, name: &str) -> Style;
 
-        /// Paint styled runs left to right from the start of `l`, clipped to it.
+        /// Paint `spans` from the start of `line`, each in its own style, cut at
+        /// the end of the line.
         ///
-        /// Each run is a style path and its text. A run takes its foreground from
-        /// its path and its background and attributes from `base`, so runs keep
-        /// the ground of the row they sit on. Return the columns painted.
-        pub fn runs<'r>(
+        /// Each span paints as [`Self::text`] does, so its style gives the ground
+        /// and the attributes too. Return the columns painted. The rest of the
+        /// line is not touched.
+        pub fn spans<'s>(
             &mut self,
-            l: Line,
+            line: Line,
+            spans: impl IntoIterator<Item = impl Borrow<Span<'s>>>,
+        ) -> crate::error::Result<u32>;
+
+        /// Paint `spans` from the start of `line`, each in its own foreground over
+        /// the style `base`, cut at the end of the line.
+        ///
+        /// A span takes its foreground from its style path and its ground and
+        /// attributes from `base`, so the spans keep the ground of the row that
+        /// they sit on. Return the columns painted. The rest of the line is not
+        /// touched.
+        pub fn spans_over<'s>(
+            &mut self,
+            line: Line,
             base: &str,
-            runs: impl IntoIterator<Item = (&'r str, &'r str)>,
+            spans: impl IntoIterator<Item = impl Borrow<Span<'s>>>,
         ) -> crate::error::Result<u32>;
 
         /// Print text in the specified line. If the text is wider than the
@@ -4960,16 +4975,16 @@ pub mod script {
 }
 
 pub mod status {
-    //! Status items: the styled runs a widget exposes for a status line.
+    //! Status items: the styled spans a widget exposes for a status line.
     //!
     //! A widget describes its status with
     //! [`Widget::status`](crate::Widget::status), and a status line asks its
     //! sources for their items as it renders, so the line follows their state with
-    //! no update calls. Each run names a style path, which resolves under the layer
-    //! of the line that draws it, so a host styles status through its ordinary
-    //! rules.
+    //! no update calls. Each span names a style path, which resolves under the
+    //! layer of the line that draws it, so a host styles status through its
+    //! ordinary rules.
 
-    /// One unit of status: a group of runs that shows, shortens, or hides as a
+    /// One unit of status: a group of spans that shows, shortens, or hides as a
     /// whole.
     ///
     /// When a line cannot fit every item, it shortens the item of lowest priority
@@ -4983,11 +4998,11 @@ pub mod status {
         /// How long the item keeps its place: a line short of room shortens and
         /// hides items of lower priority first.
         pub priority: i32,
-        /// The runs the item shows.
-        pub spans: Vec<StatusSpan>,
-        /// Shorter runs the item shows before it hides, when the full ones do not
+        /// The spans the item shows.
+        pub spans: SpanLine<'static>,
+        /// Shorter spans the item shows before it hides, when the full ones do not
         /// fit.
-        pub compact: Option<Vec<StatusSpan>>,
+        pub compact: Option<SpanLine<'static>>,
     }
 
     impl StatusItem {
@@ -4995,9 +5010,9 @@ pub mod status {
         #[must_use]
         pub fn at_end(self) -> Self;
 
-        /// Set the shorter runs the item shows before it hides.
+        /// Set the shorter spans the item shows before it hides.
         #[must_use]
-        pub fn compact(self, spans: impl IntoIterator<Item = StatusSpan>) -> Self;
+        pub fn compact(self, spans: impl Into<SpanLine<'static>>) -> Self;
 
         /// Return whether the item shows nothing.
         pub fn is_empty(&self) -> bool;
@@ -5009,13 +5024,17 @@ pub mod status {
         #[must_use]
         pub fn priority(self, priority: i32) -> Self;
 
-        /// Append a run that resolves `style`.
+        /// Append `text` in the style path `style`.
         #[must_use]
-        pub fn span(self, style: impl Into<Cow<'static, str>>, text: impl Into<String>) -> Self;
+        pub fn span(
+            self,
+            style: impl Into<Cow<'static, str>>,
+            text: impl Into<Cow<'static, str>>,
+        ) -> Self;
 
-        /// Append runs.
+        /// Append spans.
         #[must_use]
-        pub fn spans(self, spans: impl IntoIterator<Item = StatusSpan>) -> Self;
+        pub fn spans(self, spans: impl IntoIterator<Item = Span<'static>>) -> Self;
     }
 
     /// The end of a status line an item gathers at.
@@ -5027,29 +5046,6 @@ pub mod status {
         /// The end of the line, before the items after it.
         End,
     }
-
-    /// One styled run of status text.
-    #[derive(Clone, Debug, Eq, PartialEq)]
-    pub struct StatusSpan {
-        /// Style path the run resolves, under the drawing line's layer.
-        pub style: Cow<'static, str>,
-        /// Text the run shows.
-        pub text: String,
-    }
-
-    impl StatusSpan {
-        /// A run that resolves `style`.
-        pub fn new(style: impl Into<Cow<'static, str>>, text: impl Into<String>) -> Self;
-
-        /// A run in the line's own text style.
-        pub fn plain(text: impl Into<String>) -> Self;
-
-        /// Return the columns the run takes.
-        pub fn width(&self) -> u32;
-    }
-
-    /// Return the columns `spans` take.
-    pub fn spans_width(spans: &[StatusSpan]) -> u32;
 }
 
 pub mod style {
@@ -5885,6 +5881,83 @@ pub mod text {
         type Item = &'a str;
     }
 
+    /// Text in one style.
+    ///
+    /// A span measures and paints on its own, so a grapheme cluster belongs in one
+    /// span.
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub struct Span<'a> {
+        /// Style path that the text resolves, under the layers of its painter.
+        pub style: Cow<'a, str>,
+        /// The text.
+        pub text: Cow<'a, str>,
+    }
+
+    impl<'a> Span<'a> {
+        /// `text` in the style path `style`, in the argument order of
+        /// [`Render::text`](crate::render::Render::text).
+        pub fn new(style: impl Into<Cow<'a, str>>, text: impl Into<Cow<'a, str>>) -> Self;
+
+        /// `text` in the [`TEXT`](roles::TEXT) style.
+        pub fn plain(text: impl Into<Cow<'a, str>>) -> Self;
+
+        /// Return the columns that the span takes, saturating at `u32::MAX`.
+        pub fn width(&self) -> u32;
+    }
+
+    /// Spans that read as one line.
+    #[derive(Clone, Debug, Default, Eq, PartialEq)]
+    pub struct SpanLine<'a> {/* private fields */}
+
+    impl<'a> SpanLine<'a> {
+        /// Cut the line to `width` columns at the end that `truncate` names, by
+        /// the rules of [`split_end`] and [`split_start`].
+        ///
+        /// The marker takes the style of the span that it stands beside. When
+        /// only the marker fits, it takes the style of the span at the kept end. A
+        /// line that fits is unchanged, and a width of zero gives an empty line.
+        #[must_use]
+        pub fn fit(self, width: u32, truncate: Truncate) -> Self;
+
+        /// Return whether the line shows no text.
+        pub fn is_empty(&self) -> bool;
+
+        /// Construct a line with no spans.
+        pub const fn new() -> Self;
+
+        /// Add blanks in the [`TEXT`](roles::TEXT) style up to `width` columns. A
+        /// wider line is unchanged.
+        #[must_use]
+        pub fn pad(self, width: u32) -> Self;
+
+        /// Add `text` in the style path `style` at the end of the line.
+        pub fn push(&mut self, style: impl Into<Cow<'a, str>>, text: impl Into<Cow<'a, str>>);
+
+        /// Return the spans from left to right.
+        pub fn spans(&self) -> &[Span<'a>];
+
+        /// Return the text of all spans, joined.
+        pub fn text(&self) -> String;
+
+        /// Return the columns that the spans take, saturating at `u32::MAX`.
+        pub fn width(&self) -> u32;
+    }
+
+    impl<'a> Extend<Span<'a>> for SpanLine<'a> {}
+
+    impl<'a> From<Span<'a>> for SpanLine<'a> {}
+
+    impl<'a> From<Vec<Span<'a>>> for SpanLine<'a> {}
+
+    impl<'a, const N: usize> From<[Span<'a>; N]> for SpanLine<'a> {}
+
+    impl<'a> FromIterator<Span<'a>> for SpanLine<'a> {}
+
+    impl<'a> IntoIterator for SpanLine<'a> {
+        type IntoIter = IntoIter<Span<'a>>;
+        type Item = Span<'a>;
+    }
+
     /// Which end of a string a truncation drops when it does not fit.
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
     pub enum Truncate {
@@ -5954,8 +6027,8 @@ pub mod text {
     /// Return the kept head and the marker that shorten `s` to `budget` display
     /// columns by dropping its tail.
     ///
-    /// The head borrows from `s`, so a caller can tell where it ends, as a row
-    /// painted in styled runs needs. Text that fits keeps no marker. A budget of
+    /// The head borrows from `s`, so a caller can tell where it ends, as a cut
+    /// [`SpanLine`] needs. Text that fits keeps no marker. A budget of
     /// one or two columns holds the marker alone, as [`split_start`] describes.
     #[must_use]
     pub fn split_end(s: &str, budget: usize) -> (&str, &'static str);

@@ -1,4 +1,4 @@
-//! One line of text in several styles: runs at the left, runs at the right,
+//! One line of text in several styles: spans at the left, spans at the right,
 //! and an optional fill between them, such as a rule.
 
 use std::iter;
@@ -9,58 +9,39 @@ use canopy::{
     geom::{Line, Size},
     layout::{Layout, MeasureConstraints, Measurement},
     render::Render,
-    text,
+    text::SpanLine,
 };
 
-/// A run of text in one style.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Span {
-    /// The text.
-    pub text: String,
-    /// The style path of the text.
-    pub style: String,
-}
-
-impl Span {
-    /// Returns a run of `text` in the style `style`.
-    pub fn new(text: impl Into<String>, style: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            style: style.into(),
-        }
-    }
-}
-
-/// One line of runs: runs from the left edge, runs that end at the right
+/// One line of spans: spans from the left edge, spans that end at the right
 /// edge, and an optional glyph that fills the space between them.
 ///
-/// `Spans` pushes the `spans` layer and paints each run in the style path it
-/// names, and the fill in its own path, such as `rule`. The right runs give
-/// way when the line is too narrow for both sides, and the left runs clip at
+/// `Spans` pushes the `spans` layer and paints each span in the style path it
+/// names, and the fill in its own path, such as `rule`. The right spans give
+/// way when the line is too narrow for both sides, and the left spans clip at
 /// the right edge. The fill keeps one cell clear on each side.
 pub struct Spans {
-    /// The runs from the left edge.
-    left: Vec<Span>,
-    /// The runs that end at the right edge.
-    right: Vec<Span>,
+    /// The spans from the left edge.
+    left: SpanLine<'static>,
+    /// The spans that end at the right edge.
+    right: SpanLine<'static>,
     /// The glyph and the style path that fill the space between the sides.
     fill: Option<(char, String)>,
 }
 
 impl Spans {
     /// Constructs a line of `left`.
-    pub fn new(left: Vec<Span>) -> Self {
+    pub fn new(left: impl Into<SpanLine<'static>>) -> Self {
         Self {
-            left,
-            right: Vec::new(),
+            left: left.into(),
+            right: SpanLine::new(),
             fill: None,
         }
     }
 
     /// Puts `right` at the right edge.
     #[must_use]
-    pub fn with_right(mut self, right: Vec<Span>) -> Self {
-        self.right = right;
+    pub fn with_right(mut self, right: impl Into<SpanLine<'static>>) -> Self {
+        self.right = right.into();
         self
     }
 
@@ -71,22 +52,15 @@ impl Spans {
         self
     }
 
-    /// Replaces the runs from the left edge.
-    pub fn set_left(&mut self, left: Vec<Span>) {
-        self.left = left;
+    /// Replaces the spans from the left edge.
+    pub fn set_left(&mut self, left: impl Into<SpanLine<'static>>) {
+        self.left = left.into();
     }
 
-    /// Replaces the runs at the right edge.
-    pub fn set_right(&mut self, right: Vec<Span>) {
-        self.right = right;
+    /// Replaces the spans at the right edge.
+    pub fn set_right(&mut self, right: impl Into<SpanLine<'static>>) {
+        self.right = right.into();
     }
-}
-
-/// Returns the width of `spans` in cells.
-fn width(spans: &[Span]) -> u32 {
-    spans.iter().fold(0, |total: u32, span| {
-        total.saturating_add(text::width(&span.text))
-    })
 }
 
 impl Widget for Spans {
@@ -96,9 +70,11 @@ impl Widget for Spans {
 
     fn measure(&self, c: MeasureConstraints) -> Measurement {
         let gap = u32::from(!self.left.is_empty() && !self.right.is_empty());
-        let wide = width(&self.left)
+        let wide = self
+            .left
+            .width()
             .saturating_add(gap)
-            .saturating_add(width(&self.right));
+            .saturating_add(self.right.width());
         c.clamp(Size::new(wide, 1))
     }
 
@@ -109,42 +85,26 @@ impl Widget for Spans {
             return Ok(());
         }
         render.fill("", area, ' ')?;
-        let (x, y) = (area.tl.x, area.tl.y);
-        let edge = x + area.w;
-        let mut left_end = x;
-        for span in &self.left {
-            if left_end >= edge {
-                break;
-            }
-            let span_width = text::width(&span.text).min(edge - left_end);
-            render.text(&span.style, Line::new(left_end, y, span_width), &span.text)?;
-            left_end += span_width;
-        }
-        let right_width = width(&self.right);
+        let edge = area.right();
+        // The cells from column `start` to column `end`.
+        let cells = |start: u32, end: u32| Line::new(start, area.tl.y, end - start);
+        let left_end = area.tl.x + render.spans(area.line(0), &self.left)?;
+        let right_width = self.right.width();
         let right_start = edge.saturating_sub(right_width);
         let right_fits = right_width > 0 && right_start > left_end;
         if right_fits {
-            let mut at = right_start;
-            for span in &self.right {
-                let span_width = text::width(&span.text);
-                render.text(&span.style, Line::new(at, y, span_width), &span.text)?;
-                at += span_width;
-            }
+            render.spans(cells(right_start, edge), &self.right)?;
         }
         if let Some((glyph, style)) = &self.fill {
             let start = if self.left.is_empty() {
-                x
+                left_end
             } else {
                 left_end + 1
             };
-            let end = if right_fits {
-                right_start.saturating_sub(1)
-            } else {
-                edge
-            };
+            let end = if right_fits { right_start - 1 } else { edge };
             if end > start {
                 let rule: String = iter::repeat_n(*glyph, (end - start) as usize).collect();
-                render.text(style, Line::new(start, y, end - start), &rule)?;
+                render.text(style, cells(start, end), &rule)?;
             }
         }
         Ok(())
@@ -157,7 +117,9 @@ impl Widget for Spans {
 
 #[cfg(test)]
 mod tests {
-    use canopy::{geom::Point, style::Color, testing::harness::Harness};
+    use canopy::{
+        geom::Point, layout::Constraint, style::Color, testing::harness::Harness, text::Span,
+    };
 
     use super::*;
 
@@ -186,9 +148,9 @@ mod tests {
     }
 
     #[test]
-    fn runs_take_their_styles_and_the_right_side_ends_at_the_edge() {
-        let spans = Spans::new(vec![Span::new("ab", "name"), Span::new("cd", "other")])
-            .with_right(vec![Span::new("xy", "other")]);
+    fn spans_take_their_styles_and_the_right_side_ends_at_the_edge() {
+        let spans = Spans::new([Span::new("name", "ab"), Span::new("other", "cd")])
+            .with_right([Span::new("other", "xy")]);
         let harness = painted(spans, 10);
         assert_eq!(harness.tbuf().lines()[0], "abcd    xy");
         assert_eq!(fg(&harness, 0), Color::Blue);
@@ -197,29 +159,42 @@ mod tests {
 
     #[test]
     fn a_fill_keeps_a_cell_clear_on_each_side() {
-        let spans = Spans::new(vec![Span::new("ab", "name")])
-            .with_right(vec![Span::new("z", "name")])
+        let spans = Spans::new([Span::new("name", "ab")])
+            .with_right([Span::new("name", "z")])
             .with_fill('─', "rule");
         let harness = painted(spans, 10);
         assert_eq!(harness.tbuf().lines()[0], "ab ───── z");
         assert_eq!(fg(&harness, 3), Color::Red);
-        // With no right runs, the fill runs to the edge.
-        let rule = Spans::new(vec![Span::new("ab", "name")]).with_fill('─', "rule");
+        // With no spans at the right, the fill goes to the edge.
+        let rule = Spans::new([Span::new("name", "ab")]).with_fill('─', "rule");
         assert_eq!(painted(rule, 6).tbuf().lines()[0], "ab ───");
     }
 
     #[test]
-    fn an_empty_run_leaves_the_runs_after_it() {
-        let spans = Spans::new(vec![Span::new("", "name"), Span::new("abc", "name")]);
+    fn a_side_whose_spans_hold_no_text_is_empty() {
+        let blank = || Span::new("name", "");
+        let spans = Spans::new(blank())
+            .with_right(blank())
+            .with_fill('─', "rule");
+        assert_eq!(painted(spans, 6).tbuf().lines()[0], "──────");
+
+        let any = MeasureConstraints::new(Constraint::Unbounded, Constraint::Unbounded);
+        let one_side = Spans::new(Span::new("name", "ab")).with_right(blank());
+        assert_eq!(one_side.measure(any), any.clamp(Size::new(2, 1)));
+    }
+
+    #[test]
+    fn an_empty_span_leaves_the_spans_after_it() {
+        let spans = Spans::new([Span::new("name", ""), Span::new("name", "abc")]);
         assert_eq!(painted(spans, 6).tbuf().lines()[0], "abc   ");
     }
 
     #[test]
     fn the_right_side_gives_way_when_narrow() {
-        let spans = Spans::new(vec![Span::new("abcdef", "name")])
-            .with_right(vec![Span::new("xyz", "name")]);
+        let spans =
+            Spans::new([Span::new("name", "abcdef")]).with_right([Span::new("name", "xyz")]);
         assert_eq!(painted(spans, 8).tbuf().lines()[0], "abcdef  ");
-        let clipped = Spans::new(vec![Span::new("abcdefgh", "name")]);
+        let clipped = Spans::new([Span::new("name", "abcdefgh")]);
         assert_eq!(painted(clipped, 4).tbuf().lines()[0], "abcd");
     }
 }

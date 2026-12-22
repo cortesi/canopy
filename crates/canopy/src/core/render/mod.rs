@@ -1,9 +1,12 @@
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 
 use super::termbuf::{MotionStyle, TermBuf};
 use crate::{
     NodeId,
-    core::{cursor::CursorRequest, text},
+    core::{
+        cursor::CursorRequest,
+        text::{self, Span},
+    },
     error::Result,
     geom,
     style::{
@@ -451,30 +454,62 @@ impl<'a> Render<'a> {
         Ok(())
     }
 
-    /// Paint styled runs left to right from the start of `l`, clipped to it.
+    /// Paint `spans` from the start of `line`, each in its own style, cut at
+    /// the end of the line.
     ///
-    /// Each run is a style path and its text. A run takes its foreground from
-    /// its path and its background and attributes from `base`, so runs keep
-    /// the ground of the row they sit on. Return the columns painted.
-    pub fn runs<'r>(
+    /// Each span paints as [`Self::text`] does, so its style gives the ground
+    /// and the attributes too. Return the columns painted. The rest of the
+    /// line is not touched.
+    pub fn spans<'s>(
         &mut self,
-        l: geom::Line,
+        line: geom::Line,
+        spans: impl IntoIterator<Item = impl Borrow<Span<'s>>>,
+    ) -> Result<u32> {
+        let mut painted = 0;
+        for span in spans {
+            if painted >= line.w {
+                break;
+            }
+            let span = span.borrow();
+            let width = span.width().min(line.w - painted);
+            let x = line.tl.x.saturating_add(painted);
+            self.text(
+                &span.style,
+                geom::Line::new(x, line.tl.y, width),
+                &span.text,
+            )?;
+            painted += width;
+        }
+        Ok(painted)
+    }
+
+    /// Paint `spans` from the start of `line`, each in its own foreground over
+    /// the style `base`, cut at the end of the line.
+    ///
+    /// A span takes its foreground from its style path and its ground and
+    /// attributes from `base`, so the spans keep the ground of the row that
+    /// they sit on. Return the columns painted. The rest of the line is not
+    /// touched.
+    pub fn spans_over<'s>(
+        &mut self,
+        line: geom::Line,
         base: &str,
-        runs: impl IntoIterator<Item = (&'r str, &'r str)>,
+        spans: impl IntoIterator<Item = impl Borrow<Span<'s>>>,
     ) -> Result<u32> {
         let base = self.resolve_style(base);
-        let line_rect = l.rect();
-        let end = l.tl.x.saturating_add(l.w);
-        let mut x = l.tl.x;
-        'runs: for (style, run) in runs {
+        let line_rect = line.rect();
+        let end = line.tl.x.saturating_add(line.w);
+        let mut x = line.tl.x;
+        'spans: for span in spans {
+            let span = span.borrow();
             let mut merged = base.clone();
-            merged.fg = self.resolve_style(style).fg;
-            for grapheme in text::graphemes(run) {
+            merged.fg = self.resolve_style(&span.style).fg;
+            for grapheme in text::graphemes(&span.text) {
                 let width = u32::try_from(text::grapheme_width(grapheme)).unwrap_or(u32::MAX);
                 if x.saturating_add(width) > end {
-                    break 'runs;
+                    break 'spans;
                 }
-                let point = geom::Point { x, y: l.tl.y };
+                let point = geom::Point { x, y: line.tl.y };
                 self.put_grapheme(merged.resolve_at(line_rect, point), point, grapheme)?;
                 if merged.moves() && self.clip.contains_point(point) {
                     let at = point.translate(self.origin.x, self.origin.y);
@@ -483,7 +518,7 @@ impl<'a> Render<'a> {
                 x = x.saturating_add(width);
             }
         }
-        Ok(x - l.tl.x)
+        Ok(x - line.tl.x)
     }
 
     /// Write a single antialiased cell: the named style, resolved at `p`

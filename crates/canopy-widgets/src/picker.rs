@@ -13,7 +13,7 @@
 //! owner: the list keeps its filter and selection under it, and takes the
 //! keyboard back when the overlay closes.
 
-use std::{iter, mem, ops::Range};
+use std::{iter, mem};
 
 use canopy::{
     Context, EventOutcome, Mount, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
@@ -32,7 +32,7 @@ use canopy::{
     },
     render::Render,
     style::roles,
-    text::{self, Truncate},
+    text::{self, Span, SpanLine, Truncate},
 };
 
 use crate::{
@@ -884,22 +884,6 @@ where
     }
 }
 
-/// Return the parts of `runs` within the byte range `kept` of the text that
-/// the runs join to, each with its role. A run outside the range drops out.
-fn cut_runs<'a>(runs: &[(&'a str, &'a str)], kept: Range<usize>) -> Vec<(&'a str, &'a str)> {
-    let mut start = 0;
-    let mut cut = Vec::new();
-    for (role, text) in runs {
-        let end = start + text.len();
-        let (from, to) = (kept.start.max(start), kept.end.min(end));
-        if from < to {
-            cut.push((*role, &text[from - start..to - start]));
-        }
-        start = end;
-    }
-    cut
-}
-
 /// Return whether an item of `visibility` can show while a filter is set,
 /// when `filtered` says so, or without one.
 fn visible(visibility: ItemVisibility, filtered: bool) -> bool {
@@ -1047,13 +1031,13 @@ where
             );
         }
 
-        let budget = (area.w as usize).saturating_sub(ROW_PADDING as usize);
+        let budget = area.w.saturating_sub(ROW_PADDING);
         for (offset, row) in label_rows(self.rows.len(), view.scroll.y, area.h) {
             let line = area.line(offset);
             let position = match self.rows[row] {
                 Row::Heading(index) => {
                     let heading = self.items[index].group().unwrap_or_default();
-                    let shown = self.truncate.apply(heading, budget);
+                    let shown = self.truncate.apply(heading, budget as usize);
                     render.text("group", line, &format!(" {shown}"))?;
                     continue;
                 }
@@ -1075,46 +1059,26 @@ where
                 ""
             };
             let lead = format!(" {indent}");
-            let budget = budget.saturating_sub(indent.len());
             let label = item.label();
-            // Runs that join to the label paint beneath the style of the row,
-            // cut to the budget at the end of the truncation. Other runs paint
-            // as one run.
-            match item.runs().filter(|runs| {
-                runs.iter()
-                    .flat_map(|(_, text)| text.chars())
-                    .eq(label.chars())
-            }) {
-                Some(runs) => {
-                    let (before, kept, after) = match self.truncate {
-                        Truncate::End => {
-                            let (kept, marker) = text::split_end(label, budget);
-                            ("", 0..kept.len(), marker)
-                        }
-                        Truncate::Start => {
-                            let (marker, kept) = text::split_start(label, budget);
-                            (marker, label.len() - kept.len()..label.len(), "")
-                        }
-                    };
-                    render.fill(style, line.rect(), ' ')?;
-                    let styled = cut_runs(&runs, kept)
-                        .into_iter()
-                        .map(|(role, text)| (format!("{style}/{role}"), text))
-                        .collect::<Vec<_>>();
-                    let runs = styled.iter().map(|(role, text)| (role.as_str(), *text));
-                    let lead =
-                        iter::once((style, lead.as_str())).chain(iter::once((style, before)));
-                    render.runs(
-                        line,
-                        style,
-                        lead.chain(runs).chain(iter::once((style, after))),
-                    )?;
-                }
-                None => {
-                    let shown = self.truncate.apply(label, budget);
-                    render.text(style, line, &format!("{lead}{shown}"))?;
-                }
-            }
+            // Spans that join to the label paint beneath the style of the row.
+            // Any other label paints as one span.
+            let spans = item.spans();
+            let joined = spans.iter().flat_map(|span| span.text.chars());
+            let shown: SpanLine<'_> = if joined.eq(label.chars()) {
+                spans
+                    .iter()
+                    .map(|span| Span::new(format!("{style}/{}", span.style), &*span.text))
+                    .collect()
+            } else {
+                Span::new(style, label).into()
+            };
+            let shown = shown.fit(budget.saturating_sub(text::width(indent)), self.truncate);
+            render.fill(style, line.rect(), ' ')?;
+            render.spans_over(
+                line,
+                style,
+                iter::once(&Span::new(style, lead.as_str())).chain(&shown),
+            )?;
         }
         Ok(())
     }
@@ -1245,16 +1209,16 @@ mod tests {
     }
 
     /// Where one part of the picker sits: its top row, and the rows it spans.
-    type Span = (i32, u32);
+    type Extent = (i32, u32);
 
     /// Where the picker's frame, list, and filter field sit on screen.
     struct Geometry {
         /// The frame around the whole dialog.
-        frame: Span,
+        frame: Extent,
         /// The scrolling list of items.
-        list: Span,
+        list: Extent,
         /// The filter field under the list.
-        field: Span,
+        field: Extent,
     }
 
     /// Return where the picker's frame, list, and filter field sit.
@@ -1842,24 +1806,24 @@ mod tests {
         Ok(())
     }
 
-    /// An item in styled runs.
+    /// An item in styled spans.
     struct Styled {
         /// Label.
         label: String,
-        /// Role and text of each run.
-        runs: Vec<(&'static str, String)>,
+        /// The spans, each styled by its role.
+        spans: Vec<Span<'static>>,
         /// Whether the item shows muted.
         muted: bool,
     }
 
     impl Styled {
-        /// Builds an item of `runs`.
-        fn new(runs: &[(&'static str, &str)], muted: bool) -> Self {
+        /// Builds an item of spans, each a role and its text.
+        fn new(spans: &[(&'static str, &'static str)], muted: bool) -> Self {
             Self {
-                label: runs.iter().map(|(_, text)| *text).collect(),
-                runs: runs
+                label: spans.iter().map(|(_, text)| *text).collect(),
+                spans: spans
                     .iter()
-                    .map(|(role, text)| (*role, (*text).to_owned()))
+                    .map(|(role, text)| Span::new(*role, *text))
                     .collect(),
                 muted,
             }
@@ -1875,18 +1839,13 @@ mod tests {
             self.muted
         }
 
-        fn runs(&self) -> Option<Vec<(&str, &str)>> {
-            Some(
-                self.runs
-                    .iter()
-                    .map(|(role, text)| (*role, text.as_str()))
-                    .collect(),
-            )
+        fn spans(&self) -> &[Span<'_>] {
+            &self.spans
         }
     }
 
     #[test]
-    fn a_cut_row_keeps_the_roles_of_its_runs_up_to_the_cut() -> Result<()> {
+    fn a_cut_row_keeps_the_roles_of_its_spans_up_to_the_cut() -> Result<()> {
         use canopy::style::Color;
 
         for truncate in [Truncate::End, Truncate::Start] {
@@ -1933,15 +1892,16 @@ mod tests {
                     .map(|cell| cell.style.fg)
                     .collect::<Vec<_>>()
             };
-            assert!(
-                snapshot.buffer.cells().iter().any(|cell| cell.ch == '…'),
-                "{truncate:?}: the row is cut"
+            assert_eq!(
+                colors('…'),
+                [Color::Green],
+                "{truncate:?}: the marker takes the style of the span beside it"
             );
             let green = colors('G');
             assert!(!green.is_empty(), "{truncate:?}");
             assert!(
                 green.iter().all(|color| *color == Color::Green),
-                "{truncate:?}: a cut run keeps its role"
+                "{truncate:?}: a cut span keeps its role"
             );
             let (kept, dropped) = match truncate {
                 Truncate::End => ('R', 'Z'),
@@ -1960,7 +1920,7 @@ mod tests {
     }
 
     #[test]
-    fn runs_take_their_role_beneath_the_style_of_the_row() -> Result<()> {
+    fn spans_take_their_role_beneath_the_style_of_the_row() -> Result<()> {
         use canopy::style::Color;
 
         let mut harness = Harness::builder(Picker::<Styled>::new())
@@ -1992,22 +1952,55 @@ mod tests {
             let style = harness.tbuf().style_of(text).expect("the row renders");
             (style.fg, style.bg)
         };
-        assert_eq!(colors("Q").0, Color::Red, "a run takes its role");
+        assert_eq!(colors("Q").0, Color::Red, "a span takes its role");
         assert_eq!(
             colors("Q").1,
             colors("b").1,
-            "a run keeps the ground of its row"
+            "a span keeps the ground of its row"
         );
         assert_eq!(
             colors("W"),
             colors("c"),
-            "a muted row mutes a run without a rule"
+            "a muted row mutes a span without a rule"
         );
         assert_eq!(
             colors("K").0,
             Color::Green,
             "a rule under `muted` keeps its colour"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn spans_that_do_not_join_to_the_label_do_not_show() -> Result<()> {
+        use canopy::style::Color;
+
+        let mut harness = Harness::builder(Picker::<Styled>::new())
+            .configure(|setup| {
+                setup.widget_styles(|_, rules| {
+                    rules.fg("text/tag", Color::Red).apply();
+                });
+                Ok(())
+            })
+            .size(40, 12)
+            .build()?;
+        harness.render()?;
+        let mut stale = Styled::new(&[("tag", "stale")], false);
+        stale.label = "fresh".to_owned();
+        // The first row takes the selection.
+        let items = ["one", "two"].map(|text| Styled::new(&[("", text)], false));
+        let items = items.into_iter().chain([stale]).collect();
+        harness.with_root_widget_context(|picker: &mut Picker<Styled>, context| {
+            picker.set_items(context, "Entries", "<none>", items)
+        })?;
+        harness.render()?;
+        assert!(!harness.tbuf().contains_text("stale"));
+        assert_eq!(
+            harness.tbuf().style_of("fresh"),
+            harness.tbuf().style_of("two"),
+            "the label shows as one span in the style of the row"
+        );
+        assert!(harness.tbuf().contains_text("fresh"));
         Ok(())
     }
 

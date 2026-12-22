@@ -1588,7 +1588,7 @@ mod tests {
         let view = CoreViewContext::new(&core, root);
         let items = view.status_of(reporter)?;
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0].spans[0].text, format!("{reporter:?}"));
+        assert_eq!(items[0].spans.text(), format!("{reporter:?}"));
         assert!(view.status_of(root)?.is_empty());
 
         core.remove_subtree(reporter)?;

@@ -31,9 +31,9 @@ use canopy::{
     },
     render::{Glyphs, Render},
     runtime::NodeWakeHandle,
-    status::{StatusItem, StatusSpan},
+    status::StatusItem,
     style::{Style, StyleRules, themes::Palette},
-    text::{Truncate, WrapOptions},
+    text::{Span, SpanLine, Truncate, WrapOptions},
     tree::FocusDirection,
 };
 /// The image types that image views draw, so a caller needs no `image`
@@ -67,19 +67,21 @@ pub trait ItemLabel {
     /// used now. A muted item can still be selected.
     fn muted(&self) -> bool {}
 
-    /// Return the label as runs of text, each with a style role, or `None`
-    /// to show it as one run. The runs join to [`ItemLabel::label`].
-    ///
-    /// A list paints each run with its role beneath the style of the row:
-    /// `text/<role>`, `muted/<role>`, or the selection role and the run role.
-    /// A role without a rule of its own takes the style of the row, so a
-    /// muted or selected row reads as one unless a theme says otherwise.
-    fn runs(&self) -> Option<Vec<(&str, &str)>> {}
-
     /// Return the text a filter searches for this item. The default is the
     /// label. An item can return more text, such as names or tags that its
     /// label leaves out.
     fn search_text(&self) -> &str {}
+
+    /// Return the label as styled spans, which join to [`ItemLabel::label`],
+    /// or nothing to show it as one span. Spans that do not join to the label
+    /// show nothing of their own, and the label shows as one span.
+    ///
+    /// The style of a span is a role. A list paints each span with its role
+    /// beneath the style of the row: `text/<role>`, `muted/<role>`, or the
+    /// selection role and the role of the span. A role without a rule of its
+    /// own takes the style of the row, so a muted or selected row reads as one
+    /// unless a theme says otherwise.
+    fn spans(&self) -> &[Span<'_>] {}
 
     /// Return when a list shows the item. The default shows it always.
     fn visibility(&self) -> ItemVisibility {}
@@ -320,9 +322,9 @@ pub enum BigSize {
 /// the block of lines aligns with [`BigText::with_vertical_align`], in half
 /// rows.
 ///
-/// The text is a list of runs, each with the style path that paints it, so
+/// The text is a list of spans, each with the style path that paints it, so
 /// one value can show a number and a dimmer unit. `BigText` pushes the
-/// `big_text` layer, and a plain run paints the `text` part. The `text` part
+/// `big_text` layer, and a plain span paints the `text` part. The `text` part
 /// also paints the rest of the area. Gradients span the whole block of text.
 ///
 /// When the text changes and `ViewContext::motion_active` is true, the
@@ -346,7 +348,7 @@ impl BigText {
     /// tier.
     pub fn grid_in(&self, area: Size) -> BigGrid;
 
-    /// Constructs big text of one run in the `text` part. It fits its area,
+    /// Constructs big text of one span in the `text` part. It fits its area,
     /// in bold, at the start of the area.
     pub fn new(text: impl Into<String>) -> Self;
 
@@ -357,19 +359,16 @@ impl BigText {
     /// Places each line at the start, the center, or the end of the area.
     pub fn set_align(&mut self, align: Align);
 
-    /// Replaces the text with runs, each painted by its own style path.
-    pub fn set_runs<S, T>(&mut self, runs: impl IntoIterator<Item = (S, T)>)
-    where
-        S: Into<String>,
-        T: Into<String>;
-
     /// Sets how the text chooses its size.
     pub fn set_size(&mut self, size: BigSize);
+
+    /// Replaces the text with spans, each painted by its own style path.
+    pub fn set_spans(&mut self, spans: impl Into<SpanLine<'static>>);
 
     /// Sets a strut: characters whose glyphs the line box holds.
     pub fn set_strut(&mut self, strut: impl Into<String>);
 
-    /// Replaces the text with one run in the `text` part.
+    /// Replaces the text with one span in the `text` part.
     pub fn set_text(&mut self, text: impl Into<String>);
 
     /// Draws with the symbols of `tier`, or with none, the symbols that the
@@ -391,7 +390,7 @@ impl BigText {
     /// in its own tier.
     pub fn size_in(&self, area: Size) -> Size;
 
-    /// Returns the text of all runs.
+    /// Returns the text of all spans.
     pub fn text(&self) -> String;
 
     /// Returns the text's own mosaic tier, if it has one.
@@ -401,16 +400,13 @@ impl BigText {
     #[must_use]
     pub fn with_align(self, align: Align) -> Self;
 
-    /// Replaces the text with runs, each painted by its own style path.
-    #[must_use]
-    pub fn with_runs<S, T>(self, runs: impl IntoIterator<Item = (S, T)>) -> Self
-    where
-        S: Into<String>,
-        T: Into<String>;
-
     /// Sets how the text chooses its size.
     #[must_use]
     pub fn with_size(self, size: BigSize) -> Self;
+
+    /// Replaces the text with spans, each painted by its own style path.
+    #[must_use]
+    pub fn with_spans(self, spans: impl Into<SpanLine<'static>>) -> Self;
 
     /// Sets a strut: characters whose glyphs the line box holds, as if the
     /// text had them. The strut draws nothing and takes no width. Texts
@@ -3596,38 +3592,24 @@ impl<T> Register for Selector<T> where T: 'static + ItemLabel {}
 
 impl<T> Widget for Selector<T> where T: 'static + ItemLabel {}
 
-/// A run of text in one style.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Span {
-    /// The text.
-    pub text: String,
-    /// The style path of the text.
-    pub style: String,
-}
-
-impl Span {
-    /// Returns a run of `text` in the style `style`.
-    pub fn new(text: impl Into<String>, style: impl Into<String>) -> Self;
-}
-
-/// One line of runs: runs from the left edge, runs that end at the right
+/// One line of spans: spans from the left edge, spans that end at the right
 /// edge, and an optional glyph that fills the space between them.
 ///
-/// `Spans` pushes the `spans` layer and paints each run in the style path it
-/// names, and the fill in its own path, such as `rule`. The right runs give
-/// way when the line is too narrow for both sides, and the left runs clip at
+/// `Spans` pushes the `spans` layer and paints each span in the style path it
+/// names, and the fill in its own path, such as `rule`. The right spans give
+/// way when the line is too narrow for both sides, and the left spans clip at
 /// the right edge. The fill keeps one cell clear on each side.
 pub struct Spans {/* private fields */}
 
 impl Spans {
     /// Constructs a line of `left`.
-    pub fn new(left: Vec<Span>) -> Self;
+    pub fn new(left: impl Into<SpanLine<'static>>) -> Self;
 
-    /// Replaces the runs from the left edge.
-    pub fn set_left(&mut self, left: Vec<Span>);
+    /// Replaces the spans from the left edge.
+    pub fn set_left(&mut self, left: impl Into<SpanLine<'static>>);
 
-    /// Replaces the runs at the right edge.
-    pub fn set_right(&mut self, right: Vec<Span>);
+    /// Replaces the spans at the right edge.
+    pub fn set_right(&mut self, right: impl Into<SpanLine<'static>>);
 
     /// Fills the space between the sides with `glyph` in the style `style`.
     #[must_use]
@@ -3635,7 +3617,7 @@ impl Spans {
 
     /// Puts `right` at the right edge.
     #[must_use]
-    pub fn with_right(self, right: Vec<Span>) -> Self;
+    pub fn with_right(self, right: impl Into<SpanLine<'static>>) -> Self;
 }
 
 impl Widget for Spans {}
@@ -3771,9 +3753,9 @@ impl !Sync for StatusBar {}
 /// fit, the line shortens the item of lowest priority that has a compact form,
 /// and otherwise hides it, until the rest fit.
 ///
-/// Each run resolves its own style path under the layer that holds the line,
-/// so inside a [`StatusBar`](crate::StatusBar) a run named `value` resolves
-/// `status_bar/value`.
+/// Each span resolves its own style path under the layer that holds the line,
+/// so inside a [`StatusBar`](crate::StatusBar) a span in the style `value`
+/// resolves `status_bar/value`.
 #[derive(Default)]
 pub struct StatusLine {/* private fields */}
 
@@ -3791,7 +3773,7 @@ impl StatusLine {
 
     /// Draw `separator` between two neighbouring items on one side.
     #[must_use]
-    pub fn with_separator(self, separator: impl IntoIterator<Item = StatusSpan>) -> Self;
+    pub fn with_separator(self, separator: impl Into<SpanLine<'static>>) -> Self;
 
     /// Add a source widget after the sources already added.
     #[must_use]

@@ -6,7 +6,8 @@ use canopy::{
     geom::Line,
     layout::Layout,
     render::Render,
-    status::{StatusItem, StatusSide, StatusSpan, spans_width},
+    status::{StatusItem, StatusSide},
+    text::{Span, SpanLine},
 };
 
 /// A line of the status items its source widgets expose.
@@ -18,14 +19,14 @@ use canopy::{
 /// fit, the line shortens the item of lowest priority that has a compact form,
 /// and otherwise hides it, until the rest fit.
 ///
-/// Each run resolves its own style path under the layer that holds the line,
-/// so inside a [`StatusBar`](crate::StatusBar) a run named `value` resolves
-/// `status_bar/value`.
+/// Each span resolves its own style path under the layer that holds the line,
+/// so inside a [`StatusBar`](crate::StatusBar) a span in the style `value`
+/// resolves `status_bar/value`.
 pub struct StatusLine {
     /// Widgets whose items the line shows, in order.
     sources: Vec<NodeId>,
-    /// Runs drawn between two neighbouring items on one side.
-    separator: Vec<StatusSpan>,
+    /// Spans drawn between two neighbouring items on one side.
+    separator: SpanLine<'static>,
     /// Columns kept clear at the left end while start items show.
     start_margin: u32,
     /// Columns kept clear at the right end while end items show.
@@ -35,9 +36,9 @@ pub struct StatusLine {
 /// How one item shows in a fitted line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Form {
-    /// The item's full runs.
+    /// The item's full spans.
     Full,
-    /// The item's compact runs.
+    /// The item's compact spans.
     Compact,
     /// Nothing.
     Hidden,
@@ -48,7 +49,7 @@ impl StatusLine {
     pub fn new() -> Self {
         Self {
             sources: Vec::new(),
-            separator: vec![StatusSpan::plain("  ")],
+            separator: Span::plain("  ").into(),
             start_margin: 0,
             margin: 0,
         }
@@ -63,8 +64,8 @@ impl StatusLine {
 
     /// Draw `separator` between two neighbouring items on one side.
     #[must_use]
-    pub fn with_separator(mut self, separator: impl IntoIterator<Item = StatusSpan>) -> Self {
-        self.separator = separator.into_iter().collect();
+    pub fn with_separator(mut self, separator: impl Into<SpanLine<'static>>) -> Self {
+        self.separator = separator.into();
         self
     }
 
@@ -95,36 +96,37 @@ impl StatusLine {
         Ok(items)
     }
 
-    /// Return the runs `item` shows in `form`.
-    fn runs(item: &StatusItem, form: Form) -> &[StatusSpan] {
-        match (form, &item.compact) {
-            (Form::Hidden, _) => &[],
-            (Form::Compact, Some(compact)) => compact,
-            _ => &item.spans,
-        }
-    }
-
-    /// Return the items of `side` that show, with how each shows.
+    /// Return the spans of each item of `side` that shows, in the form that it
+    /// shows in.
     fn shown<'a>(
         items: &'a [StatusItem],
         forms: &[Form],
         side: StatusSide,
-    ) -> Vec<(&'a StatusItem, Form)> {
+    ) -> Vec<&'a SpanLine<'static>> {
         items
             .iter()
-            .zip(forms.iter().copied())
-            .filter(|(item, form)| item.side == side && *form != Form::Hidden)
+            .zip(forms)
+            .filter(|(item, _)| item.side == side)
+            .filter_map(|(item, form)| match form {
+                Form::Full => Some(&item.spans),
+                Form::Compact => item.compact.as_ref(),
+                Form::Hidden => None,
+            })
             .collect()
     }
 
     /// Return the columns one side's shown items take, separators included.
-    fn side_width(&self, shown: &[(&StatusItem, Form)]) -> u32 {
+    fn side_width(&self, shown: &[&SpanLine<'_>]) -> u32 {
         let count = u32::try_from(shown.len()).unwrap_or(u32::MAX);
         shown
             .iter()
-            .map(|(item, form)| spans_width(Self::runs(item, *form)))
+            .map(|spans| spans.width())
             .fold(0, u32::saturating_add)
-            .saturating_add(spans_width(&self.separator).saturating_mul(count.saturating_sub(1)))
+            .saturating_add(
+                self.separator
+                    .width()
+                    .saturating_mul(count.saturating_sub(1)),
+            )
     }
 
     /// Return the columns the shown items take, separators and the column
@@ -162,37 +164,17 @@ impl StatusLine {
         forms
     }
 
-    /// Draw `runs` from `x`, cut at `end`, on row `y`, and return where they
-    /// end.
-    fn draw(render: &mut Render, runs: &[StatusSpan], mut x: u32, end: u32, y: u32) -> Result<u32> {
-        for run in runs {
-            if x >= end {
-                break;
-            }
-            let width = run.width().min(end - x);
-            if width > 0 {
-                render.text(&run.style, Line::new(x, y, width), &run.text)?;
-            }
-            x = x.saturating_add(width);
-        }
-        Ok(x)
-    }
-
-    /// Draw one side's shown items from `x`, cut at `end`.
-    fn draw_side(
-        &self,
-        render: &mut Render,
-        shown: &[(&StatusItem, Form)],
-        mut x: u32,
-        end: u32,
-        y: u32,
-    ) -> Result<()> {
-        for (index, (item, form)) in shown.iter().enumerate() {
-            if index > 0 {
-                x = Self::draw(render, &self.separator, x, end, y)?;
-            }
-            x = Self::draw(render, Self::runs(item, *form), x, end, y)?;
-        }
+    /// Draw one side's shown items on `line`, cut at its end.
+    fn draw_side(&self, render: &mut Render, shown: &[&SpanLine<'_>], line: Line) -> Result<()> {
+        let spans = shown.iter().enumerate().flat_map(|(index, spans)| {
+            let separator = if index > 0 {
+                self.separator.spans()
+            } else {
+                &[]
+            };
+            separator.iter().chain(spans.spans())
+        });
+        render.spans(line, spans)?;
         Ok(())
     }
 }
@@ -227,8 +209,8 @@ impl Widget for StatusLine {
         let right = area.right().saturating_sub(margin).max(left);
         // A lone item wider than the line keeps its start and loses its end.
         let end_x = right.saturating_sub(self.side_width(&end)).max(left);
-        self.draw_side(render, &start, left, end_x, area.tl.y)?;
-        self.draw_side(render, &end, end_x, right, area.tl.y)
+        self.draw_side(render, &start, Line::new(left, area.tl.y, end_x - left))?;
+        self.draw_side(render, &end, Line::new(end_x, area.tl.y, right - end_x))
     }
 
     fn name(&self) -> NodeName {
@@ -269,12 +251,12 @@ mod tests {
                     .at_end()
                     .priority(1)
                     .span("text", format!("{} items", self.count.get()))
-                    .compact([StatusSpan::plain(self.count.get().to_string())]),
+                    .compact(Span::plain(self.count.get().to_string())),
             ]
         }
     }
 
-    fn item(id: &'static str, text: &str, priority: i32) -> StatusItem {
+    fn item(id: &'static str, text: &'static str, priority: i32) -> StatusItem {
         StatusItem::new(id).span("text", text).priority(priority)
     }
 
@@ -285,7 +267,7 @@ mod tests {
             item("path", "~/project", 10),
             item("counts", "12 lines · 40 words", 5)
                 .at_end()
-                .compact([StatusSpan::plain("12L 40W")]),
+                .compact(Span::plain("12L 40W")),
             item("age", "modified now", 1).at_end(),
         ];
         assert_eq!(line.fit(&items, 80), [Form::Full; 3]);

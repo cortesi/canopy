@@ -5,6 +5,7 @@ use crate::{
     buf,
     style::{AttrSet, Color, PartialStyle, StyleManager, StyleMap},
     testing::buf::BufTest,
+    text::{Span, SpanLine},
 };
 
 /// Offscreen render target sized to one clip rectangle.
@@ -428,29 +429,75 @@ fn test_part_render_multiple_rectangles() {
     }
 }
 
-#[test]
-fn runs_take_their_foreground_over_the_base_and_clip() {
-    let mut target = TestTarget::new(geom::Rect::new(0, 0, 6, 1));
+/// A target of one row, `width` columns wide, with the rules of a row on a
+/// blue ground and a green part on a red one.
+fn row_target(width: u32) -> TestTarget {
+    let mut target = TestTarget::new(geom::Rect::new(0, 0, width, 1));
     target
         .stylemap
         .rules()
         .style("row", PartialStyle::new().bg(Color::Blue))
-        .fg("added", Color::Green)
+        .style("added", PartialStyle::new().fg(Color::Green).bg(Color::Red))
         .apply();
+    target
+}
+
+#[test]
+fn spans_take_their_whole_style_and_clip_to_the_line() {
+    let mut target = row_target(8);
+    let line = SpanLine::from([
+        Span::new("added", "+12"),
+        Span::new("row", ""),
+        Span::new("row", " "),
+        Span::new("added", "-3"),
+    ]);
     let painted = target
-        .render(|r| {
-            r.runs(
-                geom::Line::new(0, 0, 5),
-                "row",
-                [("added", "+12"), ("row", " "), ("added", "-3")],
-            )
-        })
+        .render(|r| r.spans(geom::Line::new(1, 0, 5), &line))
         .unwrap();
-    assert_eq!(painted, 5, "the last run clips at the line's end");
+    assert_eq!(painted, 5, "the last span clips at the end of the line");
+    target.assert_matches(buf!("X+12 -XX"));
+    let style = |x| target.buf.get(geom::Point { x, y: 0 }).unwrap().style;
+    assert_eq!((style(1).fg, style(1).bg), (Color::Green, Color::Red));
+    assert_eq!(style(4).bg, Color::Blue, "a span paints its own ground");
+
+    let painted = target
+        .render(|r| r.spans(geom::Line::new(0, 0, 8), [Span::new("row", "ab")]))
+        .unwrap();
+    assert_eq!(painted, 2);
+    target.assert_matches(buf!("ab12 -XX"));
+}
+
+#[test]
+fn spans_over_a_row_keep_its_ground_and_clip_to_the_line() {
+    let mut target = row_target(6);
+    let line = [
+        Span::new("added", "+12"),
+        Span::new("row", " "),
+        Span::new("added", "-3"),
+    ];
+    let painted = target
+        .render(|r| r.spans_over(geom::Line::new(0, 0, 5), "row", &line))
+        .unwrap();
+    assert_eq!(painted, 5, "the last span clips at the end of the line");
     target.assert_matches(buf!("+12 -X"));
     let cell = target.buf.get(geom::Point { x: 0, y: 0 }).unwrap();
     assert_eq!(cell.style.fg, Color::Green);
-    assert_eq!(cell.style.bg, Color::Blue, "a run keeps the base ground");
+    assert_eq!(cell.style.bg, Color::Blue, "a span keeps the base ground");
+}
+
+#[test]
+fn spans_paint_nothing_on_a_line_without_width() {
+    let mut target = row_target(3);
+    let line = SpanLine::from(Span::new("row", "abc"));
+    let empty = geom::Line::new(1, 0, 0);
+    assert_eq!(target.render(|r| r.spans(empty, &line)).unwrap(), 0);
+    assert_eq!(
+        target
+            .render(|r| r.spans_over(empty, "row", &line))
+            .unwrap(),
+        0
+    );
+    target.assert_matches(buf!("XXX"));
 }
 
 #[test]

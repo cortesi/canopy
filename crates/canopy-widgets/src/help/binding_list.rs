@@ -15,7 +15,7 @@ use canopy::{
         CanvasContext, Constraint, Edges, Layout, MeasureConstraints, MeasureOverflow, Measurement,
     },
     render::Render,
-    text::{self, WrapOptions},
+    text::{self, SpanLine, WrapOptions},
 };
 
 use super::index::{self, HelpEntry, HelpTree};
@@ -364,7 +364,7 @@ pub(super) fn render_line(
 ) -> Result<()> {
     let start = match (&line.key, &line.matched) {
         (Some(key), _) => {
-            render_keys(render, key, x, y, width)?;
+            render_keys(render, key, Line::new(x, y, width))?;
             text::width(key).saturating_add(2)
         }
         (None, Some(matched)) => matched.indent,
@@ -513,31 +513,17 @@ fn wrapped_pieces(text: &str, width: usize) -> Vec<(u32, String)> {
         .collect()
 }
 
-/// Render a packed key row, drawing the separators apart from the keys.
-fn render_keys(render: &mut Render, key: &str, x: u32, y: u32, width: u32) -> Result<()> {
-    let limit = x.saturating_add(width);
-    let mut cursor = x;
+/// Render a packed key row on `line`, drawing the separators apart from the
+/// keys.
+fn render_keys(render: &mut Render, key: &str, line: Line) -> Result<()> {
+    let mut keys = SpanLine::new();
     for (index, piece) in key.split(KEY_SEPARATOR).enumerate() {
         if index > 0 {
-            let separator = text::width(KEY_SEPARATOR);
-            render.text(
-                "key/separator",
-                Line::new(cursor, y, separator.min(limit.saturating_sub(cursor))),
-                KEY_SEPARATOR,
-            )?;
-            cursor = cursor.saturating_add(separator);
+            keys.push("key/separator", KEY_SEPARATOR);
         }
-        let piece_width = text::width(piece);
-        render.text(
-            "key",
-            Line::new(cursor, y, piece_width.min(limit.saturating_sub(cursor))),
-            piece,
-        )?;
-        cursor = cursor.saturating_add(piece_width);
-        if cursor >= limit {
-            break;
-        }
+        keys.push("key", piece);
     }
+    render.spans(line, &keys)?;
     Ok(())
 }
 

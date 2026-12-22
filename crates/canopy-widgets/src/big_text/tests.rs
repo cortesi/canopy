@@ -281,7 +281,7 @@ fn a_scale_multiplies_columns_and_half_rows() {
     assert_eq!(rows[7], "▀▀▀▀▀▀▀▀▀", "the bottom row ends at a half row");
 }
 
-/// Unit color of the styled runs test.
+/// Unit color of the styled spans test.
 const UNIT: Color = Color::Rgb {
     r: 90,
     g: 90,
@@ -295,8 +295,8 @@ fn cell_at(harness: &Harness, x: u32, y: u32) -> (char, ResolvedStyle) {
 }
 
 #[test]
-fn runs_paint_in_their_own_styles() -> Result<()> {
-    let text = half("").with_runs([("text", "4"), ("unit", "%")]);
+fn spans_paint_in_their_own_styles() -> Result<()> {
+    let text = half("").with_spans([Span::new("text", "4"), Span::new("unit", "%")]);
     let mut harness = Harness::builder(text)
         .size(12, 3)
         .configure(|setup| {
@@ -874,10 +874,10 @@ fn a_widget_changes_the_glyphs_through_its_context() -> Result<()> {
 }
 
 #[test]
-fn runs_that_meet_in_a_cell_give_it_to_the_one_with_more_ink() {
-    // Two runs side by side on the octant grid, at scale 1: the gap
+fn spans_that_meet_in_a_cell_give_it_to_the_one_with_more_ink() {
+    // Two spans side by side on the octant grid, at scale 1: the gap
     // between the digits can share a cell between them.
-    let text = BigText::new("").with_runs([("a", "1"), ("b", "1")]);
+    let text = BigText::new("").with_spans([Span::new("a", "1"), Span::new("b", "1")]);
     let laid = Laid::new(BigFace::Compact, BigWeight::Bold, &text.lines(), "");
     let resolved = Resolved {
         laid,
@@ -889,10 +889,10 @@ fn runs_that_meet_in_a_cell_give_it_to_the_one_with_more_ink() {
     let placement = Placement::new(&resolved, &lines, size, Align::Start, Align::Start);
     for y in 0..size.h {
         for x in 0..size.w {
-            let Some((_, run)) = placement.cell(&lines, x, y) else {
+            let Some((_, span)) = placement.cell(&lines, x, y) else {
                 continue;
             };
-            // Count the ink of each run in the cell, and check the winner.
+            // Count the ink of each span in the cell, and check the winner.
             let mut ink = [0u32; 2];
             for row in 0..4 {
                 for col in 0..2 {
@@ -902,7 +902,7 @@ fn runs_that_meet_in_a_cell_give_it_to_the_one_with_more_ink() {
                 }
             }
             let expected = if ink[1] > ink[0] { 1 } else { 0 };
-            assert_eq!(run, expected, "cell ({x}, {y}): {ink:?}");
+            assert_eq!(span, expected, "cell ({x}, {y}): {ink:?}");
         }
     }
 }

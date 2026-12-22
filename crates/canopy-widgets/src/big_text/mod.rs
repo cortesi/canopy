@@ -21,6 +21,7 @@ use canopy::{
     render::Render,
     runtime::{NodeWakeHandle, PollLifetime},
     style::{Style, roles},
+    text::{Span, SpanLine},
 };
 use canopy_mosaic::symbols::octant;
 pub use face::{BigFace, BigWeight};
@@ -114,9 +115,9 @@ struct Roll {
 /// the block of lines aligns with [`BigText::with_vertical_align`], in half
 /// rows.
 ///
-/// The text is a list of runs, each with the style path that paints it, so
+/// The text is a list of spans, each with the style path that paints it, so
 /// one value can show a number and a dimmer unit. `BigText` pushes the
-/// `big_text` layer, and a plain run paints the `text` part. The `text` part
+/// `big_text` layer, and a plain span paints the `text` part. The `text` part
 /// also paints the rest of the area. Gradients span the whole block of text.
 ///
 /// When the text changes and `ViewContext::motion_active` is true, the
@@ -130,8 +131,8 @@ struct Roll {
 /// it in on the left. A hidden widget, or motion that turns off, ends the
 /// roll at rest.
 pub struct BigText {
-    /// Runs of text: the style path that paints each run, and its text.
-    runs: Vec<(String, String)>,
+    /// The spans of text, each painted by its own style path.
+    spans: SpanLine<'static>,
     /// How the text chooses its size.
     size: BigSize,
     /// The weight.
@@ -155,11 +156,11 @@ pub struct BigText {
 }
 
 impl BigText {
-    /// Constructs big text of one run in the `text` part. It fits its area,
+    /// Constructs big text of one span in the `text` part. It fits its area,
     /// in bold, at the start of the area.
     pub fn new(text: impl Into<String>) -> Self {
         Self {
-            runs: vec![(roles::TEXT.to_owned(), text.into())],
+            spans: Span::plain(text.into()).into(),
             size: BigSize::default(),
             weight: BigWeight::default(),
             align: Align::Start,
@@ -173,14 +174,10 @@ impl BigText {
         }
     }
 
-    /// Replaces the text with runs, each painted by its own style path.
+    /// Replaces the text with spans, each painted by its own style path.
     #[must_use]
-    pub fn with_runs<S, T>(mut self, runs: impl IntoIterator<Item = (S, T)>) -> Self
-    where
-        S: Into<String>,
-        T: Into<String>,
-    {
-        self.set_runs(runs);
+    pub fn with_spans(mut self, spans: impl Into<SpanLine<'static>>) -> Self {
+        self.set_spans(spans);
         self
     }
 
@@ -282,22 +279,15 @@ impl BigText {
         self.wrap = wrap;
     }
 
-    /// Replaces the text with one run in the `text` part.
+    /// Replaces the text with one span in the `text` part.
     pub fn set_text(&mut self, text: impl Into<String>) {
-        self.set_runs([(roles::TEXT, text.into())]);
+        self.set_spans(Span::plain(text.into()));
     }
 
-    /// Replaces the text with runs, each painted by its own style path.
-    pub fn set_runs<S, T>(&mut self, runs: impl IntoIterator<Item = (S, T)>)
-    where
-        S: Into<String>,
-        T: Into<String>,
-    {
+    /// Replaces the text with spans, each painted by its own style path.
+    pub fn set_spans(&mut self, spans: impl Into<SpanLine<'static>>) {
         let before = self.text();
-        self.runs = runs
-            .into_iter()
-            .map(|(style, text)| (style.into(), text.into()))
-            .collect();
+        self.spans = spans.into();
         // Text that never showed has nothing to roll from.
         if self.text() != before
             && let Some(shown) = &self.shown
@@ -314,9 +304,9 @@ impl BigText {
         }
     }
 
-    /// Returns the text of all runs.
+    /// Returns the text of all spans.
     pub fn text(&self) -> String {
-        self.runs.iter().map(|(_, text)| text.as_str()).collect()
+        self.spans.text()
     }
 
     /// The tier that the text draws with when it does not know the
@@ -369,12 +359,12 @@ impl BigText {
         self.roll.is_some()
     }
 
-    /// Returns the lines of the runs, each a list of characters with the
-    /// index of their run.
+    /// Returns the lines of the spans, each a list of characters with the
+    /// index of their span.
     fn lines(&self) -> Vec<Vec<(usize, char)>> {
         let mut lines = vec![Vec::new()];
-        for (index, (_, text)) in self.runs.iter().enumerate() {
-            for ch in text.chars() {
+        for (index, span) in self.spans.spans().iter().enumerate() {
+            for ch in span.text.chars() {
                 if ch == '\n' {
                     lines.push(Vec::new());
                 } else if let Some(line) = lines.last_mut() {
@@ -503,16 +493,16 @@ impl Placement {
         (within < self.line_rows).then(|| ((from_top / self.pitch) as usize, within / self.scale))
     }
 
-    /// Returns the run of the font pixel at grid column `x`, row `y`, and
+    /// Returns the span of the font pixel at grid column `x`, row `y`, and
     /// whether it has ink, or `None` outside the text.
     fn pixel(&self, lines: &[Vec<Column>], x: u32, y: u32) -> Option<(usize, bool)> {
         let (line, row) = self.pixel_row(y)?;
         let column = x.checked_sub(*self.lefts.get(line)?)? / self.scale;
         let column = lines.get(line)?.get(column as usize)?;
-        Some((column.run, column.ink(row)))
+        Some((column.span, column.ink(row)))
     }
 
-    /// Returns the character at cell `x`, `y` of the area and the run that
+    /// Returns the character at cell `x`, `y` of the area and the span that
     /// paints it, or `None` for a cell without ink.
     fn cell(&self, lines: &[Vec<Column>], x: u32, y: u32) -> Option<(char, usize)> {
         match self.grid {
@@ -521,7 +511,7 @@ impl Placement {
                 // never holds pixels of two lines.
                 let upper = self.pixel(lines, x, y.saturating_mul(2));
                 let lower = self.pixel(lines, x, y.saturating_mul(2).saturating_add(1));
-                let run = upper.or(lower)?.0;
+                let span = upper.or(lower)?.0;
                 let ink = |pixel: Option<(usize, bool)>| pixel.is_some_and(|(_, ink)| ink);
                 let ch = match (ink(upper), ink(lower)) {
                     (true, true) => '█',
@@ -529,31 +519,31 @@ impl Placement {
                     (false, true) => '▄',
                     (false, false) => return None,
                 };
-                Some((ch, run))
+                Some((ch, span))
             }
             BigGrid::Octant => {
-                // The run with the most ink in the cell paints it. On a tie,
-                // the run that comes first in the text does.
+                // The span with the most ink in the cell paints it. On a tie,
+                // the span that comes first in the text does.
                 let mut bits = 0u8;
                 let mut ink: Vec<(usize, u32)> = Vec::new();
                 for row in 0..4 {
                     for col in 0..2 {
                         let gx = x.saturating_mul(2).saturating_add(col);
                         let gy = y.saturating_mul(4).saturating_add(row);
-                        if let Some((run, true)) = self.pixel(lines, gx, gy) {
+                        if let Some((span, true)) = self.pixel(lines, gx, gy) {
                             bits |= 1 << (row * 2 + col);
-                            match ink.iter_mut().find(|(r, _)| *r == run) {
+                            match ink.iter_mut().find(|(r, _)| *r == span) {
                                 Some((_, count)) => *count += 1,
-                                None => ink.push((run, 1)),
+                                None => ink.push((span, 1)),
                             }
                         }
                     }
                 }
-                let run = ink
+                let span = ink
                     .iter()
                     .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))?
                     .0;
-                Some((octant(bits), run))
+                Some((octant(bits), span))
             }
         }
     }
@@ -606,14 +596,15 @@ impl Widget for BigText {
                 .saturating_add(u32::from(!placement.top.is_multiple_of(down))),
         );
         let styles: Vec<Style> = self
-            .runs
+            .spans
+            .spans()
             .iter()
-            .map(|(path, _)| render.resolve_style(path))
+            .map(|span| render.resolve_style(&span.style))
             .collect();
         for y in 0..area.h {
             for x in 0..area.w {
-                if let Some((ch, run)) = placement.cell(&lines, x, y)
-                    && let Some(style) = styles.get(run)
+                if let Some((ch, span)) = placement.cell(&lines, x, y)
+                    && let Some(style) = styles.get(span)
                 {
                     let point = Point {
                         x: area.tl.x.saturating_add(x),

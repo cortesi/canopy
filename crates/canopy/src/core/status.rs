@@ -1,44 +1,15 @@
-//! Status items: the styled runs a widget exposes for a status line.
+//! Status items: the styled spans a widget exposes for a status line.
 //!
 //! A widget describes its status with
 //! [`Widget::status`](crate::Widget::status), and a status line asks its
 //! sources for their items as it renders, so the line follows their state with
-//! no update calls. Each run names a style path, which resolves under the layer
-//! of the line that draws it, so a host styles status through its ordinary
-//! rules.
+//! no update calls. Each span names a style path, which resolves under the
+//! layer of the line that draws it, so a host styles status through its
+//! ordinary rules.
 
 use std::borrow::Cow;
 
-use crate::text;
-
-/// One styled run of status text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StatusSpan {
-    /// Style path the run resolves, under the drawing line's layer.
-    pub style: Cow<'static, str>,
-    /// Text the run shows.
-    pub text: String,
-}
-
-impl StatusSpan {
-    /// A run that resolves `style`.
-    pub fn new(style: impl Into<Cow<'static, str>>, text: impl Into<String>) -> Self {
-        Self {
-            style: style.into(),
-            text: text.into(),
-        }
-    }
-
-    /// A run in the line's own text style.
-    pub fn plain(text: impl Into<String>) -> Self {
-        Self::new("text", text)
-    }
-
-    /// Return the columns the run takes.
-    pub fn width(&self) -> u32 {
-        text::width(&self.text)
-    }
-}
+use crate::text::{Span, SpanLine};
 
 /// The end of a status line an item gathers at.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -50,7 +21,7 @@ pub enum StatusSide {
     End,
 }
 
-/// One unit of status: a group of runs that shows, shortens, or hides as a
+/// One unit of status: a group of spans that shows, shortens, or hides as a
 /// whole.
 ///
 /// When a line cannot fit every item, it shortens the item of lowest priority
@@ -64,11 +35,11 @@ pub struct StatusItem {
     /// How long the item keeps its place: a line short of room shortens and
     /// hides items of lower priority first.
     pub priority: i32,
-    /// The runs the item shows.
-    pub spans: Vec<StatusSpan>,
-    /// Shorter runs the item shows before it hides, when the full ones do not
+    /// The spans the item shows.
+    pub spans: SpanLine<'static>,
+    /// Shorter spans the item shows before it hides, when the full ones do not
     /// fit.
-    pub compact: Option<Vec<StatusSpan>>,
+    pub compact: Option<SpanLine<'static>>,
 }
 
 impl StatusItem {
@@ -78,7 +49,7 @@ impl StatusItem {
             id: id.into(),
             side: StatusSide::Start,
             priority: 0,
-            spans: Vec::new(),
+            spans: SpanLine::new(),
             compact: None,
         }
     }
@@ -97,37 +68,33 @@ impl StatusItem {
         self
     }
 
-    /// Append a run that resolves `style`.
+    /// Append `text` in the style path `style`.
     #[must_use]
-    pub fn span(mut self, style: impl Into<Cow<'static, str>>, text: impl Into<String>) -> Self {
-        self.spans.push(StatusSpan::new(style, text));
+    pub fn span(
+        mut self,
+        style: impl Into<Cow<'static, str>>,
+        text: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        self.spans.push(style, text);
         self
     }
 
-    /// Append runs.
+    /// Append spans.
     #[must_use]
-    pub fn spans(mut self, spans: impl IntoIterator<Item = StatusSpan>) -> Self {
+    pub fn spans(mut self, spans: impl IntoIterator<Item = Span<'static>>) -> Self {
         self.spans.extend(spans);
         self
     }
 
-    /// Set the shorter runs the item shows before it hides.
+    /// Set the shorter spans the item shows before it hides.
     #[must_use]
-    pub fn compact(mut self, spans: impl IntoIterator<Item = StatusSpan>) -> Self {
-        self.compact = Some(spans.into_iter().collect());
+    pub fn compact(mut self, spans: impl Into<SpanLine<'static>>) -> Self {
+        self.compact = Some(spans.into());
         self
     }
 
     /// Return whether the item shows nothing.
     pub fn is_empty(&self) -> bool {
-        self.spans.iter().all(|span| span.text.is_empty())
+        self.spans.is_empty()
     }
-}
-
-/// Return the columns `spans` take.
-pub fn spans_width(spans: &[StatusSpan]) -> u32 {
-    spans
-        .iter()
-        .map(StatusSpan::width)
-        .fold(0, u32::saturating_add)
 }

@@ -21,6 +21,7 @@ use canopy::{
     layout::{Align, Direction, Edges, Layout, LayoutOverride, ScrollOp},
     render::Render,
     style::{Attr, Color, Drift, GradientSpec, GradientStop, Paint, StyleRules, themes::Palette},
+    text::{Span, SpanLine},
 };
 use canopy_widgets::{
     BigFace, BigGrid, BigSize, BigText, BigWeight, BoxGlyphs, Container, Frame, Input, Scroll,
@@ -334,33 +335,33 @@ impl State {
         }
     }
 
-    /// Returns the runs of the text in the run styles.
-    fn runs(&self) -> Vec<(String, String)> {
+    /// Returns the text as spans in the styles of the look.
+    fn spans(&self) -> SpanLine<'static> {
         let text = lines(&self.text);
         match self.look {
-            Look::Plain => vec![("number".to_owned(), text)],
-            Look::Gradient => vec![("gradient".to_owned(), text)],
+            Look::Plain => Span::new("number", text).into(),
+            Look::Gradient => Span::new("gradient", text).into(),
             Look::Units => {
-                let mut runs: Vec<(String, String)> = Vec::new();
+                let mut spans: Vec<Span<'static>> = Vec::new();
                 for ch in text.chars() {
                     let style = if ch.is_alphabetic() || ch == '%' {
                         "unit"
                     } else {
                         "number"
                     };
-                    match runs.last_mut() {
-                        Some((last, run)) if last == style => run.push(ch),
-                        _ => runs.push((style.to_owned(), ch.to_string())),
+                    match spans.last_mut() {
+                        Some(last) if last.style == style => last.text.to_mut().push(ch),
+                        _ => spans.push(Span::new(style, ch.to_string())),
                     }
                 }
-                runs
+                spans.into()
             }
         }
     }
 
     /// Gives `big` the text and every setting but its size.
     fn configure(&self, big: &mut BigText) {
-        big.set_runs(self.runs());
+        big.set_spans(self.spans());
         big.set_weight(self.weight);
         big.set_align(self.align);
         big.set_vertical_align(self.vertical);
@@ -1031,13 +1032,13 @@ mod tests {
     }
 
     #[test]
-    fn units_take_their_own_run() {
+    fn units_take_their_own_span() {
         let state = State {
             text: "12.5K 87%".to_owned(),
             look: Look::Units,
             ..State::new()
         };
-        let styles: Vec<_> = state.runs().into_iter().map(|(style, _)| style).collect();
+        let styles: Vec<_> = state.spans().into_iter().map(|span| span.style).collect();
         assert_eq!(styles, ["number", "unit", "number", "unit"]);
     }
 
