@@ -869,7 +869,7 @@ impl LuauHost {
                     .prepare_graph_ready(source, PrepareOptions::new())
                     .map_err(|error| prepare_graph_error_to_canopy(&error))?,
             };
-            let root = runtime.load_prepared(&prepared).map_err(|error| {
+            let root = runtime.load_prepared(None, &prepared).map_err(|error| {
                 retained_runtime_error_to_canopy(&error, "loading prepared script", None)
             })?;
             loaded.push((id, prepared, root));
@@ -1028,7 +1028,7 @@ impl LuauHost {
                 .prepare_graph_ready(source, PrepareOptions::new())
                 .map_err(|error| prepare_graph_error_to_canopy(&error))?,
         };
-        let root = runtime.load_prepared(&prepared).map_err(|error| {
+        let root = runtime.load_prepared(None, &prepared).map_err(|error| {
             retained_runtime_error_to_canopy(&error, "loading prepared script", None)
         })?;
         let mut state = self.state.borrow_mut();

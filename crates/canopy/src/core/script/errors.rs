@@ -264,7 +264,6 @@ pub(super) fn retained_runtime_error_to_canopy(
         LifecycleError::Runtime(error) => runtime_error_to_canopy(error, label, timeout),
         LifecycleError::StaleHandle { .. }
         | LifecycleError::InUse { .. }
-        | LifecycleError::PermanentHandle { .. }
         | LifecycleError::Load(_)
         | LifecycleError::PreparedLoad(_)
         | LifecycleError::BindEnvironment(_) => {
