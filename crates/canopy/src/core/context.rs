@@ -770,6 +770,10 @@ impl dyn Context + '_ {
     }
 
     /// Open a modal that owns focus, input admission, and visual effects.
+    ///
+    /// While the close of a modal is queued, an open fails, because that close
+    /// would also end the new modal. The error is [`Error::ModalClosing`] when
+    /// the same open can succeed after the close commits.
     pub fn open_modal(&mut self, options: ModalOptions) -> Result<ModalToken> {
         self.core_mut().open_modal(options)
     }
