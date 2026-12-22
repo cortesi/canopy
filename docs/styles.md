@@ -232,7 +232,8 @@ the search runs, then what the search found. The built-in themes give the text
 a quiet colour and no ground, so the row takes the ground of the pane that
 holds it.
 
-Custom lists can paint their selected row with `roles::selection(active)`.
+Custom lists can paint their selected row with `roles::selection(active)`. A list
+on `canopy_widgets::rows::Rows` finds that row by `VisibleRow::selected`.
 It returns `selection` or `selection/dimmed`, both supplied by the built-in
 themes. Usually `active` is `context.is_focused()`. A composite that routes
 keys through an owner must instead use that owner's actual active part. Being
@@ -245,8 +246,8 @@ takes filter text, so it resolves `picker/input/*` before the plain `input/*`
 paths. Use the standard roles instead of copying a
 second focus state into every row or resetting selection when focus moves.
 
-An item of a `Picker` or a `Selector` can show its label in styled spans
-through `ItemLabel::spans`, such as a name in one colour and a badge in
+An item of a `Picker`, a `Selector`, or a `Dropdown` can show its label in styled
+spans through `ItemLabel::spans`, such as a name in one colour and a badge in
 another. The style of a span is a role, and the list paints the span with that
 role beneath the style of the row: `text/<role>`, `muted/<role>`,
 `selection/<role>`, or `chosen/<role>` in a `Selector`. A span takes its

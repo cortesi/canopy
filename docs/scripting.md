@@ -215,16 +215,25 @@ canopy.keymap({
 })
 ```
 
-Cursor widgets keep `select_by`, `select_first`, `select_last`, and `page`
-commands for scripts and buttons. `list.activate()`, `picker.activate()`, and
-`selector.choose()` act on the selected row, and are disabled without one.
-`dropdown.choose(index)` takes the index of an item, counted from 0, and works
-with the popup open or closed. `dropdown.open()` opens the popup, which moves its
-selection by keys of its own, and `dropdown.cancel()` closes it. A TableView
-moves by cells instead, with `move_cursor`, `next_cell`, `page`, and `goto`, and
-`table_view.activate()` acts on the cell under its cursor. A view off the focus
-route, such as a preview beside a list, is moved by an application command that
-calls `scroll_node`.
+Scripts and buttons move a List, a Selector, and a PickerList with their commands
+`select_by`, `select_first`, `select_last`, and `page`. `list.activate()`,
+`picker.activate()`, and `selector.choose()` act on the selected row, and are
+disabled without one. A TableView moves by cells instead, with `move_cursor`,
+`next_cell`, `page`, and `goto`, and `table_view.activate()` acts on the cell
+under its cursor. A view off the focus route, such as a preview beside a list, is
+moved by an application command that calls `scroll_node`.
+
+Some commands take the index of an item, counted from 0, and need no selection:
+
+- `dropdown.choose(index)` chooses an item, with the popup open or closed.
+  `dropdown.open()` opens the popup, which moves its selection by keys of its
+  own, and `dropdown.cancel()` closes it.
+- `menu.activate(index)` activates a row of the open menu, and `menu.cancel()`
+  closes the menu.
+- `confirm.answer(index)` gives an answer of the open question, and
+  `confirm.decline()` gives the one that declines.
+- `tabs.select(index)` activates a tab. `tabs.cycle(delta)` moves by tabs from the
+  active one, and wraps around at the ends.
 
 Use `canopy.keymap` to write a keymap. The named fields of the table are the
 fields that every entry shares: `mode`, `path`, `phase`, `tier`, and

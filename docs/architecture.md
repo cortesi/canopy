@@ -437,6 +437,14 @@ disabled while no row is selected, while no callback is set, and while the
 host's command is disabled. A list with automatic keys gives a key that no
 command can take, so its host drops the value and reads the selected row.
 
+The items of a `Picker`, a `Selector`, and a `Dropdown` are `ItemLabel`s, and
+`ItemLabel::key` names an item in its list. The widget posts that key, and
+`Picker::update_items` finds the selected item by it, so a host can replace the
+items of an open picker. The default key is the label. An item whose label can
+change, or that can share its label with another item, returns a key of its own.
+A host that needs the whole item drops the key and reads the item from the
+widget.
+
 `Picker` posts the key of the selected item to `on_activate` when Enter, a click
 on that item, or `Picker::activate` activates it, and posts to `on_cancel` for
 Esc and `Picker::cancel`. After an activation it stays open until its host closes
@@ -444,10 +452,9 @@ it, so a pick that fails keeps the list. A picker whose filter matches nothing
 posts no activation, and its title shows `0 of N`.
 
 `Selector` posts the key of an item to `on_choose` when a click or
-`Selector::choose` chooses it, also when it was the choice already. The key is
-that of `ItemLabel::key`. A host that needs the whole item drops the key and
-reads the chosen item from the selector. The selector consumes each press of the
-left button on it, so a mouse binding cannot act on the same click again.
+`Selector::choose` chooses it, also when it was the choice already. The selector
+consumes each press of the left button on it, so a mouse binding cannot act on
+the same click again.
 
 `TableView` posts a `CellKey`, the keys of the row and the column of the cell
 under the cursor, to `on_activate` when `TableView::activate` runs. Enter in
@@ -586,16 +593,6 @@ settles the geometry they show, so a widget can change content and reveal it in
 the same turn. `reveal_anchor()` asks `Widget::reveal_anchor()` for a rectangle
 using the final content size. The editor reveals its cursor this way.
 
-A widget that draws its own rows embeds a `canopy_widgets::rows::Rows`. It holds
-a key and a height for each row, and the selected row. `set` replaces the rows
-and keeps the selection by its key, or moves it to a neighbor of a row that is
-gone. The moves pass over headings, which have no key, and reveal the selection.
-`press` selects the row under a click, and says whether the row was selected
-already. In a `PickerList` and a `Menu`, a second click on a row then does what
-Enter does. `visible` gives the rows in view. The widget returns
-`Rows::anchor` from `reveal_anchor()` and `Rows::height` from `canvas()`, and
-draws. A list whose rows are nodes is a `List`.
-
 Neither operation can express the other: a scroll moves now, and a reveal waits
 for layout. A scrollbar owner scrolls a node other than itself, so
 `scroll_node()` takes a node. The three reveals take different targets: a
@@ -635,6 +632,27 @@ Layout clears their subtree caches.
 
 Layout errors must surface. Re-entrant widget access and missing nodes must not
 become zero measurements or fallback canvases.
+
+### Rows that a widget draws
+
+A list whose rows are nodes is a `List`. A widget that draws its own rows embeds
+a `canopy_widgets::rows::Rows`, as `PickerList`, `Menu`, `Selector`, and the
+options panel do. `Rows` draws nothing. It holds a key and a height for each row,
+the blank lines between two rows, and the selected row. A row without a key is a
+heading, which the cursor passes over.
+
+`set` replaces the rows and keeps the selection by its key. When the selected row
+is gone, the selection moves to the nearest old row below it that is still there,
+or else above it. A widget whose rows change their height with the width calls
+`set` again with the same keys.
+
+The widget returns `Rows::anchor` from `reveal_anchor()` and `Rows::height` from
+`canvas()`, and draws the rows that `visible` gives, which are those in view. It
+passes a navigation intent to `navigate`, which moves the cursor and reveals the
+selection. `press` selects the row under a click, and says whether the row was
+selected already. In a `PickerList`, a `Menu`, and the options panel, a click on
+the selected row does what Enter does. In a `Selector`, each click on a row
+chooses it.
 
 ## Scrollbars
 
