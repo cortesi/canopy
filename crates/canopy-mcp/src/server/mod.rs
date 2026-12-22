@@ -35,7 +35,7 @@ mod headless_tests;
 
 /// Convert an arbitrary error into a tmcp tool error.
 fn tool_error(error: impl Display) -> ToolError {
-    ToolError::internal(error.to_string())
+    ToolError::new(error.to_string())
 }
 
 /// Stop work when its request is cancelled or the client ends the connection.
@@ -650,7 +650,8 @@ mod tests {
     async fn reconnect_metadata_trace(path: &Path) -> crate::Result<()> {
         let client = live_client(path).await?;
         let before: crate::BootstrapResponse = client
-            .call_tool_structured("bootstrap", BootstrapRequest::default())
+            .call_tool("bootstrap", BootstrapRequest::default())
+            .structured()
             .await?;
         assert_eq!(before.metadata.reset, crate::ResetPolicy::External);
         let missing = client
@@ -663,7 +664,8 @@ mod tests {
             .await?;
         assert!(missing.is_error());
         let unchanged: crate::BootstrapResponse = client
-            .call_tool_structured("bootstrap", BootstrapRequest::default())
+            .call_tool("bootstrap", BootstrapRequest::default())
+            .structured()
             .await?;
         assert_eq!(unchanged.metadata, before.metadata);
         let recursive = client
@@ -682,7 +684,8 @@ mod tests {
                 .contains("another runtime turn or evaluation is active")
         );
         let still_external: crate::BootstrapResponse = client
-            .call_tool_structured("bootstrap", BootstrapRequest::default())
+            .call_tool("bootstrap", BootstrapRequest::default())
+            .structured()
             .await?;
         assert_eq!(still_external.metadata, before.metadata);
         let applied = client
@@ -698,10 +701,11 @@ mod tests {
             "fixture application failed: {applied:?}"
         );
         let outcome: crate::EvalReport = client
-            .call_tool_structured(
+            .call_tool(
                 "script_eval",
                 ScriptEvalRequest::new("return echo_node.get()"),
             )
+            .structured()
             .await?;
         assert!(outcome.success());
         assert_eq!(outcome.value(), Some(&serde_json::Value::from(7)));
@@ -716,7 +720,8 @@ mod tests {
         drop(client);
         let reconnected = live_client(path).await?;
         let after: crate::BootstrapResponse = reconnected
-            .call_tool_structured("bootstrap", BootstrapRequest::default())
+            .call_tool("bootstrap", BootstrapRequest::default())
+            .structured()
             .await?;
         assert_eq!(after.metadata.instance_id, before.metadata.instance_id);
         assert_eq!(after.metadata.fixture.as_deref(), Some("seeded"));

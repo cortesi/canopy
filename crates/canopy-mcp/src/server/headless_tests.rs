@@ -113,7 +113,6 @@ fn request(source: &str) -> ClientRequest {
             })
             .expect("request arguments"),
         ),
-        None,
     )
 }
 
@@ -148,8 +147,8 @@ async fn responsive_transport() {
         "probe.started(); canopy.wait_for(function() return false end)",
         "probe.started(); while true do end",
     ] {
-        let (request_id, pending) = client
-            .request::<CallToolResult>(request(source))
+        let pending = client
+            .request::<CallToolResult>(request(source), None)
             .await
             .expect("start eval");
         let id = receive(&mut fixture.started).await;
@@ -162,7 +161,6 @@ async fn responsive_transport() {
             .await
             .expect("concurrent evaluation");
         assert_eq!(quick.structured_content.expect("payload")["value"], 42);
-        client.cancel(request_id).await.expect("cancel through MCP");
         drop(pending);
         wait_for_drop(&mut fixture.dropped, id).await;
         let all_workers = timeout(DEADLINE, fixture.server.workers.acquire_many(2))
@@ -188,17 +186,19 @@ async fn single_worker_transport_remains_responsive_and_cancels_work() {
 async fn disconnect_cancels_an_unbounded_evaluation_and_releases_its_worker() {
     let mut fixture = fixture(1);
     let (mut client, transport) = connect(fixture.server.clone()).await;
-    let (_, pending) = client
-        .request::<CallToolResult>(ClientRequest::call_tool(
-            "script_eval",
-            Some(
-                tmcp::Arguments::from_struct(ScriptEvalRequest::new(
-                    "probe.started(); canopy.wait_for(function() return false end)",
-                ))
-                .expect("arguments"),
+    let pending = client
+        .request::<CallToolResult>(
+            ClientRequest::call_tool(
+                "script_eval",
+                Some(
+                    tmcp::Arguments::from_struct(ScriptEvalRequest::new(
+                        "probe.started(); canopy.wait_for(function() return false end)",
+                    ))
+                    .expect("arguments"),
+                ),
             ),
             None,
-        ))
+        )
         .await
         .expect("unbounded evaluation");
     let id = receive(&mut fixture.started).await;
@@ -220,24 +220,24 @@ async fn disconnect_cancels_an_unbounded_evaluation_and_releases_its_worker() {
 async fn cancelled_queued_request_never_constructs_an_application() {
     let mut fixture = fixture(1);
     let (client, transport) = connect(fixture.server.clone()).await;
-    let (active, active_result) = client
-        .request::<CallToolResult>(request(
-            "probe.started(); canopy.wait_for(function() return false end)",
-        ))
+    let active = client
+        .request::<CallToolResult>(
+            request("probe.started(); canopy.wait_for(function() return false end)"),
+            None,
+        )
         .await
         .expect("active request");
     let id = receive(&mut fixture.started).await;
-    let (queued, queued_result) = client
-        .request::<CallToolResult>(request("return 99"))
+    let queued = client
+        .request::<CallToolResult>(request("return 99"), None)
         .await
         .expect("queued request");
     client
         .ping()
         .await
         .expect("transport processes queued requests");
-    client.cancel(queued).await.expect("cancel queued request");
-    client.cancel(active).await.expect("cancel active request");
-    drop((active_result, queued_result));
+    drop(queued);
+    drop(active);
     wait_for_drop(&mut fixture.dropped, id).await;
     let permit = timeout(DEADLINE, fixture.server.workers.acquire())
         .await
@@ -352,16 +352,15 @@ async fn live_transport_cancellation_and_disconnect_wake_the_ui_driver() {
             context: LiveContext::new(AppMetadata::test()),
         };
         let (mut client, transport) = connect(server.clone()).await;
-        let (id, pending) = client
-            .request::<CallToolResult>(request(SOURCE))
+        let pending = client
+            .request::<CallToolResult>(request(SOURCE), None)
             .await
             .expect("live request");
         receive(&mut started).await;
         if disconnect {
             client.disconnect().await;
-        } else {
-            client.cancel(id).await.expect("cancel live request");
         }
+        // Dropping a request of an open connection cancels it.
         drop(pending);
         receive(&mut cancelled).await;
         close(client, transport).await;

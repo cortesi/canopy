@@ -21,7 +21,7 @@ use ruau_script_api::{
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use serde_json::Value as JsonValue;
-use tmcp::{TOOL_ERROR_INTERNAL, schema::CallToolResult, tool_params};
+use tmcp::{schema::CallToolResult, tool_params};
 use tokio::{sync::oneshot, task::spawn_blocking};
 
 #[cfg(test)]
@@ -63,6 +63,14 @@ impl ScriptEvalRequest {
             timeout_ms: None,
             screen: None,
         }
+    }
+
+    /// Return the time limit of the evaluation, or `None` without one. A
+    /// `timeout_ms` of zero sets no limit.
+    pub fn timeout(&self) -> Option<Duration> {
+        self.timeout_ms
+            .filter(|timeout| *timeout > 0)
+            .map(Duration::from_millis)
     }
 }
 
@@ -394,10 +402,9 @@ impl EvalReport {
                 }
                 result
             }
-            Err(error) => CallToolResult::error(
-                TOOL_ERROR_INTERNAL,
-                format!("failed to serialize script result: {error}"),
-            ),
+            Err(error) => {
+                CallToolResult::error(format!("failed to serialize script result: {error}"))
+            }
         }
     }
 
@@ -819,8 +826,8 @@ fn build_headless(
 /// Build the runtime request for a script request's source and timeout.
 fn eval_request(request: &ScriptEvalRequest) -> EvalRequest {
     let eval = EvalRequest::new(request.source.clone());
-    match request.timeout_ms.filter(|timeout| *timeout > 0) {
-        Some(timeout) => eval.timeout(Duration::from_millis(timeout)),
+    match request.timeout() {
+        Some(timeout) => eval.timeout(timeout),
         None => eval,
     }
 }

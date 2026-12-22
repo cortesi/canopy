@@ -677,7 +677,7 @@ fn node_handle_marshal_hook_returns_external_token_record() -> Result<()> {
         let runtime = runtime_cell.as_mut().expect("finalized runtime");
         let mut marshaled = None;
         runtime
-            .step(&CallOptions::new(), |scope| {
+            .step_with_context(&mut (), &CallOptions::new(), |scope| {
                 let value = ScopedValue::Userdata(scope.create_userdata(tree.a)?);
                 marshaled = Some(scope.marshal(value)?);
                 Ok(())

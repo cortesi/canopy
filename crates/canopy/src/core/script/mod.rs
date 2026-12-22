@@ -839,7 +839,7 @@ impl LuauHost {
         };
         let mut runtime = Runtime::new(
             surface.clone(),
-            &VmConfig::untrusted(Ambient::production(0), default_vm_limits()),
+            &VmConfig::untrusted(Ambient::production(), default_vm_limits()),
         )
         .map_err(|err| error::Error::script(format!("building script VM failed: {err}")))?;
 
@@ -857,10 +857,10 @@ impl LuauHost {
             let prepared = match prepared {
                 Some(prepared) => prepared,
                 None => surface
-                    .prepare_graph_ready(source)
+                    .prepare_graph_ready(source, PrepareOptions::new())
                     .map_err(|error| prepare_graph_error_to_canopy(&error))?,
             };
-            let root = runtime.load_prepared(&prepared).map_err(|error| {
+            let root = runtime.load_prepared(None, &prepared).map_err(|error| {
                 retained_runtime_error_to_canopy(&error, "loading prepared script", None)
             })?;
             loaded.push((id, prepared, root));
@@ -923,7 +923,7 @@ impl LuauHost {
         let prepared = if let Some(surface) = self.surface() {
             Some(
                 surface
-                    .prepare_graph_ready(source.clone())
+                    .prepare_graph_ready(source.clone(), PrepareOptions::new())
                     .map_err(|error| CompileFailure::Prepare(prepare(&error)))?,
             )
         } else {
@@ -967,7 +967,7 @@ impl LuauHost {
         let prepared = self
             .staged_surfaces("compile startup scripts")?
             .script
-            .prepare_graph_ready(runtime_source.clone())
+            .prepare_graph_ready(runtime_source.clone(), PrepareOptions::new())
             .map_err(|error| prepare_graph_error_to_canopy(&error))?;
         let sid = self
             .state
@@ -1010,10 +1010,11 @@ impl LuauHost {
         let prepared = match prepared {
             Some(prepared) => prepared,
             None => runtime
+                .surface()
                 .prepare_graph_ready(source, PrepareOptions::new())
                 .map_err(|error| prepare_graph_error_to_canopy(&error))?,
         };
-        let root = runtime.load_prepared(&prepared).map_err(|error| {
+        let root = runtime.load_prepared(None, &prepared).map_err(|error| {
             retained_runtime_error_to_canopy(&error, "loading prepared script", None)
         })?;
         let mut state = self.state.borrow_mut();

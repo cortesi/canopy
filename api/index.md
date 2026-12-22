@@ -45,7 +45,7 @@ MCP and smoke-test helpers for canopy applications.
 - Declared features: clap
 - Workspace dependencies: canopy
 - Workspace dependents: canopy-term, canopyctl, gyms, hello, todo
-- Items: 62
+- Items: 63
 - Exposes: canopy, clap_builder, ruau-script-api, schemars, serde_core, serde_json, tmcp
 
 ## canopy-mosaic

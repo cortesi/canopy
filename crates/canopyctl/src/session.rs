@@ -26,6 +26,7 @@ use tokio::{
 };
 
 use crate::{
+    READY_TIMEOUT,
     config::{LoadedConfig, ResolvedCommand},
     term::{self, Read},
 };
@@ -34,6 +35,12 @@ use crate::{
 const CLIENT_NAME: &str = "canopyctl";
 /// MCP client version reported to spawned or connected servers.
 const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// How long an evaluation may take beyond the timeout of its script. A
+/// headless app is built, takes its fixture, and draws around the script, and
+/// a live app first ends its current turn. A `bootstrap` does the same work,
+/// so this is the default deadline of a request.
+const EVAL_MARGIN: Duration = Duration::from_secs(30);
 
 /// Active headless or live MCP client session.
 pub struct Session {
@@ -89,7 +96,9 @@ impl Session {
 
     /// Spawn a headless stdio MCP server and connect to it.
     pub async fn spawn_headless(command: &ResolvedCommand) -> Result<Self> {
-        let mut client = Client::new(CLIENT_NAME, CLIENT_VERSION);
+        // The command may build the app before it answers the first request.
+        let mut client =
+            Client::new(CLIENT_NAME, CLIENT_VERSION).with_discovery_timeout(READY_TIMEOUT);
         let mut process = command.to_command();
         // A session that drops without shutdown() still ends its server.
         process.kill_on_drop(true);
@@ -138,6 +147,7 @@ impl Session {
     }
 
     /// Evaluate one Luau script through the session, after its fixture. A
+    /// script without a timeout has the default deadline of a request. A
     /// headless app takes the fixture, else the session's default, with the
     /// script. A live app refuses one with a script, so the session applies it
     /// first, and the app keeps the state that it sets.
@@ -156,8 +166,12 @@ impl Session {
                 }
             }
         }
-        let result = self.client.call_tool("script_eval", request).await?;
-        result
+        let timeout = request.timeout();
+        let mut call = self.client.call_tool("script_eval", request);
+        if let Some(timeout) = timeout {
+            call = call.with_timeout(timeout.saturating_add(EVAL_MARGIN));
+        }
+        call.await?
             .extract_as::<EvalReport>(ToolResultMode::Structured)
             .context("decode structured script_eval outcome")
     }
@@ -179,7 +193,8 @@ impl Session {
     pub async fn bootstrap(&self, request: BootstrapRequest) -> Result<BootstrapResponse> {
         Ok(self
             .client
-            .call_tool_structured("bootstrap", request)
+            .call_tool("bootstrap", request)
+            .structured()
             .await?)
     }
 
@@ -434,16 +449,19 @@ impl SessionManager {
 
     /// Launch an app in a terminal that canopyctl owns, serving automation at
     /// `socket`, and make it the current session, replacing any existing one.
+    /// `progress` takes the app's output as [`TermHost::launch`] describes.
     pub async fn launch(
         &self,
         command: &ResolvedCommand,
         socket: PathBuf,
         size: ScreenSize,
         ready: Duration,
+        progress: impl FnMut(&str),
     ) -> Result<()> {
         let mut state = self.state.lock().await;
         self.release(&mut state).await?;
-        let host = TermHost::launch(command.to_term_command(), socket, size, ready).await?;
+        let host =
+            TermHost::launch(command.to_term_command(), socket, size, ready, progress).await?;
         let session = Session::share_live(host.client());
         *state = Some(Current::Hosted {
             host,
@@ -599,7 +617,7 @@ pub mod tests {
         ScriptErrorInfo, ScriptErrorType, ScriptTaskState, ScriptTiming,
     };
     use serde_json::{Value, json};
-    use tmcp::{Server, ToolError, ToolResult, mcp_server};
+    use tmcp::{Server, ServerCtx, ToolError, ToolResult, mcp_server};
     use tokio::{
         io::{duplex, split},
         net::UnixListener,
@@ -630,9 +648,8 @@ pub mod tests {
         #[tool]
         async fn bootstrap(&self, request: BootstrapRequest) -> ToolResult<CallToolResult> {
             let response = block_in_place(|| self.factory.bootstrap(&request))
-                .map_err(|error| ToolError::internal(error.to_string()))?;
-            CallToolResult::structured(response)
-                .map_err(|error| ToolError::internal(error.to_string()))
+                .map_err(|error| ToolError::new(error.to_string()))?;
+            CallToolResult::structured(response).map_err(|error| ToolError::new(error.to_string()))
         }
     }
 
@@ -673,6 +690,9 @@ pub mod tests {
         ))
     }
 
+    /// How long the peer runs the script `slow`.
+    const SLOW: Duration = Duration::from_secs(60);
+
     #[derive(Clone, Default)]
     struct Peer {
         calls: Arc<Mutex<Vec<String>>>,
@@ -681,7 +701,11 @@ pub mod tests {
     #[mcp_server]
     impl Peer {
         #[tool]
-        async fn script_eval(&self, request: ScriptEvalRequest) -> ToolResult<CallToolResult> {
+        async fn script_eval(
+            &self,
+            context: &ServerCtx,
+            request: ScriptEvalRequest,
+        ) -> ToolResult<CallToolResult> {
             self.calls.lock().await.push(request.source.clone());
             match request.source.as_str() {
                 "missing" => return Ok(CallToolResult::new()),
@@ -693,7 +717,11 @@ pub mod tests {
                 _ => {}
             }
             if request.source == "block" {
-                future::pending::<()>().await;
+                context.cancelled().await;
+                self.calls.lock().await.push("cancelled".to_owned());
+            }
+            if request.source == "slow" {
+                sleep(SLOW).await;
             }
             let state = match request.source.as_str() {
                 "failure" => ScriptTaskState::Failed,
@@ -749,7 +777,7 @@ pub mod tests {
                 CallToolResult::structured(ApplyFixtureResponse {
                     applied: request.name,
                 })
-                .map_err(|error| ToolError::internal(error.to_string()))?
+                .map_err(|error| ToolError::new(error.to_string()))?
             })
         }
     }
@@ -1056,6 +1084,37 @@ pub mod tests {
             );
         }
         peer.abort();
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn regression_a_script_can_use_its_whole_timeout() -> Result<()> {
+        let (session, _, peer) = peer_session().await?;
+        let within = |source| ScriptEvalRequest {
+            timeout_ms: Some(u64::try_from(SLOW.as_millis()).expect("a short time")),
+            ..request(source)
+        };
+        assert!(session.eval(within("slow")).await?.success());
+        // An app that hangs still fails the call.
+        let started = Instant::now();
+        assert!(session.eval(within("block")).await.is_err());
+        assert_eq!(started.elapsed(), SLOW + EVAL_MARGIN);
+        peer.abort();
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn regression_a_headless_command_can_build_before_it_serves() -> Result<()> {
+        // A command that does not serve yet, as while Cargo builds it.
+        let building = ResolvedCommand::new(
+            vec!["sleep".into(), "600".into()],
+            PathBuf::from("."),
+            Default::default(),
+        )?;
+        let started = Instant::now();
+        assert!(Session::spawn_headless(&building).await.is_err());
+        let waited = started.elapsed();
+        assert!(waited >= READY_TIMEOUT, "gave up after {waited:?}");
         Ok(())
     }
 

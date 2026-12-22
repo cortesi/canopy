@@ -267,7 +267,16 @@ serving. A tool call that runs, such as a `launch` that builds, counts as
 activity until it ends. After an idle release, the next call starts a
 headless app again, connects again to the socket of a live app, or fails
 for a launched app until `launch` starts it again. An explicit `disconnect`
-leaves nothing to follow, so the next call starts a headless app. The global `-C DIR` option runs canopyctl as if started in `DIR`, so
+leaves nothing to follow, so the next call starts a headless app.
+
+A `script_eval` can run for the whole of its `timeout_ms`. Without one, the
+call fails after 30 seconds. While `launch` waits for the app, it reports the
+last line of the app's terminal as progress, such as the crate that Cargo
+builds. A call ends when the host cancels it or disconnects: the script stops
+in the app, and an app that `launch` still waits for is killed. The next call
+does not wait for the cancelled one.
+
+The global `-C DIR` option runs canopyctl as if started in `DIR`, so
 an MCP configuration can select an app by its `.canopyctl.toml`. This
 repository's `.mcp.json` registers a server for each example.
 

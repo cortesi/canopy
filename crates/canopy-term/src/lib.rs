@@ -25,6 +25,7 @@ mod ready;
 
 use std::{
     collections::BTreeMap,
+    convert::Infallible,
     env,
     ffi::OsString,
     fs,
@@ -43,7 +44,7 @@ pub use ready::ReadySignal;
 use serde_json::Value as JsonValue;
 use tempfile::TempDir;
 use tmcp::{Client, schema::ToolResultMode};
-use tokio::net::UnixStream;
+use tokio::{net::UnixStream, time::sleep};
 
 /// Transcript retained by a hosted terminal, in bytes.
 const TRANSCRIPT_BYTES: usize = 4 * 1024 * 1024;
@@ -55,6 +56,8 @@ const STOP_GRACE: Duration = Duration::from_secs(2);
 const ACK_TIMEOUT: Duration = Duration::from_secs(30);
 /// Longest wait [`TermHost::start`] allows the app to report ready.
 const START_TIMEOUT: Duration = Duration::from_secs(60);
+/// Shortest time between two reports of the output of a starting app.
+const PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
 /// Longest wait for the app to exit, after which the host waits again.
 const EXIT_WATCH: Duration = Duration::from_secs(3600);
 /// Prefix of the APC payload that itty records as a marker.
@@ -130,6 +133,9 @@ pub struct TermHost {
     client: Arc<Client<()>>,
     /// The last frame marker issued.
     marks: u64,
+    /// The input count that the app reaches with the last keys sent, until it
+    /// has taken them.
+    awaited_input: Option<u64>,
     /// The temporary directory that holds the sockets of a started app.
     _sockets: Option<TempDir>,
 }
@@ -151,7 +157,7 @@ impl TermHost {
             })
             .collect();
         let command = TermCommand { args, ..command };
-        let mut host = Self::launch(command, socket, size, START_TIMEOUT).await?;
+        let mut host = Self::launch(command, socket, size, START_TIMEOUT, |_| {}).await?;
         host._sockets = Some(sockets);
         Ok(host)
     }
@@ -159,17 +165,27 @@ impl TermHost {
     /// Start `command`, which serves live automation at `socket`, in a
     /// terminal of `size`, and wait up to `ready` for the app to report that
     /// the socket accepts connections.
+    ///
+    /// While the app starts, `progress` takes the last line of the terminal
+    /// that is not blank, each time it changes and at most once a second.
+    /// Dropping the future kills the app and its process group.
     pub async fn launch(
         command: TermCommand,
         socket: PathBuf,
         size: ScreenSize,
         ready: Duration,
+        progress: impl FnMut(&str),
     ) -> Result<Self> {
         let signal = ReadySignal::bind(socket.with_extension("ready"))?;
         let command = command.env(READY_SOCKET_ENV, signal.path());
         let terminal = HeadlessTerminal::spawn(terminal_request(&command, size))
             .map_err(|error| anyhow!("{error}"))?;
-        let client = match wait_ready(&terminal.handle(), signal, ready).await {
+        let handle = terminal.handle();
+        let started = tokio::select! {
+            started = wait_ready(&handle, signal, ready) => started,
+            never = report_output(&handle, progress) => match never {},
+        };
+        let client = match started {
             Ok(()) => connect(&socket).await,
             Err(error) => Err(error),
         };
@@ -179,6 +195,7 @@ impl TermHost {
                 socket,
                 client: Arc::new(client),
                 marks: 0,
+                awaited_input: None,
                 _sockets: None,
             }),
             Err(error) => {
@@ -221,21 +238,34 @@ impl TermHost {
     }
 
     /// Press `keys`, and wait until the app has taken every one.
-    async fn press(&self, keys: Vec<Key>) -> Result<()> {
+    async fn press(&mut self, keys: Vec<Key>) -> Result<()> {
+        // A caller that dropped an earlier press may have left keys on their
+        // way, which would count as these.
+        self.await_input().await?;
         let sent = keys.len() as u64;
-        let before = self.input_count().await?;
-        self.handle()
-            .keys(keys)
+        let target = self.input_count().await? + sent;
+        self.awaited_input = Some(target);
+        if let Err(error) = self.handle().keys(keys).await {
+            self.awaited_input = None;
+            bail!("{error}");
+        }
+        self.await_input().await
+    }
+
+    /// Wait until the app has taken the last keys sent.
+    async fn await_input(&mut self) -> Result<()> {
+        let Some(target) = self.awaited_input else {
+            return Ok(());
+        };
+        let taken = self
+            .eval(&format!(
+                "canopy.wait_for(function() return canopy.input_count() >= {target} end, {})",
+                ACK_TIMEOUT.as_millis()
+            ))
             .await
-            .map_err(|error| anyhow!("{error}"))?;
-        let target = before + sent;
-        self.eval(&format!(
-            "canopy.wait_for(function() return canopy.input_count() >= {target} end, {})",
-            ACK_TIMEOUT.as_millis()
-        ))
-        .await
-        .context("waiting for the app to take the keys")?;
-        Ok(())
+            .context("waiting for the app to take the keys");
+        self.awaited_input = None;
+        taken.map(drop)
     }
 
     /// Return how many input events the app has taken.
@@ -291,12 +321,14 @@ impl TermHost {
 
     /// Evaluate a Luau script on the app's live session and return its value.
     pub async fn eval(&self, source: &str) -> Result<JsonValue> {
+        let limit = ACK_TIMEOUT * 2;
         let mut request = ScriptEvalRequest::new(source);
         // The script's own waits end first, so a hang reports from there.
-        request.timeout_ms = Some(u64::try_from(ACK_TIMEOUT.as_millis())? * 2);
+        request.timeout_ms = Some(u64::try_from(limit.as_millis())?);
         let report = self
             .client
             .call_tool("script_eval", request)
+            .with_timeout(limit)
             .await?
             .extract_as::<EvalReport>(ToolResultMode::Structured)
             .context("decode structured script_eval outcome")?;
@@ -362,6 +394,24 @@ async fn wait_ready(handle: &DriverHandle, signal: ReadySignal, limit: Duration)
                 );
             }
         },
+    }
+}
+
+/// Report the last line of the terminal that is not blank, each time it
+/// changes and at most once in each [`PROGRESS_INTERVAL`].
+async fn report_output(handle: &DriverHandle, mut progress: impl FnMut(&str)) -> Infallible {
+    let mut reported = String::new();
+    loop {
+        // The wait for the app reports a terminal that has ended.
+        let rows = handle.visible_text().await.unwrap_or_default();
+        let mut lines = rows.iter().map(|row| row.trim());
+        if let Some(line) = lines.rfind(|line| !line.is_empty())
+            && line != reported
+        {
+            progress(line);
+            reported = line.to_owned();
+        }
+        sleep(PROGRESS_INTERVAL).await;
     }
 }
 
@@ -439,9 +489,118 @@ fn terminal_request(command: &TermCommand, size: ScreenSize) -> HeadlessRequest 
 
 #[cfg(test)]
 mod tests {
-    use canopy_mcp::READY_LINE;
+    use canopy_mcp::{ExecutionMetadata, READY_LINE, ScriptTiming};
+    use tmcp::{Server, ToolError, ToolResult, mcp_server, schema::CallToolResult};
+    use tokio::{
+        io::{duplex, split},
+        sync::{mpsc, oneshot},
+    };
 
     use super::*;
+
+    /// A script that an app received, and where its value goes.
+    type Eval = (String, oneshot::Sender<JsonValue>);
+
+    /// An app whose test answers each script.
+    #[derive(Clone)]
+    struct ScriptedApp(mpsc::UnboundedSender<Eval>);
+
+    #[mcp_server]
+    impl ScriptedApp {
+        #[tool]
+        async fn script_eval(&self, request: ScriptEvalRequest) -> ToolResult<CallToolResult> {
+            let (reply, value) = oneshot::channel();
+            self.0
+                .send((request.source, reply))
+                .map_err(|error| ToolError::new(error.to_string()))?;
+            let value = value
+                .await
+                .map_err(|error| ToolError::new(error.to_string()))?;
+            Ok(EvalReport {
+                metadata: ExecutionMetadata::default(),
+                outcome: Ok(value),
+                logs: Vec::new(),
+                assertions: Vec::new(),
+                diagnostics: Vec::new(),
+                timing: ScriptTiming::default(),
+            }
+            .to_tool_result())
+        }
+    }
+
+    /// Host `cat` in a terminal, with an automation session whose scripts the
+    /// test answers.
+    async fn scripted_host() -> Result<(TermHost, mpsc::UnboundedReceiver<Eval>)> {
+        let (evals, received) = mpsc::unbounded_channel();
+        let app = ScriptedApp(evals);
+        let (host_stream, app_stream) = duplex(8192);
+        let (reader, writer) = split(app_stream);
+        tokio::spawn(Server::new(move || app.clone()).serve_stream(reader, writer));
+        let (reader, writer) = split(host_stream);
+        let mut client = Client::new(CLIENT_NAME, CLIENT_VERSION);
+        client.connect_stream(reader, writer).await?;
+        let request = terminal_request(&TermCommand::new("cat"), ScreenSize::default());
+        let terminal = HeadlessTerminal::spawn(request).map_err(|error| anyhow!("{error}"))?;
+        let host = TermHost {
+            terminal,
+            socket: PathBuf::new(),
+            client: Arc::new(client),
+            marks: 0,
+            awaited_input: None,
+            _sockets: None,
+        };
+        Ok((host, received))
+    }
+
+    /// Expect a script that contains `source`, and answer it with `value`.
+    async fn answer(
+        evals: &mut mpsc::UnboundedReceiver<Eval>,
+        source: &str,
+        value: JsonValue,
+    ) -> Result<()> {
+        let (received, reply) = evals.recv().await.context("the host runs a script")?;
+        assert!(
+            received.contains(source),
+            "expected {source:?} in {received:?}"
+        );
+        drop(reply.send(value));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn regression_keys_wait_for_the_keys_of_a_dropped_call() -> Result<()> {
+        const COUNT: &str = "return canopy.input_count()";
+        let (mut host, mut evals) = scripted_host().await?;
+        tokio::select! {
+            pressed = host.keys(&["esc"]) => panic!("the app took no key: {pressed:?}"),
+            waiting = async {
+                answer(&mut evals, COUNT, 0.into()).await?;
+                // The app is busy, and has yet to take the key.
+                evals.recv().await.context("the host waits for the key")
+            } => assert!(waiting?.0.contains(">= 1")),
+        }
+        let app = async {
+            answer(&mut evals, ">= 1", true.into()).await?;
+            answer(&mut evals, COUNT, 1.into()).await?;
+            answer(&mut evals, ">= 2", true.into()).await
+        };
+        tokio::try_join!(host.keys(&["j"]), app)?;
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn regression_a_script_can_wait_for_the_acknowledgment_time() -> Result<()> {
+        let (host, mut evals) = scripted_host().await?;
+        let app = async {
+            let (_, reply) = evals.recv().await.context("the host runs a script")?;
+            sleep(ACK_TIMEOUT + Duration::from_secs(1)).await;
+            drop(reply.send(true.into()));
+            anyhow::Ok(())
+        };
+        let (value, ()) = tokio::try_join!(host.eval("return wait()"), app)?;
+        assert_eq!(value, JsonValue::Bool(true));
+        Ok(())
+    }
 
     #[test]
     fn input_mixes_keys_and_typed_text() {

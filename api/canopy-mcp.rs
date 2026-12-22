@@ -12,6 +12,7 @@ use std::{
     fmt::{Debug, Display},
     path::{Path, PathBuf},
     process::ExitCode,
+    time::Duration,
 };
 
 use canopy::{
@@ -508,6 +509,10 @@ pub struct ScriptEvalRequest {
 impl ScriptEvalRequest {
     /// Construct a request with default fixture, timeout, and screen options.
     pub fn new(source: impl Into<String>) -> Self;
+
+    /// Return the time limit of the evaluation, or `None` without one. A
+    /// `timeout_ms` of zero sets no limit.
+    pub fn timeout(&self) -> Option<Duration>;
 }
 
 impl JsonSchema for ScriptEvalRequest {}

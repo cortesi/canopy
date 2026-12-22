@@ -37,7 +37,7 @@ use canopy_term::{ReadySignal, TermHost};
 use clap::{Args, Parser, Subcommand};
 use ruau_script_api::{ScriptApiQuery, ScriptApiResponse};
 use tempfile::TempDir;
-use tmcp::{ToolError, ToolResult, mcp_server, schema::CallToolResult, tool_params};
+use tmcp::{ServerCtx, ToolError, ToolResult, mcp_server, schema::CallToolResult, tool_params};
 
 use crate::{
     config::LoadedConfig,
@@ -47,8 +47,9 @@ use crate::{
     term::{Read, TermRequest},
 };
 
-/// How long a hosted app may take to serve automation, builds included: the
-/// wait of the `launch` tool, and the default of `run --ready-timeout`.
+/// How long an app may take to serve automation, builds included: the wait of
+/// the `launch` tool and of a headless start, and the default of
+/// `run --ready-timeout`.
 const READY_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Top-level CLI arguments.
@@ -334,15 +335,52 @@ struct ConnectRequest {
 
 #[mcp_server]
 impl CanopyctlMcpServer {
+    /// Press `keys` in the launched app's terminal, then return what `read`
+    /// asks for.
+    async fn drive(&self, keys: &[String], read: Read) -> Result<CallToolResult> {
+        let screen = self.sessions.terminal(keys, &read).await?;
+        Ok(CallToolResult::new().with_text_content(screen.unwrap_or_default().join("\n")))
+    }
+
+    /// Run the work of one tool call. Every tool goes through here.
+    ///
+    /// The session manager counts as busy until the work ends. The work drops
+    /// when the host cancels the call or ends the connection, because it can
+    /// hold the session that every later call needs. A dropped call to the
+    /// app is cancelled there, and a dropped start or stop of an app kills it.
+    async fn run(
+        &self,
+        context: &ServerCtx,
+        work: impl Future<Output = Result<CallToolResult>>,
+    ) -> ToolResult<CallToolResult> {
+        let _busy = self.sessions.busy();
+        let stopped = async {
+            tokio::select! {
+                () = context.cancelled() => {}
+                () = context.connection_closed() => {}
+            }
+        };
+        tokio::select! {
+            biased;
+            () = stopped => Err(tool_error("request cancelled")),
+            result = work => result.map_err(tool_error),
+        }
+    }
+
     #[tool]
     /// Connect to a live canopy UDS socket.
-    async fn connect(&self, params: ConnectRequest) -> ToolResult<CallToolResult> {
-        let _busy = self.sessions.busy();
-        self.sessions
-            .connect_live(Path::new(&params.socket))
-            .await
-            .map_err(tool_error)?;
-        Ok(CallToolResult::new().with_text_content("connected"))
+    async fn connect(
+        &self,
+        context: &ServerCtx,
+        params: ConnectRequest,
+    ) -> ToolResult<CallToolResult> {
+        self.run(context, async {
+            self.sessions
+                .connect_live(Path::new(&params.socket))
+                .await?;
+            Ok(CallToolResult::new().with_text_content("connected"))
+        })
+        .await
     }
 
     #[tool]
@@ -350,92 +388,127 @@ impl CanopyctlMcpServer {
     /// and connect to its live automation socket. Script tools then act on the
     /// interactive app; `keys` and `screen` drive and read its terminal.
     /// Returns the screen.
-    async fn launch(&self, params: LaunchRequest) -> ToolResult<CallToolResult> {
-        let _busy = self.sessions.busy();
-        let config = self.sessions.config();
-        let socket = temp_socket_path(&config.socket_dir()).map_err(tool_error)?;
-        let command = config
-            .run_command(&params.command, &socket)
-            .map_err(tool_error)?;
-        let default = ScreenSize::default();
-        let size = ScreenSize {
-            width: params.width.unwrap_or(default.width),
-            height: params.height.unwrap_or(default.height),
-        };
-        self.sessions
-            .launch(&command, socket, size, READY_TIMEOUT)
-            .await
-            .map_err(tool_error)?;
-        if let Some(fixture) = params.fixture {
-            let mut session = self.sessions.session().await.map_err(tool_error)?;
-            session.apply_fixture(fixture).await.map_err(tool_error)?;
-        }
-        terminal_tool(&self.sessions, &[], Read::Now).await
+    async fn launch(
+        &self,
+        context: &ServerCtx,
+        params: LaunchRequest,
+    ) -> ToolResult<CallToolResult> {
+        self.run(context, async {
+            let config = self.sessions.config();
+            let socket = temp_socket_path(&config.socket_dir())?;
+            let command = config.run_command(&params.command, &socket)?;
+            let default = ScreenSize::default();
+            let size = ScreenSize {
+                width: params.width.unwrap_or(default.width),
+                height: params.height.unwrap_or(default.height),
+            };
+            let progress = |line: &str| context.send_progress_update(None, Some(line));
+            self.sessions
+                .launch(&command, socket, size, READY_TIMEOUT, progress)
+                .await?;
+            if let Some(fixture) = params.fixture {
+                self.sessions
+                    .session()
+                    .await?
+                    .apply_fixture(fixture)
+                    .await?;
+            }
+            self.drive(&[], Read::Now).await
+        })
+        .await
     }
 
     #[tool]
     /// Press keys in the launched app's terminal, as a person types them, and
     /// return the screen once the app has drawn them.
-    async fn keys(&self, params: KeysRequest) -> ToolResult<CallToolResult> {
-        let _busy = self.sessions.busy();
-        terminal_tool(&self.sessions, &params.keys, Read::new(true, params.until)).await
+    async fn keys(&self, context: &ServerCtx, params: KeysRequest) -> ToolResult<CallToolResult> {
+        let read = Read::new(true, params.until);
+        self.run(context, self.drive(&params.keys, read)).await
     }
 
     #[tool(read_only)]
     /// Return the launched app's screen as its terminal shows it, once the
     /// terminal has read the app's latest frame.
-    async fn screen(&self, params: ScreenRequest) -> ToolResult<CallToolResult> {
-        let _busy = self.sessions.busy();
-        terminal_tool(&self.sessions, &[], Read::new(true, params.until)).await
+    async fn screen(
+        &self,
+        context: &ServerCtx,
+        params: ScreenRequest,
+    ) -> ToolResult<CallToolResult> {
+        let read = Read::new(true, params.until);
+        self.run(context, self.drive(&[], read)).await
     }
 
     #[tool]
     /// Disconnect the current session and shut down any managed child process,
     /// including an app started with `launch`.
-    async fn disconnect(&self) -> ToolResult<CallToolResult> {
-        let _busy = self.sessions.busy();
-        self.sessions.disconnect().await.map_err(tool_error)?;
-        Ok(CallToolResult::new().with_text_content("disconnected"))
+    async fn disconnect(&self, context: &ServerCtx) -> ToolResult<CallToolResult> {
+        self.run(context, async {
+            self.sessions.disconnect().await?;
+            Ok(CallToolResult::new().with_text_content("disconnected"))
+        })
+        .await
     }
 
     #[tool]
     /// Evaluate a script on the active session.
-    async fn script_eval(&self, params: ScriptEvalRequest) -> ToolResult<CallToolResult> {
-        let _busy = self.sessions.busy();
-        let session = self.sessions.session().await.map_err(tool_error)?;
-        let outcome = session.eval(params).await.map_err(tool_error)?;
-        Ok(outcome.to_tool_result())
+    async fn script_eval(
+        &self,
+        context: &ServerCtx,
+        params: ScriptEvalRequest,
+    ) -> ToolResult<CallToolResult> {
+        self.run(context, async {
+            let outcome = self.sessions.session().await?.eval(params).await?;
+            Ok(outcome.to_tool_result())
+        })
+        .await
     }
 
     #[tool]
     /// Return bootstrap information for the active session.
-    async fn bootstrap(&self, request: BootstrapRequest) -> ToolResult<CallToolResult> {
-        let _busy = self.sessions.busy();
-        let session = self.sessions.session().await.map_err(tool_error)?;
-        let bootstrap = session.bootstrap(request).await.map_err(tool_error)?;
-        to_tool_result(bootstrap)
+    async fn bootstrap(
+        &self,
+        context: &ServerCtx,
+        request: BootstrapRequest,
+    ) -> ToolResult<CallToolResult> {
+        self.run(context, async {
+            let bootstrap = self.sessions.session().await?.bootstrap(request).await?;
+            Ok(CallToolResult::structured(bootstrap)?)
+        })
+        .await
     }
 
     #[tool]
     /// Apply a fixture to the active session.
-    async fn apply_fixture(&self, params: ApplyFixtureRequest) -> ToolResult<CallToolResult> {
-        let _busy = self.sessions.busy();
-        let mut session = self.sessions.session().await.map_err(tool_error)?;
-        session
-            .apply_fixture(params.name.clone())
-            .await
-            .map_err(tool_error)?;
-        to_tool_result(ApplyFixtureResponse {
-            applied: params.name,
+    async fn apply_fixture(
+        &self,
+        context: &ServerCtx,
+        params: ApplyFixtureRequest,
+    ) -> ToolResult<CallToolResult> {
+        self.run(context, async {
+            let applied = params.name;
+            self.sessions
+                .session()
+                .await?
+                .apply_fixture(applied.clone())
+                .await?;
+            Ok(CallToolResult::structured(ApplyFixtureResponse {
+                applied,
+            })?)
         })
+        .await
     }
 
     #[tool(read_only, output_schema = ScriptApiResponse)]
     /// Return shared API discovery for the active session.
-    async fn script_api(&self, params: ScriptApiQuery) -> ToolResult<CallToolResult> {
-        let _busy = self.sessions.busy();
-        let session = self.sessions.session().await.map_err(tool_error)?;
-        session.api(&params).await.map_err(tool_error)
+    async fn script_api(
+        &self,
+        context: &ServerCtx,
+        params: ScriptApiQuery,
+    ) -> ToolResult<CallToolResult> {
+        self.run(context, async {
+            self.sessions.session().await?.api(&params).await
+        })
+        .await
     }
 }
 
@@ -523,6 +596,7 @@ async fn host_command(config: &LoadedConfig, args: RunArgs, size: ScreenSize) ->
         socket.clone(),
         size,
         Duration::from_secs(args.ready_timeout),
+        |_| {},
     )
     .await?;
     if let Some(fixture) = args.fixture {
@@ -992,23 +1066,7 @@ fn read_eval_script(file: Option<&Path>, inline: Option<&str>) -> Result<String>
 
 /// Convert an arbitrary error into a tmcp tool error.
 fn tool_error(error: impl Display) -> ToolError {
-    ToolError::internal(error.to_string())
-}
-
-/// Press `keys` in the launched app's terminal, then return what `read`
-/// asks for.
-async fn terminal_tool(
-    sessions: &SessionManager,
-    keys: &[String],
-    read: Read,
-) -> ToolResult<CallToolResult> {
-    let screen = sessions.terminal(keys, &read).await.map_err(tool_error)?;
-    Ok(CallToolResult::new().with_text_content(screen.unwrap_or_default().join("\n")))
-}
-
-/// Encode a typed MCP response.
-fn to_tool_result(value: impl serde::Serialize) -> ToolResult<CallToolResult> {
-    CallToolResult::structured(value).map_err(tool_error)
+    ToolError::new(error.to_string())
 }
 
 #[cfg(test)]
@@ -1022,13 +1080,23 @@ mod tests {
         thread,
     };
 
+    use async_trait::async_trait;
     use canopy::{
         CanopyBuilder, geom::Size, runtime::TurnInput, script::Fixture, testing::contracts,
     };
     use canopy_mcp::{AppMetadata, ExecutionMode, ResetPolicy, serve_uds};
     use futures::{StreamExt, executor};
-    use tmcp::schema::ToolResultMode;
-    use tokio::{runtime::Builder, task};
+    use tmcp::{
+        Arguments, Client, ClientCtx, ClientHandler,
+        schema::{ClientRequest, ServerNotification, ToolResultMode},
+    };
+    use tokio::{
+        io::{duplex, split},
+        runtime::Builder,
+        sync::{Mutex, mpsc as async_mpsc, oneshot},
+        task::{self, JoinHandle},
+        time::timeout,
+    };
 
     #[test]
     fn a_socket_path_is_new_and_in_the_socket_directory() -> Result<()> {
@@ -1106,6 +1174,11 @@ mod tests {
         );
     }
 
+    /// The context of a call that no host cancels.
+    fn context() -> ServerCtx {
+        ServerCtx::notification_only(async_mpsc::channel(1).0)
+    }
+
     #[tokio::test]
     async fn a_proxy_tool_call_holds_the_busy_guard() -> Result<()> {
         let (session, calls, peer) = peer_session().await?;
@@ -1114,7 +1187,8 @@ mod tests {
             sessions: sessions.clone(),
         };
         assert!(!sessions.is_busy());
-        let call = tokio::spawn(async move { proxy.script_eval(request("block")).await });
+        let call =
+            tokio::spawn(async move { proxy.script_eval(&context(), request("block")).await });
         // The peer holds the call, so it stays in flight.
         while !calls.lock().await.iter().any(|source| source == "block") {
             task::yield_now().await;
@@ -1124,6 +1198,203 @@ mod tests {
         assert!(call.await.unwrap_err().is_cancelled());
         assert!(!sessions.is_busy());
         peer.abort();
+        Ok(())
+    }
+
+    /// Bounds a step that ends on a signal, so a regression fails instead of
+    /// hanging.
+    const BOUND: Duration = Duration::from_secs(10);
+
+    /// Passes on the progress messages that a host receives.
+    struct ProgressLog(async_mpsc::UnboundedSender<String>);
+
+    #[async_trait]
+    impl ClientHandler for ProgressLog {
+        async fn notification(
+            &self,
+            _context: &ClientCtx,
+            notification: ServerNotification,
+        ) -> tmcp::Result<()> {
+            if let ServerNotification::Progress {
+                message: Some(message),
+                ..
+            } = notification
+            {
+                self.0.send(message).expect("the test reads the progress");
+            }
+            Ok(())
+        }
+    }
+
+    /// Serve the proxy for `sessions` to an MCP host in memory. Return the
+    /// host, its progress messages, and the serving task.
+    async fn connect_host(
+        sessions: Arc<SessionManager>,
+    ) -> Result<(
+        Client<ProgressLog>,
+        async_mpsc::UnboundedReceiver<String>,
+        JoinHandle<tmcp::Result<()>>,
+    )> {
+        let (host_stream, proxy_stream) = duplex(65536);
+        let (reader, writer) = split(proxy_stream);
+        let proxy = tmcp::Server::new(move || CanopyctlMcpServer {
+            sessions: sessions.clone(),
+        });
+        let serving = tokio::spawn(proxy.serve_stream(reader, writer));
+        let (progress, messages) = async_mpsc::unbounded_channel();
+        let mut host = Client::new("host", "1").with_handler(ProgressLog(progress));
+        let (reader, writer) = split(host_stream);
+        host.connect_stream(reader, writer).await?;
+        Ok((host, messages, serving))
+    }
+
+    /// Build a request that calls `tool` with `params`.
+    fn tool_request(tool: &str, params: impl serde::Serialize) -> Result<ClientRequest> {
+        let arguments = Arguments::from_struct(params)?;
+        Ok(ClientRequest::call_tool(tool, Some(arguments)))
+    }
+
+    /// Wait until the peer has recorded `call`.
+    async fn peer_call(calls: &Mutex<Vec<String>>, call: &str) -> Result<()> {
+        timeout(BOUND, async {
+            while !calls.lock().await.iter().any(|seen| seen == call) {
+                task::yield_now().await;
+            }
+        })
+        .await
+        .with_context(|| format!("the peer saw no {call:?}"))
+    }
+
+    #[tokio::test]
+    async fn regression_a_cancelled_script_stops_in_the_app_and_frees_the_session() -> Result<()> {
+        let (session, calls, peer) = peer_session().await?;
+        let sessions = manager_with_session(session).await?;
+        let (host, _messages, serving) = connect_host(sessions).await?;
+        let running = host
+            .request::<CallToolResult>(tool_request("script_eval", request("block"))?, None)
+            .await?;
+        peer_call(&calls, "block").await?;
+        drop(running);
+        peer_call(&calls, "cancelled").await?;
+        let next = timeout(BOUND, host.call_tool("script_eval", request("success"))).await??;
+        assert!(!next.is_error(), "{next:?}");
+        serving.abort();
+        peer.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn regression_a_script_stops_when_its_host_disconnects() -> Result<()> {
+        let (session, calls, peer) = peer_session().await?;
+        let sessions = manager_with_session(session).await?;
+        let (mut host, _messages, serving) = connect_host(sessions.clone()).await?;
+        let running = host
+            .request::<CallToolResult>(tool_request("script_eval", request("block"))?, None)
+            .await?;
+        peer_call(&calls, "block").await?;
+        host.disconnect().await;
+        assert!(running.await.is_err());
+        peer_call(&calls, "cancelled").await?;
+        timeout(BOUND, serving).await???;
+        assert!(!sessions.is_busy());
+        peer.abort();
+        Ok(())
+    }
+
+    /// An app that builds for as long as the test likes, and never serves.
+    struct BuildingApp {
+        /// Holds the pipes, and the sockets of the launch.
+        project: TempDir,
+        /// The next lines of the build.
+        lines: fs::File,
+        /// Resolves once the app runs.
+        started: oneshot::Receiver<()>,
+        /// Resolves once the app and its children have ended.
+        ended: oneshot::Receiver<()>,
+    }
+
+    impl BuildingApp {
+        /// Prepare an app that is not started yet.
+        fn new() -> Result<Self> {
+            let project = tempfile::tempdir()?;
+            let alive = project.path().join("alive");
+            let lines = project.path().join("lines");
+            let made = process::Command::new("mkfifo")
+                .args([&alive, &lines])
+                .status()?;
+            assert!(made.success());
+            let (started_tx, started) = oneshot::channel();
+            let (ended_tx, ended) = oneshot::channel();
+            // The app and its children hold this pipe open while they live.
+            thread::spawn(move || {
+                let app = fs::File::open(&alive).expect("the app opens the pipe");
+                started_tx.send(()).ok();
+                io::copy(&mut &app, &mut io::sink()).expect("the pipe ends");
+                ended_tx.send(()).ok();
+            });
+            Ok(Self {
+                // A pipe that is open at both ends keeps no open waiting.
+                lines: fs::OpenOptions::new().read(true).write(true).open(&lines)?,
+                project,
+                started,
+                ended,
+            })
+        }
+
+        /// Return a manager for the app, and the arguments that launch it.
+        fn launch(&self) -> (Arc<SessionManager>, serde_json::Value) {
+            let config = LoadedConfig::from_toml("", self.project.path());
+            let script = "exec 3>alive; cat lines";
+            (
+                Arc::new(SessionManager::new(config)),
+                serde_json::json!({ "command": ["sh", "-c", script] }),
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn regression_a_cancelled_launch_ends_its_app() -> Result<()> {
+        let mut app = BuildingApp::new()?;
+        let (sessions, launch) = app.launch();
+        let (host, _messages, serving) = connect_host(sessions.clone()).await?;
+        let launching = host
+            .request::<CallToolResult>(tool_request("launch", launch)?, None)
+            .await?;
+        timeout(BOUND, &mut app.started).await??;
+        drop(launching);
+        timeout(BOUND, &mut app.ended).await??;
+        // The manager holds no app, and takes the next call.
+        let next = timeout(BOUND, host.call_tool("screen", serde_json::json!({}))).await??;
+        let error = next.error_message().context("no app is hosted")?;
+        assert!(error.contains("no app is hosted"), "{error}");
+        assert!(!sessions.is_busy());
+        serving.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn regression_a_launch_reports_the_lines_of_a_build() -> Result<()> {
+        let mut app = BuildingApp::new()?;
+        let (sessions, launch) = app.launch();
+        let (host, mut messages, serving) = connect_host(sessions).await?;
+        let launching = host
+            .call_tool("launch", launch)
+            .with_progress_token("launch")
+            .into_future();
+        let reported = async {
+            for line in ["Compiling one", "Compiling two"] {
+                app.lines.write_all(format!("{line}\n\n").as_bytes())?;
+                let message = timeout(BOUND, messages.recv()).await?;
+                assert_eq!(message.as_deref(), Some(line));
+            }
+            anyhow::Ok(())
+        };
+        tokio::select! {
+            result = launching => panic!("the app never serves: {result:?}"),
+            reported = reported => reported?,
+        }
+        timeout(BOUND, &mut app.ended).await??;
+        serving.abort();
         Ok(())
     }
 
@@ -1207,7 +1478,7 @@ mod tests {
             width: 12,
             height: 3,
         });
-        let response = proxy.script_eval(request).await?;
+        let response = proxy.script_eval(&context(), request).await?;
         let outcome = response.extract_as::<EvalReport>(ToolResultMode::Structured)?;
         assert!(outcome.success(), "{:?}", outcome.error());
         assert_eq!(
@@ -1487,16 +1758,22 @@ mod tests {
         };
         assert!(
             server
-                .apply_fixture(ApplyFixtureRequest {
-                    name: "bad".to_owned()
-                })
+                .apply_fixture(
+                    &context(),
+                    ApplyFixtureRequest {
+                        name: "bad".to_owned()
+                    }
+                )
                 .await
                 .is_err()
         );
         let success = server
-            .apply_fixture(ApplyFixtureRequest {
-                name: "good".to_owned(),
-            })
+            .apply_fixture(
+                &context(),
+                ApplyFixtureRequest {
+                    name: "good".to_owned(),
+                },
+            )
             .await?;
         assert_eq!(
             success.structured_content,
