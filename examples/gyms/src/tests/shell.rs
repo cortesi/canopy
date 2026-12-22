@@ -151,6 +151,27 @@ fn view_selector_cancels_isolates_input_and_clamps_to_a_small_terminal() -> Resu
 }
 
 #[test]
+fn a_click_on_a_view_uses_it() -> Result<()> {
+    let mut h = Harness::from_canopy(Demo::Char.build(false)?, Size::new(110, 36))?;
+    h.render()?;
+    let focus = h.canopy.with_root_view(|c| c.focused_node());
+    for (view, size) in [
+        ("Narrow", Size::new(40, 36)),
+        ("Narrow", Size::new(40, 36)),
+        ("Full", Size::new(110, 36)),
+    ] {
+        keys(&mut h, ["Ctrl+l"])?;
+        h.render()?;
+        h.click_text(view)?;
+        h.render()?;
+        assert!(!h.tbuf().contains_text("Gym view"), "{view} closes it");
+        assert_eq!(shell_size(&h)?, size, "{view}");
+        assert_eq!(h.canopy.with_root_view(|c| c.focused_node()), focus);
+    }
+    Ok(())
+}
+
+#[test]
 fn regression_a_discarded_close_leaves_a_selector_that_closes() -> Result<()> {
     let mut h = Harness::from_canopy(Demo::Char.build(false)?, Size::new(110, 36))?;
     keys(&mut h, ["Ctrl+l"])?;

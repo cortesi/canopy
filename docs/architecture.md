@@ -387,8 +387,8 @@ joins the same FIFO batch. It runs when the outermost dispatch completes, after
 every callback that led to it has returned. The host can then read, change, or
 remove the widget that posted. The stock widgets post every host call. These
 are a button's action, an input's change, submit, and cancel, a picker's
-accept and cancel, a list's activation, the selection of a tab, a move in a
-column chart, and a terminal's exit.
+accept and cancel, a list's activation, a selector's choice, the selection of a
+tab, a move in a column chart, and a terminal's exit.
 
 `Context::dispatch` stays synchronous. A command that needs a result, or that
 must see its effect at once, dispatches. A notification posts.
@@ -435,6 +435,12 @@ runs, and a host does nothing for a key that is gone. The command `activate` is
 disabled while no row is selected, while no callback is set, and while the
 host's command is disabled. A list with automatic keys gives a key that no
 command can take, so its host drops the value and reads the selected row.
+
+`Selector` posts the key of an item to `on_choose` when a click or
+`Selector::choose` chooses it, also when it was the choice already. The key is
+that of `ItemLabel::key`. A host that needs the whole item drops the key and
+reads the chosen item from the selector. The selector consumes each press of the
+left button on it, so a mouse binding cannot act on the same click again.
 
 `ColumnChart` posts to `on_move` when the cursor or the hover moved. One input
 can move both, so the event carries nothing, and the host reads them from the

@@ -74,10 +74,14 @@ impl DemoShell {
             Some(nodes) => nodes,
             None => {
                 let parent = c.node_id();
+                // A click on a preset does what Enter does.
+                let accept = Self::callback_accept_view(c).without_value();
                 let nodes = Dialog::new().with_title("Gym view").add(
                     c,
                     parent,
-                    Selector::new(VIEW_LABELS.to_vec()).with_label("Gym view"),
+                    Selector::new(VIEW_LABELS.to_vec())
+                        .with_label("Gym view")
+                        .with_on_choose(accept),
                 )?;
                 c.set_hidden(nodes.0, true)?;
                 parts.selector = Some(nodes);

@@ -3834,10 +3834,14 @@ impl Widget for SearchProgress {}
 /// A single-choice widget that shows every item.
 ///
 /// The selection is the cursor that navigation moves; [`Selector::choose`]
-/// makes the selected item the choice. Navigation scrolls the selected row
-/// into view after layout. A label too wide for the view is cut. A host that
-/// changes its item set calls [`Selector::set_items`], which reinstalls both
-/// the items and the choice.
+/// makes the selected item the choice. A click on a row takes the focus,
+/// selects the row, and chooses it. The selector consumes every press of the
+/// left button on it, so no mouse binding acts on the click again. A host that
+/// acts on a choice sets [`Selector::with_on_choose`].
+///
+/// Navigation scrolls the selected row into view after layout. A label too wide
+/// for the view is cut. A host that changes its item set calls
+/// [`Selector::set_items`], which reinstalls both the items and the choice.
 pub struct Selector<T>
 where
     T: ItemLabel, {/* private fields */}
@@ -3896,8 +3900,9 @@ impl<T> Selector<T>
 where
     T: 'static + ItemLabel,
 {
-    /// Make the selected item the choice. Without items this does nothing.
-    pub fn choose(&mut self, _c: &mut dyn Context) -> canopy::error::Result<()>;
+    /// Make the selected item the choice, and post its key to the host of the
+    /// selector.
+    pub fn choose(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Return the chosen item.
     #[must_use]
@@ -3927,11 +3932,14 @@ where
     #[must_use]
     pub fn selected_index(&self) -> Option<usize>;
 
-    /// Replace the items and the chosen index, in place.
+    /// Replace the items and the chosen index, in place. This posts nothing.
     ///
     /// A choice outside the new items is dropped. The selection moves to the
     /// choice, or to the first item without one.
     pub fn set_items(&mut self, items: Vec<T>, chosen: Option<usize>);
+
+    /// Replace what [`Selector::with_on_choose`] sets.
+    pub fn set_on_choose(&mut self, callback: Callback<String>);
 
     /// Start with `index` chosen and selected; an out-of-range index is
     /// ignored.
@@ -3945,6 +3953,15 @@ where
     /// Set the semantic label.
     #[must_use]
     pub fn with_label(self, label: impl Into<String>) -> Self;
+
+    /// Post the key of an item to `callback` each time a click or
+    /// [`Selector::choose`] chooses it, also when it was the choice already.
+    ///
+    /// The key is that of [`ItemLabel::key`]. A host that needs more than the
+    /// key drops it with [`Callback::without_value`], and reads
+    /// [`Selector::chosen`].
+    #[must_use]
+    pub fn with_on_choose(self, callback: Callback<String>) -> Self;
 }
 
 impl<T> CommandNode for Selector<T> where T: 'static + ItemLabel {}

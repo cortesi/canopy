@@ -264,12 +264,11 @@ fn italic_effect_excludes_styles_frame() -> Result<()> {
     let mut harness = setup_harness(Size::new(80, 24))?;
     show_tab(&mut harness, TEXT)?;
 
-    harness.with_root_widget_context(|stylegym: &mut Stylegym, ctx| {
+    harness.with_root_widget_context(|_: &mut Stylegym, ctx| {
         ctx.with_unique_descendant::<Selector<EffectOption>, _>(|selector, selector_ctx| {
             selector.select_by(selector_ctx, 7)?;
             selector.choose(selector_ctx)
-        })?;
-        stylegym.apply_effects(ctx)
+        })
     })?;
     harness.render()?;
 
@@ -306,14 +305,33 @@ fn sample_and_frame_style(harness: &Harness) -> (ResolvedStyle, ResolvedStyle) {
 }
 
 fn select_invert_and_apply(harness: &mut Harness) -> Result<()> {
-    harness.with_root_widget_context(|stylegym: &mut Stylegym, ctx| {
+    harness.with_root_widget_context(|_: &mut Stylegym, ctx| {
         ctx.with_unique_descendant::<Selector<EffectOption>, _>(|selector, selector_ctx| {
             selector.select_by(selector_ctx, 4)?;
             selector.choose(selector_ctx)
-        })?;
-        stylegym.apply_effects(ctx)
+        })
     })?;
     harness.render()
+}
+
+#[test]
+fn a_click_and_enter_each_apply_the_chosen_effect() -> Result<()> {
+    let mut harness = setup_harness(Size::new(80, 24))?;
+    show_tab(&mut harness, TEXT)?;
+    let sample = |harness: &Harness| sample_and_frame_style(harness).0;
+    let plain = sample(&harness);
+
+    harness.click_text("Invert")?;
+    harness.render()?;
+    assert_ne!(sample(&harness), plain, "the click applies the effect");
+
+    // The click gave the selector the keys.
+    press(&mut harness, 'k', 4)?;
+    harness.key(key::KeyCode::Enter)?;
+    harness.render()?;
+    assert_eq!(sample(&harness), plain, "Enter applies no effect");
+    assert_eq!(harness.canopy.notices(), []);
+    Ok(())
 }
 
 #[test]

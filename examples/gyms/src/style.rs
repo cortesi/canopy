@@ -100,17 +100,10 @@ canopy.keymap({
     {
         key = { "Space", "Enter" },
         description = "Choose effect",
-        action = function()
-            selector.choose()
-            stylegym.apply_effects()
-        end,
+        action = command.selector.choose(),
     },
     { key = { "j", "Down" }, description = "Next effect", action = command.selector.select_by(1) },
     { key = { "k", "Up" }, description = "Previous effect", action = command.selector.select_by(-1) },
-})
-canopy.keymap({
-    path = "selector",
-    { mouse = "LeftDown", description = "Apply effects", action = function() stylegym.apply_effects() end },
 })
 "#;
 
@@ -1021,9 +1014,13 @@ impl Widget for Stylegym {
         // Create effects selector with its own frame
         let effects_frame_id =
             c.add_slot::<EffectsFrameSlot>(left_frame_id, Frame::new().with_title("Effects"))?;
+        // The host needs the effect of the item, so it reads the selector.
+        let apply = Self::callback_apply_effects(c).without_value();
         c.add_slot::<EffectsSelectorSlot>(
             effects_frame_id,
-            Selector::new(available_effects()).with_chosen(0),
+            Selector::new(available_effects())
+                .with_chosen(0)
+                .with_on_choose(apply),
         )?;
         c.set_layout_override(effects_frame_id, LayoutOverride::fill())?;
 

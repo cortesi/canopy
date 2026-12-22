@@ -1,7 +1,9 @@
 //! Selector widget for choosing one value from a visible list.
 
 use canopy::{
-    Context, EventOutcome, Register, Setup, ViewContext, Widget, derive_commands,
+    Context, EventOutcome, Register, Setup, ViewContext, Widget,
+    commands::{Callback, CommandStatus},
+    derive_commands,
     error::Result,
     geom::{Rect, Size},
     input::{Event, Intent},
@@ -14,7 +16,7 @@ use canopy::{
 
 use crate::{
     label::{self, ItemLabel},
-    rows::{Row, Rows},
+    rows::{Row, Rows, is_primary_click},
 };
 
 /// The glyphs a selector draws before an unchosen and the chosen item.
@@ -23,10 +25,14 @@ const CHOICE_GLYPHS: (&str, &str) = ("( ) ", "(•) ");
 /// A single-choice widget that shows every item.
 ///
 /// The selection is the cursor that navigation moves; [`Selector::choose`]
-/// makes the selected item the choice. Navigation scrolls the selected row
-/// into view after layout. A label too wide for the view is cut. A host that
-/// changes its item set calls [`Selector::set_items`], which reinstalls both
-/// the items and the choice.
+/// makes the selected item the choice. A click on a row takes the focus,
+/// selects the row, and chooses it. The selector consumes every press of the
+/// left button on it, so no mouse binding acts on the click again. A host that
+/// acts on a choice sets [`Selector::with_on_choose`].
+///
+/// Navigation scrolls the selected row into view after layout. A label too wide
+/// for the view is cut. A host that changes its item set calls
+/// [`Selector::set_items`], which reinstalls both the items and the choice.
 pub struct Selector<T>
 where
     T: ItemLabel,
@@ -41,6 +47,8 @@ where
     label: Option<String>,
     /// Glyphs drawn before an unchosen and the chosen item.
     glyphs: (&'static str, &'static str),
+    /// Takes the key of a chosen item.
+    on_choose: Option<Callback<String>>,
 }
 
 #[derive_commands]
@@ -56,6 +64,7 @@ where
             chosen: None,
             label: None,
             glyphs: CHOICE_GLYPHS,
+            on_choose: None,
         };
         selector.set_items(items, None);
         selector
@@ -85,7 +94,24 @@ where
         self
     }
 
-    /// Replace the items and the chosen index, in place.
+    /// Post the key of an item to `callback` each time a click or
+    /// [`Selector::choose`] chooses it, also when it was the choice already.
+    ///
+    /// The key is that of [`ItemLabel::key`]. A host that needs more than the
+    /// key drops it with [`Callback::without_value`], and reads
+    /// [`Selector::chosen`].
+    #[must_use]
+    pub fn with_on_choose(mut self, callback: Callback<String>) -> Self {
+        self.set_on_choose(callback);
+        self
+    }
+
+    /// Replace what [`Selector::with_on_choose`] sets.
+    pub fn set_on_choose(&mut self, callback: Callback<String>) {
+        self.on_choose = Some(callback);
+    }
+
+    /// Replace the items and the chosen index, in place. This posts nothing.
     ///
     /// A choice outside the new items is dropped. The selection moves to the
     /// choice, or to the first item without one.
@@ -114,13 +140,27 @@ where
         self.chosen.and_then(|index| self.items.get(index))
     }
 
-    /// Make the selected item the choice. Without items this does nothing.
-    #[command]
-    pub fn choose(&mut self, _c: &mut dyn Context) -> Result<()> {
-        if let Some(selected) = self.rows.selected_row() {
-            self.chosen = Some(selected);
+    /// Make the selected item the choice, and post its key to the host of the
+    /// selector.
+    #[command(enabled = "choose_status")]
+    pub fn choose(&mut self, c: &mut dyn Context) -> Result<()> {
+        let Some(key) = self.rows.selected() else {
+            return Ok(());
+        };
+        self.chosen = self.rows.selected_row();
+        match &self.on_choose {
+            Some(callback) => c.post(&callback.call(key.clone())),
+            None => Ok(()),
         }
-        Ok(())
+    }
+
+    /// Report that a selector without items has nothing to choose.
+    fn choose_status(&self, _ctx: &dyn ViewContext) -> Result<CommandStatus> {
+        Ok(if self.rows.is_empty() {
+            CommandStatus::Disabled("no row is selected".into())
+        } else {
+            CommandStatus::Enabled
+        })
     }
 
     /// Move the selection by a signed offset.
@@ -177,14 +217,14 @@ where
     T: ItemLabel + 'static,
 {
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
-        if let Event::Mouse(mouse) = event
-            && self.rows.press(ctx, mouse).is_some()
-        {
+        let Event::Mouse(mouse) = event else {
+            return Ok(EventOutcome::Ignore);
+        };
+        if self.rows.press(ctx, mouse).is_some() {
+            ctx.set_focus(ctx.node_id())?;
             self.choose(ctx)?;
         }
-        // Ignore so mouse bindings can also fire, for example to trigger
-        // effects.
-        Ok(EventOutcome::Ignore)
+        Ok(EventOutcome::from_handled(is_primary_click(*mouse)))
     }
 
     fn accepts_intent(&self, intent: Intent, _ctx: &dyn ViewContext) -> bool {
@@ -250,7 +290,13 @@ where
 
 #[cfg(test)]
 mod tests {
-    use canopy::CanopyBuilder;
+    use canopy::{
+        CanopyBuilder, TypedId,
+        geom::PointI32,
+        input::{key, mouse},
+        layout::{Direction, Layout, LayoutOverride},
+        testing::harness::Harness,
+    };
 
     use super::*;
 
@@ -285,6 +331,152 @@ mod tests {
             assert_eq!(selector.chosen_index(), Some(2));
             Ok(())
         })
+    }
+
+    /// Holds two selectors, and records what the first one posts.
+    #[derive(Default)]
+    struct Host {
+        /// Key of each choice.
+        chosen: Vec<String>,
+        /// Keys that the second command took.
+        replaced: Vec<String>,
+        /// How often a mouse binding on a selector ran.
+        clicks: usize,
+    }
+
+    #[derive_commands]
+    impl Host {
+        #[command]
+        fn choose(&mut self, key: String) {
+            self.chosen.push(key);
+        }
+
+        #[command]
+        fn replaced(&mut self, key: String) {
+            self.replaced.push(key);
+        }
+
+        #[command]
+        fn click(&mut self) {
+            self.clicks += 1;
+        }
+    }
+
+    impl Widget for Host {
+        fn layout(&self) -> Layout {
+            Layout::fill().direction(Direction::Column)
+        }
+
+        fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
+            let first = Selector::new(items()).with_on_choose(Self::callback_choose(ctx));
+            let second = Selector::new(vec!["Beside".to_owned()]);
+            for selector in [first, second] {
+                let selector = ctx.add_child(ctx.node_id(), selector)?;
+                let row = LayoutOverride::new().flex_horizontal(1).fixed_height(4);
+                ctx.set_layout_override(selector, row)?;
+            }
+            Ok(())
+        }
+    }
+
+    /// Return a host, rendered once, and its two selectors.
+    fn hosting() -> Result<(Harness, [TypedId<Selector<String>>; 2])> {
+        let mut harness = Harness::builder(Host::default())
+            .configure(|setup| setup.add_commands::<Host>())
+            .register::<Selector<String>>()
+            .script(
+                "clicks",
+                r#"canopy.bind({
+                    path = "selector",
+                    mouse = { "LeftDown", "RightDown" },
+                    description = "Click",
+                    action = command.host.click(),
+                })"#,
+            )
+            .size(20, 8)
+            .build()?;
+        harness.render()?;
+        let selectors: Vec<_> = harness.canopy.with_root_view(|ctx| {
+            let selectors = ctx.descendants::<Selector<String>>(ctx.root_id());
+            selectors.collect()
+        });
+        let selectors = selectors.try_into().expect("two selectors");
+        Ok((harness, selectors))
+    }
+
+    #[test]
+    fn a_click_chooses_once_and_reaches_no_binding() -> Result<()> {
+        let (mut harness, [first, second]) = hosting()?;
+        harness
+            .canopy
+            .with_root_context(|ctx| ctx.set_focus(second).map(drop))?;
+        harness.click_text("Option 2")?;
+        let focused = harness.canopy.with_root_view(|ctx| ctx.focused_node());
+        assert_eq!(focused, Some(first.into()), "a click takes the focus");
+        harness.click_text("Option 2")?;
+        harness.with_root_widget(|host: &mut Host| {
+            assert_eq!(host.chosen, ["Option 2", "Option 2"], "one for each click");
+        });
+
+        // The last line of the selector shows no item.
+        let mut below = mouse::MouseEvent {
+            action: mouse::Action::Down,
+            button: mouse::Button::Left,
+            modifiers: key::Empty,
+            location: PointI32 { x: 0, y: 3 },
+        };
+        harness.mouse(below)?;
+        harness.with_root_widget(|host: &mut Host| {
+            assert_eq!(host.chosen.len(), 2, "no item is there");
+            assert_eq!(host.clicks, 0, "the selector consumes each left press");
+        });
+        below.button = mouse::Button::Right;
+        harness.mouse(below)?;
+        harness.with_root_widget(|host: &mut Host| {
+            assert_eq!(host.clicks, 1, "another button is left to the bindings");
+        });
+        assert!(harness.canopy.notices().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_selector_posts_for_its_command_and_not_for_its_host() -> Result<()> {
+        let (mut harness, [first, _]) = hosting()?;
+        harness.with_root_widget_context(|_: &mut Host, ctx| {
+            ctx.with_widget_mut(first, |selector: &mut Selector<String>, ctx| {
+                selector.set_items(items(), Some(1));
+                selector.select_by(ctx, 1)
+            })
+        })?;
+        harness.with_root_widget(|host: &mut Host| {
+            assert!(host.chosen.is_empty(), "the host changed the selector");
+        });
+        let choose = |harness: &mut Harness| {
+            harness.canopy.with_context(first, |ctx| {
+                ctx.with_widget_mut(first, |selector: &mut Selector<String>, ctx| {
+                    selector.choose(ctx)
+                })
+            })
+        };
+        choose(&mut harness)?;
+        choose(&mut harness)?;
+        harness.with_root_widget_context(|host: &mut Host, ctx| {
+            assert_eq!(host.chosen, ["Option 3", "Option 3"]);
+            let replaced = Host::callback_replaced(ctx);
+            ctx.update(first, |selector: &mut Selector<String>| {
+                selector.set_on_choose(replaced);
+            })
+        })?;
+        choose(&mut harness)?;
+        harness.with_widget(first, |selector: &mut Selector<String>| {
+            selector.set_items(Vec::new(), None);
+        });
+        choose(&mut harness)?;
+        harness.with_root_widget(|host: &mut Host| {
+            assert_eq!(host.chosen.len(), 2, "a new callback replaces the old one");
+            assert_eq!(host.replaced, ["Option 3"], "no items, no event");
+        });
+        Ok(())
     }
 
     #[test]
@@ -356,7 +548,12 @@ mod tests {
             selector.select_by(ctx, 1)?;
             selector.select_first(ctx)?;
             selector.select_last(ctx)?;
-            selector.page(ctx, 1)
+            selector.page(ctx, 1)?;
+            assert_eq!(
+                selector.choose_status(ctx)?,
+                CommandStatus::Disabled("no row is selected".into())
+            );
+            Ok(())
         })?;
 
         assert_eq!(selector.selected_index(), None);
