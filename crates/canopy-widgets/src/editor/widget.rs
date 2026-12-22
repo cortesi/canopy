@@ -1455,6 +1455,11 @@ impl Editor {
     /// Return the number of search matches.
     #[command]
     pub fn search_matches(&self) -> usize {
+        // An edit drops the matches of a host at once, though the state goes
+        // with the next frame or search.
+        if self.search.has_moved(&self.buffer) {
+            return 0;
+        }
         self.search.match_count()
     }
 
@@ -1462,6 +1467,9 @@ impl Editor {
     /// @return The position, or 0 when there is no current match.
     #[command]
     pub fn search_position(&self) -> usize {
+        if self.search.has_moved(&self.buffer) {
+            return 0;
+        }
         self.search.current_index().map_or(0, |index| index + 1)
     }
 

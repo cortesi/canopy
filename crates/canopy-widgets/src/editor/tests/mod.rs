@@ -31,7 +31,7 @@ use crate::{
     regex_search::SearchQuery,
     scrollbar::ScrollbarGlyphs,
     text_buffer::{Selection, TextPosition, TextRange},
-    view_search::{self, Keep, Searchable},
+    view_search::{self, Keep, SearchStatus, Searchable},
 };
 
 /// Keys in Vim notation, and the application that runs them.
@@ -2420,6 +2420,20 @@ fn a_typed_edit_drops_the_matches_and_their_place() {
         (3, 0),
         "the edit dropped the current match"
     );
+}
+
+#[test]
+fn an_edit_drops_the_matches_from_the_status_at_once() {
+    let config = EditorConfig::new().with_wrap(WrapMode::None);
+    let mut harness = build_harness("target\ntarget", config, 24, 8);
+    run_search(&mut harness, |editor, ctx| {
+        editor.set_search(ctx, SearchQuery::literal("target"), Keep::Nothing)?;
+        let start = TextPosition::new(0, 0);
+        editor.replace_range(TextRange::new(start, start), "x");
+        // No frame has drawn the edit yet.
+        assert_eq!(editor.search_status(), SearchStatus::default());
+        Ok(())
+    });
 }
 
 #[test]

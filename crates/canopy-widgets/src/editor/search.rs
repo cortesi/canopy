@@ -213,6 +213,12 @@ impl SearchState {
         self.current = from.and_then(|from| self.first_at_or_after(from));
     }
 
+    /// Return whether an edit of `buffer` has moved installed matches, which
+    /// the next [`Self::update`] drops.
+    pub fn has_moved(&self, buffer: &TextBuffer) -> bool {
+        self.source == Source::Installed && self.revision != buffer.revision()
+    }
+
     /// Return the number of matches.
     pub fn match_count(&self) -> usize {
         self.matches.len()
