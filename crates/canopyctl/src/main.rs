@@ -44,8 +44,9 @@ use crate::{
     term::{Read, TermRequest},
 };
 
-/// How long a hosted app may take to serve automation, builds included: the
-/// wait of the `launch` tool, and the default of `run --ready-timeout`.
+/// How long an app may take to serve automation, builds included: the wait of
+/// the `launch` tool and of a headless start, and the default of
+/// `run --ready-timeout`.
 const READY_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Top-level CLI arguments.

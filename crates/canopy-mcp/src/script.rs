@@ -64,6 +64,14 @@ impl ScriptEvalRequest {
             screen: None,
         }
     }
+
+    /// Return the time limit of the evaluation, or `None` without one. A
+    /// `timeout_ms` of zero sets no limit.
+    pub fn timeout(&self) -> Option<Duration> {
+        self.timeout_ms
+            .filter(|timeout| *timeout > 0)
+            .map(Duration::from_millis)
+    }
 }
 
 /// Optional dimensions for bootstrap replay preflight.
@@ -818,8 +826,8 @@ fn build_headless(
 /// Build the runtime request for a script request's source and timeout.
 fn eval_request(request: &ScriptEvalRequest) -> EvalRequest {
     let eval = EvalRequest::new(request.source.clone());
-    match request.timeout_ms.filter(|timeout| *timeout > 0) {
-        Some(timeout) => eval.timeout(Duration::from_millis(timeout)),
+    match request.timeout() {
+        Some(timeout) => eval.timeout(timeout),
         None => eval,
     }
 }
