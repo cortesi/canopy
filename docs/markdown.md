@@ -17,12 +17,16 @@ Registration binds no keys. The reader's keys are a Luau script, which a host's
 configuration runs with `markdown.default_bindings()`, or replaces with keymaps
 of its own. The script is `crates/canopy-markdown/src/widget/bindings.luau`, and
 it lists every key that this document names. It also runs
-`table_view.default_bindings()`, which binds the keys of a table inspector: a
-host that writes its own keymaps calls that script too, as does a host that
-mounts a TableView on its own. The other keys of an inspector, apart from its `y`
-and its copy menu, belong to its framework group, and bind at registration.
-`ready()` reports whether the active view has caught up with accepted input,
-geometry, and search. The outgoing view remains usable during preparation.
+`table_view.default_bindings()`, which binds the keys of every TableView, in an
+inspector or on its own. A host that writes its own keymaps calls that script
+itself, and calls it before it binds a key of an inspector: at a table, the later
+of the two bindings wins. For the same reason, a host that runs
+`markdown.default_bindings()` does not run the table's script again, which would
+take `y` from the inspector's copy menu. The other keys of an inspector, apart
+from its `y` and its copy menu, belong to its framework group, and bind at
+registration. `ready()` reports whether the active view has caught up with
+accepted input, geometry, and search. The outgoing view remains usable during
+preparation.
 
 Create one `MarkdownExecutor` per host and clone it into the `MarkdownOptions` of
 all readers. The default options create a service for a single reader. Inspectors
