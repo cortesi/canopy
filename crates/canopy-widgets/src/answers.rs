@@ -358,9 +358,13 @@ impl Register for Answers {
         // click beside them gives nothing.
         setup
             .keys(Self::BINDINGS, "**/answers/**/button/**/")
-            .key("Enter", "Give the focused answer", Button::call_press())
-            .key("Space", "Give the focused answer", Button::call_press())
-            .mouse("LeftDown", "Give the answer clicked", Button::call_press())
+            .key("Enter", "Give the focused answer", Button::call_activate())
+            .key("Space", "Give the focused answer", Button::call_activate())
+            .mouse(
+                "LeftDown",
+                "Give the answer clicked",
+                Button::call_activate(),
+            )
             .bind()?;
         setup
             .keys(Self::BINDINGS, "**/answers/**/")

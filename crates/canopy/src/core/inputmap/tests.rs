@@ -752,7 +752,7 @@ fn a_mouse_binding_takes_either_phase() -> Result<()> {
         &mut map,
         Mouse::parse_spec("LeftDown").unwrap(),
         options,
-        command("button::press"),
+        command("button::activate"),
     )?;
     assert_eq!(
         map.binding(id).unwrap().phase,

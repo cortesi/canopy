@@ -194,12 +194,12 @@ fn a_disabled_mouse_binding_is_left_out() {
     let mut click = mouse_binding(1, "LeftDown", "Activate");
     click.command = Some(BindingCommand {
         call: CommandCall {
-            id: CommandId("button::press"),
+            id: CommandId("button::activate"),
             args: CommandArgs::default(),
             target: None,
         },
         availability: Some(CommandAvailability {
-            spec: crate::Button::spec_press(),
+            spec: crate::Button::spec_activate(),
             resolution: None,
             status: Some(CommandStatus::Disabled("nothing selected".into())),
             missing_requirements: Vec::new(),
@@ -559,7 +559,7 @@ fn command_help_lists_only_commands_that_can_run() {
             target: Some(CommandTarget::Focus),
         },
         availability: Some(CommandAvailability {
-            spec: crate::Button::spec_press(),
+            spec: crate::Button::spec_activate(),
             resolution: None,
             status: Some(CommandStatus::Disabled("no selection".into())),
             missing_requirements: vec![CommandRequirement::Mouse],
@@ -844,7 +844,7 @@ fn the_index_leaves_out_what_the_list_leaves_out() {
             target: None,
         },
         availability: Some(CommandAvailability {
-            spec: crate::Button::spec_press(),
+            spec: crate::Button::spec_activate(),
             resolution: None,
             status: Some(CommandStatus::Disabled("no selection".into())),
             missing_requirements: Vec::new(),

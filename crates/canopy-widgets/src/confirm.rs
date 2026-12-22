@@ -1404,7 +1404,7 @@ mod tests {
 
         // The reason stays reachable, and declining still works.
         let status = harness.canopy.with_root_view(|ctx| {
-            ctx.command_status(&Button::call_press().with_target(CommandTarget::Exact(yes)))
+            ctx.command_status(&Button::call_activate().with_target(CommandTarget::Exact(yes)))
         })?;
         assert!(matches!(status, CommandStatus::Disabled(_)), "{status:?}");
         let status = on_dialog(&mut harness, |confirm, ctx| confirm.answer_status(ctx, 0))??;
@@ -1506,7 +1506,7 @@ mod tests {
         let yes = answer_node(&mut harness, 0)?;
         let status = |harness: &Harness| {
             harness.canopy.with_root_view(|ctx| {
-                ctx.command_status(&Button::call_press().with_target(CommandTarget::Exact(yes)))
+                ctx.command_status(&Button::call_activate().with_target(CommandTarget::Exact(yes)))
             })
         };
         assert!(

@@ -117,17 +117,17 @@ mod tests {
             )
         })?;
         canopy.with_root_context(|ctx| {
-            ctx.dispatch_exact(button, &Button::call_press())?;
+            ctx.dispatch_exact(button, &Button::call_activate())?;
             Ok(())
         })?;
         let extra = insert_owner(&mut canopy, app, first, second)?;
         canopy.with_root_context(|ctx| {
-            ctx.dispatch_exact(button, &Button::call_press())?;
+            ctx.dispatch_exact(button, &Button::call_activate())?;
             ctx.detach(button)?;
             ctx.attach(second, button)?;
             // The button is active while its containing owner checks
             // eligibility.
-            ctx.dispatch_exact(button, &Button::call_press())?;
+            ctx.dispatch_exact(button, &Button::call_activate())?;
             Ok(())
         })?;
         canopy.with_root_view(|ctx| {

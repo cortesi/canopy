@@ -30,7 +30,7 @@ canopy.keymap({
         key = { "Enter", "Space" },
         mouse = "LeftDown",
         description = "Activate the button",
-        action = command.button.press(),
+        action = command.button.activate(),
     },
 })
 "#;
@@ -82,16 +82,16 @@ impl ButtonLook {
 
 /// Button widget that runs a command when it is activated.
 ///
-/// Activation is the `button::press` command, which a click, `Enter`, or
+/// Activation is the `button::activate` command, which a click, `Enter`, or
 /// `Space` reaches through ordinary bindings. Install them with
-/// [`Register::register`] and `button.default_bindings()`, or bind `press`
+/// [`Register::register`] and `button.default_bindings()`, or bind `activate`
 /// however an application prefers. A modal that admits only its own framework
 /// group must bind activation in that group.
 ///
 /// The button posts its action with `Context::post`, so the action runs once
-/// the press has returned. It can then close a modal around the button, or
+/// that command has returned. It can then close a modal around the button, or
 /// remove the button. User activation of a disabled action is consumed without
-/// posting. Calling [`Button::press`] directly posts the action as well: the
+/// posting. Calling [`Button::activate`] directly posts the action as well: the
 /// action's errors surface when the outermost dispatch completes, not from the
 /// call.
 ///
@@ -186,16 +186,16 @@ impl Button {
         )
     }
 
-    /// Trigger the button action.
-    #[command(enabled = "press_status")]
-    pub fn press(&mut self, ctx: &mut dyn Context) -> Result<()> {
+    /// Activate the button: post its action.
+    #[command(enabled = "activate_status")]
+    pub fn activate(&mut self, ctx: &mut dyn Context) -> Result<()> {
         let Some(command) = self.command.as_ref() else {
             return Ok(());
         };
         // A click puts focus on the button first. The action runs after the
-        // press returns, and can move focus itself, so it keeps the last word.
-        // A direct or keyboard call has no pointer to follow and leaves focus
-        // alone.
+        // command returns, and can move focus itself, so it keeps the last
+        // word. A direct or keyboard call has no pointer to follow and leaves
+        // focus alone.
         if ctx.current_mouse_event().is_some() {
             ctx.set_focus(ctx.node_id())?;
         }
@@ -204,10 +204,10 @@ impl Button {
 
     /// Report the configured action's eligibility as this command's own.
     ///
-    /// Discovery describes `press`, not the action behind it, so a disabled
-    /// action must disable the command that runs it. A button with no action
-    /// presses as a no-op and stays enabled.
-    fn press_status(&self, ctx: &dyn ViewContext) -> Result<CommandStatus> {
+    /// Discovery describes `activate`, not the action behind it, so a disabled
+    /// action must disable the command that runs it. The command of a button
+    /// with no action does nothing and stays enabled.
+    fn activate_status(&self, ctx: &dyn ViewContext) -> Result<CommandStatus> {
         Ok(self.command_status(ctx)?.unwrap_or(CommandStatus::Enabled))
     }
 
@@ -794,12 +794,12 @@ mod tests {
         harness.mouse(press_at(location))?;
         harness.with_root_widget(|owner: &mut ActionOwner| assert_eq!(owner.activations, 1));
 
-        // A direct call posts the action, so the press itself succeeds, and
+        // A direct call posts the action, so the call itself succeeds, and
         // the reason arrives when the boundary around the call completes.
         let button = the_button(&harness);
         let result = harness.canopy.with_context(button, |ctx| {
             ctx.with_widget_mut(button, |button: &mut Button, ctx| {
-                assert!(button.press(ctx).is_ok(), "the press only posts");
+                assert!(button.activate(ctx).is_ok(), "the call only posts");
                 Ok(())
             })
         });
@@ -925,6 +925,8 @@ mod tests {
         harness.with_root_widget(|owner: &mut ActionOwner| {
             assert_eq!(owner.activations, 3, "Enter and Space activate the focus");
         });
+        harness.script("button.activate()")?;
+        harness.with_root_widget(|owner: &mut ActionOwner| assert_eq!(owner.activations, 4));
         Ok(())
     }
 
@@ -945,7 +947,7 @@ mod tests {
     }
 
     #[test]
-    fn a_button_without_an_action_stays_out_of_traversal_and_presses_as_a_no_op() -> Result<()> {
+    fn a_button_without_an_action_stays_out_of_traversal_and_activates_as_a_no_op() -> Result<()> {
         let mut harness = activating(Decorative, 20, 5)?;
         let button = the_button(&harness);
         harness
@@ -956,10 +958,10 @@ mod tests {
             Some(button),
             "a decorative button is not a focus stop"
         );
-        // Pressing it anyway does nothing and reports nothing.
+        // Activating it anyway does nothing and reports nothing.
         harness.mouse(press_at(origin(&harness, button)))?;
         harness.canopy.with_context(button, |ctx| {
-            ctx.with_widget_mut(button, |button: &mut Button, ctx| button.press(ctx))
+            ctx.with_widget_mut(button, |button: &mut Button, ctx| button.activate(ctx))
         })
     }
 
@@ -1169,9 +1171,9 @@ mod tests {
             // same three inputs, on a path of the dialog's own.
             setup
                 .keys(GUARDED, "**/dialog/**/")
-                .key("Enter", "Activate", Button::call_press())
-                .key("Space", "Activate", Button::call_press())
-                .mouse("LeftDown", "Activate", Button::call_press())
+                .key("Enter", "Activate", Button::call_activate())
+                .key("Space", "Activate", Button::call_activate())
+                .mouse("LeftDown", "Activate", Button::call_activate())
                 .bind()
         }
     }

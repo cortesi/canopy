@@ -72,7 +72,7 @@ mod tests {
                 Ok((dialog, button))
             })?;
             let outcome = canopy.with_context(button, |ctx| {
-                ctx.dispatch_exact(button, &Button::call_press())?;
+                ctx.dispatch_exact(button, &Button::call_activate())?;
                 Ok(())
             });
             assert_eq!(outcome.is_err(), fail);

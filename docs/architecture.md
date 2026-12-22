@@ -1074,8 +1074,8 @@ rendered frame, and the route trace records the reason. An invoked command's own
 failure, or an opaque script callback's, consumes the input and becomes a
 notice, unless it is fatal; see [Notices](#notices).
 
-Widget activation is a command like any other. `Button::press` runs the action a
-button was built with, and `button.default_bindings()` binds unmodified
+Widget activation is a command like any other. `Button::activate` posts the
+action of the button, and `button.default_bindings()` binds unmodified
 `LeftDown`, `Enter`, and `Space` to it under `**/button/**/`, so a click
 anywhere on a button resolves to it. The records are
 ordinary application bindings that a configuration can replace or unbind.

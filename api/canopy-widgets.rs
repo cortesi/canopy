@@ -512,16 +512,16 @@ impl BoxGlyphs {
 
 /// Button widget that runs a command when it is activated.
 ///
-/// Activation is the `button::press` command, which a click, `Enter`, or
+/// Activation is the `button::activate` command, which a click, `Enter`, or
 /// `Space` reaches through ordinary bindings. Install them with
-/// [`Register::register`] and `button.default_bindings()`, or bind `press`
+/// [`Register::register`] and `button.default_bindings()`, or bind `activate`
 /// however an application prefers. A modal that admits only its own framework
 /// group must bind activation in that group.
 ///
 /// The button posts its action with `Context::post`, so the action runs once
-/// the press has returned. It can then close a modal around the button, or
+/// that command has returned. It can then close a modal around the button, or
 /// remove the button. User activation of a disabled action is consumed without
-/// posting. Calling [`Button::press`] directly posts the action as well: the
+/// posting. Calling [`Button::activate`] directly posts the action as well: the
 /// action's errors surface when the outermost dispatch completes, not from the
 /// call.
 ///
@@ -535,22 +535,11 @@ impl BoxGlyphs {
 pub struct Button {/* private fields */}
 
 impl Button {
-    /// Build a positional call with typed user arguments.
-    pub fn call_press() -> CommandCall;
+    /// Activate the button: post its action.
+    pub fn activate(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_press(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Return the command spec for this command.
-    pub fn spec_press() -> &'static CommandSpec;
-}
-
-impl Button {
     /// Construct a new button with a label.
     pub fn new(label: impl Into<String>) -> Self;
-
-    /// Trigger the button action.
-    pub fn press(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Set whether the button is active.
     pub fn set_active(&mut self, active: bool);
@@ -589,6 +578,17 @@ impl Button {
     /// Build a button that draws in `look`.
     #[must_use]
     pub fn with_look(self, look: ButtonLook) -> Self;
+}
+
+impl Button {
+    /// Build a positional call with typed user arguments.
+    pub fn call_activate() -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_activate(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Return the command spec for this command.
+    pub fn spec_activate() -> &'static CommandSpec;
 }
 
 impl CommandNode for Button {}
