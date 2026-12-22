@@ -198,7 +198,14 @@ follow anything.
 The built-in search field matches case-sensitive literal text. A host with its
 own search field, such as fh, sets `external_search` and calls
 `set_search(query, regex)`: `true` matches a smart-case regular expression, and
-`false` a case-sensitive literal. Rendered searches readable text, including
+`false` a case-sensitive literal. Both run as a `SearchQuery` of
+`canopy_widgets::regex_search`, the one engine that the editor, the diff view,
+the table reader, and a file search can share, so one query finds the same text
+in each. A match lies in one line. A query that does not compile, is longer than
+4096 bytes, or has a line break finds nothing, and `search_error` gives the
+reason in one line.
+
+Rendered searches readable text, including
 omitted code and table cells; Source searches raw Markdown. Rendered search
 follows the conventions of `canopy_widgets::view_search`, as the editor and the
 diff view do: when a new query's matches publish, the first match at or below

@@ -2,7 +2,7 @@ use canopy::{style::PartialStyle, testing::harness::Harness};
 
 use super::*;
 use crate::{
-    regex_search::{cell_matches, smart_matcher},
+    regex_search::{CompiledQuery, SearchQuery, cell_matches},
     table::{TableColumn, TableRow},
 };
 
@@ -45,10 +45,18 @@ fn with<R>(h: &mut Harness, f: impl FnOnce(&mut TableReader, &mut dyn Context) -
         .unwrap()
 }
 
+/// The matches of `pattern` in the cells of `data`.
+fn found(pattern: &str, data: &TableData) -> Vec<CellRange> {
+    cell_matches(
+        &CompiledQuery::new(&SearchQuery::regex(pattern)).unwrap(),
+        data,
+    )
+}
+
 /// Install the matches of `pattern`.
 fn search(h: &mut Harness, pattern: &str) {
     with(h, |reader, ctx| {
-        let matches = cell_matches(&smart_matcher(pattern).unwrap(), reader.data());
+        let matches = found(pattern, reader.data());
         reader.set_matches(ctx, matches);
     });
     h.render().unwrap();
@@ -201,7 +209,7 @@ fn a_search_before_layout_keeps_the_columns_that_fit() {
     // shows a new table and runs its held query at once.
     let mut h = harness(data(&["Key", "Value", "Notes"], 30), 60, 8);
     with(&mut h, |reader, ctx| {
-        let matches = cell_matches(&smart_matcher("Notes20").unwrap(), reader.data());
+        let matches = found("Notes20", reader.data());
         reader.set_matches(ctx, matches);
     });
     h.render().unwrap();
@@ -243,8 +251,7 @@ fn a_reload_keeps_the_current_match_and_the_view() {
     let next = data(&["Key", "Value"], 61);
     with(&mut h, |reader, _| {
         reader.set_data(next.clone());
-        let found = cell_matches(&smart_matcher("Value1").unwrap(), &next);
-        reader.restore_matches(found, current.as_ref());
+        reader.restore_matches(found("Value1", &next), current.as_ref());
     });
     h.render().unwrap();
     let (position, scroll) = with(&mut h, |reader, ctx| {
@@ -253,8 +260,7 @@ fn a_reload_keeps_the_current_match_and_the_view() {
     assert_eq!((position, scroll), (5, offset));
     // With none current before, none is after.
     with(&mut h, |reader, _| {
-        let found = cell_matches(&smart_matcher("Value1").unwrap(), &next);
-        reader.restore_matches(found, None);
+        reader.restore_matches(found("Value1", &next), None);
     });
     assert_eq!(with(&mut h, |reader, _| reader.search_position()), 0);
 }

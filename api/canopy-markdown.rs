@@ -35,6 +35,7 @@ use canopy_widgets::{
     editor::{EditorConfig, LineNumbers, TextPosition, TextRange, WrapMode},
     image::RgbaImage,
     mosaic::Tier,
+    regex_search::{CompiledQuery, SearchQuery},
     table::PreparedTable,
 };
 use canopy_xmark::BlockQuoteKind;
@@ -455,7 +456,9 @@ impl Markdown {
     /// for `Interact`, it changes nothing.
     pub fn set_mode(&mut self, ctx: &mut dyn Context, mode: Mode) -> canopy::error::Result<()>;
 
-    /// Retain a literal or fh-compatible smart-case regex query.
+    /// Retain a literal or fh-compatible smart-case regex query. One that
+    /// cannot run finds nothing, and [`Self::search_error`] says why once the
+    /// reader has tried it.
     ///
     /// Once the Rendered matches publish, the first match at or below the
     /// top of the view becomes current and the reader reveals it, as a text
@@ -1039,10 +1042,6 @@ pub struct MarkdownOptions {
     pub cache_limit: usize,
     /// Maximum automatic highlighting per source document.
     pub syntax_limit: usize,
-    /// Maximum retained search results.
-    pub search_limit: usize,
-    /// Maximum query length, in bytes.
-    pub query_limit: usize,
     /// Maximum copies in preparation and followed links awaiting a reply,
     /// together.
     pub action_limit: usize,
@@ -1829,7 +1828,7 @@ pub mod executor {
         pub query: SearchQuery,
         /// Owner query generation used to reject obsolete results.
         pub generation: u64,
-        /// Bounds on query compilation, scan bytes, and stored matches.
+        /// Bounds on scanned bytes and stored matches.
         pub limits: SearchLimits,
     }
 
@@ -2210,15 +2209,8 @@ pub mod presentation {
 
 pub mod search {
     //! Bounded literal and regex queries.
-    //! Bounded, line-local matching shared by source and readable projections.
-
-    /// A compiled line-local matcher reusable across source revisions.
-    pub struct CompiledQuery {/* private fields */}
-
-    impl CompiledQuery {
-        /// Compile one bounded query; reject multiline text and invalid regex.
-        pub fn new(query: &SearchQuery, limits: &SearchLimits) -> Result<Self, SearchError>;
-    }
+    //! Bounded scans for the matches of a query, shared by source and readable
+    //! projections.
 
     /// The readable location containing one search match.
     #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2253,27 +2245,9 @@ pub mod search {
         },
     }
 
-    /// Case sensitivity shared by Source and Rendered search.
-    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-    pub enum SearchCase {
-        /// Match case exactly.
-        #[default]
-        Sensitive,
-        /// Ignore letter case.
-        Insensitive,
-        /// Match case only when the expression contains literal uppercase letters.
-        Smart,
-    }
-
-    /// A query validation, compilation, or matching diagnostic.
-    #[derive(Clone, Debug, Display, Eq, Error, PartialEq)]
-    pub struct SearchError(pub String);
-
-    /// Bounds on query compilation, scanned bytes, and result storage.
+    /// Bounds on scanned bytes and result storage.
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
     pub struct SearchLimits {
-        /// Maximum UTF-8 query size before compilation.
-        pub max_query_bytes: usize,
         /// Maximum stored match records; covered matches are still counted.
         pub max_matches: usize,
         /// Maximum source or readable bytes examined in this run.
@@ -2291,27 +2265,6 @@ pub mod search {
         pub range: Range<usize>,
         /// Zero-based character columns within the matched line.
         pub char_range: Range<usize>,
-    }
-
-    /// How a query interprets its text.
-    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-    pub enum SearchMode {
-        /// Match the query as literal text.
-        #[default]
-        Literal,
-        /// Use the same ripgrep regular-expression syntax as fh.
-        Regex,
-    }
-
-    /// A retained query with explicit matching semantics.
-    #[derive(Clone, Debug, Default, Eq, PartialEq)]
-    pub struct SearchQuery {
-        /// Readable text, excluding generated terminal decoration.
-        pub text: String,
-        /// Literal or regular-expression matching.
-        pub mode: SearchMode,
-        /// Explicit case-sensitivity policy.
-        pub case: SearchCase,
     }
 
     /// Revision-addressed results with explicit coverage and storage bounds.
@@ -2489,15 +2442,15 @@ pub mod source_view {
         /// Return the displayed epoch.
         pub fn epoch(&self) -> u64;
 
-        /// Prepare bounded matching over raw source lines, independent of
-        /// rendering.
+        /// Find the matches of `query` in the raw lines of `source`, within
+        /// `limits`, independent of rendering.
         pub fn find_matches(
             epoch: u64,
             revision: u64,
             source: &str,
-            query: &SearchQuery,
+            query: &CompiledQuery,
             limits: &SearchLimits,
-        ) -> Result<SourceMatches, SourceError>;
+        ) -> SourceMatches;
 
         /// Mount already prepared data without scanning its text.
         pub fn from_prepared(prepared: PreparedSource) -> Self;
@@ -2642,10 +2595,6 @@ pub mod source_view {
         InvalidRange,
         /// Exact output would exceed its configured byte budget.
         OutputLimit,
-        /// The query exceeds its configured byte budget.
-        QueryLimit,
-        /// A regular expression failed to compile or match.
-        Regex(String),
     }
 
     /// A bounded match window over a specific immutable revision.

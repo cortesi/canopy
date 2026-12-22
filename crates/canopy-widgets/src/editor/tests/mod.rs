@@ -28,7 +28,7 @@ use crate::{
     click::DEFAULT_THRESHOLD,
     editor::{EditMode, EditorConfig, Interaction, LineNumbers, MARK_STYLE, WrapMode},
     highlight::{HighlightSpan, Highlighter},
-    regex_search::{match_ranges, smart_matcher},
+    regex_search::{CompiledQuery, SearchQuery, match_ranges},
     scrollbar::ScrollbarGlyphs,
     text_buffer::{Selection, TextPosition, TextRange},
     view_search,
@@ -2381,7 +2381,8 @@ fn restored_matches_keep_the_view_and_the_current_match() {
         .with_interaction(Interaction::Display)
         .with_wrap(WrapMode::None);
     let mut harness = build_harness(&text, config, 24, 8);
-    let found = |text: &str| match_ranges(&smart_matcher("target").unwrap(), text);
+    let query = CompiledQuery::new(&SearchQuery::regex("target")).unwrap();
+    let found = |text: &str| match_ranges(&query, text);
     let (_, position, top) = run_search(&mut harness, |editor, ctx| {
         editor.set_matches(ctx, found(&text));
         editor.search_next(ctx, 20);

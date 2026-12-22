@@ -28,6 +28,7 @@ use canopy::{
 use canopy_widgets::{
     Container, TableView, Text,
     editor::{LineNumbers, WrapMode},
+    regex_search::SearchQuery,
     table::{CellKey, PreparedTable, TableEvent, TableOverlay, TableViewOptions},
 };
 
@@ -36,7 +37,7 @@ use crate::{
     document::ParseLimits,
     executor::{MarkdownExecutor, PreparedView, SearchOutput, WorkHandle, WorkRequest, WorkSearch},
     presentation::GeometryKey,
-    search::{SearchLimits, SearchQuery},
+    search::SearchLimits,
     source_store::{SourceSnapshot, SourceStore},
     source_view::{MarkdownSource, SourceAnchor, SourceOptions},
     widget::invalid,
@@ -699,10 +700,7 @@ impl MarkdownInspector {
             PromptKind::Search => {
                 if self.source_reader().is_some() {
                     self.search = Search::Running(WorkSearch {
-                        query: SearchQuery {
-                            text: prompt.value.clone(),
-                            ..SearchQuery::default()
-                        },
+                        query: SearchQuery::literal(prompt.value.clone()),
                         generation: self.generation + 1,
                         limits: SearchLimits::default(),
                     });

@@ -31,6 +31,7 @@ use canopy_widgets::{
     Confirm, Container, Editor, SearchBar, TableView, copied_notice,
     editor::{LineNumbers, WrapMode},
     mosaic::{Tier, tier_for},
+    regex_search::SearchQuery,
     scrollbar::Scrollbar,
     table::{self, CellKey, PreparedTable, TableLayoutOptions, TableOverlay},
     view_search,
@@ -55,7 +56,7 @@ use crate::{
     },
     inspector::{Inspector, InspectorContent, InspectorEvent, InspectorHandle, InspectorOptions},
     presentation::GeometryKey,
-    search::{SearchAddress, SearchCase, SearchLimits, SearchMatch, SearchMode, SearchQuery},
+    search::{SearchAddress, SearchLimits, SearchMatch},
     source_store::{Lifecycle, SourceSnapshot, SourceStore},
     source_view::{MarkdownSource, SourceAnchor, SourceOptions},
     surface::{Focus, Interaction, Pending, PendingMark, RenderedSurface, SurfaceState, at_tail},
@@ -1220,7 +1221,9 @@ impl Markdown {
         self.restoring = true;
         Ok(())
     }
-    /// Retain a literal or fh-compatible smart-case regex query.
+    /// Retain a literal or fh-compatible smart-case regex query. One that
+    /// cannot run finds nothing, and [`Self::search_error`] says why once the
+    /// reader has tried it.
     ///
     /// Once the Rendered matches publish, the first match at or below the
     /// top of the view becomes current and the reader reveals it, as a text
@@ -1229,21 +1232,10 @@ impl Markdown {
     /// match is current until the next step, except the one that a kept
     /// position names.
     pub fn set_search(&mut self, ctx: &mut dyn Context, query: String, regex: bool) -> Result<()> {
-        if query.len() > self.options.query_limit {
-            return Err(invalid("Search query exceeds the configured limit"));
-        }
-        self.query = SearchQuery {
-            text: query,
-            mode: if regex {
-                SearchMode::Regex
-            } else {
-                SearchMode::Literal
-            },
-            case: if regex {
-                SearchCase::Smart
-            } else {
-                SearchCase::Sensitive
-            },
+        self.query = if regex {
+            SearchQuery::regex(query)
+        } else {
+            SearchQuery::literal(query)
         };
         self.matches.requery();
         self.query_generation += 1;
@@ -2234,9 +2226,8 @@ impl Markdown {
             query: self.query.clone(),
             generation: self.query_generation,
             limits: SearchLimits {
-                max_query_bytes: self.options.query_limit,
-                max_matches: self.options.search_limit,
                 max_scan_bytes: self.options.source_limit,
+                ..SearchLimits::default()
             },
         });
         let previous_source = self

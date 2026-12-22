@@ -11,7 +11,7 @@ conformance. The enabled parser extensions are explicit in source.
 | [document.rs](../src/document.rs) | Independent readable-text and exact-source goldens cover entities, emphasis, CRLF, headings, images with destinations, and partial readable copy. Table fixtures cover escaped pipes, inline code, missing cells, excess cells, and literal Receiving tails. Code fixtures check closure, normalized payload, and atomic copy. |
 | [document.rs](../src/document.rs) | Reference fixtures cover delayed admission, titles, duplicate definitions, and stable table keys after admission. Identity fixtures cover growth, reclassification, and IDs consumed by rejected results. Limit fixtures check fallback and adjacent boundary values without losing accepted source. URL, heading, HTML, quote, list, and rule fixtures check explicit semantic and source-span contracts. |
 | [source_store.rs](../src/source_store.rs) | Exact immutable snapshots, all-or-nothing append limits, epoch replacement, and iterative flatten/reclamation of 50,000 chunks. |
-| [search.rs](../src/search.rs) | Shared literal/regex smart case, Unicode columns, skipped zero-width matches, invalid/multiline patterns, scan/result bounds, cell/code addressing, and exact original SourceCard byte ranges. |
+| [search.rs](../src/search.rs) | Both views find what `canopy_widgets::regex_search` finds in the same text, over one table of literal and regex queries, cases, CRLF lines, zero-width matches, and wide and combining characters. Other tests cover the whole lines of a scan budget, result bounds, cell/code addressing, and exact original SourceCard byte ranges. |
 
 The streaming test
 `short_fixtures_all_utf8_splits_and_codepoint_appends_finish_like_static` uses eight short

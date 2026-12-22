@@ -18,12 +18,13 @@ use std::{
 };
 
 use canopy::runtime::NodeWakeHandle;
+use canopy_widgets::regex_search::{CompiledQuery, SearchQuery};
 
 use crate::{
     ViewType,
     document::{DocumentSnapshot, ObjectKind, ParseLimits, ReadingRange, parse_document},
     presentation::{GeometryKey, PresentationSnapshot, Supplied},
-    search::{CompiledQuery, SearchLimits, SearchQuery, SearchResults, search_document},
+    search::{SearchLimits, SearchResults, search_document},
     source_store::SourceSnapshot,
     source_view::{MarkdownSource, PreparedSource, SourceMatches, SourceOptions},
 };
@@ -88,8 +89,21 @@ pub struct WorkSearch {
     pub query: SearchQuery,
     /// Owner query generation used to reject obsolete results.
     pub generation: u64,
-    /// Bounds on query compilation, scan bytes, and stored matches.
+    /// Bounds on scanned bytes and stored matches.
     pub limits: SearchLimits,
+}
+
+impl WorkSearch {
+    /// Compile the query, and return what `scan` finds with it, or why it
+    /// cannot run.
+    fn run(
+        &self,
+        scan: impl FnOnce(&CompiledQuery) -> SearchOutput,
+    ) -> Result<SearchOutput, String> {
+        CompiledQuery::new(&self.query)
+            .map(|query| scan(&query))
+            .map_err(|error| error.to_string())
+    }
 }
 
 #[derive(Debug)]
@@ -1157,15 +1171,15 @@ fn prepare(shared: &Shared, id: u64, request: WorkRequest) -> Result<PreparedWor
                 return Err(WorkError::Cancelled);
             }
             let search = request.search.map(|search| {
-                MarkdownSource::find_matches(
-                    request.source.epoch,
-                    request.source.revision,
-                    &request.source.text(),
-                    &search.query,
-                    &search.limits,
-                )
-                .map(SearchOutput::Source)
-                .map_err(|error| error.to_string())
+                search.run(|query| {
+                    SearchOutput::Source(MarkdownSource::find_matches(
+                        request.source.epoch,
+                        request.source.revision,
+                        &request.source.text(),
+                        query,
+                        &search.limits,
+                    ))
+                })
             });
             if shared.cancelled(id) {
                 return Err(WorkError::Cancelled);
@@ -1207,16 +1221,14 @@ fn prepare(shared: &Shared, id: u64, request: WorkRequest) -> Result<PreparedWor
                 return Err(WorkError::Cancelled);
             }
             let search = request.search.map(|search| {
-                CompiledQuery::new(&search.query, &search.limits)
-                    .map(|query| {
-                        SearchOutput::Rendered(search_document(
-                            &document,
-                            &query,
-                            search.generation,
-                            &search.limits,
-                        ))
-                    })
-                    .map_err(|error| error.to_string())
+                search.run(|query| {
+                    SearchOutput::Rendered(search_document(
+                        &document,
+                        query,
+                        search.generation,
+                        &search.limits,
+                    ))
+                })
             });
             if shared.cancelled(id) {
                 return Err(WorkError::Cancelled);
@@ -1618,10 +1630,7 @@ mod tests {
         let handle = executor.register(None).unwrap();
         let mut work = request(1);
         work.search = Some(WorkSearch {
-            query: SearchQuery {
-                text: "é".into(),
-                ..SearchQuery::default()
-            },
+            query: SearchQuery::literal("é"),
             generation: 9,
             limits: SearchLimits::default(),
         });

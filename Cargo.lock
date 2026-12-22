@@ -411,8 +411,6 @@ dependencies = [
  "canopy",
  "canopy-widgets",
  "canopy-xmark",
- "grep-matcher",
- "grep-regex",
  "proptest",
  "unicode-segmentation",
  "url",

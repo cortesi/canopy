@@ -13,6 +13,7 @@
 
 use std::{
     borrow::{Borrow, Cow},
+    error::Error,
     fmt::{Debug, Display},
     hash::Hash,
     ops::Range,
@@ -6208,7 +6209,7 @@ pub mod paged {
     }
 
     /// A reply violated the bounded, unique-key page contract.
-    #[derive(Clone, Copy, Debug, Display, Eq, PartialEq, std::error::Error)]
+    #[derive(Clone, Copy, Debug, Display, Eq, Error, PartialEq)]
     pub enum PageError {
         /// A page contained more items than its request permitted.
         TooLarge,
@@ -6400,41 +6401,130 @@ pub mod paged {
 }
 
 pub mod regex_search {
-    //! Regular expressions that match text as ripgrep does, and the ranges that
-    //! they highlight.
+    //! One engine that finds a query in text as ripgrep does, and the ranges that
+    //! its matches highlight.
     //!
-    //! An application that searches files or documents with a typed expression,
-    //! and then highlights what it found in an [`Editor`](crate::Editor)
-    //! or a [`DiffView`](crate::DiffView), compiles the expression once with
-    //! [`smart_matcher`]. The same matcher can drive `grep-searcher` over files,
-    //! so a result list and the text that shows a result match alike.
-    //! [`match_ranges`] turns its matches in shown text into the ranges that
+    //! An application that searches files or documents, and then highlights what it
+    //! found in an [`Editor`](crate::Editor) or a [`DiffView`](crate::DiffView),
+    //! compiles its [`SearchQuery`] once into a [`CompiledQuery`]. The
+    //! [matcher](CompiledQuery::matcher) of the query can drive `grep-searcher`
+    //! over files, so a result list and the text that shows a result match alike.
+    //! [`match_ranges`] turns the matches in shown text into the ranges that
     //! [`Editor::set_matches`](crate::Editor::set_matches) takes.
 
-    pub use grep_regex::{Error, RegexMatcher};
-    /// Return the matches of `matcher` in the cells of `data`, in reading order:
-    /// the header's cells, then each row's, from left to right.
-    ///
-    /// A value matches one line at a time, as text does, and empty matches are
-    /// skipped. Each match names its cell and its bytes in the cell's value, as
-    /// a [`TableReader`](crate::TableReader) takes them.
-    pub fn cell_matches(matcher: &RegexMatcher, data: &TableData) -> Vec<CellRange>;
+    pub use grep_regex::RegexMatcher;
+    /// The longest query, in bytes.
+    pub const QUERY_LIMIT: usize = 4096;
 
-    /// Return the ranges of the matches of `matcher` in `text`, one line at a
-    /// time.
-    ///
-    /// Columns count characters, and no range spans lines, as the editor's own
-    /// matches do. The ranges arrive in ascending order. Empty matches are
-    /// skipped: they mark positions rather than text worth highlighting.
-    pub fn match_ranges(matcher: &RegexMatcher, text: &str) -> Vec<TextRange>;
+    /// A query, ready to run. A clone is cheap.
+    #[derive(Clone, Debug)]
+    pub struct CompiledQuery {/* private fields */}
 
-    /// Compile a ripgrep expression that matches case smartly.
+    impl CompiledQuery {
+        /// Return the matcher, which `grep-searcher` can run over files, or `None`
+        /// for an empty query.
+        pub fn matcher(&self) -> Option<&RegexMatcher>;
+
+        /// Yield the matches in `text` in order, one line at a time.
+        ///
+        /// No match spans lines. A match that is empty, or that cuts a character,
+        /// is skipped: it marks a position rather than text worth highlighting.
+        pub fn matches<'a>(&self, text: &'a str) -> impl 'a + Iterator<Item = LineMatch<'a>>;
+
+        /// Compile `query`.
+        ///
+        /// This fails for an expression that does not compile, for a text over
+        /// [`QUERY_LIMIT`], and for a text with a line break, as a match lies in
+        /// one line.
+        pub fn new(query: &SearchQuery) -> Result<Self, SearchError>;
+    }
+
+    /// A match in one line of a text.
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub struct LineMatch<'a> {
+        /// The index of the line.
+        pub index: usize,
+        /// The byte of the text where the line starts.
+        pub start: usize,
+        /// The line, without its `\n` or `\r\n`.
+        pub line: &'a str,
+        /// The bytes of the match in the line.
+        pub bytes: Range<usize>,
+    }
+
+    /// How a query matches the case of letters.
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub enum SearchCase {
+        /// Match case.
+        #[default]
+        Sensitive,
+        /// Ignore case.
+        Insensitive,
+        /// Match case only when the query has an uppercase letter. Only literal
+        /// letters count, so an escape such as `\S` leaves a lowercase expression
+        /// ignoring case.
+        Smart,
+    }
+
+    impl ScriptEnum for SearchCase {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = SearchCase;
+        const VARIANTS: &'static [Variant] = _;
+    }
+
+    /// Why a query cannot run, in one line, such as `unclosed group`.
+    #[derive(Clone, Debug, Display, Eq, Error, PartialEq)]
+    pub struct SearchError(pub String);
+
+    /// How a query reads its text.
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub enum SearchMode {
+        /// Find the text as it stands.
+        #[default]
+        Literal,
+        /// Find what the text matches as a ripgrep expression, in the syntax of
+        /// `grep-regex`.
+        Regex,
+    }
+
+    impl ScriptEnum for SearchMode {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = SearchMode;
+        const VARIANTS: &'static [Variant] = _;
+    }
+
+    /// What to find: a text or a ripgrep expression, and how it matches case. An
+    /// empty text finds nothing.
+    #[derive(Clone, Debug, Default, Eq, PartialEq)]
+    pub struct SearchQuery {
+        /// The text or the expression.
+        pub text: String,
+        /// Which of the two the text is.
+        pub mode: SearchMode,
+        /// How the query matches case.
+        pub case: SearchCase,
+    }
+
+    impl SearchQuery {
+        /// Find `text` as it stands, with its case.
+        pub fn literal(text: impl Into<String>) -> Self;
+
+        /// Find the ripgrep expression `text`, and match case only if it has an
+        /// uppercase letter.
+        pub fn regex(text: impl Into<String>) -> Self;
+    }
+
+    /// Return the matches in the cells of `data`, in reading order: the header's
+    /// cells, then each row's, from left to right.
     ///
-    /// The expression uses `grep-regex` syntax. An expression with an uppercase
-    /// letter matches case, and one without ignores it, as ripgrep's smart case
-    /// does. Only literal letters count, so an escape such as `\S` leaves a
-    /// lowercase expression ignoring case.
-    pub fn smart_matcher(pattern: &str) -> Result<RegexMatcher, Error>;
+    /// A value matches one line at a time, as text does. Each match names its cell
+    /// and its bytes in the cell's value, as a
+    /// [`TableReader`](crate::TableReader) takes them.
+    pub fn cell_matches(query: &CompiledQuery, data: &TableData) -> Vec<CellRange>;
+
+    /// Return the ranges of the matches in `text`, in character columns, in
+    /// ascending order.
+    pub fn match_ranges(query: &CompiledQuery, text: &str) -> Vec<TextRange>;
 }
 
 pub mod rows {
