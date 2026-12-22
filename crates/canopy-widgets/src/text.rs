@@ -79,7 +79,10 @@ impl Text {
         self
     }
 
-    /// Add a fixed width for wrapping.
+    /// Wrap at a fixed width, whatever the width of the view.
+    ///
+    /// A narrower view shows part of each line, unless the text
+    /// [fits](Self::with_fit).
     #[must_use]
     pub fn with_wrap_width(mut self, width: u32) -> Self {
         self.wrap_width = Some(width);
@@ -160,7 +163,9 @@ impl Text {
             .unwrap_or(0)
     }
 
-    /// Determine the wrapping width for the given available space.
+    /// Return the width that the text wraps at in `available_width` columns.
+    /// Measurement, the canvas, and painting all wrap at it, so that the text
+    /// measures the rows that it draws.
     fn wrap_width_for(&self, available_width: u32) -> usize {
         let width = match self.wrap_width {
             Some(wrap) if self.fit => wrap.min(available_width),
@@ -239,16 +244,16 @@ impl Widget for Text {
     }
 
     fn measure(&self, c: MeasureConstraints) -> Measurement {
-        let wrap_width = match c.width.limit() {
-            Some(n) => self.wrap_width.map_or(n, |wrap| wrap.min(n)),
-            None => self.wrap_width.unwrap_or_else(|| self.raw_width()),
-        }
-        .max(1);
-
-        let (widest, height) = self.with_wrap_cache(wrap_width as usize, |cache| {
+        let available_width = c
+            .width
+            .limit()
+            .or(self.wrap_width)
+            .unwrap_or_else(|| self.raw_width());
+        let wrap_width = self.wrap_width_for(available_width);
+        let (widest, height) = self.with_wrap_cache(wrap_width, |cache| {
             (cache.max_width, cache.lines.len() as u32)
         });
-        let width = if self.fit { widest } else { wrap_width };
+        let width = if self.fit { widest } else { wrap_width as u32 };
         c.clamp(Size::new(width, height))
     }
 
@@ -311,6 +316,30 @@ mod tests {
             measured(&Text::new("reset it").with_wrap_width(40), 80),
             (40, 1)
         );
+    }
+
+    /// A narrow view shows the start of each line of text that wraps at a fixed
+    /// width, so the text measures as many rows as it draws.
+    #[test]
+    fn text_measures_the_rows_that_it_draws_in_a_narrow_view() -> Result<()> {
+        let text = || Text::new("one two three four five six seven eight").with_wrap_width(20);
+        assert_eq!(measured(&text(), 12), (12, 2));
+        assert_eq!(
+            text().measure(MeasureConstraints::new(
+                Constraint::Unbounded,
+                Constraint::Unbounded,
+            )),
+            Measurement::Fixed(Size::new(20, 2))
+        );
+
+        let mut harness = Harness::builder(text()).size(12, 4).build()?;
+        harness.render()?;
+        let lines = harness.tbuf().lines();
+        assert_eq!(
+            lines.iter().map(|line| line.trim_end()).collect::<Vec<_>>(),
+            ["one two thre", "five six sev", "", ""]
+        );
+        Ok(())
     }
 
     #[test]
