@@ -397,6 +397,13 @@ export type Item = {
             pub angle: u32,
         }
 
+        /// A name that Canopy declares by hand.
+        #[derive(Clone, Copy, ScriptRecord)]
+        pub struct NodeInfo {
+            /// Its degree.
+            pub degree: u32,
+        }
+
         /// Another route.
         #[derive(Clone, Copy, PartialEq, ScriptEnum)]
         pub enum Route {
@@ -513,7 +520,13 @@ export type Item = {
         let owners = format!("are named `Route`: {this}::Route and {this}::other::Route");
         assert!(error.contains(&owners), "{error}");
         let error = build_error(|setup| setup.add_commands::<Turned>());
-        let owners = format!("are named `Rect`: the `canopy` module and {this}::other::Rect");
+        let owners = format!(
+            "are named `Rect`: canopy::core::script::records::Rect and {this}::other::Rect"
+        );
+        assert!(error.contains(&owners), "{error}");
+        let error = build_error(|setup| setup.add_commands::<Holder<other::NodeInfo>>());
+        let owners =
+            format!("are named `NodeInfo`: the `canopy` module and {this}::other::NodeInfo");
         assert!(error.contains(&owners), "{error}");
     }
 

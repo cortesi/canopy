@@ -22,8 +22,12 @@ const NOTICE_LIMIT: usize = 100;
 /// Maximum toasts that show at once. A newer toast ends the oldest early.
 pub const TOAST_LIMIT: usize = 4;
 
+/// Longest time that a toast shows, about 136 years. The clock can hold the
+/// end of such a toast, and not that of each longer one.
+const LONGEST_TOAST: Duration = Duration::from_secs(u32::MAX as u64);
+
 /// Where a failure arose.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, crate::ScriptEnum)]
 pub enum NoticeSource {
     /// A binding's command or callback failed.
     Binding,
@@ -33,22 +37,8 @@ pub enum NoticeSource {
     Poll,
 }
 
-impl NoticeSource {
-    /// Every notice source, in declaration order.
-    pub(crate) const ALL: [Self; 3] = [Self::Binding, Self::Widget, Self::Poll];
-
-    /// Return a stable scripting and diagnostic label.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Binding => "binding",
-            Self::Widget => "widget",
-            Self::Poll => "poll",
-        }
-    }
-}
-
 /// How a notice reads, and how it shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, crate::ScriptEnum)]
 pub enum NoticeLevel {
     /// An outcome, such as an entry moved to the trash.
     Info,
@@ -59,23 +49,6 @@ pub enum NoticeLevel {
 }
 
 impl NoticeLevel {
-    /// Every level, in declaration order.
-    pub(crate) const ALL: [Self; 3] = [Self::Info, Self::Warning, Self::Error];
-
-    /// Return a stable scripting label.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Info => "info",
-            Self::Warning => "warning",
-            Self::Error => "error",
-        }
-    }
-
-    /// Return the level a scripting label names.
-    pub fn from_label(label: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|level| level.label() == label)
-    }
-
     /// Return how long a toast of this level shows unless its post names
     /// another duration: longer for worse news.
     pub const fn default_duration(self) -> Duration {
@@ -187,10 +160,12 @@ impl NoticePost {
         }
     }
 
-    /// Show the toast for `duration` in place of its level's default.
+    /// Show the toast for `duration` in place of its level's default. Any
+    /// duration is valid: `Duration::MAX` shows it for the life of the
+    /// application.
     #[must_use]
     pub fn with_duration(mut self, duration: Duration) -> Self {
-        self.duration = duration;
+        self.duration = duration.min(LONGEST_TOAST);
         self
     }
 

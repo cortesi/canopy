@@ -12,6 +12,7 @@ use super::{
     arg_value_to_scoped, commands, error, retained_runtime_error_to_canopy,
     runtime_error_to_canopy, scoped_to_arg_value, script_error_to_canopy, with_current_canopy,
 };
+use crate::commands::ToArgValue;
 
 /// Dispatch a command positionally from the node of the active script
 /// context.
@@ -52,12 +53,12 @@ pub(super) fn values_to_args<'s>(
 }
 
 /// Run a query against the live Canopy and return its value to the script.
-pub(super) fn host_value<'s>(
+pub(super) fn host_value<'s, R: ToArgValue>(
     scope: &Scope<'s>,
-    f: impl FnOnce(&mut Canopy, NodeId) -> Result<ArgValue>,
+    f: impl FnOnce(&mut Canopy, NodeId) -> Result<R>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let value = with_current_canopy(scope, f)?;
-    ret_arg(scope, &value)
+    ret_arg(scope, &value.to_arg_value())
 }
 
 /// Run an action against the live Canopy and return nothing to the script.

@@ -64,6 +64,7 @@ pub use turn::{
 mod turn_cleanup_tests;
 use crate::{
     NodeId, TypedId, commands,
+    commands::ScriptEnum,
     core::{
         Core,
         cursor::{CursorLookPatch, CursorLooks, CursorRules},
@@ -809,7 +810,7 @@ impl Canopy {
             for entry in &self.route_trace {
                 out.push_str(&format!(
                     "  {} node={:?} path={} {}\n",
-                    entry.kind.label(),
+                    entry.kind.name(),
                     entry.node,
                     entry.path,
                     entry.detail

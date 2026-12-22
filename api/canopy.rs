@@ -1532,6 +1532,18 @@ pub mod commands {
         User,
     }
 
+    impl<E> CommandType for CommandParamKind where E: crate::commands::ScriptEnum {}
+
+    impl<E> FromArgValue for CommandParamKind where E: crate::commands::ScriptEnum {}
+
+    impl<E> ToArgValue for CommandParamKind where E: crate::commands::ScriptEnum {}
+
+    impl crate::commands::ScriptEnum for CommandParamKind {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = CommandParamKind;
+        const VARIANTS: &'static [Variant] = _;
+    }
+
     /// Static metadata for a command parameter.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub struct CommandParamSpec {
@@ -1556,9 +1568,16 @@ pub mod commands {
         Mouse,
     }
 
-    impl CommandRequirement {
-        /// Return the stable scripting label.
-        pub fn label(self) -> &'static str;
+    impl<E> CommandType for CommandRequirement where E: crate::commands::ScriptEnum {}
+
+    impl<E> FromArgValue for CommandRequirement where E: crate::commands::ScriptEnum {}
+
+    impl<E> ToArgValue for CommandRequirement where E: crate::commands::ScriptEnum {}
+
+    impl crate::commands::ScriptEnum for CommandRequirement {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = CommandRequirement;
+        const VARIANTS: &'static [Variant] = _;
     }
 
     /// Resolution of a command dispatch target.
@@ -2255,9 +2274,6 @@ pub mod input {
         /// Return the intent, when this action is one.
         #[must_use]
         pub fn intent(&self) -> Option<Intent>;
-
-        /// Return a stable target-kind label.
-        pub fn label(&self) -> &'static str;
     }
 
     impl From<CommandCall> for BindingAction {}
@@ -2279,10 +2295,16 @@ pub mod input {
         Menu,
     }
 
-    impl BindingActionKind {
-        /// Return a stable target-kind label.
-        #[must_use]
-        pub fn label(self) -> &'static str;
+    impl<E> CommandType for BindingActionKind where E: crate::commands::ScriptEnum {}
+
+    impl<E> FromArgValue for BindingActionKind where E: crate::commands::ScriptEnum {}
+
+    impl<E> ToArgValue for BindingActionKind where E: crate::commands::ScriptEnum {}
+
+    impl crate::commands::ScriptEnum for BindingActionKind {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = BindingActionKind;
+        const VARIANTS: &'static [Variant] = _;
     }
 
     /// Owned command details captured with an effective key binding.
@@ -2359,12 +2381,16 @@ pub mod input {
         AfterWidget,
     }
 
-    impl BindingPhase {
-        /// Parse a scripting label into a binding phase.
-        pub fn from_label(value: &str) -> Option<Self>;
+    impl<E> CommandType for BindingPhase where E: crate::commands::ScriptEnum {}
 
-        /// Return a stable scripting and diagnostic label.
-        pub fn label(&self) -> &'static str;
+    impl<E> FromArgValue for BindingPhase where E: crate::commands::ScriptEnum {}
+
+    impl<E> ToArgValue for BindingPhase where E: crate::commands::ScriptEnum {}
+
+    impl crate::commands::ScriptEnum for BindingPhase {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = BindingPhase;
+        const VARIANTS: &'static [Variant] = _;
     }
 
     /// Owned snapshot of the effective bindings for one focus context.
@@ -2891,6 +2917,12 @@ pub mod input {
         pub detail: String,
     }
 
+    impl CommandType for RouteTraceEntry {}
+
+    impl FromArgValue for RouteTraceEntry {}
+
+    impl ToArgValue for RouteTraceEntry {}
+
     /// What one entry in a key or mouse route trace records.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub enum RouteTraceKind {
@@ -2919,9 +2951,16 @@ pub mod input {
         Notice,
     }
 
-    impl RouteTraceKind {
-        /// Return a stable scripting and diagnostic label.
-        pub fn label(self) -> &'static str;
+    impl<E> CommandType for RouteTraceKind where E: crate::commands::ScriptEnum {}
+
+    impl<E> FromArgValue for RouteTraceKind where E: crate::commands::ScriptEnum {}
+
+    impl<E> ToArgValue for RouteTraceKind where E: crate::commands::ScriptEnum {}
+
+    impl crate::commands::ScriptEnum for RouteTraceKind {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = RouteTraceKind;
+        const VARIANTS: &'static [Variant] = _;
     }
 
     /// The binding that acts on a key, and where it resolved.
@@ -4550,6 +4589,18 @@ pub mod render {
             Underline,
         }
 
+        impl<E> CommandType for CursorShape where E: crate::commands::ScriptEnum {}
+
+        impl<E> FromArgValue for CursorShape where E: crate::commands::ScriptEnum {}
+
+        impl<E> ToArgValue for CursorShape where E: crate::commands::ScriptEnum {}
+
+        impl crate::commands::ScriptEnum for CursorShape {
+            const ALL: &'static [Self] = _;
+            const TYPE_NAME: &'static str = CursorShape;
+            const VARIANTS: &'static [Variant] = _;
+        }
+
         /// One cursor in a published frame.
         #[derive(Clone, Debug, Eq, PartialEq)]
         pub struct CursorSnapshot {
@@ -4738,12 +4789,18 @@ pub mod runtime {
         /// Return how long a toast of this level shows unless its post names
         /// another duration: longer for worse news.
         pub const fn default_duration(self) -> Duration;
+    }
 
-        /// Return the level a scripting label names.
-        pub fn from_label(label: &str) -> Option<Self>;
+    impl<E> CommandType for NoticeLevel where E: crate::commands::ScriptEnum {}
 
-        /// Return a stable scripting label.
-        pub fn label(self) -> &'static str;
+    impl<E> FromArgValue for NoticeLevel where E: crate::commands::ScriptEnum {}
+
+    impl<E> ToArgValue for NoticeLevel where E: crate::commands::ScriptEnum {}
+
+    impl crate::commands::ScriptEnum for NoticeLevel {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = NoticeLevel;
+        const VARIANTS: &'static [Variant] = _;
     }
 
     /// The notice log, and which of its notices show.
@@ -4790,7 +4847,9 @@ pub mod runtime {
         /// Post a refusal that needs no action.
         pub fn warning(message: impl Into<String>) -> Self;
 
-        /// Show the toast for `duration` in place of its level's default.
+        /// Show the toast for `duration` in place of its level's default. Any
+        /// duration is valid: `Duration::MAX` shows it for the life of the
+        /// application.
         #[must_use]
         pub fn with_duration(self, duration: Duration) -> Self;
     }
@@ -4806,9 +4865,16 @@ pub mod runtime {
         Poll,
     }
 
-    impl NoticeSource {
-        /// Return a stable scripting and diagnostic label.
-        pub fn label(self) -> &'static str;
+    impl<E> CommandType for NoticeSource where E: crate::commands::ScriptEnum {}
+
+    impl<E> FromArgValue for NoticeSource where E: crate::commands::ScriptEnum {}
+
+    impl<E> ToArgValue for NoticeSource where E: crate::commands::ScriptEnum {}
+
+    impl crate::commands::ScriptEnum for NoticeSource {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = NoticeSource;
+        const VARIANTS: &'static [Variant] = _;
     }
 
     /// Lifetime of runtime-managed widget work.
@@ -5206,16 +5272,22 @@ pub mod script {
         ) -> Self;
     }
 
-    /// Serializable metadata about a registered fixture.
+    /// The name and the description of a registered fixture.
 #[derive(Clone, Debug, Deserialize<'de>, Eq, PartialEq, Serialize)]
     pub struct FixtureInfo {
-        /// Fixture name.
+        /// Stable fixture name, which automation tools use.
         pub name: String,
-        /// Human-readable fixture description.
+        /// Human-readable description of the state that the fixture creates.
         pub description: String,
     }
 
+    impl CommandType for FixtureInfo {}
+
+    impl FromArgValue for FixtureInfo {}
+
     impl JsonSchema for FixtureInfo {}
+
+    impl ToArgValue for FixtureInfo {}
 
     /// Stable handle for a stored Luau closure.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -6518,4 +6590,10 @@ pub mod tree {
         /// Application-defined key independent of structural slots.
         pub key: String,
     }
+
+    impl CommandType for NodeIdentity {}
+
+    impl FromArgValue for NodeIdentity {}
+
+    impl ToArgValue for NodeIdentity {}
 }

@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// What one entry in a key or mouse route trace records.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, crate::ScriptEnum)]
 pub enum RouteTraceKind {
     /// The route start was selected.
     Start,
@@ -52,42 +52,8 @@ pub enum RouteTraceKind {
     Notice,
 }
 
-impl RouteTraceKind {
-    /// Every trace kind, in the order routing can record them.
-    pub(crate) const ALL: [Self; 11] = [
-        Self::Start,
-        Self::BeforeWidgetBinding,
-        Self::OfferIntent,
-        Self::Widget,
-        Self::AfterWidgetBinding,
-        Self::RunBinding,
-        Self::DefaultAction,
-        Self::Bubble,
-        Self::Handled,
-        Self::Unhandled,
-        Self::Notice,
-    ];
-
-    /// Return a stable scripting and diagnostic label.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Start => "start",
-            Self::BeforeWidgetBinding => "before_widget_binding",
-            Self::OfferIntent => "offer_intent",
-            Self::Widget => "widget",
-            Self::AfterWidgetBinding => "after_widget_binding",
-            Self::RunBinding => "run_binding",
-            Self::DefaultAction => "default_action",
-            Self::Bubble => "bubble",
-            Self::Handled => "handled",
-            Self::Unhandled => "unhandled",
-            Self::Notice => "notice",
-        }
-    }
-}
-
 /// One entry in the most recent input route trace.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, crate::ScriptRecord)]
 pub struct RouteTraceEntry {
     /// What this entry records.
     pub kind: RouteTraceKind,

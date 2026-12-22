@@ -6,7 +6,7 @@ use std::{
 
 use canopy::{
     Canopy,
-    commands::{CommandStatus, CommandTarget},
+    commands::{CommandStatus, CommandTarget, ScriptEnum},
     error::{Error as CanopyError, Result as CanopyResult, ScriptErrorKind},
     render::NopBackend,
     script::{
@@ -609,7 +609,7 @@ fn bootstrap_commands(
                 missing_requirements: availability
                     .missing_requirements
                     .into_iter()
-                    .map(|requirement| requirement.label().to_string())
+                    .map(|requirement| requirement.name().to_string())
                     .collect(),
             }
         })

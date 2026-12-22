@@ -5,15 +5,17 @@ use std::{
 
 use ruau::{declaration, module, vm::NativeModule};
 
+use super::records;
 use crate::{
     commands::{
-        CommandParamKind, CommandReturnSpec, CommandSet, CommandSpec, DeclRegistry, TypeNames,
+        CommandParamKind, CommandReturnSpec, CommandSet, CommandSpec, CommandType, DeclRegistry,
+        TypeNames,
     },
     core::inputmap::IntentCatalog,
     error::Result,
-    input::RouteTraceKind,
-    runtime::{NoticeLevel, NoticeSource},
+    input::{BindingPhase, RouteTraceEntry},
     script::FixtureInfo,
+    tree::NodeIdentity,
 };
 
 /// Header comment shared by every rendered canopy API surface.
@@ -96,31 +98,6 @@ pub(super) fn register_framework_declarations(
     registry: &mut DeclRegistry<'_>,
     intents: &IntentCatalog,
 ) {
-    registry.framework_alias(declaration::Alias::new(
-        "Point",
-        declaration::Type::table([
-            declaration::Field::new("x", declaration::Type::Number),
-            declaration::Field::new("y", declaration::Type::Number),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "Size",
-        declaration::Type::table([
-            declaration::Field::new("w", declaration::Type::Number).doc("Width in cells."),
-            declaration::Field::new("h", declaration::Type::Number).doc("Height in cells."),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "Rect",
-        declaration::Type::table([
-            declaration::Field::new("x", declaration::Type::Number)
-                .doc("Left edge in cells from the origin."),
-            declaration::Field::new("y", declaration::Type::Number)
-                .doc("Top edge in cells from the origin."),
-            declaration::Field::new("w", declaration::Type::Number).doc("Width in cells."),
-            declaration::Field::new("h", declaration::Type::Number).doc("Height in cells."),
-        ]),
-    ));
     registry.framework_alias(
         declaration::Alias::new(
             "ScreenTarget",
@@ -132,13 +109,6 @@ pub(super) fn register_framework_declarations(
              no part shows. The place is read once, after pending changes are prepared.",
         ),
     );
-    registry.framework_alias(declaration::Alias::new(
-        "NodeIdentity",
-        declaration::Type::table([
-            declaration::Field::new("scope", declaration::Type::named("NodeId")),
-            declaration::Field::new("key", declaration::Type::String),
-        ]),
-    ));
     registry.framework_alias(
         declaration::Alias::new("NodeInfo", declaration::Type::table(node_info_fields()))
             .doc("Summary information for a node in the widget tree."),
@@ -152,16 +122,6 @@ pub(super) fn register_framework_declarations(
             ),
             declaration::Field::new("node", declaration::Type::named("NodeId").optional())
                 .doc("Required for exact and from; omitted for focus."),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "CommandTargetInfo",
-        declaration::Type::table([
-            declaration::Field::new(
-                "kind",
-                declaration::Type::literals(["route", "exact", "from", "focus"]),
-            ),
-            declaration::Field::new("node", declaration::Type::named("NodeId").optional()),
         ]),
     ));
     let action_type = register_action_type(registry, intents);
@@ -224,71 +184,34 @@ pub(super) fn register_framework_declarations(
         ),
     );
     registry.framework_alias(declaration::Alias::new(
-        "CursorShape",
-        declaration::Type::literals(["block", "underline"]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "CursorMotion",
-        declaration::Type::literals(["steady", "blink", "pulse"]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "CursorLook",
-        declaration::Type::table([
-            declaration::Field::new("shape", declaration::Type::named("CursorShape").optional()),
-            declaration::Field::new("color", declaration::Type::String.optional())
-                .doc("Cursor color as #rrggbb."),
-            declaration::Field::new(
-                "motion",
-                declaration::Type::named("CursorMotion").optional(),
-            ),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "CursorInfo",
-        declaration::Type::table([
-            declaration::Field::new("node", declaration::Type::named("NodeId"))
-                .doc("Node that declared the cursor."),
-            declaration::Field::new("x", declaration::Type::Number),
-            declaration::Field::new("y", declaration::Type::Number),
-            declaration::Field::new("role", declaration::Type::String)
-                .doc("Cursor role, such as cursor/vi/insert."),
-            declaration::Field::new("shape", declaration::Type::named("CursorShape")),
-            declaration::Field::new("color", declaration::Type::String)
-                .doc("Painted cursor color as #rrggbb."),
-            declaration::Field::new("motion", declaration::Type::named("CursorMotion")),
-            declaration::Field::new("primary", declaration::Type::Boolean)
-                .doc("True for the cursor of the deepest focused node that declared one."),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "MotionOptions",
-        declaration::Type::table([
-            declaration::Field::new("enabled", declaration::Type::Boolean.optional())
-                .doc("Whether cells move. False keeps every cell at rest."),
-            declaration::Field::new("max_fps", declaration::Type::Number.optional())
-                .doc("Most samples a second of continuous motion."),
-            declaration::Field::new("idle_ms", declaration::Type::Number.optional())
-                .doc("Milliseconds without input after which repeating motion rests."),
-            declaration::Field::new("blink_ms", declaration::Type::Number.optional())
-                .doc("Milliseconds without input after which the cursor stops blinking."),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
         "MouseSpec",
         declaration::Type::String,
     ));
-    registry.framework_alias(declaration::Alias::new(
-        "FixtureInfo",
-        declaration::Type::table([
-            declaration::Field::new("name", declaration::Type::String)
-                .doc("Stable fixture name used by automation tooling."),
-            declaration::Field::new("description", declaration::Type::String)
-                .doc("Human-readable description of the state the fixture creates."),
-        ]),
-    ));
-    register_binding_info(registry);
-    register_command_info(registry);
-    register_observation_info(registry);
+    register_capture(registry);
+    register_records(registry);
+}
+
+/// Declare each record that a function of the `canopy` table takes or returns,
+/// with the records and enums that its fields name.
+fn register_records(registry: &mut DeclRegistry<'_>) {
+    records::Point::luau_decls(registry);
+    records::Size::luau_decls(registry);
+    records::Rect::luau_decls(registry);
+    NodeIdentity::luau_decls(registry);
+    FixtureInfo::luau_decls(registry);
+    RouteTraceEntry::luau_decls(registry);
+    records::BindingInfo::luau_decls(registry);
+    records::BindingSnapshot::luau_decls(registry);
+    records::CommandInfo::luau_decls(registry);
+    records::CursorLook::luau_decls(registry);
+    records::DesktopLog::luau_decls(registry);
+    records::FrameSnapshot::luau_decls(registry);
+    records::KeyExpectation::luau_decls(registry);
+    records::KeyRouteExplanation::luau_decls(registry);
+    records::MotionOptions::luau_decls(registry);
+    records::Notice::luau_decls(registry);
+    records::NotifyOptions::luau_decls(registry);
+    records::ScriptJournalEntry::luau_decls(registry);
 }
 
 /// Return the fields that select application bindings.
@@ -343,11 +266,7 @@ fn shared_binding_fields() -> Vec<declaration::Field> {
             "One path filter, such as `editor/*`, or an array of path filters. Each filter makes \
              its own bindings. A global binding without one matches every path.",
         ),
-        declaration::Field::new(
-            "phase",
-            declaration::Type::literals(["before_widget", "after_widget"]).optional(),
-        )
-        .doc(
+        declaration::Field::new("phase", BindingPhase::luau_ty().optional()).doc(
             "Dispatch phase relative to the widget. The default is after_widget. An intent always \
              runs before_widget.",
         ),
@@ -383,136 +302,8 @@ fn register_action_type(
     ])
 }
 
-/// The binding tier field shared by binding records.
-fn tier_field() -> declaration::Field {
-    declaration::Field::new(
-        "tier",
-        declaration::Type::literals(["framework", "global", "mode", "default"]),
-    )
-    .doc("Resolution tier, in resolution order: framework, global, mode, then default.")
-}
-
-/// The binding phase field shared by binding records.
-fn phase_field() -> declaration::Field {
-    declaration::Field::new(
-        "phase",
-        declaration::Type::literals(["before_widget", "after_widget"]),
-    )
-    .doc("Phase relative to widget input handling. An intent is before_widget.")
-}
-
-/// The labels of `BindingActionKind`, as binding records carry them.
-const ACTION_KINDS: [&str; 4] = ["script", "command", "intent", "menu"];
-
-/// The binding action-kind field shared by binding records.
-fn action_field() -> declaration::Field {
-    declaration::Field::new("action", declaration::Type::literals(ACTION_KINDS))
-        .doc("Kind of action the binding runs. `menu` opens a menu.")
-}
-
-/// Register the active-binding discovery record.
-fn register_binding_info(registry: &mut DeclRegistry<'_>) {
-    registry.framework_alias(declaration::Alias::new(
-        "BindingInfo",
-        declaration::Type::table([
-            declaration::Field::new("id", declaration::Type::Number)
-                .doc("Stable numeric binding identifier."),
-            declaration::Field::new("input", declaration::Type::String)
-                .doc("Normalized key or mouse spec string."),
-            declaration::Field::new("input_type", declaration::Type::literals(["key", "mouse"])),
-            tier_field(),
-            declaration::Field::new("group", declaration::Type::String.optional())
-                .doc("Framework group, when the tier is framework."),
-            declaration::Field::new("mode", declaration::Type::String.optional())
-                .doc("Named mode, when the tier is mode."),
-            declaration::Field::new("path", declaration::Type::String)
-                .doc("Path filter string used when matching the focused path."),
-            phase_field(),
-            declaration::Field::new("command", declaration::Type::String.optional()),
-            declaration::Field::new("arguments", declaration::Type::Any.optional()),
-            declaration::Field::new(
-                "command_target",
-                declaration::Type::named("CommandTargetInfo").optional(),
-            ),
-            declaration::Field::new("description", declaration::Type::String)
-                .doc("Required user-facing description."),
-            declaration::Field::new("show_in_help", declaration::Type::Boolean)
-                .doc("Whether shortcut help displays this binding. Routing is unaffected."),
-            declaration::Field::new("source", declaration::Type::String.optional())
-                .doc("Diagnostic source for application bindings."),
-            action_field(),
-            declaration::Field::new("intent", declaration::Type::String.optional())
-                .doc("Intent name, present when the action is an intent."),
-            declaration::Field::new("menu", declaration::Type::String.optional())
-                .doc("Mode the binding opens, present when the action is a menu."),
-        ]),
-    ));
-}
-
-/// Register command discovery records.
-fn register_command_info(registry: &mut DeclRegistry<'_>) {
-    registry.framework_alias(declaration::Alias::new(
-        "CommandParamInfo",
-        declaration::Type::table([
-            declaration::Field::new("name", declaration::Type::String)
-                .doc("Parameter name used for named invocation."),
-            declaration::Field::new("kind", declaration::Type::literals(["injected", "user"]))
-                .doc("Whether the parameter is injected or user-supplied."),
-            declaration::Field::new(
-                "requirement",
-                declaration::Type::literals(["event", "mouse"]).optional(),
-            )
-            .doc("Injected context kind. Optional parameters do not require its presence."),
-            declaration::Field::new("rust_type", declaration::Type::String)
-                .doc("Rust type name from command metadata."),
-            declaration::Field::new("luau_type", declaration::Type::String)
-                .doc("Luau type rendered for this parameter."),
-            declaration::Field::new("doc", declaration::Type::String.optional()),
-            declaration::Field::new("optional", declaration::Type::Boolean)
-                .doc("True when the caller may omit the parameter."),
-        ]),
-    ));
-    let mut fields = vec![
-        declaration::Field::new("name", declaration::Type::String)
-            .doc("Command name relative to its owner table."),
-        declaration::Field::new("owner", declaration::Type::String).doc("Widget owner name."),
-        declaration::Field::new("doc", declaration::Type::String.optional()),
-        declaration::Field::new(
-            "params",
-            declaration::Type::named("CommandParamInfo").array(),
-        )
-        .doc("Parameter metadata in declaration order."),
-        declaration::Field::new("ret", declaration::Type::String)
-            .doc("Luau return type rendered for this command."),
-        declaration::Field::new("ret_doc", declaration::Type::String.optional()),
-    ];
-    fields.extend(command_availability_fields());
-    registry.framework_alias(declaration::Alias::new(
-        "CommandInfo",
-        declaration::Type::table(fields),
-    ));
-}
-
-/// Register observation and diagnostics records.
-fn register_observation_info(registry: &mut DeclRegistry<'_>) {
-    register_snapshot_info(registry);
-    registry.framework_alias(declaration::Alias::new(
-        "ScreenCell",
-        declaration::Type::table([
-            declaration::Field::new("x", declaration::Type::Number),
-            declaration::Field::new("y", declaration::Type::Number),
-            declaration::Field::new("text", declaration::Type::String)
-                .doc("Rendered grapheme text for this cell."),
-            declaration::Field::new("fg", declaration::Type::String)
-                .doc("Resolved foreground color as #rrggbb."),
-            declaration::Field::new("bg", declaration::Type::String)
-                .doc("Resolved background color as #rrggbb."),
-            declaration::Field::new("attrs", declaration::Type::String.array())
-                .doc("Resolved text attributes such as bold or underline."),
-            declaration::Field::new("continuation", declaration::Type::Boolean)
-                .doc("True when this cell continues a wide grapheme."),
-        ]),
-    ));
+/// Declare the styled text of a frame that `canopy.capture` returns.
+fn register_capture(registry: &mut DeclRegistry<'_>) {
     registry.framework_alias(declaration::Alias::new(
         "CaptureStyle",
         declaration::Type::table([
@@ -546,308 +337,6 @@ fn register_observation_info(registry: &mut DeclRegistry<'_>) {
                 declaration::Type::named("CaptureRun").array().array(),
             )
             .doc("The runs of each row, top to bottom. The runs of a row fill its width."),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "RouteTraceEntry",
-        declaration::Type::table([
-            declaration::Field::new(
-                "kind",
-                declaration::Type::literals(RouteTraceKind::ALL.map(RouteTraceKind::label)),
-            )
-            .doc("What this entry records."),
-            declaration::Field::new("node", declaration::Type::named("NodeId").optional()),
-            declaration::Field::new("path", declaration::Type::String)
-                .doc("Focused path visible to this step."),
-            declaration::Field::new("detail", declaration::Type::String),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "NoticeLevel",
-        declaration::Type::literals(NoticeLevel::ALL.map(NoticeLevel::label)),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "Notice",
-        declaration::Type::table([
-            declaration::Field::new("id", declaration::Type::Number)
-                .doc("Identity of this log entry."),
-            declaration::Field::new("message", declaration::Type::String)
-                .doc("Human-readable message."),
-            declaration::Field::new("level", declaration::Type::named("NoticeLevel"))
-                .doc("How the notice reads; a worse level shows longer as a toast."),
-            declaration::Field::new("repeats", declaration::Type::Number)
-                .doc("How many posts this entry holds: 1 for a notice posted once."),
-            declaration::Field::new("live", declaration::Type::Boolean)
-                .doc("Whether the notice shows now, as a toast in its time."),
-            declaration::Field::new("kind", declaration::Type::String.optional()).doc(
-                "Stable failure category of a caught failure, as script error payloads report it.",
-            ),
-            declaration::Field::new(
-                "source",
-                declaration::Type::literals(NoticeSource::ALL.map(NoticeSource::label)).optional(),
-            )
-            .doc("Where a caught failure arose: a binding, a widget handler, or a poll."),
-            declaration::Field::new("node", declaration::Type::named("NodeId").optional())
-                .doc("Node the binding, handler, or poll of a caught failure ran on, when known."),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "NotifyOptions",
-        declaration::Type::table([
-            declaration::Field::new("level", declaration::Type::named("NoticeLevel").optional())
-                .doc("How the notice reads and shows. Defaults to info."),
-            declaration::Field::new("duration", declaration::Type::Number.optional()).doc(
-                "Seconds a toast shows. Without one, the level sets it: two for info, four \
-                     for a warning, and six for an error.",
-            ),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "DesktopLog",
-        declaration::Type::table([
-            declaration::Field::new("copied", declaration::Type::String.array())
-                .doc("Each copied text, oldest first. An image is the string `image WxH`."),
-            declaration::Field::new("opened", declaration::Type::String.array())
-                .doc("Each opened URL, oldest first."),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "AvailableBinding",
-        declaration::Type::table([
-            declaration::Field::new("id", declaration::Type::Number)
-                .doc("Stable numeric binding identifier."),
-            declaration::Field::new("input", declaration::Type::String)
-                .doc("Normalized key spec, or mouse spec in mouse_bindings."),
-            declaration::Field::new(
-                "command",
-                declaration::Type::table({
-                    let mut fields = vec![
-                        declaration::Field::new("command", declaration::Type::String),
-                        declaration::Field::new("arguments", declaration::Type::Any),
-                        declaration::Field::new(
-                            "command_target",
-                            declaration::Type::named("CommandTargetInfo"),
-                        ),
-                    ];
-                    fields.extend(command_availability_fields());
-                    fields
-                })
-                .optional(),
-            ),
-            declaration::Field::new("description", declaration::Type::String),
-            declaration::Field::new("show_in_help", declaration::Type::Boolean)
-                .doc("Whether shortcut help displays this binding. Discovery still includes it."),
-            tier_field(),
-            declaration::Field::new("group", declaration::Type::String.optional())
-                .doc("Framework group, when the tier is framework."),
-            declaration::Field::new("mode", declaration::Type::String.optional())
-                .doc("Named mode, when the tier is mode."),
-            declaration::Field::new("path", declaration::Type::String),
-            declaration::Field::new("route_path", declaration::Type::String)
-                .doc("Route path at which this binding wins."),
-            action_field(),
-            declaration::Field::new("intent", declaration::Type::String.optional())
-                .doc("Intent name, present when the action is an intent."),
-            declaration::Field::new("menu", declaration::Type::String.optional())
-                .doc("Menu name, present when the action opens a menu."),
-            phase_field(),
-            declaration::Field::new("source", declaration::Type::String.optional())
-                .doc("Diagnostic source when available."),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "BindingSnapshot",
-        declaration::Type::table([
-            declaration::Field::new("focus", declaration::Type::named("NodeId")),
-            declaration::Field::new("focus_path", declaration::Type::String)
-                .doc("Path from root to focus."),
-            declaration::Field::new("active_modes", declaration::Type::String.array())
-                .doc("Active modes in resolution order."),
-            declaration::Field::new("menu", declaration::Type::String.optional())
-                .doc("Open menu, which takes the next key. It is absent while a framework modal suspends it."),
-            declaration::Field::new("framework_group", declaration::Type::String.optional())
-                .doc("Framework group the open modal admits."),
-            declaration::Field::new(
-                "bindings",
-                declaration::Type::named("AvailableBinding").array(),
-            )
-            .doc("Effective key bindings, each with a route to the node where it acts."),
-            declaration::Field::new(
-                "mouse_bindings",
-                declaration::Type::named("AvailableBinding").array(),
-            )
-            .doc(
-                "Effective mouse bindings for the context, routed from the requested node \
-                 rather than from the pointer.",
-            ),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "KeyExpectation",
-        declaration::Type::table([
-            declaration::Field::new(
-                "kind",
-                declaration::Type::literals([
-                    "widget",
-                    "binding",
-                    "menu",
-                    "menu_dismiss",
-                    "unhandled",
-                ]),
-            ),
-            declaration::Field::new("node", declaration::Type::named("NodeId").optional())
-                .doc("Required when kind is widget."),
-            declaration::Field::new("binding", declaration::Type::Number.optional())
-                .doc("Required when kind is binding or menu."),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "StepBinding",
-        declaration::Type::table([
-            declaration::Field::new("id", declaration::Type::Number)
-                .doc("Stable numeric binding identifier."),
-            action_field(),
-            phase_field(),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "KeyRouteStep",
-        declaration::Type::table([
-            declaration::Field::new("node", declaration::Type::named("NodeId")),
-            declaration::Field::new("path", declaration::Type::String),
-            declaration::Field::new(
-                "binding",
-                declaration::Type::named("StepBinding").optional(),
-            )
-            .doc("Binding selected at this node, when one exists."),
-            declaration::Field::new("accepts", declaration::Type::Boolean)
-                .doc("Whether the node's widget accepts the key."),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "KeyRouteOutcome",
-        declaration::Type::table([
-            declaration::Field::new(
-                "kind",
-                declaration::Type::literals([
-                    "binding",
-                    "menu",
-                    "widget",
-                    "menu_dismiss",
-                    "unhandled",
-                ]),
-            ),
-            declaration::Field::new("binding", declaration::Type::Number.optional())
-                .doc("Winning binding, when kind is binding or menu."),
-            declaration::Field::new("node", declaration::Type::named("NodeId").optional())
-                .doc("Node where the binding acts, or the consuming widget."),
-            declaration::Field::new("path", declaration::Type::String.optional())
-                .doc("Route path of node."),
-            declaration::Field::new(
-                "action",
-                declaration::Type::literals(ACTION_KINDS).optional(),
-            )
-            .doc("Kind of action the winning binding runs. `menu` opens a menu."),
-            declaration::Field::new(
-                "phase",
-                declaration::Type::literals(["before_widget", "after_widget"]).optional(),
-            )
-            .doc("Phase of the winning binding."),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "KeyRouteExplanation",
-        declaration::Type::table([
-            declaration::Field::new("key", declaration::Type::String),
-            declaration::Field::new("focus", declaration::Type::named("NodeId")),
-            declaration::Field::new("focus_path", declaration::Type::String),
-            declaration::Field::new("steps", declaration::Type::named("KeyRouteStep").array()),
-            declaration::Field::new("outcome", declaration::Type::named("KeyRouteOutcome")),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "ScriptAssertionInfo",
-        declaration::Type::table([
-            declaration::Field::new("passed", declaration::Type::Boolean),
-            declaration::Field::new("message", declaration::Type::String),
-        ]),
-    ));
-    registry.framework_alias(declaration::Alias::new(
-        "ScriptJournalEntry",
-        declaration::Type::table([
-            declaration::Field::new("id", declaration::Type::Number).doc("Monotonic journal id."),
-            declaration::Field::new("origin", declaration::Type::String)
-                .doc("Script origin such as eval, config, or startup."),
-            declaration::Field::new("source", declaration::Type::String),
-            declaration::Field::new("ok", declaration::Type::Boolean)
-                .doc("True when evaluation completed successfully."),
-            declaration::Field::new("error", declaration::Type::String.optional())
-                .doc("Error message when evaluation failed."),
-            declaration::Field::new("logs", declaration::Type::String.array()),
-            declaration::Field::new(
-                "assertions",
-                declaration::Type::named("ScriptAssertionInfo").array(),
-            ),
-            declaration::Field::new("duration_ms", declaration::Type::Number)
-                .doc("Wall-clock duration in milliseconds."),
-        ]),
-    ));
-}
-
-/// Declare detached frame records with explicit display and clipping semantics.
-fn register_snapshot_info(registry: &mut DeclRegistry<'_>) {
-    use declaration::{Alias, Field, Type};
-    registry.framework_alias(Alias::new(
-        "SemanticActionStatus",
-        Type::table([
-            Field::new("kind", Type::literals(["enabled", "disabled"])),
-            Field::new("reason", Type::String.optional()),
-        ]),
-    ));
-    registry.framework_alias(Alias::new(
-        "WidgetSemantics",
-        Type::table([
-            Field::new("role", Type::String.optional()),
-            Field::new("label", Type::String.optional()),
-            Field::new("value", Type::String.optional()),
-            Field::new("selected", Type::Boolean.optional()),
-            Field::new("selected_keys", Type::Any.array()),
-            Field::new("checked_keys", Type::Any.array()),
-            Field::new(
-                "activation_status",
-                Type::named("SemanticActionStatus").optional(),
-            ),
-        ]),
-    ));
-    registry.framework_alias(Alias::new(
-        "NodeSnapshot",
-        Type::table([
-            Field::new("id", Type::named("NodeId")),
-            Field::new("parent", Type::named("NodeId").optional()),
-            Field::new("children", Type::named("NodeId").array()),
-            Field::new("name", Type::String),
-            Field::new("identity", Type::named("NodeIdentity").optional()),
-            Field::new("attached", Type::Boolean),
-            Field::new("displayed", Type::Boolean),
-            Field::new("intersects_viewport", Type::Boolean),
-            Field::new("rect", Type::named("Rect").optional()),
-            Field::new("content_rect", Type::named("Rect").optional()),
-            Field::new("scroll", Type::named("Point").optional()),
-            Field::new("canvas", Type::named("Size").optional()),
-            Field::new("focused", Type::Boolean),
-            Field::new("semantics", Type::named("WidgetSemantics")),
-        ]),
-    ));
-    registry.framework_alias(Alias::new(
-        "FrameSnapshot",
-        Type::table([
-            Field::new("frame_id", Type::Number),
-            Field::new("size", Type::named("Size")).doc("Screen size in cells."),
-            Field::new("focus", Type::named("NodeId").optional()),
-            Field::new("nodes", Type::named("NodeSnapshot").array()),
-            Field::new("cells", Type::named("ScreenCell").array().array()),
-            Field::new("cursors", Type::named("CursorInfo").array())
-                .doc("Cursors the frame painted, the primary cursor first."),
         ]),
     ));
 }
@@ -953,41 +442,4 @@ fn node_info_fields() -> Vec<declaration::Field> {
         declaration::Field::new("accept_focus", declaration::Type::Boolean)
             .doc("True when the widget reports that it can accept focus."),
     ]
-}
-
-/// Shared command availability fields for command and binding records.
-fn command_availability_fields() -> Vec<declaration::Field> {
-    vec![
-        declaration::Field::new("available", declaration::Type::Boolean)
-            .doc("True when the command can resolve from the current script origin."),
-        declaration::Field::new("target", declaration::Type::named("NodeId").optional())
-            .doc("Current target node, when a node command can resolve."),
-        declaration::Field::new(
-            "status",
-            declaration::Type::literals(["enabled", "disabled"]).optional(),
-        ),
-        declaration::Field::new("disabled_reason", declaration::Type::String.optional()),
-        declaration::Field::new(
-            "missing_requirements",
-            declaration::Type::literals(["event", "mouse"]).array(),
-        ),
-    ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::ACTION_KINDS;
-    use crate::input::BindingActionKind;
-
-    #[test]
-    fn the_declared_action_kinds_are_the_binding_labels() {
-        let labels = [
-            BindingActionKind::Script,
-            BindingActionKind::Command,
-            BindingActionKind::Intent,
-            BindingActionKind::Menu,
-        ]
-        .map(BindingActionKind::label);
-        assert_eq!(labels, ACTION_KINDS);
-    }
 }

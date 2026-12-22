@@ -134,12 +134,14 @@ script origin. `canopy.commands(target?)` uses the same target policies. Exact
 dispatch rejects stale nodes and wrong owners. It never searches for a
 replacement target.
 
-Discovery reports resolution, eligibility, disabled reason, and missing event
-requirements separately. Dispatch rechecks eligibility before invoking the
-command. An eligibility hook can judge the arguments of a call, as a row of
-answers judges each answer by its index. `canopy.commands()` names no call, so
-it judges such a command with no arguments, and reports it disabled. Disabled state is not authorization and cannot guarantee that an
-external operation will succeed.
+Each record of `canopy.commands()` has an `availability`. It reports resolution
+in `available` and `target`, eligibility in `status` and `disabled_reason`, and
+missing event requirements in `missing_requirements`. Dispatch rechecks
+eligibility before invoking the command. An eligibility hook can judge the
+arguments of a call, as a row of answers judges each answer by its index.
+`canopy.commands()` names no call, so it judges such a command with no
+arguments, and reports it disabled. Disabled state is not authorization and
+cannot guarantee that an external operation will succeed.
 
 Injected Rust parameters, such as context and events, are not supplied by
 scripts. They are filled by command dispatch when available. Missing injections
@@ -159,7 +161,9 @@ A record is a table with the field names of its struct as keys. An `Option`
 field, and a field with `#[script(default)]`, may be absent or nil. Any other
 field is required. A field that the record does not have is an error, which the
 typechecker does not find. A failed conversion names the path of the wrong
-value, such as `items[2].name`, and counts an index from 1.
+value, such as `items[2].name`, and counts an index from 1. The options that the
+`canopy` table takes are records too, so a wrong level in the options of
+`canopy.notify` is an error at `options.level`.
 
 Live `NodeId` userdata retains its process-local identity. A marshaled Node ID
 token is only an external data record and does not reconstruct that identity.
@@ -413,13 +417,17 @@ The registry keeps one flat record format for application and framework
 bindings. `canopy.bindings()` returns all records, including normalized input,
 tier, path, description, source, target kind, and phase. The `tier` field is
 `framework`, `global`, `mode`, or `default`, in resolution order. A mode record
-also names its `mode`, and a framework record names its framework `group`.
+also names its `mode`, and a framework record names its framework `group`. A
+record that runs a command holds it in `command`: its `id`, such as
+`list::select_by`, its `arguments`, and its `target`.
 `canopy.available_bindings(node?)` returns an owned snapshot of the effective
 bindings for the specified node or current focus. The snapshot contains the
 focus path, active modes, the open `menu`, the `framework_group` that the open
 modal admits, one winning record per key in `bindings`, and one winning record
 per mouse input in `mouse_bindings`. Each winner includes its route path and
-phase. Contextual help and automation use this same resolver as input routing.
+phase, and one that runs a command has the same `command`, with the current
+`availability` of the command beside it. Contextual help and automation use this
+same resolver as input routing.
 
 A snapshot says what the named context would do with an input, not what the
 next event will do. The mouse route starts at the requested node, as a click on
@@ -432,7 +440,7 @@ The key list is exact for the current state.
 `canopy.explain_key(key, node?)` analyzes one key without sending it. The record
 names the focus and path, and one step per examined node. A step has `accepts`,
 which says whether the widget accepts the key, and an optional `binding` record
-with the selected binding's `id`, `target`, and `phase`. The `outcome` has a
+with the selected binding's `id`, `action`, and `phase`. The `outcome` has a
 `kind`: `binding`, `menu`, `widget`, `menu_dismiss`, or `unhandled`. A
 `binding` or `menu` outcome names the winning `binding`, its `node` and
 `path`, its `action` (`script`, `command`, `intent`, or `menu`), and its

@@ -1,7 +1,7 @@
 //! Base `canopy` scripting API declarations and native registration.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeSet, HashSet},
     future::poll_fn,
     iter,
     result::Result as StdResult,
@@ -22,22 +22,18 @@ use ruau::{
 use super::{
     ArgValue, Canopy, ChangeOutcome, CommandSet, CoreContext, CoreViewContext, FocusScope, NodeId,
     PathFilter, RectI32, ReentrantCanopyGuard, Result, ScreenArea, ScreenTarget, ScriptCommandCall,
-    ScriptMenu, available_bindings_to_arg, base_api, binding_id_arg, binding_info_to_arg,
-    command_info_to_arg, commands, defs, desktop_log_to_arg, dispatch_command, dispatch_explicit,
-    display_type, error, find_text, fixtures_to_arg, host_return, host_unit, host_value, inputmap,
-    key, key_explanation_to_arg, luau_global_owner_name, menu_bindings_to_arg, mouse,
-    node_handle_type, node_id_from_value, node_info_to_arg, node_list_to_arg, notices_to_arg,
-    owned_truthy, rect_to_arg, ret_arg, route_trace_to_arg, screen_capture, screen_text,
-    script_callback_label, script_journal_to_arg, snapshot_to_arg, userdata_clone,
-    validate_node_handle, values_to_args, with_current_canopy,
+    ScriptMenu, base_api, commands, defs, dispatch_command, dispatch_explicit, display_type, error,
+    find_text, host_return, host_unit, host_value, inputmap, key, luau_global_owner_name, mouse,
+    named_to_arg_value, node_handle_type, node_id_from_value, owned_truthy,
+    records::{self, script_callback_label},
+    ret_arg, screen_capture, screen_text, userdata_clone, validate_node_handle, values_to_args,
+    with_current_canopy,
 };
 use crate::{
-    commands::{DeclRegistry, FromArgValue, ScriptEnum, ToArgValue, TypeNames},
+    commands::{CommandError, DeclRegistry, FromArgValue, ScriptEnum, ToArgValue, TypeNames},
     core::{context::matching_nodes, inputmap::IntentCatalog},
     input::{BindingId, BindingTarget, Event, KeyExpectation},
     render::Glyphs,
-    runtime::{NoticeLevel, NoticePost},
-    style::Color,
     tree::FocusDirection,
 };
 
@@ -796,7 +792,7 @@ fn shared_options<'s>(
     let phase = match field("phase")?.as_deref() {
         None => None,
         Some(label) => Some(
-            inputmap::BindingPhase::from_label(label)
+            inputmap::BindingPhase::from_name(label)
                 .ok_or_else(|| RuntimeError::runtime(format!("unknown binding phase: {label}")))?,
         ),
     };
@@ -934,20 +930,29 @@ fn option_fields<'s>(
     Ok(fields)
 }
 
-/// Read a string option value.
-fn option_string<'s>(
+/// Decode the next argument through its record or enum. An error names the
+/// argument, and the place within it that the error is about.
+fn decode_arg<'s, T: FromArgValue>(
     scope: &Scope<'s>,
-    value: ScopedValue<'s>,
-    owner: &str,
+    args: &mut HostArgCursor<'_, 's>,
     name: &str,
-) -> StdResult<String, RuntimeError> {
-    match value {
-        ScopedValue::String(_) => String::from_lua(value, scope),
-        other => Err(RuntimeError::runtime(format!(
-            "{owner} field `{name}` must be a string, got {}",
-            other.type_name()
-        ))),
-    }
+) -> StdResult<T, RuntimeError> {
+    let value = args.raw_or_nil();
+    let absent = matches!(value, ScopedValue::Nil);
+    let value = named_to_arg_value(scope, value, name).map_err(RuntimeError::runtime)?;
+    T::from_arg_value(&value).map_err(|error| {
+        if absent {
+            RuntimeError::runtime(format!("argument `{name}` is required"))
+        } else {
+            arg_error(name, error)
+        }
+    })
+}
+
+/// Return the error of a script for `error`, which is about the argument
+/// `name`.
+fn arg_error(name: &str, error: CommandError) -> RuntimeError {
+    error::Error::from(error.at(name)).into()
 }
 
 /// `canopy.set_cursor_look`: replace parts of a cursor role's look.
@@ -955,35 +960,10 @@ fn host_set_cursor_look<'s>(
     scope: &Scope<'s>,
     args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
-    use crate::render::cursor::{CursorLookPatch, CursorMotion, CursorShape};
-
-    const OWNER: &str = "cursor look";
     let mut args = HostArgCursor::new(scope, args);
     let role = args.required::<String>("role")?;
-    let look = args.required::<Table<'_>>("look")?;
-    let mut patch = CursorLookPatch::default();
-    for (name, value) in option_fields(scope, &look, OWNER, &["shape", "color", "motion"])? {
-        let text = option_string(scope, value, OWNER, &name)?;
-        match (name.as_str(), text.as_str()) {
-            ("shape", "block") => patch.shape = Some(CursorShape::Block),
-            ("shape", "underline") => patch.shape = Some(CursorShape::Underline),
-            ("motion", "steady") => patch.motion = Some(CursorMotion::Steady),
-            ("motion", "blink") => patch.motion = Some(CursorMotion::BLINK),
-            ("motion", "pulse") => patch.motion = Some(CursorMotion::PULSE),
-            ("color", color) => {
-                patch.color = Some(Color::from_hex(color).ok_or_else(|| {
-                    RuntimeError::runtime(format!(
-                        "cursor look color must be #rrggbb, got `{color}`"
-                    ))
-                })?);
-            }
-            (name, value) => {
-                return Err(RuntimeError::runtime(format!(
-                    "cursor look {name} has no value `{value}`"
-                )));
-            }
-        }
-    }
+    let look = decode_arg::<records::CursorLook>(scope, &mut args, "look")?;
+    let patch = look.patch().map_err(|error| arg_error("look", error))?;
     host_unit(scope, |canopy, _| {
         canopy.set_cursor_look(&role, patch);
         Ok(())
@@ -1000,7 +980,7 @@ fn host_glyphs<'s>(
     scope: &Scope<'s>,
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
-    host_value(scope, |canopy, _| Ok(canopy.glyphs().to_arg_value()))
+    host_value(scope, |canopy, _| Ok(canopy.glyphs()))
 }
 
 /// `canopy.set_glyphs`: set the block mosaic characters the terminal draws.
@@ -1009,9 +989,7 @@ fn host_set_glyphs<'s>(
     args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let mut args = HostArgCursor::new(scope, args);
-    let name = args.required::<String>("glyphs")?;
-    let glyphs = Glyphs::from_arg_value(&ArgValue::String(name))
-        .map_err(|error| RuntimeError::runtime(error.at("glyphs").to_string()))?;
+    let glyphs = decode_arg::<Glyphs>(scope, &mut args, "glyphs")?;
     host_unit(scope, |canopy, _| {
         canopy.set_glyphs(glyphs);
         Ok(())
@@ -1023,69 +1001,12 @@ fn host_set_motion<'s>(
     scope: &Scope<'s>,
     args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
-    const OWNER: &str = "motion options";
     let mut args = HostArgCursor::new(scope, args);
-    let options = args.required::<Table<'_>>("options")?;
-    let fields = option_fields(
-        scope,
-        &options,
-        OWNER,
-        &["enabled", "max_fps", "idle_ms", "blink_ms"],
-    )?;
-    let number = |name: &str, value: ScopedValue<'s>| match value {
-        ScopedValue::Number(_) => {
-            let number = f64::from_lua(value, scope)?;
-            if number.is_finite() && number >= 0.0 {
-                Ok(number)
-            } else {
-                Err(RuntimeError::runtime(format!(
-                    "{OWNER} field `{name}` must be a number of zero or more"
-                )))
-            }
-        }
-        other => Err(RuntimeError::runtime(format!(
-            "{OWNER} field `{name}` must be a number, got {}",
-            other.type_name()
-        ))),
-    };
-    let mut enabled = None;
-    let mut max_fps = None;
-    let mut idle = None;
-    let mut blink = None;
-    // A pause too long for a duration saturates, and so never begins.
-    let millis = |name: &str, value| -> StdResult<Duration, RuntimeError> {
-        Ok(Duration::try_from_secs_f64(number(name, value)? / 1000.0).unwrap_or(Duration::MAX))
-    };
-    for (name, value) in fields {
-        match name.as_str() {
-            "enabled" => match value {
-                ScopedValue::Boolean(on) => enabled = Some(on),
-                other => {
-                    return Err(RuntimeError::runtime(format!(
-                        "{OWNER} field `enabled` must be a boolean, got {}",
-                        other.type_name()
-                    )));
-                }
-            },
-            "max_fps" => {
-                let fps = number(&name, value)?;
-                if fps < 1.0 {
-                    return Err(RuntimeError::runtime(format!(
-                        "{OWNER} field `max_fps` must be at least 1"
-                    )));
-                }
-                max_fps = Some(fps.min(f64::from(u32::MAX)) as u32);
-            }
-            "idle_ms" => idle = Some(millis(&name, value)?),
-            _ => blink = Some(millis(&name, value)?),
-        }
-    }
+    let options = decode_arg::<records::MotionOptions>(scope, &mut args, "options")?;
     host_unit(scope, |canopy, _| {
-        let mut settings = canopy.motion();
-        settings.enabled = enabled.unwrap_or(settings.enabled);
-        settings.max_fps = max_fps.unwrap_or(settings.max_fps);
-        settings.idle_pause = idle.unwrap_or(settings.idle_pause);
-        settings.blink_pause = blink.unwrap_or(settings.blink_pause);
+        let settings = options
+            .replace(canopy.motion())
+            .map_err(|error| error.at("options"))?;
         canopy.set_motion(settings);
         Ok(())
     })
@@ -1470,9 +1391,7 @@ fn host_node_info<'s>(
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let mut args = HostArgCursor::new(scope, args);
     let node_id = read_node_id(scope, &mut args, "id")?;
-    host_value(scope, |canopy, _| {
-        node_info_to_arg(canopy, node_id).map(ArgValue::Map)
-    })
+    host_value(scope, |canopy, _| records::node_info(canopy, node_id))
 }
 
 /// `canopy.find_identity`: resolve a key independently of decorative ancestors.
@@ -1518,7 +1437,7 @@ fn host_find_nodes<'s>(
     let pattern = args.required::<String>("pattern")?;
     host_value(scope, |canopy, _| {
         let root_ctx = CoreViewContext::new(&canopy.core, canopy.core.root);
-        Ok(node_list_to_arg(root_ctx.find_nodes(&pattern)?))
+        root_ctx.find_nodes(&pattern)
     })
 }
 
@@ -1543,9 +1462,7 @@ fn host_move_focus<'s>(
     args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let mut args = HostArgCursor::new(scope, args);
-    let dir = args.required::<String>("dir")?;
-    let dir = FocusDirection::from_arg_value(&ArgValue::String(dir))
-        .map_err(|error| RuntimeError::runtime(error.at("dir").to_string()))?;
+    let dir = decode_arg::<FocusDirection>(scope, &mut args, "dir")?;
     host_unit(scope, |canopy, _| {
         let root_id = canopy.core.root;
         let mut ctx = CoreContext::new(&mut canopy.core, root_id);
@@ -1575,54 +1492,18 @@ fn host_send_key_checked<'s>(
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let mut args = HostArgCursor::new(scope, args);
     let key_spec = args.required::<String>("key")?;
-    let expectation = args.required::<Table<'_>>("expectation")?;
-    let expectation = parse_key_expectation(scope, ScopedValue::Table(expectation))?;
+    let expectation = decode_arg::<records::KeyExpectation>(scope, &mut args, "expectation")?;
+    let expectation = expectation
+        .read()
+        .map_err(|error| arg_error("expectation", error))?;
+    if let KeyExpectation::Widget(node) = expectation {
+        live_node(scope, node)?;
+    }
     host_unit(scope, |canopy, _| {
         let key = key::Key::parse_spec(&key_spec)?;
         let _reentrant = ReentrantCanopyGuard::push(canopy);
         canopy.key_checked(Some(scope), key, expectation)
     })
-}
-
-/// Parse one `KeyExpectation` table.
-fn parse_key_expectation<'s>(
-    scope: &Scope<'s>,
-    value: ScopedValue<'s>,
-) -> StdResult<KeyExpectation, RuntimeError> {
-    let ArgValue::Map(mut fields) =
-        super::scoped_to_arg_value(scope, value).map_err(RuntimeError::runtime)?
-    else {
-        return Err(RuntimeError::runtime("expectation must be a table"));
-    };
-    let kind = match fields.remove("kind") {
-        Some(ArgValue::String(kind)) => kind,
-        _ => return Err(RuntimeError::runtime("expectation kind is required")),
-    };
-    let expectation = match kind.as_str() {
-        "widget" => match fields.remove("node") {
-            Some(ArgValue::Node(node)) => KeyExpectation::Widget(node),
-            _ => return Err(RuntimeError::runtime("widget expectation requires a node")),
-        },
-        "binding" => KeyExpectation::Binding(expectation_binding(&mut fields)?),
-        "menu" => KeyExpectation::Menu(expectation_binding(&mut fields)?),
-        "menu_dismiss" => KeyExpectation::MenuDismiss,
-        "unhandled" => KeyExpectation::Unhandled,
-        _ => return Err(RuntimeError::runtime("unknown expectation kind")),
-    };
-    if !fields.is_empty() {
-        return Err(RuntimeError::runtime("unknown expectation field"));
-    }
-    if let KeyExpectation::Widget(node) = expectation {
-        live_node(scope, node)?;
-    }
-    Ok(expectation)
-}
-
-/// Read the required binding identifier of one expectation.
-fn expectation_binding(
-    fields: &mut BTreeMap<String, ArgValue>,
-) -> StdResult<BindingId, RuntimeError> {
-    binding_id_from_arg(fields.remove("binding").as_ref())
 }
 
 /// Read a binding identifier that a script passes back. Luau holds it as a
@@ -1746,15 +1627,11 @@ fn host_bindings<'s>(
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     host_value(scope, |canopy, _| {
-        Ok(ArgValue::Array(
-            canopy
-                .core
-                .input_map
-                .bindings()
-                .iter()
-                .map(binding_info_to_arg)
-                .collect(),
-        ))
+        let bindings = canopy.core.input_map.bindings();
+        Ok(bindings
+            .iter()
+            .map(records::BindingInfo::from)
+            .collect::<Vec<_>>())
     })
 }
 
@@ -1771,9 +1648,10 @@ fn host_commands<'s>(
     host_value(scope, |canopy, _| {
         let mut availability = canopy.command_availability(target)?;
         availability.sort_by_key(|item| item.spec.id.0);
-        Ok(ArgValue::Array(
-            availability.iter().map(command_info_to_arg).collect(),
-        ))
+        Ok(availability
+            .iter()
+            .map(records::CommandInfo::from)
+            .collect::<Vec<_>>())
     })
 }
 
@@ -2179,9 +2057,9 @@ fn install_planned<'s>(
     let mut ids = Vec::with_capacity(planned.len());
     for binding in planned {
         let id = install_action_binding(scope, binding.action, binding.input, &binding.options)?;
-        ids.push(binding_id_arg(id));
+        ids.push(id.as_u64());
     }
-    ret_arg(scope, &ArgValue::Array(ids))
+    ret_arg(scope, &ids.to_arg_value())
 }
 
 /// `canopy.bind`: install the bindings of one table, which holds the shared
@@ -2294,9 +2172,7 @@ fn host_rebind<'s>(
             .core
             .input_map
             .rebind(from, &to, &selector, Some(&source))?;
-        Ok(ArgValue::Array(
-            ids.into_iter().map(binding_id_arg).collect(),
-        ))
+        Ok(ids.into_iter().map(BindingId::as_u64).collect::<Vec<_>>())
     })
 }
 
@@ -2325,8 +2201,7 @@ fn host_snapshot<'s>(
     host_value(scope, |canopy, _| {
         Ok(canopy
             .snapshot()
-            .map(|frame| snapshot_to_arg(&frame))
-            .unwrap_or(ArgValue::Null))
+            .map(|frame| records::FrameSnapshot::from(&*frame)))
     })
 }
 
@@ -2378,7 +2253,7 @@ fn host_find_text<'s>(
     args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let found = search_screen(scope, args)?;
-    ret_arg(scope, &found.map_or(ArgValue::Null, rect_to_arg))
+    ret_arg(scope, &found.map(records::Rect::from).to_arg_value())
 }
 
 /// `canopy.shows`: return whether a text is on the screen.
@@ -2395,7 +2270,7 @@ fn host_notices<'s>(
     scope: &Scope<'s>,
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
-    host_value(scope, |canopy, _| Ok(notices_to_arg(canopy)))
+    host_value(scope, |canopy, _| Ok(records::notices(canopy)))
 }
 
 /// `canopy.desktop_log`: return the copies and URLs that no desktop took.
@@ -2403,7 +2278,9 @@ fn host_desktop_log<'s>(
     scope: &Scope<'s>,
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
-    host_value(scope, |canopy, _| Ok(desktop_log_to_arg(canopy)))
+    host_value(scope, |canopy, _| {
+        Ok(records::DesktopLog::from(canopy.desktop_log()))
+    })
 }
 
 /// `canopy.advance`: move the driver clock forward.
@@ -2423,43 +2300,13 @@ fn host_notify<'s>(
     scope: &Scope<'s>,
     args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
-    const OWNER: &str = "notify options";
     let mut args = HostArgCursor::new(scope, args);
     let message = args.required::<String>("message")?;
-    let mut level = NoticeLevel::Info;
-    let mut duration = None;
-    if let Some(options) = args.optional::<Table<'_>>("options")? {
-        for (name, value) in option_fields(scope, &options, OWNER, &["level", "duration"])? {
-            if name == "level" {
-                let label = option_string(scope, value, OWNER, &name)?;
-                level = NoticeLevel::from_label(&label).ok_or_else(|| {
-                    RuntimeError::runtime(format!(
-                        "{OWNER} field `level` must be info, warning, or error, got `{label}`"
-                    ))
-                })?;
-            } else {
-                let seconds = match value {
-                    ScopedValue::Number(_) => f64::from_lua(value, scope)?,
-                    other => {
-                        return Err(RuntimeError::runtime(format!(
-                            "{OWNER} field `duration` must be a number, got {}",
-                            other.type_name()
-                        )));
-                    }
-                };
-                duration = Some(Duration::try_from_secs_f64(seconds).map_err(|_| {
-                    RuntimeError::runtime(format!(
-                        "{OWNER} field `duration` must be a number of seconds, got {seconds}"
-                    ))
-                })?);
-            }
-        }
-    }
-    // Without a duration of its own, the notice takes its level's.
-    let mut post = NoticePost::new(level, message);
-    if let Some(duration) = duration {
-        post = post.with_duration(duration);
-    }
+    let options = decode_arg::<Option<records::NotifyOptions>>(scope, &mut args, "options")?;
+    let post = options
+        .unwrap_or_default()
+        .post(message)
+        .map_err(|error| arg_error("options", error))?;
     host_unit(scope, |canopy, _| {
         canopy.notify(post);
         Ok(())
@@ -2471,7 +2318,7 @@ fn host_route_trace<'s>(
     scope: &Scope<'s>,
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
-    host_value(scope, |canopy, _| Ok(route_trace_to_arg(canopy)))
+    host_value(scope, |canopy, _| Ok(canopy.route_trace().to_vec()))
 }
 
 /// `canopy.diagnostic_dump`: return a diagnostic dump for a node.
@@ -2498,7 +2345,8 @@ fn host_available_bindings<'s>(
     let mut args = HostArgCursor::new(scope, args);
     let requested = read_opt_node_id(scope, &mut args)?;
     host_value(scope, |canopy, _| {
-        available_bindings_to_arg(canopy, requested)
+        let snapshot = canopy.available_bindings(requested)?;
+        Ok(records::BindingSnapshot::from(&snapshot))
     })
 }
 
@@ -2511,7 +2359,11 @@ fn host_menu_bindings<'s>(
     let menu = args.required::<String>("menu")?;
     let requested = read_opt_node_id(scope, &mut args)?;
     host_value(scope, |canopy, _| {
-        menu_bindings_to_arg(canopy, requested, &menu)
+        let bindings = canopy.menu_bindings(requested, &menu)?;
+        Ok(bindings
+            .iter()
+            .map(records::AvailableBinding::from)
+            .collect::<Vec<_>>())
     })
 }
 
@@ -2525,7 +2377,8 @@ fn host_explain_key<'s>(
     let requested = read_opt_node_id(scope, &mut args)?;
     host_value(scope, |canopy, _| {
         let key = key::Key::parse_spec(&key_spec)?;
-        key_explanation_to_arg(canopy, requested, key)
+        let explanation = canopy.explain_key(requested, key)?;
+        Ok(records::KeyRouteExplanation::from(&explanation))
     })
 }
 
@@ -2555,7 +2408,13 @@ fn host_script_journal<'s>(
     scope: &Scope<'s>,
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
-    host_value(scope, |canopy, _| Ok(script_journal_to_arg(canopy)))
+    host_value(scope, |canopy, _| {
+        let journal = canopy.script_journal();
+        Ok(journal
+            .iter()
+            .map(records::ScriptJournalEntry::from)
+            .collect::<Vec<_>>())
+    })
 }
 
 /// `canopy.api`: return the generated Luau API definition.
@@ -2595,7 +2454,7 @@ fn host_fixtures<'s>(
     scope: &Scope<'s>,
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
-    host_value(scope, |canopy, _| Ok(fixtures_to_arg(canopy)))
+    host_value(scope, |canopy, _| Ok(canopy.fixture_infos()))
 }
 
 /// Build the declaration-coupled base Canopy module, and keep the names of its

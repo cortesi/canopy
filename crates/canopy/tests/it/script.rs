@@ -322,9 +322,11 @@ mod tests {
             local found = false
             for _, binding in canopy.bindings() do
                 if binding.id == ids[1] then
+                    local bound = binding.command
                     found = binding.action == "command"
-                        and binding.command == "api_leaf::set"
-                        and binding.arguments[1] == 3
+                        and bound ~= nil
+                        and bound.id == "api_leaf::set"
+                        and bound.arguments[1] == 3
                         and binding.phase == "after_widget"
                 end
             end
@@ -1962,8 +1964,11 @@ mod tests {
             command.get("ret"),
             Some(&ArgValue::String("()".to_string()))
         );
-        assert_eq!(command.get("available"), Some(&ArgValue::Bool(true)));
-        let Some(ArgValue::Map(target)) = command.get("target") else {
+        let Some(ArgValue::Map(availability)) = command.get("availability") else {
+            panic!("a command reports its availability: {command:?}");
+        };
+        assert_eq!(availability.get("available"), Some(&ArgValue::Bool(true)));
+        let Some(ArgValue::Map(target)) = availability.get("target") else {
             panic!("command target should be an external node token: {command:?}");
         };
         assert_eq!(

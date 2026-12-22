@@ -1107,7 +1107,7 @@ discovery and explanation cannot disagree.
 `AfterWidgetBinding`, `RunBinding`, `DefaultAction`, `Bubble`, `Handled`,
 `Unhandled`, or `Notice`. An intent offer traces as `OfferIntent`, and a
 `Notice` entry ends a route whose binding or widget handler failed with a
-notice. Labels are snake_case, such as `before_widget_binding`.
+notice. Scripts name a kind in snake_case, such as `before_widget_binding`.
 
 `Canopy::send_key_checked` analyzes the route, rejects a mismatched expectation
 before delivery, then guards each normal route step and stops before an

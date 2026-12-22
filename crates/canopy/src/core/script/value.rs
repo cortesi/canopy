@@ -7,7 +7,7 @@ use ruau::vm::{
     UnsupportedTableKey, ValueSnapshot, classify_marshaled_table,
 };
 
-use super::{ArgValue, NodeId, Point, RectI32, Size};
+use super::{ArgValue, NodeId};
 
 /// Canopy-owned location within a nested command value.
 #[derive(Clone)]
@@ -127,7 +127,16 @@ pub(super) fn scoped_to_arg_value<'s>(
     scope: &Scope<'s>,
     value: ScopedValue<'s>,
 ) -> StdResult<ArgValue, String> {
-    scoped_to_arg_value_at(scope, value, &ValuePath::root("value"))
+    named_to_arg_value(scope, value, "value")
+}
+
+/// Convert the scoped value that an error calls `name`.
+pub(super) fn named_to_arg_value<'s>(
+    scope: &Scope<'s>,
+    value: ScopedValue<'s>,
+    name: &str,
+) -> StdResult<ArgValue, String> {
+    scoped_to_arg_value_at(scope, value, &ValuePath::root(name))
 }
 
 /// Convert a scoped value at one nested command-value path.
@@ -267,37 +276,6 @@ pub(super) fn arg_value_to_scoped<'s>(
             ScopedValue::Table(table)
         }
     })
-}
-
-/// Convert a point into its scripting record.
-pub(super) fn point_to_arg(point: Point) -> ArgValue {
-    ArgValue::Map(BTreeMap::from([
-        ("x".to_string(), ArgValue::Int(i64::from(point.x))),
-        ("y".to_string(), ArgValue::Int(i64::from(point.y))),
-    ]))
-}
-
-/// Convert a size into its scripting record.
-pub(super) fn size_to_arg(size: Size) -> ArgValue {
-    ArgValue::Map(BTreeMap::from([
-        ("w".to_string(), ArgValue::Int(i64::from(size.w))),
-        ("h".to_string(), ArgValue::Int(i64::from(size.h))),
-    ]))
-}
-
-/// Convert a screen rect into its scripting record.
-pub(super) fn rect_to_arg(rect: RectI32) -> ArgValue {
-    ArgValue::Map(BTreeMap::from([
-        ("x".to_string(), ArgValue::Int(i64::from(rect.tl.x))),
-        ("y".to_string(), ArgValue::Int(i64::from(rect.tl.y))),
-        ("w".to_string(), ArgValue::Int(i64::from(rect.w))),
-        ("h".to_string(), ArgValue::Int(i64::from(rect.h))),
-    ]))
-}
-
-/// Convert a list of node ids into a scripting array.
-pub(super) fn node_list_to_arg(nodes: impl IntoIterator<Item = NodeId>) -> ArgValue {
-    ArgValue::Array(nodes.into_iter().map(ArgValue::Node).collect())
 }
 
 /// Convert an owned async-driver result into a command argument value.

@@ -1,285 +1,1157 @@
-//! Builders that turn live canopy state into script-visible records.
+//! The records that the `canopy` table returns to scripts and takes from them.
+//!
+//! Each struct is one Luau type, whose declaration and fields its derive
+//! writes, so the declared type and the values agree. A struct has the name of
+//! its Luau type, which is often the name of the runtime type that it shows.
+//! The runtime types carry their module here to tell the two apart.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, result::Result as StdResult, time::Duration};
 
 use ruau::vm::Scope;
 
-use super::{
-    ArgValue, AttrSet, Canopy, Cell, Color, CoreViewContext, NodeId, Point, Result, commands,
-    error, inputmap, node_list_to_arg, point_to_arg, rect_to_arg, size_to_arg,
-};
+use super::{ArgValue, Canopy, CoreViewContext, NodeId, Result, commands, error, inputmap};
 use crate::{
-    desktop::Clip,
-    input,
-    input::{KeyRouteExplanation, KeyRouteStep, RouteOutcome, key::Key},
-    render::cursor::{CursorMotion, CursorShape, CursorSnapshot},
-    runtime::{FrameSnapshot, NodeSnapshot},
+    ScriptEnum, ScriptRecord,
+    commands::{CommandError, CommandParamKind, CommandRequirement, ScriptEnum as _, ToArgValue},
+    desktop, geom,
+    input::{self, BindingActionKind, BindingId, BindingPhase, InputSpec},
+    render::{MotionSettings, cursor},
+    runtime::{self, NoticeLevel, NoticePost, NoticeSource},
+    script,
+    style::Color,
+    tree::NodeIdentity,
 };
 
-/// Return the value a binding identifier crosses to a script as.
-pub(super) fn binding_id_arg(id: input::BindingId) -> ArgValue {
-    ArgValue::UInt(id.as_u64())
+/// Convert each item into the record that shows it.
+fn list<'a, T: 'a, R: From<&'a T>>(items: impl IntoIterator<Item = &'a T>) -> Vec<R> {
+    items.into_iter().map(R::from).collect()
 }
 
-/// Convert a publication without consulting live widget or node state.
-pub(super) fn snapshot_to_arg(frame: &FrameSnapshot) -> ArgValue {
-    let size = frame.size();
-    let mut rows = Vec::with_capacity(size.h as usize);
-    for y in 0..size.h {
-        let row = (0..size.w)
-            .filter_map(|x| {
-                let cell = frame.buffer.get(Point { x, y })?;
-                Some(cell_to_arg(x, y, cell))
+/// A cell of the screen or of a canvas.
+#[derive(ScriptRecord)]
+pub(super) struct Point {
+    /// Cells from the left edge.
+    x: u32,
+    /// Cells from the top edge.
+    y: u32,
+}
+
+impl From<geom::Point> for Point {
+    fn from(point: geom::Point) -> Self {
+        Self {
+            x: point.x,
+            y: point.y,
+        }
+    }
+}
+
+/// A size in cells.
+#[derive(ScriptRecord)]
+pub(super) struct Size {
+    /// Width in cells.
+    w: u32,
+    /// Height in cells.
+    h: u32,
+}
+
+impl From<geom::Size> for Size {
+    fn from(size: geom::Size) -> Self {
+        Self {
+            w: size.w,
+            h: size.h,
+        }
+    }
+}
+
+/// A rectangle of cells.
+#[derive(ScriptRecord)]
+pub(super) struct Rect {
+    /// Left edge in cells from the origin.
+    x: i32,
+    /// Top edge in cells from the origin.
+    y: i32,
+    /// Width in cells.
+    w: u32,
+    /// Height in cells.
+    h: u32,
+}
+
+impl From<geom::RectI32> for Rect {
+    fn from(rect: geom::RectI32) -> Self {
+        Self {
+            x: rect.tl.x,
+            y: rect.tl.y,
+            w: rect.w,
+            h: rect.h,
+        }
+    }
+}
+
+/// How a bound command finds its node.
+#[derive(Clone, Copy, PartialEq, ScriptEnum)]
+pub(super) enum CommandTargetKind {
+    /// The nodes of the route.
+    Route,
+    /// One node, which must own the command.
+    Exact,
+    /// The subtree of one node, then its ancestors.
+    From,
+    /// The focus when the command runs.
+    Focus,
+}
+
+/// Where a bound command looks for its node.
+#[derive(ScriptRecord)]
+pub(super) struct CommandTargetInfo {
+    /// How the command finds its node. `route` searches from the node where
+    /// the binding acts, `exact` takes `node` itself, `from` searches from
+    /// `node`, and `focus` searches from the focus when the command runs.
+    kind: CommandTargetKind,
+    /// The named node, present when the kind is exact or from.
+    node: Option<NodeId>,
+}
+
+impl From<Option<commands::CommandTarget>> for CommandTargetInfo {
+    fn from(target: Option<commands::CommandTarget>) -> Self {
+        let (kind, node) = match target {
+            None => (CommandTargetKind::Route, None),
+            Some(commands::CommandTarget::Exact(node)) => (CommandTargetKind::Exact, Some(node)),
+            Some(commands::CommandTarget::From(node)) => (CommandTargetKind::From, Some(node)),
+            Some(commands::CommandTarget::Focus) => (CommandTargetKind::Focus, None),
+        };
+        Self { kind, node }
+    }
+}
+
+/// The command that a binding runs.
+#[derive(ScriptRecord)]
+pub(super) struct BoundCommand {
+    /// Full name of the command, such as `list::select_by`.
+    id: String,
+    /// The bound arguments: an array of positional arguments, or a table of
+    /// named ones.
+    arguments: ArgValue,
+    /// Where the command looks for its node.
+    target: CommandTargetInfo,
+}
+
+impl From<&commands::CommandCall> for BoundCommand {
+    fn from(call: &commands::CommandCall) -> Self {
+        Self {
+            id: call.id.0.to_string(),
+            arguments: match &call.args {
+                commands::CommandArgs::Positional(values) => ArgValue::Array(values.clone()),
+                commands::CommandArgs::Named(fields) => ArgValue::Map(fields.clone()),
+            },
+            target: call.target.into(),
+        }
+    }
+}
+
+/// Whether a command can run now.
+#[derive(Clone, Copy, PartialEq, ScriptEnum)]
+pub(super) enum CommandStatus {
+    /// It can run.
+    Enabled,
+    /// It cannot run.
+    Disabled,
+}
+
+impl From<&commands::CommandStatus> for CommandStatus {
+    fn from(status: &commands::CommandStatus) -> Self {
+        match status {
+            commands::CommandStatus::Enabled => Self::Enabled,
+            commands::CommandStatus::Disabled(_) => Self::Disabled,
+        }
+    }
+}
+
+/// Return why a command cannot run now.
+fn disabled_reason(status: &commands::CommandStatus) -> Option<String> {
+    match status {
+        commands::CommandStatus::Enabled => None,
+        commands::CommandStatus::Disabled(reason) => Some(reason.clone()),
+    }
+}
+
+// The default is a command that no widget type registers.
+/// Whether a command has a node, may run on it, and has the input it needs.
+#[derive(Default, ScriptRecord)]
+pub(super) struct CommandStatusInfo {
+    /// True when the command can resolve from the current script origin.
+    available: bool,
+    /// Current target node, when a node command can resolve.
+    target: Option<NodeId>,
+    /// Whether the target node lets the command run now. Absent without a
+    /// target.
+    status: Option<CommandStatus>,
+    /// Why the command cannot run now, present when the status is disabled.
+    disabled_reason: Option<String>,
+    /// Input that the command needs and that no current event provides.
+    missing_requirements: Vec<CommandRequirement>,
+}
+
+impl From<&commands::CommandAvailability> for CommandStatusInfo {
+    fn from(availability: &commands::CommandAvailability) -> Self {
+        let target = availability.resolution.map(|found| found.target());
+        let status = availability.status.as_ref();
+        Self {
+            available: target.is_some(),
+            target,
+            status: status.map(Into::into),
+            disabled_reason: status.and_then(disabled_reason),
+            missing_requirements: availability.missing_requirements.clone(),
+        }
+    }
+}
+
+/// One parameter of a command.
+#[derive(ScriptRecord)]
+pub(super) struct CommandParamInfo {
+    /// Parameter name used for named invocation.
+    name: String,
+    /// Whether the parameter is injected or user-supplied.
+    kind: CommandParamKind,
+    /// Injected context kind. Optional parameters do not require its presence.
+    requirement: Option<CommandRequirement>,
+    /// Rust type name from command metadata.
+    rust_type: String,
+    /// Luau type rendered for this parameter.
+    luau_type: String,
+    /// Documentation of the parameter.
+    doc: Option<String>,
+    /// True when the caller may omit the parameter.
+    optional: bool,
+}
+
+impl From<&commands::CommandParamSpec> for CommandParamInfo {
+    fn from(param: &commands::CommandParamSpec) -> Self {
+        Self {
+            name: param.name.to_string(),
+            kind: param.kind,
+            requirement: param.requirement.and_then(|requirement| requirement()),
+            rust_type: param.ty.rust.to_string(),
+            luau_type: param.ty.luau_ty().render(),
+            doc: param.ty.doc.map(str::to_string),
+            optional: param.optional,
+        }
+    }
+}
+
+/// One registered command, and whether it can run now.
+#[derive(ScriptRecord)]
+pub(super) struct CommandInfo {
+    /// Command name relative to its owner table.
+    name: String,
+    /// Widget owner name.
+    owner: String,
+    /// Documentation of the command.
+    doc: Option<String>,
+    /// Parameter metadata in declaration order.
+    params: Vec<CommandParamInfo>,
+    /// Luau return type rendered for this command.
+    ret: String,
+    /// Documentation of the returned value.
+    ret_doc: Option<String>,
+    /// Whether the command can run now.
+    availability: CommandStatusInfo,
+}
+
+impl From<&commands::CommandAvailability> for CommandInfo {
+    fn from(availability: &commands::CommandAvailability) -> Self {
+        let spec = availability.spec;
+        let (ret, ret_doc) = match spec.ret {
+            commands::CommandReturnSpec::Unit => ("()".to_string(), None),
+            commands::CommandReturnSpec::Value(ty) => (ty.luau_ty().render(), ty.doc),
+        };
+        Self {
+            name: spec.name.to_string(),
+            owner: spec.owner.to_string(),
+            doc: spec.doc.map(str::to_string),
+            params: list(spec.params),
+            ret,
+            ret_doc: ret_doc.map(str::to_string),
+            availability: availability.into(),
+        }
+    }
+}
+
+/// The tier in which a binding resolves.
+#[derive(Clone, Copy, PartialEq, ScriptEnum)]
+pub(super) enum BindingTier {
+    /// Framework bindings, which only a modal admits.
+    Framework,
+    /// Application bindings of every mode.
+    Global,
+    /// Application bindings of one mode.
+    Mode,
+    /// Application bindings outside every mode.
+    Default,
+}
+
+impl From<&input::BindingTier> for BindingTier {
+    fn from(tier: &input::BindingTier) -> Self {
+        match tier {
+            input::BindingTier::Framework(_) => Self::Framework,
+            input::BindingTier::Global => Self::Global,
+            input::BindingTier::Mode(_) => Self::Mode,
+            input::BindingTier::Default => Self::Default,
+        }
+    }
+}
+
+/// The input that a binding takes.
+#[derive(Clone, Copy, PartialEq, ScriptEnum)]
+pub(super) enum InputType {
+    /// A key.
+    Key,
+    /// A mouse input.
+    Mouse,
+}
+
+impl From<&InputSpec> for InputType {
+    fn from(spec: &InputSpec) -> Self {
+        match spec {
+            InputSpec::Key(_) => Self::Key,
+            InputSpec::Mouse(_) => Self::Mouse,
+        }
+    }
+}
+
+/// One registered binding.
+#[derive(ScriptRecord)]
+pub(super) struct BindingInfo {
+    /// Stable numeric binding identifier.
+    id: u64,
+    /// Normalized key or mouse spec string.
+    input: String,
+    /// Kind of input that `input` names.
+    input_type: InputType,
+    /// Resolution tier, in resolution order: framework, global, mode, then
+    /// default.
+    tier: BindingTier,
+    /// Framework group, when the tier is framework.
+    group: Option<String>,
+    /// Named mode, when the tier is mode.
+    mode: Option<String>,
+    /// Path filter string used when matching the focused path.
+    path: String,
+    /// Phase relative to widget input handling. An intent is before_widget.
+    phase: BindingPhase,
+    /// The bound command, present when the action is a command.
+    command: Option<BoundCommand>,
+    /// Required user-facing description.
+    description: String,
+    /// Whether shortcut help displays this binding. Routing is unaffected.
+    show_in_help: bool,
+    /// Diagnostic source for application bindings.
+    source: Option<String>,
+    /// Kind of action the binding runs. `menu` opens a menu.
+    action: BindingActionKind,
+    /// Intent name, present when the action is an intent.
+    intent: Option<String>,
+    /// Mode the binding opens, present when the action is a menu.
+    menu: Option<String>,
+}
+
+impl From<&inputmap::BindingRecord> for BindingInfo {
+    fn from(binding: &inputmap::BindingRecord) -> Self {
+        let action = &binding.action;
+        Self {
+            id: binding.id.as_u64(),
+            input: binding.input.to_string(),
+            input_type: (&binding.input).into(),
+            tier: (&binding.tier).into(),
+            group: binding
+                .tier
+                .framework_group()
+                .map(|group| group.to_string()),
+            mode: binding.tier.mode().map(str::to_string),
+            path: binding.path_filter().to_string(),
+            phase: binding.phase,
+            command: match action {
+                input::BindingAction::Command(call) => Some(call.into()),
+                _ => None,
+            },
+            description: binding.description.clone(),
+            show_in_help: binding.show_in_help,
+            source: binding.source.clone(),
+            action: BindingActionKind::of(action),
+            intent: action.intent().map(|intent| intent.to_string()),
+            menu: match action {
+                input::BindingAction::Menu(mode) => Some(mode.clone()),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// One binding that is effective in a context.
+#[derive(ScriptRecord)]
+pub(super) struct AvailableBinding {
+    /// Stable numeric binding identifier.
+    id: u64,
+    /// Normalized key spec, or mouse spec in mouse_bindings.
+    input: String,
+    /// The bound command, present when the action is a command.
+    command: Option<BoundCommand>,
+    /// Whether the bound command can run now, present when `command` is.
+    availability: Option<CommandStatusInfo>,
+    /// Required user-facing description.
+    description: String,
+    /// Whether shortcut help displays this binding. Discovery still includes
+    /// it.
+    show_in_help: bool,
+    /// Resolution tier, in resolution order: framework, global, mode, then
+    /// default.
+    tier: BindingTier,
+    /// Framework group, when the tier is framework.
+    group: Option<String>,
+    /// Named mode, when the tier is mode.
+    mode: Option<String>,
+    /// Path filter string used when matching the focused path.
+    path: String,
+    /// Route path at which this binding wins.
+    route_path: String,
+    /// Kind of action the binding runs. `menu` opens a menu.
+    action: BindingActionKind,
+    /// Intent name, present when the action is an intent.
+    intent: Option<String>,
+    /// Menu name, present when the action opens a menu.
+    menu: Option<String>,
+    /// Phase relative to widget input handling. An intent is before_widget.
+    phase: BindingPhase,
+    /// Diagnostic source when available.
+    source: Option<String>,
+}
+
+impl<I: ToString> From<&input::AvailableBinding<I>> for AvailableBinding {
+    fn from(binding: &input::AvailableBinding<I>) -> Self {
+        let command = binding.command.as_ref();
+        Self {
+            id: binding.id.as_u64(),
+            input: binding.input.to_string(),
+            command: command.map(|command| (&command.call).into()),
+            availability: command.map(|command| {
+                command
+                    .availability
+                    .as_ref()
+                    .map_or_else(CommandStatusInfo::default, Into::into)
+            }),
+            description: binding.description.clone(),
+            show_in_help: binding.show_in_help,
+            tier: (&binding.tier).into(),
+            group: binding
+                .tier
+                .framework_group()
+                .map(|group| group.to_string()),
+            mode: binding.tier.mode().map(str::to_string),
+            path: binding.path_filter.clone(),
+            route_path: binding.route_path.to_string(),
+            action: binding.action,
+            intent: binding.intent.map(|intent| intent.to_string()),
+            menu: binding.menu.clone(),
+            phase: binding.phase,
+            source: binding.source.clone(),
+        }
+    }
+}
+
+/// The effective bindings of one focus context.
+#[derive(ScriptRecord)]
+pub(super) struct BindingSnapshot {
+    /// Node that the context focuses.
+    focus: NodeId,
+    /// Path from root to focus.
+    focus_path: String,
+    /// Active modes in resolution order.
+    active_modes: Vec<String>,
+    /// Open menu, which takes the next key. It is absent while a framework
+    /// modal suspends it.
+    menu: Option<String>,
+    /// Framework group the open modal admits.
+    framework_group: Option<String>,
+    /// Effective key bindings, each with a route to the node where it acts.
+    bindings: Vec<AvailableBinding>,
+    /// Effective mouse bindings for the context, routed from the requested node
+    /// rather than from the pointer.
+    mouse_bindings: Vec<AvailableBinding>,
+}
+
+impl From<&input::BindingSnapshot> for BindingSnapshot {
+    fn from(snapshot: &input::BindingSnapshot) -> Self {
+        Self {
+            focus: snapshot.focus,
+            focus_path: snapshot.focus_path.to_string(),
+            active_modes: snapshot.active_modes.clone(),
+            menu: snapshot.menu.clone(),
+            framework_group: snapshot.framework_group.map(|group| group.to_string()),
+            bindings: list(&snapshot.bindings),
+            mouse_bindings: list(&snapshot.mouse_bindings),
+        }
+    }
+}
+
+/// What acts on a key.
+#[derive(Clone, Copy, PartialEq, ScriptEnum)]
+pub(super) enum KeyOutcome {
+    /// A binding on the route runs.
+    Binding,
+    /// A binding of the open menu runs.
+    Menu,
+    /// A widget consumes the key.
+    Widget,
+    /// The open menu closes, because it does not bind the key.
+    MenuDismiss,
+    /// Nothing handles the key.
+    Unhandled,
+}
+
+/// What a checked key must do.
+#[derive(ScriptRecord)]
+pub(super) struct KeyExpectation {
+    /// What must act on the key.
+    kind: KeyOutcome,
+    /// The widget that consumes the key. Required when kind is widget, and an
+    /// error with another kind.
+    node: Option<NodeId>,
+    /// The binding that runs. Required when kind is binding or menu, and an
+    /// error with another kind.
+    binding: Option<u64>,
+}
+
+impl KeyExpectation {
+    /// Return the expectation. Fail for a record without the field that its
+    /// kind takes, and for one with a field that it does not.
+    pub(super) fn read(&self) -> StdResult<input::KeyExpectation, CommandError> {
+        use input::KeyExpectation as Expected;
+
+        let binding = self.binding.map(BindingId::from_u64);
+        let takes = match (self.kind, self.node, binding) {
+            (KeyOutcome::Widget, Some(node), None) => return Ok(Expected::Widget(node)),
+            (KeyOutcome::Binding, None, Some(id)) => return Ok(Expected::Binding(id)),
+            (KeyOutcome::Menu, None, Some(id)) => return Ok(Expected::Menu(id)),
+            (KeyOutcome::MenuDismiss, None, None) => return Ok(Expected::MenuDismiss),
+            (KeyOutcome::Unhandled, None, None) => return Ok(Expected::Unhandled),
+            (KeyOutcome::Widget, ..) => "`node` and no other field",
+            (KeyOutcome::Binding | KeyOutcome::Menu, ..) => "`binding` and no other field",
+            (KeyOutcome::MenuDismiss | KeyOutcome::Unhandled, ..) => "no other field",
+        };
+        Err(CommandError::conversion(format!(
+            "the kind `{}` takes {takes}",
+            self.kind.name()
+        )))
+    }
+}
+
+/// The binding that one step of a key route selects.
+#[derive(ScriptRecord)]
+pub(super) struct StepBinding {
+    /// Stable numeric binding identifier.
+    id: u64,
+    /// Kind of action the binding runs. `menu` opens a menu.
+    action: BindingActionKind,
+    /// Phase relative to widget input handling. An intent is before_widget.
+    phase: BindingPhase,
+}
+
+impl From<&input::StepBinding> for StepBinding {
+    fn from(binding: &input::StepBinding) -> Self {
+        Self {
+            id: binding.id.as_u64(),
+            action: binding.kind,
+            phase: binding.phase,
+        }
+    }
+}
+
+/// One node that a key route examines.
+#[derive(ScriptRecord)]
+pub(super) struct KeyRouteStep {
+    /// Examined node.
+    node: NodeId,
+    /// Route path of the node.
+    path: String,
+    /// Binding selected at this node, when one exists.
+    binding: Option<StepBinding>,
+    /// Whether the node's widget accepts the key.
+    accepts: bool,
+}
+
+impl From<&input::KeyRouteStep> for KeyRouteStep {
+    fn from(step: &input::KeyRouteStep) -> Self {
+        Self {
+            node: step.node,
+            path: step.path.to_string(),
+            binding: step.binding.as_ref().map(Into::into),
+            accepts: step.accepts,
+        }
+    }
+}
+
+/// What would act first on a key.
+#[derive(ScriptRecord)]
+pub(super) struct KeyRouteOutcome {
+    /// What acts on the key.
+    kind: KeyOutcome,
+    /// Winning binding, when kind is binding or menu.
+    binding: Option<u64>,
+    /// Node where the binding acts, or the consuming widget.
+    node: Option<NodeId>,
+    /// Route path of node.
+    path: Option<String>,
+    /// Kind of action the winning binding runs. `menu` opens a menu.
+    action: Option<BindingActionKind>,
+    /// Phase of the winning binding.
+    phase: Option<BindingPhase>,
+}
+
+impl From<&input::RouteOutcome> for KeyRouteOutcome {
+    fn from(outcome: &input::RouteOutcome) -> Self {
+        let (kind, place) = match outcome {
+            input::RouteOutcome::Binding(winner) => {
+                (KeyOutcome::Binding, Some((winner.node, &winner.path)))
+            }
+            input::RouteOutcome::Menu(winner) => {
+                (KeyOutcome::Menu, Some((winner.node, &winner.path)))
+            }
+            input::RouteOutcome::Widget { node, path } => (KeyOutcome::Widget, Some((*node, path))),
+            input::RouteOutcome::MenuDismiss => (KeyOutcome::MenuDismiss, None),
+            input::RouteOutcome::Unhandled => (KeyOutcome::Unhandled, None),
+        };
+        let winner = outcome.winner();
+        Self {
+            kind,
+            binding: winner.map(|winner| winner.binding.as_u64()),
+            node: place.map(|(node, _)| node),
+            path: place.map(|(_, path)| path.to_string()),
+            action: winner.map(|winner| winner.kind),
+            phase: winner.map(|winner| winner.phase),
+        }
+    }
+}
+
+/// Where one key would go.
+#[derive(ScriptRecord)]
+pub(super) struct KeyRouteExplanation {
+    /// Normalized key spec.
+    key: String,
+    /// Node the route starts from.
+    focus: NodeId,
+    /// Path from root to focus.
+    focus_path: String,
+    /// Examined nodes from the focus to the root, up to the outcome.
+    steps: Vec<KeyRouteStep>,
+    /// What would act first.
+    outcome: KeyRouteOutcome,
+}
+
+impl From<&input::KeyRouteExplanation> for KeyRouteExplanation {
+    fn from(explanation: &input::KeyRouteExplanation) -> Self {
+        Self {
+            key: explanation.key.to_string(),
+            focus: explanation.focus,
+            focus_path: explanation.focus_path.to_string(),
+            steps: list(&explanation.steps),
+            outcome: (&explanation.outcome).into(),
+        }
+    }
+}
+
+/// How a cursor changes over time.
+#[derive(Clone, Copy, PartialEq, ScriptEnum)]
+pub(super) enum CursorMotion {
+    /// It always shows.
+    Steady,
+    /// It shows and hides.
+    Blink,
+    /// It fades out and back.
+    Pulse,
+}
+
+impl From<cursor::CursorMotion> for CursorMotion {
+    fn from(motion: cursor::CursorMotion) -> Self {
+        match motion {
+            cursor::CursorMotion::Steady => Self::Steady,
+            cursor::CursorMotion::Blink { .. } => Self::Blink,
+            cursor::CursorMotion::Pulse { .. } => Self::Pulse,
+        }
+    }
+}
+
+impl CursorMotion {
+    /// Return the motion with the times of its default.
+    fn timed(self) -> cursor::CursorMotion {
+        match self {
+            Self::Steady => cursor::CursorMotion::Steady,
+            Self::Blink => cursor::CursorMotion::BLINK,
+            Self::Pulse => cursor::CursorMotion::PULSE,
+        }
+    }
+}
+
+/// The parts of the look of a cursor role to replace.
+#[derive(ScriptRecord)]
+pub(super) struct CursorLook {
+    /// Shape of the cursor.
+    shape: Option<cursor::CursorShape>,
+    /// Cursor color as #rrggbb.
+    color: Option<String>,
+    /// How the cursor changes over time.
+    motion: Option<CursorMotion>,
+}
+
+impl CursorLook {
+    /// Return the parts to replace. Fail for a color that is not `#rrggbb`.
+    pub(super) fn patch(&self) -> StdResult<cursor::CursorLookPatch, CommandError> {
+        let color = self.color.as_ref().map(|text| {
+            Color::from_hex(text).ok_or_else(|| {
+                CommandError::conversion(format!("a color is #rrggbb, got `{text}`")).at("color")
             })
-            .collect();
-        rows.push(ArgValue::Array(row));
-    }
-    ArgValue::Map(BTreeMap::from([
-        ("frame_id".into(), ArgValue::UInt(frame.frame_id.0)),
-        ("size".into(), size_to_arg(size)),
-        (
-            "focus".into(),
-            frame.focus.map(ArgValue::Node).unwrap_or(ArgValue::Null),
-        ),
-        (
-            "nodes".into(),
-            ArgValue::Array(frame.nodes.iter().map(snapshot_node_to_arg).collect()),
-        ),
-        ("cells".into(), ArgValue::Array(rows)),
-        (
-            "cursors".into(),
-            ArgValue::Array(frame.cursors.iter().map(cursor_to_arg).collect()),
-        ),
-    ]))
-}
-
-/// Convert one painted cursor.
-fn cursor_to_arg(cursor: &CursorSnapshot) -> ArgValue {
-    ArgValue::Map(BTreeMap::from([
-        ("node".into(), ArgValue::Node(cursor.node)),
-        ("x".into(), ArgValue::UInt(u64::from(cursor.location.x))),
-        ("y".into(), ArgValue::UInt(u64::from(cursor.location.y))),
-        ("role".into(), ArgValue::String(cursor.role.clone())),
-        (
-            "shape".into(),
-            ArgValue::String(cursor_shape_name(cursor.look.shape).into()),
-        ),
-        ("color".into(), color_to_arg(cursor.look.color)),
-        (
-            "motion".into(),
-            ArgValue::String(cursor_motion_name(cursor.look.motion).into()),
-        ),
-        ("primary".into(), ArgValue::Bool(cursor.primary)),
-    ]))
-}
-
-/// Return the script name of a cursor shape.
-pub(super) fn cursor_shape_name(shape: CursorShape) -> &'static str {
-    match shape {
-        CursorShape::Block => "block",
-        CursorShape::Underline => "underline",
-    }
-}
-
-/// Return the script name of a cursor motion.
-pub(super) fn cursor_motion_name(motion: CursorMotion) -> &'static str {
-    match motion {
-        CursorMotion::Steady => "steady",
-        CursorMotion::Blink { .. } => "blink",
-        CursorMotion::Pulse { .. } => "pulse",
-    }
-}
-
-/// Serialize owned semantic and geometry data, including expired node tokens.
-fn snapshot_node_to_arg(node: &NodeSnapshot) -> ArgValue {
-    let semantics = &node.semantics;
-    let activation_status = semantics
-        .activation_status
-        .as_ref()
-        .map(|status| {
-            let reason = match status {
-                commands::CommandStatus::Enabled => ArgValue::Null,
-                commands::CommandStatus::Disabled(reason) => ArgValue::String(reason.clone()),
-            };
-            ArgValue::Map(BTreeMap::from([
-                ("kind".into(), ArgValue::String(status.label().into())),
-                ("reason".into(), reason),
-            ]))
+        });
+        Ok(cursor::CursorLookPatch {
+            shape: self.shape,
+            color: color.transpose()?,
+            motion: self.motion.map(CursorMotion::timed),
         })
-        .unwrap_or(ArgValue::Null);
-    let (rect, content_rect, scroll, canvas) = match node.view {
-        Some(view) => (
-            rect_to_arg(view.outer),
-            rect_to_arg(view.content),
-            point_to_arg(view.scroll),
-            size_to_arg(view.canvas),
-        ),
-        None => (
-            ArgValue::Null,
-            ArgValue::Null,
-            ArgValue::Null,
-            ArgValue::Null,
-        ),
-    };
-    ArgValue::Map(BTreeMap::from([
-        ("id".into(), ArgValue::Node(node.id)),
-        (
-            "parent".into(),
-            node.parent.map(ArgValue::Node).unwrap_or(ArgValue::Null),
-        ),
-        (
-            "children".into(),
-            node_list_to_arg(node.children.iter().copied()),
-        ),
-        ("name".into(), ArgValue::String(node.name.to_string())),
-        (
-            "identity".into(),
-            node.identity
-                .as_ref()
-                .map(|identity| {
-                    ArgValue::Map(BTreeMap::from([
-                        ("scope".into(), ArgValue::Node(identity.scope)),
-                        ("key".into(), ArgValue::String(identity.key.clone())),
-                    ]))
-                })
-                .unwrap_or(ArgValue::Null),
-        ),
-        ("attached".into(), ArgValue::Bool(node.attached)),
-        ("displayed".into(), ArgValue::Bool(node.displayed)),
-        (
-            "intersects_viewport".into(),
-            ArgValue::Bool(node.intersects_viewport),
-        ),
-        ("rect".into(), rect),
-        ("content_rect".into(), content_rect),
-        ("scroll".into(), scroll),
-        ("canvas".into(), canvas),
-        ("focused".into(), ArgValue::Bool(node.focused)),
-        (
-            "semantics".into(),
-            ArgValue::Map(BTreeMap::from([
-                (
-                    "role".into(),
-                    semantics
-                        .role
-                        .clone()
-                        .map(ArgValue::String)
-                        .unwrap_or(ArgValue::Null),
-                ),
-                (
-                    "label".into(),
-                    semantics
-                        .label
-                        .clone()
-                        .map(ArgValue::String)
-                        .unwrap_or(ArgValue::Null),
-                ),
-                (
-                    "value".into(),
-                    semantics
-                        .value
-                        .clone()
-                        .map(ArgValue::String)
-                        .unwrap_or(ArgValue::Null),
-                ),
-                (
-                    "selected".into(),
-                    semantics
-                        .selected
-                        .map(ArgValue::Bool)
-                        .unwrap_or(ArgValue::Null),
-                ),
-                (
-                    "selected_keys".into(),
-                    ArgValue::Array(semantics.selected_keys.clone()),
-                ),
-                (
-                    "checked_keys".into(),
-                    ArgValue::Array(semantics.checked_keys.clone()),
-                ),
-                ("activation_status".into(), activation_status),
-            ])),
-        ),
-    ]))
+    }
 }
 
-/// Convert a node into the `NodeInfo` scripting record.
-pub(super) fn node_info_to_arg(
-    canopy: &Canopy,
-    node_id: NodeId,
-) -> Result<BTreeMap<String, ArgValue>> {
+/// One cursor that the frame painted.
+#[derive(ScriptRecord)]
+pub(super) struct CursorInfo {
+    /// Node that declared the cursor.
+    node: NodeId,
+    /// Screen column of the cursor.
+    x: u32,
+    /// Screen row of the cursor.
+    y: u32,
+    /// Cursor role, such as cursor/vi/insert.
+    role: String,
+    /// Shape of the cursor.
+    shape: cursor::CursorShape,
+    /// Painted cursor color as #rrggbb.
+    color: String,
+    /// How the cursor changes over time.
+    motion: CursorMotion,
+    /// True for the cursor of the deepest focused node that declared one.
+    primary: bool,
+}
+
+impl From<&cursor::CursorSnapshot> for CursorInfo {
+    fn from(cursor: &cursor::CursorSnapshot) -> Self {
+        Self {
+            node: cursor.node,
+            x: cursor.location.x,
+            y: cursor.location.y,
+            role: cursor.role.clone(),
+            shape: cursor.look.shape,
+            color: cursor.look.color.to_hex(),
+            motion: cursor.look.motion.into(),
+            primary: cursor.primary,
+        }
+    }
+}
+
+/// The motion settings to replace.
+#[derive(ScriptRecord)]
+pub(super) struct MotionOptions {
+    /// Whether cells move. False keeps every cell at rest.
+    enabled: Option<bool>,
+    /// Most samples a second of continuous motion, at least 1.
+    max_fps: Option<f64>,
+    /// Milliseconds without input after which repeating motion rests.
+    idle_ms: Option<f64>,
+    /// Milliseconds without input after which the cursor stops blinking.
+    blink_ms: Option<f64>,
+}
+
+impl MotionOptions {
+    /// Return `settings` with the given settings replaced. Fail for a rate
+    /// under one sample a second, and for a negative time.
+    pub(super) fn replace(
+        &self,
+        mut settings: MotionSettings,
+    ) -> StdResult<MotionSettings, CommandError> {
+        if let Some(enabled) = self.enabled {
+            settings.enabled = enabled;
+        }
+        if let Some(rate) = self.max_fps {
+            if rate < 1.0 {
+                let message = format!("a rate is at least 1 sample a second, got {rate}");
+                return Err(CommandError::conversion(message).at("max_fps"));
+            }
+            settings.max_fps = rate.min(f64::from(u32::MAX)) as u32;
+        }
+        if let Some(ms) = self.idle_ms {
+            settings.idle_pause = time(ms, 1000.0).map_err(|error| error.at("idle_ms"))?;
+        }
+        if let Some(ms) = self.blink_ms {
+            settings.blink_pause = time(ms, 1000.0).map_err(|error| error.at("blink_ms"))?;
+        }
+        Ok(settings)
+    }
+}
+
+/// Read a time in a unit of which `units` make a second. A time too long for a
+/// duration becomes the longest one.
+fn time(value: f64, units: f64) -> StdResult<Duration, CommandError> {
+    if value < 0.0 {
+        let message = format!("a time is 0 or more, got {value}");
+        return Err(CommandError::conversion(message));
+    }
+    Ok(Duration::try_from_secs_f64(value / units).unwrap_or(Duration::MAX))
+}
+
+/// One entry of the notice log.
+#[derive(ScriptRecord)]
+pub(super) struct Notice {
+    /// Identity of this log entry.
+    id: u64,
+    /// Human-readable message.
+    message: String,
+    /// How the notice reads; a worse level shows longer as a toast.
+    level: NoticeLevel,
+    /// How many posts this entry holds: 1 for a notice posted once.
+    repeats: u32,
+    /// Whether the notice shows now, as a toast in its time.
+    live: bool,
+    /// Stable failure category of a caught failure, as script error payloads
+    /// report it.
+    kind: Option<String>,
+    /// Where a caught failure arose: a binding, a widget handler, or a poll.
+    source: Option<NoticeSource>,
+    /// Node the binding, handler, or poll of a caught failure ran on, when
+    /// known.
+    node: Option<NodeId>,
+}
+
+/// Return the retained notices, oldest first.
+pub(super) fn notices(canopy: &Canopy) -> Vec<Notice> {
+    let log = canopy.notice_log();
+    let now = canopy.core.clock.now();
+    log.entries()
+        .iter()
+        .map(|notice| Notice {
+            id: notice.id.get(),
+            message: notice.message.clone(),
+            level: notice.level,
+            repeats: notice.repeats,
+            live: log.is_live(notice, now),
+            kind: notice
+                .failure
+                .map(|failure| failure.kind.label().to_string()),
+            source: notice.failure.map(|failure| failure.source),
+            node: notice.failure.and_then(|failure| failure.node),
+        })
+        .collect()
+}
+
+/// How `canopy.notify` shows a notice.
+#[derive(Default, ScriptRecord)]
+pub(super) struct NotifyOptions {
+    /// How the notice reads and shows. Defaults to info.
+    level: Option<NoticeLevel>,
+    /// Seconds a toast shows. Without one, the level sets it: two for info,
+    /// four for a warning, and six for an error.
+    duration: Option<f64>,
+}
+
+impl NotifyOptions {
+    /// Return the notice that shows `message`. Fail for a negative duration.
+    pub(super) fn post(&self, message: String) -> StdResult<NoticePost, CommandError> {
+        let post = NoticePost::new(self.level.unwrap_or(NoticeLevel::Info), message);
+        Ok(match self.duration {
+            Some(seconds) => {
+                post.with_duration(time(seconds, 1.0).map_err(|error| error.at("duration"))?)
+            }
+            None => post,
+        })
+    }
+}
+
+/// The copies and URLs that no desktop took.
+#[derive(ScriptRecord)]
+pub(super) struct DesktopLog {
+    /// Each copied text, oldest first. An image is the string `image WxH`.
+    copied: Vec<String>,
+    /// Each opened URL, oldest first.
+    opened: Vec<String>,
+}
+
+impl From<&desktop::DesktopLog> for DesktopLog {
+    fn from(log: &desktop::DesktopLog) -> Self {
+        let copied = log.copied.iter().map(|clip| match clip {
+            desktop::Clip::Text(text) => text.clone(),
+            desktop::Clip::Image { width, height, .. } => format!("image {width}x{height}"),
+        });
+        Self {
+            copied: copied.collect(),
+            opened: log.opened.clone(),
+        }
+    }
+}
+
+/// One assertion of a script.
+#[derive(ScriptRecord)]
+pub(super) struct ScriptAssertionInfo {
+    /// Whether the assertion passed.
+    passed: bool,
+    /// Message of the assertion.
+    message: String,
+}
+
+impl From<&script::ScriptAssertion> for ScriptAssertionInfo {
+    fn from(assertion: &script::ScriptAssertion) -> Self {
+        Self {
+            passed: assertion.passed,
+            message: assertion.message.clone(),
+        }
+    }
+}
+
+/// One script evaluation.
+#[derive(ScriptRecord)]
+pub(super) struct ScriptJournalEntry {
+    /// Monotonic journal id.
+    id: u64,
+    /// Script origin such as eval, config, or startup.
+    origin: String,
+    /// Evaluated source text.
+    source: String,
+    /// True when evaluation completed successfully.
+    ok: bool,
+    /// Error message when evaluation failed.
+    error: Option<String>,
+    /// Lines that the script logged.
+    logs: Vec<String>,
+    /// Assertions of the script.
+    assertions: Vec<ScriptAssertionInfo>,
+    /// Wall-clock duration in milliseconds.
+    duration_ms: u64,
+}
+
+impl From<&script::ScriptJournalEntry> for ScriptJournalEntry {
+    fn from(entry: &script::ScriptJournalEntry) -> Self {
+        Self {
+            id: entry.id,
+            origin: entry.origin.to_string(),
+            source: entry.source.clone(),
+            ok: entry.ok,
+            error: entry.error.clone(),
+            logs: entry.logs.clone(),
+            assertions: list(&entry.assertions),
+            duration_ms: entry.duration_ms,
+        }
+    }
+}
+
+/// Whether a widget can activate now.
+#[derive(ScriptRecord)]
+pub(super) struct SemanticActionStatus {
+    /// Whether the activation command can run now.
+    kind: CommandStatus,
+    /// Why it cannot run now, present when the kind is disabled.
+    reason: Option<String>,
+}
+
+impl From<&commands::CommandStatus> for SemanticActionStatus {
+    fn from(status: &commands::CommandStatus) -> Self {
+        Self {
+            kind: status.into(),
+            reason: disabled_reason(status),
+        }
+    }
+}
+
+/// What a widget reports about itself.
+#[derive(ScriptRecord)]
+pub(super) struct WidgetSemantics {
+    /// Application role of the widget.
+    role: Option<String>,
+    /// Human-readable label.
+    label: Option<String>,
+    /// Exposed value.
+    value: Option<String>,
+    /// Whether the widget is selected, when that applies.
+    selected: Option<bool>,
+    /// Application keys under the selection cursor of a collection.
+    selected_keys: Vec<ArgValue>,
+    /// Application keys that a collection has checked, in display order.
+    checked_keys: Vec<ArgValue>,
+    /// Whether the widget can activate now, when it has an activation command.
+    activation_status: Option<SemanticActionStatus>,
+}
+
+impl From<&runtime::WidgetSemantics> for WidgetSemantics {
+    fn from(semantics: &runtime::WidgetSemantics) -> Self {
+        Self {
+            role: semantics.role.clone(),
+            label: semantics.label.clone(),
+            value: semantics.value.clone(),
+            selected: semantics.selected,
+            selected_keys: semantics.selected_keys.clone(),
+            checked_keys: semantics.checked_keys.clone(),
+            activation_status: semantics.activation_status.as_ref().map(Into::into),
+        }
+    }
+}
+
+/// One node of a published frame.
+#[derive(ScriptRecord)]
+pub(super) struct NodeSnapshot {
+    /// Handle of the node, which can have left the tree since.
+    id: NodeId,
+    /// Parent node, or nil at the root and for detached nodes.
+    parent: Option<NodeId>,
+    /// Direct child nodes in tree order.
+    children: Vec<NodeId>,
+    /// Node name, which is its segment in paths.
+    name: String,
+    /// Application key and explicit arena scope, if registered.
+    identity: Option<NodeIdentity>,
+    /// True when the root tree contains the node.
+    attached: bool,
+    /// True when the node is attached and neither it nor an ancestor is hidden.
+    displayed: bool,
+    /// True when a part of the node is in the viewport and in the content of
+    /// each ancestor.
+    intersects_viewport: bool,
+    /// Outer rectangle on screen, or nil when the node is not displayed.
+    rect: Option<Rect>,
+    /// Inner content rectangle after padding, or nil when the node is not
+    /// displayed.
+    content_rect: Option<Rect>,
+    /// Viewport origin within the canvas, or nil when the node is not
+    /// displayed.
+    scroll: Option<Point>,
+    /// Total scrollable canvas size, or nil when the node is not displayed.
+    canvas: Option<Size>,
+    /// True when the node owned focus.
+    focused: bool,
+    /// What the widget reports about itself.
+    semantics: WidgetSemantics,
+}
+
+impl From<&runtime::NodeSnapshot> for NodeSnapshot {
+    fn from(node: &runtime::NodeSnapshot) -> Self {
+        Self {
+            id: node.id,
+            parent: node.parent,
+            children: node.children.clone(),
+            name: node.name.to_string(),
+            identity: node.identity.clone(),
+            attached: node.attached,
+            displayed: node.displayed,
+            intersects_viewport: node.intersects_viewport,
+            rect: node.view.map(|view| view.outer.into()),
+            content_rect: node.view.map(|view| view.content.into()),
+            scroll: node.view.map(|view| view.scroll.into()),
+            canvas: node.view.map(|view| view.canvas.into()),
+            focused: node.focused,
+            semantics: (&node.semantics).into(),
+        }
+    }
+}
+
+/// One cell of a published frame.
+#[derive(ScriptRecord)]
+pub(super) struct ScreenCell {
+    /// Screen column of the cell.
+    x: u32,
+    /// Screen row of the cell.
+    y: u32,
+    /// Rendered grapheme text for this cell.
+    text: String,
+    /// Resolved foreground color as #rrggbb.
+    fg: String,
+    /// Resolved background color as #rrggbb.
+    bg: String,
+    /// Resolved text attributes such as bold or underline.
+    attrs: Vec<String>,
+    /// True when this cell continues a wide grapheme.
+    continuation: bool,
+}
+
+/// The last published frame.
+#[derive(ScriptRecord)]
+pub(super) struct FrameSnapshot {
+    /// Number of the frame, which grows with each frame.
+    frame_id: u64,
+    /// Screen size in cells.
+    size: Size,
+    /// Node that owned focus.
+    focus: Option<NodeId>,
+    /// Every live node, the detached ones included.
+    nodes: Vec<NodeSnapshot>,
+    /// The cells of each row, top to bottom.
+    cells: Vec<Vec<ScreenCell>>,
+    /// Cursors the frame painted, the primary cursor first.
+    cursors: Vec<CursorInfo>,
+}
+
+impl From<&runtime::FrameSnapshot> for FrameSnapshot {
+    fn from(frame: &runtime::FrameSnapshot) -> Self {
+        let size = frame.size();
+        let cell = |x, y| {
+            let cell = frame.buffer.get(geom::Point { x, y })?;
+            Some(ScreenCell {
+                x,
+                y,
+                text: cell.rendered_text(),
+                fg: cell.style.fg.to_hex(),
+                bg: cell.style.bg.to_hex(),
+                attrs: cell.style.attrs.named().map(str::to_string).collect(),
+                continuation: cell.continuation,
+            })
+        };
+        Self {
+            frame_id: frame.frame_id.0,
+            size: size.into(),
+            focus: frame.focus,
+            nodes: list(&frame.nodes),
+            cells: (0..size.h)
+                .map(|y| (0..size.w).filter_map(|x| cell(x, y)).collect())
+                .collect(),
+            cursors: list(&frame.cursors),
+        }
+    }
+}
+
+/// Return the `NodeInfo` record of a live node.
+pub(super) fn node_info(canopy: &Canopy, node_id: NodeId) -> Result<ArgValue> {
     let Some(node) = canopy.core.nodes.get(node_id) else {
         return Err(error::Error::NotFound(format!("node {node_id:?}")));
     };
     let root_ctx = CoreViewContext::new(&canopy.core, canopy.core.root);
-    let rect = if node.view.outer.w == 0 || node.view.outer.h == 0 {
-        ArgValue::Null
-    } else {
-        rect_to_arg(node.view.outer)
-    };
-    let content_rect = if node.view.content.w == 0 || node.view.content.h == 0 {
-        ArgValue::Null
-    } else {
-        rect_to_arg(node.view.content)
-    };
-    let accept_focus = canopy.core.accepts_focus(node_id);
-    Ok(BTreeMap::from([
-        ("id".to_string(), ArgValue::Node(node_id)),
+    let visible = |rect: geom::RectI32| (rect.w > 0 && rect.h > 0).then(|| Rect::from(rect));
+    let fields = [
+        ("id", node_id.to_arg_value()),
+        ("parent", node.parent.to_arg_value()),
+        ("name", node.name.to_string().to_arg_value()),
+        ("identity", root_ctx.identity(node_id).to_arg_value()),
         (
-            "parent".to_string(),
-            node.parent.map_or(ArgValue::Null, ArgValue::Node),
-        ),
-        ("name".to_string(), ArgValue::String(node.name.to_string())),
-        (
-            "identity".to_string(),
-            root_ctx
-                .identity(node_id)
-                .map(|identity| {
-                    ArgValue::Map(BTreeMap::from([
-                        ("scope".to_string(), ArgValue::Node(identity.scope)),
-                        ("key".to_string(), ArgValue::String(identity.key)),
-                    ]))
-                })
-                .unwrap_or(ArgValue::Null),
+            "focused",
+            (root_ctx.focused_node() == Some(node_id)).to_arg_value(),
         ),
         (
-            "focused".to_string(),
-            ArgValue::Bool(root_ctx.focused_node() == Some(node_id)),
+            "on_focus_path",
+            root_ctx.is_on_focus_path(node_id).to_arg_value(),
         ),
+        ("hidden", node.hidden.to_arg_value()),
+        ("children", node.children.clone().to_arg_value()),
+        ("rect", visible(node.view.outer).to_arg_value()),
+        ("content_rect", visible(node.view.content).to_arg_value()),
+        ("canvas", Size::from(node.canvas).to_arg_value()),
+        ("scroll", Point::from(node.scroll).to_arg_value()),
         (
-            "on_focus_path".to_string(),
-            ArgValue::Bool(root_ctx.is_on_focus_path(node_id)),
+            "accept_focus",
+            canopy.core.accepts_focus(node_id).to_arg_value(),
         ),
-        ("hidden".to_string(), ArgValue::Bool(node.hidden)),
-        (
-            "children".to_string(),
-            node_list_to_arg(node.children.iter().copied()),
-        ),
-        ("rect".to_string(), rect),
-        ("content_rect".to_string(), content_rect),
-        ("canvas".to_string(), size_to_arg(node.canvas)),
-        ("scroll".to_string(), point_to_arg(node.scroll)),
-        ("accept_focus".to_string(), ArgValue::Bool(accept_focus)),
-    ]))
-}
-
-/// Convert registered fixtures into a scripting array.
-pub(super) fn fixtures_to_arg(canopy: &Canopy) -> ArgValue {
-    ArgValue::Array(
-        canopy
-            .fixture_infos()
-            .into_iter()
-            .map(|fixture| {
-                ArgValue::Map(BTreeMap::from([
-                    ("name".to_string(), ArgValue::String(fixture.name)),
-                    (
-                        "description".to_string(),
-                        ArgValue::String(fixture.description),
-                    ),
-                ]))
-            })
-            .collect(),
-    )
+    ];
+    Ok(ArgValue::Map(BTreeMap::from(
+        fields.map(|(name, value)| (name.to_string(), value)),
+    )))
 }
 
 /// Label for a script-declared callback: the caller's script line when the
@@ -289,603 +1161,4 @@ pub(super) fn script_callback_label(scope: &Scope<'_>) -> String {
         Some(location) => format!("script:{}", location.line),
         None => "script".to_string(),
     }
-}
-
-/// Convert one binding record into its scripting record.
-pub(super) fn binding_info_to_arg(binding: &inputmap::BindingRecord) -> ArgValue {
-    let input_type = match binding.input {
-        inputmap::InputSpec::Key(_) => "key",
-        inputmap::InputSpec::Mouse(_) => "mouse",
-    };
-    let mut record = BTreeMap::from([
-        (
-            "input".to_string(),
-            ArgValue::String(binding.input.to_string()),
-        ),
-        (
-            "input_type".to_string(),
-            ArgValue::String(input_type.to_string()),
-        ),
-        ("id".to_string(), binding_id_arg(binding.id)),
-        (
-            "path".to_string(),
-            ArgValue::String(binding.path_filter().to_string()),
-        ),
-        (
-            "description".to_string(),
-            ArgValue::String(binding.description.clone()),
-        ),
-        (
-            "show_in_help".to_string(),
-            ArgValue::Bool(binding.show_in_help),
-        ),
-        (
-            "action".to_string(),
-            ArgValue::String(binding.action.label().to_string()),
-        ),
-        (
-            "phase".to_string(),
-            ArgValue::String(binding.phase.label().to_string()),
-        ),
-    ]);
-    insert_tier(&mut record, &binding.tier);
-    if let Some(intent) = binding.action.intent() {
-        record.insert("intent".to_string(), ArgValue::String(intent.to_string()));
-    }
-    if let inputmap::BindingAction::Command(call) = &binding.action {
-        insert_command_call(&mut record, call);
-    }
-    if let inputmap::BindingAction::Menu(mode) = &binding.action {
-        record.insert("menu".to_string(), ArgValue::String(mode.clone()));
-    }
-    if let Some(source) = &binding.source {
-        record.insert("source".to_string(), ArgValue::String(source.clone()));
-    }
-    ArgValue::Map(record)
-}
-
-/// Add a binding tier, with its mode or framework group, to an observation
-/// record.
-fn insert_tier(record: &mut BTreeMap<String, ArgValue>, tier: &inputmap::BindingTier) {
-    record.insert(
-        "tier".to_string(),
-        ArgValue::String(tier.label().to_string()),
-    );
-    match tier {
-        inputmap::BindingTier::Framework(group) => {
-            record.insert("group".to_string(), ArgValue::String(group.to_string()));
-        }
-        inputmap::BindingTier::Mode(mode) => {
-            record.insert("mode".to_string(), ArgValue::String(mode.clone()));
-        }
-        inputmap::BindingTier::Global | inputmap::BindingTier::Default => {}
-    }
-}
-
-/// Add a stored command call's arguments and target policy to an observation
-/// record.
-fn insert_command_call(record: &mut BTreeMap<String, ArgValue>, call: &commands::CommandCall) {
-    record.insert(
-        "command".to_string(),
-        ArgValue::String(call.id.0.to_string()),
-    );
-    record.insert(
-        "arguments".to_string(),
-        match &call.args {
-            commands::CommandArgs::Positional(values) => ArgValue::Array(values.clone()),
-            commands::CommandArgs::Named(fields) => ArgValue::Map(fields.clone()),
-        },
-    );
-    let (kind, node) = match call.target {
-        None => ("route", None),
-        Some(commands::CommandTarget::Exact(node)) => ("exact", Some(node)),
-        Some(commands::CommandTarget::From(node)) => ("from", Some(node)),
-        Some(commands::CommandTarget::Focus) => ("focus", None),
-    };
-    let mut target = BTreeMap::from([("kind".to_string(), ArgValue::String(kind.to_string()))]);
-    if let Some(node) = node {
-        target.insert("node".to_string(), ArgValue::Node(node));
-    }
-    record.insert("command_target".to_string(), ArgValue::Map(target));
-}
-
-/// Add availability and eligibility without conflating them with target
-/// resolution or missing context.
-///
-/// An unregistered command has no availability, and reports itself as
-/// unavailable.
-fn insert_command_availability(
-    record: &mut BTreeMap<String, ArgValue>,
-    availability: Option<&commands::CommandAvailability>,
-) {
-    let resolution = availability.and_then(|availability| availability.resolution);
-    let missing = availability.map_or(&[][..], |availability| {
-        availability.missing_requirements.as_slice()
-    });
-    record.insert(
-        "available".to_string(),
-        ArgValue::Bool(resolution.is_some()),
-    );
-    if let Some(status) = availability.and_then(|availability| availability.status.as_ref()) {
-        record.insert(
-            "status".to_string(),
-            ArgValue::String(status.label().to_string()),
-        );
-        if let commands::CommandStatus::Disabled(reason) = status {
-            record.insert(
-                "disabled_reason".to_string(),
-                ArgValue::String(reason.clone()),
-            );
-        }
-    }
-    record.insert(
-        "missing_requirements".to_string(),
-        ArgValue::Array(
-            missing
-                .iter()
-                .map(|requirement| ArgValue::String(requirement.label().to_string()))
-                .collect(),
-        ),
-    );
-    if let Some(resolution) = resolution {
-        record.insert("target".to_string(), ArgValue::Node(resolution.target()));
-    }
-}
-
-/// Convert a command parameter specification into its scripting record.
-fn command_param_to_arg(param: &commands::CommandParamSpec) -> ArgValue {
-    let mut record = BTreeMap::from([
-        ("name".to_string(), ArgValue::String(param.name.to_string())),
-        (
-            "kind".to_string(),
-            ArgValue::String(
-                match param.kind {
-                    commands::CommandParamKind::Injected => "injected",
-                    commands::CommandParamKind::User => "user",
-                }
-                .to_string(),
-            ),
-        ),
-        (
-            "rust_type".to_string(),
-            ArgValue::String(param.ty.rust.to_string()),
-        ),
-        (
-            "luau_type".to_string(),
-            ArgValue::String(param.ty.luau_ty().render()),
-        ),
-        ("optional".to_string(), ArgValue::Bool(param.optional)),
-    ]);
-    if let Some(requirement) = param.requirement.and_then(|requirement| requirement()) {
-        record.insert(
-            "requirement".to_string(),
-            ArgValue::String(requirement.label().to_string()),
-        );
-    }
-    if let Some(doc) = param.ty.doc {
-        record.insert("doc".to_string(), ArgValue::String(doc.to_string()));
-    }
-    ArgValue::Map(record)
-}
-
-/// Convert a command specification into its scripting record.
-pub(super) fn command_info_to_arg(availability: &commands::CommandAvailability) -> ArgValue {
-    let spec = availability.spec;
-    let mut record = BTreeMap::from([
-        ("name".to_string(), ArgValue::String(spec.name.to_string())),
-        (
-            "owner".to_string(),
-            ArgValue::String(spec.owner.to_string()),
-        ),
-        (
-            "params".to_string(),
-            ArgValue::Array(spec.params.iter().map(command_param_to_arg).collect()),
-        ),
-        (
-            "ret".to_string(),
-            ArgValue::String(match spec.ret {
-                commands::CommandReturnSpec::Unit => "()".to_string(),
-                commands::CommandReturnSpec::Value(ty) => ty.luau_ty().render(),
-            }),
-        ),
-    ]);
-    insert_command_availability(&mut record, Some(availability));
-    if let Some(doc) = spec.doc {
-        record.insert("doc".to_string(), ArgValue::String(doc.to_string()));
-    }
-    if let commands::CommandReturnSpec::Value(ty) = spec.ret
-        && let Some(doc) = ty.doc
-    {
-        record.insert("ret_doc".to_string(), ArgValue::String(doc.to_string()));
-    }
-    ArgValue::Map(record)
-}
-
-/// Convert one terminal cell into a scripting record.
-fn cell_to_arg(x: u32, y: u32, cell: &Cell) -> ArgValue {
-    ArgValue::Map(BTreeMap::from([
-        ("x".to_string(), ArgValue::UInt(u64::from(x))),
-        ("y".to_string(), ArgValue::UInt(u64::from(y))),
-        ("text".to_string(), ArgValue::String(cell.rendered_text())),
-        ("fg".to_string(), color_to_arg(cell.style.fg)),
-        ("bg".to_string(), color_to_arg(cell.style.bg)),
-        ("attrs".to_string(), attrs_to_arg(cell.style.attrs)),
-        (
-            "continuation".to_string(),
-            ArgValue::Bool(cell.continuation),
-        ),
-    ]))
-}
-
-/// Convert a color to a stable RGB string.
-fn color_to_arg(color: Color) -> ArgValue {
-    ArgValue::String(color.to_hex())
-}
-
-/// Convert text attributes to stable lowercase names.
-fn attrs_to_arg(attrs: AttrSet) -> ArgValue {
-    ArgValue::Array(
-        attrs
-            .named()
-            .map(|name| ArgValue::String(name.to_owned()))
-            .collect(),
-    )
-}
-
-/// Convert the notice log to scripting records, oldest first.
-pub(super) fn notices_to_arg(canopy: &Canopy) -> ArgValue {
-    let log = canopy.notice_log();
-    let now = canopy.core.clock.now();
-    ArgValue::Array(
-        log.entries()
-            .iter()
-            .map(|notice| {
-                let mut record = BTreeMap::from([
-                    ("id".to_string(), ArgValue::UInt(notice.id.get())),
-                    (
-                        "message".to_string(),
-                        ArgValue::String(notice.message.clone()),
-                    ),
-                    (
-                        "level".to_string(),
-                        ArgValue::String(notice.level.label().to_string()),
-                    ),
-                    (
-                        "repeats".to_string(),
-                        ArgValue::UInt(u64::from(notice.repeats)),
-                    ),
-                    ("live".to_string(), ArgValue::Bool(log.is_live(notice, now))),
-                ]);
-                if let Some(failure) = notice.failure {
-                    record.insert(
-                        "kind".to_string(),
-                        ArgValue::String(failure.kind.label().to_string()),
-                    );
-                    record.insert(
-                        "source".to_string(),
-                        ArgValue::String(failure.source.label().to_string()),
-                    );
-                    if let Some(node) = failure.node {
-                        record.insert("node".to_string(), ArgValue::Node(node));
-                    }
-                }
-                ArgValue::Map(record)
-            })
-            .collect(),
-    )
-}
-
-/// Convert the copies and URLs that no desktop took, oldest first. An image
-/// becomes `image WxH`.
-pub(super) fn desktop_log_to_arg(canopy: &Canopy) -> ArgValue {
-    let log = canopy.desktop_log();
-    let copied = log.copied.iter().map(|clip| {
-        ArgValue::String(match clip {
-            Clip::Text(text) => text.clone(),
-            Clip::Image { width, height, .. } => format!("image {width}x{height}"),
-        })
-    });
-    let opened = log.opened.iter().cloned().map(ArgValue::String);
-    ArgValue::Map(BTreeMap::from([
-        ("copied".into(), ArgValue::Array(copied.collect())),
-        ("opened".into(), ArgValue::Array(opened.collect())),
-    ]))
-}
-
-/// Convert the most recent route trace to scripting records.
-pub(super) fn route_trace_to_arg(canopy: &Canopy) -> ArgValue {
-    ArgValue::Array(
-        canopy
-            .route_trace()
-            .iter()
-            .map(|entry| {
-                let mut record = BTreeMap::from([
-                    (
-                        "kind".to_string(),
-                        ArgValue::String(entry.kind.label().to_string()),
-                    ),
-                    ("path".to_string(), ArgValue::String(entry.path.clone())),
-                    ("detail".to_string(), ArgValue::String(entry.detail.clone())),
-                ]);
-                if let Some(node) = entry.node {
-                    record.insert("node".to_string(), ArgValue::Node(node));
-                }
-                ArgValue::Map(record)
-            })
-            .collect(),
-    )
-}
-
-/// Convert one effective binding to a scripting record.
-///
-/// Key and mouse records carry the same fields, so one conversion serves both
-/// and the two lists cannot drift apart.
-fn available_binding_to_arg<I: ToString>(binding: input::AvailableBinding<I>) -> ArgValue {
-    let mut record = BTreeMap::from([
-        ("id".to_string(), binding_id_arg(binding.id)),
-        (
-            "input".to_string(),
-            ArgValue::String(binding.input.to_string()),
-        ),
-        (
-            "description".to_string(),
-            ArgValue::String(binding.description),
-        ),
-        (
-            "show_in_help".to_string(),
-            ArgValue::Bool(binding.show_in_help),
-        ),
-        ("path".to_string(), ArgValue::String(binding.path_filter)),
-        (
-            "route_path".to_string(),
-            ArgValue::String(binding.route_path.to_string()),
-        ),
-        (
-            "action".to_string(),
-            ArgValue::String(binding.action.label().to_string()),
-        ),
-        (
-            "phase".to_string(),
-            ArgValue::String(binding.phase.label().to_string()),
-        ),
-    ]);
-    insert_tier(&mut record, &binding.tier);
-    if let Some(intent) = binding.intent {
-        record.insert("intent".to_string(), ArgValue::String(intent.to_string()));
-    }
-    if let Some(menu) = binding.menu {
-        record.insert("menu".to_string(), ArgValue::String(menu));
-    }
-    if let Some(command) = binding.command {
-        let mut detail = BTreeMap::new();
-        insert_command_call(&mut detail, &command.call);
-        insert_command_availability(&mut detail, command.availability.as_ref());
-        record.insert("command".to_string(), ArgValue::Map(detail));
-    }
-    if let Some(source) = binding.source {
-        record.insert("source".to_string(), ArgValue::String(source));
-    }
-    ArgValue::Map(record)
-}
-
-/// Convert the key bindings a menu would offer to scripting records.
-pub(super) fn menu_bindings_to_arg(
-    canopy: &Canopy,
-    requested: Option<NodeId>,
-    menu: &str,
-) -> Result<ArgValue> {
-    Ok(ArgValue::Array(
-        canopy
-            .menu_bindings(requested, menu)?
-            .into_iter()
-            .map(available_binding_to_arg)
-            .collect(),
-    ))
-}
-
-/// Convert a contextual binding snapshot to a scripting record.
-pub(super) fn available_bindings_to_arg(
-    canopy: &Canopy,
-    requested: Option<NodeId>,
-) -> Result<ArgValue> {
-    let snapshot = canopy.available_bindings(requested)?;
-    Ok(ArgValue::Map(BTreeMap::from([
-        ("focus".to_string(), ArgValue::Node(snapshot.focus)),
-        (
-            "focus_path".to_string(),
-            ArgValue::String(snapshot.focus_path.to_string()),
-        ),
-        (
-            "active_modes".to_string(),
-            ArgValue::Array(
-                snapshot
-                    .active_modes
-                    .into_iter()
-                    .map(ArgValue::String)
-                    .collect(),
-            ),
-        ),
-        (
-            "bindings".to_string(),
-            ArgValue::Array(
-                snapshot
-                    .bindings
-                    .into_iter()
-                    .map(available_binding_to_arg)
-                    .collect(),
-            ),
-        ),
-        (
-            "mouse_bindings".to_string(),
-            ArgValue::Array(
-                snapshot
-                    .mouse_bindings
-                    .into_iter()
-                    .map(available_binding_to_arg)
-                    .collect(),
-            ),
-        ),
-        (
-            "menu".to_string(),
-            snapshot.menu.map_or(ArgValue::Null, ArgValue::String),
-        ),
-        (
-            "framework_group".to_string(),
-            snapshot.framework_group.map_or(ArgValue::Null, |group| {
-                ArgValue::String(group.as_str().to_string())
-            }),
-        ),
-    ])))
-}
-
-/// Convert the script journal to scripting records.
-pub(super) fn script_journal_to_arg(canopy: &Canopy) -> ArgValue {
-    ArgValue::Array(
-        canopy
-            .script_journal()
-            .iter()
-            .map(|entry| {
-                ArgValue::Map(BTreeMap::from([
-                    ("id".to_string(), ArgValue::UInt(entry.id)),
-                    (
-                        "origin".to_string(),
-                        ArgValue::String(entry.origin.to_string()),
-                    ),
-                    ("source".to_string(), ArgValue::String(entry.source.clone())),
-                    ("ok".to_string(), ArgValue::Bool(entry.ok)),
-                    (
-                        "error".to_string(),
-                        entry
-                            .error
-                            .clone()
-                            .map(ArgValue::String)
-                            .unwrap_or(ArgValue::Null),
-                    ),
-                    (
-                        "logs".to_string(),
-                        ArgValue::Array(entry.logs.iter().cloned().map(ArgValue::String).collect()),
-                    ),
-                    (
-                        "assertions".to_string(),
-                        ArgValue::Array(
-                            entry
-                                .assertions
-                                .iter()
-                                .map(|assertion| {
-                                    ArgValue::Map(BTreeMap::from([
-                                        ("passed".to_string(), ArgValue::Bool(assertion.passed)),
-                                        (
-                                            "message".to_string(),
-                                            ArgValue::String(assertion.message.clone()),
-                                        ),
-                                    ]))
-                                })
-                                .collect(),
-                        ),
-                    ),
-                    ("duration_ms".to_string(), ArgValue::UInt(entry.duration_ms)),
-                ]))
-            })
-            .collect(),
-    )
-}
-
-/// Convert one prospective key-route explanation to a scripting record.
-pub(super) fn key_explanation_to_arg(
-    canopy: &Canopy,
-    requested: Option<NodeId>,
-    key: Key,
-) -> Result<ArgValue> {
-    let explanation = canopy.explain_key(requested, key)?;
-    Ok(key_route_explanation_to_arg(explanation))
-}
-
-/// Convert an owned explanation into its stable scripting shape.
-fn key_route_explanation_to_arg(explanation: KeyRouteExplanation) -> ArgValue {
-    ArgValue::Map(BTreeMap::from([
-        (
-            "key".to_string(),
-            ArgValue::String(explanation.key.to_string()),
-        ),
-        ("focus".to_string(), ArgValue::Node(explanation.focus)),
-        (
-            "focus_path".to_string(),
-            ArgValue::String(explanation.focus_path.to_string()),
-        ),
-        (
-            "steps".to_string(),
-            ArgValue::Array(
-                explanation
-                    .steps
-                    .iter()
-                    .map(key_route_step_to_arg)
-                    .collect(),
-            ),
-        ),
-        (
-            "outcome".to_string(),
-            key_route_outcome_to_arg(explanation.outcome),
-        ),
-    ]))
-}
-
-/// Convert one examined route step.
-fn key_route_step_to_arg(step: &KeyRouteStep) -> ArgValue {
-    let mut record = BTreeMap::from([
-        ("node".to_string(), ArgValue::Node(step.node)),
-        ("path".to_string(), ArgValue::String(step.path.to_string())),
-        ("accepts".to_string(), ArgValue::Bool(step.accepts)),
-    ]);
-    if let Some(binding) = step.binding {
-        record.insert(
-            "binding".to_string(),
-            ArgValue::Map(BTreeMap::from([
-                ("id".to_string(), binding_id_arg(binding.id)),
-                (
-                    "action".to_string(),
-                    ArgValue::String(binding.kind.label().to_string()),
-                ),
-                (
-                    "phase".to_string(),
-                    ArgValue::String(binding.phase.label().to_string()),
-                ),
-            ])),
-        );
-    }
-    ArgValue::Map(record)
-}
-
-/// Convert the decisive route outcome.
-fn key_route_outcome_to_arg(outcome: RouteOutcome) -> ArgValue {
-    let (kind, winner, widget) = match outcome {
-        RouteOutcome::Binding(winner) => ("binding", Some(winner), None),
-        RouteOutcome::Menu(winner) => ("menu", Some(winner), None),
-        RouteOutcome::Widget { node, path } => ("widget", None, Some((node, path))),
-        RouteOutcome::MenuDismiss => ("menu_dismiss", None, None),
-        RouteOutcome::Unhandled => ("unhandled", None, None),
-    };
-    let mut record = BTreeMap::from([("kind".to_string(), ArgValue::String(kind.to_string()))]);
-    if let Some(winner) = winner {
-        record.extend([
-            ("binding".to_string(), binding_id_arg(winner.binding)),
-            ("node".to_string(), ArgValue::Node(winner.node)),
-            (
-                "path".to_string(),
-                ArgValue::String(winner.path.to_string()),
-            ),
-            (
-                "action".to_string(),
-                ArgValue::String(winner.kind.label().to_string()),
-            ),
-            (
-                "phase".to_string(),
-                ArgValue::String(winner.phase.label().to_string()),
-            ),
-        ]);
-    }
-    if let Some((node, path)) = widget {
-        record.insert("node".to_string(), ArgValue::Node(node));
-        record.insert("path".to_string(), ArgValue::String(path.to_string()));
-    }
-    ArgValue::Map(record)
 }

@@ -234,7 +234,7 @@ impl From<NavIntent> for BindingAction {
 }
 
 /// Class of target a binding record owns.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, crate::ScriptEnum)]
 pub enum BindingActionKind {
     /// Stored Luau callback.
     Script,
@@ -257,25 +257,9 @@ impl BindingActionKind {
             BindingAction::Menu(_) => Self::Menu,
         }
     }
-
-    /// Return a stable target-kind label.
-    #[must_use]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Script => "script",
-            Self::Command => "command",
-            Self::Intent => "intent",
-            Self::Menu => "menu",
-        }
-    }
 }
 
 impl BindingAction {
-    /// Return a stable target-kind label.
-    pub fn label(&self) -> &'static str {
-        BindingActionKind::of(self).label()
-    }
-
     /// Return the intent, when this action is one.
     #[must_use]
     pub fn intent(&self) -> Option<Intent> {
@@ -345,32 +329,13 @@ impl BindingRecord {
 }
 
 /// Binding phase relative to widget input handling.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, crate::ScriptEnum)]
 pub enum BindingPhase {
     /// Execute before the focused widget.
     BeforeWidget,
     /// Execute only after the widget ignores the input.
     #[default]
     AfterWidget,
-}
-
-impl BindingPhase {
-    /// Return a stable scripting and diagnostic label.
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::BeforeWidget => "before_widget",
-            Self::AfterWidget => "after_widget",
-        }
-    }
-
-    /// Parse a scripting label into a binding phase.
-    pub fn from_label(value: &str) -> Option<Self> {
-        match value {
-            "before_widget" => Some(Self::BeforeWidget),
-            "after_widget" => Some(Self::AfterWidget),
-            _ => None,
-        }
-    }
 }
 
 /// Owned copy of a winning binding, kept while routing acts on it.

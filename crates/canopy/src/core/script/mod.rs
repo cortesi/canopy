@@ -45,14 +45,12 @@ use crate::{
         Core,
         context::{CoreContext, CoreViewContext, FocusScope},
         inputmap,
-        termbuf::Cell,
     },
     error,
     error::Result,
-    geom::{Point, RectI32, Size},
+    geom::RectI32,
     input::{key, mouse},
     path::PathFilter,
-    style::{AttrSet, Color},
 };
 
 mod base_api;
@@ -83,7 +81,6 @@ pub(crate) use errors::script_timeout;
 use errors::*;
 pub(crate) use invocation::{SCRIPT_GAS_LIMIT, ScriptInvocation};
 pub(crate) use modules::{ScriptModuleRoots, ScriptModuleSource};
-use records::*;
 use screen::*;
 use value::*;
 

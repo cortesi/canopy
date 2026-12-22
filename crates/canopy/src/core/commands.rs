@@ -783,7 +783,7 @@ impl From<()> for CommandArgs {
 }
 
 /// Identifies how a command parameter is provided.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, crate::ScriptEnum)]
 pub enum CommandParamKind {
     /// Provided by injection.
     Injected,
@@ -851,22 +851,12 @@ impl PartialEq for CommandParamSpec {
 impl Eq for CommandParamSpec {}
 
 /// Event context required by a command parameter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, crate::ScriptEnum)]
 pub enum CommandRequirement {
     /// An originating input event.
     Event,
     /// An originating mouse event.
     Mouse,
-}
-
-impl CommandRequirement {
-    /// Return the stable scripting label.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Event => "event",
-            Self::Mouse => "mouse",
-        }
-    }
 }
 
 /// Current command eligibility, separate from authorization and resolution.

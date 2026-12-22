@@ -1441,6 +1441,13 @@ fn notify_reads_its_level_and_duration_and_scripts_read_the_log() -> Result<()> 
     );
     let failed = canopy.eval_script(r#"canopy.notify("x", { level = "loud" })"#);
     assert!(failed.is_err(), "an unknown level fails");
+    canopy.eval_script(
+        r#"
+        canopy.notify("kept", { duration = 1e300 })
+        local notices = canopy.notices()
+        canopy.assert(notices[#notices].live, "a toast without an end shows")
+        "#,
+    )?;
     Ok(())
 }
 

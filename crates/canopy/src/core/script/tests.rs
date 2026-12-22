@@ -18,6 +18,7 @@ use crate::{
     core::{id::testing_node_id, inputmap::IntentCatalog, testing::model::trace_result},
     derive_commands,
     error::Result,
+    render::MotionSettings,
     runtime::TurnInput,
     testing::ttree::{get_state, run_ttree},
 };
@@ -1110,7 +1111,9 @@ fn script_call_probes() -> Result<(Canopy, NodeId, NodeId)> {
 #[test]
 fn explicit_script_targets_match_discovery_and_survive_owner_insertion() -> Result<()> {
     let (mut canopy, first, second) = script_call_probes()?;
-    assert_eq!(canopy.eval_script(r#"
+    assert_eq!(
+        canopy.eval_script(
+            r#"
         local children = canopy.node_info(canopy.root()).children
         local first, second = children[1], children[2]
         assert(first and second)
@@ -1120,14 +1123,19 @@ fn explicit_script_targets_match_discovery_and_survive_owner_insertion() -> Resu
         assert(canopy.call_from(canopy.root(), "script_call_probe::identify") == 1)
         for _, command in canopy.commands({kind = "exact", node = second}) do
             if command.name == "identify" then
-                assert(command.available and command.target == second and command.status == "enabled")
+                local availability = command.availability
+                assert(availability.available and availability.target == second)
+                assert(availability.status == "enabled")
             end
         end
         for _, command in canopy.commands({kind = "focus"}) do
-            assert(command.target == second)
+            assert(command.availability.target == second)
         end
         return canopy.call_named("script_call_probe::identify", {}, {kind = "exact", node = second})
-    "#)?, ArgValue::Int(2));
+    "#
+        )?,
+        ArgValue::Int(2)
+    );
     let extra = canopy.core.create_detached(ScriptCallProbe { value: 3 })?;
     canopy
         .core
@@ -1228,10 +1236,10 @@ fn declarative_script_binding_exposes_arguments_phase_and_route_target() -> Resu
         for _, binding in canopy.bindings() do
             if binding.input == "x" then
                 assert(binding.action == "command")
-                assert(binding.command == "script_call_probe::set_value")
-                assert(binding.arguments[1] == 7)
-                local target = binding.command_target
-                assert(target and target.kind == "route")
+                local command = binding.command
+                assert(command and command.id == "script_call_probe::set_value")
+                assert(command.arguments[1] == 7)
+                assert(command.target.kind == "route" and command.target.node == nil)
                 assert(binding.phase == "before_widget")
             end
         end
@@ -1256,6 +1264,221 @@ fn declarative_script_binding_exposes_arguments_phase_and_route_target() -> Resu
         end
     "#,
     )?;
+    Ok(())
+}
+
+#[test]
+fn every_list_of_bindings_reports_the_same_command_record() -> Result<()> {
+    let (mut canopy, _, second) = script_call_probes()?;
+    for (key, target) in [
+        ('a', None),
+        ('b', Some(commands::CommandTarget::Exact(second))),
+        ('c', Some(commands::CommandTarget::From(second))),
+        ('d', Some(commands::CommandTarget::Focus)),
+    ] {
+        let mut call = ScriptCallProbe::call_set_value(7);
+        call.target = target;
+        canopy.core.input_map.bind(
+            inputmap::InputSpec::Key(key.into()),
+            inputmap::BindingOptions::new(inputmap::BindingTier::Default, "Set value"),
+            call.into(),
+        )?;
+    }
+    canopy.eval_script(
+        r#"
+        canopy.bind({ key = "e", description = "Opaque", action = function() end })
+        local second = canopy.focused()
+        local registered = {}
+        for _, binding in canopy.bindings() do
+            registered[binding.id] = binding
+        end
+        local kinds = {}
+        local available = canopy.available_bindings().bindings
+        canopy.assert(#available == 5, "every binding is effective, got " .. #available)
+        for _, binding in available do
+            local command = binding.command
+            canopy.assert(
+                (command == nil) == (binding.availability == nil),
+                "a binding has an availability exactly when it runs a command"
+            )
+            local other = registered[binding.id].command
+            if command == nil or other == nil then
+                canopy.assert(binding.input == "e" and command == other, "the function is opaque")
+                continue
+            end
+            canopy.assert(command.id == "script_call_probe::set_value" and command.id == other.id)
+            canopy.assert(#command.arguments == 1 and command.arguments[1] == 7)
+            canopy.assert(#other.arguments == 1 and other.arguments[1] == 7)
+            canopy.assert(command.target.kind == other.target.kind)
+            canopy.assert(command.target.node == other.target.node)
+            kinds[binding.input] = command.target.kind
+            local named = command.target.kind == "exact" or command.target.kind == "from"
+            canopy.assert(command.target.node == if named then second else nil)
+        end
+        canopy.assert(
+            kinds.a == "route" and kinds.b == "exact" and kinds.c == "from" and kinds.d == "focus",
+            "each target policy has its name"
+        )
+        "#,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn a_bound_command_that_is_not_registered_is_unavailable() -> Result<()> {
+    let mut canopy = CanopyBuilder::new().build()?;
+    canopy.core.input_map.bind(
+        inputmap::InputSpec::Key('x'.into()),
+        inputmap::BindingOptions::new(inputmap::BindingTier::Default, "Identify"),
+        ScriptCallProbe::call_identify().into(),
+    )?;
+    canopy.eval_script(
+        r#"
+        local binding = canopy.available_bindings(canopy.root()).bindings[1]
+        local command, availability = binding.command, binding.availability
+        assert(command and command.id == "script_call_probe::identify")
+        assert(availability and not availability.available)
+        assert(availability.target == nil and availability.status == nil)
+        assert(#availability.missing_requirements == 0)
+        "#,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn the_api_types_the_command_of_a_binding() -> Result<()> {
+    let (canopy, _, _) = script_call_probes()?;
+    let check = |source: &str| canopy.script.host.check_script("binding.luau", source);
+    let read = |place: &str| {
+        format!(
+            "local binding = canopy.available_bindings().bindings[1]\n\
+             local command, availability = binding.command, binding.availability\n\
+             assert(command and availability)\n\
+             local value: string? = {place}\n\
+             return value"
+        )
+    };
+    for place in [
+        "command.id",
+        "command.target.kind",
+        "availability.status",
+        "availability.disabled_reason",
+        "availability.missing_requirements[1]",
+    ] {
+        let result = check(&read(place))?;
+        assert!(!result.has_errors(), "{place}: {result:?}");
+    }
+    for place in [
+        "binding.arguments",
+        "command.status",
+        "command.target",
+        "availability.available",
+        "availability.reason",
+    ] {
+        assert!(check(&read(place))?.has_errors(), "{place}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_argument_error_names_its_place_in_the_argument() -> Result<()> {
+    use error::ScriptErrorKind::{Canopy, Conversion, TypeMismatch};
+
+    let mut canopy = CanopyBuilder::new().build()?;
+    for (call, kind, message) in [
+        (
+            "canopy.set_motion({ max_fps = 0 })",
+            Conversion,
+            "`options.max_fps`: a rate is at least 1 sample a second, got 0",
+        ),
+        (
+            "canopy.set_motion({ idle_ms = -1 })",
+            Conversion,
+            "`options.idle_ms`: a time is 0 or more, got -1",
+        ),
+        (
+            r#"canopy.set_motion({ blink_ms = "soon" } :: any)"#,
+            TypeMismatch,
+            "`options.blink_ms`: expected f64, got String",
+        ),
+        (
+            "canopy.set_motion({ speed = 2 } :: any)",
+            Conversion,
+            "`options`: unknown field `speed`; expected one of enabled, max_fps, idle_ms, blink_ms",
+        ),
+        (
+            "canopy.set_motion(2 :: any)",
+            TypeMismatch,
+            "`options`: expected MotionOptions, got Int",
+        ),
+        (
+            "(canopy.set_motion :: any)()",
+            Canopy,
+            "argument `options` is required",
+        ),
+        (
+            r#"canopy.set_cursor_look("cursor", { color = "red" })"#,
+            Conversion,
+            "`look.color`: a color is #rrggbb, got `red`",
+        ),
+        (
+            r#"canopy.set_cursor_look("cursor", { motion = "wobble" } :: any)"#,
+            Conversion,
+            "`look.motion`: unknown value `wobble`; expected one of steady, blink, pulse",
+        ),
+        (
+            r#"canopy.notify("x", { level = "loud" } :: any)"#,
+            Conversion,
+            "`options.level`: unknown value `loud`; expected one of info, warning, error",
+        ),
+        (
+            r#"canopy.notify("x", { duration = -1 })"#,
+            Conversion,
+            "`options.duration`: a time is 0 or more, got -1",
+        ),
+        (
+            r#"canopy.send_key_checked("x", {} :: any)"#,
+            Conversion,
+            "`expectation.kind`: missing field",
+        ),
+        (
+            r#"canopy.send_key_checked("x", { kind = "widget" })"#,
+            Conversion,
+            "`expectation`: the kind `widget` takes `node` and no other field",
+        ),
+        (
+            r#"canopy.send_key_checked("x", { kind = "menu", binding = 1, node = canopy.root() })"#,
+            Conversion,
+            "`expectation`: the kind `menu` takes `binding` and no other field",
+        ),
+        (
+            r#"canopy.send_key_checked("x", { kind = "unhandled", binding = 1 })"#,
+            Conversion,
+            "`expectation`: the kind `unhandled` takes no other field",
+        ),
+        (
+            r#"canopy.send_key_checked("x", { kind = "binding", binding = -1 })"#,
+            Conversion,
+            "`expectation.binding`: value -1 out of range for u64",
+        ),
+    ] {
+        let error = canopy.eval_script(call).expect_err(call);
+        let error::Error::ScriptStructured {
+            kind: got,
+            message: text,
+            ..
+        } = &error
+        else {
+            panic!("{call}: {error:?}");
+        };
+        assert_eq!(*got, kind, "{call}: {text}");
+        assert!(text.contains(message), "{call}: {text}");
+    }
+    assert!(
+        canopy.notices().is_empty(),
+        "a refused notice is not posted"
+    );
+    assert_eq!(canopy.motion(), MotionSettings::default());
     Ok(())
 }
 
@@ -1342,7 +1565,8 @@ fn availability_reports_key_and_mouse_bindings_in_separate_lists() -> Result<()>
         canopy.assert(mice[1].route_path == available.focus_path, "the route is the focus route")
         for _, record in canopy.bindings() do
             if record.input == "Ctrl+LeftDown" then
-                canopy.assert(record.command == "script_call_probe::set_value")
+                local command = record.command
+                canopy.assert(command ~= nil and command.id == "script_call_probe::set_value")
             end
         end
 
@@ -1416,7 +1640,13 @@ fn script_discovery_separates_disabled_state_and_missing_input() -> Result<()> {
                 let ArgValue::Map(fields) = value else {
                     return None;
                 };
-                (fields.get("name") == Some(&ArgValue::String(name.to_string()))).then_some(fields)
+                if fields.get("name") != Some(&ArgValue::String(name.to_string())) {
+                    return None;
+                }
+                let Some(ArgValue::Map(availability)) = fields.get("availability") else {
+                    panic!("a command must report its availability");
+                };
+                Some(availability)
             })
             .expect("registered command must be present")
     };

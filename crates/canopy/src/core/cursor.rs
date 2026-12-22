@@ -43,7 +43,7 @@ pub const PULSE_PERIOD: Duration = Duration::from_millis(1200);
 const INACTIVE_MIX: f32 = 0.35;
 
 /// A cursor shape that Canopy draws exactly on every cell.
-#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, crate::ScriptEnum)]
 pub enum CursorShape {
     /// The whole cell takes the cursor color, and the grapheme takes a
     /// contrasting color.

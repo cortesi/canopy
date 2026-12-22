@@ -17,7 +17,7 @@ use crate::{
 };
 
 /// Application identity unique within an explicit arena subtree.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, crate::ScriptRecord)]
 pub struct NodeIdentity {
     /// Scope root, which may itself be detached.
     pub scope: NodeId,

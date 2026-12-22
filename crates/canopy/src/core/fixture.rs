@@ -40,13 +40,20 @@ impl Fixture {
     }
 }
 
-/// Serializable metadata about a registered fixture.
+/// The name and the description of a registered fixture.
 #[derive(
-    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    crate::ScriptRecord,
 )]
 pub struct FixtureInfo {
-    /// Fixture name.
+    /// Stable fixture name, which automation tools use.
     pub name: String,
-    /// Human-readable fixture description.
+    /// Human-readable description of the state that the fixture creates.
     pub description: String,
 }
