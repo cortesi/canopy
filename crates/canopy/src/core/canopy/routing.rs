@@ -1138,7 +1138,9 @@ mod guard_tests {
     #[test]
     fn a_binding_divergence_records_the_actual_binding() -> Result<()> {
         let mut canopy = super::super::CanopyBuilder::new().build()?;
-        canopy.eval_script(r#"canopy.bind("x", { description = "Expected" }, function() end)"#)?;
+        canopy.eval_script(
+            r#"canopy.bind({ key = "x", description = "Expected", action = function() end })"#,
+        )?;
         let explanation = canopy.core.explain_key(None, 'x'.into())?;
         let RouteOutcome::Binding(winner) = &explanation.outcome else {
             panic!("expected a binding");

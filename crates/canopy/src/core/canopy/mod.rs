@@ -547,24 +547,22 @@ impl Canopy {
         f(&context)
     }
 
-    /// Remove an application binding by ID.
+    /// Remove the application bindings that `ids` name, and return how many
+    /// there were.
     ///
-    /// A framework-owned ID returns an error.
-    pub(crate) fn unbind(&mut self, id: inputmap::BindingId) -> Result<bool> {
-        let Some(target) = self.core.input_map.unbind(id)? else {
-            return Ok(false);
-        };
-        if let inputmap::BindingAction::Script(target) = target {
-            self.release_binding_target(target);
-        }
-        Ok(true)
+    /// The identifier of a framework binding is an error, and then nothing is
+    /// removed.
+    pub(crate) fn unbind(&mut self, ids: &[inputmap::BindingId]) -> Result<usize> {
+        let removed = self.core.input_map.unbind(ids)?;
+        Ok(self.release_removed_bindings(removed))
     }
 
-    /// Remove bindings for an input, optionally filtered by mode and path.
+    /// Remove the application bindings of an input that `selector` matches,
+    /// and return how many there were.
     pub(crate) fn unbind_input(
         &mut self,
         input: inputmap::InputSpec,
-        selector: &inputmap::BindingSelector<'_>,
+        selector: &inputmap::BindingSelector,
     ) -> usize {
         let removed = self.core.input_map.unbind_input(input, selector);
         self.release_removed_bindings(removed)

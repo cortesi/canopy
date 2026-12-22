@@ -31,15 +31,16 @@ use crate::{
 const DEFAULT_BINDINGS: &str = r#"
 button.default_bindings()
 
-canopy.bind("q", { path = "root", description = "Quit" }, command.root.quit())
+canopy.bind({ key = "q", path = "root", description = "Quit", action = command.root.quit() })
 
-canopy.bind("Ctrl+g", {
-    path = "/root/**/",
+canopy.bind({
+    key = "Ctrl+g",
     phase = "before_widget",
     tier = "global",
     description = "Show key bindings",
     show_in_help = false,
-}, command.root.toggle_help())
+    action = command.root.toggle_help(),
+})
 "#;
 
 /// Additional root bindings installed with developer tools.
@@ -47,11 +48,13 @@ canopy.bind("Ctrl+g", {
 const DEVTOOLS_BINDINGS: &str = r#"
 inspector.default_bindings()
 
-canopy.bind("ctrl-Right", {
+canopy.bind({
+    key = "ctrl-Right",
     path = "root",
     description = "Toggle inspector",
-}, command.root.toggle_inspector())
-canopy.bind("a", { path = "inspector", description = "Focus app" }, command.root.focus_app())
+    action = command.root.toggle_inspector(),
+})
+canopy.bind({ key = "a", path = "inspector", description = "Focus app", action = command.root.focus_app() })
 "#;
 
 /// Without developer tools there are no extra root bindings.
@@ -695,7 +698,7 @@ mod tests {
         let mut harness = Harness::from_canopy(canopy, Size::new(60, 14))?;
         harness.script(
             r#"
-            canopy.bind("m", { description = "Menu" }, canopy.menu("things"))
+            canopy.bind({ key = "m", description = "Menu", action = canopy.menu("things") })
             canopy.keymap({
                 mode = "things",
                 { key = "g", description = "Gated thing", action = command.gated_app.gated() },
@@ -722,7 +725,7 @@ mod tests {
         Root::new().install(&mut canopy, FailingApp)?;
         let mut harness = Harness::from_canopy(canopy, Size::new(30, 4))?;
         harness
-            .script(r#"canopy.bind("x", { description = "Fail" }, command.failing_app.fail())"#)?;
+            .script(r#"canopy.bind({ key = "x", description = "Fail", action = command.failing_app.fail() })"#)?;
         harness.render()?;
         assert!(!harness.tbuf().contains_text("disk full"));
 
@@ -798,13 +801,14 @@ mod tests {
         canopy
             .eval_script(
                 r#"
-            canopy.bind("Ctrl+g", {
-                path = "/root/**/",
+            canopy.bind({
+                key = "Ctrl+g",
                 phase = "before_widget",
                 tier = "global",
                 description = "Show key bindings",
                 show_in_help = false,
-            }, command.root.toggle_help())
+                action = command.root.toggle_help(),
+            })
             "#,
             )
             .map(|_| ())
@@ -1018,7 +1022,7 @@ mod tests {
             local keys: {string} = { "b", "c", "d", "e", "f", "g", "h", "i", "j", "k",
                 "l", "m", "n", "o", "p", "r", "s", "t", "u", "v", "w", "x", "y", "z" }
             for _, key: string in keys do
-                canopy.bind(key, { description = "Extra binding" }, function() end)
+                canopy.bind({ key = key, description = "Extra binding", action = function() end })
             end
             "#,
         )?;
@@ -1063,13 +1067,13 @@ mod tests {
         install_help_trigger(&mut canopy)?;
         canopy.eval_script(
             r#"
-            canopy.bind("x", { description = "Leak sentinel" }, function()
+            canopy.bind({ key = "x", description = "Leak sentinel", action = function()
                 canopy.enter_mode("leaked")
-            end)
+            end })
             local keys: {string} = { "b", "c", "d", "e", "f", "g", "h", "i", "j", "k",
                 "l", "m", "n", "o", "p", "r", "s", "t", "u", "v", "w", "y", "z" }
             for _, key: string in keys do
-                canopy.bind(key, { description = "Extra binding" }, function() end)
+                canopy.bind({ key = key, description = "Extra binding", action = function() end })
             end
             "#,
         )?;
@@ -1243,7 +1247,7 @@ mod tests {
         install_help_trigger(&mut canopy)?;
         canopy.eval_script(
             r#"
-            canopy.bind("o", { description = "Options" }, canopy.menu("options"))
+            canopy.bind({ key = "o", description = "Options", action = canopy.menu("options") })
             canopy.keymap({
                 mode = "options",
                 { key = "h", description = "hidden", action = function() end },
@@ -1298,8 +1302,8 @@ mod tests {
         run_script(
             &mut canopy,
             r#"
-            canopy.bind("a", { description = "Default key" }, function() end)
-            canopy.bind("p", { description = "Pane keys" }, canopy.menu("panes"))
+            canopy.bind({ key = "a", description = "Default key", action = function() end })
+            canopy.bind({ key = "p", description = "Pane keys", action = canopy.menu("panes") })
             canopy.keymap({
                 mode = "panes",
                 { key = "e", description = "Equal widths", action = function() end },
@@ -1345,7 +1349,7 @@ mod tests {
         run_script(
             &mut canopy,
             r#"
-            canopy.bind("p", { description = "Pane keys" }, canopy.menu("panes"))
+            canopy.bind({ key = "p", description = "Pane keys", action = canopy.menu("panes") })
             local keys: any = { mode = "panes" }
             for key in ("abcdefghijklmnop"):gmatch(".") do
                 table.insert(keys, { key = key, description = "Action " .. key, action = function() end })
@@ -1387,12 +1391,13 @@ mod tests {
         run_script(
             &mut canopy,
             r#"
-            canopy.bind("o", { description = "Options" }, canopy.menu("options"))
-            canopy.bind("x", {
-                path = "/root/**/",
+            canopy.bind({ key = "o", description = "Options", action = canopy.menu("options") })
+            canopy.bind({
+                key = "x",
                 tier = "global",
                 description = "Global x",
-            }, function() end)
+                action = function() end,
+            })
             canopy.keymap({
                 mode = "options",
                 { key = "s", description = "sort", action = canopy.menu("sort") },
@@ -1474,7 +1479,7 @@ mod tests {
         run_script(
             &mut canopy,
             r#"
-            canopy.bind("o", { description = "Options" }, canopy.menu("options"))
+            canopy.bind({ key = "o", description = "Options", action = canopy.menu("options") })
             canopy.keymap({
                 mode = "options",
                 { key = "o", description = "order", action = canopy.menu("order") },
@@ -1581,8 +1586,9 @@ mod tests {
         send_key(&mut canopy, "ctrl-g")?;
         let first = modal_snapshot(&mut canopy)?;
         send_key(&mut canopy, "ctrl-g")?;
-        canopy
-            .eval_script(r#"canopy.bind("z", { description = "Added later" }, function() end)"#)?;
+        canopy.eval_script(
+            r#"canopy.bind({ key = "z", description = "Added later", action = function() end })"#,
+        )?;
 
         send_key(&mut canopy, "ctrl-g")?;
         let second = modal_snapshot(&mut canopy)?;

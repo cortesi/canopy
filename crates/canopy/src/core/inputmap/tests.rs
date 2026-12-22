@@ -262,7 +262,7 @@ fn the_framework_tier_takes_no_script_and_scripts_take_no_framework_tier() -> Re
         "nothing releases a framework script target"
     );
     assert!(
-        validate_application_binding(&options, None).is_err(),
+        validate_application_binding('j'.into(), &options, None).is_err(),
         "script validation rejects the framework tier"
     );
     assert!(map.bindings().is_empty());
@@ -472,8 +472,27 @@ fn application_mutation_cannot_remove_framework_records() -> Result<()> {
         "Help down",
         command("binding_list::scroll_down"),
     )?;
-    assert_eq!(map.unbind(app)?, Some(BindingAction::Script(script(1))));
-    assert!(map.unbind(framework).is_err());
+    assert!(map.unbind(&[app, framework]).is_err());
+    assert_eq!(
+        map.bindings().len(),
+        2,
+        "a framework binding in the list keeps the others"
+    );
+    assert_eq!(
+        map.unbind(&[app, app])?,
+        [(app, BindingAction::Script(script(1)))]
+    );
+    assert_eq!(map.unbind(&[app])?, [], "a second removal finds nothing");
+    assert!(
+        map.unbind_input(
+            InputSpec::Key('j'.into()),
+            &BindingSelector {
+                tier: Some(BindingTier::Framework(HELP)),
+                path: None,
+            },
+        )
+        .is_empty()
+    );
     map.clear_application();
     assert_eq!(map.bindings().len(), 1);
     assert_eq!(map.bindings()[0].id, framework);
@@ -732,6 +751,84 @@ fn a_mouse_binding_takes_either_phase() -> Result<()> {
 }
 
 #[test]
+fn a_global_binding_without_a_path_matches_every_route() -> Result<()> {
+    let mut map = InputMap::new();
+    let global = |path: Option<&str>| -> Result<BindingOptions> {
+        Ok(BindingOptions {
+            path: path.map(str::parse).transpose()?,
+            ..BindingOptions::new(BindingTier::Global, "Global")
+        })
+    };
+    let action = BindingAction::Script(script(1));
+    let (id, _) = map.bind('x'.into(), global(None)?, action.clone())?;
+    assert_eq!(map.bindings()[0].path_filter(), "/**/");
+    for route in ["/root", "/other_app/pane/editor"] {
+        assert_eq!(target(&map, route, 'x'), Some(action.clone()), "{route}");
+    }
+
+    let (_, removed) = map.bind('x'.into(), global(Some("/**/"))?, action.clone())?;
+    assert_eq!(removed, [(id, action.clone())], "the path is the default");
+    for path in ["", "pane", "/pane", "pane/"] {
+        assert!(
+            map.bind('x'.into(), global(Some(path))?, action.clone())
+                .is_err(),
+            "a given path {path:?} must be anchored at both ends"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_selector_without_a_tier_matches_the_bindings_outside_every_mode() -> Result<()> {
+    let mut map = InputMap::new();
+    let mode = || BindingTier::Mode("menu".to_string());
+    for (tier, path) in [
+        (BindingTier::Global, "/**/"),
+        (BindingTier::Default, ""),
+        (BindingTier::Default, "pane/"),
+        (mode(), ""),
+        (mode(), "pane/"),
+    ] {
+        bind(&mut map, tier, 'd', path, "Bound", 1)?;
+    }
+    bind(&mut map, BindingTier::Default, 'e', "", "Other key", 1)?;
+    let selected = |tier: Option<BindingTier>, path: Option<&str>| {
+        let selector = BindingSelector {
+            tier,
+            path: path.map(str::to_string),
+        };
+        map.clone()
+            .unbind_input('d'.into(), &selector)
+            .into_iter()
+            .map(|(id, _)| {
+                let record = map.binding(id).expect("the binding was installed");
+                (record.tier.label(), record.path_filter())
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        selected(None, None),
+        [("global", "/**/"), ("default", ""), ("default", "pane/")]
+    );
+    assert_eq!(selected(None, Some("pane/")), [("default", "pane/")]);
+    assert_eq!(
+        selected(None, Some("")),
+        [("default", "")],
+        "an empty path is the text of a binding without one"
+    );
+    assert_eq!(
+        selected(Some(BindingTier::Default), None),
+        [("default", ""), ("default", "pane/")]
+    );
+    assert_eq!(
+        selected(Some(mode()), None),
+        [("mode", ""), ("mode", "pane/")]
+    );
+    assert_eq!(selected(Some(mode()), Some("other/")), []);
+    Ok(())
+}
+
+#[test]
 fn application_command_targets_replace_and_remove_like_callbacks() -> Result<()> {
     let mut map = InputMap::new();
     let script_id = bind(&mut map, BindingTier::Default, 'x', "", "Script", 1)?;
@@ -743,8 +840,8 @@ fn application_command_targets_replace_and_remove_like_callbacks() -> Result<()>
     )?;
     assert_eq!(removed, [(script_id, BindingAction::Script(script(1)))]);
     assert_eq!(target(&map, "/root", 'x'), Some(action.clone()));
-    assert_eq!(map.unbind(command_id)?, Some(action.clone()));
-    assert_eq!(map.unbind(command_id)?, None);
+    assert_eq!(map.unbind(&[command_id])?, [(command_id, action.clone())]);
+    assert_eq!(map.unbind(&[command_id])?, []);
 
     let (command_id, _) = map.bind(
         InputSpec::Key('x'.into()),
@@ -949,7 +1046,7 @@ fn intents_validate_registration_phases_and_inputs() -> Result<()> {
         Some(BindingPhase::BeforeWidget),
         "an explicit before_widget matches the phase every action takes"
     );
-    map.unbind(id)?;
+    map.unbind(&[id])?;
     let (id, _) = map.bind(
         InputSpec::Key('x'.into()),
         options.clone(),
@@ -960,7 +1057,7 @@ fn intents_validate_registration_phases_and_inputs() -> Result<()> {
         Some(BindingPhase::BeforeWidget),
         "an omitted phase stores an action as before_widget"
     );
-    map.unbind(id)?;
+    map.unbind(&[id])?;
     assert!(
         map.bind(
             InputSpec::Mouse(Mouse::parse_spec("LeftDown")?),

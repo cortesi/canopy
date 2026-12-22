@@ -2265,7 +2265,8 @@ pub mod input {
     /// Options shared by native and scripted application bindings.
     #[derive(Clone, Debug)]
     pub struct BindingOptions {
-        /// Optional validated path selector. Omission matches the current route.
+        /// Optional validated path selector. Omission matches the current route,
+        /// and every route for a global binding.
         pub path: Option<PathFilter>,
         /// Resolution tier. Scripts install application tiers only; the
         /// framework tier is registered during setup.

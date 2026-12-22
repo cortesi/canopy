@@ -18,7 +18,7 @@ canopy.assert(first.row_key == "row-000" and first.column_key == "id", "the firs
 
 -- An application's key for a navigation intent moves the cursor, as the table's
 -- own keys do.
-canopy.bind("n", { path = "table_gym", description = "Down" }, "canopy.nav.down")
+canopy.bind({ key = "n", path = "table_gym", description = "Down", action = "canopy.nav.down" })
 for _, key in { "j", "j", "j", "n", "n" } do canopy.send_key(key) end
 canopy.prepare()
 canopy.assert(gym("state").row == 6, "j and an intent move one cursor: row " .. gym("state").row)
@@ -33,7 +33,7 @@ local function bound(key: string): string?
 end
 canopy.assert(bound("v") == "Select column", "the table's keys show as bindings")
 canopy.unbind_key("v", { path = "**/table_view/" })
-canopy.bind("c", { path = "**/table_view/", description = "Select column" }, command.table_view.select_column())
+canopy.bind({ key = "c", path = "**/table_view/", description = "Select column", action = command.table_view.select_column() })
 canopy.assert(bound("v") == nil and bound("c") == "Select column", "a script moves a table key")
 canopy.send_key("c")
 canopy.prepare()

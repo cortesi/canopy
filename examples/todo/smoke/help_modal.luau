@@ -46,7 +46,7 @@ canopy.assert(canopy.focused() == origin, "closing help must restore exact focus
 -- Search reaches the keys inside a menu, and names the chain that reaches
 -- them. The chain then does what the result says.
 local marked = false
-canopy.bind("z", { description = "Smoke menu" }, canopy.menu("smoke_menu"))
+canopy.bind({ key = "z", description = "Smoke menu", action = canopy.menu("smoke_menu") })
 canopy.keymap({
     mode = "smoke_menu",
     {

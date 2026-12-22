@@ -20,6 +20,10 @@ pub use table::KeyTable;
 /// Default mode name.
 const DEFAULT_MODE: &str = "";
 
+/// Path of a global binding that names none. It is anchored at both ends and
+/// matches every route, whatever the root widget is called.
+const GLOBAL_PATH: &str = "/**/";
+
 /// Reject an empty mode name, which would name the default mode.
 fn check_mode_name(mode: &str) -> Result<()> {
     if mode.is_empty() {
@@ -123,7 +127,8 @@ impl BindingTier {
 /// Options shared by native and scripted application bindings.
 #[derive(Clone, Debug)]
 pub struct BindingOptions {
-    /// Optional validated path selector. Omission matches the current route.
+    /// Optional validated path selector. Omission matches the current route,
+    /// and every route for a global binding.
     pub path: Option<PathFilter>,
     /// Resolution tier. Scripts install application tiers only; the
     /// framework tier is registered during setup.
@@ -175,6 +180,16 @@ impl BindingOptions {
     pub fn hidden(mut self) -> Self {
         self.show_in_help = false;
         self
+    }
+
+    /// Return the text of the path filter that the binding takes, which is
+    /// [`GLOBAL_PATH`] for a global binding without a path.
+    pub(crate) fn path_filter(&self) -> &str {
+        match &self.path {
+            Some(path) => path.as_str(),
+            None if self.tier == BindingTier::Global => GLOBAL_PATH,
+            None => "",
+        }
     }
 }
 
@@ -461,13 +476,28 @@ impl RegistryStatus {
     }
 }
 
-/// Binding selector used by application mutation APIs.
+/// Bindings that a change applies to, by tier and path.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct BindingSelector<'a> {
-    /// Optional tier to match.
+pub struct BindingSelector {
+    /// Tier to match. `None` matches the bindings outside every mode, which
+    /// are in the global and the default tier.
     pub tier: Option<BindingTier>,
-    /// Optional exact path filter string to match.
-    pub path_filter: Option<&'a str>,
+    /// Exact text of the path filter to match. `None` matches every path.
+    pub path: Option<String>,
+}
+
+impl BindingSelector {
+    /// Return whether the selector matches `record`.
+    pub fn matches(&self, record: &BindingRecord) -> bool {
+        let tier = match &self.tier {
+            Some(tier) => record.tier == *tier,
+            None => matches!(record.tier, BindingTier::Global | BindingTier::Default),
+        };
+        tier && self
+            .path
+            .as_deref()
+            .is_none_or(|path| record.path_filter() == path)
+    }
 }
 
 /// Input event used for bindings.
@@ -693,17 +723,12 @@ impl InputMap {
         if matches!(&target, BindingAction::Menu(mode) if mode.is_empty()) {
             return Err(Error::Invalid("a menu must name its mode".to_string()));
         }
-        if let BindingAction::Intent(intent) = target {
-            if matches!(input, InputSpec::Mouse(_)) {
-                return Err(Error::Invalid(
-                    "intent bindings accept keys only".to_string(),
-                ));
-            }
-            if self.intents.resolve(intent.name()) != Some(intent) {
-                return Err(Error::Invalid(format!(
-                    "intent `{intent}` is not registered in this application"
-                )));
-            }
+        if let BindingAction::Intent(intent) = target
+            && self.intents.resolve(intent.name()) != Some(intent)
+        {
+            return Err(Error::Invalid(format!(
+                "intent `{intent}` is not registered in this application"
+            )));
         }
         // An intent is offered before the node's raw key handler.
         let phase = match target {
@@ -712,15 +737,15 @@ impl InputMap {
                 options.phase.unwrap_or_default()
             }
         };
-        let path_filter = options.path.as_ref().map_or("", PathFilter::as_str);
         let input = input.normalize();
         if let Some(group) = options.tier.framework_group() {
-            validate_record(&options, target.intent())?;
+            validate_record(input, &options, target.intent())?;
             if matches!(target, BindingAction::Script(_)) {
                 return Err(Error::Invalid(
                     "framework bindings take a command or an intent".to_string(),
                 ));
             }
+            let path_filter = options.path_filter();
             if let Some(existing) = self.records.iter().find(|record| {
                 record.tier == options.tier
                     && record.input == input
@@ -739,11 +764,11 @@ impl InputMap {
                 )));
             }
         } else {
-            validate_application_binding(&options, target.intent())?;
+            validate_application_binding(input, &options, target.intent())?;
         }
-        let path_matcher = match options.path {
-            Some(path) => path,
-            None => PathFilter::new("")?,
+        let path_matcher = match &options.path {
+            Some(path) => path.clone(),
+            None => PathFilter::new(options.path_filter())?,
         };
         // The identifier is allocated before anything is replaced, so
         // exhaustion leaves the registry as it was.
@@ -755,7 +780,7 @@ impl InputMap {
                 input,
                 &BindingSelector {
                     tier: Some(options.tier.clone()),
-                    path_filter: Some(path_matcher.as_str()),
+                    path: Some(path_matcher.as_str().to_string()),
                 },
             )
         };
@@ -774,39 +799,33 @@ impl InputMap {
         Ok((id, removed))
     }
 
-    /// Remove one application binding.
-    pub fn unbind(&mut self, id: BindingId) -> Result<Option<BindingAction>> {
-        let Some(index) = self.records.iter().position(|record| record.id == id) else {
-            return Ok(None);
-        };
-        if self.records[index].tier.is_framework() {
+    /// Remove the application bindings that `ids` name, and return them.
+    ///
+    /// An identifier without a binding is ignored. A framework binding is an
+    /// error, and then nothing is removed.
+    pub fn unbind(&mut self, ids: &[BindingId]) -> Result<Vec<(BindingId, BindingAction)>> {
+        if let Some(record) = self
+            .records
+            .iter()
+            .find(|record| record.tier.is_framework() && ids.contains(&record.id))
+        {
             return Err(Error::Invalid(format!(
                 "binding {} is framework-owned",
-                id.as_u64()
+                record.id.as_u64()
             )));
         }
-        let record = self.records.remove(index);
-        self.touch_bindings();
-        Ok(Some(record.action))
+        Ok(self.remove_application_records(|record| ids.contains(&record.id)))
     }
 
-    /// Remove application bindings for an input and selector.
+    /// Remove the application bindings of `input` that `selector` matches, and
+    /// return them.
     pub fn unbind_input(
         &mut self,
         input: InputSpec,
-        selector: &BindingSelector<'_>,
+        selector: &BindingSelector,
     ) -> Vec<(BindingId, BindingAction)> {
         let input = input.normalize();
-        self.remove_application_records(|record| {
-            record.input == input
-                && selector
-                    .tier
-                    .as_ref()
-                    .is_none_or(|tier| record.tier == *tier)
-                && selector
-                    .path_filter
-                    .is_none_or(|path| record.path_filter() == path)
-        })
+        self.remove_application_records(|record| record.input == input && selector.matches(record))
     }
 
     /// Remove all application bindings and reset application modes.
@@ -1434,24 +1453,35 @@ fn compare_candidates(left: BindingCandidate<'_>, right: BindingCandidate<'_>) -
         .then_with(|| left.record.id.cmp(&right.record.id))
 }
 
-/// Validate the options and target of one application binding without
-/// installing it.
+/// Validate one application binding without installing it.
 ///
 /// `intent` is the intent of an intent target, and `None` for a command or
 /// callback target.
 pub fn validate_application_binding(
+    input: InputSpec,
     options: &BindingOptions,
     intent: Option<Intent>,
 ) -> Result<()> {
-    let path_filter = options.path.as_ref().map_or("", PathFilter::as_str);
-    validate_application_tier(&options.tier, path_filter)?;
-    validate_record(options, intent)
+    validate_application_tier(&options.tier, options.path_filter())?;
+    validate_record(input, options, intent)
 }
 
-/// Validate the description and phase of one binding in any tier.
-fn validate_record(options: &BindingOptions, intent: Option<Intent>) -> Result<()> {
+/// Validate the input, description, and phase of one binding in any tier.
+fn validate_record(
+    input: InputSpec,
+    options: &BindingOptions,
+    intent: Option<Intent>,
+) -> Result<()> {
     validate_description(&options.description)?;
-    if intent.is_some() && options.phase == Some(BindingPhase::AfterWidget) {
+    if intent.is_none() {
+        return Ok(());
+    }
+    if matches!(input, InputSpec::Mouse(_)) {
+        return Err(Error::Invalid(
+            "intent bindings accept keys only".to_string(),
+        ));
+    }
+    if options.phase == Some(BindingPhase::AfterWidget) {
         return Err(Error::Invalid(
             "intent bindings run before the widget and cannot take after_widget".to_string(),
         ));

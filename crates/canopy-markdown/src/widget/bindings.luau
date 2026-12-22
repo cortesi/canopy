@@ -11,61 +11,57 @@ local reader_paths = {
     "**/markdown_body/markdown_rendered/",
     "**/markdown_body/markdown_source/",
 }
-for _, path in reader_paths do
-    canopy.keymap({
-        path = path,
-        { key = "i", description = "Block cursor", action = command.markdown.interact() },
-        { key = "v", description = "Select text", action = command.markdown.select_text() },
-        { key = "Escape", description = "Exit", action = command.markdown.escape() },
-        { key = "/", description = "Search", action = command.markdown.start_search() },
-        { key = "y", description = "Copy", action = canopy.menu("copy") },
-        { key = "f", description = "Follow tail", action = command.markdown.follow() },
-        { key = "n", description = "Next match", action = command.markdown.search_next(1) },
-        { key = "N", description = "Previous match", action = command.markdown.search_next(-1) },
-        { key = "e", description = "Edit block", action = command.markdown.edit_block() },
-        { key = "a", description = "Add block", action = command.markdown.append_block() },
-        { key = "d", description = "Delete block", action = command.markdown.delete_block() },
-        -- Dormant intents let a source view keep the host's focus traversal,
-        -- where a disabled command would take Tab.
-        { key = "Enter", description = "Inspect", action = "markdown.activate" },
-        { key = "Tab", description = "Next", action = "markdown.object_next" },
-        {
-            key = "shift-Tab",
-            description = "Previous",
-            action = "markdown.object_previous",
-        },
-    })
-    canopy.keymap({
-        path = path,
-        phase = "before_widget",
-        { key = "ctrl-r", description = "Rendered or source", action = command.markdown.toggle_view_type() },
-        { key = "ctrl-s", description = "Inspect source", action = command.markdown.inspect_source() },
-        { key = "ctrl-o", description = "Return from jump", action = command.markdown.return_from_jump() },
-    })
-    -- y opens the copy menu. It lists only what can be copied now: this is
-    -- the item the reader selects, and source is the whole document.
-    canopy.keymap({
-        mode = "copy",
-        path = path,
-        { key = "t", description = "this", action = command.markdown.copy_item() },
-        { key = "s", description = "source", action = command.markdown.copy_source() },
-    })
-end
+canopy.keymap({
+    path = reader_paths,
+    { key = "i", description = "Block cursor", action = command.markdown.interact() },
+    { key = "v", description = "Select text", action = command.markdown.select_text() },
+    { key = "Escape", description = "Exit", action = command.markdown.escape() },
+    { key = "/", description = "Search", action = command.markdown.start_search() },
+    { key = "y", description = "Copy", action = canopy.menu("copy") },
+    { key = "f", description = "Follow tail", action = command.markdown.follow() },
+    { key = "n", description = "Next match", action = command.markdown.search_next(1) },
+    { key = "N", description = "Previous match", action = command.markdown.search_next(-1) },
+    { key = "e", description = "Edit block", action = command.markdown.edit_block() },
+    { key = "a", description = "Add block", action = command.markdown.append_block() },
+    { key = "d", description = "Delete block", action = command.markdown.delete_block() },
+    -- Dormant intents let a source view keep the host's focus traversal,
+    -- where a disabled command would take Tab.
+    { key = "Enter", description = "Inspect", action = "markdown.activate" },
+    { key = "Tab", description = "Next", action = "markdown.object_next" },
+    {
+        key = "shift-Tab",
+        description = "Previous",
+        action = "markdown.object_previous",
+    },
+})
+canopy.keymap({
+    path = reader_paths,
+    phase = "before_widget",
+    { key = "ctrl-r", description = "Rendered or source", action = command.markdown.toggle_view_type() },
+    { key = "ctrl-s", description = "Inspect source", action = command.markdown.inspect_source() },
+    { key = "ctrl-o", description = "Return from jump", action = command.markdown.return_from_jump() },
+})
+-- y opens the copy menu. It lists only what can be copied now: this is
+-- the item the reader selects, and source is the whole document.
+canopy.keymap({
+    mode = "copy",
+    path = reader_paths,
+    { key = "t", description = "this", action = command.markdown.copy_item() },
+    { key = "s", description = "source", action = command.markdown.copy_source() },
+})
 
 -- Navigation of the reader and its rendered view.
-for _, path in { "**/markdown/", "**/markdown_rendered/" } do
-    canopy.keymap({
-        path = path,
-        { key = { "Up", "k" }, description = "Up", action = "canopy.nav.up" },
-        { key = { "Down", "j" }, description = "Down", action = "canopy.nav.down" },
-        { key = { "Left", "h" }, description = "Left", action = "canopy.nav.left" },
-        { key = { "Right", "l" }, description = "Right", action = "canopy.nav.right" },
-        { key = "PageUp", description = "Page up", action = "canopy.nav.page_up" },
-        { key = { "PageDown", "Space" }, description = "Page down", action = "canopy.nav.page_down" },
-        { key = { "Home", "g" }, description = "First", action = "canopy.nav.first" },
-        { key = { "End", "G" }, description = "Last", action = "canopy.nav.last" },
-    })
-end
+canopy.keymap({
+    path = { "**/markdown/", "**/markdown_rendered/" },
+    { key = { "Up", "k" }, description = "Up", action = "canopy.nav.up" },
+    { key = { "Down", "j" }, description = "Down", action = "canopy.nav.down" },
+    { key = { "Left", "h" }, description = "Left", action = "canopy.nav.left" },
+    { key = { "Right", "l" }, description = "Right", action = "canopy.nav.right" },
+    { key = "PageUp", description = "Page up", action = "canopy.nav.page_up" },
+    { key = { "PageDown", "Space" }, description = "Page down", action = "canopy.nav.page_down" },
+    { key = { "Home", "g" }, description = "First", action = "canopy.nav.first" },
+    { key = { "End", "G" }, description = "Last", action = "canopy.nav.last" },
+})
 
 -- The block editor's ctrl-x drops the edit before the editor reads the key,
 -- so vi visual mode never takes it for x. It binds only while the editor is

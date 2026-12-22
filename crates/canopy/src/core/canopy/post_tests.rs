@@ -840,7 +840,7 @@ fn a_failed_posted_call_from_input_is_a_notice_naming_the_poster() -> Result<()>
     // From a key binding's command.
     let mut site = Site::new(vec![Act::Post(Host::call_fail())])?;
     site.canopy.eval_script(
-        r#"canopy.bind("g", { description = "Fire", phase = "before_widget" }, command.notifier.fire())"#,
+        r#"canopy.bind({ key = "g", description = "Fire", phase = "before_widget", action = command.notifier.fire() })"#,
     )?;
     site.canopy.key(None, 'g')?;
     let (source, node, _) = site
@@ -931,10 +931,10 @@ fn a_script_sees_a_post_when_its_boundary_completes() -> Result<()> {
         canopy.assert(host.count() == before + 1, "a top-level call drains before it returns")
 
         local seen = -1
-        canopy.bind("y", { description = "Fire", phase = "before_widget" }, function()
+        canopy.bind({ key = "y", description = "Fire", phase = "before_widget", action = function()
             notifier.fire()
             seen = host.count()
-        end)
+        end })
         local start = host.count()
         canopy.send_key("y")
         canopy.assert(seen == start, "inside a binding, the post waits for the key")

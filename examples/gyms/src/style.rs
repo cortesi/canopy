@@ -203,9 +203,9 @@ local tabs = { "Palette", "Rules", "Widgets" }
 
 function setup()
     for index, name in ipairs(tabs) do
-        canopy.bind(tostring(index), { description = name }, function()
+        canopy.bind({ key = tostring(index), description = name, action = function()
             stylegym.show_tab(index - 1)
-        end)
+        end })
     end
     return #tabs > 0
 end

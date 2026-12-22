@@ -49,11 +49,13 @@ canopy.on_start(function()
     term_gym.focus_active_terminal()
 end)
 
-canopy.bind("F6", {
+canopy.bind({
+    key = "F6",
     path = "term_gym/**/",
     phase = "before_widget",
     description = "Toggle terminal list",
-}, command.term_gym.toggle_terminal_focus())
+    action = command.term_gym.toggle_terminal_focus(),
+})
 canopy.keymap({
     path = "term_gym/**/list/**/",
     phase = "before_widget",

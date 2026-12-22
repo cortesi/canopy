@@ -167,7 +167,6 @@ impl Register for DemoShell {
         setup.bind(
             Key::parse_spec("Ctrl+l")?,
             BindingOptions::new(BindingTier::Global, "Choose gym view")
-                .with_path("/root/**/".parse()?)
                 .with_phase(BindingPhase::BeforeWidget),
             Self::call_choose_view().into(),
         )?;

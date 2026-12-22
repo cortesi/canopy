@@ -806,7 +806,7 @@ mod tests {
             .configure(Root::register)
             .script(
                 "help",
-                r#"canopy.bind("Ctrl+g", { description = "Help" }, command.root.toggle_help())"#,
+                r#"canopy.bind({ key = "Ctrl+g", description = "Help", action = command.root.toggle_help() })"#,
             )
             .build()?;
         Root::new().install(&mut canopy, bar)?;
@@ -818,7 +818,7 @@ mod tests {
         let mut harness = help_bar_harness(20, 1)?;
         harness.script(
             r#"canopy.unbind_key("Ctrl+g")
-            canopy.bind("F1", { description = "Help" }, command.root.toggle_help())"#,
+            canopy.bind({ key = "F1", description = "Help", action = command.root.toggle_help() })"#,
         )?;
         harness.render()?;
         harness.tbuf().assert_matches(buf!["demo        f1: help"]);

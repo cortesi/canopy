@@ -133,7 +133,7 @@ mod tests {
             .script(
                 "bindings",
                 r#"
-                canopy.bind("x", { path = "stage/side", description = "Poke" }, command.leaf.poke())
+                canopy.bind({ key = "x", path = "stage/side", description = "Poke", action = command.leaf.poke() })
                 "#,
             )
             .build()

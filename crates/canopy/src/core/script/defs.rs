@@ -92,12 +92,10 @@ fn command_params_sig(spec: &CommandSpec) -> declaration::FunctionSignature {
 }
 
 /// Register framework-owned record and alias declarations.
-///
-/// Returns the binding action union.
 pub(super) fn register_framework_declarations(
     registry: &mut DeclRegistry<'_>,
     intents: &IntentCatalog,
-) -> declaration::Type {
+) {
     registry.framework_alias(declaration::Alias::new(
         "Point",
         declaration::Type::table([
@@ -155,102 +153,62 @@ pub(super) fn register_framework_declarations(
             declaration::Field::new("node", declaration::Type::named("NodeId").optional()),
         ]),
     ));
-    registry.framework_alias(declaration::Alias::new(
-        "BindOptions",
-        declaration::Type::table([
-            declaration::Field::new("description", declaration::Type::String)
-                .doc("Required user-facing binding description."),
-            declaration::Field::new("show_in_help", declaration::Type::Boolean.optional()).doc(
-                "Show this binding in shortcut help. Defaults to true; routing is unaffected.",
-            ),
-            declaration::Field::new("mode", declaration::Type::String.optional())
-                .doc("Optional mode. Nil or empty uses the default mode."),
-            declaration::Field::new("path", declaration::Type::String.optional())
-                .doc("Optional path filter such as `editor/*`."),
-            declaration::Field::new(
-                "phase",
-                declaration::Type::literals(["before_widget", "after_widget"]).optional(),
-            )
-            .doc(
-                "Dispatch phase relative to the widget. The default is after_widget. An intent \
-                 always runs before_widget.",
-            ),
-            declaration::Field::new("tier", declaration::Type::literals(["global"]).optional())
-                .doc("Use the global tier. A global binding cannot name a mode."),
-        ]),
-    ));
     let action_type = register_action_type(registry, intents);
     registry.framework_alias(
         declaration::Alias::new(
-            "KeymapEntry",
-            declaration::Type::table([
-                declaration::Field::new(
-                    "key",
-                    declaration::Type::union([
-                        declaration::Type::String,
-                        declaration::Type::String.array(),
-                    ])
-                    .optional(),
-                )
-                .doc("One key spec, or an array of key specs. Each spec makes one binding."),
-                declaration::Field::new(
-                    "mouse",
-                    declaration::Type::union([
-                        declaration::Type::named("MouseSpec"),
-                        declaration::Type::named("MouseSpec").array(),
-                    ])
-                    .optional(),
-                )
-                .doc("One mouse spec, or an array of mouse specs. Each spec makes one binding."),
-                declaration::Field::new("description", declaration::Type::String)
-                    .doc("User-facing description of every binding the entry makes."),
-                declaration::Field::new("show_in_help", declaration::Type::Boolean.optional())
-                    .doc("Override the keymap's shortcut-help visibility for this entry."),
-                declaration::Field::new("action", action_type.clone()).doc(
-                    "A CommandCall, a MenuAction from `canopy.menu`, a function, or a \
-                         registered intent name. An intent entry takes keys only and runs \
-                         before_widget.",
-                ),
-            ]),
+            "Binding",
+            declaration::Type::table(
+                entry_fields(&action_type)
+                    .into_iter()
+                    .chain(shared_binding_fields())
+                    .collect::<Vec<_>>(),
+            ),
         )
-        .doc("One keymap entry. An entry needs `key`, `mouse`, or both."),
+        .doc("The bindings of one action. It needs `key`, `mouse`, or both."),
+    );
+    let mut entry = entry_fields(&action_type);
+    entry.push(
+        declaration::Field::new("show_in_help", declaration::Type::Boolean.optional())
+            .doc("Override the keymap's shortcut-help visibility for this entry."),
+    );
+    registry.framework_alias(
+        declaration::Alias::new("KeymapEntry", declaration::Type::table(entry))
+            .doc("One keymap entry. An entry needs `key`, `mouse`, or both."),
     );
     registry.framework_alias(
         declaration::Alias::new(
             "Keymap",
             declaration::Type::table_with_indexer(
-                [
-                    declaration::Field::new("mode", declaration::Type::String.optional())
-                        .doc("Optional mode for every entry. Nil or empty uses the default mode."),
-                    declaration::Field::new("path", declaration::Type::String.optional())
-                        .doc("Optional path filter for every entry, such as `editor/*`."),
-                    declaration::Field::new(
-                        "phase",
-                        declaration::Type::literals(["before_widget", "after_widget"]).optional(),
-                    )
-                    .doc("Dispatch phase for every entry, relative to the widget. The default is after_widget."),
-                    declaration::Field::new("tier", declaration::Type::literals(["global"]).optional())
-                        .doc("Use the global tier. A global keymap cannot name a mode."),
-                    declaration::Field::new("show_in_help", declaration::Type::Boolean.optional())
-                        .doc("Show every entry in shortcut help unless an entry overrides it. Defaults to true."),
-                ],
+                shared_binding_fields(),
                 declaration::TableIndexer::new(
                     declaration::Type::Number,
                     declaration::Type::named("KeymapEntry"),
                 ),
             ),
         )
-        .doc("Binding options in the named fields, and one KeymapEntry per array item."),
+        .doc("Shared fields in the named part, and one KeymapEntry per array item."),
     );
-    registry.framework_alias(declaration::Alias::new(
-        "UnbindSelector",
-        declaration::Type::table([
-            declaration::Field::new("mode", declaration::Type::String.optional())
-                .doc("Optional named mode to match."),
-            declaration::Field::new("path", declaration::Type::String.optional())
-                .doc("Optional exact path filter to match."),
-        ]),
-    ));
+    registry.framework_alias(
+        declaration::Alias::new(
+            "BindingSelector",
+            declaration::Type::table([
+                declaration::Field::new("mode", declaration::Type::String.optional())
+                    .doc("Named mode to match. It excludes `tier`."),
+                declaration::Field::new("path", declaration::Type::String.optional()).doc(
+                    "Exact text of the path filter to match, as `canopy.bindings()` reports it.",
+                ),
+                declaration::Field::new(
+                    "tier",
+                    declaration::Type::literals(["global", "default"]).optional(),
+                )
+                .doc("Tier to match."),
+            ]),
+        )
+        .doc(
+            "Application bindings to change. Without `mode` and `tier`, it matches the bindings \
+             outside every mode.",
+        ),
+    );
     registry.framework_alias(declaration::Alias::new(
         "CursorShape",
         declaration::Type::literals(["block", "underline"]),
@@ -317,7 +275,58 @@ pub(super) fn register_framework_declarations(
     register_binding_info(registry);
     register_command_info(registry);
     register_observation_info(registry);
-    action_type
+}
+
+/// Return a field type that takes one `item` or an array of them.
+fn one_or_many(item: &declaration::Type) -> declaration::Type {
+    declaration::Type::union([item.clone(), item.clone().array()])
+}
+
+/// Return the fields of a keymap entry that a `Binding` has too.
+fn entry_fields(action_type: &declaration::Type) -> Vec<declaration::Field> {
+    vec![
+        declaration::Field::new("key", one_or_many(&declaration::Type::String).optional())
+            .doc("One key spec, or an array of key specs. Each spec makes a binding."),
+        declaration::Field::new(
+            "mouse",
+            one_or_many(&declaration::Type::named("MouseSpec")).optional(),
+        )
+        .doc("One mouse spec, or an array of mouse specs. Each spec makes a binding."),
+        declaration::Field::new("description", declaration::Type::String.optional()).doc(
+            "User-facing description of the bindings. The default is the first sentence of the \
+             command's documentation, or the registered text of the intent. A function, a menu, \
+             and a command without documentation need one.",
+        ),
+        declaration::Field::new("action", action_type.clone()).doc(
+            "A CommandCall, a MenuAction from `canopy.menu`, a function, or a registered intent \
+             name. An intent takes keys only and runs before_widget.",
+        ),
+    ]
+}
+
+/// Return the fields that the bindings of a `Keymap` share, which a `Binding`
+/// has too.
+fn shared_binding_fields() -> Vec<declaration::Field> {
+    vec![
+        declaration::Field::new("mode", declaration::Type::String.optional())
+            .doc("Mode of the bindings. Nil or empty uses the default mode."),
+        declaration::Field::new("path", one_or_many(&declaration::Type::String).optional()).doc(
+            "One path filter, such as `editor/*`, or an array of path filters. Each filter makes \
+             its own bindings. A global binding without one matches every path.",
+        ),
+        declaration::Field::new(
+            "phase",
+            declaration::Type::literals(["before_widget", "after_widget"]).optional(),
+        )
+        .doc(
+            "Dispatch phase relative to the widget. The default is after_widget. An intent always \
+             runs before_widget.",
+        ),
+        declaration::Field::new("tier", declaration::Type::literals(["global"]).optional())
+            .doc("Use the global tier. A global binding cannot name a mode."),
+        declaration::Field::new("show_in_help", declaration::Type::Boolean.optional())
+            .doc("Show the bindings in shortcut help. Defaults to true; routing is unaffected."),
+    ]
 }
 
 /// Register `IntentName` for the catalog's intents, and return the binding

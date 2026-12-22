@@ -275,6 +275,14 @@ impl IntentCatalog {
         self.intents.get(name).map(|(intent, _)| *intent)
     }
 
+    /// Return the description of a registered intent.
+    #[must_use]
+    pub(crate) fn description(&self, intent: Intent) -> Option<&str> {
+        self.intents
+            .get(intent.name())
+            .map(|(_, description)| description.as_str())
+    }
+
     /// Return the name and description of every registered intent, in name
     /// order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&'static str, &str)> {

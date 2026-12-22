@@ -75,9 +75,9 @@ mod tests {
             .build()?;
         harness.canopy.eval_script(
             r#"
-canopy.bind("Down", { description = "Scroll down" }, function()
+canopy.bind({ key = "Down", description = "Scroll down", action = function()
     scroll_test.scroll_down()
-end)
+end })
 "#,
         )?;
 

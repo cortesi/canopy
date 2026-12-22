@@ -471,9 +471,9 @@ mod tests {
         run_ttree(|canopy, _, tree| {
             let host = canopy.script.host.clone();
             let script = host.compile(r#"
-                canopy.bind("x", {description = "Independent callback", phase = "before_widget"}, function()
+                canopy.bind({ key = "x", description = "Independent callback", phase = "before_widget", action = function()
                     canopy.log("binding output")
-                end)
+                end })
                 print("root output")
                 canopy.assert(true, "root assertion")
                 canopy.wait_for(function() return false end)

@@ -1046,10 +1046,12 @@ mod tests {
             canopy.call_exact(replace, "input::left")
             canopy.call_exact(replace, "input::insert", "1")
             canopy.call_from(find, "input::left")
-            canopy.bind("ctrl-b", {
+            canopy.bind({
+                key = "ctrl-b",
                 description = "Move left",
                 path = "**/find_field",
-            }, command.input.left())
+                action = command.input.left(),
+            })
             canopy.set_focus(find)
             "#,
         )?;

@@ -38,6 +38,13 @@ mod tests {
             self.value = value;
         }
 
+        /// Add to the value, and keep the sum for
+        /// the next call. A negative amount subtracts.
+        #[command]
+        fn add(&mut self, amount: i32) {
+            self.value += amount;
+        }
+
         #[command]
         fn get(&self) -> i32 {
             self.value
@@ -261,11 +268,13 @@ mod tests {
             local leaves = canopy.find_nodes("api_root/api_leaf")
             canopy.set_focus(leaves[1])
 
-            canopy.bind("x", { description = "old" }, function() api_leaf.set(3) end)
-            canopy.bind("x", { description = "new" }, function() api_leaf.set(7) end)
+            canopy.bind({ key = "x", description = "old", action = function() api_leaf.set(3) end })
+            canopy.bind({ key = "x", description = "new", action = function() api_leaf.set(7) end })
 
-            local transient = canopy.bind("u", { description = "Transient binding" }, function() api_leaf.set(99) end)
-            canopy.unbind(transient)
+            local short_lived = canopy.bind({ key = "u", description = "Short-lived binding", action = function() api_leaf.set(99) end })
+            canopy.assert(canopy.unbind(short_lived) == 1, "bind returns what unbind takes")
+            canopy.assert(canopy.unbind(short_lived[1]) == 0, "a removed binding is no error")
+            canopy.assert(canopy.unbind({}) == 0)
         "#,
         )?;
 
@@ -277,8 +286,9 @@ mod tests {
 
         harness.canopy.eval_script(
             r#"
-            canopy.bind("z", { description = "Set value" }, function() api_leaf.set(15) end)
-            canopy.unbind_key("z")
+            canopy.bind({ key = "z", description = "Set value", action = function() api_leaf.set(15) end })
+            canopy.assert(canopy.unbind_key("z") == 1)
+            canopy.assert(canopy.unbind_key("z") == 0, "an unbound key is no error")
         "#,
         )?;
         harness.script(r#"canopy.send_key("z")"#)?;
@@ -286,7 +296,7 @@ mod tests {
 
         harness.canopy.eval_script(
             r#"
-            canopy.bind("c", { description = "Set value" }, function() api_leaf.set(21) end)
+            canopy.bind({ key = "c", description = "Set value", action = function() api_leaf.set(21) end })
             canopy.clear_bindings()
         "#,
         )?;
@@ -307,11 +317,11 @@ mod tests {
             r#"
             local leaves = canopy.find_nodes("api_root/api_leaf")
             canopy.set_focus(leaves[1])
-            local id = canopy.bind("x", { description = "Set three" }, command.api_leaf.set(3))
+            local ids = canopy.bind({ key = "x", description = "Set three", action = command.api_leaf.set(3) })
             canopy.keymap({ { mouse = "ScrollUp", description = "Set five", action = command.api_leaf.set(5) } })
             local found = false
             for _, binding in canopy.bindings() do
-                if binding.id == id then
+                if binding.id == ids[1] then
                     found = binding.action == "command"
                         and binding.command == "api_leaf::set"
                         and binding.arguments[1] == 3
@@ -345,7 +355,7 @@ mod tests {
             .eval_script(
                 r#"
                 local bad: any = "oops"
-                canopy.bind("x", { description = "Bad" }, command.api_leaf.set(bad))
+                canopy.bind({ key = "x", description = "Bad", action = command.api_leaf.set(bad) })
                 "#,
             )
             .expect_err("a string argument for a number parameter must fail");
@@ -358,7 +368,7 @@ mod tests {
             .eval_script(
                 r#"
                 local set: any = command.api_leaf.set
-                canopy.bind("x", { description = "Bad" }, set())
+                canopy.bind({ key = "x", description = "Bad", action = set() })
                 "#,
             )
             .expect_err("a missing argument must fail");
@@ -368,14 +378,14 @@ mod tests {
         );
         for source in [
             // The typechecker rejects a wrong literal argument.
-            r#"canopy.bind("x", { description = "Bad" }, command.api_leaf.set("1"))"#,
+            r#"canopy.bind({ key = "x", description = "Bad", action = command.api_leaf.set("1") })"#,
             // An owner function call runs at once and returns no action.
-            r#"canopy.bind("x", { description = "Bad" }, api_leaf.get())"#,
+            r#"canopy.bind({ key = "x", description = "Bad", action = api_leaf.get() })"#,
             // bind_command no longer exists.
             r#"canopy.bind_command("x", { description = "Old" }, "api_leaf::set", 1)"#,
             // An action must be a CommandCall or a function.
             r#"local bad: any = "api_leaf::set"
-               canopy.bind("x", { description = "Bad" }, bad)"#,
+               canopy.bind({ key = "x", description = "Bad", action = bad })"#,
         ] {
             harness
                 .canopy
@@ -535,12 +545,46 @@ mod tests {
                 "keymap entry 2 binds `x` more than once",
             ),
             (
-                r#"canopy.keymap({ { key = "x", action = command.api_leaf.set(1) } })"#,
-                "",
+                r#"canopy.keymap({
+                    { key = "x", action = command.api_leaf.add(1) },
+                    { key = "y", action = command.api_leaf.set(1) },
+                })"#,
+                "keymap entry 2 needs a `description`",
             ),
             (
-                r#"canopy.keymap({ tier = "global", { key = "x", description = "Set", action = command.api_leaf.set(1) } })"#,
+                r#"canopy.keymap({ { key = "x", action = function() end } })"#,
+                "keymap entry 1 needs a `description`",
+            ),
+            (
+                r#"canopy.keymap({ { key = "x", action = canopy.menu("sets") } })"#,
+                "keymap entry 1 needs a `description`",
+            ),
+            (
+                r#"canopy.bind({ key = "x", action = function() end })"#,
+                "binding needs a `description`",
+            ),
+            (
+                r#"canopy.keymap({ tier = "global", path = "api_root", { key = "x", description = "Set", action = command.api_leaf.set(1) } })"#,
                 "anchored",
+            ),
+            (
+                r#"canopy.keymap({ path = {}, { key = "x", description = "Set", action = command.api_leaf.set(1) } })"#,
+                "keymap `path` is an empty array",
+            ),
+            (
+                r#"canopy.keymap({ path = { "a/", "b/", "a/" }, { key = "x", description = "Set", action = command.api_leaf.set(1) } })"#,
+                "keymap `path` lists `a/` more than once",
+            ),
+            (
+                r#"canopy.keymap({ path = { "a/", "**b" }, { key = "x", description = "Set", action = command.api_leaf.set(1) } })"#,
+                "**b",
+            ),
+            (
+                r#"canopy.keymap({
+                    { key = "x", description = "Set", action = command.api_leaf.set(1) },
+                    { mouse = "ScrollUp", description = "Up", action = "canopy.nav.up" },
+                })"#,
+                "keymap entry 2 is invalid",
             ),
             (
                 r#"local bad: any = "api_leaf::set"
@@ -564,10 +608,201 @@ mod tests {
                 .eval_script(source)
                 .expect_err("invalid keymap should fail");
             assert!(error.to_string().contains(expected), "{source}: {error}");
+            harness.canopy.eval_script(
+                r#"
+                for _, binding in canopy.bindings() do
+                    canopy.assert(binding.tier == "framework", "nothing is bound")
+                end
+                "#,
+            )?;
         }
         harness.script(r#"canopy.send_key("x")"#)?;
         harness.script(r#"canopy.send_scroll("up", 1, 1)"#)?;
         assert_eq!(leaf_values(&mut harness), vec![0, 0]);
+        Ok(())
+    }
+
+    /// Log each binding of `ids` in id order, as its path, input, and
+    /// description.
+    const LOG_BINDINGS: &str = r#"
+        local function log_bindings(ids: { number })
+            for _, id in ids do
+                for _, binding in canopy.bindings() do
+                    if binding.id == id then
+                        canopy.log(binding.path .. " " .. binding.input .. " " .. binding.description)
+                    end
+                end
+            end
+        end
+    "#;
+
+    /// Run a script that logs, and return the lines that it logged.
+    fn logged(harness: &mut Harness, source: &str) -> Result<Vec<String>> {
+        let outcome = harness
+            .canopy
+            .eval(EvalRequest::new(format!("{LOG_BINDINGS}\n{source}")))?;
+        let logs = outcome.logs.clone();
+        outcome.into_result()?;
+        Ok(logs)
+    }
+
+    #[test]
+    fn each_path_of_an_array_takes_its_own_bindings() -> Result<()> {
+        let mut harness = Harness::builder(ApiRoot)
+            .register::<ApiRoot>()
+            .size(20, 5)
+            .build()?;
+        harness.render()?;
+        let bound = logged(
+            &mut harness,
+            r#"
+            log_bindings(canopy.keymap({
+                path = { "**/api_leaf/", "api_root/" },
+                { key = { "a", "b" }, mouse = "ScrollUp", description = "Set one", action = command.api_leaf.set(1) },
+                { key = "c", description = "Set two", action = function() api_leaf.set(2) end },
+            }))
+            log_bindings(canopy.bind({
+                path = { "stage/", "side/" },
+                key = "d",
+                mouse = { "LeftDown", "ScrollUp" },
+                description = "Set three",
+                action = command.api_leaf.set(3),
+            }))
+            "#,
+        )?;
+        assert_eq!(
+            bound,
+            [
+                "**/api_leaf/ a Set one",
+                "**/api_leaf/ b Set one",
+                "**/api_leaf/ ScrollUp Set one",
+                "api_root/ a Set one",
+                "api_root/ b Set one",
+                "api_root/ ScrollUp Set one",
+                "**/api_leaf/ c Set two",
+                "api_root/ c Set two",
+                "stage/ d Set three",
+                "stage/ LeftDown Set three",
+                "stage/ ScrollUp Set three",
+                "side/ d Set three",
+                "side/ LeftDown Set three",
+                "side/ ScrollUp Set three",
+            ]
+        );
+        harness.script(r#"canopy.send_key("c")"#)?;
+        assert_eq!(leaf_values(&mut harness), vec![2, 0]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_global_binding_needs_no_path_under_a_root_of_any_name() -> Result<()> {
+        let mut harness = Harness::builder(ApiRoot)
+            .register::<ApiRoot>()
+            .size(20, 5)
+            .build()?;
+        harness.render()?;
+        let bound = logged(
+            &mut harness,
+            r#"
+            log_bindings(canopy.bind({
+                key = "x",
+                tier = "global",
+                description = "Set six",
+                action = command.api_leaf.set(6),
+            }))
+            "#,
+        )?;
+        assert_eq!(bound, ["/**/ x Set six"]);
+        harness.script(r#"canopy.send_key("x")"#)?;
+        assert_eq!(leaf_values(&mut harness), vec![6, 0]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_command_and_an_intent_describe_their_own_bindings() -> Result<()> {
+        let mut harness = Harness::builder(ApiRoot)
+            .register::<ApiRoot>()
+            .size(20, 5)
+            .build()?;
+        harness.render()?;
+        let bound = logged(
+            &mut harness,
+            r#"
+            log_bindings(canopy.keymap({
+                { key = "a", action = command.api_leaf.add(1) },
+                { key = "b", action = "canopy.nav.up" },
+                { key = "c", description = "Add two", action = command.api_leaf.add(2) },
+            }))
+            "#,
+        )?;
+        assert_eq!(
+            bound,
+            [
+                " a Add to the value, and keep the sum for the next call",
+                " b Move the selection or view up one row",
+                " c Add two",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_selector_keeps_the_bindings_of_a_mode_apart() -> Result<()> {
+        let mut harness = Harness::builder(ApiRoot)
+            .register::<ApiRoot>()
+            .size(20, 5)
+            .build()?;
+        harness.render()?;
+        let kept = logged(
+            &mut harness,
+            r#"
+            local add = command.api_leaf.add(1)
+            local function bind_all()
+                canopy.clear_bindings()
+                return {
+                    canopy.bind({ key = "d", mouse = "ScrollUp", action = add })[1],
+                    canopy.bind({ key = "d", path = "a/", action = add })[1],
+                    canopy.bind({ key = "d", tier = "global", action = add })[1],
+                    canopy.bind({ key = "d", mouse = "ScrollUp", mode = "menu", action = add })[1],
+                }
+            end
+            local ids = bind_all()
+            canopy.assert(canopy.unbind_key("d") == 3)
+            log_bindings(ids)
+            bind_all()
+            canopy.assert(canopy.unbind_key("d", { mode = "menu" }) == 1)
+            canopy.assert(canopy.unbind_key("d", { tier = "global" }) == 1)
+            canopy.assert(canopy.unbind_key("d", { tier = "default", path = "a/" }) == 1)
+            canopy.assert(canopy.unbind_key("d", { path = "b/" }) == 0)
+            canopy.assert(canopy.unbind_key("d", { path = "" }) == 1)
+            canopy.assert(canopy.unbind_key("d") == 0)
+            canopy.assert(canopy.unbind_mouse("ScrollUp") == 1)
+            canopy.assert(canopy.unbind_mouse("ScrollUp", { mode = "menu" }) == 1)
+            canopy.assert(#canopy.bindings() == 0)
+            "#,
+        )?;
+        assert_eq!(
+            kept,
+            [" d Add to the value, and keep the sum for the next call"]
+        );
+        for (source, expected) in [
+            (
+                r#"canopy.unbind_key("d", { mode = "menu", tier = "global" })"#,
+                "takes `mode` or `tier`, not both",
+            ),
+            (
+                r#"local tier: any = "framework"
+                   canopy.unbind_key("d", { tier = tier })"#,
+                "unknown binding tier",
+            ),
+            (r#"canopy.unbind_mouse("d")"#, "mouse"),
+        ] {
+            let error = harness
+                .canopy
+                .eval_script(source)
+                .expect_err("an invalid selector should fail");
+            assert!(error.to_string().contains(expected), "{source}: {error}");
+        }
         Ok(())
     }
 
@@ -579,11 +814,14 @@ mod tests {
             .build()?;
         harness.render()?;
         for source in [
-            r#"canopy.bind("a", function() end)"#,
-            r#"canopy.bind("a", {}, function() end)"#,
-            r#"canopy.bind("a", { description = " " }, function() end)"#,
-            r#"canopy.bind("a", { description = "A", mode = "insert", tier = "global" }, function() end)"#,
-            r#"canopy.bind("a", { description = "A", tier = "other" }, function() end)"#,
+            r#"canopy.bind("a", { description = "Positional" }, function() end)"#,
+            r#"canopy.bind({ description = "No input", action = function() end })"#,
+            r#"canopy.bind({ key = "a", description = "No action" })"#,
+            r#"canopy.bind({ key = "a", path = {}, description = "No path", action = function() end })"#,
+            r#"canopy.bind({ key = "a", action = function() end })"#,
+            r#"canopy.bind({ key = "a", description = " ", action = function() end })"#,
+            r#"canopy.bind({ key = "a", description = "A", mode = "insert", tier = "global", action = function() end })"#,
+            r#"canopy.bind({ key = "a", description = "A", tier = "other", action = function() end })"#,
             r#"canopy.bind_with("a", {}, function() end)"#,
             r#"canopy.bind_mouse("LeftDown", { description = "Removed" }, function() end)"#,
         ] {
@@ -640,9 +878,22 @@ mod tests {
         ))?;
         let error = harness
             .canopy
-            .eval_script(&format!("canopy.unbind({})", id.as_u64()))
+            .eval_script(&format!(
+                r#"
+                local ids = canopy.bind({{ key = "x", description = "Kept", action = function() end }})
+                table.insert(ids, {})
+                canopy.unbind(ids)
+                "#,
+                id.as_u64()
+            ))
             .expect_err("scripts must not remove framework records");
         assert!(error.to_string().contains("framework-owned"));
+        harness.canopy.eval_script(
+            r#"
+            canopy.assert(#canopy.bindings() == 2, "a framework id in the list keeps the others")
+            canopy.assert(canopy.unbind_key("F1") == 0, "a selector never matches a framework binding")
+            "#,
+        )?;
         Ok(())
     }
 
@@ -655,7 +906,7 @@ mod tests {
         harness.render()?;
         harness
             .canopy
-            .eval_script(r#"canopy.bind("p", { description = "Print callback" }, function() print("callback print") end)"#)?;
+            .eval_script(r#"canopy.bind({ key = "p", description = "Print callback", action = function() print("callback print") end })"#)?;
         let _ = harness.canopy.take_script_logs();
 
         harness.key('p')?;
@@ -696,17 +947,17 @@ mod tests {
             canopy.set_focus(leaves[1])
 
             local nested = 0
-            nested = canopy.bind("n", { description = "Nested callback" }, function()
+            nested = canopy.bind({ key = "n", description = "Nested callback", action = function()
                 canopy.unbind(nested)
                 canopy.call_from(leaves[2], "api_leaf::set", 41)
-            end)
+            end })
 
             local outer = 0
-            outer = canopy.bind("o", { description = "Outer callback" }, function()
+            outer = canopy.bind({ key = "o", description = "Outer callback", action = function()
                 canopy.send_key("n")
                 api_leaf.set(17)
                 canopy.unbind(outer)
-            end)
+            end })
         "#,
         )?;
 
@@ -971,7 +1222,7 @@ mod tests {
                     "failing",
                     r#"
             function setup()
-                canopy.bind("x", { description = "Set value" }, function() api_leaf.set(99) end)
+                canopy.bind({ key = "x", description = "Set value", action = function() api_leaf.set(99) end })
                 error("startup failed")
             end
         "#,
@@ -1000,7 +1251,7 @@ mod tests {
                     r#"
             function setup()
                 api_leaf.set(1)
-                canopy.bind("x", { description = "Set value" }, function() api_leaf.set(7) end)
+                canopy.bind({ key = "x", description = "Set value", action = function() api_leaf.set(7) end })
             end
         "#,
                 )?;
@@ -1009,7 +1260,7 @@ mod tests {
                     r#"
             function setup()
                 api_leaf.set(api_leaf.get() + 10)
-                canopy.bind("x", { description = "Set value" }, function() api_leaf.set(99) end)
+                canopy.bind({ key = "x", description = "Set value", action = function() api_leaf.set(99) end })
                 canopy.on_start(function() api_leaf.set(88) end)
                 error("second failed")
             end
@@ -1106,7 +1357,7 @@ mod tests {
             &config,
             r#"
             local lib = require("./lib")
-            canopy.bind("x", { description = "Set value" }, function() api_leaf.set(lib.value) end)
+            canopy.bind({ key = "x", description = "Set value", action = function() api_leaf.set(lib.value) end })
         "#,
         );
 

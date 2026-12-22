@@ -219,15 +219,10 @@ as a preview beside a list, is moved by an application command that calls
 `scroll_node`.
 
 Use `canopy.keymap` to write a keymap. The named fields of the table are the
-options shared by every entry: `mode`, `path`, `phase`, `tier`, and `show_in_help`. The array
-part holds the entries. An entry has `key` (one key spec or an array of key
-specs), `mouse` (one mouse spec or an array), a required `description`, and an
-`action`. An entry needs `key`, `mouse`, or both.
-
-Set `show_in_help = false` to omit a binding from shortcut help and menu hints.
-It defaults to `true`. A keymap entry can override its keymap's value. The
-binding still runs and appears in `canopy.bindings()` and
-`canopy.available_bindings()` with its `show_in_help` value.
+fields that every entry shares: `mode`, `path`, `phase`, `tier`, and
+`show_in_help`. The array part holds the entries. An entry has `key` (one key
+spec or an array of key specs), `mouse` (one mouse spec or an array), a
+`description`, and an `action`. An entry needs `key`, `mouse`, or both.
 
 ```luau
 local fs = command.file_select
@@ -236,35 +231,58 @@ canopy.keymap({
     path = "preview",
     { key = "j", description = "Scroll down", action = fs.pan_preview("down") },
     { key = { "k", "Up" }, mouse = "ScrollUp", description = "Scroll up", action = fs.pan_preview("up") },
-    { key = "esc", description = "Leave the preview", action = fs.exit_preview() },
+    { key = "esc", action = fs.exit_preview() },
 })
 ```
 
-`canopy.keymap` validates every option and entry before it installs a binding.
-It rejects an unknown field in the table or an entry, an entry with neither
-`key` nor `mouse`, a spec that does not parse, an empty spec array, and two
-entries that bind the same input. A keymap with an error installs nothing. Within a call the entries install in
-order, so a later entry wins a precedence tie. Every binding records the
-`canopy.keymap` call site as its source. The call returns the binding IDs in
-entry order, key bindings before mouse bindings within an entry.
+Help shows the `description`. An entry without one takes the first sentence of
+the command's documentation, without its period, or the registered text of the
+intent. A function, a menu, and a command without documentation have no such
+text, so their entries need a `description`.
 
-Use `canopy.bind(key, options, action)` for one key binding, and a
-`canopy.keymap` entry with `mouse` for a mouse binding. The options table is
-required. Its `description` field must contain user-facing text. The optional `path` field limits a binding
-to matching route paths. The optional `mode` field puts a binding in a named
-mode. Set `tier = "global"` for a global binding; a global binding cannot also
-name a mode, and its path must be anchored at both ends. An unknown field is
-an error.
+`path` is one path filter or an array of path filters. With an array, each entry
+binds its inputs at each path:
 
 ```luau
-canopy.bind("Ctrl+g", {
-    description = "Show key bindings",
-    show_in_help = false,
-    path = "/root/**/",
+canopy.keymap({
+    path = { "**/log/", "**/search_bar/**/" },
+    { key = "n", description = "Next match", action = command.log.search_next(1) },
+    { key = "N", description = "Previous match", action = command.log.search_next(-1) },
+})
+```
+
+Set `show_in_help = false` to omit a binding from shortcut help and menu hints.
+It defaults to `true`. A keymap entry can override its keymap's value. The
+binding still runs and appears in `canopy.bindings()` and
+`canopy.available_bindings()` with its `show_in_help` value.
+
+`canopy.bind` takes one table with the fields of an entry and the shared fields.
+It acts as a keymap with one entry:
+
+```luau
+canopy.bind({
+    key = "Ctrl+g",
     tier = "global",
     phase = "before_widget",
-}, command.root.toggle_help())
+    description = "Show key bindings",
+    show_in_help = false,
+    action = command.root.toggle_help(),
+})
 ```
+
+Both calls validate every field and entry before they install a binding, and a
+call with an error installs nothing. An unknown field, an entry with neither
+`key` nor `mouse`, a spec or a path that does not parse, an empty array, a path
+listed twice, and an input bound twice are errors. The bindings install in the
+order of the entries, then of the paths, and then of the inputs, keys before
+mouse specs. A later binding wins a precedence tie. The call returns the binding
+ids in the same order. Every binding records the call site as its source.
+
+The optional `path` field limits a binding to matching route paths. The optional
+`mode` field puts a binding in a named mode. Set `tier = "global"` for a global
+binding, which cannot also name a mode. The path of a global binding must be
+anchored at both ends. A global binding without a path takes `/**/`, which
+matches every route.
 
 `Ctrl+g` is Canopy's standard help key. A control chord reaches its binding
 even while a text field has focus, where `?` is a character to insert.
@@ -441,11 +459,27 @@ an unexpected widget or binding gets the key.
 An `input` field is the spec a binding is written in, such as `Ctrl+LeftDown`
 or `ScrollUp`, so a reported label parses back to the record it names.
 
-`canopy.unbind(id)` removes one binding. `canopy.unbind_key(key, options?)`
-removes matching application key bindings. Its optional selector has exact
-`mode` and `path` filters, and no other fields. `canopy.clear_bindings()` removes every application
-binding and clears the mode stack. Scripts cannot remove or replace
-framework-owned bindings.
+`canopy.unbind(ids)` removes the bindings of one id, or of the array that
+`canopy.bind` and `canopy.keymap` return. The id of a framework binding is an
+error, and then the call removes nothing. `canopy.unbind_key(key, selector?)`
+and `canopy.unbind_mouse(mouse, selector?)` remove the application bindings of
+one input. Each of the three returns the number of bindings that it removed, and
+0 is no error.
+
+Without a `mode`, a selector matches the bindings outside every mode, in the
+global and the default tier. The key `d` of a menu is another key to a user than
+`d` alone, so `canopy.unbind_key("d")` keeps it. With `mode`, a selector matches
+that mode only. `tier` is `"global"` or `"default"`, and excludes `mode`. `path`
+is the exact text of a path filter, as `canopy.bindings()` reports it, and `""`
+matches the bindings without one:
+
+```luau
+canopy.unbind_key("d", { path = "**/log/" })
+canopy.unbind_key("d", { mode = "copy" })
+```
+
+`canopy.clear_bindings()` removes every application binding and clears the mode
+stack. Scripts cannot remove or replace framework-owned bindings.
 
 Registered widget default bindings appear as `owner.default_bindings()` in the
 generated API. Calling that helper installs the Rust-registered default binding
@@ -642,9 +676,8 @@ error.
 
 `print(...)` output lands in the evaluation log alongside `canopy.log`, bounded
 by a per-invocation quota; output past the quota is dropped with a truncation
-marker. Script-declared key and mouse bindings require an explicit description.
-They record their declaration site (`script:LINE`) separately as the source
-visible through `canopy.bindings()`.
+marker. Script-declared key and mouse bindings record their declaration site
+(`script:LINE`) as the source visible through `canopy.bindings()`.
 
 ## Timeouts
 

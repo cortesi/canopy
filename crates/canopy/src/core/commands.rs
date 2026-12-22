@@ -1201,6 +1201,20 @@ impl CommandSpec {
             && self.doc == other.doc
     }
 
+    /// Return the first sentence of the documentation, on one line and without
+    /// its period.
+    pub(crate) fn summary(&self) -> Option<String> {
+        let paragraph = self
+            .doc?
+            .lines()
+            .map(str::trim)
+            .take_while(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let sentence = paragraph.split(". ").next()?.trim_end_matches('.');
+        (!sentence.is_empty()).then(|| sentence.to_string())
+    }
+
     /// Build a call to this command with no arguments.
     pub fn call(&self) -> CommandCall {
         self.call_with(())

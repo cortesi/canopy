@@ -130,9 +130,9 @@ fn a_wheel_default_scroll_polls_the_observer_in_the_same_turn() -> Result<()> {
 #[test]
 fn a_key_that_scrolls_through_navigation_polls_the_observer() -> Result<()> {
     let mut fixture = Fixture::new()?;
-    fixture
-        .canopy
-        .eval_script(r#"canopy.bind("down", {description = "Down"}, "canopy.nav.down")"#)?;
+    fixture.canopy.eval_script(
+        r#"canopy.bind({ key = "down", description = "Down", action = "canopy.nav.down" })"#,
+    )?;
     let down = key::Key::parse_spec("down")?;
     assert_eq!(fixture.turn(TurnInput::Events(vec![Event::Key(down)]))?, 1);
     assert_eq!(fixture.offset().y, 1);

@@ -100,7 +100,7 @@ fn apply_closure_operation(
                 canopy,
                 host,
                 &format!(
-                    r#"canopy.bind("{key}", {{ description = "Test binding" }}, function() end)"#
+                    r#"canopy.bind({{ key = "{key}", description = "Test binding", action = function() end }})"#
                 ),
             );
             prop_assert!(result.is_ok(), "{result:?}");
@@ -127,7 +127,7 @@ fn apply_closure_operation(
             let result = execute_registry_script(
                 canopy,
                 host,
-                r#"canopy.bind("Ctrl+", { description = "Invalid key" }, function() end)"#,
+                r#"canopy.bind({ key = "Ctrl+", description = "Invalid key", action = function() end })"#,
             );
             prop_assert!(result.is_err());
         }
@@ -135,7 +135,7 @@ fn apply_closure_operation(
             let result = execute_registry_script(
                 canopy,
                 host,
-                r#"canopy.bind("a", { path = "invalid-name", description = "Invalid path" }, function() end)"#,
+                r#"canopy.bind({ key = "a", path = "invalid-name", description = "Invalid path", action = function() end })"#,
             );
             prop_assert!(result.is_err());
         }
@@ -151,7 +151,7 @@ fn apply_closure_operation(
             let result = execute_registry_script(
                 canopy,
                 host,
-                r#"canopy.bind("z", { description = "Test binding" }, function() end)"#,
+                r#"canopy.bind({ key = "z", description = "Test binding", action = function() end })"#,
             );
             prop_assert!(result.is_err());
             canopy.core.input_map.replace_next_id(previous);
@@ -689,19 +689,19 @@ fn binding_replacement_releases_old_and_failed_callbacks() -> Result<()> {
     run_ttree(|c, _, _| {
         let host = c.script.host.clone();
         let install = host.compile(
-            r#"canopy.bind("a", { path = "", description = "First binding" }, function() local value = true end)"#,
+            r#"canopy.bind({ key = "a", path = "", description = "First binding", action = function() local value = true end })"#,
         )?;
         host.execute(c, c.core.root, install)?;
         assert_eq!(host.state.borrow().closures.functions.len(), 1);
 
         let replace = host.compile(
-            r#"canopy.bind("a", { path = "", description = "Second binding" }, function() local value = false end)"#,
+            r#"canopy.bind({ key = "a", path = "", description = "Second binding", action = function() local value = false end })"#,
         )?;
         host.execute(c, c.core.root, replace)?;
         assert_eq!(host.state.borrow().closures.functions.len(), 1);
 
         let invalid =
-            host.compile(r#"canopy.bind("a", { path = "invalid-name", description = "Invalid path" }, function() end)"#)?;
+            host.compile(r#"canopy.bind({ key = "a", path = "invalid-name", description = "Invalid path", action = function() end })"#)?;
         host.execute(c, c.core.root, invalid)
             .expect_err("invalid replacement path should fail");
         assert_eq!(host.state.borrow().closures.functions.len(), 1);
@@ -792,10 +792,9 @@ fn wait_for_timeout_surfaces_as_script_timeout() -> Result<()> {
 #[test]
 fn tscript_bindings_carry_declaration_sites() -> Result<()> {
     run_ttree(|c, _, _| {
-        let scr = c
-            .script
-            .host
-            .compile("canopy.bind(\"z\", { description = \"Test binding\" }, function() end)")?;
+        let scr = c.script.host.compile(
+            "canopy.bind({ key = \"z\", description = \"Test binding\", action = function() end })",
+        )?;
         let host = c.script.host.clone();
         host.execute(c, c.core.root, scr)?;
         let check = c.script.host.compile(
@@ -1114,10 +1113,12 @@ fn declarative_script_binding_exposes_arguments_phase_and_route_target() -> Resu
     let (mut canopy, _, _) = script_call_probes()?;
     canopy.eval_script(
         r#"
-        canopy.bind("x", {
+        canopy.bind({
+            key = "x",
             phase = "before_widget",
             description = "Set value",
-        }, command.script_call_probe.set_value(7))
+            action = command.script_call_probe.set_value(7),
+        })
         for _, binding in canopy.bindings() do
             if binding.input == "x" then
                 assert(binding.action == "command")
@@ -1157,10 +1158,12 @@ fn bindings_can_hide_from_help_without_changing_discovery_or_dispatch() -> Resul
     let (mut canopy, _, _) = script_call_probes()?;
     canopy.eval_script(
         r#"
-        canopy.bind("x", {
+        canopy.bind({
+            key = "x",
             description = "Hidden command",
             show_in_help = false,
-        }, command.script_call_probe.set_value(11))
+            action = command.script_call_probe.set_value(11),
+        })
         canopy.keymap({
             show_in_help = false,
             {key = "y", description = "Hidden by keymap", action = command.script_call_probe.set_value(12)},
@@ -1207,7 +1210,7 @@ fn availability_reports_key_and_mouse_bindings_in_separate_lists() -> Result<()>
     let (mut canopy, _, _) = script_call_probes()?;
     canopy.eval_script(
         r#"
-        canopy.bind("x", {description = "Set value"}, command.script_call_probe.set_value(7))
+        canopy.bind({ key = "x", description = "Set value", action = command.script_call_probe.set_value(7) })
         canopy.keymap({
             phase = "before_widget",
             {
@@ -1258,7 +1261,7 @@ fn script_explains_routes_and_checks_dispatch() -> Result<()> {
     let (mut canopy, _, _) = script_call_probes()?;
     canopy.eval_script(
         r#"
-        canopy.bind("x", {description = "Set value"}, command.script_call_probe.set_value(7))
+        canopy.bind({ key = "x", description = "Set value", action = command.script_call_probe.set_value(7) })
 
         local explanation = canopy.explain_key("x")
         local outcome = explanation.outcome

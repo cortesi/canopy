@@ -283,7 +283,7 @@ fn ctrl_x_is_the_editors_discard_and_a_hosts_key_otherwise() {
     let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
     settle(&mut harness, &manual);
     harness
-        .script(r#"canopy.bind("ctrl-x", { description = "Host" }, command.markdown.lock_blocks("Host"))"#)
+        .script(r#"canopy.bind({ key = "ctrl-x", description = "Host", action = command.markdown.lock_blocks("Host") })"#)
         .unwrap();
     let locked = |harness: &mut Harness| reader(harness, |reader, _| Ok(reader.blocks_locked()));
     // With no editor open, the host's ctrl-x takes the key.

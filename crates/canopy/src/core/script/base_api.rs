@@ -536,10 +536,25 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         handler: Handler::Sync(host_api),
     },
     BaseFunction {
+        name: "bind",
+        docs: Some(
+            "Install the bindings that one table describes: one for each path and each key or \
+             mouse spec. The whole table is validated before any binding installs. Returns the \
+             binding ids in path order, and keys before mouse specs.",
+        ),
+        signature: || {
+            FunctionSignature::new()
+                .param(("binding", Type::named("Binding")))
+                .ret(Type::Number.array())
+        },
+        handler: Handler::Sync(host_bind),
+    },
+    BaseFunction {
         name: "keymap",
         docs: Some(
-            "Install a keymap: shared options in the named fields, and entries in the array part. \
-             Every entry is validated before any binding installs. Returns the binding IDs in entry order.",
+            "Install a keymap: shared fields in the named part, and entries in the array part. \
+             Every entry is validated before any binding installs. Returns the binding ids in the \
+             order of the entries, of the paths, and of the keys and mouse specs.",
         ),
         signature: || {
             FunctionSignature::new()
@@ -550,23 +565,45 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
     },
     BaseFunction {
         name: "unbind",
-        docs: None,
+        docs: Some(
+            "Remove application bindings by id, one or an array as `bind` and `keymap` return it, \
+             and return how many there were. The id of a framework binding is an error, and then \
+             nothing is removed.",
+        ),
         signature: || {
             FunctionSignature::new()
-                .param(("id", Type::Number))
-                .ret(Type::Boolean)
+                .param(("ids", Type::union([Type::Number, Type::Number.array()])))
+                .ret(Type::Number)
         },
         handler: Handler::Sync(host_unbind),
     },
     BaseFunction {
         name: "unbind_key",
-        docs: Some("Remove key bindings matching the key spec and optional mode/path filter."),
+        docs: Some(
+            "Remove the application bindings of a key that the selector matches, and return how \
+             many there were.",
+        ),
         signature: || {
             FunctionSignature::new()
                 .param(("key", Type::String))
-                .param(("options", Type::named("UnbindSelector").optional()))
+                .param(("selector", Type::named("BindingSelector").optional()))
+                .ret(Type::Number)
         },
         handler: Handler::Sync(host_unbind_key),
+    },
+    BaseFunction {
+        name: "unbind_mouse",
+        docs: Some(
+            "Remove the application bindings of a mouse spec that the selector matches, and \
+             return how many there were.",
+        ),
+        signature: || {
+            FunctionSignature::new()
+                .param(("mouse", Type::named("MouseSpec")))
+                .param(("selector", Type::named("BindingSelector").optional()))
+                .ret(Type::Number)
+        },
+        handler: Handler::Sync(host_unbind_mouse),
     },
     BaseFunction {
         name: "clear_bindings",
@@ -633,7 +670,7 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
 ];
 
 /// Register the base `canopy` table and global helpers.
-pub(super) fn register(builder: &mut module::Builder, action_type: &Type) {
+pub(super) fn register(builder: &mut module::Builder) {
     for function in CANOPY_FUNCTIONS {
         let mut binding = Binding::library("canopy", Type::func((function.signature)()));
         if let Some(docs) = function.docs {
@@ -648,25 +685,6 @@ pub(super) fn register(builder: &mut module::Builder, action_type: &Type) {
             }
         }
     }
-    // `bind` takes the catalog-aware action type, so it registers here rather
-    // than in the fixed table.
-    builder.borrowed_function(
-        "bind",
-        Binding::library("canopy", Type::func(bind_signature(action_type))).doc(
-            "Bind a key spec to a CommandCall, a MenuAction, a function, or a registered \
-             intent name, with required discovery metadata.",
-        ),
-        host_bind,
-    );
-}
-
-/// Selector for application binding removal.
-#[derive(Debug, Clone, Default)]
-struct ScriptUnbindSelector {
-    /// Optional named mode to select.
-    mode: Option<String>,
-    /// Optional exact path filter to select.
-    path: Option<String>,
 }
 
 /// Read one optional string field from a script options table.
@@ -681,41 +699,25 @@ fn optional_string_field<'s>(
     }
 }
 
-/// Fields of `BindOptions`.
-const BIND_OPTIONS: [&str; 6] = [
-    "description",
-    "mode",
-    "path",
-    "phase",
-    "tier",
-    "show_in_help",
-];
-
-/// Parse `BindOptions` from a required script table.
-fn parse_bind_options<'s>(
+/// Read the fields that every binding of one `owner` table shares, as one set
+/// of options for each path. Each entry fills in the description.
+fn shared_options<'s>(
     scope: &Scope<'s>,
-    options: Option<Table<'s>>,
-) -> StdResult<inputmap::BindingOptions, RuntimeError> {
-    let Some(options) = options else {
-        return Err(RuntimeError::runtime("binding options table is required"));
-    };
-    option_fields(scope, &options, "binding options", &BIND_OPTIONS)?;
-    let field = |name: &str| optional_string_field(scope, &options, name);
-    // `InputMap::bind` rejects a blank description on
-    // the next step.
-    let description = field("description")?
-        .ok_or_else(|| RuntimeError::runtime("binding description is required"))?;
+    owner: &str,
+    table: &Table<'s>,
+) -> StdResult<Vec<inputmap::BindingOptions>, RuntimeError> {
+    let field = |name: &str| optional_string_field(scope, table, name);
     let mode = field("mode")?.filter(|mode| !mode.is_empty());
-    let tier = field("tier")?;
-    let tier = match tier.as_deref() {
-        None => mode.map_or(inputmap::BindingTier::Default, inputmap::BindingTier::Mode),
-        Some("global") if mode.is_none() => inputmap::BindingTier::Global,
-        Some("global") => {
+    let tier = match (field("tier")?.as_deref(), mode) {
+        (None, None) => inputmap::BindingTier::Default,
+        (None, Some(mode)) => inputmap::BindingTier::Mode(mode),
+        (Some("global"), None) => inputmap::BindingTier::Global,
+        (Some("global"), Some(_)) => {
             return Err(RuntimeError::runtime(
                 "binding tier 'global' cannot be combined with a named mode",
             ));
         }
-        Some(other) => {
+        (Some(other), _) => {
             return Err(RuntimeError::runtime(format!(
                 "unknown binding tier: {other}"
             )));
@@ -728,34 +730,67 @@ fn parse_bind_options<'s>(
                 .ok_or_else(|| RuntimeError::runtime(format!("unknown binding phase: {label}")))?,
         ),
     };
-    Ok(inputmap::BindingOptions {
-        tier,
-        path: field("path")?
-            .filter(|path| !path.is_empty())
-            .map(|path| path.parse())
-            .transpose()?,
-        description,
-        show_in_help: options
-            .get::<_, Option<bool>>(scope, "show_in_help")?
-            .unwrap_or(true),
-        source: Some(script_callback_label(scope)),
-        phase,
-    })
+    let show_in_help = table
+        .get::<_, Option<bool>>(scope, "show_in_help")?
+        .unwrap_or(true);
+    let source = script_callback_label(scope);
+    let mut paths = string_or_array(scope, table.get(scope, "path")?, &format!("{owner} `path`"))?;
+    if paths.is_empty() {
+        paths.push(String::new());
+    }
+    let mut shared = Vec::<inputmap::BindingOptions>::with_capacity(paths.len());
+    for path in paths {
+        let options = inputmap::BindingOptions {
+            path: (!path.is_empty()).then(|| path.parse()).transpose()?,
+            tier: tier.clone(),
+            description: String::new(),
+            show_in_help,
+            source: Some(source.clone()),
+            phase,
+        };
+        if shared
+            .iter()
+            .any(|other| other.path_filter() == options.path_filter())
+        {
+            return Err(RuntimeError::runtime(format!(
+                "{owner} `path` lists `{path}` more than once"
+            )));
+        }
+        shared.push(options);
+    }
+    Ok(shared)
 }
 
-/// Parse an application-only unbind selector.
-fn parse_unbind_selector<'s>(
+/// Read a `BindingSelector` argument. Without one, it matches the bindings
+/// outside every mode.
+fn read_selector<'s>(
     scope: &Scope<'s>,
-    options: Option<Table<'s>>,
-) -> StdResult<ScriptUnbindSelector, RuntimeError> {
-    let Some(options) = options else {
-        return Ok(ScriptUnbindSelector::default());
+    args: &mut HostArgCursor<'_, 's>,
+) -> StdResult<inputmap::BindingSelector, RuntimeError> {
+    let Some(table) = args.optional::<Table<'_>>("selector")? else {
+        return Ok(inputmap::BindingSelector::default());
     };
-    option_fields(scope, &options, "unbind selector", &["mode", "path"])?;
-    let field = |name: &str| optional_string_field(scope, &options, name);
-    Ok(ScriptUnbindSelector {
-        mode: field("mode")?.filter(|mode| !mode.is_empty()),
-        path: field("path")?.filter(|path| !path.is_empty()),
+    option_fields(scope, &table, "binding selector", &["mode", "path", "tier"])?;
+    let field = |name: &str| optional_string_field(scope, &table, name);
+    let mode = field("mode")?.filter(|mode| !mode.is_empty());
+    let tier = match (field("tier")?.as_deref(), mode) {
+        (None, mode) => mode.map(inputmap::BindingTier::Mode),
+        (Some(_), Some(_)) => {
+            return Err(RuntimeError::runtime(
+                "a binding selector takes `mode` or `tier`, not both",
+            ));
+        }
+        (Some("global"), None) => Some(inputmap::BindingTier::Global),
+        (Some("default"), None) => Some(inputmap::BindingTier::Default),
+        (Some(other), None) => {
+            return Err(RuntimeError::runtime(format!(
+                "unknown binding tier: {other}"
+            )));
+        }
+    };
+    Ok(inputmap::BindingSelector {
+        tier,
+        path: field("path")?,
     })
 }
 
@@ -1788,18 +1823,6 @@ fn action_from_value<'s>(
     }
 }
 
-/// Read a binding action argument: a `CommandCall`, a `MenuAction`, a
-/// function, or an intent name.
-fn read_action<'s>(
-    scope: &Scope<'s>,
-    args: &mut HostArgCursor<'_, 's>,
-) -> StdResult<ScriptAction<'s>, RuntimeError> {
-    let value = args
-        .raw()
-        .ok_or_else(|| RuntimeError::runtime("argument `action` is required"))?;
-    action_from_value(scope, value)
-}
-
 /// Install a binding for a script action.
 fn install_action_binding<'s>(
     scope: &Scope<'s>,
@@ -1815,29 +1838,43 @@ fn install_action_binding<'s>(
     }
 }
 
-/// `canopy.bind`: bind a key spec to a command value, a menu, a Luau
-/// callback, or an intent.
-fn host_bind<'s>(
-    scope: &Scope<'s>,
-    args: MultiValue<'s>,
-) -> StdResult<MultiValue<'s>, RuntimeError> {
-    let mut args = HostArgCursor::new(scope, args);
-    let spec = args.required::<String>("key")?;
-    let options = parse_bind_options(scope, args.optional::<Table<'_>>("options")?)?;
-    let action = read_action(scope, &mut args)?;
-    let input = inputmap::InputSpec::Key(key::Key::parse_spec(&spec).map_err(error::Error::from)?);
-    let id = install_action_binding(scope, action, input, &options)?;
-    ret_arg(scope, &binding_id_arg(id))
+/// Return what help says of an action that its entry does not describe: the
+/// first sentence of the command's documentation, or the text of the intent in
+/// the catalog. A function, a menu, and a command without documentation have
+/// none.
+fn default_description(
+    scope: &Scope<'_>,
+    action: &ScriptAction<'_>,
+) -> StdResult<Option<String>, RuntimeError> {
+    let ScriptAction::Target(target) = action else {
+        return Ok(None);
+    };
+    with_current_canopy(scope, |canopy, _| {
+        Ok(match target {
+            inputmap::BindingAction::Command(call) => canopy
+                .core
+                .commands
+                .get(call.id.0)
+                .and_then(commands::CommandSpec::summary),
+            inputmap::BindingAction::Intent(intent) => canopy
+                .core
+                .input_map
+                .intents()
+                .description(*intent)
+                .map(str::to_string),
+            inputmap::BindingAction::Menu(_) | inputmap::BindingAction::Script(_) => None,
+        })
+    })
+    .map_err(RuntimeError::from)
 }
 
-/// Keymap option fields, which are the `BindOptions` fields other than
-/// `description`.
-const KEYMAP_OPTIONS: [&str; 5] = ["mode", "path", "phase", "tier", "show_in_help"];
+/// Fields that every binding of a keymap shares.
+const SHARED_FIELDS: [&str; 5] = ["mode", "path", "phase", "tier", "show_in_help"];
 
-/// Keymap entry fields.
-const KEYMAP_ENTRY_FIELDS: [&str; 5] = ["key", "mouse", "description", "action", "show_in_help"];
+/// Fields of a keymap entry. A `Binding` has these and the shared ones.
+const ENTRY_FIELDS: [&str; 5] = ["key", "mouse", "description", "action", "show_in_help"];
 
-/// One validated binding that a keymap call will install.
+/// One validated binding that a `bind` or `keymap` call will install.
 struct PlannedBinding<'s> {
     /// Normalized input.
     input: inputmap::InputSpec,
@@ -1886,23 +1923,22 @@ fn string_or_array<'s>(
     }
 }
 
-/// Split a keymap table into its option fields and its dense entry array.
-fn split_keymap<'s>(
+/// Return the dense entry array of a keymap table, and check the names of the
+/// shared fields beside it.
+fn keymap_entries<'s>(
     scope: &Scope<'s>,
-    table: Table<'s>,
-) -> StdResult<(Table<'s>, Vec<Table<'s>>), RuntimeError> {
-    let options = scope.create_table()?;
+    table: &Table<'s>,
+) -> StdResult<Vec<Table<'s>>, RuntimeError> {
     let mut entries = Vec::new();
     for (key, value) in table.pairs(scope)? {
         match key {
             ScopedValue::String(_) => {
                 let name = String::from_lua(key, scope)?;
-                if !KEYMAP_OPTIONS.contains(&name.as_str()) {
+                if !SHARED_FIELDS.contains(&name.as_str()) {
                     return Err(RuntimeError::runtime(format!(
                         "keymap has an unknown field `{name}`"
                     )));
                 }
-                options.set(scope, name.as_str(), value)?;
             }
             ScopedValue::Number(_) => {
                 let index = i64::from_lua(key, scope)
@@ -1934,50 +1970,44 @@ fn split_keymap<'s>(
             ));
         }
     }
-    Ok((
-        options,
-        entries.into_iter().map(|(_, entry)| entry).collect(),
-    ))
+    Ok(entries.into_iter().map(|(_, entry)| entry).collect())
 }
 
-/// Parse and validate one keymap entry into its planned bindings.
-fn plan_keymap_entry<'s>(
+/// Parse and validate one entry into its planned bindings: one for each set of
+/// shared options and each input. `label` names the entry in an error, and
+/// `seen` holds the inputs that the entries of the call bind.
+fn plan_entry<'s>(
     scope: &Scope<'s>,
-    index: usize,
-    entry: Table<'s>,
-    options: &inputmap::BindingOptions,
+    label: &str,
+    entry: &Table<'s>,
+    shared: &[inputmap::BindingOptions],
+    seen: &mut HashSet<inputmap::InputSpec>,
 ) -> StdResult<Vec<PlannedBinding<'s>>, RuntimeError> {
-    let entry_error =
-        |message: String| RuntimeError::runtime(format!("keymap entry {index} {message}"));
-    for (key, _) in entry.pairs(scope)? {
-        let name = match key {
-            ScopedValue::String(_) => String::from_lua(key, scope)?,
-            other => {
-                return Err(entry_error(format!(
-                    "has a field with an unsupported key type {}",
-                    other.type_name()
-                )));
-            }
-        };
-        if !KEYMAP_ENTRY_FIELDS.contains(&name.as_str()) {
-            return Err(entry_error(format!("has an unknown field `{name}`")));
-        }
+    let entry_error = |message: String| RuntimeError::runtime(format!("{label} {message}"));
+    let specs = |field: &str| {
+        string_or_array(
+            scope,
+            entry.get(scope, field)?,
+            &format!("{label} `{field}`"),
+        )
+    };
+    let mut inputs = Vec::new();
+    for spec in specs("key")? {
+        let key = key::Key::parse_spec(&spec)
+            .map_err(|err| entry_error(format!("has an invalid key spec `{spec}`: {err}")))?;
+        inputs.push(inputmap::InputSpec::Key(key).normalize());
     }
-    let keys = string_or_array(
-        scope,
-        entry.get(scope, "key")?,
-        &format!("keymap entry {index} `key`"),
-    )?;
-    let mice = string_or_array(
-        scope,
-        entry.get(scope, "mouse")?,
-        &format!("keymap entry {index} `mouse`"),
-    )?;
-    if keys.is_empty() && mice.is_empty() {
+    for spec in specs("mouse")? {
+        let mouse = mouse::Mouse::parse_spec(&spec)
+            .map_err(|err| entry_error(format!("has an invalid mouse spec `{spec}`: {err}")))?;
+        inputs.push(inputmap::InputSpec::Mouse(mouse).normalize());
+    }
+    if inputs.is_empty() {
         return Err(entry_error("has neither `key` nor `mouse`".to_string()));
     }
-    let description = optional_string_field(scope, &entry, "description")?
-        .ok_or_else(|| entry_error("has no `description`".to_string()))?;
+    if let Some(input) = inputs.iter().find(|input| !seen.insert(**input)) {
+        return Err(entry_error(format!("binds `{input}` more than once")));
+    }
     let action = match entry.get::<_, ScopedValue<'_>>(scope, "action")? {
         ScopedValue::Nil => return Err(entry_error("has no `action`".to_string())),
         value @ ScopedValue::String(_) => {
@@ -1989,63 +2019,38 @@ fn plan_keymap_entry<'s>(
         }
         value => action_from_value(scope, value).map_err(|err| entry_error(err.to_string()))?,
     };
-    let mut options = options.clone();
-    options.description = description;
-    if let Some(show) = entry.get::<_, Option<bool>>(scope, "show_in_help")? {
-        options.show_in_help = show;
-    }
-    inputmap::validate_application_binding(&options, action.intent())
-        .map_err(|err| entry_error(format!("is invalid: {err}")))?;
-    let mut planned = Vec::new();
-    let mut push = |input: inputmap::InputSpec| {
-        planned.push(PlannedBinding {
-            input: input.normalize(),
-            options: options.clone(),
-            action: action.clone(),
-        });
+    let description = match optional_string_field(scope, entry, "description")? {
+        Some(description) => description,
+        None => default_description(scope, &action)?
+            .ok_or_else(|| entry_error("needs a `description`".to_string()))?,
     };
-    for spec in &keys {
-        let key = key::Key::parse_spec(spec)
-            .map_err(|err| entry_error(format!("has an invalid key spec `{spec}`: {err}")))?;
-        push(inputmap::InputSpec::Key(key));
-    }
-    for spec in &mice {
-        let mouse = mouse::Mouse::parse_spec(spec)
-            .map_err(|err| entry_error(format!("has an invalid mouse spec `{spec}`: {err}")))?;
-        push(inputmap::InputSpec::Mouse(mouse));
+    let show_in_help = entry.get::<_, Option<bool>>(scope, "show_in_help")?;
+    let mut planned = Vec::with_capacity(shared.len() * inputs.len());
+    for shared in shared {
+        let options = inputmap::BindingOptions {
+            description: description.clone(),
+            show_in_help: show_in_help.unwrap_or(shared.show_in_help),
+            ..shared.clone()
+        };
+        for input in &inputs {
+            inputmap::validate_application_binding(*input, &options, action.intent())
+                .map_err(|err| entry_error(format!("is invalid: {err}")))?;
+            planned.push(PlannedBinding {
+                input: *input,
+                options: options.clone(),
+                action: action.clone(),
+            });
+        }
     }
     Ok(planned)
 }
 
-/// `canopy.keymap`: install many bindings that share one option set.
-///
-/// Every option and entry is validated before the first binding installs, so
-/// a keymap with an error installs nothing.
-fn host_keymap<'s>(
+/// Install the bindings of a call, which are all valid, and return their ids
+/// in order.
+fn install_planned<'s>(
     scope: &Scope<'s>,
-    args: MultiValue<'s>,
+    planned: Vec<PlannedBinding<'s>>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
-    let mut args = HostArgCursor::new(scope, args);
-    let table = args.required::<Table<'_>>("keymap")?;
-    let (options, entries) = split_keymap(scope, table)?;
-    // The shared options carry a placeholder description that each entry
-    // replaces before validation.
-    options.set(scope, "description", "keymap")?;
-    let options = parse_bind_options(scope, Some(options))?;
-    let mut planned = Vec::new();
-    let mut seen = HashSet::new();
-    for (position, entry) in entries.into_iter().enumerate() {
-        let index = position + 1;
-        for binding in plan_keymap_entry(scope, index, entry, &options)? {
-            if !seen.insert(binding.input) {
-                return Err(RuntimeError::runtime(format!(
-                    "keymap entry {index} binds `{}` more than once in this keymap",
-                    binding.input
-                )));
-            }
-            planned.push(binding);
-        }
-    }
     let mut ids = Vec::with_capacity(planned.len());
     for binding in planned {
         let id = install_action_binding(scope, binding.action, binding.input, &binding.options)?;
@@ -2054,41 +2059,98 @@ fn host_keymap<'s>(
     ret_arg(scope, &ArgValue::Array(ids))
 }
 
-/// `canopy.unbind`: remove a binding by numeric id.
+/// `canopy.bind`: install the bindings of one table, which holds the shared
+/// fields and the fields of one entry.
+fn host_bind<'s>(
+    scope: &Scope<'s>,
+    args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    const OWNER: &str = "binding";
+    let mut args = HostArgCursor::new(scope, args);
+    let table = args.required::<Table<'_>>(OWNER)?;
+    option_fields(
+        scope,
+        &table,
+        OWNER,
+        &[SHARED_FIELDS, ENTRY_FIELDS].concat(),
+    )?;
+    let shared = shared_options(scope, OWNER, &table)?;
+    let planned = plan_entry(scope, OWNER, &table, &shared, &mut HashSet::new())?;
+    install_planned(scope, planned)
+}
+
+/// `canopy.keymap`: install many bindings that share one set of fields.
+///
+/// Every field and entry is validated before the first binding installs, so
+/// a keymap with an error installs nothing.
+fn host_keymap<'s>(
+    scope: &Scope<'s>,
+    args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    let mut args = HostArgCursor::new(scope, args);
+    let table = args.required::<Table<'_>>("keymap")?;
+    let entries = keymap_entries(scope, &table)?;
+    let shared = shared_options(scope, "keymap", &table)?;
+    let mut planned = Vec::new();
+    let mut seen = HashSet::new();
+    for (position, entry) in entries.iter().enumerate() {
+        let label = format!("keymap entry {}", position + 1);
+        option_fields(scope, entry, &label, &ENTRY_FIELDS)?;
+        planned.extend(plan_entry(scope, &label, entry, &shared, &mut seen)?);
+    }
+    install_planned(scope, planned)
+}
+
+/// `canopy.unbind`: remove application bindings by id, one or an array.
 fn host_unbind<'s>(
     scope: &Scope<'s>,
     args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let mut args = HostArgCursor::new(scope, args);
-    let id = args.required::<ScopedValue<'_>>("id")?;
-    let id = binding_id_from_arg(super::scoped_to_arg_value(scope, id).ok().as_ref())?;
-    let removed = with_current_canopy(scope, |canopy, _| canopy.unbind(id))?;
-    Ok(MultiValue::one(ScopedValue::Boolean(removed)))
+    let ids = args.required::<ScopedValue<'_>>("ids")?;
+    let ids = match super::scoped_to_arg_value(scope, ids).ok() {
+        Some(ArgValue::Array(ids)) => ids
+            .iter()
+            .map(|id| binding_id_from_arg(Some(id)))
+            .collect::<StdResult<Vec<_>, _>>()?,
+        // An empty table does not say that it is an array.
+        Some(ArgValue::Map(fields)) if fields.is_empty() => Vec::new(),
+        id => vec![binding_id_from_arg(id.as_ref())?],
+    };
+    host_value(scope, |canopy, _| canopy.unbind(&ids).map(count_arg))
 }
 
-/// `canopy.unbind_key`: remove key bindings matching a spec and options.
+/// `canopy.unbind_key`: remove the key bindings that a selector matches.
 fn host_unbind_key<'s>(
     scope: &Scope<'s>,
     args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let mut args = HostArgCursor::new(scope, args);
-    let key_spec = args.required::<String>("key")?;
-    let options = parse_unbind_selector(scope, args.optional::<Table<'_>>("options")?)?;
-    host_unit(scope, |canopy, _| {
-        let key = key::Key::parse_spec(&key_spec)?;
-        let tier = options
-            .mode
-            .as_ref()
-            .map(|mode| inputmap::BindingTier::Mode(mode.clone()));
-        let _ = canopy.unbind_input(
-            inputmap::InputSpec::Key(key),
-            &inputmap::BindingSelector {
-                tier,
-                path_filter: options.path.as_deref(),
-            },
-        );
-        Ok(())
+    let key = args.required::<String>("key")?;
+    let selector = read_selector(scope, &mut args)?;
+    host_value(scope, |canopy, _| {
+        let input = inputmap::InputSpec::Key(key::Key::parse_spec(&key)?);
+        Ok(count_arg(canopy.unbind_input(input, &selector)))
     })
+}
+
+/// `canopy.unbind_mouse`: remove the mouse bindings that a selector matches.
+fn host_unbind_mouse<'s>(
+    scope: &Scope<'s>,
+    args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    let mut args = HostArgCursor::new(scope, args);
+    let mouse = args.required::<String>("mouse")?;
+    let selector = read_selector(scope, &mut args)?;
+    host_value(scope, |canopy, _| {
+        let input = inputmap::InputSpec::Mouse(mouse::Mouse::parse_spec(&mouse)?);
+        Ok(count_arg(canopy.unbind_input(input, &selector)))
+    })
+}
+
+/// Return the value that a count crosses to a script as.
+fn count_arg(count: usize) -> ArgValue {
+    ArgValue::UInt(count as u64)
 }
 
 /// `canopy.clear_bindings`: remove every application binding and clear the
@@ -2398,7 +2460,7 @@ pub(super) fn build_base_module(
     intents: &IntentCatalog,
 ) -> Result<Arc<dyn NativeModule>> {
     let mut builder = module::Builder::new("canopy");
-    let action_type = defs::register_framework_declarations(
+    defs::register_framework_declarations(
         &mut DeclRegistry::native_module(&mut builder, names),
         intents,
     );
@@ -2413,19 +2475,10 @@ pub(super) fn build_base_module(
         names.reserve(name);
         builder.host_type(commands::declaration::Class::new(name), Arc::new(host_type));
     }
-    base_api::register(&mut builder, &action_type);
+    base_api::register(&mut builder);
     builder.build().map_err(|error| {
         error::Error::script(format!("building base script module failed: {error}"))
     })
-}
-
-/// Signature for `canopy.bind`, with the catalog-aware action type.
-fn bind_signature(action_type: &Type) -> FunctionSignature {
-    FunctionSignature::new()
-        .param(("key", Type::String))
-        .param(("options", Type::named("BindOptions")))
-        .param(("action", action_type.clone()))
-        .ret(Type::Number)
 }
 
 /// Luau global that holds the command constructors.

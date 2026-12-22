@@ -176,7 +176,7 @@ fn canopy_with_binding_order(inputs: [char; 2]) -> Result<Canopy> {
     let mut canopy = app();
     for input in inputs {
         canopy.eval_script(&format!(
-            "canopy.bind({input:?}, {{ description = \"Change mode\" }}, function() canopy.enter_mode(\"next\") end)"
+            "canopy.bind({{ key = {input:?}, description = \"Change mode\", action = function() canopy.enter_mode(\"next\") end }})"
         ))?;
     }
     Ok(canopy)
@@ -448,9 +448,9 @@ fn tbindings() -> Result<()> {
     run_ttree(|c, _, tree| {
         c.eval_script(
             r#"
-            canopy.bind("a", { description = "Leaf command" }, function() ba_la.c_leaf() end)
-            canopy.bind("r", { description = "Root command" }, function() r.c_root() end)
-            canopy.bind("x", { path = "ba/", description = "Root fallback" }, function() r.c_root() end)
+            canopy.bind({ key = "a", description = "Leaf command", action = function() ba_la.c_leaf() end })
+            canopy.bind({ key = "r", description = "Root command", action = function() r.c_root() end })
+            canopy.bind({ key = "x", path = "ba/", description = "Root fallback", action = function() r.c_root() end })
             "#,
         )?;
 
@@ -1024,7 +1024,7 @@ impl Widget for Faulty {
 fn a_widget_handler_failure_is_a_notice_unless_it_is_a_runtime_failure() -> Result<()> {
     let (mut canopy, child) = faulty_app(false)?;
     canopy.eval_script(
-        r#"canopy.bind("x", { description = "Bound" }, function() canopy.enter_mode("ran") end)"#,
+        r#"canopy.bind({ key = "x", description = "Bound", action = function() canopy.enter_mode("ran") end })"#,
     )?;
     canopy.key(None, 'x')?;
     assert_eq!(canopy.mode(), "", "a failed handler still consumes the key");
@@ -1106,8 +1106,8 @@ fn failing_app(error: MakeError) -> Result<(Canopy, NodeId)> {
     canopy.turn(TurnInput::Prepare)?;
     canopy.eval_script(
         r#"
-        canopy.bind("b", { description = "Command" }, command.failing.fail())
-        canopy.bind("s", { description = "Script" }, function() failing.fail() end)
+        canopy.bind({ key = "b", description = "Command", action = command.failing.fail() })
+        canopy.bind({ key = "s", description = "Script", action = function() failing.fail() end })
         "#,
     )?;
     slot.set(Some(error));
@@ -1182,7 +1182,7 @@ fn a_script_call_still_raises_a_failing_command() -> Result<()> {
     // notice the script can read.
     canopy.eval_script(
         r#"
-        canopy.bind("g", { description = "Fail", phase = "before_widget" }, command.faulty.fail())
+        canopy.bind({ key = "g", description = "Fail", phase = "before_widget", action = command.faulty.fail() })
         canopy.send_key("g")
         local notices = canopy.notices()
         canopy.assert(#notices == 1, "one notice")
@@ -1232,7 +1232,7 @@ fn binding_failures_become_notices_and_still_restore_the_event_scope() -> Result
 
     // An opaque script callback's failure becomes a notice the same way.
     canopy.eval_script(
-        r#"canopy.bind("s", { description = "Fail" }, function() error("script failed") end)"#,
+        r#"canopy.bind({ key = "s", description = "Fail", action = function() error("script failed") end })"#,
     )?;
     canopy.key(None, 's')?;
     assert!(canopy.core.current_event().is_none());
@@ -1382,7 +1382,7 @@ fn notify_reads_its_level_and_duration_and_scripts_read_the_log() -> Result<()> 
 #[test]
 fn mode_binding_target_switches_modes() -> Result<()> {
     let mut canopy = app();
-    canopy.eval_script(r#"canopy.bind("i", { description = "Insert mode" }, function() canopy.enter_mode("insert") end)"#)?;
+    canopy.eval_script(r#"canopy.bind({ key = "i", description = "Insert mode", action = function() canopy.enter_mode("insert") end })"#)?;
 
     canopy.key(None, 'i')?;
 
@@ -1448,7 +1448,7 @@ fn a_transient_mode_takes_the_next_key_before_widgets() -> Result<()> {
     let mut canopy = app();
     canopy.eval_script(
         r#"
-        canopy.bind("z", { description = "Default z" }, function() canopy.enter_mode("default") end)
+        canopy.bind({ key = "z", description = "Default z", action = function() canopy.enter_mode("default") end })
         canopy.keymap({
             mode = "prefix",
             { key = "y", description = "Prefix y", action = function() canopy.enter_mode("after") end },
@@ -1574,12 +1574,14 @@ fn register_default_bindings_is_idempotent_for_identical_scripts() -> Result<()>
 fn bind_rejects_an_unknown_option_field() {
     let mut canopy = app();
     let error = canopy
-        .eval_script(r#"canopy.bind("x", {description = "X", mdoe = "m"}, function() end)"#)
+        .eval_script(
+            r#"canopy.bind({ key = "x", description = "X", mdoe = "m", action = function() end })"#,
+        )
         .expect_err("a misspelt option fails");
     assert!(
         error
             .to_string()
-            .contains("binding options has an unknown field `mdoe`"),
+            .contains("binding has an unknown field `mdoe`"),
         "{error}"
     );
     assert!(
@@ -1609,14 +1611,15 @@ fn a_value_that_is_not_a_node_fails_as_a_type_mismatch_in_rust() {
 #[test]
 fn unbind_key_rejects_an_unknown_selector_field() -> Result<()> {
     let mut canopy = app();
-    canopy.eval_script(r#"canopy.bind("x", {description = "X"}, function() end)"#)?;
+    canopy
+        .eval_script(r#"canopy.bind({ key = "x", description = "X", action = function() end })"#)?;
     let error = canopy
         .eval_script(r#"canopy.unbind_key("x", {pth = "a/"})"#)
         .expect_err("a misspelt selector fails");
     assert!(
         error
             .to_string()
-            .contains("unbind selector has an unknown field `pth`"),
+            .contains("binding selector has an unknown field `pth`"),
         "{error}"
     );
     Ok(())
@@ -2310,7 +2313,7 @@ fn send_key_checked_delivers_a_matching_binding_from_a_script() -> Result<()> {
     // source repeats it.
     canopy.eval_script(
         r#"
-        canopy.bind("x", { description = "Switch" }, function() canopy.enter_mode("ran") end)
+        canopy.bind({ key = "x", description = "Switch", action = function() canopy.enter_mode("ran") end })
         local active = canopy.available_bindings()
         canopy.send_key_checked("x", { kind = "binding", binding = active.bindings[1].id })
         "#,
@@ -2393,7 +2396,7 @@ fn clear_modes(canopy: &mut Canopy) -> Result<()> {
 fn bind_prefix_mode(canopy: &mut Canopy) -> Result<()> {
     canopy.eval_script(
         r#"
-        canopy.bind("z", { path = "key_leaf", description = "Default z" }, function() canopy.enter_mode("default_ran") end)
+        canopy.bind({ key = "z", path = "key_leaf", description = "Default z", action = function() canopy.enter_mode("default_ran") end })
         canopy.keymap({
             mode = "prefix",
             { key = "y", description = "Prefix y", action = function() canopy.enter_mode("after") end },
@@ -2505,9 +2508,9 @@ fn a_modal_admits_only_global_bindings_until_a_builder_adds_some() -> Result<()>
     let (_, token) = modal_leaf(&mut canopy)?;
     canopy.eval_script(
         r#"
-        canopy.bind("g", { tier = "global", path = "/root/**/", description = "Global" }, function() end)
-        canopy.bind("s", { path = "key_leaf", description = "Scoped" }, function() end)
-        canopy.bind("u", { description = "Unscoped" }, function() end)
+        canopy.bind({ key = "g", tier = "global", description = "Global", action = function() end })
+        canopy.bind({ key = "s", path = "key_leaf", description = "Scoped", action = function() end })
+        canopy.bind({ key = "u", description = "Unscoped", action = function() end })
         "#,
     )?;
     let admitted = |canopy: &Canopy| -> Result<Vec<String>> {
@@ -2560,7 +2563,7 @@ fn explain_key_reports_before_widget_and_unhandled_outcomes() -> Result<()> {
 fn explain_key_matches_the_actual_route() -> Result<()> {
     let mut canopy = app();
     canopy.eval_script(
-        r#"canopy.bind("q", { description = "Switch" }, function() canopy.enter_mode("ran") end)"#,
+        r#"canopy.bind({ key = "q", description = "Switch", action = function() canopy.enter_mode("ran") end })"#,
     )?;
     let id = canopy
         .core
@@ -2641,7 +2644,7 @@ fn explain_key_reports_transient_binding_and_dismissal() -> Result<()> {
 fn send_key_checked_rechecks_between_calls() -> Result<()> {
     let mut canopy = app();
     canopy.eval_script(
-        r#"canopy.bind("x", { description = "Switch" }, function() canopy.enter_mode("ran") end)"#,
+        r#"canopy.bind({ key = "x", description = "Switch", action = function() canopy.enter_mode("ran") end })"#,
     )?;
     let id = canopy
         .core
@@ -2691,7 +2694,7 @@ fn send_key_checked_rechecks_focus_and_tree_changes() -> Result<()> {
 fn send_key_checked_rejects_a_mismatched_expectation_without_delivery() -> Result<()> {
     let mut canopy = app();
     canopy.eval_script(
-        r#"canopy.bind("x", { description = "Switch" }, function() canopy.enter_mode("ran") end)"#,
+        r#"canopy.bind({ key = "x", description = "Switch", action = function() canopy.enter_mode("ran") end })"#,
     )?;
     let error = canopy
         .send_key_checked('x', KeyExpectation::Unhandled)
@@ -2761,7 +2764,7 @@ fn the_rendered_api_narrows_the_action_arm_to_registered_names() -> Result<()> {
     );
     let unknown = canopy.check_script(
         "unknown-action",
-        "--!strict\ncanopy.bind(\"x\", {description = \"x\"}, \"test.other\")",
+        "--!strict\ncanopy.bind({ key = \"x\", description = \"x\", action = \"test.other\" })",
     )?;
     assert!(
         unknown.has_errors(),
@@ -2769,7 +2772,7 @@ fn the_rendered_api_narrows_the_action_arm_to_registered_names() -> Result<()> {
     );
     let known = canopy.check_script(
         "known-action",
-        "--!strict\ncanopy.bind(\"x\", {description = \"x\"}, \"test.clear\")",
+        "--!strict\ncanopy.bind({ key = \"x\", description = \"x\", action = \"test.clear\" })",
     )?;
     assert!(
         !known.has_errors(),
@@ -2791,7 +2794,9 @@ fn an_intent_dispatches_to_its_accepting_consumer() -> Result<()> {
             raw: Arc::new(AtomicUsize::new(0)),
         },
     )?;
-    canopy.eval_script(r#"canopy.bind("ctrl-x", {description = "Clear"}, "test.clear")"#)?;
+    canopy.eval_script(
+        r#"canopy.bind({ key = "ctrl-x", description = "Clear", action = "test.clear" })"#,
+    )?;
     let key = key::Key::parse_spec("ctrl-x")?;
     canopy.key(None, key)?;
     assert_eq!(calls.load(Ordering::Relaxed), 1, "the consumer runs once");
@@ -2838,10 +2843,10 @@ fn a_dormant_action_does_not_shadow_the_next_candidate() -> Result<()> {
     )?;
     canopy.eval_script(
         r#"
-        canopy.bind("ctrl-x", {description = "Clear", path = "intent_leaf/"}, "test.clear")
-        canopy.bind("ctrl-x", {description = "Fallback"}, function()
+        canopy.bind({ key = "ctrl-x", description = "Clear", path = "intent_leaf/", action = "test.clear" })
+        canopy.bind({ key = "ctrl-x", description = "Fallback", action = function()
             canopy.enter_mode("fallback")
-        end)
+        end })
         "#,
     )?;
     let key = key::Key::parse_spec("ctrl-x")?;
@@ -2877,8 +2882,8 @@ fn a_modal_admits_its_listed_intents_in_any_order_of_the_builders() -> Result<()
     )?;
     canopy.eval_script(
         r#"
-        canopy.bind("ctrl-x", { description = "Clear" }, "test.clear")
-        canopy.bind("s", { path = "intent_leaf", description = "Scoped" }, function() end)
+        canopy.bind({ key = "ctrl-x", description = "Clear", action = "test.clear" })
+        canopy.bind({ key = "s", path = "intent_leaf", description = "Scoped", action = function() end })
         "#,
     )?;
     let options = ModalOptions::new(canopy.root_id(), leaf, leaf);
@@ -2936,7 +2941,9 @@ fn an_intent_dispatches_for_the_route_focus_when_nothing_has_the_focus() -> Resu
     canopy.replace_root(RouteRoot(Rc::clone(&calls)))?;
     canopy.set_screen_size(Size::new(10, 5))?;
     canopy.render(&mut TestRender::new())?;
-    canopy.eval_script(r#"canopy.bind("ctrl-x", {description = "Down"}, "canopy.nav.down")"#)?;
+    canopy.eval_script(
+        r#"canopy.bind({ key = "ctrl-x", description = "Down", action = "canopy.nav.down" })"#,
+    )?;
 
     canopy.key(None, key::Key::parse_spec("ctrl-x")?)?;
     assert_eq!(canopy.core.focus, None, "the root takes no focus");
@@ -3048,14 +3055,15 @@ fn a_dormant_global_action_falls_through_to_the_default_tier() -> Result<()> {
     )?;
     canopy.eval_script(
         r#"
-        canopy.bind("ctrl-x", {
+        canopy.bind({
+            key = "ctrl-x",
             description = "Global clear",
             tier = "global",
-            path = "/root/**/",
-        }, "test.clear")
-        canopy.bind("ctrl-x", {description = "Default fallback"}, function()
+            action = "test.clear",
+        })
+        canopy.bind({ key = "ctrl-x", description = "Default fallback", action = function()
             canopy.enter_mode("default_won")
-        end)
+        end })
         "#,
     )?;
     canopy.key(None, key::Key::parse_spec("ctrl-x")?)?;
@@ -3129,9 +3137,9 @@ fn a_transient_mode_dismisses_a_dormant_action() -> Result<()> {
             mode = "prefix",
             { key = "ctrl-x", description = "Clear", action = "test.clear" },
         })
-        canopy.bind("ctrl-x", {description = "Default"}, function()
+        canopy.bind({ key = "ctrl-x", description = "Default", action = function()
             canopy.enter_mode("default_won")
-        end)
+        end })
         "#,
     )?;
     open_menu(&mut canopy, "prefix")?;
@@ -3165,7 +3173,9 @@ fn only_the_first_accepting_consumer_runs() -> Result<()> {
     })?;
     canopy.core.attach(parent, leaf)?;
     canopy.core.set_focus(leaf)?;
-    canopy.eval_script(r#"canopy.bind("ctrl-x", {description = "Clear"}, "test.clear")"#)?;
+    canopy.eval_script(
+        r#"canopy.bind({ key = "ctrl-x", description = "Clear", action = "test.clear" })"#,
+    )?;
     canopy.key(None, key::Key::parse_spec("ctrl-x")?)?;
     assert_eq!(leaf_calls.load(Ordering::Relaxed), 1, "the child runs");
     assert_eq!(
@@ -3817,12 +3827,12 @@ fn an_intent_that_fails_posts_a_notice_and_consumes_the_key() -> Result<()> {
 #[test]
 fn a_script_names_only_registered_intents() -> Result<()> {
     let mut canopy = clear_intent_app();
-    let clear = r#"canopy.bind("ctrl-x", { description = "Clear" }, "test.clear")"#;
+    let clear = r#"canopy.bind({ key = "ctrl-x", description = "Clear", action = "test.clear" })"#;
     canopy.eval_script(clear)?;
     for (script, message) in [
         (
-            r#"canopy.bind("x", { description = "Other" }, "test.other" :: any)"#,
-            "intent `test.other` is not registered in this application",
+            r#"canopy.bind({ key = "x", description = "Other", action = "test.other" :: any })"#,
+            "binding uses unregistered intent `test.other`",
         ),
         (
             r#"canopy.key_for("test.other" :: any)"#,
@@ -3843,8 +3853,8 @@ fn a_script_names_only_registered_intents() -> Result<()> {
         ),
         // A name with a bad shape was never registered either.
         (
-            r#"canopy.bind("x", { description = "Clear" }, "clear" :: any)"#,
-            "intent `clear` is not registered in this application",
+            r#"canopy.bind({ key = "x", description = "Clear", action = "clear" :: any })"#,
+            "binding uses unregistered intent `clear`",
         ),
     ] {
         let error = canopy.eval_script(script).expect_err(script).to_string();
@@ -3889,7 +3899,9 @@ fn a_menu_action_checks_its_name_when_it_opens() -> Result<()> {
     let mut canopy = app();
     // The action is built while no mode named "go" is active, and it runs
     // only when its key arrives.
-    canopy.eval_script(r#"canopy.bind("g", { description = "Go" }, canopy.menu("go"))"#)?;
+    canopy.eval_script(
+        r#"canopy.bind({ key = "g", description = "Go", action = canopy.menu("go") })"#,
+    )?;
     canopy.enter_mode("go")?;
     let generation = canopy.core.input_map.mode_generation();
 

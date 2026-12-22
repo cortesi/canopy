@@ -15,11 +15,13 @@ use canopy_widgets::{
 const DEFAULT_BINDINGS: &str = r#"
 root.default_bindings()
 
-canopy.bind("Tab", {
+canopy.bind({
+    key = "Tab",
     path = "widget_editor/",
     phase = "before_widget",
     description = "Next focus",
-}, command.root.focus("next"))
+    action = command.root.focus("next"),
+})
 "#;
 
 /// Widget editor example that opens a Rust file with syntax highlighting.

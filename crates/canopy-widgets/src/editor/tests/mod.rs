@@ -812,7 +812,7 @@ fn bind_to_host(harness: &mut Harness, spec: &str) {
     harness
         .canopy
         .eval_script(&format!(
-            r#"canopy.bind("{spec}", {{ path = "editor", description = "Record" }}, command.editor_host.record_binding())"#
+            r#"canopy.bind({{ key = "{spec}", path = "editor", description = "Record", action = command.editor_host.record_binding() }})"#
         ))
         .unwrap();
 }
@@ -821,7 +821,9 @@ fn bind_to_host(harness: &mut Harness, spec: &str) {
 fn bind_clear(harness: &mut Harness) {
     harness
         .canopy
-        .eval_script(r#"canopy.bind("ctrl-x", { description = "Clear" }, "canopy.clear")"#)
+        .eval_script(
+            r#"canopy.bind({ key = "ctrl-x", description = "Clear", action = "canopy.clear" })"#,
+        )
         .unwrap();
 }
 
@@ -1912,11 +1914,13 @@ fn binding_precedence_blocks_text_entry() {
         .canopy
         .eval_script(
             r#"
-canopy.bind("x", {
+canopy.bind({
+    key = "x",
     path = "editor",
     phase = "before_widget",
     description = "Cursor left",
-}, command.editor.move_cursor("left"))
+    action = command.editor.move_cursor("left"),
+})
 "#,
         )
         .unwrap();
@@ -2640,11 +2644,13 @@ fn root_binding_does_not_override_text_entry() {
         .canopy
         .eval_script(
             r#"
-canopy.bind("q", {
+canopy.bind({
+    key = "q",
     path = "editor_host",
     phase = "after_widget",
     description = "Record binding",
-}, command.editor_host.record_binding())
+    action = command.editor_host.record_binding(),
+})
 "#,
         )
         .unwrap();

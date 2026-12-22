@@ -12,9 +12,9 @@ use canopy_widgets::Root;
 const DEFAULT_BINDINGS: &str = r#"
 root.default_bindings()
 
-canopy.bind("p", { description = "Log demo message" }, function()
+canopy.bind({ key = "p", description = "Log demo message", action = function()
     canopy.log("focus gym")
-end)
+end })
 canopy.keymap({
     path = "focus_gym",
     { key = "Tab", description = "Next focus", action = command.root.focus("next") },

@@ -488,7 +488,7 @@ fn escape_reaches_the_host_once_nothing_is_selected() -> Result<()> {
     let mut h = bound(TableView::new(table("d", 1, 4), Default::default()))
         .script(
             "host-keys",
-            r#"canopy.bind("Escape", { description = "Last" }, command.table_view.goto(4, 1))"#,
+            r#"canopy.bind({ key = "Escape", description = "Last", action = command.table_view.goto(4, 1) })"#,
         )
         .size(25, 7)
         .build()?;
