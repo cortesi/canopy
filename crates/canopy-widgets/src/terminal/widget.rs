@@ -1084,7 +1084,7 @@ mod tests {
         },
         testing::harness::Harness,
     };
-    use itty_core::{colors::Rgba8, palette::builtin};
+    use itty_core::{clipboard::SystemClipboard, colors::Rgba8, palette::builtin};
 
     use super::*;
 
@@ -1821,6 +1821,16 @@ mod tests {
             assert!(harness.canopy.notices().is_empty());
         }
         Ok(())
+    }
+
+    /// A session has the emulator's own clipboard from its start until the
+    /// terminal attaches, and its program already runs then.
+    #[test]
+    fn the_emulator_has_no_clipboard_of_its_own() {
+        assert_eq!(
+            SystemClipboard.get_text(),
+            Err("system clipboard support is disabled".into())
+        );
     }
 
     /// A desktop without a clipboard or a browser.

@@ -89,7 +89,9 @@ futures = "0.3.34"
 icu_segmenter = { version = "2.3.0", default-features = false, features = ["compiled_data"] }
 # Each member enables the formats that it decodes.
 image = { version = "0.25.10", default-features = false }
-itty-core = { version = "0.1.0", path = "../itty/crates/itty-core" }
+# Without its default features the emulator has no system clipboard or browser of
+# its own, so a copy goes through the runtime or nowhere.
+itty-core = { version = "0.1.0", path = "../itty/crates/itty-core", default-features = false }
 itty-headless = { version = "0.1.0", path = "../itty/crates/itty-headless" }
 proc-macro2 = "1.0.107"
 proptest = "1.11.0"

@@ -1275,7 +1275,9 @@ calls `runloop` itself sets the option.
 A `TableView` copies cells this way, and posts `canopy_widgets::copied_notice`,
 which counts the lines of a text that has no name. A `Terminal` copies its
 selection without a notice, and what its program copies with OSC 52 goes the
-same way. No program in it can read the clipboard.
+same way. No program in it can read the clipboard. The emulator is built without
+a system clipboard of its own, so the OSC 52 of any program that `canopy-term`
+hosts reaches no desktop either.
 
 The stock service copies text to two places: to the terminal, as an OSC 52
 write, and to the system clipboard. OSC 52 reaches the user's own clipboard over
