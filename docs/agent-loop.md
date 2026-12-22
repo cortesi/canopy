@@ -64,9 +64,9 @@ session, not durable replay targets.
 
 Top-level evaluations start at the root. `default_commands` reports root-relative availability, while `focus_commands`
 reports focus-relative availability. Choose an explicit target when multiple
-widgets share a command owner. Use `canopy.call_exact(node, id, ...)` to keep a
-selected owner stable across tree changes, or `canopy.call_focus(id, ...)` to
-follow focus.
+widgets share a command owner. Use `canopy.run(command.owner.name(...), node)` to
+keep a selected owner stable across tree changes, or
+`canopy.run(command.owner.name(...), "focus")` to follow focus.
 
 Availability includes eligibility and missing event requirements. A disabled
 reason can change between discovery and invocation. Inspect the structured

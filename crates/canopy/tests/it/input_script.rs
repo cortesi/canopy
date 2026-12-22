@@ -433,8 +433,8 @@ mod tests {
             end
 
             -- The search prepares the change first.
-            canopy.call_exact(left, "pane::show", "a界b界a")
-            canopy.call_exact(right, "pane::show", "Save b")
+            canopy.run(command.pane.show("a界b界a"), left)
+            canopy.run(command.pane.show("Save b"), right)
 
             -- A wide character is two cells.
             expect(finds("b"), "3,0,1,1")

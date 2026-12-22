@@ -1117,21 +1117,22 @@ fn explicit_script_targets_match_discovery_and_survive_owner_insertion() -> Resu
         local children = canopy.node_info(canopy.root()).children
         local first, second = children[1], children[2]
         assert(first and second)
-        assert(canopy.call_from(canopy.root(), "script_call_probe::identify") == 1)
-        assert(canopy.call_focus("script_call_probe::identify") == 2)
-        assert(canopy.call_exact(second, "script_call_probe::identify") == 2)
-        assert(canopy.call_from(canopy.root(), "script_call_probe::identify") == 1)
-        for _, command in canopy.commands({kind = "exact", node = second}) do
-            if command.name == "identify" then
-                local availability = command.availability
+        local identify = command.script_call_probe.identify()
+        assert(canopy.run(identify) == 1)
+        assert(canopy.run(identify, "focus") == 2)
+        assert(canopy.run(identify, second) == 2)
+        assert(canopy.run(identify) == 1)
+        for _, info in canopy.commands(second) do
+            if info.name == "identify" then
+                local availability = info.availability
                 assert(availability.available and availability.target == second)
                 assert(availability.status == "enabled")
             end
         end
-        for _, command in canopy.commands({kind = "focus"}) do
-            assert(command.availability.target == second)
+        for _, info in canopy.commands("focus") do
+            assert(info.availability.target == second)
         end
-        return canopy.call_named("script_call_probe::identify", {}, {kind = "exact", node = second})
+        return canopy.run(identify, second)
     "#
         )?,
         ArgValue::Int(2)
@@ -1144,8 +1145,8 @@ fn explicit_script_targets_match_discovery_and_survive_owner_insertion() -> Resu
         canopy.eval_script(
             r#"
         local second = canopy.node_info(canopy.root()).children[3]
-        assert(canopy.call_from(canopy.root(), "script_call_probe::identify") == 3)
-        return canopy.call_exact(second, "script_call_probe::identify")
+        assert(canopy.run(command.script_call_probe.identify()) == 3)
+        return canopy.run(command.script_call_probe.identify(), second)
     "#
         )?,
         ArgValue::Int(2)
@@ -1153,7 +1154,7 @@ fn explicit_script_targets_match_discovery_and_survive_owner_insertion() -> Resu
     let error = canopy
         .eval_script(
             r#"
-        return canopy.call_exact(canopy.root(), "script_call_probe::identify")
+        return canopy.run(command.script_call_probe.identify(), canopy.root())
     "#,
         )
         .unwrap_err();
@@ -1174,12 +1175,12 @@ fn an_empty_script_table_is_the_list_or_the_map_that_the_command_declares() -> R
         canopy.eval_script(
             r#"
         local names: {string} = {}
-        assert(canopy.call_focus("script_call_probe::count", names) == 0)
-        assert(canopy.call_focus("script_call_probe::count", {"a"}) == 1)
+        assert(canopy.run(command.script_call_probe.count(names), "focus") == 0)
+        assert(canopy.run(command.script_call_probe.count({"a"}), "focus") == 1)
         assert(not pcall(function()
-            return canopy.call_focus("script_call_probe::count", {a = "b"})
+            return canopy.run(command.script_call_probe.count({a = "b"} :: any), "focus")
         end))
-        return canopy.call_focus("script_call_probe::echo", {})
+        return canopy.run(command.script_call_probe.echo({}), "focus")
     "#
         )?,
         ArgValue::Map(BTreeMap::new())
@@ -1188,35 +1189,37 @@ fn an_empty_script_table_is_the_list_or_the_map_that_the_command_declares() -> R
 }
 
 #[test]
-fn explicit_script_arguments_do_not_infer_named_maps() -> Result<()> {
+fn script_arguments_do_not_infer_named_maps() -> Result<()> {
     let (mut canopy, _, _) = script_call_probes()?;
-    assert_eq!(canopy.eval_script(r#"
-        local root = canopy.root()
-        local empty = canopy.call_from(root, "script_call_probe::echo", {})
+    assert_eq!(
+        canopy.eval_script(
+            r#"
+        local probe = command.script_call_probe
+        local empty: any = canopy.run(probe.echo({}))
         assert(next(empty) == nil)
-        local collision = canopy.call_from(root, "script_call_probe::echo", {options = "dark"})
+        -- Arguments are positional: a single table is the first argument.
+        local collision: any = canopy.run(probe.echo({options = "dark"}))
         assert(collision.options == "dark")
-        local nested = canopy.call_named("script_call_probe::echo", {options = {options = {theme = "dark"}}})
+        local nested: any = canopy.run(probe.echo({options = {theme = "dark"}}))
         assert(nested.options.theme == "dark")
-        assert(canopy.call_named("script_call_probe::optional", {}) == nil)
-        local optional = canopy.call_named("script_call_probe::optional", {options = {theme = "light"}})
+        assert(canopy.run(probe.optional()) == nil)
+        local optional: any = canopy.run(probe.optional({theme = "light"}))
         assert(optional.theme == "light")
-        -- Owner functions are positional: a single table is the first argument.
         local positional = script_call_probe.echo({options = "dark"})
         assert(positional.options == "dark")
         return true
-    "#)?, ArgValue::Bool(true));
+    "#
+        )?,
+        ArgValue::Bool(true)
+    );
     for source in [
-        r#"canopy.call_named("script_call_probe::echo", {options = 1, OPTIONS = 2})"#,
-        r#"canopy.call_named("script_call_probe::echo", {wrong = 1})"#,
-        r#"canopy.call_named("script_call_probe::echo", {options = 1}, nil, 2)"#,
-        r#"canopy.call_named("script_call_probe::echo", {1})"#,
-        r#"canopy.call_from(canopy.root(), "script_call_probe::echo", 1, 2)"#,
-        r#"canopy.call_named("script_call_probe::echo", {options = 1}, {kind = "focus", node = canopy.root()})"#,
+        "(command :: any).script_call_probe.echo(1, 2)",
+        "(command :: any).script_call_probe.count()",
+        r#"(command :: any).script_call_probe.count({names = {"a"}})"#,
     ] {
         assert!(
             canopy.eval_script(source).is_err(),
-            "accepted invalid explicit call: {source}"
+            "accepted wrong arguments: {source}"
         );
     }
     Ok(())
@@ -1247,7 +1250,8 @@ fn declarative_script_binding_exposes_arguments_phase_and_route_target() -> Resu
     )?;
     canopy.key(None, 'x')?;
     assert_eq!(
-        canopy.eval_script(r#"return canopy.call_focus("script_call_probe::identify")"#)?,
+        canopy
+            .eval_script(r#"return canopy.run(command.script_call_probe.identify(), "focus")"#)?,
         ArgValue::Int(7)
     );
     // A mouse binding declares its phase the same way a key does.
@@ -1527,7 +1531,9 @@ fn bindings_can_hide_from_help_without_changing_discovery_or_dispatch() -> Resul
     for (key, value) in [('x', 11), ('y', 12)] {
         canopy.key(None, key)?;
         assert_eq!(
-            canopy.eval_script(r#"return canopy.call_focus("script_call_probe::identify")"#)?,
+            canopy.eval_script(
+                r#"return canopy.run(command.script_call_probe.identify(), "focus")"#
+            )?,
             ArgValue::Int(value)
         );
     }
@@ -1626,8 +1632,8 @@ fn script_discovery_separates_disabled_state_and_missing_input() -> Result<()> {
     let (mut canopy, _, _) = script_call_probes()?;
     let ArgValue::Array(availability) = canopy.eval_script(
         r#"
-        canopy.call_focus("script_call_probe::set_value", -1)
-        return canopy.commands({kind = "focus"})
+        canopy.run(command.script_call_probe.set_value(-1), "focus")
+        return canopy.commands("focus")
     "#,
     )?
     else {
@@ -1677,14 +1683,15 @@ fn script_discovery_separates_disabled_state_and_missing_input() -> Result<()> {
         )]))
     );
     assert!(matches!(
-        canopy.eval_script(r#"return canopy.call_focus("script_call_probe::set_value", 1)"#),
+        canopy.eval_script(r#"return canopy.run(command.script_call_probe.set_value(1), "focus")"#),
         Err(error::Error::ScriptStructured {
             kind: error::ScriptErrorKind::DisabledCommand,
             ..
         }),
     ));
     assert!(matches!(
-        canopy.eval_script(r#"return canopy.call_focus("script_call_probe::needs_mouse")"#),
+        canopy
+            .eval_script(r#"return canopy.run(command.script_call_probe.needs_mouse(), "focus")"#),
         Err(error::Error::ScriptStructured {
             kind: error::ScriptErrorKind::MissingInjected,
             ..

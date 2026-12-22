@@ -8,40 +8,21 @@ use ruau::{
 };
 
 use super::{
-    ArgValue, Canopy, CommandArgs, CommandSpec, NodeId, Result, StoredFunctionTarget,
-    arg_value_to_scoped, commands, error, retained_runtime_error_to_canopy,
-    runtime_error_to_canopy, scoped_to_arg_value, script_error_to_canopy, with_current_canopy,
+    ArgValue, Canopy, NodeId, Result, StoredFunctionTarget, arg_value_to_scoped, commands, error,
+    retained_runtime_error_to_canopy, runtime_error_to_canopy, scoped_to_arg_value,
+    script_error_to_canopy, with_current_canopy,
 };
 use crate::commands::ToArgValue;
 
-/// Dispatch a command positionally from the node of the active script
-/// context.
-pub(super) fn dispatch_command(
-    scope: &Scope<'_>,
-    spec: &'static CommandSpec,
-    values: Vec<ArgValue>,
-) -> Result<ArgValue> {
-    with_current_canopy(scope, |canopy, node_id| {
-        let call = spec.call_with(CommandArgs::Positional(values));
-        commands::dispatch(&mut canopy.core, node_id, &call).map_err(error::Error::from)
-    })
-}
-
-/// Dispatch explicit arguments to an explicit target.
-pub(super) fn dispatch_explicit(
-    scope: &Scope<'_>,
-    name: &str,
-    target: commands::CommandTarget,
-    args: CommandArgs,
-) -> Result<ArgValue> {
+/// Run a command call. A call without a target resolves from the node of the
+/// active script context.
+pub(super) fn dispatch_call(scope: &Scope<'_>, call: &commands::CommandCall) -> Result<ArgValue> {
     with_current_canopy(scope, |canopy, origin| {
-        let spec = canopy.core.commands.require(name)?;
-        let call = spec.call_with(args).with_target(target);
-        commands::dispatch(&mut canopy.core, origin, &call).map_err(error::Error::from)
+        commands::dispatch(&mut canopy.core, origin, call).map_err(error::Error::from)
     })
 }
 
-/// Convert the remaining host-call values into command arguments.
+/// Convert the values of a host call into command arguments.
 pub(super) fn values_to_args<'s>(
     scope: &Scope<'s>,
     values: Vec<ScopedValue<'s>>,

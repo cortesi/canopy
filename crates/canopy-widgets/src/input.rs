@@ -1339,9 +1339,9 @@ mod tests {
             r#"
             local find = assert(canopy.find_node("**/find_field"))
             local replace = assert(canopy.find_node("**/replace_field"))
-            canopy.call_exact(replace, "input::left")
-            canopy.call_exact(replace, "input::insert", "1")
-            canopy.call_from(find, "input::left")
+            canopy.run(command.input.left(), replace)
+            canopy.run(command.input.insert("1"), replace)
+            canopy.run(command.input.left(), find)
             canopy.bind({
                 key = "ctrl-b",
                 description = "Move left",

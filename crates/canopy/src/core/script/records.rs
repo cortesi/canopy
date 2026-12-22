@@ -178,9 +178,9 @@ fn disabled_reason(status: &commands::CommandStatus) -> Option<String> {
 /// Whether a command has a node, may run on it, and has the input it needs.
 #[derive(Default, ScriptRecord)]
 pub(super) struct CommandStatusInfo {
-    /// True when the command can resolve from the current script origin.
+    /// True when a node takes the command.
     available: bool,
-    /// Current target node, when a node command can resolve.
+    /// The node that takes the command.
     target: Option<NodeId>,
     /// Whether the target node lets the command run now. Absent without a
     /// target.
@@ -208,7 +208,7 @@ impl From<&commands::CommandAvailability> for CommandStatusInfo {
 /// One parameter of a command.
 #[derive(ScriptRecord)]
 pub(super) struct CommandParamInfo {
-    /// Parameter name used for named invocation.
+    /// Parameter name.
     name: String,
     /// Whether the parameter is injected or user-supplied.
     kind: CommandParamKind,

@@ -40,7 +40,7 @@ pub use super::{
 };
 use crate::{
     Canopy, ChangeOutcome, NodeId, commands,
-    commands::{ArgValue, CommandArgs, CommandSet, CommandSpec, TypeNames},
+    commands::{ArgValue, CommandSet, TypeNames},
     core::{
         Core,
         context::{CoreContext, CoreViewContext, FocusScope},

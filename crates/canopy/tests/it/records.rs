@@ -238,7 +238,7 @@ mod tests {
     fn a_script_gets_the_path_of_a_wrong_field() -> Result<()> {
         let mut harness = desk()?;
         let error = harness
-            .script(r#"canopy.call_focus("desk::echo", { { name = "nut" }, { name = 4 } })"#)
+            .script(r#"canopy.run(command.desk.echo({ { name = "nut" }, { name = 4 :: any } }))"#)
             .expect_err("a number is not a name");
         assert_eq!(error.script_kind(), ScriptErrorKind::TypeMismatch);
         assert!(error.to_string().contains("`items[2].name`"), "{error}");

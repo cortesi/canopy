@@ -36,8 +36,10 @@ and nodes. The screenshot tool of canopyctl draws the frame as an image. canopy.
 canopy.send_text(text), and canopy.send_click(at) send input, where a place is a point, a \
 rectangle, or a node. canopy.available_bindings(), canopy.commands(), \
 canopy.route_trace(), and canopy.script_journal() describe input and history. Prefer typed \
-command calls over coordinate input when possible. Top-level scripts start at root; use \
-canopy.call_focus for focus-relative actions and canopy.call_exact for a stable node target.";
+command calls over coordinate input when possible. owner.command(...) finds its \
+node from the script origin, which is the root for a top-level script. \
+canopy.run(command.owner.command(...), target) runs the command on exactly the node that target \
+names, or finds its node from the focus when target is \"focus\".";
 
 /// Request payload for the `script_eval` tool.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1201,12 +1203,18 @@ declare script_target: {
 }
 
 --- Command constructors, grouped by owner. Each constructor checks its arguments and returns a
---- CommandCall for use as a binding action.
+--- CommandCall, which `canopy.run` runs now and a binding runs later.
 declare command: {
     script_target: {
-        choose: (direction: FocusDirection, count: number?) -> CommandCall,
-        get: () -> CommandCall,
-        set: (value: number) -> CommandCall,
+        choose: (direction: FocusDirection, count: number?) -> CommandCall & {
+            read result: number,
+        },
+        get: () -> CommandCall & {
+            read result: number,
+        },
+        set: (value: number) -> CommandCall & {
+            read result: nil,
+        },
     },
 }
 
@@ -1268,14 +1276,14 @@ declare command: {
     }
 
     #[test]
-    fn evaluate_applies_fixtures_and_named_optional_args() {
+    fn evaluate_applies_fixtures_and_optional_args() {
         let factory = test_factory();
         let outcome = factory.evaluate(&ScriptEvalRequest {
             fixture: Some("seeded".to_string()),
             ..ScriptEvalRequest::new(
                 r#"
                 canopy.assert(script_target.get() == 31, "fixture should run before eval")
-                return canopy.call_named("script_target::choose", { direction = "right" })
+                return canopy.run(command.script_target.choose("right"))
             "#
                 .to_string(),
             )
@@ -1319,18 +1327,24 @@ declare command: {
 
     #[test]
     fn evaluate_reports_structured_command_errors() {
-        let factory = test_factory();
+        // The commands of the target are registered, but no node takes them.
+        let factory = app_factory(|| {
+            CanopyBuilder::new()
+                .configure(ScriptTarget::register)
+                .build()
+                .map_err(Into::into)
+        });
         let outcome = factory.evaluate(&ScriptEvalRequest::new(
-            r#"canopy.call_named("missing::command", {})"#.to_string(),
+            "canopy.run(command.script_target.get())",
         ));
 
         assert!(!outcome.success());
         assert_eq!(outcome.state(), ScriptTaskState::Failed);
         let error = outcome.error().expect("structured error");
         assert_eq!(error.error_type, ScriptErrorType::Runtime);
-        assert_eq!(error.kind, Some(ScriptErrorKind::UnknownCommand));
-        assert_eq!(error.command.as_deref(), Some("missing::command"));
-        assert_eq!(error.owner, None);
+        assert_eq!(error.kind, Some(ScriptErrorKind::NoTarget));
+        assert_eq!(error.command.as_deref(), Some("script_target::get"));
+        assert_eq!(error.owner.as_deref(), Some("script_target"));
     }
 
     #[test]

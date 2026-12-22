@@ -3,14 +3,13 @@
 use std::{
     collections::{BTreeSet, HashSet},
     future::poll_fn,
-    iter,
     result::Result as StdResult,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use ruau::{
-    declaration::{FunctionSignature, Type},
+    declaration::{Class, FunctionSignature, Type},
     module::{self, Binding},
     vm::{
         AsyncHostContext, AsyncHostFunction, ContextMut, FromLua, FromLuaMulti, Function,
@@ -22,12 +21,12 @@ use ruau::{
 use super::{
     ArgValue, Canopy, ChangeOutcome, CommandSet, CoreContext, CoreViewContext, FocusScope, NodeId,
     PathFilter, RectI32, ReentrantCanopyGuard, Result, ScreenArea, ScreenTarget, ScriptCommandCall,
-    ScriptMenu, base_api, commands, defs, dispatch_command, dispatch_explicit, display_type, error,
-    find_text, host_return, host_unit, host_value, inputmap, key, luau_global_owner_name, mouse,
+    ScriptMenu, base_api, commands, defs, dispatch_call, display_type, error, find_text,
+    host_return, host_unit, host_value, inputmap, key, luau_global_owner_name, mouse,
     named_to_arg_value, node_handle_type, node_id_from_value, owned_truthy,
     records::{self, script_callback_label},
-    ret_arg, screen_capture, screen_text, userdata_clone, validate_node_handle, values_to_args,
-    with_current_canopy,
+    ret_arg, screen_capture, screen_text, type_mismatch, userdata_clone, validate_node_handle,
+    values_to_args, with_current_canopy,
 };
 use crate::{
     commands::{CommandError, DeclRegistry, FromArgValue, ScriptEnum, ToArgValue, TypeNames},
@@ -208,51 +207,22 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         handler: Handler::Sync(host_send_drag),
     },
     BaseFunction {
-        name: "call_exact",
-        docs: Some("Call only the supplied node with positional arguments."),
+        name: "run",
+        docs: Some(
+            "Run a command call and return its result, or nil when the command returns nothing. \
+             A node runs the call itself, hidden or not, and it is an error when it does not own \
+             the command. `focus` finds the node from the focus, or from the root when nothing \
+             has the focus. Without a target, the command finds its node from the script origin, \
+             as its owner function does.",
+        ),
         signature: || {
             FunctionSignature::new()
-                .param(("node", Type::named("NodeId")))
-                .param(("id", Type::String))
-                .varargs(Type::Any)
-                .ret(Type::Any)
+                .generic("T")
+                .param(("call", defs::call_type(Type::named("T"))))
+                .param(("target", call_target_type()))
+                .ret(Type::named("T"))
         },
-        handler: Handler::Sync(host_call_exact),
-    },
-    BaseFunction {
-        name: "call_from",
-        docs: Some("Search from the supplied node and call with positional arguments."),
-        signature: || {
-            FunctionSignature::new()
-                .param(("node", Type::named("NodeId")))
-                .param(("id", Type::String))
-                .varargs(Type::Any)
-                .ret(Type::Any)
-        },
-        handler: Handler::Sync(host_call_from),
-    },
-    BaseFunction {
-        name: "call_focus",
-        docs: Some("Resolve the focus at invocation time and call with positional arguments."),
-        signature: || {
-            FunctionSignature::new()
-                .param(("id", Type::String))
-                .varargs(Type::Any)
-                .ret(Type::Any)
-        },
-        handler: Handler::Sync(host_call_focus),
-    },
-    BaseFunction {
-        name: "call_named",
-        docs: Some("Call with named fields. An omitted target searches from the script origin."),
-        signature: || {
-            FunctionSignature::new()
-                .param(("id", Type::String))
-                .param(("fields", Type::Any))
-                .param(("target", Type::named("CommandTarget").optional()))
-                .ret(Type::Any)
-        },
-        handler: Handler::Sync(host_call_named),
+        handler: Handler::Sync(host_run),
     },
     BaseFunction {
         name: "target",
@@ -275,10 +245,13 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
     },
     BaseFunction {
         name: "commands",
-        docs: Some("Return structured metadata for all registered commands."),
+        docs: Some(
+            "Return metadata for all registered commands, each with the node and the status that \
+             `run` would find for the same target.",
+        ),
         signature: || {
             FunctionSignature::new()
-                .param(("target", Type::named("CommandTarget").optional()))
+                .param(("target", call_target_type()))
                 .ret(Type::named("CommandInfo").array())
         },
         handler: Handler::Sync(host_commands),
@@ -722,6 +695,11 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         handler: Handler::Async(|| async_host_fn(wait_for_predicate)),
     },
 ];
+
+/// The type of the optional target of `canopy.run` and `canopy.commands`.
+fn call_target_type() -> Type {
+    Type::union([Type::named("NodeId"), Type::literals(["focus"])]).optional()
+}
 
 /// The type of a [`ScreenArea`] argument.
 fn screen_area_type() -> Type {
@@ -1206,118 +1184,38 @@ fn install_function_binding<'s>(
     })
 }
 
-/// Parse a target selector and validate explicit node handles.
-fn parse_command_target<'s>(
+/// Read the optional target of a command call: a node, which must be live, or
+/// the word `focus`. Without one, the call searches from the script origin.
+fn read_call_target<'s>(
     scope: &Scope<'s>,
-    value: Option<ScopedValue<'s>>,
+    args: &mut HostArgCursor<'_, 's>,
 ) -> StdResult<commands::CommandTarget, RuntimeError> {
-    let origin = with_current_canopy(scope, |_, origin| Ok(origin))?;
-    let Some(value) = value.filter(|value| !matches!(value, ScopedValue::Nil)) else {
-        return Ok(commands::CommandTarget::From(origin));
-    };
-    let ArgValue::Map(mut fields) =
-        super::scoped_to_arg_value(scope, value).map_err(RuntimeError::runtime)?
-    else {
-        return Err(RuntimeError::runtime("command target must be a table"));
-    };
-    let kind = match fields.remove("kind") {
-        Some(ArgValue::String(kind)) => kind,
-        _ => return Err(RuntimeError::runtime("command target kind is required")),
-    };
-    let node = fields.remove("node");
-    if !fields.is_empty() {
-        return Err(RuntimeError::runtime("unknown command target field"));
+    let value = args.raw_or_nil();
+    if let Some(node) = userdata_clone::<NodeId>(scope, &value) {
+        return live_node(scope, node).map(commands::CommandTarget::Exact);
     }
-    match (kind.as_str(), node) {
-        ("focus", None) => Ok(commands::CommandTarget::Focus),
-        ("exact" | "from", Some(ArgValue::Node(node))) => {
-            live_node(scope, node)?;
-            Ok(if kind == "exact" {
-                commands::CommandTarget::Exact(node)
-            } else {
-                commands::CommandTarget::From(node)
-            })
+    match value {
+        ScopedValue::Nil => Ok(with_current_canopy(scope, |_, origin| {
+            Ok(commands::CommandTarget::From(origin))
+        })?),
+        ScopedValue::String(word) if scope.string_bytes(word)? == b"focus" => {
+            Ok(commands::CommandTarget::Focus)
         }
-        _ => Err(RuntimeError::runtime(
-            "target requires kind 'focus', or kind 'exact' or 'from' with a node",
-        )),
+        _ => Err(RuntimeError::runtime("target must be a node or \"focus\"")),
     }
 }
 
-/// Dispatch the positional remainder of an explicit call.
-fn host_positional_call<'s>(
-    scope: &Scope<'s>,
-    mut args: HostArgCursor<'_, 's>,
-    target: commands::CommandTarget,
-) -> StdResult<MultiValue<'s>, RuntimeError> {
-    let name = args.required::<String>("id")?;
-    let values = values_to_args(scope, iter::from_fn(|| args.raw()).collect())?;
-    ret_arg(
-        scope,
-        &dispatch_explicit(
-            scope,
-            &name,
-            target,
-            commands::CommandArgs::Positional(values),
-        )?,
-    )
-}
-
-/// `canopy.call_exact`: dispatch only to the specified owner.
-fn host_call_exact<'s>(
+/// `canopy.run`: run a command call on a target.
+fn host_run<'s>(
     scope: &Scope<'s>,
     args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let mut args = HostArgCursor::new(scope, args);
-    let node = read_node_id(scope, &mut args, "node")?;
-    host_positional_call(scope, args, commands::CommandTarget::Exact(node))
-}
-
-/// `canopy.call_from`: dispatch relative to the supplied origin.
-fn host_call_from<'s>(
-    scope: &Scope<'s>,
-    args: MultiValue<'s>,
-) -> StdResult<MultiValue<'s>, RuntimeError> {
-    let mut args = HostArgCursor::new(scope, args);
-    let node = read_node_id(scope, &mut args, "node")?;
-    host_positional_call(scope, args, commands::CommandTarget::From(node))
-}
-
-/// `canopy.call_focus`: resolve focus when invoked.
-fn host_call_focus<'s>(
-    scope: &Scope<'s>,
-    args: MultiValue<'s>,
-) -> StdResult<MultiValue<'s>, RuntimeError> {
-    host_positional_call(
-        scope,
-        HostArgCursor::new(scope, args),
-        commands::CommandTarget::Focus,
-    )
-}
-
-/// `canopy.call_named`: dispatch one explicit named-argument map.
-fn host_call_named<'s>(
-    scope: &Scope<'s>,
-    args: MultiValue<'s>,
-) -> StdResult<MultiValue<'s>, RuntimeError> {
-    let mut args = HostArgCursor::new(scope, args);
-    let name = args.required::<String>("id")?;
-    let fields = args.required::<Table<'_>>("fields")?;
-    let ArgValue::Map(fields) = super::scoped_to_arg_value(scope, ScopedValue::Table(fields))
-        .map_err(RuntimeError::runtime)?
-    else {
-        return Err(RuntimeError::runtime("named fields must have string keys"));
-    };
-    let target = parse_command_target(scope, args.raw())?;
-    if args.raw().is_some() {
-        return Err(RuntimeError::runtime(
-            "call_named accepts only id, fields, and target",
-        ));
-    }
-    ret_arg(
-        scope,
-        &dispatch_explicit(scope, &name, target, commands::CommandArgs::Named(fields))?,
-    )
+    let value = args.raw_or_nil();
+    let ScriptCommandCall(call) = userdata_clone(scope, &value)
+        .ok_or_else(|| type_mismatch("CommandCall", value.type_name()))?;
+    let target = read_call_target(scope, &mut args)?;
+    ret_arg(scope, &dispatch_call(scope, &call.with_target(target))?)
 }
 
 /// `canopy.log`: append a log line to the evaluation diagnostics.
@@ -1635,16 +1533,14 @@ fn host_bindings<'s>(
     })
 }
 
-/// `canopy.commands`: return metadata for all registered commands.
+/// `canopy.commands`: return metadata for all registered commands, with what
+/// `canopy.run` would find for each.
 fn host_commands<'s>(
     scope: &Scope<'s>,
     args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let mut args = HostArgCursor::new(scope, args);
-    let target = parse_command_target(scope, args.raw())?;
-    if args.raw().is_some() {
-        return Err(RuntimeError::runtime("commands accepts only a target"));
-    }
+    let target = read_call_target(scope, &mut args)?;
     host_value(scope, |canopy, _| {
         let mut availability = canopy.command_availability(target)?;
         availability.sort_by_key(|item| item.spec.id.0);
@@ -2468,16 +2364,23 @@ pub(super) fn build_base_module(
         &mut DeclRegistry::native_module(&mut builder, names),
         intents,
     );
-    for (name, host_type) in [
-        ("NodeId", node_handle_type()),
+    for (class, host_type) in [
+        (Class::new("NodeId"), node_handle_type()),
         (
-            "CommandCall",
+            Class::new("CommandCall").doc(
+                "A command and its arguments, which a constructor of the `command` table builds. \
+                 The type of a constructed call also names what the command returns, as `result`. \
+                 That field exists only for the type checker, and holds no value at run time.",
+            ),
             display_type::<ScriptCommandCall>("CommandCall"),
         ),
-        ("MenuAction", display_type::<ScriptMenu>("MenuAction")),
+        (
+            Class::new("MenuAction"),
+            display_type::<ScriptMenu>("MenuAction"),
+        ),
     ] {
-        names.reserve(name);
-        builder.host_type(commands::declaration::Class::new(name), Arc::new(host_type));
+        names.reserve(&class.name);
+        builder.host_type(class, Arc::new(host_type));
     }
     base_api::register(&mut builder);
     builder.build().map_err(|error| {
@@ -2566,7 +2469,7 @@ pub(super) fn build_command_module(
         COMMAND_GLOBAL,
         Binding::global(Type::table(owner_fields)).doc(
             "Command constructors, grouped by owner. Each constructor checks its arguments \
-             and returns a CommandCall for use as a binding action.",
+             and returns a CommandCall, which `canopy.run` runs now and a binding runs later.",
         ),
         source,
         inputs.into_iter().map(|(_, hidden)| hidden),
@@ -2599,9 +2502,9 @@ pub(super) fn build_owner_modules(
                 spec.name,
                 binding,
                 move |scope: &Scope<'_>, args: MultiValue<'_>| {
-                    let values = values_to_args(scope, args.into_vec())?;
-                    let result = dispatch_command(scope, spec, values)?;
-                    ret_arg(scope, &result)
+                    let args =
+                        commands::CommandArgs::Positional(values_to_args(scope, args.into_vec())?);
+                    ret_arg(scope, &dispatch_call(scope, &spec.call_with(args))?)
                 },
             );
         }

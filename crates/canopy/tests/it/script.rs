@@ -213,8 +213,8 @@ mod tests {
             canopy.assert(canopy.focused() == first, "focus should move to the first leaf")
             canopy.assert(api_leaf.get() == 0, "focused dispatch should hit the first leaf")
 
-            canopy.call_from(second, "api_leaf::set", 9)
-            canopy.assert(canopy.call_from(second, "api_leaf::get") == 9, "call_from should target a node")
+            canopy.run(command.api_leaf.set(9), second)
+            canopy.assert(canopy.run(command.api_leaf.get(), second) == 9, "run should target a node")
             canopy.assert(api_leaf.get() == 0, "focused dispatch should remain on the first leaf")
 
             canopy.set_focus(second)
@@ -230,22 +230,22 @@ mod tests {
 
             canopy.send_click({ x = 1, y = 1 })
             canopy.assert(
-                canopy.call_from(first, "api_leaf::get") == 21,
+                canopy.run(command.api_leaf.get(), first) == 21,
                 "send_click should dispatch a left click to the target node"
             )
             canopy.send_mouse("ScrollDown", { x = 1, y = 1 })
             canopy.assert(
-                canopy.call_from(first, "api_leaf::get") == 22,
+                canopy.run(command.api_leaf.get(), first) == 22,
                 "send_mouse should dispatch a scroll event to the target node"
             )
             canopy.send_mouse("ScrollRight", { x = 1, y = 1 })
             canopy.assert(
-                canopy.call_from(first, "api_leaf::get") == 24,
+                canopy.run(command.api_leaf.get(), first) == 24,
                 "send_mouse should dispatch horizontal wheel steps"
             )
             canopy.send_drag({ x = 1, y = 1 }, { x = 2, y = 1 })
             canopy.assert(
-                canopy.call_from(first, "api_leaf::get") == 23,
+                canopy.run(command.api_leaf.get(), first) == 23,
                 "send_drag should press, drag, and release"
             )
         "#,
@@ -1172,7 +1172,7 @@ mod tests {
             local nested = 0
             nested = canopy.bind({ key = "n", description = "Nested callback", action = function()
                 canopy.unbind(nested)
-                canopy.call_from(leaves[2], "api_leaf::set", 41)
+                canopy.run(command.api_leaf.set(41), leaves[2])
             end })
 
             local outer = 0
@@ -1871,7 +1871,7 @@ mod tests {
             .size(10, 1)
             .build()?;
 
-        harness.script(r#"canopy.call_named("script_target::set", { count = 7 })"#)?;
+        harness.script(r#"canopy.run(command.script_target.set(7))"#)?;
         harness.with_root_widget::<ScriptTarget, _>(|target| {
             assert_eq!(target.value, 7);
         });
@@ -1881,7 +1881,7 @@ mod tests {
             assert_eq!(target.value, 12);
         });
 
-        harness.script(r#"canopy.call_named("script_target::set", { count = 13 })"#)?;
+        harness.script(r#"canopy.run(command.script_target.set(13), canopy.root())"#)?;
         harness.with_root_widget::<ScriptTarget, _>(|target| {
             assert_eq!(target.value, 13);
         });
@@ -1901,7 +1901,7 @@ mod tests {
             assert_eq!(target.value, 99);
         });
 
-        harness.script(r#"canopy.call_named("script_target::set_optional", { count = 14 })"#)?;
+        harness.script(r#"canopy.run(command.script_target.set_optional(14))"#)?;
         harness.with_root_widget::<ScriptTarget, _>(|target| {
             assert_eq!(target.value, 14);
         });
@@ -1917,7 +1917,7 @@ mod tests {
         });
 
         let err = harness
-            .script(r#"canopy.call_from(canopy.root(), "script_target::set", { foo = 11 })"#)
+            .script("canopy.run(command.script_target.set({ foo = 11 } :: any))")
             .expect_err("a table for a number is a structured script error");
         let Error::ScriptStructured { kind, command, .. } = err else {
             panic!("expected structured script error, got {err:?}");
@@ -1943,6 +1943,7 @@ mod tests {
     fn command_discovery_reports_contract_and_availability() -> Result<()> {
         let mut harness = Harness::builder(ScriptTarget::new())
             .register::<ScriptTarget>()
+            .register::<ApiLeaf>()
             .size(10, 1)
             .build()?;
 
@@ -2008,7 +2009,7 @@ mod tests {
         let error = harness.canopy.eval_script(
             r#"
             local ok, err = pcall(function()
-                canopy.call_named("missing::command", {})
+                canopy.run(command.api_leaf.get())
             end)
             local detail: any = err
             return { ok = ok, kind = detail.kind, command = detail.command }
@@ -2020,11 +2021,11 @@ mod tests {
         assert_eq!(error.get("ok"), Some(&ArgValue::Bool(false)));
         assert_eq!(
             error.get("kind"),
-            Some(&ArgValue::String("unknown_command".to_string()))
+            Some(&ArgValue::String("no_target".to_string()))
         );
         assert_eq!(
             error.get("command"),
-            Some(&ArgValue::String("missing::command".to_string()))
+            Some(&ArgValue::String("api_leaf::get".to_string()))
         );
 
         let payload_param = harness.canopy.eval_script(

@@ -9,7 +9,8 @@
 --- - `canopy` exposes framework-level operations such as tree inspection, input injection,
 ---   dynamic bindings, rendered-screen inspection, and command discovery.
 --- - Widget globals such as `root`, `list`, or `editor` are rendered from registered Rust
----   commands and expose the command surface for that widget owner.
+---   commands and expose the command surface for that widget owner. The `command` global builds
+---   the same calls, and `canopy.run` runs one on a chosen node or on the focus.
 --- - `default_bindings()` is rendered on widget globals that registered built-in bindings.
 ---   `nav.default_bindings()` binds the shared navigation keys, which move every widget.
 --- - `canopy.fixtures()` lists named reproducible app states that can be applied by automation
@@ -18,4 +19,4 @@
 ---
 --- Command declarations are stable for the life of the process. Widget mount state only
 --- affects runtime resolution: `canopy.target(owner)` previews the node target from the
---- script origin, and `canopy.commands()` reports the same availability decision.
+--- script origin, and `canopy.commands(target)` reports what `canopy.run` would find.

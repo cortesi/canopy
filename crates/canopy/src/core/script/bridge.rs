@@ -143,8 +143,8 @@ pub(super) fn node_handle_type() -> HostType {
         .build()
 }
 
-/// Script-held command value: a command call with checked arguments that a
-/// binding runs later.
+/// Script-held command value: a command call with checked arguments, which
+/// `canopy.run` or a binding runs.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ScriptCommandCall(pub(super) commands::CommandCall);
 

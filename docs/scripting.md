@@ -106,41 +106,57 @@ Luau reaches a command in two forms:
   origin, which is the root for a top-level evaluation and the route node for
   a binding.
 - `command.owner.command(...)` builds a `CommandCall` value and runs nothing.
-  A binding runs the call later.
+  `canopy.run` runs the call now, and a binding runs it later.
 
 Both forms take positional arguments. A table is always one argument, even
 when its keys match parameter names.
 
-Three functions give an explicit target:
+`canopy.run(call, target?)` gives a call a target, and returns the result of the
+command, or nil when the command returns nothing:
 
-- `canopy.call_exact(node, "owner::command", ...)` invokes only that owner.
-- `canopy.call_from(node, "owner::command", ...)` searches the node's subtree,
-  then its ancestors.
-- `canopy.call_focus("owner::command", ...)` resolves current focus when it
-  runs.
+- With a node, exactly that node runs the command, also when it is hidden. A
+  node that is gone is an error of the kind `invalid_node`, and a node that does
+  not own the command is one of the kind `wrong_owner`. `canopy.run` never
+  searches for another node.
+- With `"focus"`, the search starts at the node that has the focus when the call
+  runs, or at the root when nothing has the focus.
+- Without a target, the search starts at the script origin, as that of an owner
+  function does.
 
-`canopy.call_named(id, fields, target?)` takes named arguments:
+A search takes the first owner in the subtree of its start, then the nearest
+ancestor that is one. It skips a hidden node and everything under it. A search
+that finds no owner is an error of the kind `no_target`.
 
 ```luau
-app.configure({ options = "dark" })
-canopy.call_named("app::configure", { options = { options = "dark" } }, {
-    kind = "exact", node = app_node,
-})
+local reader = assert(canopy.find_node("**/markdown"))
+canopy.run(command.markdown.search_next(1), reader)
+canopy.run(command.input.insert("text"), "focus")
 ```
 
-Target tables accept `{ kind = "exact", node = id }`,
-`{ kind = "from", node = id }`, or `{ kind = "focus" }`. Omission uses the
-script origin. `canopy.commands(target?)` uses the same target policies. Exact
-dispatch rejects stale nodes and wrong owners. It never searches for a
-replacement target.
+The typechecker knows what each command returns, so
+`canopy.run(command.markdown.ready())` is a `boolean`. The type of a call names
+the result in a field `result`, which holds no value at run time. A helper that
+passes a call on keeps the type:
 
-Each record of `canopy.commands()` has an `availability`. It reports resolution
-in `available` and `target`, eligibility in `status` and `disabled_reason`, and
-missing event requirements in `missing_requirements`. Dispatch rechecks
-eligibility before invoking the command. An eligibility hook can judge the
-arguments of a call, as a row of answers judges each answer by its index.
-`canopy.commands()` names no call, so it judges such a command with no
-arguments, and reports it disabled. Disabled state is not authorization and
+```luau
+local function on_reader<T>(call: CommandCall & { read result: T }): T
+    return canopy.run(call, reader)
+end
+canopy.wait_for(function() return on_reader(command.markdown.ready()) end, 5000)
+```
+
+The result of a command that declares `any`, such as `options.get`, is `unknown`
+to the typechecker. Give it a type before you read from it, as in
+`local state: any = canopy.run(command.markdown.state(), reader)`.
+
+`canopy.commands(target?)` takes the same targets, and reports what
+`canopy.run` would find for each command. Each record has an `availability`. It
+reports resolution in `available` and `target`, eligibility in `status` and
+`disabled_reason`, and missing event requirements in `missing_requirements`.
+Dispatch rechecks eligibility before invoking the command. An eligibility hook
+can judge the arguments of a call, as a row of answers judges each answer by
+its index. `canopy.commands()` names no call, so it judges such a command with
+no arguments, and reports it disabled. Disabled state is not authorization and
 cannot guarantee that an external operation will succeed.
 
 Injected Rust parameters, such as context and events, are not supplied by
@@ -171,14 +187,13 @@ token is only an external data record and does not reconstruct that identity.
 ## Bindings
 
 A binding action is a `CommandCall`, a function, or the string name of a
-registered intent. The `command` table holds one constructor for each
-node command, grouped by owner. A constructor has the parameters of the owner
-function and returns a `CommandCall` that a binding runs later.
-`command.file_select.select_by(1)` builds the call;
-`file_select.select_by(1)` runs the command at once. A constructor checks its
-arguments, so a bad argument fails the binding call before it installs a
-binding. In a strict script the typechecker finds the same errors before the
-script runs. Keep functions for composed actions.
+registered intent. The `command` table holds one constructor for each node
+command, grouped by owner. A constructor has the parameters of the owner
+function and returns a `CommandCall`. `command.file_select.select_by(1)` builds
+the call; `file_select.select_by(1)` runs the command at once. A constructor
+checks its arguments, so a bad argument fails the binding call before it
+installs a binding. In a strict script the typechecker finds the same errors
+before the script runs. Keep functions for composed actions.
 
 A widget that implements an intent registers it with `Setup::register_intent`
 in its `Register` impl, before the script API finalizes. Registering the same
@@ -740,12 +755,11 @@ local notices = canopy.notices()
 canopy.assert(notices[#notices].message:find("trash failed") ~= nil)
 ```
 
-A script call is not input, so the owner functions and the `canopy.call_*`
-functions still raise a failing command's error in the script. An error of the
-kind `internal` reports a fault in canopy or in a widget, not in the script. If
-a function bound to a key raises one, the run ends. A timeout, a cancellation,
-and a script that finds the runtime busy end it too. Any other error of such a
-function becomes a notice.
+A script call is not input, so an owner function and `canopy.run` still raise a
+failing command's error in the script. An error of the kind `internal` reports a
+fault in canopy or in a widget, not in the script. If a function bound to a key
+raises one, the run ends. A timeout, a cancellation, and a script that finds the
+runtime busy end it too. Any other error of such a function becomes a notice.
 
 `canopy.notify(message, options?)` posts a notice. `options.level` is `info`
 (the default), `warning`, or `error`, and `options.duration` is the number of
@@ -969,11 +983,11 @@ views, font banners, and big text choose their symbols from the setting, and a
 change lays the frame out again.
 
 The generated API is test-covered by an exact golden tail that includes command
-enums, optional named arguments, fixtures, and default bindings.
+enums, optional arguments, fixtures, and default bindings.
 
-Script ABI tests cover positional and named dispatch, optional arguments, error
-reporting, logs, assertions, nested callbacks, deferred release, unbind, and
-event dispatch.
+Script ABI tests cover command calls on each kind of target, optional
+arguments, error reporting, logs, assertions, nested callbacks, deferred
+release, unbind, and event dispatch.
 
 ## Versioned replay
 

@@ -492,9 +492,9 @@ mod tests {
             r#"
             local node = assert(canopy.find_node("**/renamed"))
             assert(canopy.target("named_counter") == node)
-            canopy.call_exact(node, "named_counter::bump")
-            canopy.call_from(node, "named_counter::bump")
-            canopy.call_focus("named_counter::bump")
+            canopy.run(command.named_counter.bump(), node)
+            canopy.run(command.named_counter.bump(), "focus")
+            canopy.run(command.named_counter.bump())
             return named_counter.bump()
             "#,
         )?;
@@ -711,18 +711,18 @@ mod tests {
         let results = harness.canopy.eval_script(
             r#"
             local trays = canopy.find_nodes("*/tray")
-            local cups = trays[1]
-            return {
-                canopy.call_exact(cups, "tray::take", 1),
-                canopy.call_from(cups, "tray::take", 1),
-                canopy.call_named("tray::take", { count = 1 }, { kind = "exact", node = cups }),
-            }
+            local take = command.tray.take(1)
+            canopy.assert(
+                not pcall(function() return canopy.run(take, trays[2]) end),
+                "the tray of plates judges its own state"
+            )
+            return { canopy.run(take, trays[1]), canopy.run(take) }
             "#,
         )?;
         assert_eq!(
             results,
             ArgValue::Array(
-                ["cup 3", "cup 4", "cup 5"]
+                ["cup 3", "cup 1"]
                     .map(|taken| ArgValue::String(taken.into()))
                     .into()
             )

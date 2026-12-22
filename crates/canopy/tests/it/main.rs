@@ -27,6 +27,8 @@ mod node_render;
 mod on_mount;
 /// Records and enums that cross between Rust and Luau.
 mod records;
+/// Commands that scripts run on a target.
+mod run_script;
 /// Luau scripting framework and command integration tests.
 mod script;
 /// Callback completion and deferred teardown integration tests.

@@ -76,9 +76,23 @@ pub(super) fn command_fn_sig(spec: &CommandSpec) -> declaration::FunctionSignatu
 }
 
 /// Build the Luau signature of a command constructor: the user parameters of
-/// the command, returning a `CommandCall`.
+/// the command, returning a `CommandCall` that names the result of the command.
 pub(super) fn command_call_sig(spec: &CommandSpec) -> declaration::FunctionSignature {
-    command_params_sig(spec).ret(declaration::Type::named("CommandCall"))
+    command_params_sig(spec).ret(call_type(match spec.ret {
+        CommandReturnSpec::Unit => declaration::Type::Nil,
+        CommandReturnSpec::Value(ty) => ty.luau_ty(),
+    }))
+}
+
+/// Return the type of a `CommandCall` whose command returns `result`.
+///
+/// The type checker reads the result of `canopy.run` from the field `result`,
+/// which no call holds at run time.
+pub(super) fn call_type(result: declaration::Type) -> declaration::Type {
+    declaration::Type::Intersection(vec![
+        declaration::Type::named("CommandCall"),
+        declaration::Type::table([declaration::Field::new("result", result).read_only()]),
+    ])
 }
 
 /// Build a signature that takes the user parameters of a command.
@@ -113,17 +127,6 @@ pub(super) fn register_framework_declarations(
         declaration::Alias::new("NodeInfo", declaration::Type::table(node_info_fields()))
             .doc("Summary information for a node in the widget tree."),
     );
-    registry.framework_alias(declaration::Alias::new(
-        "CommandTarget",
-        declaration::Type::table([
-            declaration::Field::new(
-                "kind",
-                declaration::Type::literals(["exact", "from", "focus"]),
-            ),
-            declaration::Field::new("node", declaration::Type::named("NodeId").optional())
-                .doc("Required for exact and from; omitted for focus."),
-        ]),
-    ));
     let action_type = register_action_type(registry, intents);
     registry.framework_alias(
         declaration::Alias::new(

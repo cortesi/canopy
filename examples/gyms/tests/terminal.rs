@@ -24,7 +24,7 @@ mod tests {
         .await?;
         app.eval(
             r#"local reader = assert(canopy.find_node("**/markdown"))
-            canopy.wait_for(function() return canopy.call_exact(reader, "markdown::ready") end, 30000)"#,
+            canopy.wait_for(function() return canopy.run(command.markdown.ready(), reader) end, 30000)"#,
         )
         .await?;
         Ok(app)
@@ -35,7 +35,8 @@ mod tests {
     async fn active_object(app: &TermHost) -> Result<Value> {
         app.eval(
             r#"local reader = assert(canopy.find_node("**/markdown"))
-            return canopy.call_exact(reader, "markdown::state").active_object"#,
+            local state: any = canopy.run(command.markdown.state(), reader)
+            return state.active_object"#,
         )
         .await
     }

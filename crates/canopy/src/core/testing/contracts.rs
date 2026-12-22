@@ -17,16 +17,16 @@ use crate::{
 
 /// The shared trace script.
 ///
-/// It calls a command with positional arguments on an exact target and with
-/// named arguments, checks that a snapshot stays unchanged until the next
-/// prepare, waits for a published value, and reads semantic observations. The
-/// result omits opaque node tokens and absolute frame generations.
+/// It runs a command on one node and from the root, checks that a snapshot
+/// stays unchanged until the next prepare, waits for a published value, and
+/// reads semantic observations. The result omits opaque node tokens and
+/// absolute frame generations.
 pub const SCRIPT: &str = r#"
 local old = canopy.snapshot()
 if old == nil then error("initial publication missing") end
 local old_value = old.nodes[1].semantics.value
-canopy.call_exact(canopy.root(), "contract::set", 6)
-canopy.call_named("contract::set", { value = 7, extra = 2 })
+canopy.run(command.contract.set(6), canopy.root())
+canopy.run(command.contract.set(7, 2))
 local pending = canopy.snapshot()
 if pending == nil then error("publication disappeared") end
 canopy.assert(pending.frame_id == old.frame_id)

@@ -1234,7 +1234,7 @@ fn a_script_call_still_raises_a_failing_command() -> Result<()> {
     let (mut canopy, _child) = faulty_app(false)?;
     assert!(
         canopy
-            .eval_script(r#"canopy.call_focus("faulty::fail")"#)
+            .eval_script(r#"canopy.run(command.faulty.fail(), "focus")"#)
             .is_err(),
         "a script call raises the failure"
     );

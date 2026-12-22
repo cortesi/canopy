@@ -83,7 +83,7 @@ fn help_lists_the_keys_of_the_table() -> Result<()> {
 #[test]
 fn activation_records_full_value_without_a_copy() -> Result<()> {
     let mut harness = gym()?;
-    harness.script("local gym = canopy.find_node('**/table_gym')\nif not gym then error('table gym missing') end\ncanopy.call_exact(gym, 'table_gym::cursor', 1, 6)\ncanopy.send_key('Enter')\ncanopy.prepare()")?;
+    harness.script("local gym = canopy.find_node('**/table_gym')\nif not gym then error('table gym missing') end\ncanopy.run(command.table_gym.cursor(1, 6), gym)\ncanopy.send_key('Enter')\ncanopy.prepare()")?;
     harness.with_unique(|gym: &mut TableGym, ctx| {
         let ArgValue::Map(state) = gym.state(ctx)? else {
             panic!("state record")

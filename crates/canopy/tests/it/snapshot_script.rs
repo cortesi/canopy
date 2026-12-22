@@ -57,7 +57,7 @@ mod tests {
             local old = canopy.snapshot()
             if old == nil then error("first eval must prepare") end
             canopy.assert(old.nodes[1].semantics.label == "old")
-            canopy.call_exact(canopy.root(), "label::rename", "new")
+            canopy.run(command.label.rename("new"), canopy.root())
             local pending = canopy.snapshot()
             if pending == nil then error("publication disappeared") end
             canopy.assert(pending.frame_id == old.frame_id)
