@@ -15,10 +15,11 @@ their module; it selects `canopy_widgets` types directly. Each item has one
 canonical location, and there is no prelude.
 
 The root holds the application, the widget, the contexts, and node handles:
-`Canopy`, `CanopyBuilder`, `Setup`, `Register`, `Widget`, `Mount`, `Context`,
-`ViewContext`, `NodeId`, `TypedId`, `NodeName`, `EventOutcome`,
-`ChangeOutcome`, the command derive macros, `slot!`, and `rgb!`. Everything
-else lives in the module that owns its concept:
+`Canopy`, `CanopyBuilder`, `Setup`, `Register`, `Widget`, `Child`, `Mount`,
+`Context`, `ViewContext`, `NodeId`, `TypedId`, `WidgetStamp`, `NodeName`,
+`EventOutcome`, `ChangeOutcome`, `Delivery`, the `command` and
+`derive_commands` macros, the `ScriptRecord` and `ScriptEnum` derives, `slot!`,
+and `rgb!`. Everything else lives in the module that owns its concept:
 
 | Module | Holds |
 | --- | --- |

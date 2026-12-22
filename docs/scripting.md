@@ -544,8 +544,9 @@ canopy.assert(notices[#notices].message:find("trash failed") ~= nil)
 A script call is not input, so the owner functions and the `canopy.call_*`
 functions still raise a failing command's error in the script. An error of the
 kind `internal` reports a fault in canopy or in a widget, not in the script. If
-a function bound to a key raises one, the run ends. Any other error of such a
-function becomes a notice, except a timeout.
+a function bound to a key raises one, the run ends. A timeout, a cancellation,
+and a script that finds the runtime busy end it too. Any other error of such a
+function becomes a notice.
 
 `canopy.notify(message, options?)` posts a notice. `options.level` is `info`
 (the default), `warning`, or `error`, and `options.duration` is the number of

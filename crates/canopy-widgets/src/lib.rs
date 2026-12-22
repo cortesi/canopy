@@ -86,7 +86,7 @@ mod search_bar;
 mod search_progress;
 /// Selection widget.
 mod selector;
-/// One line of runs in several styles, with an optional fill.
+/// One line of spans in their own styles, with an optional fill.
 mod spans;
 /// Small series of values as bars or a braille line.
 mod sparkline;
