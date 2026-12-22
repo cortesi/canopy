@@ -2973,6 +2973,11 @@ pub enum PaneKeys {
 
 /// A centred modal holding a filtered list of items.
 ///
+/// A host opens it with [`Picker::open`]. A host whose modal is larger than the
+/// picker, such as one that holds two of them, fills the picker with
+/// [`Picker::set_items`], opens the modal itself with [`Picker::list`] as the
+/// focus, and admits [`Picker::BINDINGS`] and [`CLEAR_INTENT`].
+///
 /// The widget draws nothing of its own. It centres its dialog and swallows
 /// mouse input that lands on the margin around it. The root is a stack, so an
 /// overlay a host opens with `Context::add_modal`, with the picker as its
@@ -3014,13 +3019,14 @@ where
     /// The arrows, `j` and `k`, the page keys and Space, Home and `g`, and End
     /// and `G` offer the navigation intents, `/` opens the filter, Enter
     /// activates, and Esc cancels. While the filter is open, the letters and
-    /// Space are its text. A host admits the group beside its own, which
-    /// carries keys such as a delete.
+    /// Space are its text. [`Picker::open`] admits the group. A host that opens
+    /// a modal around the picker admits it beside its own groups.
     pub const BINDINGS: FrameworkBindingGroup = _;
     /// Activate the selected entry: post its key to the host of the picker.
     pub fn activate(&mut self, context: &mut dyn Context) -> canopy::error::Result<()>;
 
-    /// Cancel the picker: ask its host to close it.
+    /// Cancel the picker: close it, or tell its host when the host takes the
+    /// cancel.
     pub fn cancel(&mut self, context: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Return the filter field, or an error before the picker mounts.
@@ -3033,6 +3039,22 @@ where
     /// Build an empty picker.
     #[must_use]
     pub fn new() -> Self;
+
+    /// Open `picker` on `request`, as a modal of `owner`, and return its token.
+    ///
+    /// The modal admits the groups of the request, then [`Picker::BINDINGS`],
+    /// and [`CLEAR_INTENT`], which empties an open filter. The request replaces
+    /// what the picker showed before, its note, and its callbacks.
+    ///
+    /// The open fails while the picker is open or not mounted, and with
+    /// [`Error::ModalClosing`] while its close waits for the dispatch to end.
+    /// An open that fails leaves the picker as it was.
+    pub fn open(
+        ctx: &mut dyn Context,
+        picker: TypedId<Self>,
+        owner: impl Into<NodeId>,
+        request: PickerRequest<T>,
+    ) -> canopy::error::Result<ModalToken>;
 
     /// Return the selected item of the list, cloned.
     ///
@@ -3100,7 +3122,8 @@ where
     pub fn with_on_activate(self, callback: Callback<String>) -> Self;
 
     /// Post to `callback` each time Esc or [`Picker::cancel`] cancels the
-    /// picker. The picker stays open until the host closes it.
+    /// picker. The picker stays open until the host closes it. Without a
+    /// callback, a picker that [`Picker::open`] opened closes itself.
     #[must_use]
     pub fn with_on_cancel(self, callback: Callback<()>) -> Self;
 
@@ -3113,6 +3136,8 @@ where
 }
 
 impl<T> CommandNode for Picker<T> where T: 'static + ItemLabel {}
+
+impl<T> Register for Picker<T> where T: 'static + ItemLabel {}
 
 impl<T> Widget for Picker<T> where T: 'static + ItemLabel {}
 
@@ -3383,8 +3408,6 @@ where
 
 impl<T> CommandNode for PickerList<T> where T: 'static + ItemLabel {}
 
-impl<T> Register for PickerList<T> where T: 'static + ItemLabel {}
-
 impl<T> Widget for PickerList<T> where T: 'static + ItemLabel {}
 
 /// The text of a filter, with the words it matches. A host whose list needs
@@ -3392,6 +3415,52 @@ impl<T> Widget for PickerList<T> where T: 'static + ItemLabel {}
 /// [`PickerFilter`].
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PickerQuery {/* private fields */}
+
+/// What a picker opens with. See [`Picker::open`].
+#[derive(Clone, Debug)]
+pub struct PickerRequest<T>
+where
+    T: ItemLabel, {/* private fields */}
+
+impl<T> PickerRequest<T>
+where
+    T: ItemLabel,
+{
+    /// List `items` under `title`, with no filter and the first item selected.
+    ///
+    /// Activating an item posts its key to `on_activate`, as
+    /// [`Picker::with_on_activate`] describes, and leaves the picker open. The
+    /// host closes it, so a pick that fails keeps the list.
+    pub fn new(title: impl Into<String>, items: Vec<T>, on_activate: Callback<String>) -> Self;
+
+    /// Count the items in the title, or show the title alone. A picker counts
+    /// them by default. A filter that matches nothing shows its count in both
+    /// cases.
+    #[must_use]
+    pub fn with_counted(self, counted: bool) -> Self;
+
+    /// Dim `node` while the picker is open.
+    #[must_use]
+    pub fn with_dim_target(self, node: impl Into<NodeId>) -> Self;
+
+    /// Admit the host's own framework groups, in place of an earlier list.
+    ///
+    /// They come before the group of the picker, so a key that both bind does
+    /// what the host says. A command without a target resolves up the tree
+    /// from the picker. A picker with host groups therefore sits under its
+    /// host, and not in the overlay layer of `Context::add_modal`.
+    #[must_use]
+    pub fn with_groups(self, groups: impl IntoIterator<Item = FrameworkBindingGroup>) -> Self;
+
+    /// Post to `callback` for Esc and [`Picker::cancel`], in place of the
+    /// close. The host then closes the picker.
+    #[must_use]
+    pub fn with_on_cancel(self, callback: Callback<()>) -> Self;
+
+    /// Show `text` in place of an empty list.
+    #[must_use]
+    pub fn with_placeholder(self, text: impl Into<Cow<'static, str>>) -> Self;
+}
 
 /// A Root widget that lives at the base of a Canopy app.
 #[derive(Default)]

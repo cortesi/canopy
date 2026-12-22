@@ -439,8 +439,9 @@ command can take, so its host drops the value and reads the selected row.
 
 `Picker` posts the key of the selected item to `on_activate` when Enter, a click
 on that item, or `Picker::activate` activates it, and posts to `on_cancel` for
-Esc and `Picker::cancel`. It stays open until its host closes it. A picker whose
-filter matches nothing posts no activation, and its title shows `0 of N`.
+Esc and `Picker::cancel`. After an activation it stays open until its host closes
+it, so a pick that fails keeps the list. A picker whose filter matches nothing
+posts no activation, and its title shows `0 of N`.
 
 `Selector` posts the key of an item to `on_choose` when a click or
 `Selector::choose` chooses it, also when it was the choice already. The key is
@@ -992,8 +993,8 @@ their lists, so a widget can join the groups of its host with its own.
 
 A widget that runs inside modals ships a framework group from its `Register`
 impl: `Confirm::BINDINGS`, `Answers::BINDINGS`, `Picker::BINDINGS`, and
-`List::BINDINGS`. A host admits its own group plus the
-groups of the widgets inside the modal, so it never re-declares their keys.
+`List::BINDINGS`. A host admits its own group plus the groups of the widgets
+inside the modal, so it never re-declares their keys.
 `Setup::keys(group, path)` starts such a group as a `KeyTable`, a chain of `key`
 and `mouse` entries that `bind` installs together or not at all. `nav(item)` adds
 the shared keys of a list: the arrows, `j` and `k`, the page keys and Space, Home
@@ -1005,23 +1006,31 @@ has `before_widget()`. A table that binds Escape binds it to the action that
 closes the modal, declines it, or goes back.
 
 An inline widget, such as Button or Root, keeps a default-binding script at the
-application tier instead. `Picker::with_on_activate` and `with_on_cancel` take
-the callbacks of the picker's Enter and Esc. The keys of the answers of an
-`Answers` row depend on their labels, so the row accepts them itself rather than
-as bindings, and help does not list them.
+application tier instead. The keys of the answers of an `Answers` row depend on
+their labels, so the row accepts them itself rather than as bindings, and help
+does not list them.
 
-`Confirm` and `Menu` open their own modal. Each has an `open` function that takes
-the widget, the owner of the modal, and a request, and returns the token of the
-modal. It admits the framework groups that the widget needs. An open fails while
-the widget is open, and with `Error::ModalClosing` while the widget closes. A
-failed open changes nothing that shows. A host that closes the widget itself, or
-asks whether it is open, records the token with `ModalSession::open_with`.
+`Confirm`, `Menu`, and `Picker` open their own modal. Each has an `open` function
+that takes the widget, the owner of the modal, and a request, and returns the
+token of the modal. It admits the framework groups that the widget needs. An open
+fails while the widget is open, and with `Error::ModalClosing` while the widget
+closes. A failed open changes nothing that shows. A host that closes the widget
+itself, or asks whether it is open, records the token with
+`ModalSession::open_with`.
 
 `Confirm::open` asks a question, and the `closing` of the request says who closes
 the dialog. `Menu::open` offers rows with a key, a label, and a call. The menu
 closes itself for Esc and `q`, and before it posts the call of the row that the
 user activates. The call then runs with the focus back in the application, and it
 can open the next modal. When the post refuses the call, the menu stays open.
+
+`Picker::open` lists items, with a filter. The modal also admits `CLEAR_INTENT`,
+so the clear key of the application empties the filter. Esc closes the picker, or
+posts to the `on_cancel` of the request. `PickerRequest::with_groups` admits the
+keys of the host before those of the picker. The commands of these keys resolve
+up the tree, so such a picker sits under its host and not in the overlay layer. A
+host whose modal holds more than a picker opens that modal itself, and admits
+`Picker::BINDINGS` and `CLEAR_INTENT`.
 
 Core registers the navigation intents (`input::NavIntent`) in every catalog.
 A node accepts one when its widget does, or when its view can move that way and
