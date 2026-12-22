@@ -226,9 +226,14 @@ such as `j`, `enter`, `esc`, `up`, or `ctrl+c`, or `:` and text to type as it
 stands, such as `:/needle`. A lone `:` presses the colon key. `--screen`
 prints the screen once the app has drawn the keys, and `screen` prints it at
 any time. `--until TEXT` on either waits until the screen shows the text, for
-a result that arrives later, such as a worker's. `eval`, `smoke`, and
-`replay` take `--socket` to run against the hosted app. `stop` hangs up the
-terminal, which ends the app.
+a result that arrives later, such as a worker's. `stop` hangs up the terminal,
+which ends the app.
+
+`bootstrap`, `fixtures`, `api`, `eval`, `smoke`, and `replay` start a headless
+app, from the configured `[app].headless` command or the command after `--`.
+`--socket` makes each of them read a live app instead, such as the hosted one. A
+live app keeps the size of its terminal, so `eval` refuses `--screen` with
+`--socket`.
 
 The terminal belongs to the host and not to a person, so the host sets
 `CANOPY_LOG_DESKTOP` in the environment of the app. What the app copies, and the
