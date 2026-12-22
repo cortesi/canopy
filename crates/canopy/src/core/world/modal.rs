@@ -36,7 +36,7 @@ pub struct ModalBindings {
     /// Intents, admitted from application bindings.
     pub intents: Vec<Intent>,
     /// Whether the modal also admits the application bindings scoped inside
-    /// its owner, and the bindings of a transient mode.
+    /// its owner, and the bindings of the open menu.
     pub scoped: bool,
 }
 
@@ -332,15 +332,15 @@ impl Core {
         region.is_none_or(|modal| self.is_ancestor_or_self(modal, node))
     }
 
-    /// Return the transient mode that takes the next key.
+    /// Return the name of the open menu, which takes the next key.
     ///
-    /// A framework modal suspends transient modes, so none is in effect while
-    /// one is open. A scoped modal leaves the mode in effect.
-    pub(crate) fn effective_transient_mode(&self) -> Option<&str> {
+    /// A framework modal suspends menus, so none is in effect while one is
+    /// open. A scoped modal leaves the menu in effect.
+    pub(crate) fn open_menu_name(&self) -> Option<&str> {
         if self.input_map.modal_suspends_menus() {
             return None;
         }
-        self.input_map.transient_mode()
+        self.input_map.menu()
     }
 
     /// Walk the input route from `start` toward the root.

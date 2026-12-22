@@ -2199,9 +2199,9 @@ pub mod input {
         Command(CommandCall),
         /// Operation the route offers to widgets on the way up.
         Intent(Intent),
-        /// Open a menu: push the named mode as a transient mode, which waits for
-        /// one key. A binding that opens a menu leads to another choice rather
-        /// than acting, so help marks it apart from the bindings that act.
+        /// Open the named mode as a menu, which waits for one key. A binding that
+        /// opens a menu leads to another choice rather than acting, so help marks
+        /// it apart from the bindings that act.
         Menu(String),
     }
 
@@ -2229,7 +2229,7 @@ pub mod input {
         Command,
         /// Operation offered to widgets on the route.
         Intent,
-        /// Transient mode that waits for one key.
+        /// Mode that opens as a menu.
         Menu,
     }
 
@@ -2336,11 +2336,11 @@ pub mod input {
         pub focus_path: Path,
         /// Active non-default modes in resolution order.
         pub active_modes: Vec<String>,
-        /// Transient mode that takes the next key.
+        /// Open menu, which takes the next key.
         ///
-        /// This is the newest active mode when it is transient. It is absent
-        /// while a framework modal suspends transient modes.
-        pub transient_mode: Option<String>,
+        /// It is the newest active mode. It is absent while a framework modal
+        /// suspends menus.
+        pub menu: Option<String>,
         /// Framework group the open modal admits.
         pub framework_group: Option<FrameworkBindingGroup>,
         /// Effective key bindings, each with a route to the node where it acts.
@@ -2528,10 +2528,10 @@ pub mod input {
         Widget(NodeId),
         /// A specific binding runs.
         Binding(BindingId),
-        /// A specific transient-mode binding runs.
-        Transient(BindingId),
-        /// A transient mode ends without running a binding.
-        TransientDismiss,
+        /// A specific binding of the open menu runs.
+        Menu(BindingId),
+        /// The open menu closes without running a binding.
+        MenuDismiss,
         /// No binding or widget handles the key.
         Unhandled,
     }
@@ -2808,8 +2808,8 @@ pub mod input {
         /// its node accepts, or an after-widget binding whose widget declines the
         /// key.
         Binding(RouteWinner),
-        /// A transient mode's binding runs before any widget sees the key.
-        Transient(RouteWinner),
+        /// A binding of the open menu runs before any widget sees the key.
+        Menu(RouteWinner),
         /// A widget consumes the key.
         Widget {
             /// Consuming node.
@@ -2817,8 +2817,9 @@ pub mod input {
             /// Route path of the consuming node.
             path: Path,
         },
-        /// A transient mode ends with no binding; the key is still consumed.
-        TransientDismiss,
+        /// The open menu does not bind the key and only closes. The key is still
+        /// consumed.
+        MenuDismiss,
         /// No binding or widget handles the key.
         Unhandled,
     }

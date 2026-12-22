@@ -744,8 +744,8 @@ impl dyn Context + '_ {
 
     /// Return the menu that waits for its key, absent while an open modal
     /// suspends menus.
-    pub fn transient_mode(&self) -> Option<String> {
-        self.core().effective_transient_mode().map(str::to_string)
+    pub fn menu(&self) -> Option<String> {
+        self.core().open_menu_name().map(str::to_string)
     }
 
     /// Open a modal that owns focus, input admission, and visual effects.

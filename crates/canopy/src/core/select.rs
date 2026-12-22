@@ -63,7 +63,7 @@ impl Core {
     /// waits for it.
     pub(crate) fn widget_key(&self, input: InputSpec) -> Option<Key> {
         match input {
-            InputSpec::Key(key) if self.effective_transient_mode().is_none() => Some(key),
+            InputSpec::Key(key) if self.open_menu_name().is_none() => Some(key),
             InputSpec::Key(_) | InputSpec::Mouse(_) => None,
         }
     }
@@ -95,12 +95,12 @@ impl Core {
         })
     }
 
-    /// Select the binding a transient mode runs for `key` on `start`'s route.
+    /// Select the binding that the open menu runs for `key` on `start`'s route.
     ///
     /// The winner is the first node on the modal-bounded route with an
-    /// eligible binding. Routing and analysis both use this, so a transient
-    /// key dispatches where its explanation says it will.
-    pub(crate) fn transient_winner(
+    /// eligible binding. Routing and analysis both use this, so a key of a menu
+    /// dispatches where its explanation says it will.
+    pub(crate) fn menu_winner(
         &self,
         start: NodeId,
         key: Key,

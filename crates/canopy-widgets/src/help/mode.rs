@@ -1,7 +1,7 @@
-//! Help for a transient mode.
+//! Help for a menu.
 //!
-//! While a transient mode waits for its key, a small dialog centred over the
-//! view lists the keys that mode binds, the way every other modal panel sits,
+//! While a menu waits for its key, a small dialog centred over the view lists
+//! the keys that the menu binds, the way every other modal panel sits,
 //! and `Root` dims the application behind it as it does behind a modal. The
 //! panel takes no focus and no keys, so the mode still receives the next key.
 
@@ -19,8 +19,8 @@ use crate::{Dialog, MenuList, MenuRow};
 /// Widest frame: the rows and the frame's two borders.
 const MAX_FRAME_WIDTH: u32 = 66;
 
-/// Overlay that shows a transient mode's bindings in a dialog centred over
-/// the view while it waits for its key.
+/// Overlay that shows a menu's bindings in a dialog centred over the view while
+/// the menu waits for its key.
 ///
 /// The dialog inside the overlay pushes the `dialog` layer, so the panel
 /// reads as every modal panel does, and its rows are a menu's, without a
@@ -31,8 +31,8 @@ impl ModeHelp {
     /// Build the mode help subtree and return its root.
     pub(crate) fn install(context: &mut dyn Context) -> Result<NodeId> {
         let overlay = context.create_detached(Self)?;
-        // A transient mode takes the next key, so its menu lists the keys
-        // without a selection.
+        // The next key goes to the menu, so the panel lists the keys without a
+        // selection.
         Dialog::new().with_max_width(MAX_FRAME_WIDTH).add(
             context,
             overlay.into(),
@@ -41,12 +41,12 @@ impl ModeHelp {
         Ok(overlay.into())
     }
 
-    /// Show the bindings of the transient mode that waits for a key, or hide
-    /// the panel when no such mode is active, and return whether it shows.
+    /// Show the bindings of the menu that waits for a key, or hide the panel
+    /// when none waits, and return whether it shows.
     ///
     /// Contextual help replaces the panel while it is open.
     pub(crate) fn sync(context: &mut dyn Context, overlay: NodeId) -> Result<Shown> {
-        let Some(mode) = context.transient_mode() else {
+        let Some(mode) = context.menu() else {
             context.set_hidden(overlay, true)?;
             return Ok(Shown::Hidden);
         };

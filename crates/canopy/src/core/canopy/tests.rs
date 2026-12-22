@@ -1444,7 +1444,7 @@ fn a_widget_enters_and_leaves_a_mode_through_its_context() -> Result<()> {
 }
 
 #[test]
-fn a_transient_mode_takes_the_next_key_before_widgets() -> Result<()> {
+fn a_menu_takes_the_next_key_before_widgets() -> Result<()> {
     let mut canopy = app();
     canopy.eval_script(
         r#"
@@ -1459,7 +1459,7 @@ fn a_transient_mode_takes_the_next_key_before_widgets() -> Result<()> {
     canopy.eval_script(
         r#"
         local snapshot = canopy.available_bindings()
-        canopy.assert(snapshot.transient_mode == "prefix", "the snapshot names the transient mode")
+        canopy.assert(snapshot.menu == "prefix", "the snapshot names the menu")
         "#,
     )?;
     let phases = |canopy: &Canopy| {
@@ -1470,7 +1470,7 @@ fn a_transient_mode_takes_the_next_key_before_widgets() -> Result<()> {
             .collect::<Vec<_>>()
     };
 
-    // The mode pops before its binding runs, so the binding can push a mode.
+    // The menu closes before its binding runs, so the binding can enter a mode.
     canopy.key(None, 'y')?;
     assert_eq!(canopy.core.input_map.active_modes(), ["after"]);
     assert!(phases(&canopy).contains(&RouteTraceKind::RunBinding));
@@ -2407,7 +2407,7 @@ fn bind_prefix_mode(canopy: &mut Canopy) -> Result<()> {
 }
 
 #[test]
-fn a_transient_mode_under_a_scoped_modal_takes_the_next_key() -> Result<()> {
+fn a_menu_under_a_scoped_modal_takes_the_next_key() -> Result<()> {
     let mut canopy = app();
     modal_leaf_with(&mut canopy, ModalOptions::with_scoped_bindings)?;
     bind_prefix_mode(&mut canopy)?;
@@ -2415,7 +2415,7 @@ fn a_transient_mode_under_a_scoped_modal_takes_the_next_key() -> Result<()> {
     // Discovery, analysis, and routing agree that the mode takes the key.
     open_menu(&mut canopy, "prefix")?;
     let snapshot = canopy.available_bindings(None)?;
-    assert_eq!(snapshot.transient_mode.as_deref(), Some("prefix"));
+    assert_eq!(snapshot.menu.as_deref(), Some("prefix"));
     assert_eq!(
         snapshot
             .bindings
@@ -2426,13 +2426,13 @@ fn a_transient_mode_under_a_scoped_modal_takes_the_next_key() -> Result<()> {
     );
     assert!(matches!(
         canopy.explain_key(None, 'y'.into())?.outcome,
-        RouteOutcome::Transient(_)
+        RouteOutcome::Menu(_)
     ));
     canopy.key(None, 'y')?;
     assert_eq!(
         canopy.core.input_map.active_modes(),
         ["after"],
-        "the mode pops before its binding runs"
+        "the menu closes before its binding runs"
     );
 
     // A key the mode does not bind pops it without reaching the default tier.
@@ -2440,7 +2440,7 @@ fn a_transient_mode_under_a_scoped_modal_takes_the_next_key() -> Result<()> {
     open_menu(&mut canopy, "prefix")?;
     assert_eq!(
         canopy.explain_key(None, 'z'.into())?.outcome,
-        RouteOutcome::TransientDismiss
+        RouteOutcome::MenuDismiss
     );
     canopy.key(None, 'z')?;
     assert!(canopy.core.input_map.active_modes().is_empty());
@@ -2459,26 +2459,26 @@ fn a_transient_mode_under_a_scoped_modal_takes_the_next_key() -> Result<()> {
 }
 
 #[test]
-fn a_checked_transient_key_under_a_scoped_modal_matches_its_analysis() -> Result<()> {
+fn a_checked_menu_key_under_a_scoped_modal_matches_its_analysis() -> Result<()> {
     let mut canopy = app();
     modal_leaf_with(&mut canopy, ModalOptions::with_scoped_bindings)?;
     bind_prefix_mode(&mut canopy)?;
     open_menu(&mut canopy, "prefix")?;
-    let RouteOutcome::Transient(winner) = canopy.explain_key(None, 'y'.into())?.outcome else {
-        panic!("expected a transient binding");
+    let RouteOutcome::Menu(winner) = canopy.explain_key(None, 'y'.into())?.outcome else {
+        panic!("expected a menu binding");
     };
 
-    canopy.send_key_checked('y', KeyExpectation::Transient(winner.binding))?;
+    canopy.send_key_checked('y', KeyExpectation::Menu(winner.binding))?;
     assert_eq!(canopy.core.input_map.active_modes(), ["after"]);
 
     open_menu(&mut canopy, "prefix")?;
-    canopy.send_key_checked('q', KeyExpectation::TransientDismiss)?;
+    canopy.send_key_checked('q', KeyExpectation::MenuDismiss)?;
     assert_eq!(canopy.core.input_map.active_modes(), ["after"]);
     Ok(())
 }
 
 #[test]
-fn a_framework_modal_suspends_a_transient_mode() -> Result<()> {
+fn a_framework_modal_suspends_a_menu() -> Result<()> {
     const GROUP: inputmap::FrameworkBindingGroup =
         inputmap::FrameworkBindingGroup::new("test.modal");
     let mut canopy = app();
@@ -2487,7 +2487,7 @@ fn a_framework_modal_suspends_a_transient_mode() -> Result<()> {
     open_menu(&mut canopy, "prefix")?;
 
     let snapshot = canopy.available_bindings(None)?;
-    assert_eq!(snapshot.transient_mode, None);
+    assert_eq!(snapshot.menu, None);
     assert!(snapshot.bindings.is_empty());
     assert_eq!(
         canopy.explain_key(None, 'y'.into())?.outcome,
@@ -2598,7 +2598,7 @@ fn explain_key_matches_the_actual_route() -> Result<()> {
 }
 
 #[test]
-fn explain_key_reports_transient_binding_and_dismissal() -> Result<()> {
+fn explain_key_reports_menu_binding_and_dismissal() -> Result<()> {
     let mut canopy = app();
     canopy.eval_script(
         r#"
@@ -2621,7 +2621,7 @@ fn explain_key_reports_transient_binding_and_dismissal() -> Result<()> {
     let bound = canopy.explain_key(None, 'y'.into())?;
     assert_eq!(
         bound.outcome,
-        RouteOutcome::Transient(RouteWinner {
+        RouteOutcome::Menu(RouteWinner {
             binding: id,
             node: canopy.root_id(),
             path: Path::from("/root"),
@@ -2630,13 +2630,32 @@ fn explain_key_reports_transient_binding_and_dismissal() -> Result<()> {
         })
     );
     assert!(bound.steps.is_empty());
-    assert!(KeyExpectation::Transient(id).matches(&bound.outcome));
-    assert!(!KeyExpectation::TransientDismiss.matches(&bound.outcome));
+    assert!(KeyExpectation::Menu(id).matches(&bound.outcome));
+    assert!(!KeyExpectation::MenuDismiss.matches(&bound.outcome));
 
     let dismissed = canopy.explain_key(None, 'z'.into())?;
-    assert_eq!(dismissed.outcome, RouteOutcome::TransientDismiss);
-    assert!(KeyExpectation::TransientDismiss.matches(&dismissed.outcome));
-    assert!(!KeyExpectation::Transient(id).matches(&dismissed.outcome));
+    assert_eq!(dismissed.outcome, RouteOutcome::MenuDismiss);
+    assert!(KeyExpectation::MenuDismiss.matches(&dismissed.outcome));
+    assert!(!KeyExpectation::Menu(id).matches(&dismissed.outcome));
+
+    // Scripts read and write the same words.
+    canopy.eval_script(
+        r#"
+        canopy.assert(canopy.available_bindings().menu == "prefix", "the menu waits")
+        canopy.assert(canopy.explain_key("z").outcome.kind == "menu_dismiss")
+        local bound = canopy.explain_key("y").outcome
+        canopy.assert(bound.kind == "menu")
+        canopy.send_key_checked("y", { kind = "menu", binding = bound.binding })
+        canopy.assert(canopy.mode() == "after", "the binding of the menu ran")
+        "#,
+    )?;
+    open_menu(&mut canopy, "prefix")?;
+    canopy.eval_script(
+        r#"
+        canopy.send_key_checked("z", { kind = "menu_dismiss" })
+        canopy.assert(canopy.available_bindings().menu == nil, "the menu closed")
+        "#,
+    )?;
     Ok(())
 }
 
@@ -3076,7 +3095,7 @@ fn a_dormant_global_action_falls_through_to_the_default_tier() -> Result<()> {
 }
 
 #[test]
-fn a_transient_mode_offers_its_action_before_the_raw_key() -> Result<()> {
+fn a_menu_offers_its_action_before_the_raw_key() -> Result<()> {
     let mut canopy = clear_intent_app();
     let calls = Arc::new(AtomicUsize::new(0));
     let raw = Arc::new(AtomicUsize::new(0));
@@ -3103,23 +3122,23 @@ fn a_transient_mode_offers_its_action_before_the_raw_key() -> Result<()> {
     assert!(
         matches!(
             explanation.outcome,
-            RouteOutcome::Transient(RouteWinner {
+            RouteOutcome::Menu(RouteWinner {
                 kind: BindingActionKind::Intent,
                 ..
             })
         ),
-        "the transient analysis names the action, got {:?}",
+        "the menu analysis names the action, got {:?}",
         explanation.outcome
     );
     canopy.key(None, key)?;
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     assert_eq!(raw.load(Ordering::Relaxed), 0, "no raw key is delivered");
-    assert_eq!(canopy.mode(), "", "the transient mode pops");
+    assert_eq!(canopy.mode(), "", "the menu closes");
     Ok(())
 }
 
 #[test]
-fn a_transient_mode_dismisses_a_dormant_action() -> Result<()> {
+fn a_menu_closes_on_a_dormant_action() -> Result<()> {
     let mut canopy = clear_intent_app();
     let raw = Arc::new(AtomicUsize::new(0));
     focused_leaf(
@@ -3144,7 +3163,7 @@ fn a_transient_mode_dismisses_a_dormant_action() -> Result<()> {
     )?;
     open_menu(&mut canopy, "prefix")?;
     canopy.key(None, key::Key::parse_spec("ctrl-x")?)?;
-    assert_eq!(canopy.mode(), "", "the transient mode dismisses");
+    assert_eq!(canopy.mode(), "", "the menu closes");
     assert_eq!(
         raw.load(Ordering::Relaxed),
         0,

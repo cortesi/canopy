@@ -328,7 +328,7 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
     BaseFunction {
         name: "menu",
         docs: Some(
-            "Return an action that opens `mode` as a menu: a transient mode that waits for one key. Help marks the bindings that open a menu, so they read apart from the bindings that act.",
+            "Return an action that opens `mode` as a menu, which waits for one key. Help marks the bindings that open a menu, so they read apart from the bindings that act.",
         ),
         signature: || {
             FunctionSignature::new()
@@ -1475,8 +1475,8 @@ fn parse_key_expectation<'s>(
             _ => return Err(RuntimeError::runtime("widget expectation requires a node")),
         },
         "binding" => KeyExpectation::Binding(expectation_binding(&mut fields)?),
-        "transient" => KeyExpectation::Transient(expectation_binding(&mut fields)?),
-        "transient_dismiss" => KeyExpectation::TransientDismiss,
+        "menu" => KeyExpectation::Menu(expectation_binding(&mut fields)?),
+        "menu_dismiss" => KeyExpectation::MenuDismiss,
         "unhandled" => KeyExpectation::Unhandled,
         _ => return Err(RuntimeError::runtime("unknown expectation kind")),
     };

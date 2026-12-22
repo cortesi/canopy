@@ -47,7 +47,7 @@ fn snapshot(focus: NodeId, bindings: Vec<AvailableBinding<key::Key>>) -> Binding
         focus,
         focus_path: Path::from("/root/editor"),
         active_modes: vec!["insert".to_string()],
-        transient_mode: None,
+        menu: None,
         framework_group: None,
         bindings,
         mouse_bindings: Vec::new(),
@@ -151,7 +151,7 @@ fn hidden_keys_and_mouse_inputs_are_omitted_before_grouping() {
     assert_eq!(
         super::binding_list::key_rows_of(&list.snapshot().unwrap().bindings).len(),
         1,
-        "transient menu help applies the same visibility option"
+        "the help of a menu applies the same visibility option"
     );
 }
 

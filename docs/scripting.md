@@ -411,11 +411,10 @@ tier, path, description, source, target kind, and phase. The `tier` field is
 also names its `mode`, and a framework record names its framework `group`.
 `canopy.available_bindings(node?)` returns an owned snapshot of the effective
 bindings for the specified node or current focus. The snapshot contains the
-focus path, active modes, the transient mode, the `framework_group` that the
-open modal admits, one winning record per key in `bindings`, and one winning
-record per mouse input in `mouse_bindings`. Each winner includes its route path
-and phase. Contextual help and automation use this same resolver as input
-routing.
+focus path, active modes, the open `menu`, the `framework_group` that the open
+modal admits, one winning record per key in `bindings`, and one winning record
+per mouse input in `mouse_bindings`. Each winner includes its route path and
+phase. Contextual help and automation use this same resolver as input routing.
 
 A snapshot says what the named context would do with an input, not what the
 next event will do. The mouse route starts at the requested node, as a click on
@@ -429,8 +428,8 @@ The key list is exact for the current state.
 names the focus and path, and one step per examined node. A step has `accepts`,
 which says whether the widget accepts the key, and an optional `binding` record
 with the selected binding's `id`, `target`, and `phase`. The `outcome` has a
-`kind`: `binding`, `transient`, `widget`, `transient_dismiss`, or `unhandled`. A
-`binding` or `transient` outcome names the winning `binding`, its `node` and
+`kind`: `binding`, `menu`, `widget`, `menu_dismiss`, or `unhandled`. A
+`binding` or `menu` outcome names the winning `binding`, its `node` and
 `path`, its `action` (`script`, `command`, `intent`, or `menu`), and its
 `phase`. A `widget` outcome names the consuming `node` and `path`. The
 explanation is advisory: the state can change before the key arrives.
@@ -451,7 +450,7 @@ detail is the notice's message.
 `canopy.send_key_checked(key, expectation)` sends a key only when its analyzed
 route matches. An expectation is `{ kind = "widget", node = ... }`,
 `{ kind = "binding", binding = ... }`,
-`{ kind = "transient", binding = ... }`, `{ kind = "transient_dismiss" }`, or
+`{ kind = "menu", binding = ... }`, `{ kind = "menu_dismiss" }`, or
 `{ kind = "unhandled" }`. A detached node or a mismatched outcome is rejected
 before delivery. During delivery a guard compares each step and stops before
 an unexpected widget or binding gets the key.

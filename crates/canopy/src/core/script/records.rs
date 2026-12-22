@@ -768,10 +768,8 @@ pub(super) fn available_bindings_to_arg(
             ),
         ),
         (
-            "transient_mode".to_string(),
-            snapshot
-                .transient_mode
-                .map_or(ArgValue::Null, ArgValue::String),
+            "menu".to_string(),
+            snapshot.menu.map_or(ArgValue::Null, ArgValue::String),
         ),
         (
             "framework_group".to_string(),
@@ -903,9 +901,9 @@ fn key_route_step_to_arg(step: &KeyRouteStep) -> ArgValue {
 fn key_route_outcome_to_arg(outcome: RouteOutcome) -> ArgValue {
     let (kind, winner, widget) = match outcome {
         RouteOutcome::Binding(winner) => ("binding", Some(winner), None),
-        RouteOutcome::Transient(winner) => ("transient", Some(winner), None),
+        RouteOutcome::Menu(winner) => ("menu", Some(winner), None),
         RouteOutcome::Widget { node, path } => ("widget", None, Some((node, path))),
-        RouteOutcome::TransientDismiss => ("transient_dismiss", None, None),
+        RouteOutcome::MenuDismiss => ("menu_dismiss", None, None),
         RouteOutcome::Unhandled => ("unhandled", None, None),
     };
     let mut record = BTreeMap::from([("kind".to_string(), ArgValue::String(kind.to_string()))]);

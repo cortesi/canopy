@@ -74,7 +74,7 @@ canopy::slot!(InspectorSlot: Inspector);
 // Typed key for the help slot
 canopy::slot!(HelpSlot: Help);
 
-// Typed key for the transient mode help slot
+// Typed key for the slot of a menu's help
 canopy::slot!(ModeHelpSlot: ModeHelp);
 
 // Typed key for the notice log slot
@@ -89,8 +89,7 @@ const KEY_MAIN_PANE: &str = "MainPane";
 /// Key for the layer that stacks the live toasts.
 const KEY_TOASTS: &str = "Toasts";
 
-/// Key of the effect that dims the main pane behind the keys of a transient
-/// mode.
+/// Key of the effect that dims the main pane behind the keys of a menu.
 const MODE_HELP_DIM: &str = "root.mode_help";
 
 /// A Root widget that lives at the base of a Canopy app.
@@ -472,7 +471,7 @@ impl Register for Root {
         #[cfg(feature = "devtools")]
         Inspector::register(setup)?;
         Button::register(setup)?;
-        // A transient mode's menu takes the menu styles.
+        // The help of a menu takes the styles of the menu widget.
         setup.widget_styles(menu::style_rules);
         setup.add_commands::<Help>()?;
         register_help_bindings(setup)?;
@@ -494,7 +493,7 @@ fn sync_notice(context: &mut dyn Context) -> Result<()> {
     Ok(())
 }
 
-/// Show the keys of a transient mode while it waits, and hide them after.
+/// Show the keys of a menu while it waits for one, and hide them after.
 ///
 /// The panel sits over the application the way a modal does, so the
 /// application dims behind it the way it dims behind a modal.
@@ -1296,7 +1295,7 @@ mod tests {
     }
 
     #[test]
-    fn a_transient_mode_shows_its_keys_until_the_next_key() -> Result<()> {
+    fn a_menu_shows_its_keys_until_the_next_key() -> Result<()> {
         let (mut canopy, _backend, _left, _right) = setup_root_tree()?;
         install_help_trigger(&mut canopy)?;
         run_script(
@@ -1344,7 +1343,7 @@ mod tests {
     }
 
     #[test]
-    fn a_transient_mode_with_more_keys_than_rows_scrolls() -> Result<()> {
+    fn a_menu_with_more_keys_than_rows_scrolls() -> Result<()> {
         let (mut canopy, _backend, _left, _right) = setup_root_tree()?;
         run_script(
             &mut canopy,

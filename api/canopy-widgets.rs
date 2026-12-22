@@ -5636,8 +5636,8 @@ pub mod menu {
     //! and `k`, the page keys, and Home and End move the selection, Enter or Space
     //! activates the selected row, a row's key activates that row, and Esc or `q`
     //! closes. A click selects a row, and a click on the selected row activates it.
-    //! A menu without selection only lists its rows, as the menu of a transient
-    //! mode does while the mode waits for its key.
+    //! A menu without selection only lists its rows, as the help of a menu of keys
+    //! does while that menu waits for its key.
     //!
     //! [`Menu`](crate::Menu) is the modal: it centres a titled frame over
     //! whatever it covers and holds a [`MenuList`](crate::MenuList) of rows. A

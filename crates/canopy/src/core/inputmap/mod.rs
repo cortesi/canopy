@@ -202,9 +202,9 @@ pub enum BindingAction {
     Command(CommandCall),
     /// Operation the route offers to widgets on the way up.
     Intent(Intent),
-    /// Open a menu: push the named mode as a transient mode, which waits for
-    /// one key. A binding that opens a menu leads to another choice rather
-    /// than acting, so help marks it apart from the bindings that act.
+    /// Open the named mode as a menu, which waits for one key. A binding that
+    /// opens a menu leads to another choice rather than acting, so help marks
+    /// it apart from the bindings that act.
     Menu(String),
 }
 
@@ -235,7 +235,7 @@ pub enum BindingActionKind {
     Command,
     /// Operation offered to widgets on the route.
     Intent,
-    /// Transient mode that waits for one key.
+    /// Mode that opens as a menu.
     Menu,
 }
 
@@ -405,7 +405,7 @@ pub enum RunTarget {
     Script(LuauFunctionId),
     /// Rust command call.
     Command(CommandCall),
-    /// Transient mode to push.
+    /// Mode to open as a menu.
     Menu(String),
 }
 
@@ -425,8 +425,8 @@ pub enum RegistryStatus {
     InactiveFrameworkGroup(FrameworkBindingGroup),
     /// The record's named mode is not active.
     InactiveMode(String),
-    /// A transient mode ends resolution before this record.
-    BlockedByTransient(String),
+    /// The open menu ends resolution before this record.
+    BlockedByMenu(String),
     /// The record's path never matches the route.
     PathMismatch,
     /// No route path admits the record in the active tiers.
@@ -463,7 +463,7 @@ impl RegistryStatus {
             Self::BlockedByModal => "blocked by the open modal".to_string(),
             Self::InactiveFrameworkGroup(group) => format!("inactive framework group {group}"),
             Self::InactiveMode(mode) => format!("inactive mode {mode}"),
-            Self::BlockedByTransient(mode) => format!("blocked by transient mode {mode}"),
+            Self::BlockedByMenu(mode) => format!("blocked by menu {mode}"),
             Self::PathMismatch => "path does not match route".to_string(),
             Self::NotEligible => "not eligible in the active tiers".to_string(),
             Self::ShadowedAtEarlierRoute { .. } => "shadowed at an earlier route node".to_string(),
@@ -886,8 +886,8 @@ impl InputMap {
     /// opened inside a scoped modal goes before the groups. A modal admits
     /// every global binding, and from the other application tiers only what
     /// [`Self::admits_record`] says. Within a tier, path specificity and
-    /// insertion order rank the candidates. A transient mode ends the walk,
-    /// so nothing older follows it, unless a framework modal suspends it.
+    /// insertion order rank the candidates. An open menu ends the walk, so
+    /// nothing older follows it, unless a framework modal suspends it.
     pub(crate) fn candidates(&self, path: &Path, input: InputSpec) -> Vec<BindingCandidate<'_>> {
         self.candidates_in(&self.mode_stack, path, input)
     }
@@ -931,20 +931,20 @@ impl InputMap {
 
     /// Append the application tiers in resolution order.
     ///
-    /// `transient_ends` is false while a framework modal suspends transient
-    /// modes, so a waiting mode does not cut off the tiers below it.
+    /// `menu_ends` is false while a framework modal suspends menus, so a
+    /// waiting menu does not cut off the tiers below it.
     fn extend_application_tiers<'a>(
         &'a self,
         out: &mut Vec<BindingCandidate<'a>>,
         lookup: &Lookup<'_>,
-        transient_ends: bool,
+        menu_ends: bool,
     ) {
         self.extend_tier(out, lookup, |tier| *tier == BindingTier::Global);
         if let Some(menu) = lookup.stack.menu() {
             self.extend_tier(out, lookup, |tier| tier.mode() == Some(menu));
-            if transient_ends {
-                // A transient mode ends the walk, so older modes and the
-                // default tier stay out of reach.
+            if menu_ends {
+                // The menu ends the walk, so older modes and the default tier
+                // stay out of reach.
                 return;
             }
         }
@@ -985,11 +985,11 @@ impl InputMap {
     ///
     /// A modal admits its groups, every global binding, and application
     /// bindings to its listed intents. A scoped modal also admits the
-    /// application bindings scoped inside its owner, and the bindings of a
-    /// transient mode. Global bindings reach every modal, as they reach past
-    /// a transient mode, so a key such as help works everywhere. Admission
-    /// ignores route position and widget state. Route selection and
-    /// `candidate_keys` share this predicate.
+    /// application bindings scoped inside its owner, and the bindings of the
+    /// open menu. Global bindings reach every modal, as they reach past a menu,
+    /// so a key such as help works everywhere. Admission ignores route position
+    /// and widget state. Route selection and `candidate_keys` share this
+    /// predicate.
     pub(crate) fn admits_record(&self, record: &BindingRecord) -> bool {
         self.admits_record_in(&self.mode_stack, record)
     }
@@ -1115,9 +1115,9 @@ impl InputMap {
         }
         // A modal that suspends the menu leaves it no key to take.
         if !self.modal_suspends_menus()
-            && let Some(mode) = self.transient_blocker(&record.tier)
+            && let Some(mode) = self.menu_blocker(&record.tier)
         {
-            return RegistryStatus::BlockedByTransient(mode.to_string());
+            return RegistryStatus::BlockedByMenu(mode.to_string());
         }
 
         let record_route = route
@@ -1174,9 +1174,9 @@ impl InputMap {
         self.modal_bindings.as_ref()?.groups.first().copied()
     }
 
-    /// Whether the open modal suspends transient modes. A framework modal
-    /// admits no menu's keys, while a scoped modal admits the keys of a menu
-    /// opened inside it.
+    /// Whether the open modal suspends menus. A framework modal admits no
+    /// menu's keys, while a scoped modal admits the keys of a menu opened
+    /// inside it.
     pub(crate) fn modal_suspends_menus(&self) -> bool {
         self.modal_bindings
             .as_ref()
@@ -1194,7 +1194,7 @@ impl InputMap {
     /// name never names both a mode and a menu. A failed call changes nothing.
     pub(crate) fn enter_mode(&mut self, mode: &str, holder: ModeHolder) -> Result<()> {
         check_mode_name(mode)?;
-        if self.transient_mode() == Some(mode) {
+        if self.menu() == Some(mode) {
             return Err(Error::Invalid(format!(
                 "mode {mode} cannot enter while menu {mode} waits for its key"
             )));
@@ -1222,7 +1222,7 @@ impl InputMap {
     /// its key: the menu closes when its key arrives.
     pub(crate) fn leave_mode(&mut self, mode: &str, holder: ModeHolder) -> Result<()> {
         check_mode_name(mode)?;
-        if self.transient_mode() == Some(mode) {
+        if self.menu() == Some(mode) {
             return Err(Error::Invalid(format!(
                 "menu {mode} waits for its key, so it cannot be left"
             )));
@@ -1284,7 +1284,7 @@ impl InputMap {
     /// never names both. A waiting menu must close before another opens.
     pub(crate) fn open_menu(&mut self, mode: &str) -> Result<()> {
         check_mode_name(mode)?;
-        if let Some(menu) = self.transient_mode() {
+        if let Some(menu) = self.menu() {
             return Err(Error::Invalid(format!(
                 "menu {mode} cannot open while menu {menu} waits for its key"
             )));
@@ -1311,8 +1311,8 @@ impl InputMap {
         self.mode_stack.newest().unwrap_or(DEFAULT_MODE)
     }
 
-    /// Return the newest active mode when it is transient.
-    pub fn transient_mode(&self) -> Option<&str> {
+    /// Return the menu that waits for its key.
+    pub fn menu(&self) -> Option<&str> {
         self.mode_stack.menu()
     }
 
@@ -1341,11 +1341,11 @@ impl InputMap {
         self.binding_generation = self.binding_generation.wrapping_add(1);
     }
 
-    /// Return the transient mode that keeps resolution from reaching `tier`.
+    /// Return the menu that keeps resolution from reaching `tier`.
     ///
     /// The menu is the newest entry, so it blocks the default tier and every
     /// active mode, but not its own tier.
-    fn transient_blocker(&self, tier: &BindingTier) -> Option<&str> {
+    fn menu_blocker(&self, tier: &BindingTier) -> Option<&str> {
         let menu = self.mode_stack.menu()?;
         match tier {
             BindingTier::Default => Some(menu),

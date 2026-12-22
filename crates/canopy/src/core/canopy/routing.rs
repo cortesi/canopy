@@ -513,7 +513,7 @@ impl Canopy {
         Ok(())
     }
 
-    /// Route one key through the transient shortcut or the normal guarded walk.
+    /// Route one key through the open menu or the normal guarded walk.
     fn route_key(
         &mut self,
         start: NodeId,
@@ -522,22 +522,22 @@ impl Canopy {
         key: key::Key,
         guard: Option<&mut KeyRouteGuard>,
     ) -> Result<bool> {
-        if self.core.effective_transient_mode().is_some() {
+        if self.core.open_menu_name().is_some() {
             self.with_notice_boundary(NoticeSource::Widget, None, |canopy| {
-                canopy.route_transient_key(start, &path, key, scope, guard)
+                canopy.route_menu_key(start, &path, key, scope, guard)
             })
         } else {
             self.route_input(Some(start), path, RoutedInput::Key(key), scope, guard)
         }
     }
 
-    /// Route one key taken by a transient mode.
+    /// Route one key taken by the open menu.
     ///
-    /// The mode pops before its binding runs, so the binding can enter another
-    /// mode. No widget sees the key, and a key the mode does not bind only
-    /// pops the mode. The winner is searched on the modal-bounded route, as
-    /// key analysis does.
-    fn route_transient_key(
+    /// The menu closes before its binding runs, so the binding can enter a
+    /// mode or open another menu. No widget sees the key, and a key the menu
+    /// does not bind only closes the menu. The winner is searched on the
+    /// modal-bounded route, as key analysis does.
+    fn route_menu_key(
         &mut self,
         start: NodeId,
         path: &Path,
@@ -551,15 +551,15 @@ impl Canopy {
             RouteTraceKind::Start,
             Some(start),
             path,
-            "key route selected for a transient mode",
+            "key route selected for the open menu",
         );
         let winner = self
             .core
-            .transient_winner(start, key)
+            .menu_winner(start, key)
             .map(|(id, path, record)| (id, path, record.resolved()));
         self.core.input_map.close_menu();
         let Some((id, path, binding)) = winner else {
-            self.trace_route(RouteTraceKind::Handled, None, path, "transient mode ended");
+            self.trace_route(RouteTraceKind::Handled, None, path, "menu closed");
             if let Some(guard) = guard.as_deref_mut() {
                 guard.observe_end();
             }
@@ -580,7 +580,7 @@ impl Canopy {
                     RouteTraceKind::OfferIntent,
                     Some(id),
                     &path,
-                    format!("offered intent {intent} in a transient mode"),
+                    format!("offered intent {intent} from the menu"),
                 );
                 if let Some(guard) = guard {
                     guard.observe_intent(binding, id);
@@ -596,7 +596,7 @@ impl Canopy {
             RouteTraceKind::BeforeWidgetBinding,
             Some(id),
             &path,
-            "matched in a transient mode",
+            "matched in the menu",
         );
         if let Some(guard) = guard {
             guard.observe_binding(binding.id, BindingPhase::BeforeWidget);
@@ -987,10 +987,10 @@ impl KeyRouteGuard {
                 None => push(GuardEvent::Widget(step.accepts)),
             }
         }
-        // A transient explanation carries no route steps, so its outcome
-        // supplies the expected stream.
+        // The explanation of a key that a menu takes carries no route steps, so
+        // its outcome supplies the expected stream.
         match &explanation.outcome {
-            RouteOutcome::Transient(winner) => {
+            RouteOutcome::Menu(winner) => {
                 events.push((GuardEvent::Node(winner.node), None));
                 let event = match winner.kind {
                     BindingActionKind::Intent => GuardEvent::Intent(winner.binding, winner.node),
@@ -1002,7 +1002,7 @@ impl KeyRouteGuard {
                 };
                 events.push((event, None));
             }
-            RouteOutcome::TransientDismiss | RouteOutcome::Unhandled => {
+            RouteOutcome::MenuDismiss | RouteOutcome::Unhandled => {
                 events.push((GuardEvent::End, None));
             }
             RouteOutcome::Binding(_) | RouteOutcome::Widget { .. } => {}

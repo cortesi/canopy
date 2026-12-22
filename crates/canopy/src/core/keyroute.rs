@@ -75,8 +75,8 @@ pub enum RouteOutcome {
     /// its node accepts, or an after-widget binding whose widget declines the
     /// key.
     Binding(RouteWinner),
-    /// A transient mode's binding runs before any widget sees the key.
-    Transient(RouteWinner),
+    /// A binding of the open menu runs before any widget sees the key.
+    Menu(RouteWinner),
     /// A widget consumes the key.
     Widget {
         /// Consuming node.
@@ -84,8 +84,9 @@ pub enum RouteOutcome {
         /// Route path of the consuming node.
         path: Path,
     },
-    /// A transient mode ends with no binding; the key is still consumed.
-    TransientDismiss,
+    /// The open menu does not bind the key and only closes. The key is still
+    /// consumed.
+    MenuDismiss,
     /// No binding or widget handles the key.
     Unhandled,
 }
@@ -95,8 +96,8 @@ impl RouteOutcome {
     #[must_use]
     pub fn winner(&self) -> Option<&RouteWinner> {
         match self {
-            Self::Binding(winner) | Self::Transient(winner) => Some(winner),
-            Self::Widget { .. } | Self::TransientDismiss | Self::Unhandled => None,
+            Self::Binding(winner) | Self::Menu(winner) => Some(winner),
+            Self::Widget { .. } | Self::MenuDismiss | Self::Unhandled => None,
         }
     }
 }
@@ -142,7 +143,7 @@ impl Core {
     /// Explain where `key` would go if the route started at `requested`.
     ///
     /// The walk asks the same resolver and the same widgets as key dispatch,
-    /// including transient-mode and modal admission.
+    /// including the admission of the open menu and the open modal.
     pub(crate) fn explain_key(
         &self,
         requested: Option<NodeId>,
@@ -163,12 +164,12 @@ impl Core {
         key: Key,
     ) -> KeyRouteExplanation {
         let focus_path = focus_path.clone();
-        if self.effective_transient_mode().is_some() {
-            let outcome = match self.transient_winner(focus, key) {
+        if self.open_menu_name().is_some() {
+            let outcome = match self.menu_winner(focus, key) {
                 Some((node, path, record)) => {
-                    RouteOutcome::Transient(RouteWinner::new(record, node, path))
+                    RouteOutcome::Menu(RouteWinner::new(record, node, path))
                 }
-                None => RouteOutcome::TransientDismiss,
+                None => RouteOutcome::MenuDismiss,
             };
             return KeyRouteExplanation {
                 key,
@@ -298,10 +299,10 @@ pub enum KeyExpectation {
     Widget(NodeId),
     /// A specific binding runs.
     Binding(BindingId),
-    /// A specific transient-mode binding runs.
-    Transient(BindingId),
-    /// A transient mode ends without running a binding.
-    TransientDismiss,
+    /// A specific binding of the open menu runs.
+    Menu(BindingId),
+    /// The open menu closes without running a binding.
+    MenuDismiss,
     /// No binding or widget handles the key.
     Unhandled,
 }
@@ -312,10 +313,8 @@ impl KeyExpectation {
         match (self, outcome) {
             (Self::Widget(expected), RouteOutcome::Widget { node, .. }) => expected == node,
             (Self::Binding(expected), RouteOutcome::Binding(winner))
-            | (Self::Transient(expected), RouteOutcome::Transient(winner)) => {
-                *expected == winner.binding
-            }
-            (Self::TransientDismiss, RouteOutcome::TransientDismiss)
+            | (Self::Menu(expected), RouteOutcome::Menu(winner)) => *expected == winner.binding,
+            (Self::MenuDismiss, RouteOutcome::MenuDismiss)
             | (Self::Unhandled, RouteOutcome::Unhandled) => true,
             _ => false,
         }

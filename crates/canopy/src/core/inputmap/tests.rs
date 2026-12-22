@@ -403,7 +403,7 @@ fn a_scoped_modal_admits_bindings_scoped_to_its_owner_and_an_open_menu() -> Resu
 }
 
 #[test]
-fn a_transient_mode_hides_older_modes_and_the_default_tier() -> Result<()> {
+fn a_menu_hides_older_modes_and_the_default_tier() -> Result<()> {
     let mut map = InputMap::new();
     let default = bind(&mut map, BindingTier::Default, 'a', "", "Default", 1)?;
     bind(
@@ -428,7 +428,7 @@ fn a_transient_mode_hides_older_modes_and_the_default_tier() -> Result<()> {
     let generation = map.mode_generation();
     map.open_menu("prefix")?;
     assert_ne!(map.mode_generation(), generation);
-    assert_eq!(map.transient_mode(), Some("prefix"));
+    assert_eq!(map.menu(), Some("prefix"));
     assert_eq!(map.mode(), "prefix");
     assert_eq!(
         target(&map, "/root/editor", 'c'),
@@ -444,11 +444,11 @@ fn a_transient_mode_hides_older_modes_and_the_default_tier() -> Result<()> {
     assert_eq!(
         map.registry_status(default, &[Path::from("/root/editor")])
             .label(),
-        "blocked by transient mode prefix"
+        "blocked by menu prefix"
     );
 
     map.close_menu();
-    assert_eq!(map.transient_mode(), None);
+    assert_eq!(map.menu(), None);
     assert_eq!(
         target(&map, "/root/editor", 'b'),
         Some(BindingAction::Script(script(2)))
@@ -504,7 +504,7 @@ fn startup_restore_preserves_framework_records_and_modal_bindings() -> Result<()
     let mut map = InputMap::new();
     bind(&mut map, BindingTier::Default, 'a', "", "Before", 1)?;
     let snapshot = map.snapshot_application();
-    bind(&mut map, BindingTier::Default, 'b', "", "Transient", 2)?;
+    bind(&mut map, BindingTier::Default, 'b', "", "After", 2)?;
     bind_framework(
         &mut map,
         HELP,
@@ -1185,7 +1185,7 @@ fn regression_a_scoped_modal_names_the_mode_or_the_menu_as_the_cause() -> Result
         map.open_menu("prefix")?;
         assert_eq!(
             map.registry_status(default, &route).label(),
-            "blocked by transient mode prefix",
+            "blocked by menu prefix",
             "a scoped modal keeps the menu, which takes the next key"
         );
         map.close_menu();
@@ -1194,7 +1194,7 @@ fn regression_a_scoped_modal_names_the_mode_or_the_menu_as_the_cause() -> Result
 }
 
 #[test]
-fn a_framework_modal_suspends_the_transient_cutoff() -> Result<()> {
+fn a_framework_modal_suspends_the_menu_cutoff() -> Result<()> {
     let mut map = InputMap::new();
     register_action(&mut map, CLEAR)?;
     let allowed = bind_action(&mut map, BindingTier::Default, 'x', "", CLEAR, "Allowed")?;
@@ -1209,7 +1209,7 @@ fn a_framework_modal_suspends_the_transient_cutoff() -> Result<()> {
         map.resolve_match(&route[0], InputSpec::Key('x'.into()))
             .map(|resolved| resolved.id),
         Some(allowed),
-        "a suspended transient mode leaves the default tier reachable"
+        "a suspended menu leaves the default tier reachable"
     );
     assert_eq!(
         map.registry_status(allowed, &route),
@@ -1220,7 +1220,7 @@ fn a_framework_modal_suspends_the_transient_cutoff() -> Result<()> {
     assert!(
         map.resolve_match(&route[0], InputSpec::Key('x'.into()))
             .is_none(),
-        "without the modal, the transient mode cuts off the default tier"
+        "without the modal, the menu cuts off the default tier"
     );
     Ok(())
 }
@@ -1331,7 +1331,7 @@ fn a_mode_enters_under_a_menu_that_a_framework_modal_suspends() -> Result<()> {
     map.enter_mode("insert", ModeHolder::Root)?;
     map.set_modal_bindings(None);
     assert_eq!(map.active_modes(), vec!["go", "insert"]);
-    assert_eq!(map.transient_mode(), Some("go"), "the menu still waits");
+    assert_eq!(map.menu(), Some("go"), "the menu still waits");
     let snapshot = map.snapshot_application();
     map.clear_application();
     assert!(map.active_modes().is_empty());
@@ -1372,7 +1372,7 @@ fn a_waiting_menu_stays_the_newest_mode() -> Result<()> {
         vec!["go", "insert", "normal"],
         "a mode enters under the waiting menu"
     );
-    assert_eq!(map.transient_mode(), Some("go"));
+    assert_eq!(map.menu(), Some("go"));
     assert_eq!(map.mode(), "go");
     map.leave_mode("normal", ModeHolder::Root)?;
     assert_eq!(
@@ -1526,7 +1526,7 @@ proptest! {
             };
             prop_assert_eq!(ok, model.apply(op, &mut saved_model), "{:?}", op);
             prop_assert_eq!(map.active_modes(), model.reported());
-            prop_assert_eq!(map.transient_mode(), model.menu());
+            prop_assert_eq!(map.menu(), model.menu());
             let newest = model.reported().first().copied().unwrap_or("");
             prop_assert_eq!(map.mode(), newest);
         }

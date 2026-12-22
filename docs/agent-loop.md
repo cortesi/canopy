@@ -152,8 +152,8 @@ Observation helpers are script-visible:
   key before sending it: the examined steps and the decisive outcome. It is
   advisory; `canopy.route_trace()` reports what actually happened.
 - `canopy.send_key_checked(key, expectation)` to send a key only when the
-  analyzed route matches a widget, binding, transient, or unhandled
-  expectation. A mismatch is rejected without delivery.
+  analyzed route matches a widget, binding, menu, or unhandled expectation. A
+  mismatch is rejected without delivery.
 - `canopy.diagnostic_dump(node?)` for tree, focus, binding, and route context.
 - `canopy.script_journal()` for recent eval records.
 

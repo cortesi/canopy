@@ -378,7 +378,7 @@ const ACTION_KINDS: [&str; 4] = ["script", "command", "intent", "menu"];
 /// The binding action-kind field shared by binding records.
 fn action_field() -> declaration::Field {
     declaration::Field::new("action", declaration::Type::literals(ACTION_KINDS))
-        .doc("Kind of action the binding runs. A menu opens a transient mode.")
+        .doc("Kind of action the binding runs. `menu` opens a menu.")
 }
 
 /// Register the active-binding discovery record.
@@ -634,8 +634,8 @@ fn register_observation_info(registry: &mut DeclRegistry<'_>) {
                 .doc("Path from root to focus."),
             declaration::Field::new("active_modes", declaration::Type::String.array())
                 .doc("Active modes in resolution order."),
-            declaration::Field::new("transient_mode", declaration::Type::String.optional())
-                .doc("Transient mode that takes the next key, absent while a framework modal suspends it."),
+            declaration::Field::new("menu", declaration::Type::String.optional())
+                .doc("Open menu, which takes the next key. It is absent while a framework modal suspends it."),
             declaration::Field::new("framework_group", declaration::Type::String.optional())
                 .doc("Framework group the open modal admits."),
             declaration::Field::new(
@@ -661,15 +661,15 @@ fn register_observation_info(registry: &mut DeclRegistry<'_>) {
                 declaration::Type::literals([
                     "widget",
                     "binding",
-                    "transient",
-                    "transient_dismiss",
+                    "menu",
+                    "menu_dismiss",
                     "unhandled",
                 ]),
             ),
             declaration::Field::new("node", declaration::Type::named("NodeId").optional())
                 .doc("Required when kind is widget."),
             declaration::Field::new("binding", declaration::Type::Number.optional())
-                .doc("Required when kind is binding or transient."),
+                .doc("Required when kind is binding or menu."),
         ]),
     ));
     registry.framework_alias(declaration::Alias::new(
@@ -702,14 +702,14 @@ fn register_observation_info(registry: &mut DeclRegistry<'_>) {
                 "kind",
                 declaration::Type::literals([
                     "binding",
-                    "transient",
+                    "menu",
                     "widget",
-                    "transient_dismiss",
+                    "menu_dismiss",
                     "unhandled",
                 ]),
             ),
             declaration::Field::new("binding", declaration::Type::Number.optional())
-                .doc("Winning binding, when kind is binding or transient."),
+                .doc("Winning binding, when kind is binding or menu."),
             declaration::Field::new("node", declaration::Type::named("NodeId").optional())
                 .doc("Node where the binding acts, or the consuming widget."),
             declaration::Field::new("path", declaration::Type::String.optional())
@@ -718,7 +718,7 @@ fn register_observation_info(registry: &mut DeclRegistry<'_>) {
                 "action",
                 declaration::Type::literals(ACTION_KINDS).optional(),
             )
-            .doc("Kind of action the winning binding runs. A menu opens a transient mode."),
+            .doc("Kind of action the winning binding runs. `menu` opens a menu."),
             declaration::Field::new(
                 "phase",
                 declaration::Type::literals(["before_widget", "after_widget"]).optional(),

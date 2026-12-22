@@ -27,11 +27,11 @@ pub struct BindingSnapshot {
     pub focus_path: Path,
     /// Active non-default modes in resolution order.
     pub active_modes: Vec<String>,
-    /// Transient mode that takes the next key.
+    /// Open menu, which takes the next key.
     ///
-    /// This is the newest active mode when it is transient. It is absent
-    /// while a framework modal suspends transient modes.
-    pub transient_mode: Option<String>,
+    /// It is the newest active mode. It is absent while a framework modal
+    /// suspends menus.
+    pub menu: Option<String>,
     /// Framework group the open modal admits.
     pub framework_group: Option<FrameworkBindingGroup>,
     /// Effective key bindings, each with a route to the node where it acts.
@@ -187,7 +187,7 @@ impl Core {
                 .into_iter()
                 .map(str::to_string)
                 .collect(),
-            transient_mode: self.effective_transient_mode().map(str::to_string),
+            menu: self.open_menu_name().map(str::to_string),
             framework_group: self.input_map.active_framework_group(),
             bindings,
             mouse_bindings,
@@ -215,7 +215,7 @@ impl Core {
         };
         let mut bindings = Vec::new();
         for key in self.input_map.menu_keys(menu) {
-            // The walk matches `transient_winner`, under the probe's modes. The
+            // The walk matches `menu_winner`, under the probe's modes. The
             // open menu would take every key, so no widget would get one.
             let winner = self.route(focus).find_map(|(node, path)| {
                 self.input_map
@@ -777,7 +777,7 @@ mod tests {
     }
 
     #[test]
-    fn a_transient_mode_keeps_its_bindings_despite_widget_capture() -> Result<()> {
+    fn a_menu_keeps_its_bindings_despite_widget_capture() -> Result<()> {
         let mut core = Core::new();
         let leaf = core.create_detached(CapturingLeaf)?;
         core.attach(core.root, leaf)?;
@@ -795,7 +795,7 @@ mod tests {
 
         let snapshot = core.available_bindings(None)?;
         assert_eq!(snapshot.active_modes, ["go", "insert"]);
-        assert_eq!(snapshot.transient_mode.as_deref(), Some("go"));
+        assert_eq!(snapshot.menu.as_deref(), Some("go"));
         assert_eq!(
             snapshot
                 .bindings
@@ -803,7 +803,7 @@ mod tests {
                 .map(|binding| binding.description.clone())
                 .collect::<Vec<_>>(),
             ["Mode key"],
-            "a transient mode takes the key before the widget sees it"
+            "an open menu takes the key before the widget sees it"
         );
         Ok(())
     }

@@ -836,8 +836,8 @@ resolution order: `Framework(group)`, `Global`, `Mode(name)`, then `Default`.
 The resolver checks the framework groups that the top modal admits first, in
 the order that the modal lists them. A modal also admits every global binding,
 so a key such as help works everywhere. Without a modal, the resolver checks the
-global tier, active modes from newest to oldest, and then the default tier. A
-transient mode ends that search, so a key it does not bind resolves to nothing.
+global tier, active modes from newest to oldest, and then the default tier. An
+open menu ends that search, so a key it does not bind resolves to nothing.
 Path specificity and insertion order select a winner within one tier.
 `Setup::bind` installs a binding in any tier: a framework tier is registered
 idempotently and takes a command or an intent, and an application tier replaces
@@ -888,9 +888,8 @@ is always `before_widget`, and an explicit `after_widget` on one is an error.
 `Widget::accepts_intent` decides whether the widget consumes the key. After an
 accept, the route calls `Widget::on_intent` and stops, also when the call fails.
 A host can also call `on_intent` directly: a widget with nothing to do for the
-intent does nothing, and that is no error. In a transient mode the mode pops
-before its intent runs, and an intent without a consumer dismisses the mode the
-way an unbound key does.
+intent does nothing, and that is no error. A menu closes before its intent runs,
+and an intent without a consumer only closes the menu, as an unbound key does.
 
 `ModalOptions::new(owner, modal, focus)` describes a framework modal, which
 admits only global bindings. `ModalOptions::with_groups` admits framework
@@ -970,7 +969,7 @@ dormant, shadowed, blocked by the top modal, or unmatched.
 `KeyRouteExplanation`. Each examined step records its node, its path, whether
 the widget accepts the key, and the binding selected there as one `StepBinding`
 of id, target kind, and phase. The outcome is a `RouteOutcome`: `Binding` or
-`Transient` with a `RouteWinner`, `Widget`, `TransientDismiss`, or `Unhandled`.
+`Menu` with a `RouteWinner`, `Widget`, `MenuDismiss`, or `Unhandled`.
 A `RouteWinner` names the binding, its node and path, its target kind, and its
 phase. The explanation is exact for the current state, but it is advisory: the
 state can change before the key arrives, and routing asks each node again.
@@ -987,7 +986,7 @@ notice. Labels are snake_case, such as `before_widget_binding`.
 `Canopy::send_key_checked` analyzes the route, rejects a mismatched expectation
 before delivery, then guards each normal route step and stops before an
 unexpected consumer acts. A stopped key runs no widget and no binding, although
-it can end a transient mode. The guard never selects a target from the stored
+it can close a menu. The guard never selects a target from the stored
 analysis.
 
 One label names an input everywhere. `Mouse` writes the spec `parse_spec`
@@ -1091,14 +1090,14 @@ ancestor, and is no error. A dispatch that fails drops its queued close but
 keeps the new target, so a command calls `focus_when_admitted` after the work
 that can fail.
 
-Key routing gives a transient mode the next key before any widget sees it. It
-pops the mode, then runs the binding that the key resolved to, if there is one.
+Key routing gives an open menu the next key before any widget sees it. It
+closes the menu, then runs the binding that the key resolved to, if there is one.
 `Setup::register_mode_hook` registers a function that runs against the root
 context before a frame whenever the mode stack has changed. Root uses one to
-list the keys of a transient mode in a panel that overlays the main pane,
-leaving out a key whose command is disabled. The help modal covers that
-panel, and hides it while help is open. A framework modal suspends transient
-modes; a scoped modal keeps a menu opened inside it.
+list the keys of a menu in a panel that overlays the main pane, leaving out a
+key whose command is disabled. The help modal covers that panel, and hides it
+while help is open. A framework modal suspends menus; a scoped modal keeps a
+menu opened inside it.
 `Setup::register_notice_hook` does the same for the notice log. Root uses one
 to stack the live notices as toasts at the bottom right.
 
