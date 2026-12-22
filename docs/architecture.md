@@ -378,8 +378,8 @@ joins the same FIFO batch. It runs when the outermost dispatch completes, after
 every callback that led to it has returned. The host can then read, change, or
 remove the widget that posted. The stock widgets post every host call. These
 are a button's action, an input's change, submit, and cancel, a picker's
-accept and cancel, a list's activation, the selection of a tab, and a
-terminal's exit.
+accept and cancel, a list's activation, the selection of a tab, a move in a
+column chart, and a terminal's exit.
 
 `Context::dispatch` stays synchronous. A command that needs a result, or that
 must see its effect at once, dispatches. A notification posts.
@@ -417,7 +417,11 @@ takes `on_submit` without the value and reads the field.
 
 `Tabs` posts the index of a tab to `on_select` when a click, `Tabs::select`, or
 `Tabs::cycle` makes it active. `TabBar` posts the index of a clicked tab that is
-not active, and leaves the change to its host.
+not active, and leaves the change to its host. `ColumnChart` posts to `on_move`
+when the cursor or the hover moved. One input can move both, so the event
+carries nothing, and the host reads them from the chart. `Terminal` posts its own
+node to `on_exit`, once, in the poll that sees the process end. No input or
+command causes that event.
 
 `remove_after_dispatch` and `close_modal` remain the tools for a callback that
 ends its own subtree. A posted command borrows its target while it runs. It can

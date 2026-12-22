@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use canopy::{
     Context, EventOutcome, Register, Setup, ViewContext, Widget,
-    commands::CommandCall,
+    commands::Callback,
     derive_commands,
     error::Result,
     geom::{Line, PointI32, Rect, Size},
@@ -124,8 +124,8 @@ impl Cursor {
 /// [`ColumnChart::set_columns`], and a change of the fit clear it too. The
 /// wheel moves the cursor. Moving the cursor to the newest column turns on
 /// following: after [`ColumnChart::set_columns`], the cursor stays on the
-/// newest column. [`ColumnChart::with_on_change`] sets a call that runs after
-/// each change of the cursor or the hover by input or by a cursor command.
+/// newest column. [`ColumnChart::with_on_move`] takes each move of the cursor
+/// or the hover by input or by a cursor command.
 ///
 /// `ColumnChart` pushes the `column_chart` layer. It paints the `axis`,
 /// `label`, `reference`, and `cursor` parts, and each marker and segment in
@@ -160,8 +160,8 @@ pub struct ColumnChart {
     scale_labels: bool,
     /// Text of a scale value.
     format: Format,
-    /// Call that runs after a change of the cursor or the hover.
-    command: Option<CommandCall>,
+    /// Takes a move of the cursor or the hover.
+    on_move: Option<Callback<()>>,
 }
 
 impl Default for ColumnChart {
@@ -189,7 +189,7 @@ impl ColumnChart {
             lower_rows: LOWER_ROWS,
             scale_labels: true,
             format: Box::new(|value| format!("{value}")),
-            command: None,
+            on_move: None,
         }
     }
 
@@ -224,13 +224,22 @@ impl ColumnChart {
         self
     }
 
-    /// Sets a call that runs after each change of the cursor or the hover by
-    /// input or by a cursor command. The setters do not post it. The chart
-    /// posts the call, so it runs once the handler of the chart returns.
+    /// Posts to `callback` each time input or a cursor command moves the cursor
+    /// or the hover.
+    ///
+    /// The event carries nothing: the owner reads [`ColumnChart::cursor`] and
+    /// [`ColumnChart::hover`], which one input can move together. The methods
+    /// that set the columns, the fit, the cursor, or the hover for the owner
+    /// post nothing.
     #[must_use]
-    pub fn with_on_change(mut self, call: CommandCall) -> Self {
-        self.command = Some(call);
+    pub fn with_on_move(mut self, callback: Callback<()>) -> Self {
+        self.set_on_move(callback);
         self
+    }
+
+    /// Replaces what [`ColumnChart::with_on_move`] sets.
+    pub fn set_on_move(&mut self, callback: Callback<()>) {
+        self.on_move = Some(callback);
     }
 
     /// Fits every column to the width, or shows one column a cell and
@@ -415,18 +424,17 @@ impl ColumnChart {
         let before = (self.cursor(), self.hover);
         self.set_cursor(Some(column));
         self.hover = None;
-        self.changed(ctx, before)
+        self.moved(ctx, before)
     }
 
-    /// Posts the command when the cursor or the hover changed from `before`.
-    fn changed(&self, ctx: &mut dyn Context, before: (Option<usize>, Option<usize>)) -> Result<()> {
-        if before == (self.cursor(), self.hover) {
-            return Ok(());
+    /// Tells the owner when the cursor or the hover moved from `before`.
+    fn moved(&self, ctx: &mut dyn Context, before: (Option<usize>, Option<usize>)) -> Result<()> {
+        if let Some(callback) = &self.on_move
+            && before != (self.cursor(), self.hover)
+        {
+            ctx.post(&callback.call(()))?;
         }
-        match &self.command {
-            Some(call) => ctx.post(call),
-            None => Ok(()),
-        }
+        Ok(())
     }
 
     /// Returns the width of the gutter for `width` columns of cells: the
@@ -761,7 +769,7 @@ impl Widget for ColumnChart {
             }
             _ => return Ok(EventOutcome::Ignore),
         }
-        self.changed(ctx, before)?;
+        self.moved(ctx, before)?;
         Ok(EventOutcome::Handle)
     }
 }
@@ -769,7 +777,6 @@ impl Widget for ColumnChart {
 #[cfg(test)]
 mod tests {
     use canopy::{
-        commands::CommandTarget,
         geom::{Point, PointI32},
         input::key,
         layout::LayoutOverride,
@@ -786,20 +793,28 @@ mod tests {
     /// Color of segment `b`.
     const B: Color = Color::Rgb { r: 0, g: 200, b: 0 };
 
-    /// Root that mounts a chart and counts the changes that it posts.
+    /// Root that mounts a chart and counts the moves that it posts.
     struct Owner {
         /// The chart to mount.
         chart: Option<ColumnChart>,
-        /// Changes posted so far.
-        changes: usize,
+        /// Moves posted so far.
+        moves: usize,
+        /// Moves that a later callback took.
+        later: usize,
     }
 
     #[derive_commands]
     impl Owner {
-        /// Counts one change of the cursor or the hover.
+        /// Counts one move of the cursor or the hover.
         #[command]
         fn moved(&mut self) {
-            self.changes += 1;
+            self.moves += 1;
+        }
+
+        /// Counts one move that a later callback takes.
+        #[command]
+        fn moved_later(&mut self) {
+            self.later += 1;
         }
     }
 
@@ -813,12 +828,11 @@ mod tests {
         }
 
         fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
-            let owner = CommandTarget::Exact(c.node_id());
             let chart = self
                 .chart
                 .take()
                 .expect("chart")
-                .with_on_change(Self::spec_moved().call().with_target(owner));
+                .with_on_move(Self::callback_moved(c));
             let chart = c.add_child(c.node_id(), chart)?;
             c.set_layout_override(chart, LayoutOverride::fill())
         }
@@ -836,7 +850,8 @@ mod tests {
     fn harness(chart: ColumnChart, width: u32, height: u32) -> Result<Harness> {
         let mut harness = Harness::builder(Owner {
             chart: Some(chart),
-            changes: 0,
+            moves: 0,
+            later: 0,
         })
         .register::<Owner>()
         .size(width, height)
@@ -861,9 +876,9 @@ mod tests {
         Ok(result)
     }
 
-    /// Returns the changes that the chart posted.
-    fn changes(harness: &mut Harness) -> usize {
-        harness.with_root_widget(|owner: &mut Owner| owner.changes)
+    /// Returns the moves that the chart posted.
+    fn moves(harness: &mut Harness) -> usize {
+        harness.with_root_widget(|owner: &mut Owner| owner.moves)
     }
 
     /// Returns the rows on screen, without trailing spaces.
@@ -1183,11 +1198,7 @@ mod tests {
             Ok(())
         })?;
         harness.render()?;
-        assert_eq!(
-            changes(&mut harness),
-            5,
-            "the moves that changed the cursor"
-        );
+        assert_eq!(moves(&mut harness), 5, "the moves that changed the cursor");
         Ok(())
     }
 
@@ -1202,7 +1213,59 @@ mod tests {
         mouse(&mut harness, mouse::Action::Moved, 4, 2)?;
         harness.render()?;
         assert_eq!(screen(&harness)[3], "─▲──△─");
-        assert_eq!(changes(&mut harness), 1);
+        assert_eq!(moves(&mut harness), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn input_posts_each_move_and_the_owner_s_own_changes_post_none() -> Result<()> {
+        let mut harness = harness(ColumnChart::new().with_scale_labels(false), 8, 6)?;
+        let own_changes = |chart: &mut ColumnChart| {
+            chart.set_columns(bars(8), Scale::linear(8.0), Scale::linear(8.0));
+            chart.set_cursor(Some(5));
+            chart.set_fit(!chart.fit());
+            chart.clear_hover();
+        };
+        chart(&mut harness, |chart, _| {
+            own_changes(chart);
+            Ok(())
+        })?;
+        assert_eq!(moves(&mut harness), 0);
+
+        mouse(&mut harness, mouse::Action::Moved, 3, 1)?;
+        assert_eq!(moves(&mut harness), 1, "the hover appears");
+        mouse(&mut harness, mouse::Action::Moved, 3, 2)?;
+        assert_eq!(moves(&mut harness), 1, "it stays on its column");
+        mouse(&mut harness, mouse::Action::ScrollUp, 3, 2)?;
+        assert_eq!(
+            moves(&mut harness),
+            2,
+            "one move for the cursor and the hover"
+        );
+        mouse(&mut harness, mouse::Action::Down, 4, 2)?;
+        assert_eq!(
+            moves(&mut harness),
+            2,
+            "a click on the cursor moves nothing"
+        );
+        mouse(&mut harness, mouse::Action::Down, 1, 2)?;
+        assert_eq!(moves(&mut harness), 3);
+        chart(&mut harness, |chart, _| {
+            own_changes(chart);
+            Ok(())
+        })?;
+        assert_eq!(moves(&mut harness), 3);
+
+        harness.with_root_widget_context(|_: &mut Owner, ctx| {
+            let later = Owner::callback_moved_later(ctx);
+            ctx.with_unique_descendant(|chart: &mut ColumnChart, _| {
+                chart.set_on_move(later);
+                Ok(())
+            })
+        })?;
+        chart(&mut harness, |chart, ctx| chart.cursor_first(ctx))?;
+        let posted = harness.with_root_widget(|owner: &mut Owner| (owner.moves, owner.later));
+        assert_eq!(posted, (3, 1), "a set callback replaces the one before it");
         Ok(())
     }
 
@@ -1456,7 +1519,7 @@ mod tests {
             assert_eq!(chart.cursor(), Some(1));
             Ok(())
         })?;
-        assert_eq!(changes(&mut harness), 1, "only cursor_to posted a move");
+        assert_eq!(moves(&mut harness), 1, "only cursor_to posted a move");
         Ok(())
     }
 
@@ -1490,13 +1553,13 @@ mod tests {
             Ok(())
         })?;
         mouse(&mut harness, mouse::Action::Moved, 1, 1)?;
-        let before = changes(&mut harness);
+        let before = moves(&mut harness);
         chart(&mut harness, |chart, ctx| chart.cursor_to(ctx, 2))?;
         let (cursor, hover) = harness
             .with_unique(|chart: &mut ColumnChart, _| Ok((chart.cursor(), chart.hover())))?;
         assert_eq!((cursor, hover), (Some(2), None));
         assert_eq!(
-            changes(&mut harness),
+            moves(&mut harness),
             before + 1,
             "the move posts the command"
         );

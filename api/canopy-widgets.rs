@@ -673,8 +673,8 @@ pub enum Closing {
 /// [`ColumnChart::set_columns`], and a change of the fit clear it too. The
 /// wheel moves the cursor. Moving the cursor to the newest column turns on
 /// following: after [`ColumnChart::set_columns`], the cursor stays on the
-/// newest column. [`ColumnChart::with_on_change`] sets a call that runs after
-/// each change of the cursor or the hover by input or by a cursor command.
+/// newest column. [`ColumnChart::with_on_move`] takes each move of the cursor
+/// or the hover by input or by a cursor command.
 ///
 /// `ColumnChart` pushes the `column_chart` layer. It paints the `axis`,
 /// `label`, `reference`, and `cursor` parts, and each marker and segment in
@@ -799,6 +799,9 @@ impl ColumnChart {
     /// Sets the rows below the axis. Zero rows leave only the upper stacks.
     pub fn set_lower_rows(&mut self, rows: u32);
 
+    /// Replaces what [`ColumnChart::with_on_move`] sets.
+    pub fn set_on_move(&mut self, callback: Callback<()>);
+
     /// Shows or hides the scale in the gutter.
     pub fn set_scale_labels(&mut self, shown: bool);
 
@@ -810,11 +813,15 @@ impl ColumnChart {
     #[must_use]
     pub fn with_lower_rows(self, rows: u32) -> Self;
 
-    /// Sets a call that runs after each change of the cursor or the hover by
-    /// input or by a cursor command. The setters do not post it. The chart
-    /// posts the call, so it runs once the handler of the chart returns.
+    /// Posts to `callback` each time input or a cursor command moves the cursor
+    /// or the hover.
+    ///
+    /// The event carries nothing: the owner reads [`ColumnChart::cursor`] and
+    /// [`ColumnChart::hover`], which one input can move together. The methods
+    /// that set the columns, the fit, the cursor, or the hover for the owner
+    /// post nothing.
     #[must_use]
-    pub fn with_on_change(self, call: CommandCall) -> Self;
+    pub fn with_on_move(self, callback: Callback<()>) -> Self;
 
     /// Shows or hides the scale in the gutter.
     #[must_use]
@@ -4801,6 +4808,13 @@ impl Terminal {
     /// prompt, a process that has exited, and a terminal without a session
     /// report false.
     pub fn runs_program(&self) -> bool;
+
+    /// Replace what [`TerminalConfig::with_on_exit`] sets.
+    ///
+    /// A terminal reports the exit in a poll, once. One that has reported it
+    /// posts nothing to a callback set later, and [`Terminal::exited`] tells
+    /// the host that the process is gone.
+    pub fn set_on_exit(&mut self, callback: Callback<NodeId>);
 }
 
 impl Widget for Terminal {}
@@ -7361,15 +7375,14 @@ pub mod terminal {
         #[must_use]
         pub fn with_env(self, key: impl Into<String>, value: impl Into<String>) -> Self;
 
-        /// Post `call` once when the process exits, with the terminal's node
-        /// appended as the last argument (or as `node` among named ones).
+        /// Post the terminal's node to `callback`, once, when the process exits.
         ///
         /// The terminal already watches its process, so a host learns of the exit
         /// here rather than by polling [`Terminal::exited`]. The terminal posts the
         /// call with `Context::post`, so it runs once the terminal's poll has
         /// returned, and the host may remove the terminal.
         #[must_use]
-        pub fn with_on_exit(self, call: CommandCall) -> Self;
+        pub fn with_on_exit(self, callback: Callback<NodeId>) -> Self;
 
         /// Configure the command argv to run instead of the default shell.
         #[must_use]

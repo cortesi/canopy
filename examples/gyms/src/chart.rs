@@ -25,7 +25,7 @@ use std::{collections::VecDeque, f64::consts::TAU, time::Duration};
 
 use canopy::{
     CanopyBuilder, Context, NodeId, Register, Setup, TypedId, ViewContext, Widget,
-    commands::CommandTarget,
+    commands::Callback,
     derive_commands,
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
@@ -454,7 +454,7 @@ impl ChartGym {
     }
 
     /// Describe the attempt under the cursor or the hover of the column
-    /// chart, which posts this after each move.
+    /// chart, which posts each move to this.
     #[command]
     pub fn timeline_moved(&self, c: &mut dyn Context) -> Result<()> {
         self.inspect(c)
@@ -761,16 +761,13 @@ impl ChartGym {
     }
 
     /// Adds the column chart page below `page` and returns its chart and its
-    /// inspector line. The chart posts its moves to the gym at `gym`.
+    /// inspector line. The chart posts its moves to `moved`.
     fn columns_page(
         c: &mut dyn Context,
         page: NodeId,
-        gym: NodeId,
+        moved: Callback<()>,
     ) -> Result<(TypedId<ColumnChart>, TypedId<Text>)> {
         heading(c, page, "column chart: input above the axis, output below")?;
-        let moved = Self::spec_timeline_moved()
-            .call()
-            .with_target(CommandTarget::Exact(gym));
         let chart = ColumnChart::new()
             .with_format(|value| {
                 if value <= 0.0 {
@@ -779,7 +776,7 @@ impl ChartGym {
                 let (number, unit) = compact(value * 1_000.0);
                 format!("{number}{}", unit.to_lowercase())
             })
-            .with_on_change(moved);
+            .with_on_move(moved);
         let chart = c.add_child(page, chart)?;
         let rows = LayoutOverride::new()
             .flex_horizontal(1)
@@ -900,7 +897,8 @@ impl Widget for ChartGym {
         let columns = c.add_child(columns, page("columns"))?;
         let page = Self::widgets_page(c, widgets.into())?;
         let clock = Self::text_page(c, text.into())?;
-        let (timeline, inspector) = Self::columns_page(c, columns.into(), node)?;
+        let moved = Self::callback_timeline_moved(c);
+        let (timeline, inspector) = Self::columns_page(c, columns.into(), moved)?;
         let [tokens, cache, output, context] = page.tiles;
         self.nodes = Some(Nodes {
             title,

@@ -7,8 +7,8 @@ use std::{
 };
 
 use canopy::{
-    Context, EventOutcome, ViewContext, Widget,
-    commands::CommandCall,
+    Context, EventOutcome, NodeId, ViewContext, Widget,
+    commands::Callback,
     error::{Error, Result},
     geom,
     geom::Size,
@@ -116,8 +116,8 @@ pub struct TerminalConfig {
     /// Variables set in the terminal process's environment, over those it
     /// inherits.
     env: Vec<(String, String)>,
-    /// Call posted once when the process exits.
-    on_exit: Option<CommandCall>,
+    /// Takes the terminal's node, once, when the process exits.
+    on_exit: Option<Callback<NodeId>>,
 }
 
 impl TerminalConfig {
@@ -153,16 +153,15 @@ impl TerminalConfig {
         self
     }
 
-    /// Post `call` once when the process exits, with the terminal's node
-    /// appended as the last argument (or as `node` among named ones).
+    /// Post the terminal's node to `callback`, once, when the process exits.
     ///
     /// The terminal already watches its process, so a host learns of the exit
     /// here rather than by polling [`Terminal::exited`]. The terminal posts the
     /// call with `Context::post`, so it runs once the terminal's poll has
     /// returned, and the host may remove the terminal.
     #[must_use]
-    pub fn with_on_exit(mut self, call: CommandCall) -> Self {
-        self.on_exit = Some(call);
+    pub fn with_on_exit(mut self, callback: Callback<NodeId>) -> Self {
+        self.on_exit = Some(callback);
         self
     }
 }
@@ -322,6 +321,15 @@ impl Terminal {
         }
     }
 
+    /// Replace what [`TerminalConfig::with_on_exit`] sets.
+    ///
+    /// A terminal reports the exit in a poll, once. One that has reported it
+    /// posts nothing to a callback set later, and [`Terminal::exited`] tells
+    /// the host that the process is gone.
+    pub fn set_on_exit(&mut self, callback: Callback<NodeId>) {
+        self.config.on_exit = Some(callback);
+    }
+
     /// Return whether the terminal's process has exited.
     ///
     /// A terminal without a session, before it mounts, reports false.
@@ -376,9 +384,9 @@ impl Terminal {
         self.life.session_mut()
     }
 
-    /// Return the exit call when this observation is the first to see the
-    /// process exited, so that the caller posts it once.
-    fn observe_exit(&mut self) -> Option<CommandCall> {
+    /// Return the callback for the exit when this observation is the first to
+    /// see the process exited, so that the caller posts to it once.
+    fn observe_exit(&mut self) -> Option<Callback<NodeId>> {
         if self.life.report_exit() {
             self.config.on_exit.clone()
         } else {
@@ -760,8 +768,8 @@ impl Widget for Terminal {
     }
 
     fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {
-        if let Some(call) = self.observe_exit() {
-            ctx.post(&call.with_arg("node", ctx.node_id()))?;
+        if let Some(callback) = self.observe_exit() {
+            ctx.post(&callback.call(ctx.node_id()))?;
         }
         if matches!(self.life, Life::Exited(_)) {
             self.wake.update(|wake| wake.armed = true);
@@ -1547,31 +1555,46 @@ mod tests {
     /// Records the terminal that told it its process ended.
     #[derive(Default)]
     struct ExitHost {
+        /// Whether the host replaces its callback once it has mounted the
+        /// terminal.
+        replaces: bool,
         /// Terminals whose exit call ran.
-        exited: Vec<canopy::NodeId>,
+        exited: Vec<NodeId>,
+        /// Terminals whose exit a later callback took.
+        later: Vec<NodeId>,
     }
 
     #[canopy::derive_commands]
     impl ExitHost {
         /// Record an exit.
         #[command]
-        fn ended(&mut self, _c: &mut dyn Context, node: canopy::NodeId) {
+        fn ended(&mut self, _c: &mut dyn Context, node: NodeId) {
             self.exited.push(node);
+        }
+
+        /// Record an exit that a later callback takes.
+        #[command]
+        fn ended_later(&mut self, terminal: NodeId) {
+            self.later.push(terminal);
         }
     }
 
     impl Widget for ExitHost {
         fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
-            use canopy::commands::CommandTarget;
-            let owner = CommandTarget::Exact(c.node_id());
-            c.add_child(
+            let terminal = c.add_child(
                 c.node_id(),
                 Terminal::new(
                     TerminalConfig::new()
                         .with_program(["sh", "-c", "exit 0"])
-                        .with_on_exit(Self::spec_ended().call().with_target(owner)),
+                        .with_on_exit(Self::callback_ended(c)),
                 ),
             )?;
+            if self.replaces {
+                let later = Self::callback_ended_later(c);
+                c.update(terminal, |terminal: &mut Terminal| {
+                    terminal.set_on_exit(later);
+                })?;
+            }
             Ok(())
         }
     }
@@ -1595,21 +1618,43 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn a_set_exit_callback_replaces_the_one_of_the_configuration() -> Result<()> {
+        use canopy::testing::harness::Harness;
+        let mut harness = Harness::builder(ExitHost {
+            replaces: true,
+            ..ExitHost::default()
+        })
+        .configure(|setup| setup.add_commands::<ExitHost>())
+        .size(20, 5)
+        .build()?;
+        harness.wait_until(Duration::from_secs(10), |harness| {
+            Ok(harness.with_root_widget(|host: &mut ExitHost| {
+                !(host.exited.is_empty() && host.later.is_empty())
+            }))
+        })?;
+        let (exited, later) = harness
+            .with_root_widget(|host: &mut ExitHost| (host.exited.clone(), host.later.clone()));
+        assert_eq!(later, harness.find_nodes("**/terminal")?);
+        assert!(exited.is_empty(), "{exited:?}");
+        Ok(())
+    }
+
     /// Removes each terminal whose exit call reaches it, as a host that reaps
     /// its terminals does.
     #[derive(Default)]
     struct ReapHost {
         /// The terminal the host mounted.
-        terminal: Option<canopy::NodeId>,
+        terminal: Option<NodeId>,
         /// Terminals whose exit call ran, and whether each was removed.
-        reaped: Vec<(canopy::NodeId, bool)>,
+        reaped: Vec<(NodeId, bool)>,
     }
 
     #[canopy::derive_commands]
     impl ReapHost {
         /// Remove the terminal that ended.
         #[command]
-        fn ended(&mut self, c: &mut dyn Context, node: canopy::NodeId) -> Result<()> {
+        fn ended(&mut self, c: &mut dyn Context, node: NodeId) -> Result<()> {
             let removed = c.remove_subtree(node).is_ok();
             self.reaped.push((node, removed));
             Ok(())
@@ -1618,15 +1663,13 @@ mod tests {
 
     impl Widget for ReapHost {
         fn on_mount(&mut self, c: &mut dyn Context) -> Result<()> {
-            use canopy::commands::CommandTarget;
-            let owner = CommandTarget::Exact(c.node_id());
             self.terminal = Some(
                 c.add_child(
                     c.node_id(),
                     Terminal::new(
                         TerminalConfig::new()
                             .with_program(["sh", "-c", "exit 0"])
-                            .with_on_exit(Self::spec_ended().call().with_target(owner)),
+                            .with_on_exit(Self::callback_ended(c)),
                     ),
                 )?
                 .into(),
