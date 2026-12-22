@@ -377,19 +377,20 @@ impl SurfaceState {
     }
 
     /// Hold nothing of the last document, as when another replaces it, and
-    /// follow the new one as `follow` says. The view rests, and a queued
-    /// search reveal stays, as the query does.
+    /// follow the new one as `follow` says. The view keeps its width, its wake,
+    /// and the mode it rests in, and a queued search reveal stays, as the query
+    /// does.
     pub fn clear_document(&mut self, follow: Follow) {
-        self.presentation = None;
-        self.document = None;
-        self.overlays = PaintOverlays::default();
-        self.rest(self.resting);
-        self.marked = None;
-        self.pending = Pending::None;
-        self.cursor_scroll = None;
-        self.pending_open = None;
-        self.follow = follow;
-        self.navigation = self.navigation.wrapping_add(1);
+        *self = Self {
+            interaction: Interaction::resting(self.resting),
+            follow,
+            navigation: self.navigation.wrapping_add(1),
+            width: self.width,
+            wake: self.wake.take(),
+            search_reveal: self.search_reveal,
+            resting: self.resting,
+            ..Self::default()
+        };
     }
 
     /// Whether a left-button press, and the drag it may start, lasts.
@@ -1959,6 +1960,9 @@ mod tests {
             state.pending_open = Some(1);
             state.cursor_scroll = Some(CursorScroll::Reveal);
             state.search_reveal = true;
+            state.reveal = Some(Rect::new(0, 1, 1, 1));
+            state.preferred_column = Some(1);
+            state.width = 40;
             state.ask_mark(PendingMark {
                 epoch: 1,
                 byte: 0,
@@ -1974,6 +1978,9 @@ mod tests {
             assert_eq!(state.pending(), &Pending::None);
             assert_eq!(state.pending_open, None);
             assert_eq!(state.cursor_scroll, None);
+            assert_eq!(state.reveal, None);
+            assert_eq!(state.preferred_column, None);
+            assert_eq!(state.width, 40, "the view keeps its width");
             assert_eq!(state.follow, follow);
             assert_eq!(state.navigation, navigation + 1);
             assert!(state.search_reveal, "the query outlives the document");
