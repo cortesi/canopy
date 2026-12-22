@@ -128,6 +128,9 @@ pub struct TermHost {
     client: Arc<Client<()>>,
     /// The last frame marker issued.
     marks: u64,
+    /// The input count that the app reaches with the last keys sent, until it
+    /// has taken them.
+    awaited_input: Option<u64>,
     /// The temporary directory that holds the sockets of a started app.
     _sockets: Option<TempDir>,
 }
@@ -177,6 +180,7 @@ impl TermHost {
                 socket,
                 client: Arc::new(client),
                 marks: 0,
+                awaited_input: None,
                 _sockets: None,
             }),
             Err(error) => {
@@ -219,21 +223,34 @@ impl TermHost {
     }
 
     /// Press `keys`, and wait until the app has taken every one.
-    async fn press(&self, keys: Vec<Key>) -> Result<()> {
+    async fn press(&mut self, keys: Vec<Key>) -> Result<()> {
+        // A caller that dropped an earlier press may have left keys on their
+        // way, which would count as these.
+        self.await_input().await?;
         let sent = keys.len() as u64;
-        let before = self.input_count().await?;
-        self.handle()
-            .keys(keys)
+        let target = self.input_count().await? + sent;
+        self.awaited_input = Some(target);
+        if let Err(error) = self.handle().keys(keys).await {
+            self.awaited_input = None;
+            bail!("{error}");
+        }
+        self.await_input().await
+    }
+
+    /// Wait until the app has taken the last keys sent.
+    async fn await_input(&mut self) -> Result<()> {
+        let Some(target) = self.awaited_input else {
+            return Ok(());
+        };
+        let taken = self
+            .eval(&format!(
+                "canopy.wait_for(function() return canopy.input_count() >= {target} end, {})",
+                ACK_TIMEOUT.as_millis()
+            ))
             .await
-            .map_err(|error| anyhow!("{error}"))?;
-        let target = before + sent;
-        self.eval(&format!(
-            "canopy.wait_for(function() return canopy.input_count() >= {target} end, {})",
-            ACK_TIMEOUT.as_millis()
-        ))
-        .await
-        .context("waiting for the app to take the keys")?;
-        Ok(())
+            .context("waiting for the app to take the keys");
+        self.awaited_input = None;
+        taken.map(drop)
     }
 
     /// Return how many input events the app has taken.
@@ -435,7 +452,104 @@ fn terminal_request(command: &TermCommand, size: ScreenSize) -> HeadlessRequest 
 
 #[cfg(test)]
 mod tests {
+    use canopy_mcp::{ExecutionMetadata, ScriptTiming};
+    use tmcp::{Server, ToolError, ToolResult, mcp_server, schema::CallToolResult};
+    use tokio::{
+        io::{duplex, split},
+        sync::{mpsc, oneshot},
+    };
+
     use super::*;
+
+    /// A script that an app received, and where its value goes.
+    type Eval = (String, oneshot::Sender<JsonValue>);
+
+    /// An app whose test answers each script.
+    #[derive(Clone)]
+    struct ScriptedApp(mpsc::UnboundedSender<Eval>);
+
+    #[mcp_server]
+    impl ScriptedApp {
+        #[tool]
+        async fn script_eval(&self, request: ScriptEvalRequest) -> ToolResult<CallToolResult> {
+            let (reply, value) = oneshot::channel();
+            self.0
+                .send((request.source, reply))
+                .map_err(|error| ToolError::new(error.to_string()))?;
+            let value = value
+                .await
+                .map_err(|error| ToolError::new(error.to_string()))?;
+            Ok(EvalReport {
+                metadata: ExecutionMetadata::default(),
+                outcome: Ok(value),
+                logs: Vec::new(),
+                assertions: Vec::new(),
+                diagnostics: Vec::new(),
+                timing: ScriptTiming::default(),
+            }
+            .to_tool_result())
+        }
+    }
+
+    /// Host `cat` in a terminal, with an automation session whose scripts the
+    /// test answers.
+    async fn scripted_host() -> Result<(TermHost, mpsc::UnboundedReceiver<Eval>)> {
+        let (evals, received) = mpsc::unbounded_channel();
+        let app = ScriptedApp(evals);
+        let (host_stream, app_stream) = duplex(8192);
+        let (reader, writer) = split(app_stream);
+        tokio::spawn(Server::new(move || app.clone()).serve_stream(reader, writer));
+        let (reader, writer) = split(host_stream);
+        let mut client = Client::new(CLIENT_NAME, CLIENT_VERSION);
+        client.connect_stream(reader, writer).await?;
+        let request = terminal_request(&TermCommand::new("cat"), ScreenSize::default());
+        let terminal = HeadlessTerminal::spawn(request).map_err(|error| anyhow!("{error}"))?;
+        let host = TermHost {
+            terminal,
+            socket: PathBuf::new(),
+            client: Arc::new(client),
+            marks: 0,
+            awaited_input: None,
+            _sockets: None,
+        };
+        Ok((host, received))
+    }
+
+    /// Expect a script that contains `source`, and answer it with `value`.
+    async fn answer(
+        evals: &mut mpsc::UnboundedReceiver<Eval>,
+        source: &str,
+        value: JsonValue,
+    ) -> Result<()> {
+        let (received, reply) = evals.recv().await.context("the host runs a script")?;
+        assert!(
+            received.contains(source),
+            "expected {source:?} in {received:?}"
+        );
+        drop(reply.send(value));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn regression_keys_wait_for_the_keys_of_a_dropped_call() -> Result<()> {
+        const COUNT: &str = "return canopy.input_count()";
+        let (mut host, mut evals) = scripted_host().await?;
+        tokio::select! {
+            pressed = host.keys(&["esc"]) => panic!("the app took no key: {pressed:?}"),
+            waiting = async {
+                answer(&mut evals, COUNT, 0.into()).await?;
+                // The app is busy, and has yet to take the key.
+                evals.recv().await.context("the host waits for the key")
+            } => assert!(waiting?.0.contains(">= 1")),
+        }
+        let app = async {
+            answer(&mut evals, ">= 1", true.into()).await?;
+            answer(&mut evals, COUNT, 1.into()).await?;
+            answer(&mut evals, ">= 2", true.into()).await
+        };
+        tokio::try_join!(host.keys(&["j"]), app)?;
+        Ok(())
+    }
 
     #[test]
     fn input_mixes_keys_and_typed_text() {
