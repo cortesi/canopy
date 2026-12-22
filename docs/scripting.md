@@ -378,7 +378,8 @@ A menu binding's action kind is `menu`, so help and the mode panel mark it
 with `...` after its description: a key that leads to another choice reads
 apart from a key that acts, and a description never spells the marker itself.
 `canopy.bindings()` reports a menu with `action = "menu"` and the mode it opens
-in `menu`, and `canopy.available_bindings()` reports the same field.
+in `menu`. The binding records of `canopy.available_bindings()` have the same
+field, and the `menu` of the snapshot itself is the menu that is open now.
 
 `canopy.menu_bindings(menu)` returns the keys that a menu would offer from the
 focus if it opened now, as its panel would list them. A menu that could not
