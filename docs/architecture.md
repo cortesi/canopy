@@ -98,7 +98,9 @@ new context query or mutation replaces or
 generalizes an existing one, in the node-addressed form: it takes the node it
 acts on rather than acting on the calling node alone. The generated captures
 in `api/` record the surface, and every public API change is reviewed as a
-diff of those captures.
+diff of those captures. One part is missing from them: the capture tool leaves
+out the methods of `dyn Context` and `dyn ViewContext`, so review a change of
+those in `crates/canopy/src/core/context.rs`.
 
 `EvalTicket::completion` exposes `futures::channel::oneshot::Receiver`
 directly. Evaluation completion is a single-consumer event with that receiver's
