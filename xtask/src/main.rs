@@ -162,10 +162,15 @@ fn run_smoke(workspace_root: &Path) -> bool {
             .display()
             .to_string();
         println!("Suite {label}");
-        if !run_cargo_command(
-            &suite,
-            &["run", "--quiet", "-p", "canopyctl", "--", "smoke"],
-        ) {
+        // The app starts through `cargo run`, and a cold build of it can
+        // outlast the time that canopyctl waits for its first answer.
+        let built = run_cargo_command(&suite, &["build", "--quiet"]);
+        if !built
+            || !run_cargo_command(
+                &suite,
+                &["run", "--quiet", "-p", "canopyctl", "--", "smoke"],
+            )
+        {
             return false;
         }
     }
