@@ -2,9 +2,10 @@
 //!
 //! Each row names one action: its key, a label, and a value at the right,
 //! such as a setting's current state. In a selectable menu, the arrows, `j`
-//! and `k`, the page keys, and Home and End move the selection, Enter or Space
-//! activates the selected row, a row's key activates that row, and Esc or `q`
-//! closes. A click selects a row, and a click on the selected row activates it.
+//! and `k`, the page keys, Home and `g`, and End and `G` move the selection,
+//! Enter or Space activates the selected row, any other key of a row activates
+//! that row, and Esc or `q` closes. A click selects a row, and a click on the
+//! selected row activates it.
 //! A menu without selection only lists its rows, as the help of a menu of keys
 //! does while that menu waits for its key.
 //!

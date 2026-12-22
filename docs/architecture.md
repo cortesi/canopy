@@ -23,7 +23,7 @@ and `rgb!`. Everything else lives in the module that owns its concept:
 
 | Module | Holds |
 | --- | --- |
-| `canopy::input` | Events (`Event`, `key`, `mouse`), `InputSpec`, bindings and their tiers, intents (`Intent`, `IntentName`, and the built-in `NavIntent`s), binding targets for key lookup (`BindingTarget`), modals and their framework groups, an owner's record of its modal (`ModalSession`), binding discovery, route analysis, and the route trace |
+| `canopy::input` | Events (`Event`, `key`, `mouse`), `InputSpec`, bindings and their tiers, tables of framework keys (`KeyTable`), intents (`Intent`, `IntentName`, and the built-in `NavIntent`s), binding targets for key lookup (`BindingTarget`), modals and their framework groups, an owner's record of its modal (`ModalSession`), binding discovery, route analysis, and the route trace |
 | `canopy::tree` | `ChildSlot`, `NodeIdentity`, `FocusDirection`, `FocusScope` |
 | `canopy::layout` | Layout, `View`, scrolling (`ScrollOp`, `ScrollDirection`, `ScrollAxis`, `ScrollMark`), and `RevealAlign` |
 | `canopy::render` | `Render` (including `Render::spans` and `Render::spans_over`), `RenderBackend`, `NopBackend`, `TermBuf`, `Cell`, `RenderLimits`, and `cursor` |
