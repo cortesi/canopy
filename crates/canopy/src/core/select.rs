@@ -2,10 +2,12 @@
 //!
 //! The registry ranks candidates. An intent candidate is eligible only
 //! when the node's widget accepts the intent in its current state, and a
-//! command candidate only when its command has a target that shows. A key that
-//! no early binding takes is the widget's when it accepts the key. Routing,
-//! route explanation, help, checked dispatch, and diagnostics all decide
-//! through this module, so they cannot disagree about the winner.
+//! command candidate only when its command has a target that shows. A
+//! navigation intent that the widget declines scrolls the view, but not with a
+//! key that the widget takes itself. A key that no early binding takes is the
+//! widget's when it accepts the key. Routing, route explanation, help, checked
+//! dispatch, and diagnostics all decide through this module, so they cannot
+//! disagree about the winner.
 
 use crate::{
     NodeId,
@@ -48,22 +50,35 @@ impl Core {
         input: InputSpec,
         focus: NodeId,
     ) -> Option<&BindingRecord> {
+        let key = self.widget_key(input);
         self.input_map
             .candidates(path, input)
             .into_iter()
             .map(|candidate| candidate.record)
-            .find(|record| self.binding_eligible(record, node, focus))
+            .find(|record| self.binding_eligible(record, node, key, focus))
     }
 
-    /// Return whether a candidate bound at `node` can act now.
+    /// Return the key that `input` gives to a widget when no binding takes it
+    /// first. A mouse event gives none, and neither does a key while a menu
+    /// waits for it.
+    pub(crate) fn widget_key(&self, input: InputSpec) -> Option<Key> {
+        match input {
+            InputSpec::Key(key) if self.effective_transient_mode().is_none() => Some(key),
+            InputSpec::Key(_) | InputSpec::Mouse(_) => None,
+        }
+    }
+
+    /// Return whether a candidate bound at `node` can act now. `key` is the
+    /// input's [`Core::widget_key`].
     pub(crate) fn binding_eligible(
         &self,
         record: &BindingRecord,
         node: NodeId,
+        key: Option<Key>,
         focus: NodeId,
     ) -> bool {
         match &record.action {
-            BindingAction::Intent(intent) => self.node_accepts_intent(node, *intent, focus),
+            BindingAction::Intent(intent) => self.node_accepts_intent(node, *intent, key, focus),
             BindingAction::Command(call) => self.command_has_target(call, node),
             BindingAction::Script(_) | BindingAction::Menu(_) => true,
         }
@@ -123,13 +138,24 @@ impl Core {
     /// Return whether `node` consumes `intent` on `focus`'s route: its widget
     /// accepts it, or its view scrolls with a navigation intent.
     ///
+    /// An intent comes before the raw key, so the view scrolls only when the
+    /// widget would decline `key`, the [`Core::widget_key`] of the input. A
+    /// letter then stays text in a field whose view can move.
+    ///
     /// A widget that cannot be read declines, so it never becomes the consumer
     /// of an intent.
-    pub(crate) fn node_accepts_intent(&self, node: NodeId, intent: Intent, focus: NodeId) -> bool {
+    pub(crate) fn node_accepts_intent(
+        &self,
+        node: NodeId,
+        intent: Intent,
+        key: Option<Key>,
+        focus: NodeId,
+    ) -> bool {
         self.widget_accepts_intent(node, intent, focus)
             || intent.nav().is_some_and(|nav| {
                 self.nav_scroll(self.nav_scroll_target(node, nav, focus), nav)
                     .is_some()
+                    && !key.is_some_and(|key| self.node_accepts_key(node, key, focus))
             })
     }
 
@@ -175,6 +201,7 @@ impl Core {
     ) -> Result<()> {
         // A navigation intent the widget declines is the runtime's default:
         // it scrolls the widget's scroll target, or else the node's view.
+        // Selection left the keys that the widget takes itself to it.
         if let Some(nav) = intent.nav()
             && !self.widget_accepts_intent(node, intent, focus)
         {

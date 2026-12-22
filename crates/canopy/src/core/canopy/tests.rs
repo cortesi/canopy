@@ -2953,6 +2953,87 @@ fn an_intent_dispatches_for_the_route_focus_when_nothing_has_the_focus() -> Resu
     Ok(())
 }
 
+/// A leaf that takes every key, and whose view can move.
+struct TextLeaf {
+    /// Each key the leaf took.
+    typed: Rc<RefCell<Vec<key::Key>>>,
+}
+
+impl Widget for TextLeaf {
+    fn layout(&self) -> Layout {
+        Layout::fill()
+    }
+
+    fn canvas(&self, view: Size, _context: &CanvasContext) -> Size {
+        Size::new(view.w, 100)
+    }
+
+    fn accept_focus(&self, _context: &dyn ViewContext) -> bool {
+        true
+    }
+
+    fn accepts_key(&self, _key: key::Key, _context: &dyn ViewContext) -> bool {
+        true
+    }
+
+    fn on_key(&mut self, key: key::Key, _context: &mut dyn Context) -> Result<()> {
+        self.typed.borrow_mut().push(key);
+        Ok(())
+    }
+}
+
+#[test]
+fn a_navigation_intent_scrolls_only_where_the_widget_gets_no_key() -> Result<()> {
+    let mut canopy = app();
+    let typed = Rc::new(RefCell::new(Vec::new()));
+    let leaf = focused_leaf(
+        &mut canopy,
+        TextLeaf {
+            typed: Rc::clone(&typed),
+        },
+    )?;
+    canopy.set_screen_size(Size::new(10, 5))?;
+    canopy.render(&mut TestRender::new())?;
+    let down = inputmap::BindingAction::Intent(NavIntent::Down.into());
+    let id = bind(
+        &mut canopy,
+        'j',
+        default_options(None, "Down", None)?,
+        down.clone(),
+    )?;
+
+    // The leaf takes the letter, so its view stays.
+    let explanation = canopy.core.explain_key(None, 'j'.into())?;
+    assert!(
+        matches!(explanation.outcome, RouteOutcome::Widget { node, .. } if node == leaf),
+        "got {:?}",
+        explanation.outcome
+    );
+    assert_eq!(
+        canopy.core.binding_verdict(id, leaf),
+        BindingVerdict::NoConsumer
+    );
+    assert!(canopy.available_bindings(None)?.bindings.is_empty());
+    canopy.key(None, 'j')?;
+    assert_eq!(typed.borrow().as_slice(), &[key::Key::from('j')]);
+    assert_eq!(canopy.core.nodes[leaf].scroll, Point::ZERO);
+
+    // No widget gets a key of a menu, so the menu's binding scrolls.
+    bind(
+        &mut canopy,
+        'j',
+        inputmap::BindingOptions::new(BindingTier::Mode("window".to_string()), "Scroll down"),
+        down,
+    )?;
+    assert_eq!(canopy.core.menu_bindings(None, "window")?.len(), 1);
+    open_menu(&mut canopy, "window")?;
+    assert_eq!(canopy.available_bindings(None)?.bindings.len(), 1);
+    canopy.key(None, 'j')?;
+    assert_eq!(typed.borrow().len(), 1, "the menu took the key");
+    assert_eq!(canopy.core.nodes[leaf].scroll, Point { x: 0, y: 1 });
+    Ok(())
+}
+
 #[test]
 fn a_dormant_global_action_falls_through_to_the_default_tier() -> Result<()> {
     let mut canopy = clear_intent_app();

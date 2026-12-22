@@ -215,13 +215,14 @@ impl Core {
         };
         let mut bindings = Vec::new();
         for key in self.input_map.menu_keys(menu) {
-            // The walk matches `transient_winner`, under the probe's modes.
+            // The walk matches `transient_winner`, under the probe's modes. The
+            // open menu would take every key, so no widget would get one.
             let winner = self.route(focus).find_map(|(node, path)| {
                 self.input_map
                     .candidates_in(&stack, &path, InputSpec::Key(key))
                     .into_iter()
                     .map(|candidate| candidate.record)
-                    .find(|record| self.binding_eligible(record, node, focus))
+                    .find(|record| self.binding_eligible(record, node, None, focus))
                     .map(|record| (node, path, record))
             });
             if let Some((node, path, record)) = winner

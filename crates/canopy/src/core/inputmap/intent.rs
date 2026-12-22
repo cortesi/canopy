@@ -143,6 +143,7 @@ impl IntentSpec {
 /// that accepts one handles it: a cursor widget moves its selection.
 /// Otherwise the runtime scrolls that node's view when it can move, as the
 /// wheel does, and a view that cannot move declines so the route continues.
+/// A widget that takes the key itself keeps it, and its view does not scroll.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NavIntent {
     /// Move up one row.

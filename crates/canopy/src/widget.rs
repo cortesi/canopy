@@ -141,8 +141,9 @@ pub trait Widget: Any {
     /// This is a pure read: routing, key help, and key explanation all ask it.
     /// The route runs [`Widget::on_intent`] after an accept, and the key is
     /// then consumed. A navigation intent that the widget declines scrolls
-    /// the view instead. The default declines every intent, so the bindings of
-    /// named intents stay dormant at this node.
+    /// the view instead, unless [`Widget::accepts_key`] takes the key. The
+    /// default declines every intent, so the bindings of named intents stay
+    /// dormant at this node.
     ///
     /// `ctx` is a read-only view bound to this widget's node. Its focus
     /// answers follow the route focus the caller is asking about.

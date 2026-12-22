@@ -7,7 +7,7 @@ mod tests {
         commands::{CommandNode, CommandSpec},
         error::Result,
         geom::{Point, PointI32, Size},
-        input::{Event, NavIntent, key, mouse},
+        input::{Event, NavIntent, RouteOutcome, key, mouse},
         layout::{Edges, Layout, LayoutOverride, ScrollOp, Sizing},
         style::Color,
         testing::harness::Harness,
@@ -15,9 +15,10 @@ mod tests {
     };
 
     use crate::{
-        BoxGlyphs, Button, ButtonLook, Dialog, DiffView, Dropdown, Frame, ItemLabel, KeyHint, List,
-        Root, Selector, StatusBar, Text,
+        BoxGlyphs, Button, ButtonLook, Dialog, DiffView, Dropdown, Editor, Frame, Input, ItemLabel,
+        KeyHint, List, Root, Selector, StatusBar, Text,
         diff::{DiffLayout, DiffModel, Scope},
+        editor::{EditorConfig, TextPosition, WrapMode},
     };
 
     fn click_at(location: Point) -> mouse::MouseEvent {
@@ -565,6 +566,89 @@ mod tests {
         assert_eq!(scroll_y(&harness), 7, "last scrolls to the end");
         harness.key('j')?;
         assert_eq!(scroll_y(&harness), 7, "a view at its end declines");
+        Ok(())
+    }
+
+    /// Navigation keys, letters among them, that apply on every route.
+    const NAVIGATION: &str = r#"canopy.keymap({
+        { key = { "j", "Down" }, description = "Down", action = "canopy.nav.down" },
+        { key = { "l", "Right" }, description = "Right", action = "canopy.nav.right" },
+        { key = { "G", "End" }, description = "Last", action = "canopy.nav.last" },
+    })"#;
+
+    /// Return the node that would take `key`, and check that a widget takes it.
+    fn widget_taking(harness: &Harness, key: impl Into<key::Key>) -> Result<NodeId> {
+        match harness.canopy.explain_key(None, key.into())?.outcome {
+            RouteOutcome::Widget { node, .. } => Ok(node),
+            outcome => panic!("no widget takes the key: {outcome:?}"),
+        }
+    }
+
+    #[test]
+    fn an_editor_whose_view_can_move_keeps_the_keys_that_it_takes() -> Result<()> {
+        let lines = (0..10)
+            .map(|n| format!("line number {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        // Three rows show the caret on the second line without a scroll.
+        let config = EditorConfig::default()
+            .with_wrap(WrapMode::None)
+            .with_min_height(3);
+        let mut harness = Harness::builder(SnapshotRoot::new(Editor::new(lines, config)))
+            .register::<Editor>()
+            .script("nav", NAVIGATION)
+            .size(6, 3)
+            .build()?;
+        harness.render()?;
+        let editor = harness.find_nodes("**/editor")?[0];
+        for letter in ['j', 'l', 'G'] {
+            assert_eq!(widget_taking(&harness, letter)?, editor);
+            harness.key(letter)?;
+        }
+        harness.render()?;
+        assert_eq!(
+            harness.with_widget(editor, |editor: &mut Editor| editor.cursor()),
+            TextPosition::new(0, 3),
+        );
+        harness.with_widget(editor, |editor: &mut Editor| {
+            assert!(editor.text().starts_with("jlGline number 0\n"));
+        });
+        let down = key::Key::from(key::KeyCode::Down);
+        assert_eq!(widget_taking(&harness, down)?, editor);
+        harness.key(down)?;
+        harness.render()?;
+        assert_eq!(
+            harness.with_widget(editor, |editor: &mut Editor| editor.cursor()),
+            TextPosition::new(1, 3),
+            "the arrow moves the caret"
+        );
+        let scroll = harness
+            .canopy
+            .with_root_view(|ctx| ctx.view_of(editor).expect("the editor shows").scroll);
+        assert_eq!(scroll, Point::ZERO, "the view stays with the caret");
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_value_keeps_the_keys_that_its_field_takes() -> Result<()> {
+        let mut harness = Harness::builder(SnapshotRoot::new(Input::new("a longer value")))
+            .register::<Input>()
+            .script("nav", NAVIGATION)
+            .size(6, 1)
+            .build()?;
+        harness.render()?;
+        let input = harness.find_nodes("**/input")?[0];
+        for letter in ['j', 'l', 'G'] {
+            assert_eq!(widget_taking(&harness, letter)?, input);
+            harness.key(letter)?;
+        }
+        harness.key(key::KeyCode::Left)?;
+        harness.key(key::KeyCode::Right)?;
+        harness.key(key::KeyCode::Left)?;
+        harness.key('!')?;
+        harness.with_widget(input, |input: &mut Input| {
+            assert_eq!(input.value(), "a longer valuejl!G");
+        });
         Ok(())
     }
 

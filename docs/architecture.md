@@ -914,11 +914,14 @@ the row accepts them itself rather than as bindings, and help does not list
 them.
 
 Core registers the navigation intents (`input::NavIntent`) in every catalog.
-A node accepts one when its widget does, or when its view can move that way:
-the runtime then applies the scroll itself, as it does for the wheel, so
-widgets need no scroll or page commands of their own. `NavIntent::scroll_op`
-gives that scroll: a line, a page, or the top or the bottom of the canvas,
-which keep the horizontal offset.
+A node accepts one when its widget does, or when its view can move that way and
+its widget declines the key. The runtime then applies the scroll itself, as it
+does for the wheel, so widgets need no scroll or page commands of their own. A
+key that the widget takes itself is left to it: `j` bound to `canopy.nav.down`
+scrolls a text view, and types in an Editor whose text is longer than its view.
+No widget gets the key that a menu waits for, so there the intent scrolls.
+`NavIntent::scroll_op` gives that scroll: a line, a page, or the top or the
+bottom of the canvas, which keep the horizontal offset.
 
 A widget that declines a navigation intent can name another node to scroll
 with `Widget::scroll_target`. A pane that holds the keyboard then scrolls the

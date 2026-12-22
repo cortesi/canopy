@@ -264,8 +264,10 @@ impl Core {
         if let Some(intent) = record.action.intent() {
             // The route offers the intent at every node whose path it matches
             // on the way up, so any accepting node keeps it reachable.
+            let offered = self.widget_key(record.input);
             let consumer = self.route(target).any(|(node, path)| {
-                record.path_match(&path).is_some() && self.node_accepts_intent(node, intent, target)
+                record.path_match(&path).is_some()
+                    && self.node_accepts_intent(node, intent, offered, target)
             });
             if !consumer {
                 return BindingVerdict::NoConsumer;

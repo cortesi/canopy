@@ -118,8 +118,9 @@ pub trait Widget: Any {
     /// This is a pure read: routing, key help, and key explanation all ask it.
     /// The route runs [`Widget::on_intent`] after an accept, and the key is
     /// then consumed. A navigation intent that the widget declines scrolls
-    /// the view instead. The default declines every intent, so the bindings of
-    /// named intents stay dormant at this node.
+    /// the view instead, unless [`Widget::accepts_key`] takes the key. The
+    /// default declines every intent, so the bindings of named intents stay
+    /// dormant at this node.
     ///
     /// `ctx` is a read-only view bound to this widget's node. Its focus
     /// answers follow the route focus the caller is asking about.
@@ -2672,6 +2673,7 @@ pub mod input {
     /// that accepts one handles it: a cursor widget moves its selection.
     /// Otherwise the runtime scrolls that node's view when it can move, as the
     /// wheel does, and a view that cannot move declines so the route continues.
+    /// A widget that takes the key itself keeps it, and its view does not scroll.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
     pub enum NavIntent {
         /// Move up one row.

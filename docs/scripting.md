@@ -200,8 +200,10 @@ Every application has the built-in navigation intents: `canopy.nav.up`,
 `down`, `left`, `right`, `page_up`, `page_down`, `first`, and `last`. A cursor
 widget (List, Selector, PickerList, TableView, an open Dropdown) moves its
 selection. Any other node on the route whose view can move scrolls, as the
-wheel does, and a view that cannot move declines. One keymap entry serves every
-scrollable and cursor widget on the focus route:
+wheel does, and a view that cannot move declines. A widget that takes the key
+itself, such as an Editor or an Input, keeps it: a letter stays text, and an
+arrow moves the caret. One keymap entry serves every scrollable and cursor
+widget on the focus route:
 
 ```luau
 canopy.keymap({
