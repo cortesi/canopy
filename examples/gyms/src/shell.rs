@@ -5,7 +5,7 @@ use canopy::{
     error::{Error, Result},
     input::{
         BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup,
-        ModalOptions, ModalToken, NavIntent, key::Key,
+        ModalOptions, ModalSession, NavIntent, Opened, key::Key,
     },
     layout::{Direction, Layout, LayoutOverride},
 };
@@ -33,8 +33,8 @@ pub struct DemoShell {
     status: String,
     /// Index of the current preset in the selector.
     view: usize,
-    /// Scope that restores focus when the selector closes.
-    token: Option<ModalToken>,
+    /// The modal of the selector.
+    modal: ModalSession,
 }
 
 /// The nodes that the shell builds.
@@ -54,14 +54,14 @@ impl DemoShell {
             status: app.name().to_string(),
             mount: Mount::new(Some(Box::new(app))),
             view: 0,
-            token: None,
+            modal: ModalSession::new(),
         }
     }
 
     /// Choose the dimensions of the entire gym.
     #[command]
     pub fn choose_view(&mut self, c: &mut dyn Context) -> Result<()> {
-        if self.token.is_some_and(|token| c.modal_is_open(token)) {
+        if self.modal.is_open(c) {
             return self.close_view(c);
         }
         // An inspector or help panel retains its own modal controls.
@@ -87,14 +87,13 @@ impl DemoShell {
         c.update(selector, |selector: &mut Selector<&'static str>| {
             selector.set_items(VIEW_LABELS.to_vec(), Some(self.view))
         })?;
-        self.token = Some(
-            c.open_modal(
-                ModalOptions::new(c.node_id(), dialog, selector)
-                    .with_dim_target(content)
-                    .with_groups([VIEW_BINDINGS]),
-            )?,
-        );
-        Ok(())
+        let options = ModalOptions::new(c.node_id(), dialog, selector)
+            .with_dim_target(content)
+            .with_groups([VIEW_BINDINGS]);
+        match self.modal.open(c, options, ())? {
+            Opened::Now | Opened::Already => Ok(()),
+            Opened::Closing => Err(Error::ModalClosing),
+        }
     }
 
     /// Apply the selected preset and restore the gym's previous focus.
@@ -119,10 +118,8 @@ impl DemoShell {
 
     /// Dismiss the selector without changing the view.
     #[command]
-    pub fn close_view(&mut self, c: &mut dyn Context) -> Result<()> {
-        if let Some(token) = self.token.take() {
-            c.close_modal(token)?;
-        }
+    pub fn close_view(&self, c: &mut dyn Context) -> Result<()> {
+        self.modal.close(c)?;
         Ok(())
     }
 }
@@ -157,7 +154,6 @@ impl Widget for DemoShell {
 
     fn on_unmount(&mut self, _c: &mut dyn Context) {
         self.mount.unmount();
-        self.token = None;
     }
 }
 

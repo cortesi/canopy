@@ -2,7 +2,12 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use canopy::{error::Result, geom::Size, input::key::Key, testing::harness::Harness};
+use canopy::{
+    error::{Error, Result},
+    geom::Size,
+    input::key::Key,
+    testing::harness::Harness,
+};
 use canopy_markdown::Markdown;
 use canopy_widgets::Root;
 
@@ -142,6 +147,23 @@ fn view_selector_cancels_isolates_input_and_clamps_to_a_small_terminal() -> Resu
         h.render()?;
         assert_eq!(shell_size(&h)?, Size::new(size.w, size.h.min(12)));
     }
+    Ok(())
+}
+
+#[test]
+fn regression_a_discarded_close_leaves_a_selector_that_closes() -> Result<()> {
+    let mut h = Harness::from_canopy(Demo::Char.build(false)?, Size::new(110, 36))?;
+    keys(&mut h, ["Ctrl+l"])?;
+    let failed: Result<()> = h.with_unique(|shell: &mut DemoShell, ctx| {
+        shell.close_view(ctx)?;
+        Err(Error::Invalid("the dispatch fails".into()))
+    });
+    assert!(failed.is_err());
+    h.render()?;
+    assert!(h.tbuf().contains_text("Gym view"), "the close is discarded");
+    keys(&mut h, ["Escape"])?;
+    h.render()?;
+    assert!(!h.tbuf().contains_text("Gym view"), "Escape closes it");
     Ok(())
 }
 

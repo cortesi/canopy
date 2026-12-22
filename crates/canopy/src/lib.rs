@@ -68,7 +68,7 @@ pub mod input {
             KeyDispatchDivergence, KeyExpectation, KeyRouteExplanation, KeyRouteStep, RouteOutcome,
             RouteWinner, StepBinding,
         },
-        modal_session::ModalSession,
+        modal_session::{ModalSession, Opened},
         world::modal::{ModalOptions, ModalToken},
     };
 }

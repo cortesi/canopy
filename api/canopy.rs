@@ -2531,49 +2531,66 @@ pub mod input {
         pub fn with_scoped_bindings(self) -> Self;
     }
 
-    /// An owner's record of its modal, of kind `K`.
-    #[derive(Clone, Debug, Default, Eq, PartialEq)]
-    pub enum ModalSession<K> {
-        /// No modal is open.
-        Closed,
-        /// A modal is open.
-        Open {
-            /// The modal's scope.
-            token: ModalToken,
-            /// What the modal is for.
-            kind: K,
-        },
-        /// A close was queued, and the scope is not gone yet.
-        Closing {
-            /// The modal's scope.
-            token: ModalToken,
-        },
-    }
+    /// An owner's record of the one modal it opens, with what the modal is for.
+    ///
+    /// The runtime holds the state: this record only names the scope. So a close
+    /// that a failure discards reads open again, and a modal that ended by another
+    /// route reads closed, with nothing to reconcile.
+    #[derive(Clone, Debug, Default)]
+    pub struct ModalSession<K = ()> {/* private fields */}
 
     impl<K> ModalSession<K> {
-        /// Reconcile, then return whether a new modal may open.
-        pub fn can_open(&mut self, ctx: &dyn ViewContext) -> bool;
+        /// Whether a new modal may open: none of this session is open or closing.
+        pub fn can_open(&self, ctx: &dyn ViewContext) -> bool;
 
-        /// Queue the close of the open modal. On success the session is
-        /// `Closing`, and the kind is returned; on failure it stays `Open`.
-        pub fn close(&mut self, ctx: &mut dyn Context) -> crate::error::Result<Option<K>>;
+        /// Queue the close of the open modal, and return what it was for.
+        ///
+        /// Gives `None` when the modal is not open, so a second answer in one
+        /// dispatch finds nothing. The record stays until the next open, so a close
+        /// that a failure discards loses nothing.
+        pub fn close(&self, ctx: &mut dyn Context) -> crate::error::Result<Option<&K>>;
 
-        /// Whether a modal is open, and not closing.
-        pub fn is_open(&self) -> bool;
+        /// Whether the modal is open. A closing modal is not open.
+        pub fn is_open(&self, ctx: &dyn ViewContext) -> bool;
 
-        /// The open modal's kind.
-        pub fn kind(&self) -> Option<&K>;
+        /// What the open modal is for. `None` while closing or closed.
+        pub fn kind(&self, ctx: &dyn ViewContext) -> Option<&K>;
 
-        /// Record a modal that opened. The owner checks [`Self::can_open`]
-        /// first.
-        pub fn opened(&mut self, token: ModalToken, kind: K);
+        /// What the open modal is for, to change in place. `None` while closing or
+        /// closed.
+        pub fn kind_mut(&mut self, ctx: &dyn ViewContext) -> Option<&mut K>;
 
-        /// Return to `Closed` when the modal's scope is gone, and move an open
-        /// session whose close another route queued to `Closing`.
-        pub fn reconcile(&mut self, ctx: &dyn ViewContext);
+        /// A session with no modal.
+        pub const fn new() -> Self;
 
-        /// The token of a modal that is open or closing.
-        pub fn token(&self) -> Option<ModalToken>;
+        /// Open a modal and record it.
+        pub fn open(
+            &mut self,
+            ctx: &mut dyn Context,
+            options: ModalOptions,
+            kind: K,
+        ) -> crate::error::Result<Opened>;
+
+        /// Open a modal through `open`, such as `Confirm::open`, and record the
+        /// token that it returns.
+        ///
+        /// While the session's modal is open or closing, `open` does not run. An
+        /// `open` that fails with [`Error::ModalClosing`], because another modal
+        /// that closes still holds the input, gives [`Opened::Closing`]. Any other
+        /// failure passes through.
+        pub fn open_with(
+            &mut self,
+            ctx: &mut dyn Context,
+            kind: K,
+            open: impl FnOnce(&mut dyn Context) -> crate::error::Result<ModalToken>,
+        ) -> crate::error::Result<Opened>;
+
+        /// The record of a modal that just opened, for a widget whose own `open`
+        /// function opened it.
+        pub const fn opened(token: ModalToken, kind: K) -> Self;
+
+        /// The scope, while the modal is open or closing.
+        pub fn token(&self, ctx: &dyn ViewContext) -> Option<ModalToken>;
     }
 
     /// Opaque identity of one modal, unique across applications.
@@ -2621,6 +2638,19 @@ pub mod input {
         /// bottom.
         #[must_use]
         pub const fn scroll_op(self) -> ScrollOp;
+    }
+
+    /// What a request to open a modal did.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    #[must_use]
+    pub enum Opened {
+        /// The modal opened, and the session records it.
+        Now,
+        /// The session's modal was open already. Nothing changed.
+        Already,
+        /// A queued close must commit first. Nothing changed. Try again in a later
+        /// dispatch.
+        Closing,
     }
 
     /// What would act first on a key.

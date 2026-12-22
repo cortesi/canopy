@@ -23,7 +23,7 @@ and `rgb!`. Everything else lives in the module that owns its concept:
 
 | Module | Holds |
 | --- | --- |
-| `canopy::input` | Events (`Event`, `key`, `mouse`), `InputSpec`, bindings and their tiers, intents (`Intent`, `IntentName`, and the built-in `NavIntent`s), binding targets for key lookup (`BindingTarget`), modals and their framework groups, binding discovery, route analysis, and the route trace |
+| `canopy::input` | Events (`Event`, `key`, `mouse`), `InputSpec`, bindings and their tiers, intents (`Intent`, `IntentName`, and the built-in `NavIntent`s), binding targets for key lookup (`BindingTarget`), modals and their framework groups, an owner's record of its modal (`ModalSession`), binding discovery, route analysis, and the route trace |
 | `canopy::tree` | `ChildSlot`, `NodeIdentity`, `FocusDirection`, `FocusScope` |
 | `canopy::layout` | Layout, `View`, scrolling (`ScrollOp`, `ScrollDirection`, `ScrollAxis`, `ScrollMark`), and `RevealAlign` |
 | `canopy::render` | `Render` (including `Render::spans` and `Render::spans_over`), `RenderBackend`, `NopBackend`, `TermBuf`, `Cell`, `RenderLimits`, and `cursor` |
@@ -1038,6 +1038,17 @@ close, such as one stacked on another modal, registers a wake handle with
 `Context::wake_on_modal_close`: the core wakes it once when the scope's removal
 commits, for a close, a retirement with an older modal, or the removal of its
 owner, and the widget reads `modal_retired` in its poll.
+
+An owner records the one modal it opens in a `ModalSession`, with what the modal
+is for. The session keeps the token and reads the state from the runtime. A
+close that a failure discards therefore reads open again, and a modal that
+another route ended reads closed. `ModalSession::open` returns an `Opened`:
+`Now`, or `Already` while the session's modal is open, or `Closing` while a
+queued close must commit first. After `Closing`, the owner tries again in a later
+dispatch. `open_with` does the same through a function that opens the modal
+itself, such as `Confirm::open`. `kind` and `close` return what an open modal is
+for, and nothing for a modal that is closing or closed, so a second answer in one
+dispatch has no effect.
 
 A modal that closes returns the focus to its target, which is the node that had
 the focus when the modal opened. `Context::focus_when_admitted` gives a node the

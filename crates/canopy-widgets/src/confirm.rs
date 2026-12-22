@@ -10,7 +10,7 @@ use canopy::{
     geom::Size,
     input::{
         BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup, InputSpec,
-        ModalOptions, ModalToken, key::Key,
+        ModalOptions, ModalSession, ModalToken, key::Key,
     },
     layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement},
     render::Render,
@@ -156,8 +156,8 @@ impl ConfirmRequest {
 
     /// Dim `target` while the dialog is open.
     #[must_use]
-    pub fn with_dim_target(mut self, target: NodeId) -> Self {
-        self.dim_target = Some(target);
+    pub fn with_dim_target(mut self, target: impl Into<NodeId>) -> Self {
+        self.dim_target = Some(target.into());
         self
     }
 }
@@ -174,16 +174,8 @@ impl ConfirmRequest {
 pub struct Confirm {
     /// How each answer draws, and the parts of the dialog once mounted.
     parts: Mount<ButtonLook, Parts>,
-    /// The latest question that opened. It is open while its modal is.
-    question: Option<Question>,
-}
-
-/// A question that opened: what it asks, and the modal it opened in.
-struct Question {
-    /// What the question asks, and its answers.
-    request: ConfirmRequest,
-    /// The modal of the question.
-    token: ModalToken,
+    /// The modal of the latest question, and what the question asks.
+    question: ModalSession<ConfirmRequest>,
 }
 
 /// The children a confirm dialog builds when it mounts.
@@ -215,7 +207,7 @@ impl Confirm {
     pub fn new() -> Self {
         Self {
             parts: Mount::new(ButtonLook::Solid),
-            question: None,
+            question: ModalSession::new(),
         }
     }
 
@@ -239,17 +231,19 @@ impl Confirm {
     pub fn open(
         ctx: &mut dyn Context,
         confirm: TypedId<Self>,
-        owner: NodeId,
+        owner: impl Into<NodeId>,
         request: ConfirmRequest,
     ) -> Result<ModalToken> {
+        let owner = owner.into();
         ctx.with_widget(confirm, |dialog: &Self| dialog.check(ctx, &request))?;
         let mut replaced = None;
         // The answers and the modal change in one tree edit, so a failure
-        // gives the row back the buttons of the earlier question.
+        // gives the row back the buttons of the earlier question. The text
+        // changes last, when nothing can fail.
         let edit = ctx.edit_structure(|ctx| {
             let focus = ctx.with_widget_mut(confirm, |dialog: &mut Self, ctx| {
                 replaced = Some(dialog.answers_shown(ctx)?);
-                dialog.show(ctx, &request)
+                dialog.show_answers(ctx, &request)
             })?;
             let mut options = ModalOptions::new(owner, confirm, focus)
                 .with_groups([Self::BINDINGS, Answers::BINDINGS]);
@@ -257,16 +251,18 @@ impl Confirm {
                 options = options.with_dim_target(target);
             }
             let token = ctx.open_modal(options)?;
-            ctx.update(confirm, |dialog: &mut Self| {
-                dialog.question = Some(Question { request, token })
+            ctx.with_widget_mut(confirm, |dialog: &mut Self, ctx| {
+                dialog.show_text(ctx, &request)?;
+                dialog.question = ModalSession::opened(token, request);
+                Ok(())
             })?;
             // A question that opened stays open with its parts, whatever
             // fails after it.
             replaced = None;
             Ok(token)
         });
-        // One that did not open rolled back the buttons, and the dialog shows
-        // the earlier question again.
+        // One that did not open rolled back the buttons, so the row records
+        // those of the earlier question again.
         if edit.is_err()
             && let Some(shown) = replaced
         {
@@ -278,7 +274,7 @@ impl Confirm {
     /// Return whether the dialog is open. A dialog that a call closed reads as
     /// closed.
     pub fn is_open(&self, ctx: &dyn ViewContext) -> bool {
-        self.open_question(ctx).is_some()
+        self.question.is_open(ctx)
     }
 
     /// Give the answer at `index`, as the request's `closing` says. A dialog
@@ -286,15 +282,15 @@ impl Confirm {
     /// @param index Position of the answer, from the left.
     #[command(enabled = "answer_status")]
     pub fn answer(&mut self, ctx: &mut dyn Context, index: usize) -> Result<()> {
-        let Some(question) = self.open_question(ctx) else {
+        let Some(question) = self.question.kind(ctx) else {
             return Ok(());
         };
-        let Some(answer) = question.request.answers.get(index) else {
+        let Some(answer) = question.answers.get(index) else {
             return Ok(());
         };
         let call = answer.call().clone();
-        if question.request.closing == Closing::BeforeCall {
-            ctx.close_modal(question.token)?;
+        if question.closing == Closing::BeforeCall {
+            self.question.close(ctx)?;
         }
         ctx.post(&call)
     }
@@ -305,10 +301,10 @@ impl Confirm {
     pub fn decline(&mut self, ctx: &mut dyn Context) -> Result<()> {
         // The row checks and posts the answer once this command returns, so
         // the check can read this dialog.
-        let Some(question) = self.open_question(ctx) else {
+        let Some(question) = self.question.kind(ctx) else {
             return Ok(());
         };
-        let decline = question.request.decline;
+        let decline = question.decline;
         let row = CommandTarget::Exact(self.row()?.into());
         ctx.post(&Answers::call_give(decline).with_target(row))
     }
@@ -328,10 +324,10 @@ impl Confirm {
     /// answer stays inert by key and by click. A dialog that is not open
     /// takes no answer.
     fn answer_status(&self, ctx: &dyn ViewContext, index: usize) -> Result<CommandStatus> {
-        let Some(question) = self.open_question(ctx) else {
+        let Some(question) = self.question.kind(ctx) else {
             return Ok(CommandStatus::Disabled("no question is open".into()));
         };
-        match question.request.answers.get(index) {
+        match question.answers.get(index) {
             Some(answer) => ctx.command_status(answer.call()),
             None => Ok(CommandStatus::Disabled(format!("no answer {index}"))),
         }
@@ -352,17 +348,10 @@ impl Confirm {
                 "the answers are not armed yet".into(),
             ));
         }
-        let Some(question) = self.open_question(ctx) else {
+        let Some(question) = self.question.kind(ctx) else {
             return Ok(CommandStatus::Disabled("no question is open".into()));
         };
-        self.answer_status(ctx, question.request.decline)
-    }
-
-    /// Return the question, while its modal is open.
-    fn open_question(&self, ctx: &dyn ViewContext) -> Option<&Question> {
-        self.question
-            .as_ref()
-            .filter(|question| ctx.modal_is_open(question.token))
+        self.answer_status(ctx, question.decline)
     }
 
     /// Return the row of answers, or an error before it mounts.
@@ -394,8 +383,9 @@ impl Confirm {
         ctx.with_widget(self.row()?, |row: &Answers| Ok(row.shown()))
     }
 
-    /// Show `request`, and return the button that takes the keyboard.
-    fn show(&self, ctx: &mut dyn Context, request: &ConfirmRequest) -> Result<NodeId> {
+    /// Show the answers of `request`, and return the button that takes the
+    /// keyboard.
+    fn show_answers(&self, ctx: &mut dyn Context, request: &ConfirmRequest) -> Result<NodeId> {
         let row = self.row()?;
         // The row's buttons give the dialog's own answers, so the dialog
         // decides when the modal closes.
@@ -409,39 +399,25 @@ impl Confirm {
                     .with_key(answer.key())
             })
             .collect();
-        let focus = ctx.with_widget_mut(row, |row: &mut Answers, ctx| {
+        ctx.with_widget_mut(row, |row: &mut Answers, ctx| {
             row.set(ctx, shown)?;
             if let Some(delay) = request.arm_after {
                 row.arm_after(ctx, delay)?;
             }
             row.button(request.decline)
                 .ok_or_else(|| Error::Internal("the question has no declining answer".into()))
-        })?;
-        self.show_text(ctx, &request.title, &request.message, request.message_width)?;
-        Ok(focus)
+        })
     }
 
     /// Put back the row of answers that `shown` holds, after a failed open
-    /// rolled back its buttons, with the text of the earlier question.
+    /// rolled back its buttons.
     fn restore(&self, ctx: &mut dyn Context, shown: answers::Shown) -> Result<()> {
-        ctx.update(self.row()?, |row: &mut Answers| row.restore(shown))?;
-        match &self.question {
-            Some(Question { request, .. }) => {
-                self.show_text(ctx, &request.title, &request.message, request.message_width)
-            }
-            None => self.show_text(ctx, "", "", MESSAGE_WIDTH),
-        }
+        ctx.update(self.row()?, |row: &mut Answers| row.restore(shown))
     }
 
-    /// Show `title` on the frame, and `message`, wrapped to `width`, above
-    /// the answers the row holds.
-    fn show_text(
-        &self,
-        ctx: &mut dyn Context,
-        title: &str,
-        message: &str,
-        width: u32,
-    ) -> Result<()> {
+    /// Show the title of `request` on the frame, and its message above the
+    /// answers the row holds.
+    fn show_text(&self, ctx: &mut dyn Context, request: &ConfirmRequest) -> Result<()> {
         let &Parts {
             frame,
             body,
@@ -449,7 +425,11 @@ impl Confirm {
             row,
         } = self.parts.mounted()?;
         let row_width = ctx.with_widget(row, |row: &Answers| Ok(row.width()))?;
-        ctx.update(frame, |frame: &mut Frame| frame.set_title(title))?;
+        let message = request.message.as_str();
+        let width = request.message_width;
+        ctx.update(frame, |frame: &mut Frame| {
+            frame.set_title(request.title.as_str())
+        })?;
         ctx.update(text, |text: &mut Text| {
             text.set_text(message);
             text.set_wrap_width(width);
@@ -491,12 +471,12 @@ impl Widget for Confirm {
         Layout::fill()
     }
 
-    fn render(&mut self, render: &mut Render, _ctx: &dyn ViewContext) -> Result<()> {
+    fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
         render.push_layer("confirm");
         let tone = self
             .question
-            .as_ref()
-            .map_or(Tone::Plain, |question| question.request.tone);
+            .kind(ctx)
+            .map_or(Tone::Plain, |question| question.tone);
         if tone == Tone::Error {
             render.push_layer(ERROR_LAYER);
         }
@@ -1723,7 +1703,9 @@ mod tests {
                     record(owner, "no"),
                 );
                 let focus = ctx.with_widget_mut(dialog, |confirm: &mut Confirm, ctx| {
-                    confirm.show(ctx, &request)
+                    let focus = confirm.show_answers(ctx, &request)?;
+                    confirm.show_text(ctx, &request)?;
+                    Ok(focus)
                 })?;
                 Ok((ctx.node_id(), NodeId::from(dialog), focus, request))
             })?;
@@ -1733,7 +1715,7 @@ mod tests {
             // The question stands, so only the admission keeps it from an
             // answer.
             ctx.update(node, |confirm: &mut Confirm| {
-                confirm.question = Some(Question { request, token })
+                confirm.question = ModalSession::opened(token, request)
             })
         })?;
         harness.render()?;

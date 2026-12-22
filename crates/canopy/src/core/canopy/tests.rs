@@ -26,8 +26,8 @@ use crate::{
     geom::{Point, PointI32, RectI32},
     input::{
         BindingActionKind, BindingId, BindingPhase, BindingTarget, BindingTier, Event, InputSpec,
-        Intent, IntentName, KeyExpectation, ModalOptions, ModalToken, NavIntent, RouteOutcome,
-        RouteWinner, key, mouse,
+        Intent, IntentName, KeyExpectation, ModalOptions, ModalSession, ModalToken, NavIntent,
+        Opened, RouteOutcome, RouteWinner, key, mouse,
     },
     layout::{CanvasContext, Edges, Layout},
     path::Path,
@@ -3825,106 +3825,150 @@ fn a_mouse_menu_cannot_bury_a_waiting_menu() -> Result<()> {
     })
 }
 
-#[test]
-fn a_modal_session_closes_through_closing_and_reconciles_to_closed() -> Result<()> {
-    use crate::{core::context::CoreContext, input::ModalSession};
-
+/// Build an application with one focused leaf, and the options that open the
+/// leaf as a modal.
+fn modal_options() -> Result<(Canopy, ModalOptions)> {
     let mut canopy = app();
-    let (modal, token) = modal_leaf(&mut canopy)?;
-    let mut session = ModalSession::Closed;
-    session.opened(token, "question");
-    // A close queued in a dispatch leaves the scope until the dispatch
-    // ends: a closing session with its scope still open waits.
-    session = ModalSession::Closing { token };
-    {
-        let ctx = CoreContext::new(&mut canopy.core, modal);
-        assert!(!session.can_open(&ctx));
-    }
-    assert_eq!(session, ModalSession::Closing { token });
-    canopy.core.close_modal_now(token)?;
-    let ctx = CoreContext::new(&mut canopy.core, modal);
-    assert!(session.can_open(&ctx));
-    assert_eq!(session, ModalSession::Closed);
+    let modal = focused_leaf(&mut canopy, KeyLeaf)?;
+    let options = ModalOptions::new(canopy.root_id(), modal, modal);
+    Ok((canopy, options))
+}
+
+#[test]
+fn a_modal_session_reads_closed_as_its_close_is_queued_and_reopens_after_it() -> Result<()> {
+    let (mut canopy, options) = modal_options()?;
+    let mut session = ModalSession::new();
+    canopy.with_root_context(|ctx| {
+        assert_eq!(session.token(ctx), None);
+        assert_eq!(session.open(ctx, options.clone(), "first")?, Opened::Now);
+        assert!(session.is_open(ctx) && !session.can_open(ctx));
+        assert_eq!(session.kind(ctx), Some(&"first"));
+        *session.kind_mut(ctx).expect("the modal is open") = "renamed";
+        Ok(())
+    })?;
+    canopy.with_root_context(|ctx| {
+        assert_eq!(session.close(ctx)?, Some(&"renamed"));
+        assert!(!session.is_open(ctx));
+        assert_eq!(session.kind(ctx), None);
+        assert_eq!(session.kind_mut(ctx), None);
+        assert_eq!(session.close(ctx)?, None, "a second answer finds nothing");
+        // The scope stays until the dispatch ends, so a reopen has to wait.
+        assert!(session.token(ctx).is_some() && !session.can_open(ctx));
+        assert_eq!(
+            session.open(ctx, options.clone(), "second")?,
+            Opened::Closing
+        );
+        Ok(())
+    })?;
+    canopy.with_root_context(|ctx| {
+        assert!(session.can_open(ctx));
+        assert_eq!(session.token(ctx), None);
+        assert_eq!(session.open(ctx, options.clone(), "second")?, Opened::Now);
+        assert_eq!(session.kind(ctx), Some(&"second"));
+        Ok(())
+    })
+}
+
+#[test]
+fn a_modal_session_whose_close_is_discarded_reads_open_and_closes_again() -> Result<()> {
+    let (mut canopy, options) = modal_options()?;
+    let mut session = ModalSession::new();
+    canopy.with_root_context(|ctx| {
+        assert_eq!(session.open(ctx, options, "question")?, Opened::Now);
+        Ok(())
+    })?;
+    let failed: Result<()> = canopy.with_root_context(|ctx| {
+        assert_eq!(session.close(ctx)?, Some(&"question"));
+        assert!(!session.is_open(ctx));
+        Err(Error::Invalid("the dispatch fails".into()))
+    });
+    assert!(failed.is_err());
+    canopy.with_root_context(|ctx| {
+        assert_eq!(session.kind(ctx), Some(&"question"));
+        assert_eq!(session.close(ctx)?, Some(&"question"));
+        Ok(())
+    })?;
+    assert!(canopy.with_root_view(|ctx| session.can_open(ctx)));
     Ok(())
 }
 
 #[test]
-fn regression_a_modal_session_waits_while_its_queued_close_drains() -> Result<()> {
-    use crate::{core::context::CoreContext, input::ModalSession};
-
-    let mut canopy = app();
-    let (modal, token) = modal_leaf(&mut canopy)?;
-    let mut session = ModalSession::Closed;
-    session.opened(token, "question");
-    let mut scope = canopy.core.enter_dispatch();
-    {
-        let mut ctx = CoreContext::new(&mut scope, modal);
-        assert_eq!(session.close(&mut ctx)?, Some("question"));
-        // The modal reads closed at once, but its scope stays until the
-        // dispatch ends, and a reopen now would fail.
-        assert!(!session.can_open(&ctx), "the session waits for the drain");
-        assert_eq!(session, ModalSession::Closing { token });
-    }
-    scope.finish(true)?;
-    let ctx = CoreContext::new(&mut canopy.core, modal);
-    assert!(session.can_open(&ctx));
-    Ok(())
+fn a_modal_session_reads_closed_when_another_route_ends_its_modal() -> Result<()> {
+    run_ttree(|canopy, _, tree| {
+        let mut lower = ModalSession::new();
+        let mut upper = ModalSession::new();
+        for remove_owner in [false, true] {
+            canopy.with_root_context(|ctx| {
+                let options = ModalOptions::new(tree.root, tree.a, tree.a_a);
+                assert_eq!(lower.open(ctx, options, "lower")?, Opened::Now);
+                let options = ModalOptions::new(tree.a, tree.b, tree.b_a);
+                assert_eq!(upper.open(ctx, options, "upper")?, Opened::Now);
+                Ok(())
+            })?;
+            canopy.with_root_context(|ctx| {
+                if remove_owner {
+                    // The owner of the upper modal is the lower modal.
+                    return ctx.remove_subtree(tree.a);
+                }
+                assert_eq!(lower.close(ctx)?, Some(&"lower"));
+                assert_eq!(upper.kind(ctx), None, "the upper modal closes too");
+                assert!(!upper.can_open(ctx));
+                Ok(())
+            })?;
+            canopy.with_root_view(|ctx| {
+                assert!(lower.can_open(ctx) && upper.can_open(ctx));
+                assert_eq!(upper.kind(ctx), None);
+            });
+        }
+        Ok(())
+    })
 }
 
 #[test]
-fn regression_a_modal_session_sees_a_close_queued_by_another_route() -> Result<()> {
-    use crate::{core::context::CoreContext, input::ModalSession};
+fn a_modal_session_opens_through_a_function_only_when_it_can() -> Result<()> {
+    run_ttree(|canopy, _, tree| {
+        let options = ModalOptions::new(tree.root, tree.b, tree.b_a);
+        let mut session = ModalSession::new();
+        let mut other = ModalSession::new();
+        canopy.with_root_context(|ctx| {
+            let refused = session.open_with(ctx, "refused", |_| {
+                Err(Error::Invalid("the function fails".into()))
+            });
+            assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+            assert!(session.can_open(ctx));
 
-    let mut canopy = app();
-    let (modal, token) = modal_leaf(&mut canopy)?;
-    let mut session = ModalSession::Closed;
-    session.opened(token, 1);
-    let mut scope = canopy.core.enter_dispatch();
-    {
-        let mut ctx = CoreContext::new(&mut scope, modal);
-        ctx.close_modal(token)?;
-        session.reconcile(&ctx);
-        assert_eq!(session, ModalSession::Closing { token });
-        assert!(!session.can_open(&ctx));
-    }
-    scope.finish(true)?;
-    let ctx = CoreContext::new(&mut canopy.core, modal);
-    session.reconcile(&ctx);
-    assert_eq!(session, ModalSession::Closed);
-    Ok(())
+            let opened = session.open_with(ctx, "first", |ctx| ctx.open_modal(options.clone()))?;
+            assert_eq!(opened, Opened::Now);
+            let again = session.open_with(ctx, "second", |_| panic!("the modal is open"))?;
+            assert_eq!(again, Opened::Already);
+            assert_eq!(session.kind(ctx), Some(&"first"));
+            Ok(())
+        })?;
+        canopy.with_root_context(|ctx| {
+            session.close(ctx)?;
+            let again = session.open_with(ctx, "second", |_| panic!("the modal is closing"))?;
+            assert_eq!(again, Opened::Closing);
+            // The region of the closing modal holds off every other modal.
+            let options = ModalOptions::new(tree.root, tree.a, tree.a_a);
+            assert_eq!(other.open(ctx, options, ())?, Opened::Closing);
+            assert!(other.can_open(ctx));
+            Ok(())
+        })
+    })
 }
 
 #[test]
-fn a_modal_session_close_returns_its_kind() -> Result<()> {
-    use crate::{core::context::CoreContext, input::ModalSession};
-
-    let mut canopy = app();
-    let (modal, token) = modal_leaf(&mut canopy)?;
-    let mut session = ModalSession::Closed;
-    session.opened(token, "question");
-    let mut ctx = CoreContext::new(&mut canopy.core, modal);
-    assert_eq!(session.close(&mut ctx)?, Some("question"));
-    assert_eq!(session.kind(), None);
-    assert_eq!(
-        session.close(&mut ctx)?,
-        None,
-        "a second close does nothing"
-    );
-    Ok(())
-}
-
-#[test]
-fn a_modal_session_sees_an_outside_close() -> Result<()> {
-    use crate::{core::context::CoreContext, input::ModalSession};
-
-    let mut canopy = app();
-    let (modal, token) = modal_leaf(&mut canopy)?;
-    let mut session = ModalSession::Closed;
-    session.opened(token, 1);
-    canopy.core.close_modal_now(token)?;
-    let ctx = CoreContext::new(&mut canopy.core, modal);
-    session.reconcile(&ctx);
-    assert_eq!(session, ModalSession::Closed);
-    assert_eq!(session.kind(), None);
-    Ok(())
+fn a_modal_session_opened_in_an_edit_that_rolls_back_reads_closed() -> Result<()> {
+    let (mut canopy, options) = modal_options()?;
+    let mut session = ModalSession::new();
+    canopy.with_root_context(|ctx| {
+        let edit: Result<()> = ctx.edit_structure(|ctx| {
+            assert_eq!(session.open(ctx, options.clone(), ())?, Opened::Now);
+            Err(Error::Invalid("the edit fails".into()))
+        });
+        assert!(edit.is_err());
+        assert!(session.can_open(ctx));
+        assert_eq!(session.open(ctx, options, ())?, Opened::Now);
+        Ok(())
+    })
 }

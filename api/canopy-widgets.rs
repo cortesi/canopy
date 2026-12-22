@@ -997,7 +997,7 @@ impl Confirm {
     pub fn open(
         ctx: &mut dyn Context,
         confirm: TypedId<Self>,
-        owner: NodeId,
+        owner: impl Into<NodeId>,
         request: ConfirmRequest,
     ) -> canopy::error::Result<ModalToken>;
 
@@ -1063,7 +1063,7 @@ impl ConfirmRequest {
 
     /// Dim `target` while the dialog is open.
     #[must_use]
-    pub fn with_dim_target(self, target: NodeId) -> Self;
+    pub fn with_dim_target(self, target: impl Into<NodeId>) -> Self;
 
     /// Wrap the message to at most `columns`.
     #[must_use]
