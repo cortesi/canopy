@@ -304,7 +304,8 @@ impl Input {
     }
 
     /// Name this node's path segment, so scripts and bindings can tell
-    /// fields apart. The style layer stays `input`.
+    /// fields apart. The field keeps the commands of an input, and its style
+    /// layer stays `input`.
     #[must_use]
     pub fn with_name(mut self, name: &str) -> Self {
         self.name = NodeName::convert(name);
@@ -1059,6 +1060,47 @@ mod tests {
             .with_root_view(|ctx| ctx.type_id_of(field).is_none());
         assert!(gone, "the owner removed the field from its submit");
         assert!(harness.canopy.notices().is_empty());
+        Ok(())
+    }
+
+    /// Holds two fields that only their names tell apart.
+    struct Form;
+
+    impl Widget for Form {
+        fn on_mount(&mut self, c: &mut dyn canopy::Context) -> Result<()> {
+            use canopy::ContextExt;
+            for name in ["find_field", "replace_field"] {
+                c.add_child(c.node_id(), Input::new("abc").with_name(name))?;
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_renamed_field_takes_the_commands_of_an_input() -> Result<()> {
+        let mut harness = owned(Form, |_| Ok(()))?;
+        harness.script(
+            r#"
+            local find = assert(canopy.find_node("**/find_field"))
+            local replace = assert(canopy.find_node("**/replace_field"))
+            canopy.call_exact(replace, "input::left")
+            canopy.call_exact(replace, "input::insert", "1")
+            canopy.call_from(find, "input::left")
+            canopy.bind("ctrl-b", {
+                description = "Move left",
+                path = "**/find_field",
+            }, command.input.left())
+            canopy.set_focus(find)
+            "#,
+        )?;
+        harness.key(key::Ctrl + 'b')?;
+        harness.type_text("2")?;
+        let values = harness.canopy.with_root_view(|ctx| {
+            ctx.descendants::<Input>(ctx.node_id())
+                .map(|field| ctx.with_widget(field, |input: &Input| Ok(input.value().to_owned())))
+                .collect::<Result<Vec<_>>>()
+        })?;
+        assert_eq!(values, ["a2bc", "ab1c"]);
         Ok(())
     }
 }

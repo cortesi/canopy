@@ -3086,7 +3086,7 @@ impl Widget for CountLeaf {
 /// Mount a [`CountLeaf`] under the root, and return it with its run count.
 fn counting_app() -> Result<(Canopy, NodeId, Arc<AtomicUsize>)> {
     let mut canopy = app();
-    canopy.core.commands.add(CountLeaf::commands())?;
+    canopy.core.commands.add::<CountLeaf>()?;
     let calls = Arc::new(AtomicUsize::new(0));
     let leaf = canopy.core.create_detached(CountLeaf {
         calls: Arc::clone(&calls),
@@ -3249,7 +3249,7 @@ fn default_options(
 #[test]
 fn a_disabled_command_claims_the_key_after_a_dormant_action() -> Result<()> {
     let mut canopy = clear_intent_app();
-    canopy.core.commands.add(DisabledLeaf::commands())?;
+    canopy.core.commands.add::<DisabledLeaf>()?;
     let calls = Arc::new(AtomicUsize::new(0));
     let leaf = focused_leaf(
         &mut canopy,
@@ -3301,7 +3301,7 @@ fn a_disabled_command_claims_the_key_after_a_dormant_action() -> Result<()> {
 #[test]
 fn a_disabled_command_claims_the_key_before_an_accepting_intent() -> Result<()> {
     let mut canopy = clear_intent_app();
-    canopy.core.commands.add(DisabledLeaf::commands())?;
+    canopy.core.commands.add::<DisabledLeaf>()?;
     let calls = Arc::new(AtomicUsize::new(0));
     let leaf = focused_leaf(
         &mut canopy,

@@ -797,23 +797,26 @@ intent candidate is eligible only when that node's widget accepts the intent in
 its current state. A dormant intent falls through to the next candidate at the
 same node, so it never shadows a usable binding.
 
-A command candidate follows the same rule: it is eligible only when its
-command has a target that shows. Command lookup skips a hidden node and
-everything under it, because a widget the user cannot see offers nothing to
-act on. A binding to a hidden widget's command is therefore dormant: its key
-falls through, and help does not list it until the widget shows. An
-application binds a widget's commands where they make sense and hides the
-widget when it has nothing to show, and help follows without further work. An
-exact target names its node outright, so it reaches a hidden node. An eligible intent runs before
-the node's raw key handler, so its stored phase is always `before_widget`, and
-an explicit `after_widget` on one is an error. A release mismatch from a
-widget that breaks its acceptance promise is treated as a decline, recorded in
-the route trace, and never aborts the application. In a transient mode the
-mode pops before its intent runs, and an intent without a consumer dismisses
-the mode the way an unbound key does. A framework modal can admit application
-bindings to named intents: `ModalBindings::Framework { groups, intents }` admits
-the global tier and the listed intents after its framework groups, and only while a widget inside
-the modal accepts them.
+A command candidate follows the same rule: it is eligible only when its command
+has a target that shows. `Setup::add_commands` records the owner of a widget
+type's commands, and lookup matches a node by the owner of its type, so a parent
+can name a node freely. Only a node whose type registered no commands is matched
+by its name. Lookup skips a hidden node and everything under it, because a
+widget the user cannot see offers nothing to act on. A binding to a hidden
+widget's command is therefore dormant: its key falls through, and help does not
+list it until the widget shows. An application binds a widget's commands where
+they make sense and hides the widget when it has nothing to show, and help
+follows without further work. An exact target names its node outright, so it
+reaches a hidden node. An eligible intent runs before the node's raw key
+handler, so its stored phase is always `before_widget`, and an explicit
+`after_widget` on one is an error. A release mismatch from a widget that breaks
+its acceptance promise is treated as a decline, recorded in the route trace, and
+never aborts the application. In a transient mode the mode pops before its
+intent runs, and an intent without a consumer dismisses the mode the way an
+unbound key does. A framework modal can admit application bindings to named
+intents: `ModalBindings::Framework { groups, intents }` admits the global tier
+and the listed intents after its framework groups, and only while a widget
+inside the modal accepts them.
 
 A widget that runs inside modals ships a framework group from its `Register`
 impl: `Confirm::BINDINGS`, `Answers::BINDINGS`, `Menu::BINDINGS`,

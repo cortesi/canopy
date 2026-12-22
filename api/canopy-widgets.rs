@@ -2135,7 +2135,8 @@ impl Input {
     pub fn with_label(self, label: impl Into<String>) -> Self;
 
     /// Name this node's path segment, so scripts and bindings can tell
-    /// fields apart. The style layer stays `input`.
+    /// fields apart. The field keeps the commands of an input, and its style
+    /// layer stays `input`.
     #[must_use]
     pub fn with_name(self, name: &str) -> Self;
 
@@ -4391,7 +4392,10 @@ impl Text {
     #[must_use]
     pub fn with_wrap_options(self, options: WrapOptions) -> Self;
 
-    /// Add a fixed width for wrapping.
+    /// Wrap at a fixed width, whatever the width of the view.
+    ///
+    /// A narrower view shows part of each line, unless the text
+    /// [fits](Self::with_fit).
     #[must_use]
     pub fn with_wrap_width(self, width: u32) -> Self;
 }

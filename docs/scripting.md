@@ -86,7 +86,9 @@ unwinds.
 
 ## Commands
 
-A command is a typed operation that a widget type owns. Luau reaches it in two
+A command is a typed operation that a widget type owns. A node takes the
+commands that its widget type registered, whatever the node is called: an input
+named `find_field` still takes `input.left()`. Luau reaches a command in two
 forms:
 
 - `owner.command(...)` runs the command now. It dispatches from the script

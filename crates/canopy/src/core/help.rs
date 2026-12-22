@@ -309,8 +309,7 @@ mod tests {
     use crate::{
         NodeName, ViewContext,
         commands::{
-            CommandArgs, CommandCall, CommandId, CommandNode, CommandResolution, CommandStatus,
-            CommandTarget,
+            CommandArgs, CommandCall, CommandId, CommandResolution, CommandStatus, CommandTarget,
         },
         core::inputmap::ModeHolder,
         error::Error,
@@ -554,7 +553,7 @@ mod tests {
             enabled: enabled.clone(),
         })?;
         core.attach(core.root, leaf)?;
-        core.commands.add(EligibleLeaf::commands())?;
+        core.commands.add::<EligibleLeaf>()?;
         let call = EligibleLeaf::call_update(7).with_target(CommandTarget::Exact(leaf));
         core.input_map.bind(
             InputSpec::Mouse(Mouse::parse_spec("LeftDown")?),
@@ -667,7 +666,7 @@ mod tests {
 
     #[test]
     fn command_binding_snapshot_captures_intent_and_current_status() -> Result<()> {
-        use crate::{commands::CommandNode, input::BindingOptions};
+        use crate::input::BindingOptions;
 
         let mut core = Core::new();
         let enabled = Rc::new(Cell::new(false));
@@ -675,7 +674,7 @@ mod tests {
             enabled: enabled.clone(),
         })?;
         core.attach(core.root, leaf)?;
-        core.commands.add(EligibleLeaf::commands())?;
+        core.commands.add::<EligibleLeaf>()?;
         let call = EligibleLeaf::call_update(7).with_target(CommandTarget::Exact(leaf));
         core.input_map.bind(
             InputSpec::Key('u'.into()),

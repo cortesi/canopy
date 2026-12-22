@@ -275,7 +275,10 @@ pub trait Widget: Any {
     /// repeat.
     fn on_unmount(&mut self, _ctx: &mut dyn Context) {}
 
-    /// Name used for commands and paths.
+    /// Name of the node, which is its segment in paths.
+    ///
+    /// The commands that the widget's type registered reach the node under any
+    /// name. The name takes commands only for a type that registered none.
     fn name(&self) -> NodeName {
         let name = type_name::<Self>();
         let short = name.rsplit("::").next().unwrap_or(name);

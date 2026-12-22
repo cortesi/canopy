@@ -5,7 +5,7 @@ mod tests {
     use std::{any::Any, cell::RefCell, collections::BTreeMap};
 
     use canopy::{
-        CanopyBuilder, CommandEnum, Context, ContextExt, ViewContext, Widget,
+        Canopy, CanopyBuilder, CommandEnum, Context, ContextExt, NodeName, ViewContext, Widget,
         commands::{
             ArgValue, CommandArgs, CommandError, CommandResolution, CommandStatus, CommandTarget,
             FromArgValue, ToArgValue,
@@ -440,5 +440,144 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, CommandError::InvalidNode { .. }));
         Ok(())
+    }
+
+    /// A counter whose node name its parent chooses.
+    struct NamedCounter {
+        /// Name of the node.
+        name: &'static str,
+        /// How often the counter was bumped.
+        count: i64,
+    }
+
+    #[derive_commands]
+    impl NamedCounter {
+        fn new(name: &'static str) -> Self {
+            Self { name, count: 0 }
+        }
+
+        /// Count once more, and return the count.
+        #[command]
+        fn bump(&mut self) -> i64 {
+            self.count += 1;
+            self.count
+        }
+    }
+
+    impl Widget for NamedCounter {
+        fn name(&self) -> NodeName {
+            NodeName::convert(self.name)
+        }
+
+        fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
+            true
+        }
+    }
+
+    /// A widget with a command of its own, whose node takes the name of
+    /// another widget's owner.
+    struct Impostor;
+
+    #[derive_commands]
+    impl Impostor {
+        /// Do nothing.
+        #[command]
+        fn idle(&self) {}
+    }
+
+    impl Widget for Impostor {
+        fn name(&self) -> NodeName {
+            NodeName::convert("named_counter")
+        }
+    }
+
+    /// Build an application with the commands of the counter and its impostor.
+    fn named_app() -> Result<Canopy> {
+        CanopyBuilder::new()
+            .configure(|setup| {
+                setup.add_commands::<NamedCounter>()?;
+                setup.add_commands::<Impostor>()
+            })
+            .build()
+    }
+
+    #[test]
+    fn a_command_reaches_its_widget_whatever_the_node_is_called() -> Result<()> {
+        let mut app = named_app()?;
+        let counter = app.with_root_context(|ctx| {
+            let counter = ctx.add_child(ctx.node_id(), NamedCounter::new("renamed"))?;
+            ctx.set_focus(counter.into())?;
+            Ok(counter)
+        })?;
+        let call = NamedCounter::call_bump();
+        for (count, target) in [
+            CommandTarget::Exact(counter.into()),
+            CommandTarget::From(app.root_id()),
+            CommandTarget::Focus,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let availability = app.command_availability(target)?;
+            let listed = availability
+                .iter()
+                .find(|entry| entry.spec.id == call.id)
+                .expect("the command is listed");
+            assert_eq!(
+                listed.resolution.map(CommandResolution::target),
+                Some(counter.into()),
+                "{target:?}"
+            );
+            let bumped =
+                app.with_root_context(|ctx| Ok(ctx.dispatch(&call.clone().with_target(target))?))?;
+            assert_eq!(bumped, ArgValue::Int(count as i64 + 1), "{target:?}");
+        }
+
+        let bumped = app.eval_script(
+            r#"
+            local node = assert(canopy.find_node("**/renamed"))
+            assert(canopy.target("named_counter") == node)
+            canopy.call_exact(node, "named_counter::bump")
+            canopy.call_from(node, "named_counter::bump")
+            canopy.call_focus("named_counter::bump")
+            return named_counter.bump()
+            "#,
+        )?;
+        assert_eq!(bumped, ArgValue::Int(7));
+        Ok(())
+    }
+
+    #[test]
+    fn a_renamed_widget_takes_no_command_while_it_is_hidden() -> Result<()> {
+        let mut app = named_app()?;
+        let call = NamedCounter::call_bump();
+        app.with_root_context(|ctx| {
+            let counter = ctx.add_child(ctx.node_id(), NamedCounter::new("renamed"))?;
+            ctx.set_hidden(counter.into(), true)?;
+            assert!(matches!(
+                ctx.dispatch(&call),
+                Err(CommandError::NoTarget { .. })
+            ));
+            // An exact target names its node outright.
+            assert_eq!(ctx.dispatch_exact(counter.into(), &call)?, ArgValue::Int(1));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_node_named_after_another_owner_does_not_take_its_commands() -> Result<()> {
+        let mut app = named_app()?;
+        let call = NamedCounter::call_bump();
+        app.with_root_context(|ctx| {
+            let impostor = ctx.add_child(ctx.node_id(), Impostor)?;
+            ctx.add_child(ctx.node_id(), NamedCounter::new("renamed"))?;
+            assert!(matches!(
+                ctx.dispatch_exact(impostor.into(), &call),
+                Err(CommandError::WrongOwner { .. })
+            ));
+            assert_eq!(ctx.dispatch(&call)?, ArgValue::Int(1));
+            ctx.dispatch_exact(impostor.into(), &Impostor::call_idle())?;
+            Ok(())
+        })
     }
 }

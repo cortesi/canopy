@@ -1,5 +1,5 @@
 use std::{
-    any::{Any, type_name},
+    any::{Any, TypeId, type_name},
     collections::{BTreeMap, HashMap, HashSet},
     error::Error as StdError,
     fmt, ptr,
@@ -15,6 +15,7 @@ use crate::{
     core::{
         Core,
         context::CoreViewContext,
+        node::Node,
         world::{CoreOwner, WidgetOperation},
     },
     error::{Result as CoreResult, ScriptErrorKind},
@@ -844,8 +845,9 @@ pub struct CommandSpec {
     pub id: CommandId,
     /// Command name.
     pub name: &'static str,
-    /// Name of the node type that owns the command. Dispatch routes the
-    /// command to a node with this name.
+    /// Name of the owner of the command. Dispatch routes the command to a
+    /// node whose widget type registered the commands of this owner, whatever
+    /// the node is called.
     pub owner: &'static str,
     /// Parameter specs.
     pub params: &'static [CommandParamSpec],
@@ -934,13 +936,25 @@ impl<'a> CommandResolver<'a> {
                 .core
                 .nodes
                 .get(node)
-                .is_some_and(|node| node.name == spec.owner)
+                .is_some_and(|node| self.owns(node, spec.owner))
                 .then_some(CommandResolution::Exact { target: node });
         }
         self.resolve_owner(spec.owner)
     }
 
-    /// Resolve a node-owner name with subtree targets preferred over ancestors.
+    /// Return whether `node` takes the commands of `owner`.
+    ///
+    /// A node takes the commands that its widget type registered, whatever the
+    /// node is called. The name of a node decides only when its type
+    /// registered none.
+    fn owns(&self, node: &Node, owner: &str) -> bool {
+        match self.core.commands.owner_of(node.widget_type) {
+            Some(registered) => registered == owner,
+            None => node.name == owner,
+        }
+    }
+
+    /// Resolve a command owner with subtree targets preferred over ancestors.
     ///
     /// A hidden node, and everything under it, takes no commands: a widget
     /// the user cannot see offers nothing to act on. So a command whose only
@@ -958,7 +972,7 @@ impl<'a> CommandResolver<'a> {
             if node.hidden {
                 continue;
             }
-            if node.name == owner {
+            if self.owns(node, owner) {
                 return Some(CommandResolution::Subtree { target: node_id });
             }
             for child in node.children.iter().rev() {
@@ -969,7 +983,7 @@ impl<'a> CommandResolver<'a> {
         let mut current = self.core.nodes[self.start].parent;
         while let Some(node_id) = current {
             let node = &self.core.nodes[node_id];
-            if node.name == owner && !node.hidden {
+            if !node.hidden && self.owns(node, owner) {
                 return Some(CommandResolution::Ancestor { target: node_id });
             }
             current = node.parent;
@@ -1012,7 +1026,7 @@ impl<'a> CommandResolver<'a> {
 
 /// The CommandNode trait is implemented by widgets to expose commands.
 pub trait CommandNode {
-    /// Return a list of commands for this node.
+    /// Return a list of commands for this node, which all name one owner.
     fn commands() -> &'static [&'static CommandSpec]
     where
         Self: Sized;
@@ -1051,19 +1065,53 @@ impl CommandSpec {
     }
 }
 
-/// Collection of available commands keyed by id.
+/// Collection of available commands keyed by id, with the owner that each
+/// widget type registered.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CommandSet {
     /// Registry of command specs by id.
     commands: BTreeMap<&'static str, &'static CommandSpec>,
+    /// Owner of the commands of each widget type that registered some.
+    owners: foldhash::HashMap<TypeId, &'static str>,
 }
 
 impl CommandSet {
+    /// Add the commands of a widget type atomically, and record their owner
+    /// as the type's.
+    ///
+    /// Repeating an equivalent definition is idempotent. A conflicting or
+    /// invalid definition, or a type whose commands name several owners,
+    /// leaves the set unchanged.
+    pub fn add<T: CommandNode + 'static>(&mut self) -> Result<(), CommandError> {
+        let specs = T::commands();
+        let Some(first) = specs.first() else {
+            return Ok(());
+        };
+        if let Some(stray) = specs.iter().find(|spec| spec.owner != first.owner) {
+            return Err(CommandError::InvalidCommand {
+                id: stray.id.0.to_string(),
+                message: format!(
+                    "owner `{}` is not the owner `{}` of the type's other commands",
+                    stray.owner, first.owner
+                ),
+            });
+        }
+        self.add_specs(specs)?;
+        self.owners.insert(TypeId::of::<T>(), first.owner);
+        Ok(())
+    }
+
+    /// Return the owner of the commands that a widget type registered, or
+    /// `None` for a type that registered none.
+    fn owner_of(&self, widget_type: TypeId) -> Option<&'static str> {
+        self.owners.get(&widget_type).copied()
+    }
+
     /// Add a command batch atomically.
     ///
     /// Repeating an equivalent definition is idempotent. A conflicting
     /// definition or invalid batch leaves the set unchanged.
-    pub fn add(&mut self, specs: &'static [&'static CommandSpec]) -> Result<(), CommandError> {
+    fn add_specs(&mut self, specs: &'static [&'static CommandSpec]) -> Result<(), CommandError> {
         let mut batch = HashMap::with_capacity(specs.len());
         for spec in specs {
             validate_command_spec(spec)?;
@@ -1156,7 +1204,7 @@ pub enum CommandError {
     NoTarget {
         /// Requested command id.
         id: String,
-        /// Expected owner node name.
+        /// Name of the owner that no node has.
         owner: String,
     },
 
@@ -1640,10 +1688,17 @@ mod tests {
 
     static FAILING_COMMANDS: &[&CommandSpec] = &[&FAILING_STATUS];
 
+    impl CommandNode for StatusOwner {
+        fn commands() -> &'static [&'static CommandSpec] {
+            FAILING_COMMANDS
+        }
+    }
+
     #[test]
     fn command_status_disables_resolution_failures_but_preserves_hook_errors() -> CoreResult<()> {
         let mut core = Core::new();
-        core.commands.add(FAILING_COMMANDS)?;
+        // No type registers these commands, so their owner is a node's name.
+        core.commands.add_specs(FAILING_COMMANDS)?;
         let owner = core.create_detached(StatusOwner)?;
         let missing = core.create_detached(StatusOwner)?;
         core.remove_subtree(missing)?;
@@ -1726,25 +1781,54 @@ mod tests {
     #[test]
     fn command_batches_are_atomic_conflict_aware_and_idempotent() {
         let mut commands = CommandSet::default();
-        commands.add(REGISTRY_A_BATCH).unwrap();
+        commands.add_specs(REGISTRY_A_BATCH).unwrap();
 
-        let error = commands.add(REGISTRY_CONFLICT_BATCH).unwrap_err();
+        let error = commands.add_specs(REGISTRY_CONFLICT_BATCH).unwrap_err();
         assert!(matches!(error, CommandError::ConflictingCommand { .. }));
         assert!(commands.get("registry.b").is_none());
 
-        commands.add(REGISTRY_RETRY_BATCH).unwrap();
-        commands.add(REGISTRY_RETRY_BATCH).unwrap();
+        commands.add_specs(REGISTRY_RETRY_BATCH).unwrap();
+        commands.add_specs(REGISTRY_RETRY_BATCH).unwrap();
         assert!(commands.get("registry.a").is_some());
         assert!(commands.get("registry.b").is_some());
         assert_eq!(commands.iter().count(), 2);
     }
 
+    /// Names two owners for the commands of one type.
+    struct TwoOwners;
+
+    static TWO_OWNERS: &[&CommandSpec] = &[&REGISTRY_A, &FAILING_STATUS];
+
+    impl CommandNode for TwoOwners {
+        fn commands() -> &'static [&'static CommandSpec] {
+            TWO_OWNERS
+        }
+    }
+
+    #[test]
+    fn a_type_owns_its_commands_under_one_name() -> Result<(), CommandError> {
+        let mut commands = CommandSet::default();
+        assert!(matches!(
+            commands.add::<TwoOwners>(),
+            Err(CommandError::InvalidCommand { .. })
+        ));
+        assert_eq!(commands.iter().count(), 0);
+        assert_eq!(commands.owner_of(TypeId::of::<TwoOwners>()), None);
+
+        commands.add::<StatusOwner>()?;
+        assert_eq!(
+            commands.owner_of(TypeId::of::<StatusOwner>()),
+            Some("status_owner")
+        );
+        Ok(())
+    }
+
     #[test]
     fn command_availability_is_independent_of_registration_order() {
         let mut forward = Core::new();
-        forward.commands.add(REGISTRY_FORWARD_BATCH).unwrap();
+        forward.commands.add_specs(REGISTRY_FORWARD_BATCH).unwrap();
         let mut reverse = Core::new();
-        reverse.commands.add(REGISTRY_REVERSE_BATCH).unwrap();
+        reverse.commands.add_specs(REGISTRY_REVERSE_BATCH).unwrap();
 
         let forward_ids = CommandResolver::for_target(&forward, CommandTarget::From(forward.root))
             .availability()

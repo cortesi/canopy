@@ -824,7 +824,10 @@ pub trait Widget: Any {
     /// Measure intrinsic content size (content box, excludes Layout padding).
     fn measure(&self, c: MeasureConstraints) -> Measurement {}
 
-    /// Name used for commands and paths.
+    /// Name of the node, which is its segment in paths.
+    ///
+    /// The commands that the widget's type registered reach the node under any
+    /// name. The name takes commands only for a type that registered none.
     fn name(&self) -> NodeName {}
 
     /// Handle events.
@@ -1423,11 +1426,12 @@ impl NodeName {
 pub struct Setup {/* private fields */}
 
 impl Setup {
-    /// Register the commands of a command node under its owner name.
+    /// Register the commands of a widget type under its owner name.
     ///
-    /// Registering an equivalent definition again is a no-op. A conflicting
-    /// definition is an error and registers nothing from the batch.
-    pub fn add_commands<T: CommandNode>(&mut self) -> crate::error::Result<()>;
+    /// Every node of this type then takes the commands, whatever the node is
+    /// called. Registering an equivalent definition again is a no-op. A
+    /// conflicting definition is an error and registers nothing.
+    pub fn add_commands<T: 'static + CommandNode>(&mut self) -> crate::error::Result<()>;
 
     /// Install one binding for `input`.
     ///
@@ -1608,7 +1612,7 @@ pub mod commands {
 
     /// The CommandNode trait is implemented by widgets to expose commands.
     pub trait CommandNode {
-        /// Return a list of commands for this node.
+        /// Return a list of commands for this node, which all name one owner.
         fn commands() -> &'static [&'static CommandSpec]
         where
             Self: Sized;
@@ -1895,7 +1899,7 @@ pub mod commands {
         NoTarget {
             /// Requested command id.
             id: String,
-            /// Expected owner node name.
+            /// Name of the owner that no node has.
             owner: String,
         },
         /// A node handle no longer points at a live node.
@@ -2078,8 +2082,9 @@ pub mod commands {
         pub id: CommandId,
         /// Command name.
         pub name: &'static str,
-        /// Name of the node type that owns the command. Dispatch routes the
-        /// command to a node with this name.
+        /// Name of the owner of the command. Dispatch routes the command to a
+        /// node whose widget type registered the commands of this owner, whatever
+        /// the node is called.
         pub owner: &'static str,
         /// Parameter specs.
         pub params: &'static [CommandParamSpec],
@@ -6113,10 +6118,11 @@ pub mod style {
         /// Commit all pending rules to the StyleMap.
         pub fn apply(self);
 
-        /// Add a single attribute for a path.
+        /// Add one attribute to those that this chain has set for a path.
         ///
-        /// If a rule already exists for this path, the attribute is merged
-        /// with the existing style.
+        /// The attributes that the chain ends with replace those of a rule that
+        /// the map already holds. To replace the attributes within a chain, give
+        /// [`style`](Self::style) a style with [`PartialStyle::attrs`].
         pub fn attr(self, path: &str, attr: Attr) -> Self;
 
         /// Set the background paint for a path.

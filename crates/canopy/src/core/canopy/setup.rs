@@ -61,12 +61,13 @@ impl Setup {
         Ok(self.canopy)
     }
 
-    /// Register the commands of a command node under its owner name.
+    /// Register the commands of a widget type under its owner name.
     ///
-    /// Registering an equivalent definition again is a no-op. A conflicting
-    /// definition is an error and registers nothing from the batch.
-    pub fn add_commands<T: commands::CommandNode>(&mut self) -> Result<()> {
-        Ok(self.canopy.core.commands.add(T::commands())?)
+    /// Every node of this type then takes the commands, whatever the node is
+    /// called. Registering an equivalent definition again is a no-op. A
+    /// conflicting definition is an error and registers nothing.
+    pub fn add_commands<T: commands::CommandNode + 'static>(&mut self) -> Result<()> {
+        Ok(self.canopy.core.commands.add::<T>()?)
     }
 
     /// Register a Luau script as the default bindings for a command owner.
