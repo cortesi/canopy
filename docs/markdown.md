@@ -49,12 +49,12 @@ trip restores the original position unless navigation supersedes it. Following
 reveals the new view's tail. A parse failure still permits an explicit Source view.
 
 A status row below the document holds the Rendered / Source control, the
-navigation mode, the lifecycle, and the outcome of the last action. A host that
+navigation mode, the lifecycle, and an action in progress. A host that
 sets `MarkdownOptions::status_row` to false hides it, and shows what matters of
-the same state from the reader's `Widget::status` items: a partial render, a
-failure, an aborted or receiving stream, new bytes past a paused view, an
-action in progress, and where a selected link leads. A notice reports a copy and
-a failure, and the host reports a local link that it followed. A whole, current
+the same state from the reader's `Widget::status` items: a partial render, an
+aborted or receiving stream, new bytes past a paused view, an action in
+progress, and where a selected link leads. A notice reports a copy and a
+failure, and the host reports a local link that it followed. A whole, current
 document reports nothing.
 
 ## Paint documents yourself

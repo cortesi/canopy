@@ -1674,7 +1674,7 @@ impl Markdown {
                 let id = self.reserve_action(revision, object)?;
                 self.requests
                     .publish(id, HostAction::OpenLocal(local.clone()));
-                self.doc.action_status = ActionStatus::Busy("Following");
+                self.doc.action_status = ActionStatus::None;
                 self.wake_publication_host()?;
             }
             _ => return Ok(false),
@@ -2052,7 +2052,7 @@ impl Markdown {
             self.requests.release(id);
             return Err(invalid(error));
         }
-        self.doc.action_status = ActionStatus::Busy("Copying");
+        self.doc.action_status = ActionStatus::None;
         self.update_chrome(ctx)
     }
     /// Put a text on the clipboard that a worker wrote out, or report why
@@ -2113,10 +2113,13 @@ impl Markdown {
         ctx.notify(NoticePost::warning(reason))
     }
 
-    /// Status of the latest copy or followed link.
+    /// The progress of the latest copy or followed link that goes on. When none
+    /// does, how the last one ended.
     #[command]
     pub fn action_status(&self) -> String {
-        self.doc.action_status.to_string()
+        self.requests
+            .progress()
+            .map_or_else(|| self.doc.action_status.to_string(), str::to_owned)
     }
     /// Whether an inspector is open over the reader.
     pub fn inspector_open(&self) -> bool {
@@ -2766,9 +2769,9 @@ impl Markdown {
     /// leads. A notice reports a copy and a failure, and the host reports a
     /// link that it followed, so none of them shows.
     fn action_note(&self) -> Option<ActionNote> {
-        match self.doc.action_status {
-            ActionStatus::Busy(status) => Some(ActionNote::Progress(status)),
-            _ => self.selected_destination().map(ActionNote::Link),
+        match self.requests.progress() {
+            Some(progress) => Some(ActionNote::Progress(progress)),
+            None => self.selected_destination().map(ActionNote::Link),
         }
     }
     /// Refresh fixed status and query chrome without changing document state.
@@ -3350,14 +3353,13 @@ fn match_bytes(state: &SurfaceState) -> Vec<usize> {
         .collect()
 }
 
-/// The status of the latest copy or followed link.
+/// How the last copy or followed link ended. [`Requests::progress`] says what
+/// goes on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum ActionStatus {
-    /// No action, or one of a replaced document.
+    /// None has ended since the document came or the latest one started.
     #[default]
     None,
-    /// The action goes on.
-    Busy(&'static str),
     /// It succeeded.
     Done,
     /// It failed, for this reason, which a notice reports.
@@ -3370,7 +3372,6 @@ impl Display for ActionStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::None => Ok(()),
-            Self::Busy(status) => f.write_str(status),
             Self::Done => f.write_str("Done"),
             Self::Failed(reason) => write!(f, "Failed: {reason}"),
             Self::Rejected(reason) => write!(f, "Rejected: {reason}"),

@@ -96,7 +96,8 @@ impl Markdown {
     /// with every commit and direct edit in it.
     pub fn accepted_source(&self) -> Arc<str>;
 
-    /// Status of the latest copy or followed link.
+    /// The progress of the latest copy or followed link that goes on. When none
+    /// does, how the last one ended.
     pub fn action_status(&self) -> String;
 
     /// Open the selected link, code, table, or source inspector: the object

@@ -216,7 +216,7 @@ pub(super) fn state(reader: &Markdown, ctx: &dyn ViewContext) -> Result<ArgValue
         ("edits", number(reader.edits.len())),
         ("locked", ArgValue::Bool(reader.blocks_locked())),
         ("inspector", inspector),
-        ("action_status", text(&reader.doc.action_status.to_string())),
+        ("action_status", text(&reader.action_status())),
         ("failure", optional_text(reader.doc.failure.as_deref())),
         ("search_error", optional_text(reader.matches.error())),
         ("ready", ArgValue::Bool(reader.ready())),

@@ -1637,6 +1637,61 @@ fn the_answer_of_the_host_to_a_followed_link_is_its_status() {
     }
 }
 
+#[test]
+fn the_status_shows_the_latest_action_that_goes_on() {
+    let (mut harness, manual) =
+        configured("[next](other.md)\n", ViewType::Rendered, false, |options| {
+            options.local_links = true;
+            options.follow_links = true;
+        });
+    settle(&mut harness, &manual);
+    let status = |harness: &mut Harness| {
+        harness.with_root_widget(|reader: &mut Markdown| reader.action_status())
+    };
+    let first = hold_copy(&mut harness, &manual);
+    reader(&mut harness, |reader, ctx| reader.copy_source(ctx));
+    first.finish();
+    service(&mut harness);
+    assert_eq!(copied(&harness).len(), 1);
+    assert_eq!(status(&mut harness), "Copying", "the second copy goes on");
+    let second = manual.start_next().expect("the second copy");
+    reader(&mut harness, |reader, ctx| reader.activate(ctx));
+    second.finish();
+    service(&mut harness);
+    assert_eq!(copied(&harness).len(), 2);
+    assert_eq!(status(&mut harness), "Following", "the link goes on");
+    reader(&mut harness, |reader, ctx| {
+        let id = reader.take_requests(8)[0].id;
+        let outcome = HostOutcome::Success;
+        reader.complete_request(ctx, HostReply { id, outcome })
+    });
+    assert_eq!(status(&mut harness), "Done");
+}
+
+#[test]
+fn an_edit_that_cancels_a_followed_link_clears_its_status() {
+    for taken in [false, true] {
+        let (mut harness, manual) =
+            configured("[next](other.md)\n", ViewType::Rendered, false, |options| {
+                options.local_links = true;
+                options.follow_links = true;
+            });
+        settle(&mut harness, &manual);
+        reader(&mut harness, |reader, ctx| {
+            reader.activate(ctx)?;
+            assert_eq!(reader.action_status(), "Following");
+            if taken {
+                assert_eq!(reader.take_requests(8).len(), 1);
+            }
+            let epoch = reader.epoch();
+            reader.apply_edit(ctx, epoch, 0, 0, "New. ".into())?;
+            assert!(reader.take_requests(8).is_empty(), "taken {taken}");
+            assert_eq!(reader.action_status(), "", "taken {taken}");
+            Ok(())
+        });
+    }
+}
+
 /// A desktop without a clipboard or a browser.
 struct NoDesktop;
 
@@ -3519,7 +3574,6 @@ fn a_kept_position_over_failed_or_empty_matches_makes_none_current() {
 fn an_action_status_reads_as_its_state() {
     for (status, shown) in [
         (ActionStatus::None, ""),
-        (ActionStatus::Busy("Copying"), "Copying"),
         (ActionStatus::Done, "Done"),
         (ActionStatus::Failed("no room".into()), "Failed: no room"),
         (ActionStatus::Rejected("no".into()), "Rejected: no"),

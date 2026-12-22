@@ -176,6 +176,16 @@ impl Requests {
         self.pending.remove(&id).is_some()
     }
 
+    /// What the latest action that has not ended does, or `None` when every
+    /// action ended.
+    pub fn progress(&self) -> Option<&'static str> {
+        let (_, (_, stage)) = self.pending.last_key_value()?;
+        Some(match stage {
+            Stage::Reserved => "Copying",
+            Stage::Ready(_) | Stage::Delivered => "Following",
+        })
+    }
+
     /// Whether [`Self::take`] has a request for the host.
     pub fn ready(&self) -> bool {
         self.pending
