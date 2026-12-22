@@ -494,9 +494,11 @@ A widget that draws its own rows embeds a `canopy_widgets::rows::Rows`. It holds
 a key and a height for each row, and the selected row. `set` replaces the rows
 and keeps the selection by its key, or moves it to a neighbor of a row that is
 gone. The moves pass over headings, which have no key, and reveal the selection.
-`press` finds the row under a click, and `visible` gives the rows in view. The
-widget returns `Rows::anchor` from `reveal_anchor()` and `Rows::height` from
-`canvas()`, and draws. A list whose rows are nodes is a `List`.
+`press` selects the row under a click, and says whether the row was selected
+already. In a `PickerList` and a `MenuList`, a second click on a row then does
+what Enter does. `visible` gives the rows in view. The widget returns
+`Rows::anchor` from `reveal_anchor()` and `Rows::height` from `canvas()`, and
+draws. A list whose rows are nodes is a `List`.
 
 Neither operation can express the other: a scroll moves now, and a reveal waits
 for layout. A scrollbar owner scrolls a node other than itself, so

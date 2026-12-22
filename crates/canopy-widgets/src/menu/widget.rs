@@ -1,13 +1,13 @@
 use std::borrow::Cow;
 
 use canopy::{
-    Context, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
+    Context, EventOutcome, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
     commands::CommandCall,
     derive_commands,
     error::Result,
     geom::{Line, Point, Rect, Size},
     input::{
-        FrameworkBindingGroup, Intent,
+        Event, FrameworkBindingGroup, Intent,
         key::{Key, KeyCode},
     },
     layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement, ScrollOp},
@@ -19,7 +19,7 @@ use canopy::{
 use crate::{
     Dialog,
     frame::Frame,
-    rows::{Row, Rows},
+    rows::{Press, Row, Rows},
 };
 
 /// Columns of the mark gutter after a row, for a list that shows marks. `●`
@@ -340,8 +340,10 @@ impl Widget for Menu {
 /// The rows of a menu.
 ///
 /// A selectable list takes the keyboard: it moves its selection, and
-/// activates rows. A list without selection takes no focus and no keys, and
-/// only shows its rows, in the same columns and styles.
+/// activates rows. A click on a row selects it, and a click on the selected row
+/// activates it. A list without selection takes no focus and no keys, and shows
+/// its rows in the same columns and styles. One click activates a row there,
+/// because nothing shows which row the first click would select.
 pub struct MenuList {
     /// What each row shows and does.
     items: Vec<MenuItem>,
@@ -520,6 +522,21 @@ impl Widget for MenuList {
         }
     }
 
+    fn on_event(&mut self, event: &Event, context: &mut dyn Context) -> Result<EventOutcome> {
+        let Event::Mouse(mouse) = event else {
+            return Ok(EventOutcome::Ignore);
+        };
+        let Some(press) = self.rows.press(context, mouse) else {
+            return Ok(EventOutcome::Ignore);
+        };
+        if let Some(row) = self.rows.selected_row()
+            && (press == Press::Again || !self.selectable)
+        {
+            self.activate_row(context, row)?;
+        }
+        Ok(EventOutcome::Handle)
+    }
+
     fn accepts_intent(&self, intent: Intent, _context: &dyn ViewContext) -> bool {
         self.selectable && intent.nav().is_some_and(|nav| self.rows.accepts(nav))
     }
@@ -687,6 +704,55 @@ mod tests {
             ["a", "closed", "closed"],
             "a note posts nothing, and a cancel posts the close"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_click_selects_a_row_and_a_second_activates_it() -> Result<()> {
+        let (mut harness, list) = hosting()?;
+        let selected = |harness: &mut Harness| {
+            harness.with_widget(list, |list: &mut MenuList| list.selected())
+        };
+        assert_eq!(selected(&mut harness), Some(1));
+        harness.click_text("a")?;
+        assert_eq!(selected(&mut harness), Some(0));
+        assert!(posted(&mut harness).is_empty(), "the first click selects");
+        harness.click_text("a")?;
+        assert_eq!(posted(&mut harness), ["a", "closed"]);
+
+        harness.click_text("a note")?;
+        harness.click_text("a note")?;
+        assert_eq!(selected(&mut harness), Some(2), "the cursor stands on it");
+        assert_eq!(posted(&mut harness).len(), 2, "a note posts nothing");
+
+        // The accelerator of a row works wherever the cursor stands.
+        harness.key('b')?;
+        assert_eq!(posted(&mut harness), ["a", "closed", "b", "closed"]);
+        Ok(())
+    }
+
+    #[test]
+    fn one_click_activates_a_row_that_shows_no_cursor() -> Result<()> {
+        let (mut harness, list) = hosting()?;
+        harness.with_widget(list, |list: &mut MenuList| list.selectable = false);
+        harness.click_text("a")?;
+        assert_eq!(posted(&mut harness), ["a", "closed"]);
+        harness.click_text("a note")?;
+        assert_eq!(posted(&mut harness).len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_menu_of_notes_scrolls_with_the_keys() -> Result<()> {
+        let (mut harness, list) = hosting()?;
+        harness.with_widget(list, |list: &mut MenuList| {
+            let note = |row| MenuRow::new(None, format!("note {row}"));
+            list.set_rows((0..30).map(note).collect());
+        });
+        harness.render()?;
+        assert!(!harness.tbuf().contains_text("note 29"));
+        harness.key(Key::parse_spec("End")?)?;
+        assert!(harness.tbuf().contains_text("note 29"));
         Ok(())
     }
 

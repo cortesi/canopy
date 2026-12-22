@@ -1,4 +1,5 @@
-//! A modal list of items, filtered and chosen with the keyboard.
+//! A modal list of items, filtered with the keyboard, and chosen with the
+//! keyboard or the mouse.
 //!
 //! [`Picker`] is the modal subtree: it centres a titled frame over whatever it
 //! covers, and holds a [`PickerList`] of items above an [`Input`] filter field.
@@ -39,7 +40,7 @@ use crate::{
     frame::Frame,
     input::{Input, register_clear_intent},
     label,
-    rows::{Row, Rows},
+    rows::{Press, Row, Rows},
 };
 
 /// Columns a row spends on its blank lead column and a trailing gutter.
@@ -443,6 +444,9 @@ impl PickerFilter {
 /// width it is given. An item in a group shows indented under its group's
 /// heading, which takes no selection. It titles the frame around it with its
 /// label and the item count, and writes the filter into the field below it.
+///
+/// A click on an item selects it, and a click on the selected item accepts it,
+/// as Enter does. Both work while the filter field is open, and leave it open.
 pub struct PickerList<T>
 where
     T: ItemLabel,
@@ -983,16 +987,26 @@ where
     }
 
     fn on_event(&mut self, event: &Event, context: &mut dyn Context) -> Result<EventOutcome> {
-        let Event::Paste(pasted) = event else {
-            return Ok(EventOutcome::Ignore);
-        };
-        if !self.filter.editing() {
-            return Ok(EventOutcome::Ignore);
+        match event {
+            Event::Mouse(mouse) => {
+                let Some(press) = self.rows.press(context, mouse) else {
+                    return Ok(EventOutcome::Ignore);
+                };
+                // A second press accepts as Enter does. A list outside a
+                // picker has nobody to accept its items.
+                if press == Press::Again && self.chrome.is_some() {
+                    context.post(&Picker::<T>::call_accept())?;
+                }
+                Ok(EventOutcome::Handle)
+            }
+            Event::Paste(pasted) if self.filter.editing() => {
+                let mut text = self.filter.text().to_string();
+                text.extend(pasted.chars().filter(|character| !character.is_control()));
+                self.set_filter(context, text)?;
+                Ok(EventOutcome::Handle)
+            }
+            _ => Ok(EventOutcome::Ignore),
         }
-        let mut text = self.filter.text().to_string();
-        text.extend(pasted.chars().filter(|character| !character.is_control()));
-        self.set_filter(context, text)?;
-        Ok(EventOutcome::Handle)
     }
 
     fn accepts_key(&self, key: key::Key, _context: &dyn ViewContext) -> bool {
@@ -1195,6 +1209,7 @@ mod tests {
         };
         let mut harness = Harness::builder(host)
             .configure(|setup| setup.add_commands::<PickerHost>())
+            .register::<PickerList<String>>()
             .size(40, 12)
             .build()?;
         harness.render()?;
@@ -1281,6 +1296,65 @@ mod tests {
             .canopy
             .with_root_view(|ctx| ctx.type_id_of(picker).is_none());
         assert!(gone, "the host removed the picker that accepted");
+        Ok(())
+    }
+
+    #[test]
+    fn a_click_selects_an_item_and_a_second_accepts_it() -> Result<()> {
+        for filtering in [false, true] {
+            let (mut harness, picker) = hosting(false)?;
+            let list =
+                harness.with_widget(picker, |picker: &mut Picker<String>| picker.typed_list())?;
+            if filtering {
+                harness.canopy.with_context(list, |ctx| {
+                    ctx.with_widget_mut(list, |list: &mut PickerList<String>, ctx| {
+                        list.start_filter(ctx)?;
+                        list.set_filter(ctx, "/".into())
+                    })
+                })?;
+                harness.render()?;
+            }
+            let state = |harness: &mut Harness| {
+                let accepted =
+                    harness.with_root_widget(|host: &mut PickerHost| host.accepted.clone());
+                harness.with_widget(list, |list: &mut PickerList<String>| {
+                    (list.selected_name(), list.filter.editing(), accepted)
+                })
+            };
+            harness.click_text("/b")?;
+            assert_eq!(
+                state(&mut harness),
+                ("/b".to_owned(), filtering, vec![]),
+                "the first click only selects"
+            );
+            harness.click_text("/b")?;
+            assert_eq!(
+                state(&mut harness),
+                ("/b".to_owned(), filtering, vec!["/b".to_owned()]),
+                "the second click accepts, and leaves the filter as it is"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_click_in_a_list_outside_a_picker_only_selects() -> Result<()> {
+        let mut harness = Harness::builder(PickerList::<String>::new())
+            .register::<PickerList<String>>()
+            .size(20, 4)
+            .build()?;
+        harness.with_root_widget_context(|list: &mut PickerList<String>, context| {
+            let items = ["one", "two"].map(str::to_owned).to_vec();
+            list.set_items(context, "", "", items)
+        })?;
+        harness.render()?;
+        harness.click_text("two")?;
+        harness.click_text("two")?;
+        let selected = harness.with_root_widget(|list: &mut PickerList<String>| {
+            list.selected_key().map(str::to_owned)
+        });
+        assert_eq!(selected.as_deref(), Some("two"));
+        assert!(harness.canopy.notices().is_empty(), "no click failed");
         Ok(())
     }
 
@@ -2564,6 +2638,18 @@ mod tests {
             "~/canopy/terminal",
             "two steps reach the next group's first item"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_click_on_a_heading_does_nothing() -> Result<()> {
+        let mut harness = grouped(&[("~/fh", "terminal"), ("~/canopy", "editor")], 12)?;
+        for heading in ["~/canopy", "~/fh"] {
+            harness.click_text(heading)?;
+            assert_eq!(grouped_selection(&mut harness)?, "~/fh/terminal");
+        }
+        harness.click_text("editor")?;
+        assert_eq!(grouped_selection(&mut harness)?, "~/canopy/editor");
         Ok(())
     }
 

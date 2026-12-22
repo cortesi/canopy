@@ -2574,8 +2574,10 @@ impl MenuItem {
 /// The rows of a menu.
 ///
 /// A selectable list takes the keyboard: it moves its selection, and
-/// activates rows. A list without selection takes no focus and no keys, and
-/// only shows its rows, in the same columns and styles.
+/// activates rows. A click on a row selects it, and a click on the selected row
+/// activates it. A list without selection takes no focus and no keys, and shows
+/// its rows in the same columns and styles. One click activates a row there,
+/// because nothing shows which row the first click would select.
 #[derive(Default)]
 pub struct MenuList {/* private fields */}
 
@@ -2967,6 +2969,9 @@ impl PickerFilter {
 /// width it is given. An item in a group shows indented under its group's
 /// heading, which takes no selection. It titles the frame around it with its
 /// label and the item count, and writes the filter into the field below it.
+///
+/// A click on an item selects it, and a click on the selected item accepts it,
+/// as Enter does. Both work while the filter field is open, and leave it open.
 #[derive(Default)]
 pub struct PickerList<T>
 where
@@ -5623,13 +5628,13 @@ pub mod list {
 }
 
 pub mod menu {
-    //! A menu of keyed rows, chosen with the keyboard.
+    //! A menu of keyed rows, chosen with the keyboard or the mouse.
     //!
     //! Each row names one action: its key, a label, and a value at the right,
     //! such as a setting's current state. In a selectable menu, the arrows, `j`
     //! and `k`, the page keys, and Home and End move the selection, Enter or Space
     //! activates the selected row, a row's key activates that row, and Esc or `q`
-    //! closes.
+    //! closes. A click selects a row, and a click on the selected row activates it.
     //! A menu without selection only lists its rows, as the menu of a transient
     //! mode does while the mode waits for its key.
     //!
