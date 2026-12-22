@@ -5,6 +5,7 @@ pub mod backend;
 /// Command definition and dispatch.
 pub mod commands;
 pub mod cursor;
+pub mod desktop;
 /// Debug dump utilities.
 pub mod dump;
 /// Core error types.

@@ -17,6 +17,7 @@ use super::{
 use crate::{
     ChangeOutcome,
     commands::{ArgValue, CommandCall, CommandError, CommandStatus, CommandTarget},
+    desktop::Clip,
     error::{Error, Result},
     geom::{Point, Rect, Size},
     input::{BindingTarget, Event, ModalOptions, ModalToken, key::Key, mouse::MouseEvent},
@@ -1015,6 +1016,33 @@ impl dyn Context + '_ {
     /// `pre_remove` or `on_unmount` hook cannot post a notice.
     pub fn notify(&mut self, post: NoticePost) -> Result<()> {
         self.core_mut().notify_after_dispatch(post)
+    }
+
+    /// Put `clip` on the clipboard, at once.
+    ///
+    /// A copy is not part of the tree, so a dispatch that fails later does not
+    /// undo it. It posts no notice. Where it goes depends on the run; see
+    /// [`desktop`](crate::desktop). A lifecycle hook can copy too.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the desktop does not take the copy, and for an image whose
+    /// bytes do not match its size.
+    pub fn copy(&mut self, clip: impl Into<Clip>) -> Result<()> {
+        self.core_mut().desktop.copy(clip.into())
+    }
+
+    /// Open `url` in the user's browser or mail program, at once.
+    ///
+    /// Like a copy, it is not undone and posts no notice, and where it goes
+    /// depends on the run.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the desktop does not open the URL. The stock service opens
+    /// `http`, `https`, and `mailto` URLs that hold no white space.
+    pub fn open_url(&mut self, url: &str) -> Result<()> {
+        self.core_mut().desktop.open_url(url)
     }
 
     /// End the toast of `id` before its time, as a click on it does. The log

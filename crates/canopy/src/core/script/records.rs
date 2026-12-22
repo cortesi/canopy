@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     core::termbuf::TermBuf,
+    desktop::Clip,
     input,
     input::{KeyRouteExplanation, KeyRouteStep, RouteOutcome, key::Key},
     render::cursor::{CursorMotion, CursorShape, CursorSnapshot},
@@ -614,6 +615,23 @@ pub(super) fn notices_to_arg(canopy: &Canopy) -> ArgValue {
             })
             .collect(),
     )
+}
+
+/// Convert the copies and URLs that no desktop took, oldest first. An image
+/// becomes `image WxH`.
+pub(super) fn desktop_log_to_arg(canopy: &Canopy) -> ArgValue {
+    let log = canopy.desktop_log();
+    let copied = log.copied.iter().map(|clip| {
+        ArgValue::String(match clip {
+            Clip::Text(text) => text.clone(),
+            Clip::Image { width, height, .. } => format!("image {width}x{height}"),
+        })
+    });
+    let opened = log.opened.iter().cloned().map(ArgValue::String);
+    ArgValue::Map(BTreeMap::from([
+        ("copied".into(), ArgValue::Array(copied.collect())),
+        ("opened".into(), ArgValue::Array(opened.collect())),
+    ]))
 }
 
 /// Convert the most recent route trace to scripting records.

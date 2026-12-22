@@ -43,6 +43,10 @@ pub struct RunOptions {
     /// Whether an exit on Ctrl+C or the emergency key prints the node tree to
     /// standard error after it restores the terminal.
     pub interrupt_dump: bool,
+    /// Whether copies and URLs reach the desktop of the person at the terminal.
+    /// Without it they go to the desktop log, as in a headless run. A host
+    /// that owns the terminal, such as a test, turns it off.
+    pub desktop: bool,
 }
 
 impl Default for RunOptions {
@@ -51,6 +55,7 @@ impl Default for RunOptions {
             interrupt_policy: InterruptPolicy::default(),
             emergency_exit: None,
             interrupt_dump: true,
+            desktop: true,
         }
     }
 }
@@ -146,6 +151,9 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
     cnpy.set_screen_size(Size::new(size.0.into(), size.1.into()))?;
     cnpy.set_motion_live(true);
     cnpy.attach_terminal();
+    if options.desktop {
+        cnpy.attach_desktop();
+    }
 
     let runtime = Builder::new_current_thread()
         .enable_time()
@@ -171,6 +179,10 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
         }
 
         let outcome = cnpy.turn(work)?;
+        // Before the exit, so a command that copies and exits still copies.
+        if let Some(text) = cnpy.take_terminal_copy() {
+            be.write_copy(&text).map_err(error::Error::TerminalIo)?;
+        }
         if let Some(code) = outcome.exit_code {
             return Ok(code);
         }

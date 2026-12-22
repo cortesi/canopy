@@ -20,6 +20,7 @@
 //! - [`runtime`] - Turns, published frames, polls, wakes, and notices
 //! - [`script`] - Luau evaluation, automation, and fixtures
 //! - [`commands`] - Command definition, arguments, and dispatch
+//! - [`desktop`] - The clipboard and the browser that a widget acts on
 //! - [`error`] - The error and result types
 //! - [`path`] - Node names and path matching
 //! - [`status`] - Status items that a widget exposes for a status line
@@ -48,7 +49,7 @@ pub use core::{
     ViewContext, WidgetStamp, path::NodeName,
 };
 // App-author modules used by widget implementations and derive output.
-pub use core::{commands, error, path, script, status, style, text};
+pub use core::{commands, desktop, error, path, script, status, style, text};
 
 // Internal module paths used across the crate.
 pub(crate) use crate::core::change::{ChangeSet, Invalidation};

@@ -565,6 +565,15 @@ fn register_observation_info(registry: &mut DeclRegistry<'_>) {
         ]),
     ));
     registry.framework_alias(declaration::Alias::new(
+        "DesktopLog",
+        declaration::Type::table([
+            declaration::Field::new("copied", declaration::Type::String.array())
+                .doc("Each copied text, oldest first. An image is the string `image WxH`."),
+            declaration::Field::new("opened", declaration::Type::String.array())
+                .doc("Each opened URL, oldest first."),
+        ]),
+    ));
+    registry.framework_alias(declaration::Alias::new(
         "AvailableBinding",
         declaration::Type::table([
             declaration::Field::new("id", declaration::Type::Number)

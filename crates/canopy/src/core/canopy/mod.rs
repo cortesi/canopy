@@ -67,6 +67,7 @@ use crate::{
         cursor::{CursorLookPatch, CursorLooks, CursorRules},
         dump::dump,
     },
+    desktop::DesktopLog,
     error,
     error::Result,
     geom::{PointI32, Size},
@@ -664,6 +665,25 @@ impl Canopy {
     /// Return the notice log, which also answers which notices show.
     pub fn notice_log(&self) -> &NoticeLog {
         &self.core.notices
+    }
+
+    /// Return the copies and URLs that no desktop took: those of a test, a
+    /// headless run, and a run in a hosted terminal. It stays empty while the
+    /// stock service acts, and with a service from `Setup::set_desktop`.
+    pub fn desktop_log(&self) -> &DesktopLog {
+        self.core.desktop.log()
+    }
+
+    /// Record that a person's terminal draws this instance, so copies and URLs
+    /// go to the desktop of that person rather than to the log.
+    pub(crate) fn attach_desktop(&mut self) {
+        self.core.desktop.attach();
+    }
+
+    /// Take the text of the last copy, if it is to go to the terminal and has
+    /// not yet.
+    pub(crate) fn take_terminal_copy(&mut self) -> Option<String> {
+        self.core.desktop.take_terminal_copy()
     }
 
     /// Post a notice now, as a script does.

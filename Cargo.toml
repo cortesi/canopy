@@ -78,6 +78,7 @@ canopy-widgets = { path = "crates/canopy-widgets", default-features = false }
 
 # External crates.
 anyhow = "1.0.104"
+arboard = "3.6.1"
 clap = { version = "4.6.7", features = ["derive"] }
 convert_case = "0.12.0"
 criterion = "0.8.2"
@@ -109,6 +110,7 @@ tokio = "1.53.2"
 trybuild = "1.0.121"
 unicode-segmentation = "1.13.3"
 unicode-width = "0.2.2"
+webbrowser = "1.2.4"
 
 [workspace.lints.rust]
 missing_docs = "warn"

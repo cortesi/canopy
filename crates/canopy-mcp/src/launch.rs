@@ -23,6 +23,12 @@ pub const READY_SOCKET_ENV: &str = "CANOPY_READY_SOCKET";
 /// [`READY_SOCKET_ENV`].
 pub const READY_LINE: &str = "ready\n";
 
+/// Environment variable that a host sets when it owns the terminal of the app,
+/// as a test does. The launcher then keeps copies and URLs in the desktop log,
+/// whatever the run options say, so the app never touches the clipboard or the
+/// browser of the person who runs the host.
+pub const LOG_DESKTOP_ENV: &str = "CANOPY_LOG_DESKTOP";
+
 /// Launcher mode for a Canopy application.
 pub enum LaunchMode {
     /// Run the interactive terminal UI.
@@ -72,6 +78,10 @@ fn run_interactive(
         announce_ready();
     }
 
+    let options = RunOptions {
+        desktop: options.desktop && env::var_os(LOG_DESKTOP_ENV).is_none(),
+        ..options
+    };
     let run_result = runloop(canopy, options);
     if let Some(server) = live_server {
         server.stop()?;

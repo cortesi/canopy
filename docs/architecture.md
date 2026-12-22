@@ -31,6 +31,7 @@ and `rgb!`. Everything else lives in the module that owns its concept:
 | `canopy::script` | Evaluation (`EvalRequest`, `EvalTicket`, `EvalOutcome`), automation, the script journal, trust, and fixtures |
 | `canopy::commands` | Command metadata, calls (`CommandCall::with_arg`), and arguments |
 | `canopy::style` | Style maps, `PartialStyle`, colors, effects, shared part `roles`, and `themes` with its `Palette` |
+| `canopy::desktop` | The clipboard and the browser: `Clip`, the `Desktop` service, and the `DesktopLog` |
 | `canopy::text` | Styled text (`Span`, `SpanLine`), `width`, `cell_width`, truncation (`Truncate`), word wrapping (`wrap`, `wrap_with`, `WrapOptions`), grapheme slicing, and grapheme iteration (`graphemes`, `grapheme_indices`), which skips Unicode segmentation between ASCII characters |
 | `canopy::geom`, `canopy::path`, `canopy::error` | Geometry, node paths, and errors |
 | `canopy::terminal` | The Crossterm run loop |
@@ -1225,3 +1226,41 @@ Do not hide internal errors behind harmless defaults. If layout cannot measure a
 node, canvas computation cannot access a widget, or the runloop has consumed its
 event receiver, return a typed error with enough context to debug the phase and
 node.
+
+## Desktop
+
+`Context::copy` puts text or an image on the clipboard, and `Context::open_url`
+opens a URL in the user's browser or mail program. Both act at once. Neither is
+part of the tree, so an edit that rolls back or a dispatch that fails later does
+not undo them, and a lifecycle hook can call them. Neither posts a notice: the
+caller names what it copied, and a failure is an ordinary error that a command
+returns.
+
+Where a call goes depends on the run:
+
+1. A `Desktop` that the application installs with `Setup::set_desktop` takes
+   every call, in every launch mode, headless runs included. Its result is the
+   result of the call.
+2. Otherwise, when the run loop draws on a person's terminal, the stock service
+   acts on the desktop.
+3. Otherwise the call goes to the `DesktopLog` and succeeds. This is a test
+   harness, a headless run, a gallery, and code that runs before the run loop.
+   `Canopy::desktop_log` and Luau `canopy.desktop_log()` return the log.
+
+A run in a terminal that a test or a tool hosts takes the third way too. The
+host sets the environment variable `CANOPY_LOG_DESKTOP`, and
+`canopy_mcp::launch` then turns `RunOptions::desktop` off. An application that
+calls `runloop` itself sets the option.
+
+The stock service copies text to two places: to the terminal, as an OSC 52
+write, and to the system clipboard. OSC 52 reaches the user's own clipboard over
+SSH, but the terminal does not answer it. So a system clipboard that fails is
+only a debug trace once the write is queued. Text over 74,994 bytes is more than
+common terminals take, so it goes to the system clipboard alone, as an image
+does, and then a failure is an error. The run loop writes the text after the
+turn that copied it, before the frame and before an exit. One text waits at
+most, and each copy replaces or clears it, because a clipboard holds one value.
+
+The stock service and the log refuse a URL that does not start with `http://`,
+`https://`, or `mailto:`, and one that holds white space or a control character.
+Every run refuses an image whose bytes do not match its size.

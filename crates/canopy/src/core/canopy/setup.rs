@@ -6,6 +6,7 @@ use super::{Canopy, Hook, InterruptHook, MotionSettings};
 use crate::{
     commands,
     core::{cursor::CursorLooks, inputmap},
+    desktop::Desktop,
     error::{Error, Result},
     render::{Glyphs, RenderLimits},
     script::Fixture,
@@ -201,6 +202,14 @@ impl Setup {
     /// reaches the hook.
     pub fn on_interrupt(&mut self, hook: InterruptHook) {
         self.canopy.interrupt_hook = Some(hook);
+    }
+
+    /// Send copies and URLs to `desktop`, in place of the stock service.
+    ///
+    /// The runtime calls it in every launch mode, headless runs included, and
+    /// passes it each URL unchecked.
+    pub fn set_desktop(&mut self, desktop: impl Desktop + 'static) {
+        self.canopy.core.desktop.set_service(Box::new(desktop));
     }
 
     /// Replace the motion settings.

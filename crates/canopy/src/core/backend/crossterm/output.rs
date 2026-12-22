@@ -5,7 +5,7 @@ use std::{
     iter,
 };
 
-use crossterm::style;
+use crossterm::{QueueableCommand as _, clipboard::CopyToClipboard, style};
 
 use super::translate_result;
 use crate::{
@@ -106,6 +106,13 @@ impl CrosstermRender {
         self.flush()
     }
 
+    /// Write `text` to the terminal's clipboard with OSC 52. The terminal gives
+    /// no answer.
+    pub(super) fn write_copy(&mut self, text: &str) -> io::Result<()> {
+        encode_copy(&mut self.pending, text)?;
+        self.flush()
+    }
+
     /// Flush pending output.
     fn flush(&mut self) -> io::Result<()> {
         flush_frame(&mut self.fp.lock(), &mut self.pending)
@@ -185,6 +192,12 @@ fn encode_apc(out: &mut Vec<u8>, payload: &str) {
     out.extend_from_slice(b"\x1b_");
     out.extend_from_slice(payload.as_bytes());
     out.extend_from_slice(b"\x1b\\");
+}
+
+/// Append the OSC 52 string that puts `text` on the clipboard to `out`.
+fn encode_copy(out: &mut Vec<u8>, text: &str) -> io::Result<()> {
+    out.queue(CopyToClipboard::to_clipboard_from(text))?;
+    Ok(())
 }
 
 /// Write one frame and discard its bytes even on a partial write or flush
@@ -331,6 +344,14 @@ mod tests {
         let mut out = Vec::new();
         encode_apc(&mut out, "itty:mark:7");
         assert_eq!(out, b"\x1b_itty:mark:7\x1b\\");
+    }
+
+    #[test]
+    fn a_copy_is_one_osc_52_string() -> io::Result<()> {
+        let mut out = Vec::new();
+        encode_copy(&mut out, "hi")?;
+        assert_eq!(out, b"\x1b]52;c;aGk=\x1b\\");
+        Ok(())
     }
 
     #[derive(Default)]

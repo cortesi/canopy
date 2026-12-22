@@ -19,7 +19,8 @@ only when its contents have the same authority as the application user.
 Passing `LaunchMode::HeadlessMcp` or `LaunchMode::Run { mcp_socket: Some(...) }`
 to `launch` opts into trusted-local automation. An interactive run without a
 socket opens no automation listener. The `options` field of `LaunchMode::Run`
-is a `RunOptions` value that controls terminal input behavior.
+is a `RunOptions` value that controls terminal input behavior, and whether copies
+and URLs reach the desktop.
 
 Low-level `serve_stdio` and `serve_uds` calls are explicit trusted-local
 operations. Socket placement and host filesystem permissions are deployment
@@ -137,6 +138,8 @@ Observation helpers are script-visible:
   poll. Each record has a `message`, a `kind`, a `source`, and the `node` when
   known. A failed binding does not fail the evaluation that sent its key, so
   assert on the newest notice instead.
+- `canopy.desktop_log()` for the texts copied and the URLs opened. A headless or
+  hosted app keeps them there, and never touches the clipboard or the browser.
 - `canopy.mode()` for the newest active mode, or the empty string for the
   default mode.
 - `canopy.bindings()` for the complete application and framework binding
@@ -226,6 +229,10 @@ any time. `--until TEXT` on either waits until the screen shows the text, for
 a result that arrives later, such as a worker's. `eval`, `smoke`, and
 `replay` take `--socket` to run against the hosted app. `stop` hangs up the
 terminal, which ends the app.
+
+The terminal belongs to the host and not to a person, so the host sets
+`CANOPY_LOG_DESKTOP` in the environment of the app. What the app copies, and the
+URLs that it opens, then stay in its desktop log, as in a headless run.
 
 The host never judges from elapsed or quiet time whether the app is done.
 It starts once the app reports ready: it listens on a socket that it names in

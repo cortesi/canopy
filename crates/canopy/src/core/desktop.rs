@@ -1,0 +1,602 @@
+//! The desktop that the application acts on: its clipboard and its browser.
+//!
+//! A widget copies with `Context::copy` and opens a URL with
+//! `Context::open_url`. A [`Desktop`] that the application installs with
+//! [`Setup::set_desktop`](crate::Setup::set_desktop) takes both. Without one,
+//! the stock service acts for a run loop that draws on a person's terminal,
+//! and in every other run the calls go to the [`DesktopLog`]. So a test, a
+//! headless run, and a run in a hosted terminal never touch the desktop.
+
+use std::fmt;
+
+use arboard::{Clipboard, ImageData};
+
+use crate::error::{Error, Result};
+
+/// Longest text, in bytes, that goes to the terminal as an OSC 52 write. Its
+/// write takes 100,000 bytes, which is the limit of common terminals.
+const OSC52_LIMIT: usize = 74_994;
+
+/// What starts a URL that opens.
+const URL_STARTS: [&str; 3] = ["http://", "https://", "mailto:"];
+
+/// What a copy puts on the clipboard.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Clip {
+    /// Text, as it stands.
+    Text(String),
+    /// An image, as rows of RGBA pixels, four bytes each.
+    Image {
+        /// Width in pixels.
+        width: u32,
+        /// Height in pixels.
+        height: u32,
+        /// The pixels, row by row from the top left.
+        rgba: Vec<u8>,
+    },
+}
+
+impl Clip {
+    /// Return the text, or `None` for an image.
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(text),
+            Self::Image { .. } => None,
+        }
+    }
+
+    /// Fail for an image whose bytes do not match its size, or that has no
+    /// pixels.
+    fn check(&self) -> Result<()> {
+        let Self::Image {
+            width,
+            height,
+            rgba,
+        } = self
+        else {
+            return Ok(());
+        };
+        let bytes = (u64::from(*width) * u64::from(*height)).checked_mul(4);
+        if rgba.is_empty() || bytes != Some(rgba.len() as u64) {
+            return Err(Error::Invalid(format!(
+                "an image of {width}x{height} pixels does not hold {} bytes",
+                rgba.len()
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Debug for Clip {
+    /// Write an image as its size alone, without its bytes.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Text(text) => f.debug_tuple("Text").field(text).finish(),
+            Self::Image { width, height, .. } => write!(f, "Image({width}x{height})"),
+        }
+    }
+}
+
+impl From<&str> for Clip {
+    fn from(text: &str) -> Self {
+        Self::Text(text.to_owned())
+    }
+}
+
+impl From<String> for Clip {
+    fn from(text: String) -> Self {
+        Self::Text(text)
+    }
+}
+
+/// The desktop that the application acts on: its clipboard and its browser.
+///
+/// The runtime calls it on the UI thread, and the result is the result of the
+/// widget's call.
+pub trait Desktop {
+    /// Put `clip` on the clipboard, in place of what it holds.
+    fn copy(&mut self, clip: Clip) -> Result<()>;
+
+    /// Open `url` in the user's browser or mail program.
+    fn open_url(&mut self, url: &str) -> Result<()>;
+}
+
+/// The calls that no desktop took, oldest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DesktopLog {
+    /// What was copied.
+    pub copied: Vec<Clip>,
+    /// The URLs that were opened.
+    pub opened: Vec<String>,
+}
+
+/// Fail for a URL of another kind than [`URL_STARTS`], and for one that holds
+/// white space or a control character.
+fn check_url(url: &str) -> Result<()> {
+    let known = URL_STARTS.iter().any(|start| {
+        url.get(..start.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(start))
+    });
+    if known && !url.contains(|c: char| c.is_whitespace() || c.is_control()) {
+        Ok(())
+    } else {
+        Err(Error::Invalid(
+            "only http, https, and mailto URLs open".into(),
+        ))
+    }
+}
+
+/// Where the calls of one application go.
+enum Target {
+    /// To the log, because no terminal of a person is attached.
+    Log,
+    /// To the stock service.
+    Stock(Stock),
+    /// To the application's own service, in every run.
+    Service(Box<dyn Desktop>),
+}
+
+/// The desktop of one application, and the log of the calls that none took.
+pub(crate) struct DesktopState {
+    /// Where the calls go.
+    target: Target,
+    /// The calls that went to no desktop.
+    log: DesktopLog,
+}
+
+impl Default for DesktopState {
+    fn default() -> Self {
+        Self {
+            target: Target::Log,
+            log: DesktopLog::default(),
+        }
+    }
+}
+
+impl DesktopState {
+    /// Send every call to `service`.
+    pub(crate) fn set_service(&mut self, service: Box<dyn Desktop>) {
+        self.target = Target::Service(service);
+    }
+
+    /// Let the stock service act on the desktop of the person at the
+    /// terminal. The application's own service keeps its place.
+    pub(crate) fn attach(&mut self) {
+        self.attach_system(Box::<HostSystem>::default());
+    }
+
+    /// Let the stock service act on `system`.
+    fn attach_system(&mut self, system: Box<dyn System>) {
+        if matches!(self.target, Target::Log) {
+            self.target = Target::Stock(Stock {
+                system,
+                osc52: None,
+            });
+        }
+    }
+
+    /// Copy `clip`. An image whose bytes do not match its size is refused, in
+    /// every run.
+    pub(crate) fn copy(&mut self, clip: Clip) -> Result<()> {
+        clip.check()?;
+        match &mut self.target {
+            Target::Log => {
+                self.log.copied.push(clip);
+                Ok(())
+            }
+            Target::Stock(stock) => stock.copy(clip),
+            Target::Service(service) => service.copy(clip),
+        }
+    }
+
+    /// Open `url`. The log refuses what the stock service refuses, so a
+    /// headless run fails where a terminal run does. The application's own
+    /// service gets every URL.
+    pub(crate) fn open_url(&mut self, url: &str) -> Result<()> {
+        match &mut self.target {
+            Target::Log => {
+                check_url(url)?;
+                self.log.opened.push(url.to_owned());
+                Ok(())
+            }
+            Target::Stock(stock) => {
+                check_url(url)?;
+                stock.system.open_url(url)
+            }
+            Target::Service(service) => service.open_url(url),
+        }
+    }
+
+    /// Take the text that waits to go to the terminal as an OSC 52 write.
+    pub(crate) fn take_terminal_copy(&mut self) -> Option<String> {
+        match &mut self.target {
+            Target::Stock(stock) => stock.osc52.take(),
+            Target::Log | Target::Service(_) => None,
+        }
+    }
+
+    /// Return the calls that no desktop took.
+    pub(crate) fn log(&self) -> &DesktopLog {
+        &self.log
+    }
+}
+
+/// What the stock service acts on.
+trait System {
+    /// Put `clip` on the system clipboard.
+    fn set_clipboard(&mut self, clip: &Clip) -> Result<()>;
+
+    /// Open `url` in the user's browser or mail program.
+    fn open_url(&self, url: &str) -> Result<()>;
+}
+
+/// The service that acts on the desktop of the person at the terminal.
+struct Stock {
+    /// The system clipboard and the browser.
+    system: Box<dyn System>,
+    /// The text of the last copy, if it is to go to the terminal and has not
+    /// yet. A clipboard holds one value, so each copy replaces it.
+    osc52: Option<String>,
+}
+
+impl Stock {
+    /// Put `clip` on the clipboard of the system, and leave text that is short
+    /// enough for the terminal. Then a failure of the system is no failure.
+    fn copy(&mut self, clip: Clip) -> Result<()> {
+        // An older text would otherwise land after this copy.
+        self.osc52 = None;
+        let set = self.system.set_clipboard(&clip);
+        match clip {
+            Clip::Text(text) if text.len() <= OSC52_LIMIT => {
+                // OSC 52 gives no answer, and a host without a display, such
+                // as one over SSH, has no clipboard of its own.
+                if let Err(error) = set {
+                    tracing::debug!(%error, "the system clipboard took no text");
+                }
+                self.osc52 = Some(text);
+                Ok(())
+            }
+            Clip::Text(_) | Clip::Image { .. } => set,
+        }
+    }
+}
+
+/// The clipboard and the browser of the host that runs the application.
+#[derive(Default)]
+struct HostSystem {
+    /// The clipboard, from the first copy on. On X11 its owner serves each
+    /// paste, so it stays open.
+    clipboard: Option<Clipboard>,
+}
+
+impl System for HostSystem {
+    fn set_clipboard(&mut self, clip: &Clip) -> Result<()> {
+        // A clipboard that fails is dropped, and the next copy opens another.
+        let mut clipboard = match self.clipboard.take() {
+            Some(clipboard) => clipboard,
+            None => Clipboard::new().map_err(Error::app)?,
+        };
+        match clip {
+            Clip::Text(text) => clipboard.set_text(text),
+            Clip::Image {
+                width,
+                height,
+                rgba,
+            } => clipboard.set_image(ImageData {
+                width: *width as usize,
+                height: *height as usize,
+                bytes: rgba.into(),
+            }),
+        }
+        .map_err(Error::app)?;
+        self.clipboard = Some(clipboard);
+        Ok(())
+    }
+
+    fn open_url(&self, url: &str) -> Result<()> {
+        webbrowser::open(url).map_err(Error::app)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use super::*;
+    use crate::{
+        Canopy, CanopyBuilder, Context,
+        commands::ArgValue,
+        geom::Size,
+        input::{Event, key},
+        runtime::TurnInput,
+        widget::Widget,
+    };
+
+    /// A desktop that records the calls it takes, and refuses each while
+    /// `refuses` is set.
+    #[derive(Clone, Default)]
+    struct FakeDesktop(Rc<RefCell<Fake>>);
+
+    /// What a [`FakeDesktop`] saw, and how it answers.
+    #[derive(Default)]
+    struct Fake {
+        /// The calls it took or refused.
+        seen: DesktopLog,
+        /// Whether it refuses each call.
+        refuses: bool,
+    }
+
+    impl FakeDesktop {
+        /// Record one call, and answer it.
+        fn answer(&self, record: impl FnOnce(&mut DesktopLog)) -> Result<()> {
+            let mut fake = self.0.borrow_mut();
+            record(&mut fake.seen);
+            if fake.refuses {
+                return Err(Error::app("the desktop refused"));
+            }
+            Ok(())
+        }
+    }
+
+    impl Desktop for FakeDesktop {
+        fn copy(&mut self, clip: Clip) -> Result<()> {
+            self.answer(|seen| seen.copied.push(clip))
+        }
+
+        fn open_url(&mut self, url: &str) -> Result<()> {
+            self.answer(|seen| seen.opened.push(url.to_owned()))
+        }
+    }
+
+    impl System for FakeDesktop {
+        fn set_clipboard(&mut self, clip: &Clip) -> Result<()> {
+            self.answer(|seen| seen.copied.push(clip.clone()))
+        }
+
+        fn open_url(&self, url: &str) -> Result<()> {
+            self.answer(|seen| seen.opened.push(url.to_owned()))
+        }
+    }
+
+    /// Return an image of `width` by `height` pixels that holds `bytes` bytes.
+    fn image(width: u32, height: u32, bytes: usize) -> Clip {
+        Clip::Image {
+            width,
+            height,
+            rgba: vec![7; bytes],
+        }
+    }
+
+    /// Build an application whose stock service acts on a fake system.
+    fn attached() -> Result<(Canopy, FakeDesktop)> {
+        let system = FakeDesktop::default();
+        let mut canopy = CanopyBuilder::new().build()?;
+        canopy.core.desktop.attach_system(Box::new(system.clone()));
+        Ok((canopy, system))
+    }
+
+    #[test]
+    fn a_run_without_a_terminal_logs_its_calls_in_order() -> Result<()> {
+        let mut canopy = CanopyBuilder::new().build()?;
+        canopy.with_root_context(|ctx| {
+            ctx.copy("one")?;
+            ctx.open_url("https://example.com/a?b=c#d")?;
+            ctx.copy(image(2, 1, 8))?;
+            ctx.copy(String::new())?;
+            ctx.open_url("HTTP://EXAMPLE.COM")?;
+            ctx.open_url("mailto:a@b")
+        })?;
+        let log = canopy.desktop_log();
+        assert_eq!(log.copied, ["one".into(), image(2, 1, 8), "".into()]);
+        assert_eq!(
+            log.opened,
+            [
+                "https://example.com/a?b=c#d",
+                "HTTP://EXAMPLE.COM",
+                "mailto:a@b"
+            ]
+        );
+        assert_eq!(format!("{:?}", log.copied[1]), "Image(2x1)");
+        assert_eq!(log.copied[1].text(), None);
+        assert_eq!(log.copied[0].text(), Some("one"));
+        assert_eq!(canopy.core.desktop.take_terminal_copy(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_script_reads_the_log() -> Result<()> {
+        let mut canopy = CanopyBuilder::new().build()?;
+        canopy.with_root_context(|ctx| {
+            ctx.copy("one\ttwo\n")?;
+            ctx.copy(image(3, 2, 24))?;
+            ctx.open_url("https://example.com")
+        })?;
+        let value = canopy.eval_script(
+            "local log = canopy.desktop_log()
+             return table.concat(log.copied, '|') .. '|' .. table.concat(log.opened, '|')",
+        )?;
+        assert_eq!(
+            value,
+            ArgValue::String("one\ttwo\n|image 3x2|https://example.com".into())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_url_of_another_kind_and_a_malformed_image_are_refused() -> Result<()> {
+        let (mut with_terminal, system) = attached()?;
+        let mut without = CanopyBuilder::new().build()?;
+        for canopy in [&mut with_terminal, &mut without] {
+            canopy.with_root_context(|ctx| {
+                for url in [
+                    "",
+                    "file:///etc/passwd",
+                    "javascript:alert(1)",
+                    "example.com",
+                    "https:/example.com",
+                    "https://example.com/\nx",
+                    "https://example.com/a b",
+                    "https://example.com/\u{7}",
+                ] {
+                    let refused = ctx.open_url(url);
+                    assert!(matches!(refused, Err(Error::Invalid(_))), "{url:?}");
+                }
+                for clip in [
+                    image(2, 2, 15),
+                    image(2, 2, 17),
+                    image(0, 4, 0),
+                    image(4, 0, 0),
+                    image(u32::MAX, u32::MAX, 4),
+                ] {
+                    let label = format!("{clip:?}");
+                    let refused = ctx.copy(clip);
+                    assert!(matches!(refused, Err(Error::Invalid(_))), "{label}");
+                }
+                Ok(())
+            })?;
+            assert_eq!(canopy.desktop_log(), &DesktopLog::default());
+        }
+        assert_eq!(system.0.borrow().seen, DesktopLog::default());
+        Ok(())
+    }
+
+    #[test]
+    fn a_copy_outlives_the_edit_that_rolls_back() -> Result<()> {
+        let mut canopy = CanopyBuilder::new().build()?;
+        let edit: Result<()> = canopy.with_root_context(|ctx| {
+            ctx.edit_structure(|ctx| {
+                ctx.copy("kept")?;
+                Err(Error::Invalid("roll back".into()))
+            })
+        });
+        assert!(edit.is_err());
+        assert_eq!(canopy.desktop_log().copied, ["kept".into()]);
+        Ok(())
+    }
+
+    #[test]
+    fn an_installed_service_takes_every_call() -> Result<()> {
+        let service = FakeDesktop::default();
+        let installed = service.clone();
+        let mut canopy = CanopyBuilder::new()
+            .configure(move |setup| {
+                setup.set_desktop(installed);
+                Ok(())
+            })
+            .build()?;
+        // A terminal does not take the calls from the service.
+        let system = FakeDesktop::default();
+        canopy.core.desktop.attach_system(Box::new(system.clone()));
+        canopy.with_root_context(|ctx| {
+            ctx.copy("text")?;
+            // The service decides which URLs it takes.
+            ctx.open_url("app:item/7")?;
+            assert!(matches!(ctx.copy(image(1, 1, 3)), Err(Error::Invalid(_))));
+            Ok(())
+        })?;
+        assert_eq!(
+            service.0.borrow().seen,
+            DesktopLog {
+                copied: vec!["text".into()],
+                opened: vec!["app:item/7".into()],
+            }
+        );
+        service.0.borrow_mut().refuses = true;
+        canopy.with_root_context(|ctx| {
+            let refused = ctx.copy("text").unwrap_err();
+            assert_eq!(refused.to_string(), "the desktop refused");
+            assert!(ctx.open_url("https://example.com").is_err());
+            Ok(())
+        })?;
+        assert_eq!(canopy.desktop_log(), &DesktopLog::default());
+        assert_eq!(system.0.borrow().seen, DesktopLog::default());
+        assert_eq!(canopy.core.desktop.take_terminal_copy(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn the_last_copy_alone_waits_for_the_terminal() -> Result<()> {
+        let (mut canopy, system) = attached()?;
+        let copy = |canopy: &mut Canopy, clip: Clip| {
+            canopy.with_root_context(|ctx| ctx.copy(clip))?;
+            Ok::<_, Error>(canopy.core.desktop.take_terminal_copy())
+        };
+        let longest = "x".repeat(OSC52_LIMIT);
+        for text in ["short", "", &longest] {
+            assert_eq!(copy(&mut canopy, text.into())?.as_deref(), Some(text));
+        }
+        // A copy that the terminal does not take clears an older one, which
+        // would otherwise land after it.
+        let too_long = Clip::from("x".repeat(OSC52_LIMIT + 1));
+        for clip in [too_long, image(1, 1, 4)] {
+            canopy.with_root_context(|ctx| ctx.copy("older"))?;
+            assert_eq!(copy(&mut canopy, clip)?, None);
+        }
+        canopy.with_root_context(|ctx| {
+            ctx.copy("older")?;
+            ctx.copy("newer")
+        })?;
+        let waiting = canopy.core.desktop.take_terminal_copy();
+        assert_eq!(waiting.as_deref(), Some("newer"));
+        assert_eq!(canopy.core.desktop.take_terminal_copy(), None);
+        assert_eq!(system.0.borrow().seen.copied.len(), 9);
+        assert_eq!(canopy.desktop_log(), &DesktopLog::default());
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_system_clipboard_matters_when_the_terminal_takes_no_copy() -> Result<()> {
+        let (mut canopy, system) = attached()?;
+        system.0.borrow_mut().refuses = true;
+        canopy.with_root_context(|ctx| {
+            ctx.copy("short")?;
+            for clip in [Clip::from("x".repeat(OSC52_LIMIT + 1)), image(1, 1, 4)] {
+                let refused = ctx.copy(clip);
+                assert!(matches!(refused, Err(Error::App(_))), "{refused:?}");
+            }
+            let refused = ctx.open_url("https://example.com");
+            assert!(matches!(refused, Err(Error::App(_))), "{refused:?}");
+            Ok(())
+        })?;
+        assert_eq!(
+            canopy.core.desktop.take_terminal_copy(),
+            None,
+            "a copy that failed still replaces the older text"
+        );
+        Ok(())
+    }
+
+    /// Copies its name and exits on any key.
+    struct CopyAndExit;
+
+    impl Widget for CopyAndExit {
+        fn accept_focus(&self, _ctx: &dyn crate::ViewContext) -> bool {
+            true
+        }
+
+        fn accepts_key(&self, _key: key::Key, _ctx: &dyn crate::ViewContext) -> bool {
+            true
+        }
+
+        fn on_key(&mut self, _key: key::Key, ctx: &mut dyn Context) -> Result<()> {
+            ctx.copy("last words")?;
+            ctx.exit(3);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_turn_that_copies_and_exits_leaves_its_text() -> Result<()> {
+        let (mut canopy, _system) = attached()?;
+        canopy.replace_root(CopyAndExit)?;
+        canopy.set_screen_size(Size::new(8, 2))?;
+        canopy.turn(TurnInput::Prepare)?;
+        let outcome = canopy.turn(TurnInput::Events(vec![Event::Key('q'.into())]))?;
+        assert_eq!(outcome.exit_code, Some(3));
+        assert_eq!(
+            canopy.core.desktop.take_terminal_copy().as_deref(),
+            Some("last words")
+        );
+        Ok(())
+    }
+}

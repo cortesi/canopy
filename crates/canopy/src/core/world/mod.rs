@@ -13,6 +13,7 @@ use std::{
 
 use self::focus::DeferredFocusRepair;
 use super::{
+    desktop::DesktopState,
     inputmap::InputMap,
     notice::NoticeLog,
     poll::{Clock, SystemClock},
@@ -117,6 +118,9 @@ pub struct Core {
     event_scope: Vec<Event>,
     /// Recoverable failures and the one the application shows.
     pub(crate) notices: NoticeLog,
+    /// Where copies and URLs go. A copy is no part of the tree, so it stays
+    /// when an edit rolls back.
+    pub(crate) desktop: DesktopState,
     /// Driver clock that widgets read through `ViewContext::now`.
     pub(crate) clock: Arc<dyn Clock>,
     /// Whether cells move: the motion settings allow it, and the adapter
@@ -253,6 +257,7 @@ impl Core {
             input_map: InputMap::new(),
             event_scope: Vec::new(),
             notices: NoticeLog::default(),
+            desktop: DesktopState::default(),
             clock: Arc::new(SystemClock::default()),
             motion_active: false,
             glyphs: Glyphs::default(),

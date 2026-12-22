@@ -11,7 +11,9 @@
 //! emulator, so the app runs exactly as it does for a person: in its
 //! interactive mode, with terminal input parsing and rendering. Keys reach it
 //! as the bytes a terminal sends, and the screen reads back what the terminal
-//! shows. Its live automation socket serves scripts beside the terminal.
+//! shows. Its live automation socket serves scripts beside the terminal. What
+//! the app copies, and the URLs that it opens, stay in its desktop log, which a
+//! script reads with `canopy.desktop_log()`.
 //!
 //! The host never judges from elapsed or quiet time whether the app is done.
 //! It starts once the app signals that its automation socket accepts

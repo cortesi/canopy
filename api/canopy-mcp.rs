@@ -30,6 +30,12 @@ use tmcp::schema::CallToolResult;
 /// Startup file a configuration home must hold to be mounted.
 pub const INIT_SCRIPT: &str = "init.luau";
 
+/// Environment variable that a host sets when it owns the terminal of the app,
+/// as a test does. The launcher then keeps copies and URLs in the desktop log,
+/// whatever the run options say, so the app never touches the clipboard or the
+/// browser of the person who runs the host.
+pub const LOG_DESKTOP_ENV: &str = "CANOPY_LOG_DESKTOP";
+
 /// The line, with its newline, that the launcher writes to the socket of
 /// [`READY_SOCKET_ENV`].
 pub const READY_LINE: &str = "ready\n";

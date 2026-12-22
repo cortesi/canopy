@@ -29,6 +29,7 @@
 //! - [`runtime`] - Turns, published frames, polls, wakes, and notices
 //! - [`script`] - Luau evaluation, automation, and fixtures
 //! - [`commands`] - Command definition, arguments, and dispatch
+//! - [`desktop`] - The clipboard and the browser that a widget acts on
 //! - [`error`] - The error and result types
 //! - [`path`] - Node names and path matching
 //! - [`status`] - Status items that a widget exposes for a status line
@@ -422,6 +423,11 @@ impl Canopy {
 
     /// Return the look of each cursor role.
     pub fn cursor_looks(&self) -> &CursorLooks;
+
+    /// Return the copies and URLs that no desktop took: those of a test, a
+    /// headless run, and a run in a hosted terminal. It stays empty while the
+    /// stock service acts, and with a service from `Setup::set_desktop`.
+    pub fn desktop_log(&self) -> &DesktopLog;
 
     /// Make `mode` the newest active mode, held for the root, so it is
     /// active wherever the focus is. A mode that is already active moves to
@@ -928,6 +934,12 @@ impl Setup {
     /// frame preparation, before the user and project `init.luau` modules.
     pub fn register_startup_script(&mut self, name: &str, source: &str)
     -> crate::error::Result<()>;
+
+    /// Send copies and URLs to `desktop`, in place of the stock service.
+    ///
+    /// The runtime calls it in every launch mode, headless runs included, and
+    /// passes it each URL unchecked.
+    pub fn set_desktop(&mut self, desktop: impl 'static + Desktop);
 
     /// Set the block mosaic characters that the terminal draws well.
     pub fn set_glyphs(&mut self, glyphs: Glyphs);
@@ -1697,6 +1709,63 @@ pub mod commands {
         args: &'a BTreeMap<String, ArgValue>,
         allowed: &'static [&'static str],
     ) -> Result<HashMap<String, &'a ArgValue>, CommandError>;
+}
+
+pub mod desktop {
+    //! The desktop that the application acts on: its clipboard and its browser.
+    //!
+    //! A widget copies with `Context::copy` and opens a URL with
+    //! `Context::open_url`. A [`Desktop`] that the application installs with
+    //! [`Setup::set_desktop`](crate::Setup::set_desktop) takes both. Without one,
+    //! the stock service acts for a run loop that draws on a person's terminal,
+    //! and in every other run the calls go to the [`DesktopLog`]. So a test, a
+    //! headless run, and a run in a hosted terminal never touch the desktop.
+
+    /// The desktop that the application acts on: its clipboard and its browser.
+    ///
+    /// The runtime calls it on the UI thread, and the result is the result of the
+    /// widget's call.
+    pub trait Desktop {
+        /// Put `clip` on the clipboard, in place of what it holds.
+        fn copy(&mut self, clip: Clip) -> crate::error::Result<()>;
+
+        /// Open `url` in the user's browser or mail program.
+        fn open_url(&mut self, url: &str) -> crate::error::Result<()>;
+    }
+
+    /// What a copy puts on the clipboard.
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub enum Clip {
+        /// Text, as it stands.
+        Text(String),
+        /// An image, as rows of RGBA pixels, four bytes each.
+        Image {
+            /// Width in pixels.
+            width: u32,
+            /// Height in pixels.
+            height: u32,
+            /// The pixels, row by row from the top left.
+            rgba: Vec<u8>,
+        },
+    }
+
+    impl Clip {
+        /// Return the text, or `None` for an image.
+        pub fn text(&self) -> Option<&str>;
+    }
+
+    impl From<&str> for Clip {}
+
+    impl From<String> for Clip {}
+
+    /// The calls that no desktop took, oldest first.
+    #[derive(Clone, Debug, Default, Eq, PartialEq)]
+    pub struct DesktopLog {
+        /// What was copied.
+        pub copied: Vec<Clip>,
+        /// The URLs that were opened.
+        pub opened: Vec<String>,
+    }
 }
 
 pub mod error {
@@ -6015,6 +6084,10 @@ pub mod terminal {
         /// Whether an exit on Ctrl+C or the emergency key prints the node tree to
         /// standard error after it restores the terminal.
         pub interrupt_dump: bool,
+        /// Whether copies and URLs reach the desktop of the person at the terminal.
+        /// Without it they go to the desktop log, as in a headless run. A host
+        /// that owns the terminal, such as a test, turns it off.
+        pub desktop: bool,
     }
 
     /// Run the terminal adapter until the application requests an exit.

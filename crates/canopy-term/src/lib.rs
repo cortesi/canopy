@@ -4,7 +4,9 @@
 //! emulator, so the app runs exactly as it does for a person: in its
 //! interactive mode, with terminal input parsing and rendering. Keys reach it
 //! as the bytes a terminal sends, and the screen reads back what the terminal
-//! shows. Its live automation socket serves scripts beside the terminal.
+//! shows. Its live automation socket serves scripts beside the terminal. What
+//! the app copies, and the URLs that it opens, stay in its desktop log, which a
+//! script reads with `canopy.desktop_log()`.
 //!
 //! The host never judges from elapsed or quiet time whether the app is done.
 //! It starts once the app signals that its automation socket accepts
@@ -32,7 +34,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail};
-use canopy_mcp::{EvalReport, READY_SOCKET_ENV, ScreenSize, ScriptEvalRequest};
+use canopy_mcp::{EvalReport, LOG_DESKTOP_ENV, READY_SOCKET_ENV, ScreenSize, ScriptEvalRequest};
 use itty_headless::{
     DriverError, DriverHandle, EnvironmentPolicy, HeadlessRequest, HeadlessTerminal, Key, KeyCode,
     MatchSpec, Signal, WaitOptions,
@@ -415,11 +417,13 @@ pub fn is_cargo_package_var(name: &str) -> bool {
 
 /// Build the terminal request for `command`. The child inherits the
 /// environment without the launching package's Cargo identity, so a Cargo
-/// command keeps its own.
+/// command keeps its own. It keeps its copies and URLs in its desktop log,
+/// because the terminal belongs to the host and not to a person.
 fn terminal_request(command: &TermCommand, size: ScreenSize) -> HeadlessRequest {
     let mut environment: BTreeMap<OsString, OsString> = env::vars_os()
         .filter(|(name, _)| !name.to_str().is_some_and(is_cargo_package_var))
         .collect();
+    environment.insert(LOG_DESKTOP_ENV.into(), "1".into());
     environment.extend(command.env.clone());
     let mut request = HeadlessRequest::new(&command.program)
         .args(&command.args)
@@ -490,6 +494,17 @@ mod tests {
             "a signal that never waited removes its socket"
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_hosted_app_is_told_to_leave_the_desktop_alone() {
+        let size = ScreenSize {
+            width: 80,
+            height: 24,
+        };
+        let request = terminal_request(&TermCommand::new("app"), size);
+        let value = request.environment.get(&OsString::from(LOG_DESKTOP_ENV));
+        assert_eq!(value, Some(&OsString::from("1")));
     }
 
     #[test]

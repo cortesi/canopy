@@ -23,8 +23,8 @@ use super::{
     ArgValue, Canopy, ChangeOutcome, CommandSet, CoreContext, CoreViewContext, FocusScope, NodeId,
     PathFilter, Point, RectI32, ReentrantCanopyGuard, Result, ScriptCommandCall, ScriptMenu,
     available_bindings_to_arg, base_api, binding_id_arg, binding_info_to_arg, command_info_to_arg,
-    commands, defs, dispatch_command, dispatch_explicit, display_type, error, fixtures_to_arg,
-    host_return, host_unit, host_value, inputmap, key, key_explanation_to_arg,
+    commands, defs, desktop_log_to_arg, dispatch_command, dispatch_explicit, display_type, error,
+    fixtures_to_arg, host_return, host_unit, host_value, inputmap, key, key_explanation_to_arg,
     luau_global_owner_name, menu_bindings_to_arg, mouse, node_handle_type, node_id_from_value,
     node_info_to_arg, node_list_to_arg, notices_to_arg, owned_truthy, ret_arg, route_trace_to_arg,
     screen_capture, screen_text, screen_text_for_rect, script_callback_label,
@@ -444,6 +444,15 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
                 .param(("options", Type::named("NotifyOptions").optional()))
         },
         handler: Handler::Sync(host_notify),
+    },
+    BaseFunction {
+        name: "desktop_log",
+        docs: Some(
+            "Return the texts copied and the URLs opened, oldest first, in a run that draws on \
+             no person's terminal. Such a run leaves the clipboard and the browser alone.",
+        ),
+        signature: || FunctionSignature::new().ret(Type::named("DesktopLog")),
+        handler: Handler::Sync(host_desktop_log),
     },
     BaseFunction {
         name: "diagnostic_dump",
@@ -2180,6 +2189,14 @@ fn host_notices<'s>(
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     host_value(scope, |canopy, _| Ok(notices_to_arg(canopy)))
+}
+
+/// `canopy.desktop_log`: return the copies and URLs that no desktop took.
+fn host_desktop_log<'s>(
+    scope: &Scope<'s>,
+    _args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    host_value(scope, |canopy, _| Ok(desktop_log_to_arg(canopy)))
 }
 
 /// `canopy.advance`: move the driver clock forward.
