@@ -7,7 +7,7 @@ mod tests {
         derive_commands,
         error::Result,
         geom::{Line, Point, PointI32, Size},
-        input::{Event, ModalBindings, ModalOptions, RouteTraceKind, key, mouse},
+        input::{Event, ModalOptions, RouteTraceKind, key, mouse},
         layout::{CanvasContext, LayoutOverride, ScrollDirection, ScrollOp},
         render::Render,
         testing::harness::Harness,
@@ -267,13 +267,7 @@ canopy.keymap({
         let outer = harness.root;
         harness.canopy.with_root_context(|context| {
             context.scroll_node(inner, ScrollOp::To(Point { x: 0, y: u32::MAX }))?;
-            context.open_modal(ModalOptions {
-                owner: outer,
-                modal: inner,
-                initial_focus: inner,
-                dim_target: None,
-                bindings: ModalBindings::Application,
-            })
+            context.open_modal(ModalOptions::new(outer, inner, inner))
         })?;
         harness.render()?;
 

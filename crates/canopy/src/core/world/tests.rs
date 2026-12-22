@@ -26,7 +26,7 @@ use crate::{
     },
     error::{Error, NodeOperationKind, Result},
     geom::Size,
-    input::{FrameworkBindingGroup, ModalBindings, ModalOptions, ModalToken},
+    input::{FrameworkBindingGroup, ModalOptions, ModalToken},
     layout::{Layout, LayoutOverride, Measurement},
     path::Path,
     style::{effects, effects::Effect, themes},
@@ -1337,13 +1337,7 @@ fn modal_over_container(core: &mut Core, prior: NodeId) -> Result<ModalToken> {
     let modal = core.create_detached(FocusableWidget)?;
     core.attach(core.root, modal)?;
     core.set_focus(prior)?;
-    core.open_modal(ModalOptions {
-        owner: core.root,
-        modal,
-        initial_focus: modal,
-        dim_target: None,
-        bindings: ModalBindings::Application,
-    })
+    core.open_modal(ModalOptions::new(core.root, modal, modal))
 }
 
 #[test]
@@ -1791,16 +1785,7 @@ fn successful_detach_prunes_modal_bindings_owned_by_the_subtree() -> Result<()> 
     let mut core = Core::new();
     let modal = core.create_detached(FocusableWidget)?;
     core.attach(core.root, modal)?;
-    core.open_modal(ModalOptions {
-        owner: core.root,
-        modal,
-        initial_focus: modal,
-        dim_target: None,
-        bindings: ModalBindings::Framework {
-            groups: &[GROUP],
-            intents: &[],
-        },
-    })?;
+    core.open_modal(ModalOptions::new(core.root, modal, modal).with_groups([GROUP]))?;
 
     core.detach(modal)?;
 
@@ -1819,16 +1804,7 @@ fn failed_removal_keeps_the_restored_owners_modal_bindings() -> Result<()> {
         .create_detached(FaultWidget::new("child", log).with_pre_remove(PreRemoveAction::Fail))?;
     core.set_children(modal, vec![child])?;
     let group = GROUP;
-    core.open_modal(ModalOptions {
-        owner: core.root,
-        modal,
-        initial_focus: modal,
-        dim_target: None,
-        bindings: ModalBindings::Framework {
-            groups: &[GROUP],
-            intents: &[],
-        },
-    })?;
+    core.open_modal(ModalOptions::new(core.root, modal, modal).with_groups([GROUP]))?;
 
     assert!(core.remove_subtree(modal).is_err());
 
@@ -1842,16 +1818,7 @@ fn successful_widget_replacement_retires_the_old_owners_modal_bindings() -> Resu
     let mut core = Core::new();
     let modal = core.create_detached(FocusableWidget)?;
     core.attach(core.root, modal)?;
-    core.open_modal(ModalOptions {
-        owner: core.root,
-        modal,
-        initial_focus: modal,
-        dim_target: None,
-        bindings: ModalBindings::Framework {
-            groups: &[GROUP],
-            intents: &[],
-        },
-    })?;
+    core.open_modal(ModalOptions::new(core.root, modal, modal).with_groups([GROUP]))?;
 
     core.replace_subtree(modal, FocusableWidget)?;
 
@@ -1866,16 +1833,7 @@ fn failed_widget_replacement_keeps_the_old_owners_modal_bindings() -> Result<()>
     let modal = core.create_detached(FocusableWidget)?;
     core.attach(core.root, modal)?;
     let group = GROUP;
-    core.open_modal(ModalOptions {
-        owner: core.root,
-        modal,
-        initial_focus: modal,
-        dim_target: None,
-        bindings: ModalBindings::Framework {
-            groups: &[GROUP],
-            intents: &[],
-        },
-    })?;
+    core.open_modal(ModalOptions::new(core.root, modal, modal).with_groups([GROUP]))?;
 
     assert!(core.replace_subtree(modal, MountFailWidget).is_err());
 

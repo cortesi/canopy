@@ -4,7 +4,7 @@ use canopy::{
     geom::Point,
     input::{
         BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup,
-        ModalBindings, ModalOptions, ModalToken, NavIntent, key::Key,
+        ModalOptions, ModalToken, NavIntent, key::Key,
     },
     layout::{Direction, Layout, LayoutOverride, ScrollOp},
     style::effects,
@@ -298,16 +298,11 @@ impl Root {
                 Ok((previous, scroll))
             })?;
 
-        let opened = c.open_modal(ModalOptions {
-            owner: Self::overlay_owner(c, origin_focus),
-            modal: help,
-            initial_focus: list.into(),
-            dim_target: Some(self.main_pane_id(c)?),
-            bindings: ModalBindings::Framework {
-                groups: &[HELP_BINDINGS],
-                intents: &[],
-            },
-        });
+        let opened = c.open_modal(
+            ModalOptions::new(Self::overlay_owner(c, origin_focus), help, list)
+                .with_dim_target(self.main_pane_id(c)?)
+                .with_groups([HELP_BINDINGS]),
+        );
         match opened {
             Ok(token) => self.help_token = Some(token),
             Err(error) => {
@@ -367,16 +362,11 @@ impl Root {
                 context.scroll(ScrollOp::To(Point::ZERO));
                 Ok(scroll)
             })?;
-        let opened = c.open_modal(ModalOptions {
-            owner: Self::overlay_owner(c, origin_focus),
-            modal: panel,
-            initial_focus: list.into(),
-            dim_target: Some(self.main_pane_id(c)?),
-            bindings: ModalBindings::Framework {
-                groups: &[NOTICE_BINDINGS],
-                intents: &[],
-            },
-        });
+        let opened = c.open_modal(
+            ModalOptions::new(Self::overlay_owner(c, origin_focus), panel, list)
+                .with_dim_target(self.main_pane_id(c)?)
+                .with_groups([NOTICE_BINDINGS]),
+        );
         match opened {
             Ok(token) => self.notices_token = Some(token),
             Err(error) => {
@@ -1637,16 +1627,7 @@ mod tests {
         install_help_trigger(&mut canopy)?;
         canopy.with_root_context(|context| {
             let app = context.parent_of(right).expect("app node");
-            context.open_modal(ModalOptions {
-                owner: app,
-                modal: right,
-                initial_focus: right,
-                dim_target: None,
-                bindings: ModalBindings::Framework {
-                    groups: &[DIALOG],
-                    intents: &[],
-                },
-            })?;
+            context.open_modal(ModalOptions::new(app, right, right).with_groups([DIALOG]))?;
             Ok(())
         })?;
 

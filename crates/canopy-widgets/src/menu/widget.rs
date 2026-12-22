@@ -590,7 +590,7 @@ mod tests {
         Context, NodeId, Widget,
         commands::CommandTarget,
         error::Result,
-        input::{ModalBindings, ModalOptions, key::Key},
+        input::{ModalOptions, key::Key},
         testing::harness::Harness,
     };
 
@@ -673,17 +673,8 @@ mod tests {
             })
         })?;
         harness.canopy.with_context(root, |ctx| {
-            ctx.open_modal(ModalOptions {
-                owner: root,
-                modal: menu,
-                initial_focus: list,
-                dim_target: None,
-                bindings: ModalBindings::Framework {
-                    groups: &[Menu::BINDINGS],
-                    intents: &[],
-                },
-            })
-            .map(|_| ())
+            ctx.open_modal(ModalOptions::new(root, menu, list).with_groups([Menu::BINDINGS]))
+                .map(|_| ())
         })?;
         harness.render()?;
         Ok((harness, list))

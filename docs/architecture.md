@@ -822,10 +822,10 @@ commands. Framework targets dispatch commands.
 
 A `BindingTier` is a binding's resolution layer, and its variant order is the
 resolution order: `Framework(group)`, `Global`, `Mode(name)`, then `Default`.
-The resolver checks the framework group that the top modal admits first.
-A framework modal also admits every global binding, so a key such as help
-works everywhere. Without a modal, the resolver checks the global tier, active modes from newest to oldest, and
-then the default tier. A transient mode ends that search, so a key it does not
+The resolver checks the framework groups that the top modal admits first, in
+the order that the modal lists them. A modal also admits every global binding,
+so a key such as help works everywhere. Without a modal, the resolver checks the
+global tier, active modes from newest to oldest, and then the default tier. A transient mode ends that search, so a key it does not
 bind resolves to nothing. Path specificity and insertion order select a winner
 within one tier. `Setup::bind` installs a binding in any tier: a framework
 tier is registered idempotently and takes a command or an intent, and an
@@ -877,10 +877,18 @@ accept, the route calls `Widget::on_intent` and stops, also when the call fails.
 A host can also call `on_intent` directly: a widget with nothing to do for the
 intent does nothing, and that is no error. In a transient mode the mode pops
 before its intent runs, and an intent without a consumer dismisses the mode the
-way an unbound key does. A framework modal can admit application bindings to
-intents: `ModalBindings::Framework { groups, intents }` admits the global tier
-and the listed intents after its framework groups, and only while a widget
-inside the modal accepts them.
+way an unbound key does.
+
+`ModalOptions::new(owner, modal, focus)` describes a framework modal, which
+admits only global bindings. `ModalOptions::with_groups` admits framework
+groups, and at each node of the route the first group that binds a key wins.
+`with_intents` admits the application bindings of the listed intents, and the
+key acts only while a widget inside the modal accepts the intent.
+`with_scoped_bindings` makes a scoped modal, which also admits the application
+bindings whose path names a node inside its owner, and the keys of a menu that
+they open. The Markdown inspector uses it to keep the menus of its host.
+`with_dim_target` names a subtree to dim while the modal is open. The options own
+their lists, so a widget can join the groups of its host with its own.
 
 A widget that runs inside modals ships a framework group from its `Register`
 impl: `Confirm::BINDINGS`, `Answers::BINDINGS`, `Menu::BINDINGS`,
@@ -933,7 +941,7 @@ real target. Key discovery asks each widget's `accepts_key` along the route. An
 accepted key hides the after-widget bindings at that node and every binding
 above it. An intent without an accepting consumer does not appear. Diagnostic
 binding output uses the same registry and reports why records are active,
-dormant, shadowed, blocked by the top modal's framework group, or unmatched.
+dormant, shadowed, blocked by the top modal, or unmatched.
 
 `Canopy::explain_key` walks the same route without acting and returns an owned
 `KeyRouteExplanation`. Each examined step records its node, its path, whether
@@ -1011,8 +1019,8 @@ modal, such as a question over a picker. Its route ends at the modal rather
 than climbing to the root, closing the owner's scope closes it, and removing
 the owner retires it, as for a nested modal.
 
-Root captures a help snapshot before it opens a modal with `ModalOptions` and
-`ModalBindings::Framework` for `HELP_BINDINGS`. The modal dims the main pane, and
+Root captures a help snapshot before it opens a modal that admits
+`HELP_BINDINGS`. The modal dims the main pane, and
 the help overlay draws only its panel, so the dimmed application stays visible
 around it. The modal admits only Root-owned help controls until the modal
 closes. Root then calls `close_modal` with the returned
@@ -1055,8 +1063,8 @@ pops the mode, then runs the binding that the key resolved to, if there is one.
 context before a frame whenever the mode stack has changed. Root uses one to
 list the keys of a transient mode in a panel that overlays the main pane,
 leaving out a key whose command is disabled. The help modal covers that
-panel, and hides it while help is open. A framework-group modal suspends
-transient modes; a scoped or application modal keeps a menu opened inside it.
+panel, and hides it while help is open. A framework modal suspends transient
+modes; a scoped modal keeps a menu opened inside it.
 `Setup::register_notice_hook` does the same for the notice log. Root uses one
 to stack the live notices as toasts at the bottom right.
 

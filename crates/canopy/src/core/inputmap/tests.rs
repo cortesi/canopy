@@ -5,7 +5,10 @@ use proptest::{collection, prelude::*};
 use super::*;
 use crate::{
     commands::{CommandArgs, CommandCall, CommandId, CommandTarget},
-    core::id::{NodeArena, testing_node_id},
+    core::{
+        id::{NodeArena, testing_node_id},
+        world::modal::ModalBindings,
+    },
     error::Result,
     input::{key, mouse::Mouse},
 };
@@ -287,18 +290,18 @@ fn modal_bindings_block_all_application_tiers() -> Result<()> {
         command("other::close"),
     )?;
 
-    map.set_modal_bindings(Some(ModalBindings::Framework {
-        groups: &[HELP],
-        intents: &[],
+    map.set_modal_bindings(Some(ModalBindings {
+        groups: vec![HELP],
+        ..ModalBindings::default()
     }));
     assert_eq!(
         target(&map, "/root/help/binding_list", 'j'),
         Some(BindingAction::Command(command("binding_list::scroll_down")))
     );
     assert_eq!(target(&map, "/root/help/binding_list", 'x'), None);
-    map.set_modal_bindings(Some(ModalBindings::Framework {
-        groups: &[OTHER],
-        intents: &[],
+    map.set_modal_bindings(Some(ModalBindings {
+        groups: vec![OTHER],
+        ..ModalBindings::default()
     }));
     assert_eq!(target(&map, "/root/help/binding_list", 'j'), None);
     map.set_modal_bindings(None);
@@ -348,7 +351,11 @@ fn a_scoped_modal_admits_bindings_scoped_to_its_owner_and_an_open_menu() -> Resu
         "Next match",
         command("inspector::next_match"),
     )?;
-    map.set_modal_bindings(Some(ModalBindings::Scoped { groups: &[HELP] }));
+    map.set_modal_bindings(Some(ModalBindings {
+        groups: vec![HELP],
+        scoped: true,
+        ..ModalBindings::default()
+    }));
     map.set_modal_enclosing(Some(Path::from("/root/view")));
 
     assert_eq!(
@@ -384,9 +391,9 @@ fn a_scoped_modal_admits_bindings_scoped_to_its_owner_and_an_open_menu() -> Resu
         "a menu opened inside the modal takes its keys first"
     );
     map.close_menu();
-    map.set_modal_bindings(Some(ModalBindings::Framework {
-        groups: &[HELP],
-        intents: &[],
+    map.set_modal_bindings(Some(ModalBindings {
+        groups: vec![HELP],
+        ..ModalBindings::default()
     }));
     assert!(
         map.modal_suspends_menus(),
@@ -487,9 +494,9 @@ fn startup_restore_preserves_framework_records_and_modal_bindings() -> Result<()
         "Help down",
         command("binding_list::scroll_down"),
     )?;
-    map.set_modal_bindings(Some(ModalBindings::Framework {
-        groups: &[HELP],
-        intents: &[],
+    map.set_modal_bindings(Some(ModalBindings {
+        groups: vec![HELP],
+        ..ModalBindings::default()
     }));
 
     map.restore_application(snapshot);
@@ -613,9 +620,9 @@ fn diagnostics_distinguish_tier_path_insertion_route_and_framework_group_causes(
         "Help down",
         command("binding_list::scroll_down"),
     )?;
-    map.set_modal_bindings(Some(ModalBindings::Framework {
-        groups: &[HELP],
-        intents: &[],
+    map.set_modal_bindings(Some(ModalBindings {
+        groups: vec![HELP],
+        ..ModalBindings::default()
     }));
     assert_eq!(
         map.registry_status(earlier_route, &route).label(),
@@ -798,9 +805,9 @@ fn framework_binding_options_preserve_explicit_phase() -> Result<()> {
         framework(&mut map, input, options.clone(), action.clone())?,
         id
     );
-    map.set_modal_bindings(Some(ModalBindings::Framework {
-        groups: &[HELP],
-        intents: &[],
+    map.set_modal_bindings(Some(ModalBindings {
+        groups: vec![HELP],
+        ..ModalBindings::default()
     }));
     let resolved = map
         .resolve_match(&Path::from("/root/help/list"), input)
@@ -974,9 +981,10 @@ fn a_framework_action_modal_admits_only_allowlisted_actions() -> Result<()> {
     bind_action(&mut map, BindingTier::Default, 'x', "", CLEAR, "Allowed")?;
     bind_action(&mut map, BindingTier::Default, 'y', "", REVERT, "Other")?;
     bind(&mut map, BindingTier::Default, 'z', "", "Callback", 1)?;
-    map.set_modal_bindings(Some(ModalBindings::Framework {
-        groups: &[HELP],
-        intents: &[Intent::Named(CLEAR)],
+    map.set_modal_bindings(Some(ModalBindings {
+        groups: vec![HELP],
+        intents: vec![Intent::Named(CLEAR)],
+        ..ModalBindings::default()
     }));
     let path = Path::from("/root/help/list");
     let allowed = map.resolve_match(&path, InputSpec::Key('x'.into()));
@@ -996,9 +1004,9 @@ fn a_framework_action_modal_admits_only_allowlisted_actions() -> Result<()> {
     );
     assert!(map.candidate_keys().contains(&Key::from('x')));
 
-    map.set_modal_bindings(Some(ModalBindings::Framework {
-        groups: &[HELP],
-        intents: &[],
+    map.set_modal_bindings(Some(ModalBindings {
+        groups: vec![HELP],
+        ..ModalBindings::default()
     }));
     assert!(
         map.resolve_match(&path, InputSpec::Key('x'.into()))
@@ -1010,14 +1018,58 @@ fn a_framework_action_modal_admits_only_allowlisted_actions() -> Result<()> {
 }
 
 #[test]
+fn a_scoped_modal_also_admits_its_listed_intents() -> Result<()> {
+    let mut map = InputMap::new();
+    register_action(&mut map, CLEAR)?;
+    register_action(&mut map, REVERT)?;
+    let listed = bind_action(&mut map, BindingTier::Default, 'x', "", CLEAR, "Listed")?;
+    bind_action(&mut map, BindingTier::Default, 'y', "", REVERT, "Other")?;
+    map.set_modal_bindings(Some(ModalBindings {
+        intents: vec![Intent::Named(CLEAR)],
+        scoped: true,
+        ..ModalBindings::default()
+    }));
+    let path = Path::from("/root/help/list");
+    let winner = |key: char| {
+        map.resolve_match(&path, InputSpec::Key(key.into()))
+            .map(|resolved| resolved.id)
+    };
+    assert_eq!(winner('x'), Some(listed), "a listed intent needs no path");
+    assert_eq!(
+        winner('y'),
+        None,
+        "another binding without a path stays out"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_modal_without_a_group_names_itself_as_the_cause() -> Result<()> {
+    let mut map = InputMap::new();
+    let default = bind(&mut map, BindingTier::Default, 'a', "", "Default", 1)?;
+    let global = bind(&mut map, BindingTier::Global, 'g', "/root/**/", "Global", 2)?;
+    let route = [Path::from("/root/help/list")];
+    map.open_menu("prefix")?;
+    map.set_modal_bindings(Some(ModalBindings::default()));
+    assert_eq!(
+        map.registry_status(default, &route).label(),
+        "blocked by the open modal",
+        "the modal suspends the menu, so the menu is not the cause"
+    );
+    assert_eq!(map.registry_status(global, &route).label(), "effective");
+    Ok(())
+}
+
+#[test]
 fn a_framework_modal_suspends_the_transient_cutoff() -> Result<()> {
     let mut map = InputMap::new();
     register_action(&mut map, CLEAR)?;
     let allowed = bind_action(&mut map, BindingTier::Default, 'x', "", CLEAR, "Allowed")?;
     map.open_menu("prefix")?;
-    map.set_modal_bindings(Some(ModalBindings::Framework {
-        groups: &[HELP],
-        intents: &[Intent::Named(CLEAR)],
+    map.set_modal_bindings(Some(ModalBindings {
+        groups: vec![HELP],
+        intents: vec![Intent::Named(CLEAR)],
+        ..ModalBindings::default()
     }));
     let route = [Path::from("/root/help/list")];
     assert_eq!(
@@ -1138,9 +1190,9 @@ fn named_modes_enter_move_and_leave_by_name() -> Result<()> {
 fn a_mode_enters_under_a_menu_that_a_framework_modal_suspends() -> Result<()> {
     let mut map = InputMap::new();
     map.open_menu("go")?;
-    map.set_modal_bindings(Some(ModalBindings::Framework {
-        groups: &[HELP],
-        intents: &[],
+    map.set_modal_bindings(Some(ModalBindings {
+        groups: vec![HELP],
+        ..ModalBindings::default()
     }));
     assert!(map.modal_suspends_menus());
     map.enter_mode("insert", ModeHolder::Root)?;

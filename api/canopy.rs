@@ -2477,52 +2477,58 @@ pub mod input {
         pub accepts: bool,
     }
 
-    /// Bindings admitted within a modal's route to its owner.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub enum ModalBindings {
-        /// Admit these framework groups first, then every global binding and
-        /// application bindings to the listed intents, on the bounded modal route.
-        ///
-        /// A host admits its own group and the groups the widgets inside the
-        /// modal ship, such as [`Confirm::BINDINGS`](../../canopy_widgets). The
-        /// first group names the modal in binding snapshots.
-        Framework {
-            /// Framework groups the modal admits, the owner's first.
-            groups: &'static [FrameworkBindingGroup],
-            /// Intents the modal admits from application bindings.
-            intents: &'static [Intent],
-        },
-        /// Admit these framework groups first, then every global binding, the
-        /// application bindings scoped to the owner's subtree, and the bindings
-        /// of a transient mode, on the bounded modal route.
-        ///
-        /// A binding is scoped to the owner's subtree when it names a path that
-        /// does not also match the path enclosing the owner. A host's menu keys
-        /// scoped to the owner reach the modal, and so do the keys of a menu they
-        /// open, while bindings with no path, or with a path that names a region
-        /// around the owner, stay out. A modal that takes ordinary keys, such as
-        /// a table's arrows and letters, uses this to keep a host's menus.
-        Scoped {
-            /// Framework groups the modal admits, the owner's first.
-            groups: &'static [FrameworkBindingGroup],
-        },
-        /// Admit ordinary application bindings on the bounded modal route.
-        Application,
-    }
+    /// What a modal opens as.
+    ///
+    /// [`ModalOptions::new`] builds a framework modal: it admits every global
+    /// binding, and no other until a builder adds some. The bindings that a modal
+    /// admits act on the route from the focus to the modal's owner. A framework
+    /// modal suspends a menu that waits for its key.
+    #[derive(Clone, Debug)]
+    pub struct ModalOptions {/* private fields */}
 
-    /// Nodes and binding admission owned by one modal.
-    #[derive(Clone, Copy, Debug)]
-    pub struct ModalOptions {
-        /// Ancestor that owns the modal lifetime and bounds binding routing.
-        pub owner: NodeId,
-        /// Subtree that receives normal input while this scope is on top.
-        pub modal: NodeId,
-        /// Focusable node inside the modal to focus on successful open.
-        pub initial_focus: NodeId,
-        /// Optional subtree dimmed while the scope remains active.
-        pub dim_target: Option<NodeId>,
-        /// Binding ownership admitted by this scope.
-        pub bindings: ModalBindings,
+    impl ModalOptions {
+        /// Open `modal` for `owner`. The owner owns the lifetime and bounds the
+        /// binding route, `modal` takes the input, and `focus`, inside `modal`,
+        /// takes the keyboard.
+        pub fn new(
+            owner: impl Into<NodeId>,
+            modal: impl Into<NodeId>,
+            focus: impl Into<NodeId>,
+        ) -> Self;
+
+        /// Admit every application binding, the keys of a menu, and no framework
+        /// group.
+        #[must_use]
+        pub fn with_application_bindings(self) -> Self;
+
+        /// Dim `node` while the modal is open.
+        #[must_use]
+        pub fn with_dim_target(self, node: impl Into<NodeId>) -> Self;
+
+        /// Admit the keys of these framework groups, in place of an earlier list.
+        ///
+        /// At each node of the route, the first group that binds a key wins, so a
+        /// host lists its own group before the groups that the widgets inside the
+        /// modal ship. The first group names the modal in binding snapshots.
+        #[must_use]
+        pub fn with_groups(self, groups: impl IntoIterator<Item = FrameworkBindingGroup>) -> Self;
+
+        /// Admit the application bindings of these intents, in place of an earlier
+        /// list.
+        #[must_use]
+        pub fn with_intents(self, intents: impl IntoIterator<Item = Intent>) -> Self;
+
+        /// Admit the application bindings scoped inside the owner, and the keys of
+        /// a menu that they open.
+        ///
+        /// A binding is scoped inside the owner when it names a path that does not
+        /// also match the path enclosing the owner. A host's menu keys scoped to
+        /// the owner reach the modal, while bindings with no path, or with a path
+        /// that names a region around the owner, stay out. A modal that takes
+        /// ordinary keys, such as a table's arrows and letters, uses this to keep a
+        /// host's menus.
+        #[must_use]
+        pub fn with_scoped_bindings(self) -> Self;
     }
 
     /// An owner's record of its modal, of kind `K`.

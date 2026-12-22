@@ -17,16 +17,17 @@ use crate::{
     Context, NodeName, ViewContext,
     commands::{CommandNode, CommandSpec, CommandStatus},
     core::{
-        context::CoreViewContext, keyroute::BindingVerdict,
-        world::test_support::assert_error_context,
+        context::CoreViewContext,
+        keyroute::BindingVerdict,
+        world::{modal::ModalBindings, test_support::assert_error_context},
     },
     derive_commands,
     error::{Error, NodeOperationKind, Result, ScriptErrorKind},
     geom::{Point, PointI32, RectI32},
     input::{
         BindingActionKind, BindingId, BindingPhase, BindingTarget, BindingTier, Event, InputSpec,
-        Intent, IntentName, KeyExpectation, ModalBindings, ModalOptions, ModalToken, NavIntent,
-        RouteOutcome, RouteWinner, key, mouse,
+        Intent, IntentName, KeyExpectation, ModalOptions, ModalToken, NavIntent, RouteOutcome,
+        RouteWinner, key, mouse,
     },
     layout::{CanvasContext, Edges, Layout},
     path::Path,
@@ -507,12 +508,10 @@ fn framework_command_bindings_share_route_resolution_and_event_scope() -> Result
             },
             inputmap::BindingAction::Command(R::call_c_root()),
         )?;
-        c.core
-            .input_map
-            .set_modal_bindings(Some(ModalBindings::Framework {
-                groups: &[GROUP],
-                intents: &[],
-            }));
+        c.core.input_map.set_modal_bindings(Some(ModalBindings {
+            groups: vec![GROUP],
+            ..ModalBindings::default()
+        }));
         c.core.set_focus(tree.a_a)?;
 
         let snapshot = c.available_bindings(None)?;
@@ -832,12 +831,10 @@ fn an_early_mouse_binding_respects_modal_admission_and_wheel_fallback() -> Resul
             mouse_options("/r/**/", inputmap::BindingPhase::BeforeWidget)?,
             R::call_c_root(),
         )?;
-        c.core
-            .input_map
-            .set_modal_bindings(Some(ModalBindings::Framework {
-                groups: &[GROUP],
-                intents: &[],
-            }));
+        c.core.input_map.set_modal_bindings(Some(ModalBindings {
+            groups: vec![GROUP],
+            ..ModalBindings::default()
+        }));
         reset_state();
         c.mouse(None, make_mouse_event(&c.core, tree.a_a))?;
         assert!(
@@ -2258,13 +2255,9 @@ fn explain_key_names_the_widget_that_then_acts() -> Result<()> {
 
     // The owner of a modal keeps its bindings, but its widget takes no key
     // while the modal is open.
-    canopy.core.open_modal(ModalOptions {
-        owner: parent,
-        modal: leaf,
-        initial_focus: leaf,
-        dim_target: None,
-        bindings: ModalBindings::Application,
-    })?;
+    canopy
+        .core
+        .open_modal(ModalOptions::new(parent, leaf, leaf))?;
     seen.keys.borrow_mut().clear();
     let explanation = canopy.explain_key(None, 'p'.into())?;
     assert_eq!(explanation.outcome, RouteOutcome::Unhandled);
@@ -2346,7 +2339,7 @@ fn send_key_checked_allows_a_widget_to_suppress_an_after_widget_binding() -> Res
 #[test]
 fn send_key_checked_accepts_an_unhandled_route_at_a_modal_boundary() -> Result<()> {
     let mut canopy = app();
-    modal_leaf(&mut canopy, ModalBindings::Application)?;
+    modal_leaf(&mut canopy)?;
 
     canopy.send_key_checked('u', KeyExpectation::Unhandled)?;
 
@@ -2361,15 +2354,19 @@ fn send_key_checked_accepts_an_unhandled_route_at_a_modal_boundary() -> Result<(
 
 /// Open a modal over a focused leaf and return the leaf and the modal's
 /// token.
-fn modal_leaf(canopy: &mut Canopy, bindings: ModalBindings) -> Result<(NodeId, ModalToken)> {
+fn modal_leaf(canopy: &mut Canopy) -> Result<(NodeId, ModalToken)> {
+    modal_leaf_with(canopy, |options| options)
+}
+
+/// Open a modal over a focused leaf, with the bindings that `admit` adds, and
+/// return the leaf and the modal's token.
+fn modal_leaf_with(
+    canopy: &mut Canopy,
+    admit: impl FnOnce(ModalOptions) -> ModalOptions,
+) -> Result<(NodeId, ModalToken)> {
     let modal = focused_leaf(canopy, KeyLeaf)?;
-    let token = canopy.core.open_modal(ModalOptions {
-        owner: canopy.root_id(),
-        modal,
-        initial_focus: modal,
-        dim_target: None,
-        bindings,
-    })?;
+    let options = ModalOptions::new(canopy.root_id(), modal, modal);
+    let token = canopy.core.open_modal(admit(options))?;
     Ok((modal, token))
 }
 
@@ -2391,11 +2388,12 @@ fn clear_modes(canopy: &mut Canopy) -> Result<()> {
     Ok(())
 }
 
-/// Bind a default-tier `z` and a `prefix` mode `y`, each entering a mode.
+/// Bind a default-tier `z` on the leaf and a `prefix` mode `y`, each entering
+/// a mode.
 fn bind_prefix_mode(canopy: &mut Canopy) -> Result<()> {
     canopy.eval_script(
         r#"
-        canopy.bind("z", { description = "Default z" }, function() canopy.enter_mode("default_ran") end)
+        canopy.bind("z", { path = "key_leaf", description = "Default z" }, function() canopy.enter_mode("default_ran") end)
         canopy.keymap({
             mode = "prefix",
             { key = "y", description = "Prefix y", action = function() canopy.enter_mode("after") end },
@@ -2406,9 +2404,9 @@ fn bind_prefix_mode(canopy: &mut Canopy) -> Result<()> {
 }
 
 #[test]
-fn a_transient_mode_under_an_application_modal_takes_the_next_key() -> Result<()> {
+fn a_transient_mode_under_a_scoped_modal_takes_the_next_key() -> Result<()> {
     let mut canopy = app();
-    modal_leaf(&mut canopy, ModalBindings::Application)?;
+    modal_leaf_with(&mut canopy, ModalOptions::with_scoped_bindings)?;
     bind_prefix_mode(&mut canopy)?;
 
     // Discovery, analysis, and routing agree that the mode takes the key.
@@ -2458,9 +2456,9 @@ fn a_transient_mode_under_an_application_modal_takes_the_next_key() -> Result<()
 }
 
 #[test]
-fn a_checked_transient_key_under_an_application_modal_matches_its_analysis() -> Result<()> {
+fn a_checked_transient_key_under_a_scoped_modal_matches_its_analysis() -> Result<()> {
     let mut canopy = app();
-    modal_leaf(&mut canopy, ModalBindings::Application)?;
+    modal_leaf_with(&mut canopy, ModalOptions::with_scoped_bindings)?;
     bind_prefix_mode(&mut canopy)?;
     open_menu(&mut canopy, "prefix")?;
     let RouteOutcome::Transient(winner) = canopy.explain_key(None, 'y'.into())?.outcome else {
@@ -2481,13 +2479,7 @@ fn a_framework_modal_suspends_a_transient_mode() -> Result<()> {
     const GROUP: inputmap::FrameworkBindingGroup =
         inputmap::FrameworkBindingGroup::new("test.modal");
     let mut canopy = app();
-    modal_leaf(
-        &mut canopy,
-        ModalBindings::Framework {
-            groups: &[GROUP],
-            intents: &[],
-        },
-    )?;
+    modal_leaf_with(&mut canopy, |options| options.with_groups([GROUP]))?;
     bind_prefix_mode(&mut canopy)?;
     open_menu(&mut canopy, "prefix")?;
 
@@ -2504,6 +2496,40 @@ fn a_framework_modal_suspends_a_transient_mode() -> Result<()> {
         ["prefix"],
         "a suspended mode neither runs nor pops"
     );
+    Ok(())
+}
+
+#[test]
+fn a_modal_admits_only_global_bindings_until_a_builder_adds_some() -> Result<()> {
+    let mut canopy = app();
+    let (_, token) = modal_leaf(&mut canopy)?;
+    canopy.eval_script(
+        r#"
+        canopy.bind("g", { tier = "global", path = "/root/**/", description = "Global" }, function() end)
+        canopy.bind("s", { path = "key_leaf", description = "Scoped" }, function() end)
+        canopy.bind("u", { description = "Unscoped" }, function() end)
+        "#,
+    )?;
+    let admitted = |canopy: &Canopy| -> Result<Vec<String>> {
+        let snapshot = canopy.available_bindings(None)?;
+        assert_eq!(snapshot.framework_group, None);
+        Ok(snapshot
+            .bindings
+            .into_iter()
+            .map(|binding| binding.description)
+            .collect())
+    };
+    assert_eq!(admitted(&canopy)?, ["Global"]);
+    assert!(
+        canopy
+            .diagnostic_dump(canopy.root_id())
+            .contains("Unscoped (blocked by the open modal)"),
+        "the dump names the cause"
+    );
+
+    canopy.core.close_modal_now(token)?;
+    modal_leaf_with(&mut canopy, ModalOptions::with_scoped_bindings)?;
+    assert_eq!(admitted(&canopy)?, ["Global", "Scoped"]);
     Ok(())
 }
 
@@ -3804,7 +3830,7 @@ fn a_modal_session_closes_through_closing_and_reconciles_to_closed() -> Result<(
     use crate::{core::context::CoreContext, input::ModalSession};
 
     let mut canopy = app();
-    let (modal, token) = modal_leaf(&mut canopy, ModalBindings::Application)?;
+    let (modal, token) = modal_leaf(&mut canopy)?;
     let mut session = ModalSession::Closed;
     session.opened(token, "question");
     // A close queued in a dispatch leaves the scope until the dispatch
@@ -3827,7 +3853,7 @@ fn regression_a_modal_session_waits_while_its_queued_close_drains() -> Result<()
     use crate::{core::context::CoreContext, input::ModalSession};
 
     let mut canopy = app();
-    let (modal, token) = modal_leaf(&mut canopy, ModalBindings::Application)?;
+    let (modal, token) = modal_leaf(&mut canopy)?;
     let mut session = ModalSession::Closed;
     session.opened(token, "question");
     let mut scope = canopy.core.enter_dispatch();
@@ -3850,7 +3876,7 @@ fn regression_a_modal_session_sees_a_close_queued_by_another_route() -> Result<(
     use crate::{core::context::CoreContext, input::ModalSession};
 
     let mut canopy = app();
-    let (modal, token) = modal_leaf(&mut canopy, ModalBindings::Application)?;
+    let (modal, token) = modal_leaf(&mut canopy)?;
     let mut session = ModalSession::Closed;
     session.opened(token, 1);
     let mut scope = canopy.core.enter_dispatch();
@@ -3873,7 +3899,7 @@ fn a_modal_session_close_returns_its_kind() -> Result<()> {
     use crate::{core::context::CoreContext, input::ModalSession};
 
     let mut canopy = app();
-    let (modal, token) = modal_leaf(&mut canopy, ModalBindings::Application)?;
+    let (modal, token) = modal_leaf(&mut canopy)?;
     let mut session = ModalSession::Closed;
     session.opened(token, "question");
     let mut ctx = CoreContext::new(&mut canopy.core, modal);
@@ -3892,7 +3918,7 @@ fn a_modal_session_sees_an_outside_close() -> Result<()> {
     use crate::{core::context::CoreContext, input::ModalSession};
 
     let mut canopy = app();
-    let (modal, token) = modal_leaf(&mut canopy, ModalBindings::Application)?;
+    let (modal, token) = modal_leaf(&mut canopy)?;
     let mut session = ModalSession::Closed;
     session.opened(token, 1);
     canopy.core.close_modal_now(token)?;

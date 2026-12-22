@@ -10,7 +10,7 @@ use canopy::{
     geom::Size,
     input::{
         BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup, InputSpec,
-        ModalBindings, ModalOptions, ModalToken, key::Key,
+        ModalOptions, ModalToken, key::Key,
     },
     layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement},
     render::Render,
@@ -251,16 +251,12 @@ impl Confirm {
                 replaced = Some(dialog.answers_shown(ctx)?);
                 dialog.show(ctx, &request)
             })?;
-            let token = ctx.open_modal(ModalOptions {
-                owner,
-                modal: confirm.into(),
-                initial_focus: focus,
-                dim_target: request.dim_target,
-                bindings: ModalBindings::Framework {
-                    groups: &[Self::BINDINGS, Answers::BINDINGS],
-                    intents: &[],
-                },
-            })?;
+            let mut options = ModalOptions::new(owner, confirm, focus)
+                .with_groups([Self::BINDINGS, Answers::BINDINGS]);
+            if let Some(target) = request.dim_target {
+                options = options.with_dim_target(target);
+            }
+            let token = ctx.open_modal(options)?;
             ctx.update(confirm, |dialog: &mut Self| {
                 dialog.question = Some(Question { request, token })
             })?;
@@ -644,7 +640,7 @@ mod tests {
     use canopy::{
         commands::CommandStatus,
         geom::PointI32,
-        input::{FrameworkBindingGroup, ModalBindings, ModalOptions, key, mouse},
+        input::{FrameworkBindingGroup, ModalOptions, key, mouse},
         style::themes,
         testing::{ManualClock, harness::Harness},
     };
@@ -1667,13 +1663,7 @@ mod tests {
                     .add_modal(Text::new("outer").with_focusable(true))?
                     .into();
                 let confirm = ctx.add_modal(Confirm::new())?;
-                ctx.open_modal(ModalOptions {
-                    owner: ctx.node_id(),
-                    modal: outer,
-                    initial_focus: outer,
-                    dim_target: None,
-                    bindings: ModalBindings::Application,
-                })?;
+                ctx.open_modal(ModalOptions::new(ctx.node_id(), outer, outer))?;
                 Ok((ctx.node_id(), outer, confirm))
             })?;
         harness.render()?;
@@ -1738,16 +1728,8 @@ mod tests {
                 Ok((ctx.node_id(), NodeId::from(dialog), focus, request))
             })?;
         harness.canopy.with_root_context(|ctx| {
-            let token = ctx.open_modal(ModalOptions {
-                owner,
-                modal: node,
-                initial_focus: focus,
-                dim_target: None,
-                bindings: ModalBindings::Framework {
-                    groups: &[GROUP],
-                    intents: &[],
-                },
-            })?;
+            let token =
+                ctx.open_modal(ModalOptions::new(owner, node, focus).with_groups([GROUP]))?;
             // The question stands, so only the admission keeps it from an
             // answer.
             ctx.update(node, |confirm: &mut Confirm| {

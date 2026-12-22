@@ -5,7 +5,7 @@ use canopy::{
     error::{Error, Result},
     input::{
         BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup,
-        ModalBindings, ModalOptions, ModalToken, NavIntent, key::Key,
+        ModalOptions, ModalToken, NavIntent, key::Key,
     },
     layout::{Direction, Layout, LayoutOverride},
 };
@@ -87,16 +87,13 @@ impl DemoShell {
         c.update(selector, |selector: &mut Selector<&'static str>| {
             selector.set_items(VIEW_LABELS.to_vec(), Some(self.view))
         })?;
-        self.token = Some(c.open_modal(ModalOptions {
-            owner: c.node_id(),
-            modal: dialog.into(),
-            initial_focus: selector.into(),
-            dim_target: Some(content.into()),
-            bindings: ModalBindings::Framework {
-                groups: &[VIEW_BINDINGS],
-                intents: &[],
-            },
-        })?);
+        self.token = Some(
+            c.open_modal(
+                ModalOptions::new(c.node_id(), dialog, selector)
+                    .with_dim_target(content)
+                    .with_groups([VIEW_BINDINGS]),
+            )?,
+        );
         Ok(())
     }
 

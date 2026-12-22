@@ -10,7 +10,7 @@ use canopy::{
     derive_commands,
     error::{Error, Result},
     geom::{Rect, Size},
-    input::{ModalBindings, ModalOptions, ModalToken},
+    input::{ModalOptions, ModalToken},
     layout::{Direction, Layout, LayoutOverride, MeasureConstraints, Measurement},
     render::Render,
     script::Fixture,
@@ -356,13 +356,13 @@ impl Todo {
         if !self.adder.is_some_and(|token| c.modal_is_open(token)) {
             let modal = c.get_slot::<ModalSlot>(c.node_id())?;
             let main = c.get_slot::<MainSlot>(c.node_id())?;
-            self.adder = Some(c.open_modal(ModalOptions {
-                owner: c.node_id(),
-                modal: modal.into(),
-                initial_focus: input,
-                dim_target: Some(main.into()),
-                bindings: ModalBindings::Application,
-            })?);
+            self.adder = Some(
+                c.open_modal(
+                    ModalOptions::new(c.node_id(), modal, input)
+                        .with_dim_target(main)
+                        .with_application_bindings(),
+                )?,
+            );
         } else {
             c.set_focus(input)?;
         }

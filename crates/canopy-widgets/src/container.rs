@@ -125,7 +125,7 @@ mod tests {
     use canopy::{
         Context, NodeId, ViewContext, Widget,
         error::Result,
-        input::{ModalBindings, ModalOptions},
+        input::ModalOptions,
         layout::{Layout, LayoutOverride},
         testing::harness::Harness,
     };
@@ -271,13 +271,7 @@ mod tests {
         swap(&mut harness, nodes.pane, nodes.plain)?;
         let owner = harness.root;
         let token = harness.canopy.with_root_context(|c| {
-            c.open_modal(ModalOptions {
-                owner,
-                modal: nodes.dialog,
-                initial_focus: nodes.dialog,
-                dim_target: None,
-                bindings: ModalBindings::Application,
-            })
+            c.open_modal(ModalOptions::new(owner, nodes.dialog, nodes.dialog))
         })?;
         harness.render()?;
         assert_eq!(focused(&harness), Some(nodes.dialog));

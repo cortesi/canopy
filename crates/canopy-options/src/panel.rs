@@ -51,7 +51,7 @@ const EDIT_BINDINGS: FrameworkBindingGroup = FrameworkBindingGroup::new("options
 ///
 /// Each binding runs an intent that the panel accepts only in its mode, so
 /// help lists the keys of the mode that the panel is in.
-pub const BINDING_GROUPS: &[FrameworkBindingGroup] = &[BROWSE_BINDINGS, EDIT_BINDINGS];
+pub const BINDING_GROUPS: [FrameworkBindingGroup; 2] = [BROWSE_BINDINGS, EDIT_BINDINGS];
 
 /// An action of the panel that a key runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

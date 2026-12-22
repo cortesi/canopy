@@ -311,9 +311,9 @@ mod tests {
         commands::{
             CommandArgs, CommandCall, CommandId, CommandResolution, CommandStatus, CommandTarget,
         },
-        core::inputmap::ModeHolder,
+        core::{inputmap::ModeHolder, world::modal::ModalBindings},
         error::Error,
-        input::{BindingAction, BindingOptions, InputSpec, ModalBindings, key::KeyCode},
+        input::{BindingAction, BindingOptions, InputSpec, key::KeyCode},
         script::LuauFunctionId,
         widget::Widget,
     };
@@ -521,11 +521,10 @@ mod tests {
                 target: None,
             }),
         )?;
-        core.input_map
-            .set_modal_bindings(Some(ModalBindings::Framework {
-                groups: &[GROUP],
-                intents: &[],
-            }));
+        core.input_map.set_modal_bindings(Some(ModalBindings {
+            groups: vec![GROUP],
+            ..ModalBindings::default()
+        }));
 
         let snapshot = core.available_bindings(Some(leaf))?;
         assert_eq!(snapshot.mouse_bindings.len(), 1);
@@ -968,11 +967,10 @@ mod tests {
         );
         core.input_map.leave_mode("go", ModeHolder::Root)?;
 
-        core.input_map
-            .set_modal_bindings(Some(ModalBindings::Framework {
-                groups: &[GROUP],
-                intents: &[],
-            }));
+        core.input_map.set_modal_bindings(Some(ModalBindings {
+            groups: vec![GROUP],
+            ..ModalBindings::default()
+        }));
         assert!(
             core.menu_bindings(None, "go")?.is_empty(),
             "a framework modal suspends menus"
@@ -1004,11 +1002,10 @@ mod tests {
                 target: None,
             }),
         )?;
-        core.input_map
-            .set_modal_bindings(Some(ModalBindings::Framework {
-                groups: &[GROUP],
-                intents: &[],
-            }));
+        core.input_map.set_modal_bindings(Some(ModalBindings {
+            groups: vec![GROUP],
+            ..ModalBindings::default()
+        }));
 
         let snapshot = core.available_bindings(Some(leaf))?;
 

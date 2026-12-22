@@ -18,7 +18,7 @@ use canopy::{
     error::{Error, Result},
     input::{
         BindingAction, BindingOptions, BindingPhase, BindingTier, Event, FrameworkBindingGroup,
-        InputSpec, ModalBindings, ModalOptions, ModalToken,
+        InputSpec, ModalOptions, ModalToken,
         key::{Key, KeyCode},
     },
     layout::{Direction, Layout, LayoutOverride},
@@ -590,17 +590,11 @@ impl MarkdownInspector {
                 widget.wake.clone().expect("mounted inspector wake"),
             ))
         })?;
-        let token = match ctx.open_modal(ModalOptions {
-            owner: owner_id,
-            modal: node.into(),
-            initial_focus: focus.unwrap_or(node.into()),
-            // The inspector takes the reader's place, so nothing beside it
-            // dims.
-            dim_target: None,
-            bindings: ModalBindings::Scoped {
-                groups: &[Self::BINDINGS],
-            },
-        }) {
+        // The inspector takes the reader's place, so nothing beside it dims.
+        let modal = ModalOptions::new(owner_id, node, focus.unwrap_or(node.into()))
+            .with_groups([Self::BINDINGS])
+            .with_scoped_bindings();
+        let token = match ctx.open_modal(modal) {
             Ok(token) => token,
             Err(error) => {
                 ctx.remove_subtree(node)?;

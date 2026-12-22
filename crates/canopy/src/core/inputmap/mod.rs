@@ -5,8 +5,9 @@ use std::{cmp::Ordering, collections::HashSet, fmt, hash::Hash};
 use crate::{
     NodeId,
     commands::CommandCall,
+    core::world::modal::ModalBindings,
     error::{Error, Result},
-    input::{ModalBindings, key::Key, mouse::Mouse},
+    input::{key::Key, mouse::Mouse},
     path::{Path, PathFilter, PathMatch},
     script::LuauFunctionId,
 };
@@ -382,6 +383,9 @@ pub enum RegistryStatus {
     Missing,
     /// The active framework group does not admit this record.
     BlockedByFrameworkGroup(FrameworkBindingGroup),
+    /// The open modal, which has no framework group, does not admit this
+    /// record.
+    BlockedByModal,
     /// The record's framework group is not active.
     InactiveFrameworkGroup(FrameworkBindingGroup),
     /// The record's named mode is not active.
@@ -421,6 +425,7 @@ impl RegistryStatus {
             Self::Effective => "effective".to_string(),
             Self::Missing => "missing".to_string(),
             Self::BlockedByFrameworkGroup(group) => format!("blocked by framework group {group}"),
+            Self::BlockedByModal => "blocked by the open modal".to_string(),
             Self::InactiveFrameworkGroup(group) => format!("inactive framework group {group}"),
             Self::InactiveMode(mode) => format!("inactive mode {mode}"),
             Self::BlockedByTransient(mode) => format!("blocked by transient mode {mode}"),
@@ -838,11 +843,12 @@ impl InputMap {
     /// Return ranked binding candidates at one route node, best first.
     ///
     /// The order is the framework groups an open modal admits, then the
-    /// global tier, the newest active modes, and the default tier. A framework
-    /// modal admits every global binding, and only its listed intents from
-    /// the other application tiers. Within a tier, path specificity and
+    /// global tier, the newest active modes, and the default tier. A menu
+    /// opened inside a scoped modal goes before the groups. A modal admits
+    /// every global binding, and from the other application tiers only what
+    /// [`Self::admits_record`] says. Within a tier, path specificity and
     /// insertion order rank the candidates. A transient mode ends the walk,
-    /// so nothing older follows it, unless a framework group suspends it.
+    /// so nothing older follows it, unless a framework modal suspends it.
     pub(crate) fn candidates(&self, path: &Path, input: InputSpec) -> Vec<BindingCandidate<'_>> {
         self.candidates_in(&self.mode_stack, path, input)
     }
@@ -863,37 +869,23 @@ impl InputMap {
         let lookup = &lookup;
         let mut out = Vec::new();
         match &self.modal_bindings {
-            Some(ModalBindings::Framework { groups, intents }) => {
-                for group in *groups {
-                    self.extend_tier(&mut out, lookup, |tier| {
-                        tier.framework_group() == Some(*group)
-                    });
-                }
-                if intents.is_empty() {
-                    self.extend_tier(&mut out, lookup, |tier| *tier == BindingTier::Global);
-                } else {
-                    self.extend_application_tiers(&mut out, lookup, false);
-                }
-            }
-            Some(ModalBindings::Scoped { groups }) => {
-                // A menu opened inside the modal takes its keys first, since
-                // the user opened it to choose from it.
-                let menu = stack.menu().is_some();
+            Some(modal) => {
+                // A menu opened inside a scoped modal takes its keys first,
+                // since the user opened it to choose from it.
+                let menu = modal.scoped && stack.menu().is_some();
                 if menu {
                     self.extend_application_tiers(&mut out, lookup, true);
                 }
-                for group in *groups {
+                for group in &modal.groups {
                     self.extend_tier(&mut out, lookup, |tier| {
                         tier.framework_group() == Some(*group)
                     });
                 }
                 if !menu {
-                    self.extend_application_tiers(&mut out, lookup, true);
+                    self.extend_application_tiers(&mut out, lookup, modal.scoped);
                 }
             }
-            Some(ModalBindings::Application) | None => {
-                self.extend_application_tiers(&mut out, lookup, true);
-            }
+            None => self.extend_application_tiers(&mut out, lookup, true),
         }
         out
     }
@@ -952,13 +944,12 @@ impl InputMap {
 
     /// Return whether the active modal admission admits one record.
     ///
-    /// A framework modal admits its groups, every global binding, and
-    /// application bindings to its listed intents. A scoped modal admits its
-    /// groups, every global binding, the application bindings scoped to its
-    /// owner's subtree, and the bindings of a transient mode. Global bindings
-    /// reach every modal, as they reach past a transient mode, so a key
-    /// such as help works everywhere. Admission ignores route position and
-    /// widget state. Route selection and
+    /// A modal admits its groups, every global binding, and application
+    /// bindings to its listed intents. A scoped modal also admits the
+    /// application bindings scoped inside its owner, and the bindings of a
+    /// transient mode. Global bindings reach every modal, as they reach past
+    /// a transient mode, so a key such as help works everywhere. Admission
+    /// ignores route position and widget state. Route selection and
     /// `candidate_keys` share this predicate.
     pub(crate) fn admits_record(&self, record: &BindingRecord) -> bool {
         self.admits_record_in(&self.mode_stack, record)
@@ -967,28 +958,31 @@ impl InputMap {
     /// Return whether the active modal admission admits one record, with
     /// `stack` in place of the active modes.
     fn admits_record_in(&self, stack: &ModeStack, record: &BindingRecord) -> bool {
-        match &self.modal_bindings {
-            Some(ModalBindings::Framework { groups, intents }) => match &record.tier {
-                BindingTier::Framework(record_group) => groups.contains(record_group),
-                BindingTier::Global => true,
-                BindingTier::Mode(_) | BindingTier::Default => record
+        let Some(modal) = &self.modal_bindings else {
+            return !record.tier.is_framework();
+        };
+        match &record.tier {
+            BindingTier::Framework(group) => modal.groups.contains(group),
+            BindingTier::Global => true,
+            BindingTier::Mode(mode) if modal.scoped && stack.menu() == Some(mode.as_str()) => true,
+            BindingTier::Mode(_) | BindingTier::Default => {
+                record
                     .action
                     .intent()
-                    .is_some_and(|intent| intents.contains(&intent)),
-            },
-            Some(ModalBindings::Scoped { groups }) => match &record.tier {
-                BindingTier::Framework(record_group) => groups.contains(record_group),
-                BindingTier::Global => true,
-                BindingTier::Mode(mode) if stack.menu() == Some(mode.as_str()) => true,
-                BindingTier::Mode(_) | BindingTier::Default => {
-                    !record.path_matcher.as_str().is_empty()
-                        && !self.modal_enclosing.as_ref().is_some_and(|enclosing| {
-                            record.path_matcher.check_match(enclosing).is_some()
-                        })
-                }
-            },
-            Some(ModalBindings::Application) | None => !record.tier.is_framework(),
+                    .is_some_and(|intent| modal.intents.contains(&intent))
+                    || (modal.scoped && self.scoped_inside_owner(record))
+            }
         }
+    }
+
+    /// Whether `record` names a path that does not also match the path
+    /// enclosing the owner of the open modal.
+    fn scoped_inside_owner(&self, record: &BindingRecord) -> bool {
+        !record.path_matcher.as_str().is_empty()
+            && !self
+                .modal_enclosing
+                .as_ref()
+                .is_some_and(|enclosing| record.path_matcher.check_match(enclosing).is_some())
     }
 
     /// Return normalized key inputs the active modal admission admits.
@@ -1062,9 +1056,12 @@ impl InputMap {
         let Some(record) = self.binding(id) else {
             return RegistryStatus::Missing;
         };
-        if let Some(group) = self.active_framework_group() {
+        if self.modal_bindings.is_some() {
             if !self.admits_record(record) {
-                return RegistryStatus::BlockedByFrameworkGroup(group);
+                return self.active_framework_group().map_or(
+                    RegistryStatus::BlockedByModal,
+                    RegistryStatus::BlockedByFrameworkGroup,
+                );
             }
         } else {
             match &record.tier {
@@ -1132,19 +1129,16 @@ impl InputMap {
     /// Return the first framework group the top modal admits, which names
     /// the modal.
     pub fn active_framework_group(&self) -> Option<FrameworkBindingGroup> {
-        match self.modal_bindings {
-            Some(ModalBindings::Framework { groups, .. } | ModalBindings::Scoped { groups }) => {
-                groups.first().copied()
-            }
-            Some(ModalBindings::Application) | None => None,
-        }
+        self.modal_bindings.as_ref()?.groups.first().copied()
     }
 
-    /// Whether the open modal suspends transient modes. A framework-group
-    /// modal admits no menu's keys, while a scoped or application modal
-    /// admits the keys of a menu opened inside it.
+    /// Whether the open modal suspends transient modes. A framework modal
+    /// admits no menu's keys, while a scoped modal admits the keys of a menu
+    /// opened inside it.
     pub(crate) fn modal_suspends_menus(&self) -> bool {
-        matches!(self.modal_bindings, Some(ModalBindings::Framework { .. }))
+        self.modal_bindings
+            .as_ref()
+            .is_some_and(|modal| !modal.scoped)
     }
 
     /// Hold `mode` for `holder`, and make it the newest held mode. A mode

@@ -7,7 +7,7 @@ use canopy::{
     derive_commands,
     error::Result,
     geom::{PointI32, Size},
-    input::{Event, ModalBindings, ModalOptions, ModalToken, key, mouse},
+    input::{Event, ModalOptions, ModalToken, key, mouse},
     layout::{Direction, Layout},
     runtime::{NoticePost, TurnInput},
     testing::{ManualClock, harness::Harness},
@@ -33,13 +33,7 @@ impl App {
     #[command]
     fn cover(&mut self, ctx: &mut dyn Context) -> Result<()> {
         let cover = self.cover.expect("the cover is mounted");
-        self.token = Some(ctx.open_modal(ModalOptions {
-            owner: ctx.node_id(),
-            modal: cover,
-            initial_focus: cover,
-            dim_target: None,
-            bindings: ModalBindings::Application,
-        })?);
+        self.token = Some(ctx.open_modal(ModalOptions::new(ctx.node_id(), cover, cover))?);
         Ok(())
     }
 

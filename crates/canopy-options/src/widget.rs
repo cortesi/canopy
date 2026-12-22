@@ -8,7 +8,7 @@ use canopy::{
     commands::ArgValue,
     derive_commands,
     error::{Error, Result},
-    input::{ModalBindings, ModalOptions, ModalToken},
+    input::{ModalOptions, ModalToken},
     layout::Layout,
     runtime::{NoticePost, PollLifetime},
 };
@@ -281,15 +281,10 @@ impl Options {
             context.set_focus(body)?;
             return Ok(());
         }
-        let options = |owner| ModalOptions {
-            owner,
-            modal: panel.into(),
-            initial_focus: body.into(),
-            dim_target: Some(app),
-            bindings: ModalBindings::Framework {
-                groups: panel::BINDING_GROUPS,
-                intents: &[],
-            },
+        let options = |owner| {
+            ModalOptions::new(owner, panel, body)
+                .with_dim_target(app)
+                .with_groups(panel::BINDING_GROUPS)
         };
         // Another modal, such as an inspector, admits only owners inside
         // it. The panel then opens over the focused node, and closes with
@@ -551,7 +546,7 @@ pub const fn source_mark(source: &Source) -> &'static str {
 mod tests {
     use canopy::{
         derive_commands,
-        input::{ModalBindings, key::KeyCode},
+        input::key::KeyCode,
         runtime::{PollLifetime, TurnInput},
         script::EvalRequest,
         testing::harness::Harness,
@@ -588,13 +583,8 @@ mod tests {
         #[command]
         pub fn open_other(&mut self, context: &mut dyn Context) -> Result<()> {
             let pane = self.pane.expect("the opener mounted");
-            self.other = Some(context.open_modal(ModalOptions {
-                owner: context.node_id(),
-                modal: pane.into(),
-                initial_focus: pane.into(),
-                dim_target: None,
-                bindings: ModalBindings::Application,
-            })?);
+            self.other =
+                Some(context.open_modal(ModalOptions::new(context.node_id(), pane, pane))?);
             Ok(())
         }
 

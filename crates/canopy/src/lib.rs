@@ -69,7 +69,7 @@ pub mod input {
             RouteWinner, StepBinding,
         },
         modal_session::ModalSession,
-        world::modal::{ModalBindings, ModalOptions, ModalToken},
+        world::modal::{ModalOptions, ModalToken},
     };
 }
 

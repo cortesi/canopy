@@ -7,7 +7,7 @@ use crate::{
     Context, ViewContext,
     error::Result,
     geom::{Point, PointI32},
-    input::{Event, ModalBindings, ModalOptions, key, mouse},
+    input::{Event, ModalOptions, key, mouse},
     layout::{Align, Direction, Edges, Layout},
     testing::backend::TestRender,
     widget::{EventOutcome, Widget},
@@ -235,13 +235,7 @@ fn a_modal_admits_a_click_that_passes_through_the_layer() -> Result<()> {
         mut canopy, app, ..
     } = tree(false)?;
     let root = canopy.core.root;
-    canopy.core.open_modal(ModalOptions {
-        owner: root,
-        modal: app,
-        initial_focus: app,
-        dim_target: None,
-        bindings: ModalBindings::Application,
-    })?;
+    canopy.core.open_modal(ModalOptions::new(root, app, app))?;
     mouse_at(&mut canopy, mouse::Action::Down, 2, 1)?;
     mouse_at(&mut canopy, mouse::Action::Down, 16, 4)?;
     assert_eq!(
@@ -274,13 +268,9 @@ fn the_overlay_modal_opened_last_is_on_top() -> Result<()> {
     let first = overlay("first")?;
     let second = overlay("second")?;
     let open = |canopy: &mut Canopy, owner, modal| {
-        canopy.core.open_modal(ModalOptions {
-            owner,
-            modal,
-            initial_focus: modal,
-            dim_target: None,
-            bindings: ModalBindings::Application,
-        })
+        canopy
+            .core
+            .open_modal(ModalOptions::new(owner, modal, modal))
     };
     open(&mut canopy, app, second)?;
     open(&mut canopy, second, first)?;

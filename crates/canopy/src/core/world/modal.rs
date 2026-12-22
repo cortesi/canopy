@@ -27,52 +27,108 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModalToken(u64);
 
-/// Bindings admitted within a modal's route to its owner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ModalBindings {
-    /// Admit these framework groups first, then every global binding and
-    /// application bindings to the listed intents, on the bounded modal route.
-    ///
-    /// A host admits its own group and the groups the widgets inside the
-    /// modal ship, such as [`Confirm::BINDINGS`](../../canopy_widgets). The
-    /// first group names the modal in binding snapshots.
-    Framework {
-        /// Framework groups the modal admits, the owner's first.
-        groups: &'static [FrameworkBindingGroup],
-        /// Intents the modal admits from application bindings.
-        intents: &'static [Intent],
-    },
-    /// Admit these framework groups first, then every global binding, the
-    /// application bindings scoped to the owner's subtree, and the bindings
-    /// of a transient mode, on the bounded modal route.
-    ///
-    /// A binding is scoped to the owner's subtree when it names a path that
-    /// does not also match the path enclosing the owner. A host's menu keys
-    /// scoped to the owner reach the modal, and so do the keys of a menu they
-    /// open, while bindings with no path, or with a path that names a region
-    /// around the owner, stay out. A modal that takes ordinary keys, such as
-    /// a table's arrows and letters, uses this to keep a host's menus.
-    Scoped {
-        /// Framework groups the modal admits, the owner's first.
-        groups: &'static [FrameworkBindingGroup],
-    },
-    /// Admit ordinary application bindings on the bounded modal route.
-    Application,
+/// Bindings that a modal admits on its route, beside every global binding.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModalBindings {
+    /// Framework groups. At each node of the route, the first group that binds
+    /// a key wins. The first group names the modal in binding snapshots.
+    pub groups: Vec<FrameworkBindingGroup>,
+    /// Intents, admitted from application bindings.
+    pub intents: Vec<Intent>,
+    /// Whether the modal also admits the application bindings scoped inside
+    /// its owner, and the bindings of a transient mode.
+    pub scoped: bool,
 }
 
-/// Nodes and binding admission owned by one modal.
-#[derive(Clone, Copy, Debug)]
+/// What a modal opens as.
+///
+/// [`ModalOptions::new`] builds a framework modal: it admits every global
+/// binding, and no other until a builder adds some. The bindings that a modal
+/// admits act on the route from the focus to the modal's owner. A framework
+/// modal suspends a menu that waits for its key.
+#[derive(Clone, Debug)]
 pub struct ModalOptions {
     /// Ancestor that owns the modal lifetime and bounds binding routing.
-    pub owner: NodeId,
+    owner: NodeId,
     /// Subtree that receives normal input while this scope is on top.
-    pub modal: NodeId,
+    modal: NodeId,
     /// Focusable node inside the modal to focus on successful open.
-    pub initial_focus: NodeId,
+    focus: NodeId,
     /// Optional subtree dimmed while the scope remains active.
-    pub dim_target: Option<NodeId>,
-    /// Binding ownership admitted by this scope.
-    pub bindings: ModalBindings,
+    dim_target: Option<NodeId>,
+    /// Bindings admitted by this scope.
+    bindings: ModalBindings,
+    /// Whether every application binding is admitted, in place of `bindings`.
+    application: bool,
+}
+
+impl ModalOptions {
+    /// Open `modal` for `owner`. The owner owns the lifetime and bounds the
+    /// binding route, `modal` takes the input, and `focus`, inside `modal`,
+    /// takes the keyboard.
+    pub fn new(
+        owner: impl Into<NodeId>,
+        modal: impl Into<NodeId>,
+        focus: impl Into<NodeId>,
+    ) -> Self {
+        Self {
+            owner: owner.into(),
+            modal: modal.into(),
+            focus: focus.into(),
+            dim_target: None,
+            bindings: ModalBindings::default(),
+            application: false,
+        }
+    }
+
+    /// Dim `node` while the modal is open.
+    #[must_use]
+    pub fn with_dim_target(mut self, node: impl Into<NodeId>) -> Self {
+        self.dim_target = Some(node.into());
+        self
+    }
+
+    /// Admit the keys of these framework groups, in place of an earlier list.
+    ///
+    /// At each node of the route, the first group that binds a key wins, so a
+    /// host lists its own group before the groups that the widgets inside the
+    /// modal ship. The first group names the modal in binding snapshots.
+    #[must_use]
+    pub fn with_groups(mut self, groups: impl IntoIterator<Item = FrameworkBindingGroup>) -> Self {
+        self.bindings.groups = groups.into_iter().collect();
+        self
+    }
+
+    /// Admit the application bindings of these intents, in place of an earlier
+    /// list.
+    #[must_use]
+    pub fn with_intents(mut self, intents: impl IntoIterator<Item = Intent>) -> Self {
+        self.bindings.intents = intents.into_iter().collect();
+        self
+    }
+
+    /// Admit the application bindings scoped inside the owner, and the keys of
+    /// a menu that they open.
+    ///
+    /// A binding is scoped inside the owner when it names a path that does not
+    /// also match the path enclosing the owner. A host's menu keys scoped to
+    /// the owner reach the modal, while bindings with no path, or with a path
+    /// that names a region around the owner, stay out. A modal that takes
+    /// ordinary keys, such as a table's arrows and letters, uses this to keep a
+    /// host's menus.
+    #[must_use]
+    pub fn with_scoped_bindings(mut self) -> Self {
+        self.bindings.scoped = true;
+        self
+    }
+
+    /// Admit every application binding, the keys of a menu, and no framework
+    /// group.
+    #[must_use]
+    pub fn with_application_bindings(mut self) -> Self {
+        self.application = true;
+        self
+    }
 }
 
 /// The input route from a start node toward the root.
@@ -104,8 +160,9 @@ impl Iterator for Route<'_> {
 struct ModalScope {
     /// Stable public handle.
     token: ModalToken,
-    /// Binding ownership admitted by this scope.
-    bindings: ModalBindings,
+    /// Bindings admitted by this scope, or `None` for every application
+    /// binding.
+    bindings: Option<ModalBindings>,
     /// Owning widget lifetime.
     owner: WidgetStamp,
     /// Modal widget lifetime.
@@ -277,9 +334,8 @@ impl Core {
 
     /// Return the transient mode that takes the next key.
     ///
-    /// A framework-group modal suspends transient modes, so none is in effect
-    /// while one is open. A scoped or application modal leaves the mode in
-    /// effect.
+    /// A framework modal suspends transient modes, so none is in effect while
+    /// one is open. A scoped modal leaves the mode in effect.
     pub(crate) fn effective_transient_mode(&self) -> Option<&str> {
         if self.input_map.modal_suspends_menus() {
             return None;
@@ -350,7 +406,7 @@ impl Core {
             parent.map_or_else(Path::empty, |parent| self.path_of(self.root, parent))
         });
         self.input_map
-            .set_modal_bindings(top.map(|scope| scope.bindings));
+            .set_modal_bindings(top.and_then(|scope| scope.bindings.clone()));
         self.input_map.set_modal_enclosing(enclosing);
     }
 
@@ -359,7 +415,7 @@ impl Core {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let owner = self.modal_identity(options.owner)?;
         let modal = self.modal_identity(options.modal)?;
-        self.validate_attached_node(options.initial_focus)?;
+        self.validate_attached_node(options.focus)?;
         let dim = options
             .dim_target
             .map(|node| self.modal_identity(node))
@@ -370,7 +426,7 @@ impl Core {
         let overlay = self.is_overlay(options.modal)
             && !self.is_ancestor_or_self(options.owner, options.modal);
         let formed = (overlay || self.is_ancestor_or_self(options.owner, options.modal))
-            && self.is_ancestor_or_self(options.modal, options.initial_focus);
+            && self.is_ancestor_or_self(options.modal, options.focus);
         let admitted_in = |region| {
             (overlay || self.region_admits(region, options.modal))
                 && self.region_admits(region, options.owner)
@@ -417,7 +473,7 @@ impl Core {
         self.mouse_capture = None;
         self.modals.scopes.push(ModalScope {
             token,
-            bindings: options.bindings,
+            bindings: (!options.application).then_some(options.bindings),
             owner,
             modal,
             dim,
@@ -427,8 +483,8 @@ impl Core {
             overlay,
         });
         self.sync_modal_bindings();
-        let result = if is_focus_candidate(self, options.initial_focus, false) {
-            self.set_focus(options.initial_focus).map(|_| ())
+        let result = if is_focus_candidate(self, options.focus, false) {
+            self.set_focus(options.focus).map(|_| ())
         } else {
             Err(Error::Invalid(
                 "initial modal focus does not accept focus or is hidden".into(),
@@ -590,13 +646,9 @@ mod tests {
     #[test]
     fn modal_input_skips_owner_widgets_and_consumes_outside_capture_events() -> Result<()> {
         run_ttree(|canopy, _, tree| {
-            canopy.core.open_modal(ModalOptions {
-                owner: tree.root,
-                modal: tree.b,
-                initial_focus: tree.b_a,
-                dim_target: None,
-                bindings: ModalBindings::Application,
-            })?;
+            canopy
+                .core
+                .open_modal(ModalOptions::new(tree.root, tree.b, tree.b_a))?;
             reset_state();
             canopy.event(&Event::Key('z'.into()))?;
             assert_eq!(
@@ -632,20 +684,9 @@ mod tests {
     fn open_overlay_over_a(core: &mut Core, tree: &TestTree) -> Result<(ModalToken, ModalToken)> {
         core.set_focus(tree.a_a)?;
         core.set_hidden(tree.b, true)?;
-        let picker = core.open_modal(ModalOptions {
-            owner: tree.root,
-            modal: tree.a,
-            initial_focus: tree.a_a,
-            dim_target: None,
-            bindings: ModalBindings::Application,
-        })?;
-        let question = core.open_modal(ModalOptions {
-            owner: tree.a,
-            modal: tree.b,
-            initial_focus: tree.b_a,
-            dim_target: Some(tree.a),
-            bindings: ModalBindings::Application,
-        })?;
+        let picker = core.open_modal(ModalOptions::new(tree.root, tree.a, tree.a_a))?;
+        let question =
+            core.open_modal(ModalOptions::new(tree.a, tree.b, tree.b_a).with_dim_target(tree.a))?;
         Ok((picker, question))
     }
 
@@ -718,13 +759,8 @@ mod tests {
             core.capture_mouse(tree.a_a)?;
             core.set_hidden(tree.b, true)?;
             core.set_hidden(tree.b_a, true)?;
-            let result = core.open_modal(ModalOptions {
-                owner: tree.root,
-                modal: tree.b,
-                initial_focus: tree.b_a,
-                dim_target: Some(tree.a),
-                bindings: ModalBindings::Application,
-            });
+            let result = core
+                .open_modal(ModalOptions::new(tree.root, tree.b, tree.b_a).with_dim_target(tree.a));
             assert!(result.is_err());
             assert_eq!(core.focus, Some(tree.a_a));
             assert_eq!(core.mouse_capture, Some(tree.a_a));
@@ -743,33 +779,21 @@ mod tests {
             core.capture_mouse(tree.a_a)?;
             let ordinary = effects::brightness(0.8);
             core.set_effect(tree.a, "test.ordinary", Some(Arc::clone(&ordinary)))?;
-            let outer = core.open_modal(ModalOptions {
-                owner: tree.root,
-                modal: tree.b,
-                initial_focus: tree.b_a,
-                dim_target: Some(tree.a),
-                bindings: ModalBindings::Application,
-            })?;
+            let outer = core.open_modal(
+                ModalOptions::new(tree.root, tree.b, tree.b_a).with_dim_target(tree.a),
+            )?;
             assert_eq!(core.mouse_capture, None);
             assert!(core.set_focus(tree.a_a).is_err());
             assert!(core.capture_mouse(tree.a_a).is_err());
-            let inner = core.open_modal(ModalOptions {
-                owner: tree.b,
-                modal: tree.b_b,
-                initial_focus: tree.b_b,
-                dim_target: Some(tree.b_a),
-                bindings: ModalBindings::Application,
-            })?;
+            let inner = core.open_modal(
+                ModalOptions::new(tree.b, tree.b_b, tree.b_b).with_dim_target(tree.b_a),
+            )?;
             core.close_modal_after_dispatch(inner)?;
             assert_eq!(core.modal_region(), Some(tree.b));
             assert_eq!(core.focus, Some(tree.b_a));
-            let _inner = core.open_modal(ModalOptions {
-                owner: tree.b,
-                modal: tree.b_b,
-                initial_focus: tree.b_b,
-                dim_target: Some(tree.b_a),
-                bindings: ModalBindings::Application,
-            })?;
+            let _inner = core.open_modal(
+                ModalOptions::new(tree.b, tree.b_b, tree.b_b).with_dim_target(tree.b_a),
+            )?;
             core.close_modal_after_dispatch(outer)?;
             assert_eq!(core.modal_region(), None);
             assert_eq!(core.focus, Some(tree.a_a));
@@ -789,13 +813,9 @@ mod tests {
         run_ttree(|canopy, _, tree| {
             let core = &mut canopy.core;
             core.set_focus(tree.a_a)?;
-            let token = core.open_modal(ModalOptions {
-                owner: tree.root,
-                modal: tree.b,
-                initial_focus: tree.b_a,
-                dim_target: Some(tree.a),
-                bindings: ModalBindings::Application,
-            })?;
+            let token = core.open_modal(
+                ModalOptions::new(tree.root, tree.b, tree.b_a).with_dim_target(tree.a),
+            )?;
             let mut scope = core.enter_dispatch();
             scope.close_modal_after_dispatch(token)?;
             assert_eq!(scope.modal_region(), Some(tree.b));
@@ -806,13 +826,9 @@ mod tests {
             assert!(!scope.nodes[tree.b].hidden);
             scope.finish(true)?;
             assert!(core.nodes[tree.b].hidden);
-            let _token = core.open_modal(ModalOptions {
-                owner: tree.root,
-                modal: tree.b,
-                initial_focus: tree.b_a,
-                dim_target: Some(tree.a),
-                bindings: ModalBindings::Application,
-            })?;
+            let _token = core.open_modal(
+                ModalOptions::new(tree.root, tree.b, tree.b_a).with_dim_target(tree.a),
+            )?;
             core.replace_subtree(tree.b, Bb::new())?;
             assert_eq!(core.modal_region(), None);
             assert!(core.modal_effects_for(tree.a).is_empty());
@@ -829,13 +845,7 @@ mod tests {
         run_ttree(|canopy, _, tree| {
             let core = &mut canopy.core;
             core.set_focus(tree.a_a)?;
-            let token = core.open_modal(ModalOptions {
-                owner: tree.root,
-                modal: tree.b,
-                initial_focus: tree.b_a,
-                dim_target: None,
-                bindings: ModalBindings::Application,
-            })?;
+            let token = core.open_modal(ModalOptions::new(tree.root, tree.b, tree.b_a))?;
             core.remove_subtree(tree.a_a)?;
             core.close_modal_after_dispatch(token)?;
             assert_eq!(core.focus, Some(tree.a));
@@ -882,27 +892,10 @@ mod tests {
             nodes.push(node);
             parent = node;
         }
-        core.open_modal(ModalOptions {
-            owner: nodes[1],
-            modal: nodes[2],
-            initial_focus: nodes[3],
-            dim_target: None,
-            bindings: ModalBindings::Application,
-        })?;
+        core.open_modal(ModalOptions::new(nodes[1], nodes[2], nodes[3]))?;
         core.dispatch_event(nodes[3], &Event::Paste("text".into()))?;
         assert_eq!(*log.borrow(), ["leaf", "modal", "owner"]);
         Ok(())
-    }
-
-    /// Options for a modal at `modal`, owned by `owner`, focused at `focus`.
-    fn modal_at(owner: NodeId, modal: NodeId, focus: NodeId) -> ModalOptions {
-        ModalOptions {
-            owner,
-            modal,
-            initial_focus: focus,
-            dim_target: None,
-            bindings: ModalBindings::Application,
-        }
     }
 
     /// Return a wake handle on `node`.
@@ -925,20 +918,20 @@ mod tests {
         run_ttree(|canopy, _, tree| {
             let core = &mut canopy.core;
             core.set_focus(tree.a_a)?;
-            let token = core.open_modal(modal_at(tree.root, tree.b, tree.b_a))?;
+            let token = core.open_modal(ModalOptions::new(tree.root, tree.b, tree.b_a))?;
             let mut scope = core.enter_dispatch();
             scope.close_modal_after_dispatch(token)?;
             scope.close_modal_after_dispatch(token)?;
             assert!(!scope.modal_is_open(token), "a closing modal reads closed");
             assert!(!scope.modal_retired(token), "its scope is not gone yet");
             assert!(matches!(
-                scope.open_modal(modal_at(tree.root, tree.b, tree.b_a)),
+                scope.open_modal(ModalOptions::new(tree.root, tree.b, tree.b_a)),
                 Err(Error::ModalClosing)
             ));
             scope.finish(true)?;
             assert!(core.modal_retired(token));
             assert!(!core.modal_is_open(token));
-            let reopened = core.open_modal(modal_at(tree.root, tree.b, tree.b_a))?;
+            let reopened = core.open_modal(ModalOptions::new(tree.root, tree.b, tree.b_a))?;
             assert!(core.modal_is_open(reopened));
             Ok(())
         })
@@ -949,18 +942,18 @@ mod tests {
         run_ttree(|canopy, _, tree| {
             let core = &mut canopy.core;
             core.set_focus(tree.a_a)?;
-            core.open_modal(modal_at(tree.root, tree.a, tree.a_a))?;
-            let inner = core.open_modal(modal_at(tree.a, tree.a_a, tree.a_a))?;
+            core.open_modal(ModalOptions::new(tree.root, tree.a, tree.a_a))?;
+            let inner = core.open_modal(ModalOptions::new(tree.a, tree.a_a, tree.a_a))?;
             let mut scope = core.enter_dispatch();
             scope.close_modal_after_dispatch(inner)?;
             // After the close, A's region still refuses B.
             assert!(matches!(
-                scope.open_modal(modal_at(tree.root, tree.b, tree.b_a)),
+                scope.open_modal(ModalOptions::new(tree.root, tree.b, tree.b_a)),
                 Err(Error::Invalid(_))
             ));
             // A modal inside A waits for the close.
             assert!(matches!(
-                scope.open_modal(modal_at(tree.a, tree.a_b, tree.a_b)),
+                scope.open_modal(ModalOptions::new(tree.a, tree.a_b, tree.a_b)),
                 Err(Error::ModalClosing)
             ));
             scope.finish(true)
@@ -972,7 +965,7 @@ mod tests {
         run_ttree(|canopy, _, tree| {
             let core = &mut canopy.core;
             core.set_focus(tree.a_a)?;
-            let token = core.open_modal(modal_at(tree.root, tree.b, tree.b_a))?;
+            let token = core.open_modal(ModalOptions::new(tree.root, tree.b, tree.b_a))?;
             let probe = wake_probe(core, tree.a)?;
             core.wake_on_modal_close(token, probe)?;
 
@@ -1032,8 +1025,8 @@ mod tests {
         run_ttree(|canopy, _, tree| {
             let core = &mut canopy.core;
             core.set_focus(tree.a_a)?;
-            let outer = core.open_modal(modal_at(tree.root, tree.b, tree.b_a))?;
-            let inner = core.open_modal(modal_at(tree.b, tree.b_b, tree.b_b))?;
+            let outer = core.open_modal(ModalOptions::new(tree.root, tree.b, tree.b_a))?;
+            let inner = core.open_modal(ModalOptions::new(tree.b, tree.b_b, tree.b_b))?;
             core.wake_on_modal_close(inner, wake_probe(core, tree.a)?)?;
             core.wake_on_modal_close(outer, wake_probe(core, tree.a_b)?)?;
             let mut scope = core.enter_dispatch();
@@ -1054,7 +1047,7 @@ mod tests {
         run_ttree(|canopy, _, tree| {
             let core = &mut canopy.core;
             core.set_focus(tree.a_a)?;
-            let token = core.open_modal(modal_at(tree.b, tree.b_b, tree.b_b))?;
+            let token = core.open_modal(ModalOptions::new(tree.b, tree.b_b, tree.b_b))?;
             core.wake_on_modal_close(token, wake_probe(core, tree.a)?)?;
             core.replace_subtree(tree.b, Bb::new())?;
             assert!(core.modal_retired(token));
@@ -1088,7 +1081,7 @@ mod tests {
 
             let token = canopy
                 .core
-                .open_modal(modal_at(tree.root, tree.b, tree.b_a))?;
+                .open_modal(ModalOptions::new(tree.root, tree.b, tree.b_a))?;
             assert_eq!(returning(canopy, tree.a_b), Some(tree.a_a));
             // The last call decides, and the focus stays in the modal.
             give_focus(canopy, tree.a)?;
@@ -1113,10 +1106,10 @@ mod tests {
             for together in [false, true] {
                 let outer = canopy
                     .core
-                    .open_modal(modal_at(tree.root, tree.b, tree.b_a))?;
+                    .open_modal(ModalOptions::new(tree.root, tree.b, tree.b_a))?;
                 let inner = canopy
                     .core
-                    .open_modal(modal_at(tree.b, tree.b_b, tree.b_b))?;
+                    .open_modal(ModalOptions::new(tree.b, tree.b_b, tree.b_b))?;
                 // Outside both modals, between them, and inside the inner one.
                 give_focus(canopy, tree.a_b)?;
                 give_focus(canopy, tree.b)?;
@@ -1174,7 +1167,7 @@ mod tests {
                 canopy.core.set_focus(tree.b_a)?;
                 let token = canopy
                     .core
-                    .open_modal(modal_at(tree.b, tree.b_b, tree.b_b))?;
+                    .open_modal(ModalOptions::new(tree.b, tree.b_b, tree.b_b))?;
                 give_focus(canopy, tree.a_b)?;
                 leave(&mut canopy.core, tree.a_b)?;
                 canopy.core.close_modal_after_dispatch(token)?;
@@ -1189,7 +1182,7 @@ mod tests {
                 if modal {
                     canopy
                         .core
-                        .open_modal(modal_at(tree.root, tree.b, tree.b_a))?;
+                        .open_modal(ModalOptions::new(tree.root, tree.b, tree.b_a))?;
                 }
                 let focus = canopy.core.focus;
                 assert!(matches!(
@@ -1215,7 +1208,7 @@ mod tests {
             canopy.core.set_focus(tree.a_a)?;
             let token = canopy
                 .core
-                .open_modal(modal_at(tree.root, tree.b, tree.b_a))?;
+                .open_modal(ModalOptions::new(tree.root, tree.b, tree.b_a))?;
             // An edit that rolls back restores the target.
             let failed: Result<()> = canopy.with_root_context(|context| {
                 context.edit_structure(|context| {

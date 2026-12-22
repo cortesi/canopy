@@ -7,7 +7,7 @@ use crate::{
     ViewContext,
     core::{context::CoreContext, error::Error},
     geom::Size,
-    input::{ModalBindings, ModalOptions},
+    input::ModalOptions,
     layout::{CanvasContext, Direction, Edges, Layout, Measurement},
     widget::Widget,
 };
@@ -511,13 +511,7 @@ fn the_active_modal_region_bounds_node_reveals() -> Result<()> {
     let outside = cell(&mut core, outside_view)?;
     core.update_layout(Size::new(20, 10))?;
 
-    core.open_modal(ModalOptions {
-        owner: outside_view,
-        modal: region,
-        initial_focus: target,
-        dim_target: None,
-        bindings: ModalBindings::Application,
-    })?;
+    core.open_modal(ModalOptions::new(outside_view, region, target))?;
     core.reveal_node(outside, RevealAlign::Nearest)?;
     core.update_layout(Size::new(20, 10))?;
     assert_eq!(offset(&core, region), 18, "focus reveals inside the region");

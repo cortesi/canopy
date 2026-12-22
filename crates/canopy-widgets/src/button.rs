@@ -404,7 +404,7 @@ mod tests {
         geom::PointI32,
         input::{
             BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup,
-            InputSpec, ModalBindings, ModalOptions, key, key::Key, mouse, mouse::Mouse,
+            InputSpec, ModalOptions, key, key::Key, mouse, mouse::Mouse,
         },
         layout::Direction,
         runtime::NoticeSource,
@@ -1204,16 +1204,7 @@ mod tests {
         harness.with_root_widget(|guarded: &mut Guarded| assert_eq!(guarded.activations, 1));
 
         harness.canopy.with_root_context(|ctx| {
-            ctx.open_modal(ModalOptions {
-                owner,
-                modal: dialog,
-                initial_focus: button,
-                dim_target: None,
-                bindings: ModalBindings::Framework {
-                    groups: &[GUARDED],
-                    intents: &[],
-                },
-            })?;
+            ctx.open_modal(ModalOptions::new(owner, dialog, button).with_groups([GUARDED]))?;
             Ok(())
         })?;
         harness.render()?;
