@@ -692,12 +692,29 @@ fn tree(
     })
 }
 
+/// Whether a line of `text` from `settle` can end a metadata block that starts
+/// before it, now or when the text was `accepted` bytes long. Until such a line
+/// arrives, the `---` that starts the block reads as a rule.
+fn closes_metadata(text: &str, settle: usize, accepted: usize) -> bool {
+    let closes = |tail: &str| {
+        tail.split(['\n', '\r'])
+            .any(|line| matches!(line.trim_end_matches(' '), "---" | "..."))
+    };
+    (closes(&text[settle..]) || closes(&text[settle..accepted]))
+        && text[..settle]
+            .split(['\n', '\r'])
+            .any(|line| line.trim_end().ends_with("---"))
+}
+
 /// Parse `text`, the hidden text of `source`, reusing what the parse of
 /// `previous` settled when `source` only appended to it.
 ///
-/// Every top-level block but the last is settled by the next one. An append
-/// that brings a comment marker or a definition could change them, and so
-/// parses everything again.
+/// Every top-level block but the last is settled by the next one, once the
+/// lines that start the next one have ended. Until then an append can turn
+/// them into more of the block before: `|` after a table becomes a row, and
+/// `#` after a paragraph becomes `#tag`. An append that brings a comment
+/// marker, a definition, or the end of a metadata block could change earlier
+/// blocks, and so parses everything again.
 fn parse_tree(
     text: &str,
     source: &SourceSnapshot,
@@ -714,9 +731,23 @@ fn parse_tree(
         if !appended {
             return None;
         }
-        let keep = cache.roots.len().checked_sub(1).filter(|keep| *keep > 0)?;
-        let last = cache.roots[keep].range.start;
-        let settle = text[..last].rfind(['\n', '\r']).map_or(0, |at| at + 1);
+        let line = |root: usize| {
+            let start = cache.roots[root].range.start;
+            text[..start].rfind(['\n', '\r']).map_or(0, |at| at + 1)
+        };
+        let last = cache.roots.len().checked_sub(1)?;
+        // One line starts a block, and two start a table: its head, and the
+        // delimiters that its first row ends.
+        let started = match cache.roots[last].tag {
+            Some(Tag::Table(_)) => cache.roots[last].children.len() > 1,
+            _ => text.as_bytes()[line(last)..previous.source.len()]
+                .iter()
+                .any(|byte| matches!(byte, b'\n' | b'\r')),
+        };
+        let keep = last
+            .checked_sub(usize::from(!started))
+            .filter(|keep| *keep > 0)?;
+        let settle = line(keep);
         // Comments and inline footnotes reach across blocks: a comment's
         // markers pair over the whole text, and an inline footnote's note
         // ends the document.
@@ -724,7 +755,8 @@ fn parse_tree(
             && cache.roots[keep - 1].range.end <= settle
             && !text.contains("%%")
             && !text.contains("^[")
-            && !text[settle..].contains("]:");
+            && !text[settle..].contains("]:")
+            && !closes_metadata(text, settle, previous.source.len());
         safe.then_some((cache, keep, settle))
     });
     let Some((cache, keep, settle)) = resumable else {
@@ -2202,6 +2234,41 @@ mod tests {
                 snapshot.len()
             );
             previous = Some(pieces);
+        }
+    }
+    #[test]
+    fn an_open_line_can_still_join_the_block_before_it() {
+        // Lines that first read as a block of their own, and then go on with
+        // the block before them.
+        let texts = [
+            "Intro.\n\n| A | B |\n| - | - |\n| x | y |\n",
+            "Intro.\n\nSee\n#tag here\n",
+            "Intro.\n\n> Quoted\n#tag here\n",
+            "Intro.\n\nSee\n***bold** and italic*\n",
+            "Intro.\n\nSee\n```a` code\n",
+            "Intro.\n\nSee\n<divine> words\n",
+            "Intro.\n\n1. one\n\n2. two\n",
+            // The second line of a table can break it.
+            "Intro.\n\nSee\n| A |\n| - | b\n",
+            // A metadata block reads as a rule and text until it ends.
+            "Intro.\n\n---\nkey: value\n\n# Part\n\nmore\n---\n\nEnd.\n",
+        ];
+        for text in texts {
+            let mut store = SourceStore::receiving();
+            let mut previous: Option<DocumentSnapshot> = None;
+            for ch in text.chars() {
+                store.append(ch.encode_utf8(&mut [0; 4])).unwrap();
+                let snapshot = store.snapshot();
+                let pieces = parse_document(&snapshot, &ParseLimits::default(), previous.as_ref());
+                let whole = parse_document(&snapshot, &ParseLimits::default(), None);
+                assert_eq!(
+                    reading(&pieces),
+                    reading(&whole),
+                    "{text:?} at {} bytes",
+                    snapshot.len()
+                );
+                previous = Some(pieces);
+            }
         }
     }
     fn assert_spans(doc: &DocumentSnapshot) {

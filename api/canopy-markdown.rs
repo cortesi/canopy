@@ -1040,6 +1040,27 @@ impl ScriptEnum for Mode {
     const VARIANTS: &'static [Variant] = _;
 }
 
+/// The parse and the layout of a text that changes, for a host that paints
+/// documents itself. Each step reuses what the last one made: an append keeps
+/// the parse of the blocks before it where it can, and only the blocks that
+/// changed lay out again.
+#[derive(Clone, Debug, Default)]
+pub struct PreparedDocument {/* private fields */}
+
+impl PreparedDocument {
+    /// Start with nothing parsed, and parse each text within `limits`.
+    pub fn new(limits: ParseLimits) -> Self;
+
+    /// Lay `source` out for `geometry`, with nothing supplied: an image shows
+    /// its text, and a local link shows as live. Return the same `Arc` as the
+    /// last call when neither the text nor the geometry changed.
+    pub fn prepare(
+        &mut self,
+        source: &SourceSnapshot,
+        geometry: GeometryKey,
+    ) -> Arc<PresentationSnapshot>;
+}
+
 /// A view-independent persisted reading location within one document epoch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReaderPosition {
@@ -2340,6 +2361,14 @@ pub mod source_store {
 
         /// Start a new epoch atomically, preserving the old one on rejection.
         pub fn replace(&mut self, input: DocumentInput) -> Result<(), StoreError>;
+
+        /// Take the whole text so far, and return whether it changed.
+        ///
+        /// A text that extends a stream is appended. Any other text starts a new
+        /// epoch in the same state: a stream goes on receiving, and a complete
+        /// source keeps its outcome. A text over the limit is an error, and
+        /// changes nothing.
+        pub fn set_text(&mut self, text: &str) -> Result<bool, StoreError>;
 
         /// Capture the current immutable accepted revision.
         pub fn snapshot(&self) -> SourceSnapshot;

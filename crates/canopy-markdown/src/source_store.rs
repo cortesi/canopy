@@ -282,17 +282,41 @@ impl SourceStore {
         self.snapshot.revision += 1;
         true
     }
+    /// Take the whole text so far, and return whether it changed.
+    ///
+    /// A text that extends a stream is appended. Any other text starts a new
+    /// epoch in the same state: a stream goes on receiving, and a complete
+    /// source keeps its outcome. A text over the limit is an error, and
+    /// changes nothing.
+    pub fn set_text(&mut self, text: &str) -> Result<bool, StoreError> {
+        let accepted = self.snapshot.text();
+        if *accepted == *text {
+            return Ok(false);
+        }
+        if !self.snapshot.lifecycle.is_complete()
+            && let Some(rest) = text.strip_prefix(&*accepted)
+        {
+            return self.append(rest);
+        }
+        self.restart(text, self.snapshot.lifecycle.clone())?;
+        Ok(true)
+    }
     /// Start a new epoch atomically, preserving the old one on rejection.
     pub fn replace(&mut self, input: DocumentInput) -> Result<(), StoreError> {
-        let mut next = Self::receiving_with_limit(self.limit);
         match input {
             DocumentInput::Complete(text) => {
-                next.append(&text)?;
-                next.finish(FinishOutcome::Completed);
+                self.restart(&text, Lifecycle::Complete(FinishOutcome::Completed))
             }
-            DocumentInput::Receiving(text) => {
-                next.append(&text)?;
-            }
+            DocumentInput::Receiving(text) => self.restart(&text, Lifecycle::Receiving),
+        }
+    }
+    /// Start a new epoch of `text` in the state `lifecycle`, or keep the old
+    /// one when the text is over the limit.
+    fn restart(&mut self, text: &str, lifecycle: Lifecycle) -> Result<(), StoreError> {
+        let mut next = Self::receiving_with_limit(self.limit);
+        next.append(text)?;
+        if let Lifecycle::Complete(outcome) = lifecycle {
+            next.finish(outcome);
         }
         *self = next;
         Ok(())
@@ -335,6 +359,83 @@ mod tests {
         s.replace(DocumentInput::Complete("終".into())).unwrap();
         assert_eq!(&*s.snapshot().text(), "終");
         assert!(s.snapshot().lifecycle.is_complete());
+    }
+    #[test]
+    fn a_whole_text_appends_to_a_stream_or_starts_a_new_epoch() {
+        // The accepted text, the new one, and whether the new one extends it.
+        let cases = [
+            ("", "", None),
+            ("", "a", Some(true)),
+            ("ab", "ab", None),
+            ("ab", "abc", Some(true)),
+            ("ab", "a", Some(false)),
+            ("ab", "", Some(false)),
+            ("ab", "ax", Some(false)),
+            // Byte 2 of the new text is inside a character.
+            ("ab", "a\u{e9}", Some(false)),
+            // The two characters share their first byte.
+            ("a\u{e9}", "a\u{e8}!", Some(false)),
+        ];
+        for (accepted, text, extends) in cases {
+            let mut stream = SourceStore::receiving();
+            stream.append(accepted).unwrap();
+            let before = stream.snapshot();
+            assert_eq!(stream.set_text(text), Ok(extends.is_some()), "{text:?}");
+            let after = stream.snapshot();
+            assert_eq!(&*after.text(), text);
+            assert_eq!(after.lifecycle, Lifecycle::Receiving);
+            assert_eq!(after.epoch == before.epoch, extends != Some(false));
+            assert_eq!(
+                after.revision == before.revision && after.epoch == before.epoch,
+                extends.is_none()
+            );
+
+            let mut complete = SourceStore::complete(accepted).unwrap();
+            let epoch = complete.snapshot().epoch;
+            assert_eq!(complete.set_text(text), Ok(extends.is_some()), "{text:?}");
+            let after = complete.snapshot();
+            assert_eq!(&*after.text(), text);
+            assert_eq!(
+                after.lifecycle,
+                Lifecycle::Complete(FinishOutcome::Completed)
+            );
+            assert_eq!(after.epoch == epoch, extends.is_none());
+        }
+    }
+    #[test]
+    fn a_whole_text_keeps_the_outcome_of_a_source_that_ended() {
+        let mut store = SourceStore::receiving();
+        store.append("part").unwrap();
+        store.finish(FinishOutcome::Aborted("offline".into()));
+        assert_eq!(store.set_text("part and more"), Ok(true));
+        assert_eq!(
+            store.snapshot().lifecycle,
+            Lifecycle::Complete(FinishOutcome::Aborted("offline".into()))
+        );
+    }
+    #[test]
+    fn a_whole_text_over_the_limit_changes_nothing() {
+        let mut stream = SourceStore::receiving_with_limit(4);
+        stream.append("abc").unwrap();
+        let mut complete = SourceStore::complete_with_limit("abc", 4).unwrap();
+        for store in [&mut stream, &mut complete] {
+            let before = store.snapshot();
+            for text in ["abcde", "vwxyz"] {
+                assert_eq!(
+                    store.set_text(text),
+                    Err(StoreError::Limit {
+                        limit: 4,
+                        attempted: 5
+                    })
+                );
+                let after = store.snapshot();
+                assert_eq!(
+                    (after.epoch, after.revision),
+                    (before.epoch, before.revision)
+                );
+                assert_eq!(&*after.text(), "abc");
+            }
+        }
     }
     #[test]
     fn many_chunks_flatten_and_reclaim_iteratively() {

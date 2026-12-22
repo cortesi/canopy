@@ -21,8 +21,8 @@ use canopy::runtime::NodeWakeHandle;
 use canopy_widgets::regex_search::{CompiledQuery, SearchQuery};
 
 use crate::{
-    ViewType,
-    document::{DocumentSnapshot, ObjectKind, ParseLimits, ReadingRange, parse_document},
+    PreparedDocument, ViewType,
+    document::{DocumentSnapshot, ObjectKind, ParseLimits, ReadingRange},
     presentation::{GeometryKey, PresentationSnapshot, Supplied},
     search::{SearchLimits, SearchResults, search_document},
     source_store::SourceSnapshot,
@@ -1187,36 +1187,17 @@ fn prepare(shared: &Shared, id: u64, request: WorkRequest) -> Result<PreparedWor
             Ok((PreparedView::Source(Box::new(source)), search))
         }
         ViewType::Rendered => {
-            let previous_document = request.previous_document.or_else(|| {
-                request
-                    .previous
-                    .as_ref()
-                    .map(|presentation| presentation.document.clone())
-            });
-            let document = previous_document
-                .as_ref()
-                .filter(|previous| {
-                    previous.source.epoch == request.source.epoch
-                        && previous.source.revision == request.source.revision
-                        && previous.limits == request.limits
-                })
-                .cloned()
-                .unwrap_or_else(|| {
-                    Arc::new(parse_document(
-                        &request.source,
-                        &request.limits,
-                        previous_document.as_deref(),
-                    ))
-                });
+            let mut prepared = PreparedDocument::resume(
+                request.limits,
+                request.previous_document,
+                request.previous,
+            );
+            let document = prepared.parse(&request.source);
             if shared.cancelled(id) {
                 return Err(WorkError::Cancelled);
             }
-            let presentation = PresentationSnapshot::prepare(
-                document.clone(),
-                request.geometry,
-                request.previous.as_deref(),
-                &request.supplied,
-            );
+            let presentation =
+                prepared.lay_out(document.clone(), request.geometry, &request.supplied);
             if shared.cancelled(id) {
                 return Err(WorkError::Cancelled);
             }
@@ -1233,7 +1214,7 @@ fn prepare(shared: &Shared, id: u64, request: WorkRequest) -> Result<PreparedWor
             if shared.cancelled(id) {
                 return Err(WorkError::Cancelled);
             }
-            Ok((PreparedView::Rendered(Arc::new(presentation)), search))
+            Ok((PreparedView::Rendered(presentation), search))
         }
     }
 }
@@ -1332,7 +1313,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::source_store::SourceStore;
+    use crate::{document::parse_document, source_store::SourceStore};
 
     fn request(generation: u64) -> WorkRequest {
         WorkRequest {

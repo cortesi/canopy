@@ -85,10 +85,18 @@ document reports nothing.
 ## Paint documents yourself
 
 A host that lays out many documents in one canvas, such as a transcript, uses
-the pipeline under the reader. `SourceStore` accepts the text, complete or as a
-stream. `document::parse_document` parses an accepted revision, and
-`PresentationSnapshot::prepare` lays it out for a `GeometryKey`. Each step takes
-the result before it, and reuses what did not change.
+the pipeline under the reader. It keeps two values for each document. A
+`SourceStore` accepts the text, complete or as a stream. A `PreparedDocument`
+parses the accepted text and lays it out for a `GeometryKey`.
+
+`SourceStore::set_text` takes the whole text so far. A text that extends a
+stream is appended, and any other text starts a new epoch. A host that receives
+only the new part calls `append` with it. `finish` ends the stream.
+
+`PreparedDocument::prepare` returns a `PresentationSnapshot`. It returns the
+same one when neither the text nor the geometry changed. An append keeps the
+parse of the blocks before it where it can, and only the blocks that changed lay
+out again. So a host can call `prepare` for each document at each frame.
 
 `PresentationSnapshot::paint_at` paints a document rectangle with its top-left
 cell at a render point, so each document can sit below the one before it.

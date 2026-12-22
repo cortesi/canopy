@@ -17,6 +17,8 @@ pub mod host;
 mod inspector;
 /// Reader configuration and state values.
 mod options;
+/// The parse and the layout of a text that changes.
+mod prepared;
 /// Prepared terminal presentation.
 pub mod presentation;
 /// Bounded literal and regex queries.
@@ -38,6 +40,7 @@ mod widget;
 use canopy::Setup;
 use canopy_widgets::{highlight, table};
 pub use options::{Follow, MarkdownOptions, Mode, ViewType};
+pub use prepared::PreparedDocument;
 pub use widget::{BlockEdit, Markdown, ReaderPosition};
 
 /// Source replacement with an explicit initial lifecycle.
