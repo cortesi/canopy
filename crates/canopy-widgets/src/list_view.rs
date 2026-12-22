@@ -11,7 +11,7 @@ use canopy::{
     commands::{ArgValue, CommandCall, CommandStatus, ToArgValue},
     derive_commands,
     error::{Error, Result},
-    geom::{Line, Point, PointI32, Size},
+    geom::{Line, PointI32, Size},
     input::{
         BindingAction, BindingOptions, BindingTier, Event, FrameworkBindingGroup, Intent,
         NavIntent, key::Key, mouse,
@@ -837,12 +837,8 @@ impl<W: Selectable + 'static, K: Eq + Hash + Clone + ToArgValue + 'static> Widge
                 let visible_end = start.saturating_add(height).min(view_rect.bottom());
 
                 if visible_start < visible_end {
-                    let outer =
-                        Point::try_from(view.viewport_to_outer(PointI32::try_from(Point {
-                            x: 0,
-                            y: visible_start - view_rect.tl.y,
-                        })?)?)?;
-                    let local_y = outer.y;
+                    let shown = visible_start - view_rect.tl.y;
+                    let local_y = view.content_origin().translate(0, shown.into()).y;
                     let width = indicator.width.min(area.w);
 
                     if width > 0 {

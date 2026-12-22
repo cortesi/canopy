@@ -1,7 +1,4 @@
-use crate::{
-    error::Result,
-    geom::{Point, PointI32, Rect, RectI32, Size},
-};
+use crate::geom::{LineSegment, Point, PointI32, Rect, RectI32, Size};
 
 /// Render-time view information for a node.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -18,31 +15,37 @@ pub struct View {
 
 impl View {
     /// Convert a screen point to viewport-local coordinates, before scroll.
-    /// Returns a geometry error if the result is outside the signed range.
-    pub fn screen_to_viewport(&self, point: PointI32) -> Result<PointI32> {
-        Ok(PointI32::try_from_i64(
-            i64::from(point.x) - i64::from(self.content.tl.x),
-            i64::from(point.y) - i64::from(self.content.tl.y),
-        )?)
+    /// The result clamps to the signed range.
+    pub fn screen_to_viewport(&self, point: PointI32) -> PointI32 {
+        point.translate(-self.content.left(), -self.content.top())
     }
 
-    /// Convert a viewport-local point to scrolled content coordinates.
-    /// Returns a geometry error if the result is outside the signed range.
-    pub fn viewport_to_content(&self, point: PointI32) -> Result<PointI32> {
-        Ok(PointI32::try_from_i64(
-            i64::from(point.x) + i64::from(self.scroll.x),
-            i64::from(point.y) + i64::from(self.scroll.y),
-        )?)
+    /// Convert a viewport-local point to screen coordinates: the inverse of
+    /// [`Self::screen_to_viewport`]. The result clamps to the signed range.
+    pub fn viewport_to_screen(&self, point: PointI32) -> PointI32 {
+        point.translate(self.content.left(), self.content.top())
+    }
+
+    /// Convert a viewport-local point to scrolled content coordinates. The
+    /// result clamps to the signed range, so [`Self::content_point`] names the
+    /// cell of a longer scroll.
+    pub fn viewport_to_content(&self, point: PointI32) -> PointI32 {
+        point.translate(self.scroll.x.into(), self.scroll.y.into())
     }
 
     /// Convert a viewport-local point to outer-local coordinates, including
-    /// padding. Returns a geometry error if the result is outside the signed
-    /// range.
-    pub fn viewport_to_outer(&self, point: PointI32) -> Result<PointI32> {
-        Ok(PointI32::try_from_i64(
-            i64::from(point.x) + i64::from(self.content.tl.x) - i64::from(self.outer.tl.x),
-            i64::from(point.y) + i64::from(self.content.tl.y) - i64::from(self.outer.tl.y),
-        )?)
+    /// padding. The result clamps to the signed range.
+    pub fn viewport_to_outer(&self, point: PointI32) -> PointI32 {
+        point.translate(
+            self.content.left() - self.outer.left(),
+            self.content.top() - self.outer.top(),
+        )
+    }
+
+    /// Clamp a scroll offset to `0..=canvas - content` on each axis. An axis
+    /// with no visible cells takes 0.
+    pub fn clamp_scroll(&self, offset: Point) -> Point {
+        clamp_scroll(offset, self.content_size(), self.canvas)
     }
 
     /// Return the outer-local cell a widget-local location falls in, padding
@@ -50,7 +53,7 @@ impl View {
     ///
     /// This is the space `outer_rect_local()` paints in.
     pub fn outer_point(&self, location: PointI32) -> Option<Point> {
-        let point = Point::try_from(self.viewport_to_outer(location).ok()?).ok()?;
+        let point = Point::try_from(self.viewport_to_outer(location)).ok()?;
         (point.x < self.outer.w && point.y < self.outer.h).then_some(point)
     }
 
@@ -64,8 +67,9 @@ impl View {
     /// Return the canvas cell under a widget-local location, scroll included,
     /// or `None` outside the visible content.
     pub fn content_point(&self, location: PointI32) -> Option<Point> {
-        self.viewport_point(location)?;
-        Point::try_from(self.viewport_to_content(location).ok()?).ok()
+        // A scroll can lie beyond the signed range, so the sum stays unsigned.
+        let point = self.viewport_point(location)?;
+        Some(point.translate(self.scroll.x.into(), self.scroll.y.into()))
     }
 
     /// Size of the outer rect.
@@ -118,40 +122,51 @@ impl View {
         }
     }
 
-    /// Calculates the (pre, active, post) rectangles needed to draw a vertical
-    /// scroll bar for this view in the specified margin rect.
-    pub fn vactive(&self, margin: Rect) -> Result<Option<(Rect, Rect, Rect)>> {
+    /// Return the (pre, active, post) rectangles that draw a vertical scroll
+    /// bar for this view in `margin`, or `None` when the view shows the whole
+    /// height of its canvas or no part of it.
+    pub fn vactive(&self, margin: Rect) -> Option<(Rect, Rect, Rect)> {
         let view = self.view_rect();
         if view.h == self.canvas.h {
-            Ok(None)
-        } else {
-            let (pre, active, post) = margin
-                .vextent()
-                .split_active(view.vextent(), self.canvas.rect().vextent())?;
-            Ok(Some((
-                margin.vslice(pre)?,
-                margin.vslice(active)?,
-                margin.vslice(post)?,
-            )))
+            return None;
         }
+        let (pre, active, post) = margin
+            .vextent()
+            .split_active(view.vextent(), self.canvas.rect().vextent())?;
+        let part = |rows: LineSegment| Rect::new(margin.tl.x, rows.off, margin.w, rows.len);
+        Some((part(pre), part(active), part(post)))
     }
 
-    /// Calculates the (pre, active, post) rectangles needed to draw a
-    /// horizontal scroll bar for this view in the specified margin rect.
-    pub fn hactive(&self, margin: Rect) -> Result<Option<(Rect, Rect, Rect)>> {
+    /// Return the (pre, active, post) rectangles that draw a horizontal scroll
+    /// bar for this view in `margin`, or `None` when the view shows the whole
+    /// width of its canvas or no part of it.
+    pub fn hactive(&self, margin: Rect) -> Option<(Rect, Rect, Rect)> {
         let view = self.view_rect();
         if view.w == self.canvas.w {
-            Ok(None)
-        } else {
-            let (pre, active, post) = margin
-                .hextent()
-                .split_active(view.hextent(), self.canvas.rect().hextent())?;
-            Ok(Some((
-                margin.hslice(pre)?,
-                margin.hslice(active)?,
-                margin.hslice(post)?,
-            )))
+            return None;
         }
+        let (pre, active, post) = margin
+            .hextent()
+            .split_active(view.hextent(), self.canvas.rect().hextent())?;
+        let part =
+            |columns: LineSegment| Rect::new(columns.off, margin.tl.y, columns.len, margin.h);
+        Some((part(pre), part(active), part(post)))
+    }
+}
+
+/// Clamp a scroll offset to `0..=canvas - view` on each axis. An axis with no
+/// visible cells takes 0.
+///
+/// The layout pass clamps the scroll of a node before the node has its new
+/// [`View`]. Code that has the view calls [`View::clamp_scroll`].
+pub fn clamp_scroll(offset: Point, view: Size, canvas: Size) -> Point {
+    let clamp = |offset: u32, view: u32, canvas: u32| match view {
+        0 => 0,
+        view => offset.min(canvas.saturating_sub(view)),
+    };
+    Point {
+        x: clamp(offset.x, view.w, canvas.w),
+        y: clamp(offset.y, view.h, canvas.h),
     }
 }
 
@@ -160,7 +175,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::{error::Error, geom::Error as GeomError};
 
     #[test]
     fn signed_coordinate_conversions_preserve_padding_scroll_and_offscreen_points() {
@@ -171,16 +185,13 @@ mod tests {
             Size::new(30, 20),
         );
         let screen = PointI32 { x: 13, y: 6 };
-        let viewport = view.screen_to_viewport(screen).unwrap();
+        let viewport = view.screen_to_viewport(screen);
         assert_eq!(viewport, PointI32 { x: 2, y: 1 });
-        assert_eq!(
-            view.viewport_to_outer(viewport).unwrap(),
-            PointI32 { x: 3, y: 2 }
-        );
-        let content = view.viewport_to_content(viewport).unwrap();
+        assert_eq!(view.viewport_to_outer(viewport), PointI32 { x: 3, y: 2 });
+        let content = view.viewport_to_content(viewport);
         assert_eq!(content, PointI32 { x: 2, y: 4 });
         assert_eq!(
-            view.screen_to_viewport(PointI32 { x: 9, y: 3 }).unwrap(),
+            view.screen_to_viewport(PointI32 { x: 9, y: 3 }),
             PointI32 { x: -2, y: -2 },
         );
     }
@@ -212,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    fn signed_conversions_check_complete_translation() {
+    fn signed_conversions_clamp_the_complete_translation() {
         let view = View::new(
             RectI32::new(i32::MIN, i32::MIN, 10, 10),
             RectI32::new(i32::MIN + 1, i32::MIN + 1, 8, 8),
@@ -222,33 +233,35 @@ mod tests {
             },
             Size::new(u32::MAX, u32::MAX),
         );
-        assert!(matches!(
-            view.screen_to_viewport(PointI32 {
-                x: i32::MAX,
-                y: i32::MAX
-            }),
-            Err(Error::Geometry(GeomError::CoordinateOutOfRange { .. })),
-        ));
-        assert!(view.viewport_to_content(PointI32::default()).is_err());
-        assert!(
-            view.viewport_to_outer(PointI32 { x: i32::MAX, y: 0 })
-                .is_err()
-        );
+        let near = PointI32::new(i32::MIN, i32::MIN);
+        let far = PointI32::new(i32::MAX, i32::MAX);
+        assert_eq!(view.screen_to_viewport(far), far);
+        assert_eq!(view.viewport_to_screen(near), near);
+        assert_eq!(view.viewport_to_content(PointI32::ZERO), far);
+        assert_eq!(view.viewport_to_outer(far), far);
+        // Only the result clamps, not a step on the way to it.
+        assert_eq!(view.viewport_to_content(near), far);
+        assert_eq!(view.viewport_to_outer(PointI32::ZERO), PointI32::new(1, 1));
+    }
+
+    #[test]
+    fn content_points_are_exact_beyond_the_signed_range() {
+        let content = RectI32::new(0, 0, 10, 10);
+        let scroll = Point::new(i32::MAX as u32 + 7, u32::MAX - 20);
+        let view = View::new(content, content, scroll, Size::new(u32::MAX, u32::MAX));
         assert_eq!(
-            view.viewport_to_content(PointI32 {
-                x: i32::MIN,
-                y: i32::MIN
-            })
-            .unwrap(),
-            PointI32 {
-                x: i32::MAX,
-                y: i32::MAX
-            },
+            view.content_point(PointI32::new(2, 3)),
+            Some(Point::new(i32::MAX as u32 + 9, u32::MAX - 17))
         );
-        assert_eq!(
-            view.viewport_to_outer(PointI32::default()).unwrap(),
-            PointI32 { x: 1, y: 1 },
-        );
+    }
+
+    #[test]
+    fn a_view_with_no_cells_converts_points_and_keeps_no_scroll() {
+        let view = View::default();
+        let point = PointI32::new(-3, 7);
+        assert_eq!(view.screen_to_viewport(point), point);
+        assert_eq!(view.viewport_to_screen(point), point);
+        assert_eq!(view.clamp_scroll(Point::new(4, 5)), Point::ZERO);
     }
 
     fn view_for_sizes(content: Size, canvas: Size, scroll: Point) -> View {
@@ -296,7 +309,7 @@ mod tests {
             let view = view_for_sizes(content, canvas, Point { x: 0, y: scroll_y });
             let margin = Rect::new(7, 3, 1, margin_h);
 
-            let Some((pre, active, post)) = view.vactive(margin).unwrap() else {
+            let Some((pre, active, post)) = view.vactive(margin) else {
                 panic!("larger canvas should produce a vertical scrollbar");
             };
 
@@ -322,7 +335,7 @@ mod tests {
             let view = view_for_sizes(content, canvas, Point { x: scroll_x, y: 0 });
             let margin = Rect::new(3, 7, margin_w, 1);
 
-            let Some((pre, active, post)) = view.hactive(margin).unwrap() else {
+            let Some((pre, active, post)) = view.hactive(margin) else {
                 panic!("larger canvas should produce a horizontal scrollbar");
             };
 
@@ -334,14 +347,56 @@ mod tests {
             prop_assert_eq!(active.tl.x, pre.right());
             prop_assert_eq!(post.tl.x, active.right());
         }
+
+        #[test]
+        fn screen_points_return_from_the_viewport(
+            left in -50i32..50,
+            top in -50i32..50,
+            padding in 0i32..5,
+            scroll_x in 0u32..100,
+            scroll_y in 0u32..100,
+            x in -200i32..200,
+            y in -200i32..200,
+        ) {
+            let view = View::new(
+                RectI32::new(left, top, 20, 20),
+                RectI32::new(left + padding, top + padding, 10, 10),
+                Point { x: scroll_x, y: scroll_y },
+                Size::new(200, 200),
+            );
+            let screen = PointI32::new(x, y);
+            let viewport = view.screen_to_viewport(screen);
+            prop_assert_eq!(view.viewport_to_screen(viewport), screen);
+        }
+
+        #[test]
+        fn clamp_scroll_stays_inside_canvas(
+            scroll_x in 0u32..200,
+            scroll_y in 0u32..200,
+            view_w in 0u32..100,
+            view_h in 0u32..100,
+            canvas_w in 0u32..150,
+            canvas_h in 0u32..150,
+        ) {
+            let offset = Point { x: scroll_x, y: scroll_y };
+            let canvas = Size::new(canvas_w, canvas_h);
+            let view = view_for_sizes(Size::new(view_w, view_h), canvas, Point::ZERO);
+
+            let scroll = view.clamp_scroll(offset);
+
+            let max_x = if view_w == 0 { 0 } else { canvas_w.saturating_sub(view_w) };
+            let max_y = if view_h == 0 { 0 } else { canvas_h.saturating_sub(view_h) };
+            prop_assert_eq!(scroll, Point { x: scroll_x.min(max_x), y: scroll_y.min(max_y) });
+        }
     }
 
     #[test]
     fn scrollbars_are_absent_when_canvas_matches_view() {
         let view = view_for_sizes(Size::new(10, 5), Size::new(10, 5), Point::ZERO);
-        assert!(view.vactive(Rect::new(0, 0, 1, 5)).unwrap().is_none());
-        assert!(view.hactive(Rect::new(0, 0, 10, 1)).unwrap().is_none());
+        assert!(view.vactive(Rect::new(0, 0, 1, 5)).is_none());
+        assert!(view.hactive(Rect::new(0, 0, 10, 1)).is_none());
     }
+
     #[test]
     fn content_origins_cover_the_signed_coordinate_range() {
         for (outer, content, expected) in [

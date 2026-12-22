@@ -190,11 +190,7 @@ impl Widget for NoticeList {
         render.fill("panel", view.outer_rect_local(), ' ')?;
         let content = view.view_rect_local();
         if self.rows.is_empty() {
-            return render.text(
-                "placeholder",
-                Line::new(content.tl.x, content.tl.y, content.w),
-                PLACEHOLDER,
-            );
+            return render.text("placeholder", content.line(0), PLACEHOLDER);
         }
         let now = context.now();
         let viewport = view.view_rect();

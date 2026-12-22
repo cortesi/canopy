@@ -174,7 +174,9 @@ impl Canopy {
         effect_slice: &[Effect],
     ) -> Result<()> {
         let node_id = frame.node;
-        let local = view.outer.to_local_point(screen_clip.tl);
+        let local = screen_clip
+            .tl
+            .translate(-view.outer.left(), -view.outer.top());
         let local_clip = Rect::new(local.x, local.y, screen_clip.w, screen_clip.h);
         let screen_origin = screen_clip.tl;
 

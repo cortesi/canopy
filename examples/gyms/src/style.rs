@@ -733,8 +733,8 @@ impl Widget for ModalContent {
         // Fill background so dimmed content doesn't show through
         rndr.fill("", rect, ' ')?;
 
-        rndr.text("", rect.line(0)?, "This is a modal overlay.")?;
-        rndr.text("", rect.line(1)?, "Press Esc to dismiss.")?;
+        rndr.text("", rect.line(0), "This is a modal overlay.")?;
+        rndr.text("", rect.line(1), "Press Esc to dismiss.")?;
 
         Ok(())
     }

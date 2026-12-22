@@ -256,7 +256,7 @@ impl Widget for Meter {
     }
 
     fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
-        render.text("", ctx.view().outer_rect_local().line(0)?, &self.text)
+        render.text("", ctx.view().outer_rect_local().line(0), &self.text)
     }
 }
 

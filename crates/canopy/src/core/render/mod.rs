@@ -138,16 +138,6 @@ impl Offset {
     }
 }
 
-/// Translate a point from buffer coordinates back to canvas coordinates.
-fn untranslate(origin: Offset, p: geom::Point) -> geom::Point {
-    let x = i64::from(p.x) - origin.x;
-    let y = i64::from(p.y) - origin.y;
-    geom::Point {
-        x: u32::try_from(x.clamp(0, i64::from(u32::MAX))).unwrap_or(u32::MAX),
-        y: u32::try_from(y.clamp(0, i64::from(u32::MAX))).unwrap_or(u32::MAX),
-    }
-}
-
 /// A cursor a node declared while it rendered.
 #[derive(Clone)]
 pub struct DeclaredCursor {
@@ -245,7 +235,7 @@ impl<'a> Render<'a> {
         if !self.clip.contains_point(location) {
             return;
         }
-        let screen = self.translate_point(location);
+        let screen = location.translate(self.origin.x, self.origin.y);
         let Some(frame) = self.frame.as_mut() else {
             return;
         };
@@ -293,7 +283,7 @@ impl<'a> Render<'a> {
             bg: bg.clone(),
             attrs,
             rect,
-            point: untranslate(origin, p),
+            point: p.translate(-origin.x, -origin.y),
             coverage,
         });
     }
@@ -347,23 +337,27 @@ impl<'a> Render<'a> {
                 u32::MAX - origin.x,
                 u32::MAX - origin.y,
             ))
-            .map_or(geom::Rect::new(0, 0, 0, 0), |visible| {
-                geom::Rect::new(
-                    visible.tl.x - origin.x,
-                    visible.tl.y - origin.y,
-                    visible.w,
-                    visible.h,
-                )
+            .map_or(geom::Rect::ZERO, |visible| {
+                visible.translate(-i64::from(origin.x), -i64::from(origin.y))
             });
+        let to_buffer = Offset {
+            x: self.origin.x + i64::from(origin.x),
+            y: self.origin.y + i64::from(origin.y),
+        };
+        // Drawing clips before it moves to the buffer, so a clip that starts
+        // in the buffer keeps every cell in it.
+        debug_assert!(
+            clip.is_empty()
+                || (i64::from(clip.tl.x) + to_buffer.x >= 0
+                    && i64::from(clip.tl.y) + to_buffer.y >= 0),
+            "clip {clip:?} starts before the buffer: {to_buffer:?}"
+        );
         let mut scoped = Render {
             buf: &mut *self.buf,
             style: &mut *self.style,
             stylemap: self.stylemap,
             clip,
-            origin: Offset {
-                x: self.origin.x + i64::from(origin.x),
-                y: self.origin.y + i64::from(origin.y),
-            },
+            origin: to_buffer,
             effects,
             glyphs: self.glyphs,
             frame: self.frame.as_mut().map(|frame| RenderFrame {
@@ -409,13 +403,14 @@ impl<'a> Render<'a> {
             return Ok(());
         };
         let style = self.resolve_style(style);
-        let adjusted = self.translate_rect(intersection);
+        let adjusted = intersection.translate(self.origin.x, self.origin.y);
         if let Some(solid) = style.resolve_solid() {
             return self.buf.fill(&solid, adjusted, c);
         }
         let origin = self.origin;
-        self.buf
-            .fill_with(adjusted, c, |p| style.resolve_at(r, untranslate(origin, p)))?;
+        self.buf.fill_with(adjusted, c, |p| {
+            style.resolve_at(r, p.translate(-origin.x, -origin.y))
+        })?;
         self.mark_motion(&style, adjusted, r);
         Ok(())
     }
@@ -445,12 +440,12 @@ impl<'a> Render<'a> {
             Cow::Owned(format!("{}{out}", " ".repeat(lead)))
         };
         let adjusted_line = geom::Line {
-            tl: self.translate_point(intersection.tl),
+            tl: intersection.tl.translate(self.origin.x, self.origin.y),
             w: intersection.w,
         };
         let origin = self.origin;
         self.buf.text_with(adjusted_line, &out, |p| {
-            style.resolve_at(line_rect, untranslate(origin, p))
+            style.resolve_at(line_rect, p.translate(-origin.x, -origin.y))
         })?;
         self.mark_motion(&style, adjusted_line.rect(), line_rect);
         Ok(())
@@ -482,7 +477,7 @@ impl<'a> Render<'a> {
                 let point = geom::Point { x, y: l.tl.y };
                 self.put_grapheme(merged.resolve_at(line_rect, point), point, grapheme)?;
                 if merged.moves() && self.clip.contains_point(point) {
-                    let at = self.translate_point(point);
+                    let at = point.translate(self.origin.x, self.origin.y);
                     self.mark_motion(&merged, geom::Rect::new(at.x, at.y, 1, 1), line_rect);
                 }
                 x = x.saturating_add(width);
@@ -506,7 +501,7 @@ impl<'a> Render<'a> {
             return Ok(());
         }
         let style = self.resolve_style(style);
-        let at = self.translate_point(p);
+        let at = p.translate(self.origin.x, self.origin.y);
         self.buf
             .put(at, ch, coverage.apply(style.resolve_at(rect, p)))?;
         self.mark_covered_motion(
@@ -535,7 +530,7 @@ impl<'a> Render<'a> {
         if !self.clip.contains_point(p) {
             return Ok(());
         }
-        let at = self.translate_point(p);
+        let at = p.translate(self.origin.x, self.origin.y);
         self.buf.put(at, ch, style.resolve_at(rect, p))?;
         self.mark_motion(style, geom::Rect::new(at.x, at.y, 1, 1), rect);
         Ok(())
@@ -544,7 +539,7 @@ impl<'a> Render<'a> {
     /// Write a single cell with a resolved style.
     pub fn put_cell(&mut self, style: ResolvedStyle, p: geom::Point, ch: char) -> Result<()> {
         if self.clip.contains_point(p) {
-            let adjusted = self.translate_point(p);
+            let adjusted = p.translate(self.origin.x, self.origin.y);
             self.buf.put(adjusted, ch, style)?;
         }
         Ok(())
@@ -563,35 +558,10 @@ impl<'a> Render<'a> {
         }
         let glyph_rect = geom::Rect::new(p.x, p.y, width as u32, 1);
         if self.clip.contains_rect(glyph_rect) {
-            let adjusted = self.translate_point(p);
+            let adjusted = p.translate(self.origin.x, self.origin.y);
             self.buf.put_grapheme(adjusted, grapheme, style)?;
         }
         Ok(())
-    }
-
-    /// Translate a point from canvas coordinates to buffer coordinates.
-    fn translate_point(&self, p: geom::Point) -> geom::Point {
-        let x = i64::from(p.x) + self.origin.x;
-        let y = i64::from(p.y) + self.origin.y;
-        debug_assert!(
-            x >= 0 && y >= 0,
-            "translated point out of bounds: {:?} + {:?}",
-            p,
-            self.origin
-        );
-        geom::Point {
-            x: u32::try_from(x.clamp(0, i64::from(u32::MAX))).unwrap_or(u32::MAX),
-            y: u32::try_from(y.clamp(0, i64::from(u32::MAX))).unwrap_or(u32::MAX),
-        }
-    }
-
-    /// Translate a rectangle from canvas coordinates to buffer coordinates.
-    fn translate_rect(&self, rect: geom::Rect) -> geom::Rect {
-        geom::Rect {
-            tl: self.translate_point(rect.tl),
-            w: rect.w,
-            h: rect.h,
-        }
     }
 }
 

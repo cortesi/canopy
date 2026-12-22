@@ -4,8 +4,12 @@ use foldhash::HashMap;
 
 use super::*;
 use crate::{
-    core::{context::CoreViewContext, view::View, widget_access::WidgetReadGuard},
-    geom::{Point, PointI32, Rect, RectI32, Size},
+    core::{
+        context::CoreViewContext,
+        view::{View, clamp_scroll},
+        widget_access::WidgetReadGuard,
+    },
+    geom::{Point, Rect, RectI32, Size},
     layout::{
         Align, CanvasChild, CanvasContext, Constraint, Direction as LayoutDirection, Layout,
         MeasureConstraints, MeasureOverflow, Measurement, Sizing,
@@ -235,23 +239,20 @@ impl<'a> LayoutPass<'a> {
             return self.clear_layout(node_id);
         }
 
-        let outer_x = i64::from(parent_view.content.tl.x) + i64::from(node.rect.tl.x)
-            - i64::from(parent_view.scroll.x);
-        let outer_y = i64::from(parent_view.content.tl.y) + i64::from(node.rect.tl.y)
-            - i64::from(parent_view.scroll.y);
-
-        let outer_tl = PointI32::clamped_from_i64(outer_x, outer_y);
-        let outer = RectI32::new(outer_tl.x, outer_tl.y, node.rect.w, node.rect.h);
-
-        let content_x = i64::from(outer.tl.x) + i64::from(node.layout.padding.left);
-        let content_y = i64::from(outer.tl.y) + i64::from(node.layout.padding.top);
-        let content_tl = PointI32::clamped_from_i64(content_x, content_y);
-        let content = RectI32::new(
-            content_tl.x,
-            content_tl.y,
-            node.content_size.w,
-            node.content_size.h,
-        );
+        let outer = RectI32 {
+            tl: parent_view.content.tl.translate(
+                i64::from(node.rect.tl.x) - i64::from(parent_view.scroll.x),
+                i64::from(node.rect.tl.y) - i64::from(parent_view.scroll.y),
+            ),
+            w: node.rect.w,
+            h: node.rect.h,
+        };
+        let padding = node.layout.padding;
+        let content = RectI32 {
+            tl: outer.tl.translate(padding.left.into(), padding.top.into()),
+            w: node.content_size.w,
+            h: node.content_size.h,
+        };
 
         let view = View::new(outer, content, node.scroll, node.canvas);
         node.view = view;
@@ -674,9 +675,7 @@ impl<'a> LayoutPass<'a> {
     /// offset.
     fn update_canvas(&mut self, node_id: NodeId, view_size: Size, canvas: Size) {
         if let Some(node) = self.core.nodes.get_mut(node_id) {
-            let mut scroll = node.scroll;
-            clamp_scroll(&mut scroll, view_size, canvas);
-            node.set_scroll(scroll);
+            node.set_scroll(clamp_scroll(node.scroll, view_size, canvas));
             node.canvas = canvas;
         }
     }
@@ -849,22 +848,6 @@ fn constraint_for_axis(
             Constraint::AtMost(effective_max_content)
         }
     }
-}
-
-/// Clamp a scroll offset so it stays within view/canvas bounds.
-pub fn clamp_scroll(scroll: &mut Point, view: Size, canvas: Size) {
-    let max_x = if view.w == 0 {
-        0
-    } else {
-        canvas.w.saturating_sub(view.w)
-    };
-    let max_y = if view.h == 0 {
-        0
-    } else {
-        canvas.h.saturating_sub(view.h)
-    };
-    scroll.x = scroll.x.min(max_x);
-    scroll.y = scroll.y.min(max_y);
 }
 
 /// One flex child of a row or column: its weight, and the bounds of its

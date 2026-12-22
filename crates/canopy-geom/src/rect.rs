@@ -1,4 +1,4 @@
-use super::{Error, Line, LineSegment, Point, Result, Size};
+use super::{Line, LineSegment, Point, Size};
 
 /// A half-open rectangle with an unsigned origin and size.
 #[derive(Debug, Clone, Copy, Default, Hash, PartialEq, Eq)]
@@ -72,16 +72,27 @@ impl Rect {
             && self.wide_bottom() >= other.wide_bottom()
     }
 
-    /// Extract a horizontal section of this rect based on an extent.
-    pub fn hslice(&self, e: LineSegment) -> Result<Self> {
-        if !self.hextent().contains(e) {
-            Err(Error::ExtentOutsideRect {
-                extent: e,
-                rect: *self,
-            })
-        } else {
-            Ok(Self::new(e.off, self.tl.y, e.len, self.h))
+    /// Move the rectangle and keep its size. The corner clamps as
+    /// [`Point::translate`] does.
+    #[must_use]
+    pub fn translate(&self, dx: i64, dy: i64) -> Self {
+        Self {
+            tl: self.tl.translate(dx, dy),
+            ..*self
         }
+    }
+
+    /// Return a rectangle of `size` in the middle of this one, cut to fit. An
+    /// odd cell goes right and down.
+    #[must_use]
+    pub fn centered(&self, size: Size) -> Self {
+        let (w, h) = (size.w.min(self.w), size.h.min(self.h));
+        Self::new(
+            self.tl.x.saturating_add((self.w - w) / 2),
+            self.tl.y.saturating_add((self.h - h) / 2),
+            w,
+            h,
+        )
     }
 
     /// The horizontal extent of this rect.
@@ -99,18 +110,6 @@ impl Rect {
         Some(Self::new(h.off, v.off, h.len, v.len))
     }
 
-    /// Extract a slice of this rect based on a vertical extent.
-    pub fn vslice(&self, e: LineSegment) -> Result<Self> {
-        if !self.vextent().contains(e) {
-            Err(Error::ExtentOutsideRect {
-                extent: e,
-                rect: *self,
-            })
-        } else {
-            Ok(Self::new(self.tl.x, e.off, self.w, e.len))
-        }
-    }
-
     /// The vertical extent of this rect.
     pub fn vextent(&self) -> LineSegment {
         LineSegment {
@@ -119,21 +118,18 @@ impl Rect {
         }
     }
 
-    /// Return a line with a given offset in the rectangle.
-    ///
-    /// This remains fallible because an empty rectangle has no valid line and
-    /// silently moving an out-of-range render request would hide layout bugs.
-    pub fn line(&self, off: u32) -> Result<Line> {
-        if off >= self.h {
-            return Err(Error::LineOffsetOutside {
-                offset: off,
-                height: self.h,
-            });
-        }
-        Ok(Line {
-            tl: (self.tl.x, self.tl.y.saturating_add(off)).into(),
-            w: self.w,
-        })
+    /// Return the row `off` below the top. A row outside the rectangle is an
+    /// empty line at the bottom edge, which paints nothing.
+    pub fn line(&self, off: u32) -> Line {
+        let w = if off < self.h { self.w } else { 0 };
+        Line::new(self.tl.x, self.tl.y.saturating_add(off.min(self.h)), w)
+    }
+
+    /// Return the rows from top to bottom, each of the full width. A rectangle
+    /// of no height has none.
+    pub fn rows(&self) -> impl Iterator<Item = Line> + use<> {
+        let rect = *self;
+        (0..rect.h).map(move |off| rect.line(off))
     }
 
     /// Does this rect have a zero size?
@@ -215,10 +211,32 @@ mod tests {
             }
         }
 
+        #[test]
+        fn rows_cover_the_rectangle(rect in rect_strategy()) {
+            let rows: Vec<Line> = rect.rows().collect();
+            prop_assert_eq!(rows.len(), rect.h as usize);
+            for (row, y) in rows.iter().zip(rect.tl.y..) {
+                prop_assert_eq!(row.rect(), Rect::new(rect.tl.x, y, rect.w, 1));
+                prop_assert!(rect.contains_rect(row.rect()));
+            }
+        }
+
+        #[test]
+        fn a_centered_rectangle_leaves_even_room(rect in rect_strategy(), w in 0u32..120, h in 0u32..120) {
+            let inner = rect.centered(Size::new(w, h));
+            prop_assert_eq!(inner.size(), Size::new(w.min(rect.w), h.min(rect.h)));
+            prop_assert!(rect.contains_rect(inner));
+            for (before, after) in [
+                (inner.tl.x - rect.tl.x, rect.right() - inner.right()),
+                (inner.tl.y - rect.tl.y, rect.bottom() - inner.bottom()),
+            ] {
+                prop_assert!(after == before || after == before + 1);
+            }
+        }
     }
 
     #[test]
-    fn intersect() -> Result<()> {
+    fn intersect() {
         let r = Rect::new(10, 10, 10, 10);
         let r2 = Rect::new(11, 11, 2, 2);
         assert_eq!(r.intersect(r2), Some(r2));
@@ -232,16 +250,40 @@ mod tests {
             r.intersect(Rect::new(19, 19, 3, 3)),
             Some(Rect::new(19, 19, 1, 1))
         );
-        Ok(())
     }
 
     #[test]
-    fn line_rejects_bottom_edge() {
-        assert!(Rect::new(0, 0, 10, 10).line(10).is_err());
+    fn a_line_past_the_bottom_is_empty_at_the_bottom_edge() {
+        let rect = Rect::new(3, 4, 10, 2);
+        assert_eq!(rect.line(0), Line::new(3, 4, 10));
+        assert_eq!(rect.line(1), Line::new(3, 5, 10));
+        assert_eq!(rect.line(2), Line::new(3, 6, 0));
+        assert_eq!(rect.line(u32::MAX), Line::new(3, 6, 0));
+        assert_eq!(Rect::ZERO.line(0), Line::new(0, 0, 0));
     }
 
     #[test]
-    fn contains() -> Result<()> {
+    fn translation_keeps_the_size_and_clamps_the_corner() {
+        let rect = Rect::new(3, 4, 10, 2);
+        assert_eq!(rect.translate(-1, 2), Rect::new(2, 6, 10, 2));
+        assert_eq!(
+            rect.translate(i64::MIN, i64::MAX),
+            Rect::new(0, u32::MAX, 10, 2)
+        );
+    }
+
+    #[test]
+    fn a_centered_rectangle_is_cut_to_fit() {
+        let rect = Rect::new(3, 4, 10, 5);
+        assert_eq!(rect.centered(Size::new(4, 1)), Rect::new(6, 6, 4, 1));
+        // An odd cell of room goes right and down.
+        assert_eq!(rect.centered(Size::new(3, 2)), Rect::new(6, 5, 3, 2));
+        assert_eq!(rect.centered(Size::new(20, 1)), Rect::new(3, 6, 10, 1));
+        assert_eq!(rect.centered(Size::new(4, 9)), Rect::new(6, 4, 4, 5));
+    }
+
+    #[test]
+    fn contains() {
         let r = Rect::new(10, 10, 10, 10);
         assert!(r.contains_point((10, 10).into()));
         assert!(!r.contains_point((9, 10).into()));
@@ -256,7 +298,5 @@ mod tests {
         let r = Rect::new(0, 0, 0, 0);
         assert!(!r.contains_point((0, 0).into()));
         assert!(r.contains_rect(r));
-
-        Ok(())
     }
 }

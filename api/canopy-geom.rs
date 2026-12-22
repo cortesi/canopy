@@ -14,12 +14,14 @@
 //! rectangle when all of its (coincident) edges lie within the containing
 //! rectangle's closed edge bounds.
 //!
-//! Unsigned coordinates and sizes use saturating arithmetic unless an
-//! operation is explicitly fallible. Edge calculations widen before adding so
-//! rectangles extending beyond `u32::MAX` retain their full mathematical
-//! extent. A `TryFrom` conversion between signed and unsigned points fails for
-//! a coordinate out of range, and [`PointI32::clamped_point`] raises a negative
-//! coordinate to zero.
+//! An operation never fails. It clamps its result to the range of the
+//! coordinates, or returns an [`Option`] when there is no answer. Sums
+//! saturate, so `i64::MIN` is a legal offset. Edge calculations widen before
+//! adding, so a rectangle that extends beyond `u32::MAX` keeps its full
+//! mathematical extent.
+//!
+//! Only a conversion between [`Point`] and [`PointI32`] can fail:
+//! [`PointI32::to_point`] clamps; `TryFrom` returns an error.
 
 use std::{
     fmt::{Debug, Display},
@@ -36,33 +38,6 @@ pub enum Error {
         x: i64,
         /// Rejected y coordinate.
         y: i64,
-    },
-    /// A zero-length window cannot be projected into a track.
-    #[error("window cannot be zero length")]
-    ZeroLengthWindow,
-    /// A window lies outside the view used to project it.
-    #[error("view {view:?} does not contain window {window:?}")]
-    WindowOutsideView {
-        /// Window extent.
-        window: LineSegment,
-        /// Enclosing view extent.
-        view: LineSegment,
-    },
-    /// A line extent lies outside the requested rectangle axis.
-    #[error("extent {extent:?} lies outside rectangle {rect:?}")]
-    ExtentOutsideRect {
-        /// Rejected extent.
-        extent: LineSegment,
-        /// Rectangle used as the bound.
-        rect: Rect,
-    },
-    /// A line offset lies outside a rectangle's height.
-    #[error("line offset {offset} exceeds rectangle height {height}")]
-    LineOffsetOutside {
-        /// Requested line offset.
-        offset: u32,
-        /// Rectangle height.
-        height: u32,
     },
 }
 
@@ -110,7 +85,7 @@ pub struct Line {
 
 impl Line {
     /// Construct a line from coordinates and width.
-    pub fn new(x: u32, y: u32, w: u32) -> Self;
+    pub const fn new(x: u32, y: u32, w: u32) -> Self;
 
     /// Convert the line into a rectangle of height 1.
     pub fn rect(&self) -> Rect;
@@ -139,7 +114,9 @@ impl LineSegment {
     /// start. The active extent keeps at least one cell, so a thumb stays
     /// visible and grabbable in a long document, and a track is never
     /// overrun.
-    pub fn split_active(&self, window: Self, view: Self) -> crate::Result<(Self, Self, Self)>;
+    ///
+    /// Returns `None` when the window is empty or lies outside the view.
+    pub fn split_active(&self, window: Self, view: Self) -> Option<(Self, Self, Self)>;
 }
 
 /// A 2D point in integer cell coordinates.
@@ -157,9 +134,9 @@ impl Point {
     /// Construct a point from its coordinates.
     pub const fn new(x: u32, y: u32) -> Self;
 
-    /// Shift the point by an offset, avoiding under- or overflow.
+    /// Move the point. Each coordinate clamps to `0..=u32::MAX`.
     #[must_use]
-    pub fn scroll(&self, x: i32, y: i32) -> Self;
+    pub fn translate(self, dx: i64, dy: i64) -> Self;
 }
 
 impl From<(u32, u32)> for Point {}
@@ -178,14 +155,20 @@ pub struct PointI32 {
 }
 
 impl PointI32 {
-    /// Clamp widened coordinates to the signed point range.
-    pub fn clamped_from_i64(x: i64, y: i64) -> Self;
+    /// Origin point.
+    pub const ZERO: Self = _;
+    /// Return the nearest point to widened coordinates.
+    pub fn from_i64(x: i64, y: i64) -> Self;
 
-    /// Return the nearest unsigned point, raising negative coordinates to zero.
-    pub fn clamped_point(self) -> Point;
+    /// Construct a point from its coordinates.
+    pub const fn new(x: i32, y: i32) -> Self;
 
-    /// Convert widened coordinates without losing out-of-range information.
-    pub fn try_from_i64(x: i64, y: i64) -> Result<Self, Error>;
+    /// Return the nearest unsigned point: a negative coordinate becomes zero.
+    pub fn to_point(self) -> Point;
+
+    /// Move the point. Each coordinate clamps to the range of `i32`.
+    #[must_use]
+    pub fn translate(self, dx: i64, dy: i64) -> Self;
 }
 
 impl TryFrom<Point> for PointI32 {
@@ -209,6 +192,11 @@ impl Rect {
     /// The exclusive bottom edge, saturated at `u32::MAX`.
     pub fn bottom(&self) -> u32;
 
+    /// Return a rectangle of `size` in the middle of this one, cut to fit. An
+    /// odd cell goes right and down.
+    #[must_use]
+    pub fn centered(&self, size: Size) -> Self;
+
     /// Does this half-open rectangle contain the point?
     pub fn contains_point(&self, p: Point) -> bool;
 
@@ -222,20 +210,15 @@ impl Rect {
     /// The horizontal extent of this rect.
     pub fn hextent(&self) -> LineSegment;
 
-    /// Extract a horizontal section of this rect based on an extent.
-    pub fn hslice(&self, e: LineSegment) -> crate::Result<Self>;
-
     /// Calculate the intersection of this rectangle and another.
     pub fn intersect(&self, other: Self) -> Option<Self>;
 
     /// Does this rect have a zero size?
     pub fn is_empty(&self) -> bool;
 
-    /// Return a line with a given offset in the rectangle.
-    ///
-    /// This remains fallible because an empty rectangle has no valid line and
-    /// silently moving an out-of-range render request would hide layout bugs.
-    pub fn line(&self, off: u32) -> crate::Result<Line>;
+    /// Return the row `off` below the top. A row outside the rectangle is an
+    /// empty line at the bottom edge, which paints nothing.
+    pub fn line(&self, off: u32) -> Line;
 
     /// Construct a rectangle from coordinates and size.
     pub const fn new(x: u32, y: u32, w: u32, h: u32) -> Self;
@@ -243,15 +226,21 @@ impl Rect {
     /// The exclusive right edge, saturated at `u32::MAX`.
     pub fn right(&self) -> u32;
 
+    /// Return the rows from top to bottom, each of the full width. A rectangle
+    /// of no height has none.
+    pub fn rows(&self) -> impl Iterator<Item = Line>;
+
     /// Return the `Size` of this rectangle, which has the same size as the
     /// `Rect` but no location.
     pub const fn size(&self) -> Size;
 
+    /// Move the rectangle and keep its size. The corner clamps as
+    /// [`Point::translate`] does.
+    #[must_use]
+    pub fn translate(&self, dx: i64, dy: i64) -> Self;
+
     /// The vertical extent of this rect.
     pub fn vextent(&self) -> LineSegment;
-
-    /// Extract a slice of this rect based on a vertical extent.
-    pub fn vslice(&self, e: LineSegment) -> crate::Result<Self>;
 }
 
 /// A half-open rectangle with a signed origin and unsigned size.
@@ -266,6 +255,8 @@ pub struct RectI32 {
 }
 
 impl RectI32 {
+    /// Empty rectangle at the origin.
+    pub const ZERO: Self = _;
     /// Bottom edge of the rect.
     pub fn bottom(&self) -> i64;
 
@@ -286,7 +277,7 @@ impl RectI32 {
     pub fn left(&self) -> i64;
 
     /// Construct a rectangle from coordinates and size.
-    pub fn new(x: i32, y: i32, w: u32, h: u32) -> Self;
+    pub const fn new(x: i32, y: i32, w: u32, h: u32) -> Self;
 
     /// Return true if this rect overlaps another horizontally.
     pub fn overlaps_horizontal(&self, other: Self) -> bool;
@@ -300,16 +291,9 @@ impl RectI32 {
     /// Return the rectangle's dimensions without its origin.
     pub const fn size(&self) -> Size;
 
-    /// Convert a screen point to local coordinates relative to this rect.
-    /// If the point is to the left/top of the rect, the result clamps to 0.
-    pub fn to_local_point(&self, p: Point) -> Point;
-
     /// Top edge of the rect.
     pub fn top(&self) -> i64;
 }
-
-/// Result type for geometry operations.
-pub type Result<T> = Result<T, Error>;
 
 /// Size with width and height.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]

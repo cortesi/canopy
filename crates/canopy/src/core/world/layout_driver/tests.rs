@@ -8,7 +8,7 @@ use std::{
 use proptest::prelude::*;
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 
-use super::{LayoutPass, clamp_outer, clamp_scroll, constraint_for_axis, weighted_shares};
+use super::{LayoutPass, clamp_outer, constraint_for_axis, weighted_shares};
 use crate::{
     NodeId,
     core::{
@@ -335,27 +335,6 @@ proptest! {
         let expected = if weights.is_empty() { 0 } else { remaining };
         prop_assert_eq!(shares.iter().sum::<u32>(), expected);
         prop_assert!(shares.iter().all(|share| *share <= remaining));
-    }
-
-    #[test]
-    fn clamp_scroll_stays_inside_canvas(
-        scroll_x in 0u32..200,
-        scroll_y in 0u32..200,
-        view_w in 0u32..100,
-        view_h in 0u32..100,
-        canvas_w in 0u32..150,
-        canvas_h in 0u32..150,
-    ) {
-        let mut scroll = Point { x: scroll_x, y: scroll_y };
-        let view = Size::new(view_w, view_h);
-        let canvas = Size::new(canvas_w, canvas_h);
-
-        clamp_scroll(&mut scroll, view, canvas);
-
-        let max_x = if view.w == 0 { 0 } else { canvas.w.saturating_sub(view.w) };
-        let max_y = if view.h == 0 { 0 } else { canvas.h.saturating_sub(view.h) };
-        prop_assert!(scroll.x <= max_x);
-        prop_assert!(scroll.y <= max_y);
     }
 
     #[test]

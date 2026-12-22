@@ -935,11 +935,7 @@ impl Widget for TableView {
                     &value,
                 )?;
             } else {
-                render.text(
-                    "table/cell",
-                    Line::new(outer.tl.x, outer.tl.y, outer.w),
-                    "Empty table",
-                )?;
+                render.text("table/cell", outer.line(0), "Empty table")?;
             }
         } else if let Some(body) = self.body.and_then(|id| ctx.view_of(id)) {
             let geometry = self.geometry();
@@ -1103,7 +1099,7 @@ impl Widget for TableView {
             return Ok(EventOutcome::Handle);
         }
         if self.gesture == Gesture::Cells && mouse.action == mouse::Action::Drag {
-            let point = view.viewport_to_outer(mouse.location)?.clamped_point();
+            let point = view.viewport_to_outer(mouse.location).to_point();
             let x = point.x.saturating_add(view.scroll.x);
             let y = point.y.saturating_add(view.scroll.y);
             let row = row_or_above(&geometry, y).unwrap_or(usize::MAX);

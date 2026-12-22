@@ -1,4 +1,4 @@
-use super::{Point, PointI32, Rect, Size};
+use super::{PointI32, Rect, Size};
 
 /// A half-open rectangle with a signed origin and unsigned size.
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, Default)]
@@ -12,8 +12,15 @@ pub struct RectI32 {
 }
 
 impl RectI32 {
+    /// Empty rectangle at the origin.
+    pub const ZERO: Self = Self {
+        tl: PointI32::ZERO,
+        w: 0,
+        h: 0,
+    };
+
     /// Construct a rectangle from coordinates and size.
-    pub fn new(x: i32, y: i32, w: u32, h: u32) -> Self {
+    pub const fn new(x: i32, y: i32, w: u32, h: u32) -> Self {
         Self {
             tl: PointI32 { x, y },
             w,
@@ -29,17 +36,6 @@ impl RectI32 {
     /// Return the rectangle's dimensions without its origin.
     pub const fn size(&self) -> Size {
         Size::new(self.w, self.h)
-    }
-
-    /// Convert a screen point to local coordinates relative to this rect.
-    /// If the point is to the left/top of the rect, the result clamps to 0.
-    pub fn to_local_point(&self, p: Point) -> Point {
-        let dx = i64::from(p.x) - self.left();
-        let dy = i64::from(p.y) - self.top();
-        Point {
-            x: u32::try_from(dx.clamp(0, i64::from(u32::MAX))).unwrap_or(u32::MAX),
-            y: u32::try_from(dy.clamp(0, i64::from(u32::MAX))).unwrap_or(u32::MAX),
-        }
     }
 
     /// Intersect this signed rect with an unsigned rect in the same coordinate

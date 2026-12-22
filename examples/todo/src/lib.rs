@@ -128,16 +128,13 @@ impl Widget for TodoEntry {
         }
 
         // Text content starts at column 2
-        let text_start_x = area.tl.x + TODO_GUTTER_WIDTH;
-        let text_visible_width = area.w.saturating_sub(TODO_GUTTER_WIDTH);
-
-        if text_visible_width > 0 {
-            let width = text_visible_width as usize;
-            let lines = self.lines(width);
-            for (i, line) in lines.iter().enumerate().take(area.h as usize) {
-                let line_rect =
-                    Rect::new(text_start_x, area.tl.y + i as u32, text_visible_width, 1);
-                rndr.text("text", line_rect.line(0)?, line)?;
+        let text_width = area.w.saturating_sub(TODO_GUTTER_WIDTH);
+        if text_width > 0 {
+            let start = area.tl.x + TODO_GUTTER_WIDTH;
+            let text_area = Rect::new(start, area.tl.y, text_width, area.h);
+            let lines = self.lines(text_width as usize);
+            for (row, line) in text_area.rows().zip(&lines) {
+                rndr.text("text", row, line)?;
             }
         }
 

@@ -339,11 +339,10 @@ impl Scrollbar {
     /// Return the parts of `track` before, under, and after the thumb, or
     /// `None` when `view` shows its whole canvas along this axis.
     fn parts(&self, view: &View, track: Rect) -> Option<(Rect, Rect, Rect)> {
-        let parts = match self.axis {
+        match self.axis {
             ScrollAxis::Vertical => view.vactive(track),
             ScrollAxis::Horizontal => view.hactive(track),
-        };
-        parts.ok().flatten()
+        }
     }
 
     /// Return the length of `track` along this axis.
@@ -500,7 +499,7 @@ impl Scrollbar {
                 };
                 // A captured drag can leave the widget, so clamp it to the
                 // widget's edges.
-                let pointer = view.viewport_to_outer(event.location)?.clamped_point();
+                let pointer = view.viewport_to_outer(event.location).to_point();
                 self.drag_to(ctx, drag, pointer)?;
                 Ok(EventOutcome::Handle)
             }
@@ -562,7 +561,7 @@ impl Scrollbar {
         else {
             return Ok(EventOutcome::Ignore);
         };
-        let offset = clamp_offset(&view, view.scroll.scroll(dx, dy));
+        let offset = view.clamp_scroll(view.scroll.translate(dx.into(), dy.into()));
         if offset == view.scroll {
             return Ok(EventOutcome::Ignore);
         }
@@ -678,21 +677,6 @@ impl Scrollbar {
         };
         ctx.scroll_node(target, ScrollOp::To(Point { x, y }))?;
         Ok(())
-    }
-}
-
-/// Clamp a scroll offset to the range of `view`.
-fn clamp_offset(view: &View, offset: Point) -> Point {
-    let limit = |canvas: u32, content: u32| {
-        if content == 0 {
-            0
-        } else {
-            canvas.saturating_sub(content)
-        }
-    };
-    Point {
-        x: offset.x.min(limit(view.canvas.w, view.content.w)),
-        y: offset.y.min(limit(view.canvas.h, view.content.h)),
     }
 }
 

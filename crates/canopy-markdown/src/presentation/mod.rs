@@ -1180,12 +1180,7 @@ impl PresentationSnapshot {
             return Ok(false);
         };
         let overlay = self.table_overlay(b, preview, marks);
-        let local_area = Rect::new(
-            clip.tl.x - visible.tl.x,
-            clip.tl.y - visible.tl.y,
-            clip.w,
-            clip.h,
-        );
+        let local_area = clip.translate(-i64::from(visible.tl.x), -i64::from(visible.tl.y));
         if let Some(flow) = &preview.flow {
             flow.paint(
                 render,

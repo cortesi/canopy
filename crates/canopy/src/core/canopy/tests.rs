@@ -1996,7 +1996,7 @@ fn tkey_no_render() -> Result<()> {
         }
 
         fn render(&mut self, r: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
-            r.text("any", ctx.view().outer_rect_local().line(0)?, "<n>")
+            r.text("any", ctx.view().outer_rect_local().line(0), "<n>")
         }
 
         fn accepts_key(&self, _key: key::Key, _ctx: &dyn ViewContext) -> bool {

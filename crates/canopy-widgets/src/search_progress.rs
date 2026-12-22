@@ -118,11 +118,8 @@ impl Widget for SearchProgress {
         render.push_layer("search_progress");
         let area = ctx.view().view_rect_local();
         render.fill(roles::TEXT, area, ' ')?;
-        if area.h == 0 {
-            return Ok(());
-        }
         let text = format!("{} {}", self.lead(ctx), self.text);
-        render.text(roles::TEXT, area.line(0)?, &text)
+        render.text(roles::TEXT, area.line(0), &text)
     }
 
     fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {

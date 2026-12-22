@@ -11,7 +11,7 @@ pub struct Line {
 
 impl Line {
     /// Construct a line from coordinates and width.
-    pub fn new(x: u32, y: u32, w: u32) -> Self {
+    pub const fn new(x: u32, y: u32, w: u32) -> Self {
         Self {
             tl: Point { x, y },
             w,

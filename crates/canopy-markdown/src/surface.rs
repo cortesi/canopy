@@ -1278,10 +1278,7 @@ impl RenderedSurface {
             return Ok(EventOutcome::Ignore);
         };
         let point = if event.action == mouse::Action::Drag && self.state.borrow().press.is_some() {
-            let mut point = ctx
-                .view()
-                .viewport_to_content(event.location)?
-                .clamped_point();
+            let mut point = ctx.view().viewport_to_content(event.location).to_point();
             point.x = point.x.min(presentation.width().saturating_sub(1));
             point.y = point.y.min(presentation.height().saturating_sub(1));
             Some(point)

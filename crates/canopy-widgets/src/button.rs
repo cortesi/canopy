@@ -245,13 +245,8 @@ impl Button {
         let room = area.w.saturating_sub(PADDING * 2).max(1).min(area.w);
         let shown = text::truncate_end(&self.label, room as usize);
         let width = text::width(&shown);
-        let x = area.tl.x + area.w.saturating_sub(width) / 2;
-        let y = area.tl.y + area.h / 2;
-        render.text(
-            &format!("{prefix}{}", roles::TEXT),
-            Line::new(x, y, width),
-            &shown,
-        )?;
+        let line = area.centered(Size::new(width, 1)).line(0);
+        render.text(&format!("{prefix}{}", roles::TEXT), line, &shown)?;
         let Some(range) = self
             .accelerator
             .and_then(|key| accelerator_range(&self.label, key))
@@ -268,7 +263,7 @@ impl Button {
         }
         render.text(
             &format!("{prefix}{}", roles::KEY),
-            Line::new(x.saturating_add(column), y, key_width),
+            Line::new(line.tl.x.saturating_add(column), line.tl.y, key_width),
             &self.label[range],
         )
     }
@@ -614,9 +609,12 @@ mod tests {
 
     /// Return the rows of a button of `look`, drawn alone in its own size.
     fn drawn(look: ButtonLook) -> Result<Vec<String>> {
-        let button = Button::new("Save").with_look(look);
-        let size = button.size();
-        let mut harness = Harness::builder(button)
+        drawn_in(look, Button::new("Save").with_look(look).size())
+    }
+
+    /// Return the rows of a button of `look`, drawn alone in `size`.
+    fn drawn_in(look: ButtonLook, size: Size) -> Result<Vec<String>> {
+        let mut harness = Harness::builder(Button::new("Save").with_look(look))
             .register::<Button>()
             .size(size.w, size.h)
             .build()?;
@@ -638,6 +636,16 @@ mod tests {
         assert_eq!(
             drawn(ButtonLook::Bordered(BoxGlyphs::ROUND))?,
             ["╭──────╮", "│ Save │", "╰──────╯"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_label_in_an_even_height_leaves_the_odd_row_below_it() -> Result<()> {
+        let blank = "        ";
+        assert_eq!(
+            drawn_in(ButtonLook::Solid, Size::new(8, 4))?,
+            [blank, "  Save  ", blank, blank]
         );
         Ok(())
     }

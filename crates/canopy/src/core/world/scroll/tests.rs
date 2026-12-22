@@ -563,7 +563,7 @@ fn readonly_scroll_outcome_matches_the_mutating_scroll() -> Result<()> {
         core.scroll_outcome(viewport, ScrollOp::By(0, 1)),
         Some(ChangeOutcome::Changed)
     );
-    let expected = core.update_scroll(viewport, |scroll| scroll.scroll(0, 1));
+    let expected = core.update_scroll(viewport, |scroll| scroll.translate(0, 1));
     assert_eq!(expected, ChangeOutcome::Changed);
     assert_eq!(
         core.scroll_outcome(viewport, ScrollOp::By(0, 0)),

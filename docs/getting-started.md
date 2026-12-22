@@ -116,15 +116,8 @@ impl Widget for Hello {
         render.push_layer("hello");
         let area = context.view().view_rect_local();
         render.fill("background", area, ' ')?;
-        if area.w == 0 || area.h == 0 {
-            return Ok(());
-        }
-
-        render.text("greeting", area.line(0)?, "Hello, Canopy!")?;
-        if area.h > 1 {
-            render.text("count", area.line(1)?, &format!("count: {}", self.count))?;
-        }
-        Ok(())
+        render.text("greeting", area.line(0), "Hello, Canopy!")?;
+        render.text("count", area.line(1), &format!("count: {}", self.count))
     }
 
     fn on_mount(&mut self, context: &mut dyn Context) -> Result<()> {

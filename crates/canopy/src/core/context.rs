@@ -596,7 +596,7 @@ impl ScrollOp {
     pub(crate) fn target(self, scroll: Point, size: Size) -> Point {
         match self {
             Self::To(point) => point,
-            Self::By(x, y) => scroll.scroll(x, y),
+            Self::By(x, y) => scroll.translate(x.into(), y.into()),
             Self::Lines(direction, count) => direction.step(scroll, count),
             Self::Pages(direction, count) => {
                 let extent = match direction {

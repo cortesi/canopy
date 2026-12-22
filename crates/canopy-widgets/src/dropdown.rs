@@ -13,7 +13,7 @@ use canopy::{
 
 use crate::{
     label::ItemLabel,
-    row_cursor::{CursorMove, RowCursor, is_primary_click, label_rows, widest_label},
+    row_cursor::{CursorMove, RowCursor, is_primary_click, widest_label},
 };
 
 /// Whether a dropdown shows its options.
@@ -233,9 +233,8 @@ where
 
         if let Open::Expanded(cursor) = self.open {
             // Render visible items
-            for (row, idx) in label_rows(self.items.len(), view.scroll.y, rect.h) {
-                let item = &self.items[idx];
-                let line_rect = rect.line(row)?;
+            let items = self.items.iter().enumerate().skip(view.scroll.y as usize);
+            for (line_rect, (idx, item)) in rect.rows().zip(items) {
                 let (label, _) =
                     text::slice_by_columns(item.label(), view.scroll.x as usize, rect.w as usize);
 
@@ -250,15 +249,12 @@ where
             }
         } else {
             // Render collapsed state: selected item with indicator
-            if rect.h == 0 {
-                return Ok(());
-            }
             let label = self.items[self.selected].label();
             let indicator = " ▼";
             let display = format!("{}{}", label, indicator);
             let (display, _) =
                 text::slice_by_columns(&display, view.scroll.x as usize, rect.w as usize);
-            rndr.text(roles::TEXT, rect.line(0)?, display)?;
+            rndr.text(roles::TEXT, rect.line(0), display)?;
         }
 
         Ok(())

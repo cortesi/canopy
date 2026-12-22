@@ -8,12 +8,14 @@
 //! rectangle when all of its (coincident) edges lie within the containing
 //! rectangle's closed edge bounds.
 //!
-//! Unsigned coordinates and sizes use saturating arithmetic unless an
-//! operation is explicitly fallible. Edge calculations widen before adding so
-//! rectangles extending beyond `u32::MAX` retain their full mathematical
-//! extent. A `TryFrom` conversion between signed and unsigned points fails for
-//! a coordinate out of range, and [`PointI32::clamped_point`] raises a negative
-//! coordinate to zero.
+//! An operation never fails. It clamps its result to the range of the
+//! coordinates, or returns an [`Option`] when there is no answer. Sums
+//! saturate, so `i64::MIN` is a legal offset. Edge calculations widen before
+//! adding, so a rectangle that extends beyond `u32::MAX` keeps its full
+//! mathematical extent.
+//!
+//! Only a conversion between [`Point`] and [`PointI32`] can fail:
+//! [`PointI32::to_point`] clamps; `TryFrom` returns an error.
 
 /// Error types for geometry operations.
 mod error;
@@ -34,7 +36,7 @@ mod rect_i32;
 /// Width/height size type.
 mod size;
 
-pub use error::{Error, Result};
+pub use error::Error;
 pub use frame::FrameRects;
 pub use line::Line;
 pub use linesegment::LineSegment;

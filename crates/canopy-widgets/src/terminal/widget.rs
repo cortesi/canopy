@@ -616,14 +616,8 @@ impl Widget for Terminal {
 
         if child_exited {
             let message = format!("Process exited (status {child_exit_code})");
-            let width = text::width(&message);
-            let x = (content_size.w.saturating_sub(width)) / 2;
-            let y = content_size.h / 2;
-            let line = geom::Line::new(
-                view.content_origin().x.saturating_add(x),
-                view.content_origin().y.saturating_add(y),
-                width.min(content_size.w),
-            );
+            let size = geom::Size::new(text::width(&message), 1);
+            let line = view.view_rect_local().centered(size).line(0);
             rndr.text("text", line, &message)?;
         }
 
@@ -631,10 +625,7 @@ impl Widget for Terminal {
             && let Some((location, request)) = &self.cursor
         {
             let origin = view.content_origin();
-            let location = geom::Point {
-                x: origin.x.saturating_add(location.x),
-                y: origin.y.saturating_add(location.y),
-            };
+            let location = origin.translate(location.x.into(), location.y.into());
             rndr.cursor(location, request.clone());
         }
 
@@ -680,10 +671,10 @@ impl Widget for Terminal {
                         true
                     }
                     mouse::Action::Down if mouse_event.button == mouse::Button::Left => {
-                        self.handle_selection_start(mouse_event.location.clamped_point(), ctx.now())
+                        self.handle_selection_start(mouse_event.location.to_point(), ctx.now())
                     }
                     mouse::Action::Drag if mouse_event.button == mouse::Button::Left => {
-                        self.handle_selection_update(mouse_event.location.clamped_point())
+                        self.handle_selection_update(mouse_event.location.to_point())
                     }
                     mouse::Action::Up if mouse_event.button == mouse::Button::Left => {
                         self.handle_selection_end()
@@ -998,7 +989,7 @@ fn selection_contains(
 fn encode_mouse(event: &mouse::MouseEvent, state: &TerminalState) -> Option<Vec<u8>> {
     let cols = state.cols.max(1) as u32;
     let rows = state.lines.max(1) as u32;
-    let location = event.location.clamped_point();
+    let location = event.location.to_point();
     let x = location.x.min(cols.saturating_sub(1)) + 1;
     let y = location.y.min(rows.saturating_sub(1)) + 1;
 
@@ -1838,6 +1829,19 @@ mod tests {
             let exited = harness.with_unique(|terminal: &mut Terminal, _| Ok(terminal.exited()))?;
             Ok(exited && harness.tbuf().contains_text("done"))
         })?;
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_exit_message_is_centered_with_the_odd_row_below_it() -> Result<()> {
+        let terminal = Terminal::new(TerminalConfig::new().with_program(["sh", "-c", "exit 0"]));
+        let mut harness = Harness::builder(TerminalHost(Some(terminal)))
+            .size(30, 4)
+            .build()?;
+        let message = "Process exited (status 0)";
+        harness.wait_for_text(Duration::from_secs(10), message);
+        assert_eq!(harness.locate(message), Some(geom::Rect::new(2, 1, 25, 1)));
         Ok(())
     }
 

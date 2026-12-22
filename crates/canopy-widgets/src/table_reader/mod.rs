@@ -27,7 +27,7 @@ use std::{
 use canopy::{
     ChangeOutcome, Context, NodeName, Register, Setup, ViewContext, Widget, derive_commands,
     error::Result,
-    geom::{Line, Point, Rect, Size},
+    geom::{Point, Rect, Size},
     input::{Intent, NavIntent},
     layout::{
         CanvasContext, Layout, MeasureConstraints, Measurement, RevealAlign, ScrollAxis,
@@ -650,11 +650,10 @@ impl Widget for TableReader {
         let laid = self.laid(view.content.w);
         let overlay = self.overlay();
         render.fill("table", area, ' ')?;
-        let pad = (area.w - inner(area.w)) / 2;
-        let area = Rect::new(area.tl.x + pad, area.tl.y, inner(area.w), area.h);
+        let area = area.centered(Size::new(inner(area.w), area.h));
         let label = laid.label_rows().min(area.h);
         if let Some(text) = laid.label.as_ref().filter(|_| label > 0) {
-            render.text("table/label", Line::new(area.tl.x, area.tl.y, area.w), text)?;
+            render.text("table/label", area.line(0), text)?;
         }
         // The header stays at the top, and the rows scroll beneath it.
         let header = laid.body_start().min(area.h - label);

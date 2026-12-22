@@ -13,7 +13,6 @@ use canopy::{
     CanopyBuilder, Context, Mount, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
     derive_commands,
     error::{Error, Result},
-    geom::Line,
     layout::{Direction, Layout, LayoutOverride},
     render::Render,
 };
@@ -106,18 +105,8 @@ impl Widget for GlyphChart {
     fn render(&mut self, render: &mut Render<'_>, ctx: &dyn ViewContext) -> Result<()> {
         let area = ctx.view().view_rect_local();
         render.fill("", area, ' ')?;
-        for (row, text) in chart_rows().iter().enumerate() {
-            let Ok(row) = u32::try_from(row) else {
-                break;
-            };
-            if row >= area.h {
-                break;
-            }
-            render.text(
-                "",
-                Line::new(area.tl.x, area.tl.y.saturating_add(row), area.w),
-                text,
-            )?;
+        for (row, text) in area.rows().zip(chart_rows()) {
+            render.text("", row, &text)?;
         }
         Ok(())
     }

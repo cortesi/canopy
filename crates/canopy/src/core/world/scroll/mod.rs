@@ -5,10 +5,10 @@
 //! stamp, and each viewport records the stamp of the last one it accepted, so a
 //! later call wins a shared viewport whether or not layout ran between calls.
 
-use super::{Core, WidgetOperation, layout_driver::clamp_scroll};
+use super::{Core, WidgetOperation};
 use crate::{
     ChangeOutcome, NodeId,
-    core::node::Node,
+    core::{node::Node, view::clamp_scroll},
     error::Result,
     geom::{Point, PointI32, Rect},
     input::NavIntent,
@@ -123,9 +123,7 @@ impl Core {
         let before = node.scroll;
         let cancelled_reveal = node.reveal.take().is_some();
         node.scroll_order = order;
-        let mut target = f(before);
-        clamp_scroll(&mut target, node.content_size, node.canvas);
-        node.set_scroll(target);
+        node.set_scroll(clamp_scroll(f(before), node.content_size, node.canvas));
         node.view.scroll = node.scroll;
         if before == node.scroll && !cancelled_reveal {
             return ChangeOutcome::Unchanged;
@@ -320,12 +318,7 @@ impl Core {
         // has nothing to reveal.
         let mut area = match request.area {
             Some(part) => {
-                let part = Rect::new(
-                    node.rect.tl.x.saturating_add(part.tl.x),
-                    node.rect.tl.y.saturating_add(part.tl.y),
-                    part.w,
-                    part.h,
-                );
+                let part = part.translate(node.rect.tl.x.into(), node.rect.tl.y.into());
                 match part.intersect(node.rect) {
                     Some(area) => area,
                     None if node.rect.is_empty() => return,
@@ -359,22 +352,11 @@ impl Core {
             let Some(shown) = area.intersect(visible).filter(|shown| !shown.is_empty()) else {
                 break;
             };
+            let (corner, scroll) = (viewport.rect.tl, viewport.scroll);
             let padding = viewport.layout.padding;
-            area = Rect::new(
-                viewport
-                    .rect
-                    .tl
-                    .x
-                    .saturating_add(padding.left)
-                    .saturating_add(shown.tl.x - viewport.scroll.x),
-                viewport
-                    .rect
-                    .tl
-                    .y
-                    .saturating_add(padding.top)
-                    .saturating_add(shown.tl.y - viewport.scroll.y),
-                shown.w,
-                shown.h,
+            area = shown.translate(
+                i64::from(corner.x) + i64::from(padding.left) - i64::from(scroll.x),
+                i64::from(corner.y) + i64::from(padding.top) - i64::from(scroll.y),
             );
             current = parent;
         }
@@ -383,9 +365,8 @@ impl Core {
 
 /// Return where `op` moves the viewport of `node`, clamped to its canvas.
 fn clamped_target(node: &Node, op: ScrollOp) -> Point {
-    let mut target = op.target(node.scroll, node.content_size);
-    clamp_scroll(&mut target, node.content_size, node.canvas);
-    target
+    let target = op.target(node.scroll, node.content_size);
+    clamp_scroll(target, node.content_size, node.canvas)
 }
 
 /// Convert a change flag into an outcome.
@@ -411,12 +392,11 @@ fn align_viewport(viewport: &mut Node, area: Rect, align: RevealAlign, order: u6
         RevealAlign::Top(_) => (RevealAlign::Nearest, align),
         align => (align, align),
     };
-    let mut target = Point {
+    let target = Point {
         x: reveal_offset(viewport.scroll.x, size.w, area.tl.x, area.w, x_align),
         y: reveal_offset(viewport.scroll.y, size.h, area.tl.y, area.h, y_align),
     };
-    clamp_scroll(&mut target, size, viewport.canvas);
-    viewport.set_scroll(target);
+    viewport.set_scroll(clamp_scroll(target, size, viewport.canvas));
 }
 
 /// Return the offset along one axis that shows `start..start + length` in a

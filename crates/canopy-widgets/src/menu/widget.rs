@@ -577,7 +577,7 @@ impl Widget for MenuList {
         for (offset, index) in label_rows(self.items.len(), view.scroll.y, rect.h) {
             render_row(
                 render,
-                Rect::new(rect.tl.x, rect.tl.y.saturating_add(offset), rect.w, 1),
+                rect.line(offset).rect(),
                 &self.items[index].row,
                 self.layout,
                 selected == Some(index),

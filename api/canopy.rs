@@ -3488,6 +3488,10 @@ pub mod layout {
     }
 
     impl View {
+        /// Clamp a scroll offset to `0..=canvas - content` on each axis. An axis
+        /// with no visible cells takes 0.
+        pub fn clamp_scroll(&self, offset: Point) -> Point;
+
         /// Offset from the outer origin to the content origin, in local
         /// coordinates.
         pub fn content_origin(&self) -> Point;
@@ -3499,9 +3503,10 @@ pub mod layout {
         /// Size of the content rect.
         pub fn content_size(&self) -> Size;
 
-        /// Calculates the (pre, active, post) rectangles needed to draw a
-        /// horizontal scroll bar for this view in the specified margin rect.
-        pub fn hactive(&self, margin: Rect) -> crate::error::Result<Option<(Rect, Rect, Rect)>>;
+        /// Return the (pre, active, post) rectangles that draw a horizontal scroll
+        /// bar for this view in `margin`, or `None` when the view shows the whole
+        /// width of its canvas or no part of it.
+        pub fn hactive(&self, margin: Rect) -> Option<(Rect, Rect, Rect)>;
 
         /// True if the view has no visible cells.
         pub fn is_empty(&self) -> bool;
@@ -3523,12 +3528,13 @@ pub mod layout {
         pub fn outer_size(&self) -> Size;
 
         /// Convert a screen point to viewport-local coordinates, before scroll.
-        /// Returns a geometry error if the result is outside the signed range.
-        pub fn screen_to_viewport(&self, point: PointI32) -> crate::error::Result<PointI32>;
+        /// The result clamps to the signed range.
+        pub fn screen_to_viewport(&self, point: PointI32) -> PointI32;
 
-        /// Calculates the (pre, active, post) rectangles needed to draw a vertical
-        /// scroll bar for this view in the specified margin rect.
-        pub fn vactive(&self, margin: Rect) -> crate::error::Result<Option<(Rect, Rect, Rect)>>;
+        /// Return the (pre, active, post) rectangles that draw a vertical scroll
+        /// bar for this view in `margin`, or `None` when the view shows the whole
+        /// height of its canvas or no part of it.
+        pub fn vactive(&self, margin: Rect) -> Option<(Rect, Rect, Rect)>;
 
         /// Visible view rectangle in content coordinates.
         pub fn view_rect(&self) -> Rect;
@@ -3540,14 +3546,18 @@ pub mod layout {
         /// before scroll, or `None` outside the content rect.
         pub fn viewport_point(&self, location: PointI32) -> Option<Point>;
 
-        /// Convert a viewport-local point to scrolled content coordinates.
-        /// Returns a geometry error if the result is outside the signed range.
-        pub fn viewport_to_content(&self, point: PointI32) -> crate::error::Result<PointI32>;
+        /// Convert a viewport-local point to scrolled content coordinates. The
+        /// result clamps to the signed range, so [`Self::content_point`] names the
+        /// cell of a longer scroll.
+        pub fn viewport_to_content(&self, point: PointI32) -> PointI32;
 
         /// Convert a viewport-local point to outer-local coordinates, including
-        /// padding. Returns a geometry error if the result is outside the signed
-        /// range.
-        pub fn viewport_to_outer(&self, point: PointI32) -> crate::error::Result<PointI32>;
+        /// padding. The result clamps to the signed range.
+        pub fn viewport_to_outer(&self, point: PointI32) -> PointI32;
+
+        /// Convert a viewport-local point to screen coordinates: the inverse of
+        /// [`Self::screen_to_viewport`]. The result clamps to the signed range.
+        pub fn viewport_to_screen(&self, point: PointI32) -> PointI32;
     }
 }
 

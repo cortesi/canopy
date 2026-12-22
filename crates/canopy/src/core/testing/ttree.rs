@@ -127,7 +127,7 @@ macro_rules! node {
             fn render(&mut self, r: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
                 r.text(
                     "any",
-                    ctx.view().outer_rect_local().line(0)?,
+                    ctx.view().outer_rect_local().line(0),
                     &format!("<{}>", self.name()),
                 )
             }

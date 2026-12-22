@@ -14,7 +14,7 @@ use canopy::{
 
 use crate::{
     label::ItemLabel,
-    row_cursor::{CursorMove, RowCursor, is_primary_click, label_rows, widest_label},
+    row_cursor::{CursorMove, RowCursor, is_primary_click, widest_label},
 };
 
 /// The glyphs a selector draws before an unchosen and the chosen item.
@@ -258,9 +258,8 @@ where
         let selection = roles::selection(ctx.is_focused());
         rndr.push_layer("selector");
 
-        for (row, idx) in label_rows(self.items.len(), view.scroll.y, rect.h) {
-            let item = &self.items[idx];
-            let line_rect = rect.line(row)?;
+        let items = self.items.iter().enumerate().skip(view.scroll.y as usize);
+        for (line_rect, (idx, item)) in rect.rows().zip(items) {
             let label = item.label();
             let is_chosen = self.chosen == Some(idx);
             let is_selected = Some(idx) == self.cursor.index();

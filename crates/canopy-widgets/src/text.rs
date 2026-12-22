@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use canopy::{
     NodeName, ViewContext, Widget,
     error::Result,
-    geom::{Line, Size},
+    geom::Size,
     layout::{MeasureConstraints, Measurement},
     render::Render,
     text::{self, WrapOptions},
@@ -216,7 +216,6 @@ impl Widget for Text {
     fn render(&mut self, rndr: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
         let view = ctx.view();
         let view_rect = view.view_rect();
-        let content_origin = view.content_origin();
         let width = self.wrap_width_for(view_rect.w);
         let style = if self.selected {
             self.selected_style.as_deref().unwrap_or(&self.style)
@@ -225,18 +224,11 @@ impl Widget for Text {
         };
 
         self.with_wrap_cache(width, |cache| -> Result<()> {
-            for i in 0..view_rect.h {
-                let line_idx = (view_rect.tl.y + i) as usize;
-                if let Some(line) = cache.lines.get(line_idx) {
-                    let start_col = view_rect.tl.x as usize;
-                    let (out, _) = text::slice_by_columns(line, start_col, view_rect.w as usize);
-                    let line_rect = Line::new(
-                        content_origin.x,
-                        content_origin.y.saturating_add(i),
-                        view_rect.w,
-                    );
-                    rndr.text(style, line_rect, out)?;
-                }
+            let lines = cache.lines.iter().skip(view_rect.tl.y as usize);
+            for (row, line) in view.view_rect_local().rows().zip(lines) {
+                let start_col = view_rect.tl.x as usize;
+                let (out, _) = text::slice_by_columns(line, start_col, view_rect.w as usize);
+                rndr.text(style, row, out)?;
             }
             Ok(())
         })?;

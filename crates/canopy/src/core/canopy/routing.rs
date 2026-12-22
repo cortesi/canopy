@@ -153,11 +153,10 @@ impl RoutedInput {
             .get(node_id)
             .map(|node| node.view)
             .unwrap_or_default();
-        let location = PointI32::clamped_from_i64(
-            i64::from(mouse.location.x) - i64::from(view.content.tl.x),
-            i64::from(mouse.location.y) - i64::from(view.content.tl.y),
-        );
-        mouse::MouseEvent { location, ..mouse }
+        mouse::MouseEvent {
+            location: view.screen_to_viewport(mouse.location),
+            ..mouse
+        }
     }
 }
 

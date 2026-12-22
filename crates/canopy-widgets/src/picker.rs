@@ -20,7 +20,7 @@ use canopy::{
     commands::CommandCall,
     derive_commands,
     error::Result,
-    geom::{Line, Point, Rect, Size},
+    geom::{Point, Rect, Size},
     input::{
         BindingAction, BindingOptions, BindingPhase, BindingTier, Event, FrameworkBindingGroup,
         Intent, NavIntent,
@@ -1043,14 +1043,14 @@ where
         if self.shown.is_empty() {
             return render.text(
                 "placeholder",
-                area.line(0)?,
+                area.line(0),
                 &format!(" {}", self.placeholder),
             );
         }
 
         let budget = (area.w as usize).saturating_sub(ROW_PADDING as usize);
         for (offset, row) in label_rows(self.rows.len(), view.scroll.y, area.h) {
-            let line = Line::new(area.tl.x, area.tl.y.saturating_add(offset), area.w);
+            let line = area.line(offset);
             let position = match self.rows[row] {
                 Row::Heading(index) => {
                     let heading = self.items[index].group().unwrap_or_default();

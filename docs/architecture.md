@@ -595,7 +595,10 @@ location is signed: a point in padding above or left of the content is negative,
 and a captured drag can lie anywhere. `View::outer_point()`,
 `View::viewport_point()`, and `View::content_point()` return the cell under the
 pointer in each coordinate space, or nothing when the pointer is outside it. A
-widget hit-tests in the same space it paints.
+widget hit-tests in the same space it paints. The conversions between spaces,
+such as `View::viewport_to_screen()`, take any point and clamp the result.
+Geometry operations do not fail: a row outside its rectangle is an empty line,
+so a widget needs no check for a view that is too small to show it.
 
 `TermBuf` owns grapheme writes. It stores a base cell plus continuation cells for
 wide graphemes, clips text by display columns, and clears stale continuation

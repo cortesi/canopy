@@ -2145,7 +2145,7 @@ fn host_screen_text<'s>(
             let (x, y, w, h) = (field("x")?, field("y")?, field("w")?, field("h")?);
             // Out-of-range coordinates clamp to the screen bounds rather than
             // failing.
-            let top_left = PointI32::clamped_from_i64(x, y);
+            let top_left = PointI32::from_i64(x, y);
             let rect = RectI32::new(
                 top_left.x,
                 top_left.y,

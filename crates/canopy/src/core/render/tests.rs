@@ -311,6 +311,13 @@ fn text_truncates_pads_and_clips() {
             expected: buf!("XXXXX" "XXXXX" "XXXXX" "XXXXX" "XXXXX"),
         },
         TextCase {
+            name: "past the end of its rectangle",
+            clip,
+            line: geom::Rect::new(0, 0, 5, 2).line(2),
+            text: "Hi",
+            expected: buf!("XXXXX" "XXXXX" "XXXXX" "XXXXX" "XXXXX"),
+        },
+        TextCase {
             name: "right of the clip",
             clip,
             line: line(10, 0, 5),

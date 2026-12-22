@@ -616,7 +616,10 @@ mod tests {
             ),
             (Error::Command(CommandError::TargetTypeMismatch), true),
             (Error::Internal("broken".into()), false),
-            (Error::Geometry(geom::Error::ZeroLengthWindow), false),
+            (
+                Error::Geometry(geom::Error::CoordinateOutOfRange { x: -1, y: 0 }),
+                false,
+            ),
             (
                 Error::RenderWidthLimit {
                     requested: 2,
@@ -708,7 +711,7 @@ mod tests {
     fn a_broken_runtime_has_its_own_script_kind() {
         for error in [
             Error::Internal("broken".into()),
-            Error::Geometry(geom::Error::ZeroLengthWindow),
+            Error::Geometry(geom::Error::CoordinateOutOfRange { x: -1, y: 0 }),
             Error::RenderAllocation { cells: 1 },
             Error::InvalidCellCharacter { ch: 'x', width: 2 },
             Error::TerminalIo(io::Error::other("gone")),

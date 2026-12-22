@@ -896,8 +896,22 @@ impl CanvasChild {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
     use crate::geom::Rect;
+
+    proptest! {
+        #[test]
+        fn a_centered_rectangle_sits_where_center_alignment_puts_it(
+            (w, h) in (0u32..60, 0u32..60),
+            (inner_w, inner_h) in (0u32..80, 0u32..80),
+        ) {
+            let inner = Rect::new(3, 4, w, h).centered(Size::new(inner_w, inner_h));
+            prop_assert_eq!(inner.tl.x, 3 + Align::Center.offset(inner_w, w));
+            prop_assert_eq!(inner.tl.y, 4 + Align::Center.offset(inner_h, h));
+        }
+    }
 
     #[test]
     fn a_row_rejects_center_natural() {

@@ -1036,7 +1036,7 @@ impl Editor {
         let gutter_width = self.gutter_width();
         self.update_layout(view_rect);
         // A drag beyond the top or left edge selects toward the start.
-        let content_point = view.viewport_to_content(event.location)?.clamped_point();
+        let content_point = view.viewport_to_content(event.location).to_point();
         let mut text_point = content_point;
         text_point.x = text_point.x.saturating_sub(gutter_width);
         let pos =

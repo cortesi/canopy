@@ -94,10 +94,9 @@ impl FrameRects {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Result;
 
     #[test]
-    fn tframe() -> Result<()> {
+    fn tframe() {
         let r = Rect::new(10, 10, 10, 10);
         assert_eq!(
             FrameRects::new(r, 1),
@@ -113,11 +112,10 @@ mod tests {
                 inner: Rect::new(11, 11, 8, 8),
             }
         );
-        Ok(())
     }
 
     #[test]
-    fn frames_too_small_for_their_border_are_all_zero() -> Result<()> {
+    fn frames_too_small_for_their_border_are_all_zero() {
         let r = Rect::new(10, 10, 10, 10);
         assert_eq!(FrameRects::new(r, 2).inner, Rect::new(12, 12, 6, 6));
 
@@ -127,7 +125,5 @@ mod tests {
         assert_eq!(FrameRects::new(r, 6), FrameRects::default());
         // A border whose doubled width overflows is also rejected.
         assert_eq!(FrameRects::new(r, u32::MAX), FrameRects::default());
-
-        Ok(())
     }
 }

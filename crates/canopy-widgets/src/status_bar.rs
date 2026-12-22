@@ -219,7 +219,7 @@ impl Widget for KeyHint {
         if area.w == 0 || area.h == 0 || self.key.is_empty() {
             return Ok(());
         }
-        let row = area.line(0)?;
+        let row = area.line(0);
         let key_width = text::width(&self.key).min(row.w);
         if key_width > 0 {
             rndr.text(
