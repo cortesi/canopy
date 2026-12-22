@@ -952,97 +952,77 @@ impl Editor {
         self.config.multiline && self.config.enter_newline && !key.mods.ctrl && !key.mods.alt
     }
 
-    /// Handle events in text-entry mode.
-    ///
-    /// A read-only editor ignores edit input, so application bindings see it.
-    /// A key that the editor ignores leaves the undo step open.
-    fn handle_text_entry_event(&mut self, event: &Event, ctx: &mut dyn Context) -> EventOutcome {
-        match event {
-            Event::Key(key) => match self.text_command(*key, ctx.view().view_rect().w) {
-                Some(TextCommand::Insert(character)) => {
-                    self.buffer.begin_transaction();
-                    self.handle_insert_text(character.encode_utf8(&mut [0; 4]));
-                    self.ensure_cursor_visible(ctx);
-                    EventOutcome::Handle
-                }
-                Some(TextCommand::Backspace) => {
-                    self.end_entry();
-                    if self.handle_delete_backward() {
-                        self.ensure_cursor_visible(ctx);
-                    }
-                    EventOutcome::Handle
-                }
-                Some(TextCommand::Delete) => {
-                    self.end_entry();
-                    if self.handle_delete_forward() {
-                        self.ensure_cursor_visible(ctx);
-                    }
-                    EventOutcome::Handle
-                }
-                Some(TextCommand::Move(TextMove::Left)) => {
-                    self.end_entry();
-                    let moved = self.buffer.move_left(self.config.multiline);
-                    if moved {
-                        self.update_preferred_column();
-                        self.ensure_cursor_visible(ctx);
-                    }
-                    EventOutcome::Handle
-                }
-                Some(TextCommand::Move(TextMove::Right)) => {
-                    self.end_entry();
-                    let moved = self.buffer.move_right(self.config.multiline);
-                    if moved {
-                        self.update_preferred_column();
-                        self.ensure_cursor_visible(ctx);
-                    }
-                    EventOutcome::Handle
-                }
-                Some(TextCommand::Move(TextMove::Up)) => {
-                    self.end_entry();
-                    self.move_row(-1, ctx);
-                    self.ensure_cursor_visible(ctx);
-                    EventOutcome::Handle
-                }
-                Some(TextCommand::Move(TextMove::Down)) => {
-                    self.end_entry();
-                    self.move_row(1, ctx);
-                    self.ensure_cursor_visible(ctx);
-                    EventOutcome::Handle
-                }
-                Some(TextCommand::Move(TextMove::Home)) => {
-                    self.end_entry();
-                    self.buffer.move_line_start();
-                    self.update_preferred_column();
-                    self.ensure_cursor_visible(ctx);
-                    EventOutcome::Handle
-                }
-                Some(TextCommand::Move(TextMove::End)) => {
-                    self.end_entry();
-                    self.buffer.move_line_end();
-                    self.update_preferred_column();
-                    self.ensure_cursor_visible(ctx);
-                    EventOutcome::Handle
-                }
-                Some(TextCommand::Newline) => {
-                    self.end_entry();
-                    self.handle_insert_text("\n");
-                    self.ensure_cursor_visible(ctx);
-                    EventOutcome::Handle
-                }
-                None => EventOutcome::Ignore,
-            },
-            Event::Paste(_) if self.config.interaction.read_only() => EventOutcome::Ignore,
-            Event::Paste(content) => {
-                self.buffer.begin_transaction();
-                self.handle_insert_text(content);
-                self.ensure_cursor_visible(ctx);
-                EventOutcome::Handle
-            }
-            _ => {
-                self.end_entry();
-                EventOutcome::Ignore
-            }
+    /// Run one classified text-entry command.
+    fn execute_text(&mut self, command: TextCommand, ctx: &mut dyn Context) {
+        // Typing joins the open undo step, and every other command ends it.
+        if matches!(command, TextCommand::Insert(_)) {
+            self.buffer.begin_transaction();
+        } else {
+            self.end_entry();
         }
+        let acted = match command {
+            TextCommand::Insert(character) => {
+                self.handle_insert_text(character.encode_utf8(&mut [0; 4]));
+                true
+            }
+            TextCommand::Newline => {
+                self.handle_insert_text("\n");
+                true
+            }
+            TextCommand::Backspace => self.handle_delete_backward(),
+            TextCommand::Delete => self.handle_delete_forward(),
+            TextCommand::Move(movement) => self.execute_text_move(movement, ctx),
+        };
+        if acted {
+            self.ensure_cursor_visible(ctx);
+        }
+    }
+
+    /// Run one text-entry cursor move. Return false when a sideways move
+    /// finds the end of the text.
+    fn execute_text_move(&mut self, movement: TextMove, ctx: &dyn Context) -> bool {
+        let moved = match movement {
+            TextMove::Up => {
+                self.move_row(-1, ctx);
+                return true;
+            }
+            TextMove::Down => {
+                self.move_row(1, ctx);
+                return true;
+            }
+            TextMove::Left => self.buffer.move_left(self.config.multiline),
+            TextMove::Right => self.buffer.move_right(self.config.multiline),
+            TextMove::Home => {
+                self.buffer.move_line_start();
+                true
+            }
+            TextMove::End => {
+                self.buffer.move_line_end();
+                true
+            }
+        };
+        if moved {
+            self.update_preferred_column();
+        }
+        moved
+    }
+
+    /// Handle an event that is not a key in text-entry mode, and return
+    /// whether the editor took it.
+    ///
+    /// A read-only editor ignores a paste, so the application sees it.
+    fn handle_text_entry_event(&mut self, event: &Event, ctx: &mut dyn Context) -> bool {
+        let Event::Paste(content) = event else {
+            self.end_entry();
+            return false;
+        };
+        if self.config.interaction.read_only() {
+            return false;
+        }
+        self.buffer.begin_transaction();
+        self.handle_insert_text(content);
+        self.ensure_cursor_visible(ctx);
+        true
     }
 
     /// Handle mouse interactions for selection and cursor movement.
@@ -1359,6 +1339,15 @@ impl Editor {
     /// Return the vi mode, or `None` for a text editor.
     pub fn vi_mode(&self) -> Option<ViMode> {
         (self.config.mode == EditMode::Vi).then(|| self.vi.mode())
+    }
+
+    /// Return whether a vi prefix, such as the `f` of `fx`, waits for its
+    /// next key.
+    ///
+    /// The editor then accepts every key. A widget that wraps an editor and
+    /// keeps some keys from it leaves them to the editor while this holds.
+    pub fn prefix_waits(&self) -> bool {
+        self.vi.pending.is_some()
     }
 
     /// Switch a vi editor to `mode`, as its keys would. Leaving insert mode
@@ -1728,28 +1717,41 @@ impl Widget for Editor {
             }
         }
 
-        let outcome = match self.config.mode {
+        Ok(EventOutcome::from_handled(match self.config.mode {
             EditMode::Text => self.handle_text_entry_event(event, ctx),
             EditMode::Vi => self.handle_vi_event(event, ctx),
-        };
-        if matches!(event, Event::Key(_)) && outcome == EventOutcome::Handle {
-            self.marks.0.clear();
-        }
-        Ok(outcome)
+        }))
     }
 
-    fn key_outcome(&self, key: key::Key, context: &dyn ViewContext) -> EventOutcome {
-        let handled = match self.config.mode {
+    /// A read-only editor declines the keys that edit, so application bindings
+    /// see them. A declined key leaves the undo step open and the marks as
+    /// they are.
+    fn accepts_key(&self, key: key::Key, context: &dyn ViewContext) -> bool {
+        match self.config.mode {
             EditMode::Text => self
                 .text_command(key, context.view().view_rect().w)
                 .is_some(),
             EditMode::Vi => self.vi_command(key).is_some(),
-        };
-        if handled {
-            EventOutcome::Handle
-        } else {
-            EventOutcome::Ignore
         }
+    }
+
+    fn on_key(&mut self, key: key::Key, ctx: &mut dyn Context) -> Result<()> {
+        match self.config.mode {
+            EditMode::Text => {
+                let Some(command) = self.text_command(key, ctx.view().view_rect().w) else {
+                    return Ok(());
+                };
+                self.execute_text(command, ctx);
+            }
+            EditMode::Vi => {
+                let Some(command) = self.vi_command(key) else {
+                    return Ok(());
+                };
+                self.execute_vi_command(command, ctx);
+            }
+        }
+        self.marks.0.clear();
+        Ok(())
     }
 
     fn accepts_intent(&self, intent: Intent, _context: &dyn ViewContext) -> bool {

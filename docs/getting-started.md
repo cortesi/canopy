@@ -98,10 +98,10 @@ The doc comment becomes the generated Luau documentation, and each `@param`
 line documents one argument.
 
 The `Widget` impl draws the widget, adds a status bar, and joins the focus
-chain. `Hello` handles no keys, so it keeps the default `key_outcome`, which
-predicts that the widget ignores every key. A widget that consumes keys in
-`on_event` must predict them in `key_outcome`, so help and automation can
-report exactly which binding a key reaches:
+chain. `Hello` handles no keys, so it keeps the default `accepts_key`, which
+declines every key. A widget that reads raw keys says which keys it takes in
+`accepts_key` and acts on them in `on_key`, so help and automation can report
+exactly which binding a key reaches:
 
 ```rust
 impl Widget for Hello {

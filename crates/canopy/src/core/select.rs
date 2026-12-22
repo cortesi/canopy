@@ -2,8 +2,9 @@
 //!
 //! The registry ranks candidates. An intent candidate is eligible only
 //! when the node's widget accepts the intent in its current state, and a
-//! command candidate only when its command has a target that shows. Routing,
-//! route explanation, help, checked dispatch, and diagnostics all select
+//! command candidate only when its command has a target that shows. A key that
+//! no early binding takes is the widget's when it accepts the key. Routing,
+//! route explanation, help, checked dispatch, and diagnostics all decide
 //! through this module, so they cannot disagree about the winner.
 
 use crate::{
@@ -18,7 +19,6 @@ use crate::{
     error::Result,
     input::{BindingAction, Event, InputSpec, Intent, NavIntent, key::Key},
     path::Path,
-    widget::EventOutcome,
 };
 
 impl Core {
@@ -96,31 +96,28 @@ impl Core {
         })
     }
 
-    /// Return the widget's key prediction at `node` on `focus`'s route.
+    /// Return whether the widget at `node` consumes `key` on `focus`'s route.
     ///
-    /// Fails when the widget cannot be read, as when it is running a
-    /// callback.
-    pub(crate) fn node_key_outcome(
-        &self,
-        node: NodeId,
-        key: Key,
-        focus: NodeId,
-    ) -> Result<EventOutcome> {
+    /// A widget outside the open modal takes no key, although the route still
+    /// offers the key to the bindings of its node. A widget that cannot be
+    /// read, because it is running the callback that asks, declines, as it
+    /// does for an intent.
+    pub(crate) fn node_accepts_key(&self, node: NodeId, key: Key, focus: NodeId) -> bool {
         let context = CoreViewContext::with_focus(self, node, focus);
-        self.with_widget(
-            node,
-            WidgetOperation::access("key prediction"),
-            |widget, _| widget.key_outcome(key, &context),
-        )
+        self.modal_admits(node)
+            && self
+                .with_widget(
+                    node,
+                    WidgetOperation::access("key selection"),
+                    |widget, _| widget.accepts_key(key, &context),
+                )
+                .unwrap_or(false)
     }
 
-    /// Return the widget's key prediction for analysis.
-    ///
-    /// A widget that cannot be read, because it is running the callback that
-    /// asks, predicts [`EventOutcome::Ignore`], as it would decline an intent.
-    pub(crate) fn predict_key(&self, node: NodeId, key: Key, focus: NodeId) -> EventOutcome {
-        self.node_key_outcome(node, key, focus)
-            .unwrap_or(EventOutcome::Ignore)
+    /// Give `key` to the widget of the node that accepted it.
+    pub(crate) fn dispatch_key_on_node(&mut self, node: NodeId, key: Key) -> Result<()> {
+        self.enter_event(&Event::Key(key))
+            .with_widget_ctx(node, |widget, context| widget.on_key(key, context))?
     }
 
     /// Return whether `node` consumes `intent` on `focus`'s route: its widget
@@ -167,8 +164,8 @@ impl Core {
     /// started.
     ///
     /// Selection admitted the intent for that route focus, so dispatch asks
-    /// the same question of it, even when a widget earlier on the route has
-    /// moved the live focus since.
+    /// the same question of it. When nothing has the focus, the route starts at
+    /// the root, which is then its focus and not the live one.
     pub(crate) fn dispatch_intent_on_node(
         &mut self,
         node: NodeId,

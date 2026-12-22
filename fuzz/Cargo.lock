@@ -233,9 +233,7 @@ dependencies = [
  "canopy-xmark",
  "grep-matcher",
  "grep-regex",
- "image",
  "proptest",
- "thiserror",
  "unicode-segmentation",
  "url",
 ]
@@ -259,10 +257,9 @@ dependencies = [
  "icu_segmenter",
  "image",
  "imara-diff",
+ "nucleo-matcher",
  "resvg",
  "ropey",
- "textwrap",
- "unicode-segmentation",
 ]
 
 [[package]]
@@ -1172,6 +1169,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nucleo-matcher"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf33f538733d1a5a3494b836ba913207f14d9d4a1d3cd67030c5061bdd2cac85"
+dependencies = [
+ "memchr",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1528,6 +1535,7 @@ name = "ruau-bytecode"
 version = "0.1.0"
 dependencies = [
  "foldhash 0.2.0",
+ "libm",
  "ruau-syntax",
  "serde",
 ]
@@ -1554,6 +1562,7 @@ version = "0.1.0"
 name = "ruau-syntax"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "serde",
  "serde_json",
  "stacker",
@@ -1570,6 +1579,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stacker",
+ "strsim",
 ]
 
 [[package]]
@@ -1578,6 +1588,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "foldhash 0.2.0",
+ "libm",
  "rmp-serde",
  "ruau-bytecode",
  "ruau-declaration",
@@ -1862,6 +1873,12 @@ checksum = "6637bab7722d379c8b41ba849228d680cc12d0a45ba1fa2b48f2a30577a06731"
 dependencies = [
  "float-cmp",
 ]
+
+[[package]]
+name = "strsim"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "strum"

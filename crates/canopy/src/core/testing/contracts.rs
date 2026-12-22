@@ -4,15 +4,12 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    Canopy, CanopyBuilder, Context, EventOutcome, NodeName, ViewContext, Widget,
+    Canopy, CanopyBuilder, Context, NodeName, ViewContext, Widget,
     commands::ArgValue,
     derive_commands,
     error::Result,
     geom::Size,
-    input::{
-        Event,
-        key::{Key, KeyCode},
-    },
+    input::key::{Key, KeyCode},
     layout::Layout,
     render::Render,
     runtime::WidgetSemantics,
@@ -77,20 +74,13 @@ impl Widget for Contract {
         true
     }
 
-    fn on_event(&mut self, event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
-        if matches!(event, Event::Key(key) if key.key == KeyCode::Char('x')) {
-            self.value += 1;
-            return Ok(EventOutcome::Handle);
-        }
-        Ok(EventOutcome::Ignore)
+    fn accepts_key(&self, key: Key, _ctx: &dyn ViewContext) -> bool {
+        key.key == KeyCode::Char('x')
     }
 
-    fn key_outcome(&self, key: Key, _ctx: &dyn ViewContext) -> EventOutcome {
-        if key.key == KeyCode::Char('x') {
-            EventOutcome::Handle
-        } else {
-            EventOutcome::Ignore
-        }
+    fn on_key(&mut self, _key: Key, _ctx: &mut dyn Context) -> Result<()> {
+        self.value += 1;
+        Ok(())
     }
 
     fn render(&mut self, render: &mut Render, view: &dyn ViewContext) -> Result<()> {

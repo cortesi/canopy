@@ -111,13 +111,11 @@ macro_rules! node {
         }
 
         impl $type {
-            /// Record an event and return the pending outcome override.
-            fn handle(&mut self, evt: &str) -> EventOutcome {
-                let ret = self.next_outcome.take().unwrap_or(EventOutcome::Ignore);
+            /// Record an event with its outcome.
+            fn record(&self, evt: &str, outcome: EventOutcome) {
                 TSTATE.with(|s| {
-                    s.borrow_mut().add_event(&self.name(), evt, &ret);
+                    s.borrow_mut().add_event(&self.name(), evt, &outcome);
                 });
-                ret
             }
         }
 
@@ -135,16 +133,28 @@ macro_rules! node {
             }
 
             fn on_event(&mut self, event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
-                let outcome = match event {
-                    Event::Key(_) => self.handle("key"),
-                    Event::Mouse(_) => self.handle("mouse"),
-                    _ => EventOutcome::Ignore,
-                };
+                if !matches!(event, Event::Mouse(_)) {
+                    return Ok(EventOutcome::Ignore);
+                }
+                let outcome = self.next_outcome.take().unwrap_or(EventOutcome::Ignore);
+                self.record("mouse", outcome);
                 Ok(outcome)
             }
 
-            fn key_outcome(&self, _key: Key, _ctx: &dyn ViewContext) -> EventOutcome {
-                self.next_outcome.unwrap_or(EventOutcome::Ignore)
+            fn accepts_key(&self, _key: Key, _ctx: &dyn ViewContext) -> bool {
+                // A declined key calls nothing else, so the visit is recorded
+                // here.
+                let accepts = self.next_outcome == Some(EventOutcome::Handle);
+                if !accepts {
+                    self.record("key", EventOutcome::Ignore);
+                }
+                accepts
+            }
+
+            fn on_key(&mut self, _key: Key, _ctx: &mut dyn Context) -> Result<()> {
+                self.next_outcome = None;
+                self.record("key", EventOutcome::Handle);
+                Ok(())
             }
 
             fn name(&self) -> NodeName {

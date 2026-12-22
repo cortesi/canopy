@@ -1,11 +1,11 @@
 //! Prospective key-route analysis.
 //!
 //! The analyzer walks the same route as key dispatch without running widget
-//! effects, so a caller can explain where one key would go. Every widget
-//! predicts its keys, so the analysis is exact for the current state. It is
-//! still advisory: normal routing resolves and dispatches one node at a time,
-//! because an ignored widget can change the tree, focus, or bindings before
-//! the route reaches an ancestor.
+//! effects, so a caller can explain where one key would go. Routing asks the
+//! same questions of each node, and all of them are pure reads, so the
+//! analysis is exact for the current state. It is still advisory: normal
+//! routing asks again when the key arrives, and the state can change before
+//! then.
 
 use crate::{
     NodeId,
@@ -16,7 +16,6 @@ use crate::{
     error::Result,
     input::{BindingActionKind, BindingId, BindingPhase, InputSpec, key::Key},
     path::Path,
-    widget::EventOutcome,
 };
 
 /// One prospective key-route analysis.
@@ -43,8 +42,8 @@ pub struct KeyRouteStep {
     pub path: Path,
     /// Binding selected at this node, when one exists.
     pub binding: Option<StepBinding>,
-    /// Widget prediction for the key.
-    pub widget: EventOutcome,
+    /// Whether the node's widget accepts the key.
+    pub accepts: bool,
 }
 
 /// The binding selected at one examined route node.
@@ -73,7 +72,7 @@ impl StepBinding {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RouteOutcome {
     /// A binding on the route runs: a before-widget binding, an intent
-    /// its node accepts, or an after-widget binding whose widget ignores the
+    /// its node accepts, or an after-widget binding whose widget declines the
     /// key.
     Binding(RouteWinner),
     /// A transient mode's binding runs before any widget sees the key.
@@ -142,8 +141,8 @@ impl Core {
 
     /// Explain where `key` would go if the route started at `requested`.
     ///
-    /// The walk consults the same resolver and widget predictions as key
-    /// dispatch, including transient-mode and modal admission.
+    /// The walk asks the same resolver and the same widgets as key dispatch,
+    /// including transient-mode and modal admission.
     pub(crate) fn explain_key(
         &self,
         requested: Option<NodeId>,
@@ -182,23 +181,23 @@ impl Core {
         let mut steps = Vec::new();
         let mut outcome = RouteOutcome::Unhandled;
         for (node, path) in self.route(focus) {
-            let widget = self.predict_key(node, key, focus);
+            let accepts = self.node_accepts_key(node, key, focus);
             let selected = self.select_key_binding(node, &path, key, focus);
             steps.push(KeyRouteStep {
                 node,
                 path: path.clone(),
                 binding: selected.map(StepBinding::of),
-                widget,
+                accepts,
             });
             // A before-widget binding runs whatever the widget would do; an
-            // after-widget binding runs only when the widget ignores the key.
-            if let Some(record) = selected.filter(|record| {
-                record.phase == BindingPhase::BeforeWidget || widget == EventOutcome::Ignore
-            }) {
+            // after-widget binding runs only when the widget declines the key.
+            if let Some(record) =
+                selected.filter(|record| record.phase == BindingPhase::BeforeWidget || !accepts)
+            {
                 outcome = RouteOutcome::Binding(RouteWinner::new(record, node, path));
                 break;
             }
-            if widget == EventOutcome::Handle {
+            if accepts {
                 outcome = RouteOutcome::Widget { node, path };
                 break;
             }
@@ -328,8 +327,9 @@ pub struct KeyDispatchDivergence {
     pub expected: KeyExpectation,
     /// Analysis step that was due, absent when the route ran past the analysis.
     pub analysis_step: Option<KeyRouteStep>,
-    /// Widget outcome the route actually produced, when one was observed.
-    pub actual_widget: Option<EventOutcome>,
+    /// Whether the widget at the due step accepted the key, when the route
+    /// asked it.
+    pub actual_accepts: Option<bool>,
     /// Binding the route actually resolved, when one was observed.
     pub actual_binding: Option<BindingId>,
 }

@@ -2,9 +2,9 @@
 //!
 //! After each key, the cursor and the selection must lie in the text, on
 //! char boundaries, and in visual mode on grapheme boundaries. The editor
-//! must predict how it takes each key, and a read-only editor must keep its
-//! text. At the end, undo back to the start, from whatever mode the keys
-//! left, must restore the text.
+//! must accept every key while a prefix waits, and a read-only editor must
+//! keep its text. At the end, undo back to the start, from whatever mode the
+//! keys left, must restore the text.
 //!
 //! An input is a flags byte, the text, a zero byte, and the keys, so seeds
 //! are easy to write by hand. The text and the keys decode as lossy UTF-8.
@@ -17,11 +17,11 @@
 
 use std::cell::RefCell;
 
-use canopy::{
-    Canopy, CanopyBuilder, Widget,
-    input::{Event, key},
+use canopy::{Canopy, CanopyBuilder, Widget, input::key};
+use canopy_widgets::{
+    Editor,
+    editor::{EditMode, EditorConfig, Interaction, TextPosition, ViMode},
 };
-use canopy_widgets::editor::{EditMode, Editor, EditorConfig, Interaction, TextPosition, ViMode};
 use libfuzzer_sys::fuzz_target;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -160,12 +160,14 @@ fuzz_target!(|data: &[u8]| {
                         break;
                     }
                     taken += 1;
-                    let predicted = editor.key_outcome(key, ctx);
-                    let outcome = editor.on_event(&Event::Key(key), ctx)?;
-                    assert_eq!(
-                        predicted, outcome,
-                        "the editor predicts how it takes {key:?}"
+                    let accepts = editor.accepts_key(key, ctx);
+                    assert!(
+                        accepts || !editor.prefix_waits(),
+                        "a waiting prefix takes {key:?}"
                     );
+                    if accepts {
+                        editor.on_key(key, ctx)?;
+                    }
                     check(&editor);
                     if read_only {
                         assert_eq!(editor.text(), text, "a read-only editor keeps its text");

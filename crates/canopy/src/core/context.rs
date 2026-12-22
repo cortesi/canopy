@@ -126,8 +126,8 @@ pub trait ViewContext: sealed::ViewContext {}
 impl dyn ViewContext + '_ {
     /// Return the runtime that the context reads.
     ///
-    /// Read the focus from `Self::focused_node` and not from here: a
-    /// prediction context reports a focus of its own.
+    /// Read the focus from `Self::focused_node` and not from here: a context
+    /// that answers for a route reports the focus of that route.
     pub(crate) fn core(&self) -> &Core {
         self.reborrow().core
     }
@@ -184,8 +184,8 @@ impl dyn ViewContext + '_ {
     ///
     /// This mirrors `Context::scroll_node`, including the change a
     /// cancelled pending reveal produces. It returns `None` when the node is
-    /// missing. Contextual key prediction uses this to answer for a
-    /// scrollable target without running widget effects.
+    /// missing. [`Widget::accepts_intent`](crate::Widget::accepts_intent)
+    /// uses this to answer for a scrollable target.
     pub fn scroll_outcome(&self, node: impl Into<NodeId>, op: ScrollOp) -> Option<ChangeOutcome> {
         self.core().scroll_outcome(node.into(), op)
     }
@@ -266,11 +266,12 @@ impl dyn ViewContext + '_ {
     /// reports, if any.
     ///
     /// Discovery follows the same route as key dispatch, so a key another
-    /// binding or a widget shadows is not offered. During key prediction the
-    /// route starts at the predicted focus, as `Self::focused_node` reports.
+    /// binding or a widget shadows is not offered. In a hook that answers for
+    /// the focus of a route, such as `Widget::accepts_key`, the route starts at
+    /// that focus, as `Self::focused_node` reports.
     pub fn key_for(&self, target: &BindingTarget) -> Option<Key> {
-        // A prediction context answers for its route focus, so the key it
-        // names is one that reaches the target on that route.
+        // A context with a focus of its own answers for that focus, so the key
+        // it names is one that reaches the target on that route.
         self.core()
             .key_for(self.focused_node(), target)
             .ok()
@@ -1329,8 +1330,8 @@ pub struct NodeCtx<C> {
     node_id: NodeId,
     /// Focus this context reports instead of the live focus.
     ///
-    /// Prediction uses this so a hypothetical route focus answers focus
-    /// queries as if that node held the keyboard.
+    /// Key selection uses this, so the queries of a widget on a hypothetical
+    /// route answer as if the start of that route held the keyboard.
     focus_override: Option<NodeId>,
 }
 
@@ -1352,8 +1353,8 @@ impl<C> NodeCtx<C> {
 
     /// Create a read-only context that reports `focus` as the focused node.
     ///
-    /// Contextual key prediction uses this so focus-dependent widgets answer
-    /// for the route focus rather than the live focus.
+    /// Selection asks widgets through this, so that one whose answer depends
+    /// on the focus answers for the route focus rather than the live focus.
     pub(crate) fn with_focus(core: C, node_id: NodeId, focus: NodeId) -> Self {
         Self {
             core,
@@ -1488,16 +1489,16 @@ mod tests {
         let mut core = Core::new();
         let root = core.root;
         let live = core.create_detached(Counter(0))?;
-        let predicted = core.create_detached(Counter(0))?;
-        core.set_children(root, vec![live, predicted])?;
+        let asked = core.create_detached(Counter(0))?;
+        core.set_children(root, vec![live, asked])?;
         core.focus = Some(live);
 
-        let context = CoreViewContext::with_focus(&core, predicted, predicted);
-        assert_eq!(context.focused_node(), Some(predicted));
+        let context = CoreViewContext::with_focus(&core, asked, asked);
+        assert_eq!(context.focused_node(), Some(asked));
         assert!(context.is_focused());
         assert!(context.is_on_focus_path(root));
         assert!(!context.is_on_focus_path(live));
-        assert_eq!(context.focused_within(root), Some(predicted));
+        assert_eq!(context.focused_within(root), Some(asked));
         assert_eq!(context.focused_within(live), None);
         Ok(())
     }

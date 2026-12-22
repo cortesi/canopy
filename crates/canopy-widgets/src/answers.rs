@@ -3,13 +3,12 @@
 use std::time::{Duration, Instant};
 
 use canopy::{
-    Context, EventOutcome, NodeId, NodeName, Register, Setup, ViewContext, Widget,
+    Context, NodeId, NodeName, Register, Setup, ViewContext, Widget,
     commands::{CommandCall, CommandStatus, CommandTarget},
     derive_commands,
     error::{Error, Result},
     input::{
-        BindingAction, BindingOptions, BindingPhase, BindingTier, Event, FrameworkBindingGroup,
-        InputSpec,
+        BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup, InputSpec,
         key::{Empty, Key, KeyCode},
         mouse::Mouse,
     },
@@ -338,26 +337,16 @@ impl Widget for Answers {
         Ok(self.arming.wait(ctx.now()))
     }
 
-    fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
-        let Event::Key(key) = event else {
-            return Ok(EventOutcome::Ignore);
-        };
-        match self.keyed(*key) {
-            // A key that names an answer is the row's even before the row
-            // arms, so it never reaches the view below.
-            Some(index) => {
-                self.give(ctx, index)?;
-                Ok(EventOutcome::Handle)
-            }
-            None => Ok(EventOutcome::Ignore),
-        }
+    /// A key that names an answer is the row's even before the row arms, so it
+    /// never reaches the view below.
+    fn accepts_key(&self, key: Key, _ctx: &dyn ViewContext) -> bool {
+        self.keyed(key).is_some()
     }
 
-    fn key_outcome(&self, key: Key, _ctx: &dyn ViewContext) -> EventOutcome {
-        if self.keyed(key).is_some() {
-            EventOutcome::Handle
-        } else {
-            EventOutcome::Ignore
+    fn on_key(&mut self, key: Key, ctx: &mut dyn Context) -> Result<()> {
+        match self.keyed(key) {
+            Some(index) => self.give(ctx, index),
+            None => Ok(()),
         }
     }
 

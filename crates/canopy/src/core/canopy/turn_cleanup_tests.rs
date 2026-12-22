@@ -24,11 +24,11 @@ use crate::{
     derive_commands,
     error::{Error, Result},
     geom::Size,
-    input::Event,
+    input::{Event, key::Key},
     layout::Layout,
     render::Render,
     runtime::{NodeWakeHandle, PollLifetime},
-    widget::{EventOutcome, Widget},
+    widget::Widget,
 };
 
 /// Input fixture that makes its mutation observable even when dispatch fails.
@@ -55,12 +55,13 @@ impl Widget for CleanupProbe {
         true
     }
 
-    fn on_event(&mut self, event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
-        if matches!(event, Event::Key(_)) {
-            self.mutations.fetch_add(1, Ordering::Relaxed);
-            return Err(Error::Invalid("input failed after mutation".into()));
-        }
-        Ok(EventOutcome::Ignore)
+    fn accepts_key(&self, _key: Key, _ctx: &dyn ViewContext) -> bool {
+        true
+    }
+
+    fn on_key(&mut self, _key: Key, _ctx: &mut dyn Context) -> Result<()> {
+        self.mutations.fetch_add(1, Ordering::Relaxed);
+        Err(Error::Invalid("input failed after mutation".into()))
     }
 }
 
@@ -427,12 +428,14 @@ impl Widget for PanicKey {
         true
     }
 
-    fn on_event(&mut self, event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
-        if matches!(event, Event::Key(_)) {
-            self.keys.set(self.keys.get() + 1);
-            assert!(!self.panics.replace(false), "key panic");
-        }
-        Ok(EventOutcome::Ignore)
+    fn accepts_key(&self, _key: Key, _ctx: &dyn ViewContext) -> bool {
+        true
+    }
+
+    fn on_key(&mut self, _key: Key, _ctx: &mut dyn Context) -> Result<()> {
+        self.keys.set(self.keys.get() + 1);
+        assert!(!self.panics.replace(false), "key panic");
+        Ok(())
     }
 }
 
@@ -511,19 +514,21 @@ impl Widget for ExitThenFail {
         Ok(())
     }
 
-    fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
-        if matches!(event, Event::Key(_)) {
-            self.keys.set(self.keys.get() + 1);
-            if self.stage.get() == 1 {
-                self.stage.set(0);
-                ctx.exit(3);
-                return Err(Error::Invalid("key failed".into()));
-            }
-            if self.stage.get() == 3 {
-                ctx.exit(3);
-            }
+    fn accepts_key(&self, _key: Key, _ctx: &dyn ViewContext) -> bool {
+        true
+    }
+
+    fn on_key(&mut self, _key: Key, ctx: &mut dyn Context) -> Result<()> {
+        self.keys.set(self.keys.get() + 1);
+        if self.stage.get() == 1 {
+            self.stage.set(0);
+            ctx.exit(3);
+            return Err(Error::Invalid("key failed".into()));
         }
-        Ok(EventOutcome::Ignore)
+        if self.stage.get() == 3 {
+            ctx.exit(3);
+        }
+        Ok(())
     }
 
     fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {

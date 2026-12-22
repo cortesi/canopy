@@ -33,10 +33,9 @@ pub enum RouteTraceKind {
     BeforeWidgetBinding,
     /// An intent was offered to the node, which accepted it.
     OfferIntent,
-    /// The event was offered to the node's widget, or the widget's key
-    /// prediction disagreed with its result.
+    /// The event was offered to the node's widget.
     Widget,
-    /// An after-widget binding matched after the widget ignored the event.
+    /// An after-widget binding matched after the widget declined the event.
     AfterWidgetBinding,
     /// A resolved binding ran.
     RunBinding,
@@ -211,6 +210,13 @@ impl Canopy {
         });
     }
 
+    /// Run one widget handler of a route in its own completion boundary, and
+    /// name the widget as the source of a failure.
+    fn run_handler<R>(&mut self, f: impl FnOnce(&mut Core) -> Result<R>) -> Result<R> {
+        self.enter_notice(NoticeSource::Widget)
+            .with_dispatch_boundary(|canopy| f(&mut canopy.core))
+    }
+
     /// End a route whose binding or widget handler failed.
     ///
     /// A notice-class failure is recorded and traced, and consumes the input.
@@ -235,6 +241,11 @@ impl Canopy {
     }
 
     /// Propagate a key or mouse event through one bubbling route.
+    ///
+    /// At each node a before-widget binding or an accepted intent acts first,
+    /// then the widget, then an after-widget binding. The first that acts
+    /// consumes the input. A widget takes a key only when it accepts it, and a
+    /// declined key runs nothing.
     ///
     /// `scope` carries an active script scope so Luau bindings run inside it.
     fn route_input(
@@ -341,49 +352,31 @@ impl Canopy {
                 &path,
                 format!("{event:?}"),
             );
-            let outcome = if self.core.modal_admits(id) {
-                // The prediction is read before the widget acts, for the same
-                // pre-event state. A widget that cannot be read gives none,
-                // and dispatch then reports the failure itself.
-                let predicted = match input {
-                    RoutedInput::Key(key) => self.core.node_key_outcome(id, key, route_focus).ok(),
-                    RoutedInput::Mouse(_) => None,
-                };
-                let dispatched = self
-                    .enter_notice(NoticeSource::Widget)
-                    .with_dispatch_boundary(|canopy| {
-                        canopy.core.dispatch_event_on_node(id, &event)
-                    });
-                let outcome = match dispatched {
-                    Ok(outcome) => outcome,
-                    Err(error) => return self.route_notice(error, NoticeSource::Widget, id, &path),
-                };
-                if let Some(predicted) = predicted {
-                    if predicted != outcome {
-                        self.trace_route(
-                            RouteTraceKind::Widget,
-                            Some(id),
-                            &path,
-                            format!(
-                                "key prediction mismatch: predicted {predicted:?}, actual {outcome:?}"
-                            ),
-                        );
+            let offered = match input {
+                RoutedInput::Key(key) => {
+                    let accepts = self.core.node_accepts_key(id, key, route_focus);
+                    if let Some(guard) = guard.as_deref_mut() {
+                        guard.observe_widget(accepts);
+                        if guard.tripped() {
+                            return Ok(true);
+                        }
                     }
-                    debug_assert_eq!(
-                        predicted, outcome,
-                        "key prediction mismatch at node {id:?} path {path} for {event:?}"
-                    );
+                    if accepts {
+                        self.run_handler(|core| core.dispatch_key_on_node(id, key))
+                            .map(|()| EventOutcome::Handle)
+                    } else {
+                        Ok(EventOutcome::Ignore)
+                    }
                 }
-                outcome
-            } else {
-                EventOutcome::Ignore
+                RoutedInput::Mouse(_) if self.core.modal_admits(id) => {
+                    self.run_handler(|core| core.dispatch_event_on_node(id, &event))
+                }
+                RoutedInput::Mouse(_) => Ok(EventOutcome::Ignore),
             };
-            if let Some(guard) = guard.as_deref_mut() {
-                guard.observe_widget(outcome);
-                if guard.tripped() {
-                    return Ok(true);
-                }
-            }
+            let outcome = match offered {
+                Ok(outcome) => outcome,
+                Err(error) => return self.route_notice(error, NoticeSource::Widget, id, &path),
+            };
 
             match outcome {
                 EventOutcome::Handle => {
@@ -401,7 +394,7 @@ impl Canopy {
                             RouteTraceKind::AfterWidgetBinding,
                             Some(id),
                             &path,
-                            "matched after widget ignored event",
+                            "matched after widget declined event",
                         );
                         if let Some(guard) = guard.as_deref_mut() {
                             guard.observe_binding(binding.id, BindingPhase::AfterWidget);
@@ -439,9 +432,9 @@ impl Canopy {
                         }
                         return Ok(true);
                     }
-                    // Handlers can change the tree, so the next node is read
-                    // only now. The modal owner ended the walk above, so this
-                    // is the step `Core::route` takes.
+                    // A mouse handler can change the tree, so the next node is
+                    // read only now. The modal owner ended the walk above, so
+                    // this is the step `Core::route` takes.
                     target = self.core.route_step(id);
                     path.pop();
                 }
@@ -461,9 +454,8 @@ impl Canopy {
     /// Send `key` only when its prospective route matches `expectation`.
     ///
     /// The analysis runs inside the same dispatch boundary as the route, and a
-    /// guard compares each actual step before it acts. An unexpected widget
-    /// stops the route with a structured divergence; earlier steps may already
-    /// have observed the key.
+    /// guard compares each actual step before it acts. An unexpected consumer
+    /// stops the route with a structured divergence, and does not get the key.
     pub fn send_key_checked<T>(&mut self, key: T, expectation: KeyExpectation) -> Result<()>
     where
         T: Into<key::Key>,
@@ -505,7 +497,7 @@ impl Canopy {
                 KeyDispatchDivergence {
                     expected: expectation,
                     analysis_step: explanation.steps.last().cloned(),
-                    actual_widget: None,
+                    actual_accepts: None,
                     actual_binding: None,
                 },
             )));
@@ -729,9 +721,7 @@ impl Canopy {
                 break;
             }
             let local = Event::Mouse(RoutedInput::local_mouse(&self.core, node, event));
-            let dispatched = self
-                .enter_notice(NoticeSource::Widget)
-                .with_dispatch_boundary(|canopy| canopy.core.dispatch_event_on_node(node, &local));
+            let dispatched = self.run_handler(|core| core.dispatch_event_on_node(node, &local));
             if let Err(error) = dispatched {
                 self.notice_or_fail(error, NoticeSource::Widget, Some(node))?;
             }
@@ -796,13 +786,8 @@ impl Canopy {
         input: RoutedInput,
     ) -> Result<bool> {
         let event = input.event_for_node(&self.core, node);
-        let dispatched = self
-            .enter_notice(NoticeSource::Widget)
-            .with_dispatch_boundary(|canopy| {
-                canopy
-                    .core
-                    .dispatch_intent_on_node(node, intent, &event, focus)
-            });
+        let dispatched =
+            self.run_handler(|core| core.dispatch_intent_on_node(node, intent, &event, focus));
         if let Err(error) = dispatched {
             return self.route_notice(error, NoticeSource::Widget, node, path);
         }
@@ -948,8 +933,8 @@ enum GuardEvent {
     Binding(BindingId, BindingPhase),
     /// Route offered an intent to a consumer node.
     Intent(BindingId, NodeId),
-    /// Widget returned an outcome.
-    Widget(EventOutcome),
+    /// Route asked a widget, which accepted or declined the key.
+    Widget(bool),
     /// Route ended without a handler.
     End,
 }
@@ -991,7 +976,7 @@ impl KeyRouteGuard {
                     phase: BindingPhase::AfterWidget,
                     ..
                 }) => {
-                    push(GuardEvent::Widget(step.widget));
+                    push(GuardEvent::Widget(step.accepts));
                     if explanation
                         .outcome
                         .winner()
@@ -1000,7 +985,7 @@ impl KeyRouteGuard {
                         push(GuardEvent::Binding(id, BindingPhase::AfterWidget));
                     }
                 }
-                None => push(GuardEvent::Widget(step.widget)),
+                None => push(GuardEvent::Widget(step.accepts)),
             }
         }
         // A transient explanation carries no route steps, so its outcome
@@ -1052,9 +1037,9 @@ impl KeyRouteGuard {
         self.expect(&GuardEvent::Intent(binding, node), None, Some(binding));
     }
 
-    /// Observe one widget outcome before the route acts on it.
-    fn observe_widget(&mut self, outcome: EventOutcome) {
-        self.expect(&GuardEvent::Widget(outcome), Some(outcome), None);
+    /// Observe one widget's answer before it gets the key.
+    fn observe_widget(&mut self, accepts: bool) {
+        self.expect(&GuardEvent::Widget(accepts), Some(accepts), None);
     }
 
     /// Observe the route ending without a handler.
@@ -1073,7 +1058,7 @@ impl KeyRouteGuard {
     fn expect(
         &mut self,
         actual: &GuardEvent,
-        actual_widget: Option<EventOutcome>,
+        actual_accepts: Option<bool>,
         actual_binding: Option<BindingId>,
     ) {
         if self.tripped() {
@@ -1087,13 +1072,13 @@ impl KeyRouteGuard {
             self.index += 1;
             return;
         }
-        self.record_divergence(actual_widget, actual_binding);
+        self.record_divergence(actual_accepts, actual_binding);
     }
 
     /// Record the first divergence at the next expected analysis step.
     fn record_divergence(
         &mut self,
-        actual_widget: Option<EventOutcome>,
+        actual_accepts: Option<bool>,
         actual_binding: Option<BindingId>,
     ) {
         let step = self
@@ -1104,7 +1089,7 @@ impl KeyRouteGuard {
         self.divergence = Some(KeyDispatchDivergence {
             expected: self.expected,
             analysis_step: step,
-            actual_widget,
+            actual_accepts,
             actual_binding,
         });
     }
@@ -1135,18 +1120,18 @@ mod guard_tests {
     }
 
     #[test]
-    fn a_widget_divergence_records_the_actual_outcome() -> Result<()> {
+    fn a_widget_divergence_records_the_actual_answer() -> Result<()> {
         let canopy = super::super::CanopyBuilder::new().build()?;
         let explanation = canopy.core.explain_key(None, 'x'.into())?;
         let mut guard = KeyRouteGuard::new(&explanation, KeyExpectation::Unhandled);
         let step = explanation.steps.first().expect("root step");
 
         guard.observe_node(step.node);
-        guard.observe_widget(EventOutcome::Handle);
+        guard.observe_widget(true);
 
         let divergence = guard.divergence.expect("widget divergence");
         assert_eq!(divergence.analysis_step, Some(step.clone()));
-        assert_eq!(divergence.actual_widget, Some(EventOutcome::Handle));
+        assert_eq!(divergence.actual_accepts, Some(true));
         assert_eq!(divergence.actual_binding, None);
         Ok(())
     }
@@ -1166,12 +1151,12 @@ mod guard_tests {
         let step = explanation.steps.first().expect("root step");
 
         guard.observe_node(step.node);
-        guard.observe_widget(EventOutcome::Ignore);
+        guard.observe_widget(false);
         guard.observe_binding(actual, BindingPhase::AfterWidget);
 
         let divergence = guard.divergence.expect("binding divergence");
         assert_eq!(divergence.analysis_step, Some(step.clone()));
-        assert_eq!(divergence.actual_widget, None);
+        assert_eq!(divergence.actual_accepts, None);
         assert_eq!(divergence.actual_binding, Some(actual));
         Ok(())
     }

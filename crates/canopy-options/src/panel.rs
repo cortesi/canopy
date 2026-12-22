@@ -4,12 +4,12 @@
 use std::{rc::Rc, result::Result as StdResult};
 
 use canopy::{
-    Context, EventOutcome, Mount, NodeId, NodeName, Setup, TypedId, ViewContext, Widget,
+    Context, Mount, NodeId, NodeName, Setup, TypedId, ViewContext, Widget,
     error::Result,
     geom::{Line, Rect, Size},
     input::{
-        BindingAction, BindingOptions, BindingTier, Event, FrameworkBindingGroup, Intent,
-        IntentName, IntentSpec, NavIntent,
+        BindingAction, BindingOptions, BindingTier, FrameworkBindingGroup, Intent, IntentName,
+        IntentSpec, NavIntent,
         key::{Key, KeyCode},
     },
     layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement},
@@ -867,19 +867,20 @@ impl PanelBody {
         }
     }
 
-    /// Return whether the panel takes `key` itself: an accelerator as it
-    /// browses, or a character of an edit. Its bindings take every other key.
-    fn handles(&self, key: Key) -> bool {
+    /// Return the character of a `key` that the panel takes itself: an
+    /// accelerator as it browses, or a character of an edit. Its bindings take
+    /// every other key.
+    fn typed(&self, key: Key) -> Option<char> {
         let key = key.normalize();
         let KeyCode::Char(c) = key.key else {
-            return false;
+            return None;
         };
         if key.mods.ctrl || key.mods.alt {
-            return false;
+            return None;
         }
         match &self.mode {
-            Mode::Browse => self.accelerator(c).is_some(),
-            Mode::Edit(_) => true,
+            Mode::Browse => self.accelerator(c).map(|_| c),
+            Mode::Edit(_) => Some(c),
         }
     }
 
@@ -1517,26 +1518,16 @@ impl Widget for PanelBody {
         true
     }
 
-    fn key_outcome(&self, key: Key, _context: &dyn ViewContext) -> EventOutcome {
-        if self.handles(key) {
-            EventOutcome::Handle
-        } else {
-            EventOutcome::Ignore
-        }
+    fn accepts_key(&self, key: Key, _context: &dyn ViewContext) -> bool {
+        self.typed(key).is_some()
     }
 
-    fn on_event(&mut self, event: &Event, context: &mut dyn Context) -> Result<EventOutcome> {
-        let Event::Key(key) = event else {
-            return Ok(EventOutcome::Ignore);
-        };
-        if !self.handles(*key) {
-            return Ok(EventOutcome::Ignore);
-        }
-        if let KeyCode::Char(c) = key.normalize().key {
+    fn on_key(&mut self, key: Key, context: &mut dyn Context) -> Result<()> {
+        if let Some(c) = self.typed(key) {
             self.type_char(context, c)?;
+            self.move_by(0);
         }
-        self.move_by(0);
-        Ok(EventOutcome::Handle)
+        Ok(())
     }
 
     fn accepts_intent(&self, intent: Intent, _context: &dyn ViewContext) -> bool {

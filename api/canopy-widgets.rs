@@ -1636,6 +1636,13 @@ impl Editor {
     /// counts a string the same way.
     pub fn position_of_offset(&self, offset: usize) -> TextPosition;
 
+    /// Return whether a vi prefix, such as the `f` of `fx`, waits for its
+    /// next key.
+    ///
+    /// The editor then accepts every key. A widget that wraps an editor and
+    /// keeps some keys from it leaves them to the editor while this holds.
+    pub fn prefix_waits(&self) -> bool;
+
     /// Prepare text and wrapping without a mounted editor or UI context.
     pub fn prepare_view(
         text: impl Into<String>,

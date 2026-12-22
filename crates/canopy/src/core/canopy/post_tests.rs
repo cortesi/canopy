@@ -112,21 +112,21 @@ impl Widget for Notifier {
     }
 
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
-        let pressed = match event {
-            Event::Key(_) => true,
-            Event::Mouse(m) => m.action == mouse::Action::Down,
-            _ => false,
-        };
-        if !pressed {
-            return Ok(EventOutcome::Ignore);
+        let pressed = matches!(event, Event::Mouse(m) if m.action == mouse::Action::Down);
+        if pressed {
+            let acts = self.acts.clone();
+            run(&acts, ctx)?;
         }
-        let acts = self.acts.clone();
-        run(&acts, ctx)?;
-        Ok(EventOutcome::Handle)
+        Ok(EventOutcome::from_handled(pressed))
     }
 
-    fn key_outcome(&self, _key: key::Key, _ctx: &dyn ViewContext) -> EventOutcome {
-        EventOutcome::Handle
+    fn accepts_key(&self, _key: key::Key, _ctx: &dyn ViewContext) -> bool {
+        true
+    }
+
+    fn on_key(&mut self, _key: key::Key, ctx: &mut dyn Context) -> Result<()> {
+        let acts = self.acts.clone();
+        run(&acts, ctx)
     }
 
     fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {

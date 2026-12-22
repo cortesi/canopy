@@ -2019,6 +2019,41 @@ fn parse_failure_keeps_outgoing_view_and_explicit_source_recovers_accepted_bytes
 }
 
 #[test]
+fn a_focused_reader_forwards_the_keys_that_its_source_accepts() {
+    for (view, forwards) in [(ViewType::Source, true), (ViewType::Rendered, false)] {
+        let (mut harness, manual) = fixture("one two\n", view, false, false, false);
+        settle(&mut harness, &manual);
+        harness
+            .with_root_widget_context(|reader: &mut Markdown, ctx| {
+                // Focus the reader itself, and not its surface.
+                ctx.set_focus(ctx.node_id())?;
+                assert_eq!(reader.accepts_key('w'.into(), ctx), forwards, "{view:?}");
+                assert!(!reader.accepts_key('n'.into(), ctx), "{view:?}");
+                Ok(())
+            })
+            .unwrap();
+        harness.key('w').unwrap();
+        harness
+            .with_root_widget_context(|reader: &mut Markdown, ctx| {
+                if forwards {
+                    let source = reader.navigation_node().unwrap();
+                    ctx.with_widget(source, |source: &MarkdownSource| {
+                        assert_eq!(source.cursor().column, 4);
+                        Ok(())
+                    })?;
+                }
+                ctx.set_focus(reader.navigation_node().unwrap())?;
+                assert!(
+                    !reader.accepts_key('w'.into(), ctx),
+                    "the focused surface takes its own keys"
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
+}
+
+#[test]
 fn source_selection_pauses_follow_and_survives_independently_of_rendered_selection() {
     let text = long_document();
     let (mut harness, manual) = fixture(&text, ViewType::Source, true, false, false);

@@ -126,6 +126,21 @@ pub trait Widget: Any {
     /// answers follow the route focus the caller is asking about.
     fn accepts_intent(&self, _intent: Intent, _ctx: &dyn ViewContext) -> bool {}
 
+    /// Return whether this widget consumes `key` now.
+    ///
+    /// This is a pure read: routing, key help, and key explanation all ask it.
+    /// The route runs [`Widget::on_key`] after an accept, and the key is then
+    /// consumed. A declined key changes nothing here, and goes to the
+    /// after-widget bindings and then to the parent. The default declines
+    /// every key.
+    ///
+    /// `ctx` is a read-only view bound to this widget's node. Its focus
+    /// answers follow the route focus the caller is asking about, which can
+    /// differ from the live focus. Routing asks about the raw key of the
+    /// event, and discovery about the canonical key of a binding, so the two
+    /// differ for a widget that tells such keys apart.
+    fn accepts_key(&self, _key: Key, _ctx: &dyn ViewContext) -> bool {}
+
     /// Canvas size in content coordinates (for scrolling).
     ///
     /// `content` is this node's content size (outer minus padding).
@@ -143,23 +158,6 @@ pub trait Widget: Any {
     /// it.
     fn focus_target(&self, _ctx: &dyn ViewContext) -> Option<NodeId> {}
 
-    /// Predict this widget's result for `key` without changing any state.
-    ///
-    /// `ctx` is a read-only view bound to this widget's node. Its focus
-    /// answers follow the route focus the caller is asking about, which can
-    /// differ from the live focus.
-    ///
-    /// The prediction must equal the next routed
-    /// `on_event(Event::Key(key), ...)` result for the same pre-event state.
-    /// The default, [`EventOutcome::Ignore`], is right for a widget that
-    /// handles no keys; a widget that consumes keys in `on_event` must
-    /// predict them here. Dispatch passes the raw event key and checks the
-    /// prediction against the actual result: a mismatch records a route trace
-    /// entry and fails a debug assertion. Discovery probes the canonical
-    /// binding key instead, so a prediction is exact for the raw key and
-    /// best-effort for a canonical probe.
-    fn key_outcome(&self, _key: Key, _ctx: &dyn ViewContext) -> EventOutcome {}
-
     /// Layout configuration for this widget.
     fn layout(&self) -> Layout {}
 
@@ -172,7 +170,10 @@ pub trait Widget: Any {
     /// that the widget's type registered, under any name.
     fn name(&self) -> NodeName {}
 
-    /// Handle events.
+    /// Handle a mouse, paste, or focus event.
+    ///
+    /// This never gets [`Event::Key`]: a key goes to [`Widget::accepts_key`]
+    /// and [`Widget::on_key`].
     fn on_event(
         &mut self,
         _event: &Event,
@@ -187,6 +188,12 @@ pub trait Widget: Any {
     /// directly: a widget with nothing to do for the intent does nothing, and
     /// that is no error.
     fn on_intent(&mut self, _intent: Intent, _ctx: &mut dyn Context) -> crate::error::Result<()> {}
+
+    /// Act on a key that [`Widget::accepts_key`] just accepted.
+    ///
+    /// The key is consumed, also when this fails. A widget that forwards keys
+    /// to another widget asks that widget's `accepts_key` first.
+    fn on_key(&mut self, _key: Key, _ctx: &mut dyn Context) -> crate::error::Result<()> {}
 
     /// Called when the widget is mounted in the tree, before its first render.
     ///
@@ -408,9 +415,10 @@ impl Canopy {
 
     /// Explain where `key` would go for a node or the current focus.
     ///
-    /// The result is advisory: it predicts the route from the same resolver
-    /// and widget predictions as dispatch, but routing still acts one node at
-    /// a time. Use [`Canopy::route_trace`] for what actually happened.
+    /// The result is exact for the current state, because dispatch asks the
+    /// same resolver and the same widgets. It is advisory: dispatch asks them
+    /// again, and the state can change first. Use [`Canopy::route_trace`] for
+    /// what actually happened.
     pub fn explain_key(
         &self,
         focus: Option<NodeId>,
@@ -535,9 +543,8 @@ impl Canopy {
     /// Send `key` only when its prospective route matches `expectation`.
     ///
     /// The analysis runs inside the same dispatch boundary as the route, and a
-    /// guard compares each actual step before it acts. An unexpected widget
-    /// stops the route with a structured divergence; earlier steps may already
-    /// have observed the key.
+    /// guard compares each actual step before it acts. An unexpected consumer
+    /// stops the route with a structured divergence, and does not get the key.
     pub fn send_key_checked<T>(
         &mut self,
         key: T,
@@ -659,6 +666,12 @@ pub enum EventOutcome {
     Handle,
     /// The event was not handled and will bubble up the tree.
     Ignore,
+}
+
+impl EventOutcome {
+    /// Return [`Handle`](Self::Handle) when `handled`, or else
+    /// [`Ignore`](Self::Ignore).
+    pub const fn from_handled(handled: bool) -> Self;
 }
 
 /// What a widget builds when it mounts, held with what it builds it from.
@@ -2099,7 +2112,7 @@ pub mod input {
     /// The snapshot answers what one context would do with an input, not what the
     /// next event will do. A route is only hypothetical here: hit testing and mouse
     /// capture pick the real mouse target. Key discovery asks each widget along the
-    /// route through [`crate::Widget::key_outcome`], so a key a widget consumes
+    /// route through [`crate::Widget::accepts_key`], so a key a widget consumes
     /// hides the after-widget bindings it would shadow.
     #[derive(Clone, Debug)]
     pub struct BindingSnapshot {
@@ -2287,8 +2300,9 @@ pub mod input {
         pub expected: KeyExpectation,
         /// Analysis step that was due, absent when the route ran past the analysis.
         pub analysis_step: Option<KeyRouteStep>,
-        /// Widget outcome the route actually produced, when one was observed.
-        pub actual_widget: Option<EventOutcome>,
+        /// Whether the widget at the due step accepted the key, when the route
+        /// asked it.
+        pub actual_accepts: Option<bool>,
         /// Binding the route actually resolved, when one was observed.
         pub actual_binding: Option<BindingId>,
     }
@@ -2332,8 +2346,8 @@ pub mod input {
         pub path: Path,
         /// Binding selected at this node, when one exists.
         pub binding: Option<StepBinding>,
-        /// Widget prediction for the key.
-        pub widget: EventOutcome,
+        /// Whether the node's widget accepts the key.
+        pub accepts: bool,
     }
 
     /// Bindings admitted within a modal's route to its owner.
@@ -2480,7 +2494,7 @@ pub mod input {
     #[derive(Clone, Debug, Eq, PartialEq)]
     pub enum RouteOutcome {
         /// A binding on the route runs: a before-widget binding, an intent
-        /// its node accepts, or an after-widget binding whose widget ignores the
+        /// its node accepts, or an after-widget binding whose widget declines the
         /// key.
         Binding(RouteWinner),
         /// A transient mode's binding runs before any widget sees the key.
@@ -2526,10 +2540,9 @@ pub mod input {
         BeforeWidgetBinding,
         /// An intent was offered to the node, which accepted it.
         OfferIntent,
-        /// The event was offered to the node's widget, or the widget's key
-        /// prediction disagreed with its result.
+        /// The event was offered to the node's widget.
         Widget,
-        /// An after-widget binding matched after the widget ignored the event.
+        /// An after-widget binding matched after the widget declined the event.
         AfterWidgetBinding,
         /// A resolved binding ran.
         RunBinding,

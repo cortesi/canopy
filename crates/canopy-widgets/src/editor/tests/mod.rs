@@ -8,10 +8,10 @@ use std::{
 };
 
 use canopy::{
-    CanopyBuilder, Context, EventOutcome, NodeName, Register, Setup, Widget, buf, derive_commands,
+    CanopyBuilder, Context, NodeName, Register, Setup, Widget, buf, derive_commands,
     error::Result,
     geom::{Point, PointI32, Rect, Size},
-    input::{Event, key, mouse},
+    input::{key, mouse},
     layout::{Edges, Layout, ScrollAxis, ScrollMark, ScrollOp},
     style::{AttrSet, Color, Paint, PartialStyle, Style, effects, themes},
     testing::{ManualClock, harness::Harness},
@@ -241,36 +241,24 @@ const CAPTURE_KEYS: &[&str] = &[
     "alt-x",
 ];
 
-/// Assert that `key_outcome` agrees with `on_event` after `setup` keys run.
-fn assert_capture_matches(mode: EditMode, read_only: bool, setup: &[&str]) {
-    let mut app = CanopyBuilder::new()
-        .build()
-        .expect("an empty application builds");
-    for spec in CAPTURE_KEYS {
-        let config = EditorConfig::new()
-            .with_mode(mode)
-            .with_interaction(if read_only {
-                Interaction::View
-            } else {
-                Interaction::Edit
-            });
-        let mut editor = Editor::new("alpha\nbeta", config);
-        let probe = key::Key::parse_spec(spec).expect("valid key spec");
-        let (predicted, outcome) = app
-            .with_root_context(|ctx| {
-                for prefix in setup {
-                    let prefix = key::Key::parse_spec(prefix).expect("valid key spec");
-                    editor.on_event(&Event::Key(prefix), ctx)?;
-                }
-                let predicted = editor.key_outcome(probe, ctx);
-                Ok((predicted, editor.on_event(&Event::Key(probe), ctx)?))
+/// Return the keys of [`CAPTURE_KEYS`] that an editor accepts after the keys of
+/// `setup`.
+fn accepted_keys(mode: EditMode, interaction: Interaction, setup: &str) -> Vec<&'static str> {
+    let config = EditorConfig::new()
+        .with_mode(mode)
+        .with_interaction(interaction);
+    let mut editor = Editor::new("alpha\nbeta", config);
+    keys::drive(&mut editor, setup);
+    keys::in_root(|ctx| {
+        Ok(CAPTURE_KEYS
+            .iter()
+            .copied()
+            .filter(|spec| {
+                let key = key::Key::parse_spec(spec).expect("valid key spec");
+                editor.accepts_key(key, ctx)
             })
-            .expect("editor events");
-        assert_eq!(
-            predicted, outcome,
-            "{mode:?} mode, read_only {read_only}, after {setup:?}, key {spec}"
-        );
-    }
+            .collect())
+    })
 }
 
 #[test]
@@ -294,19 +282,42 @@ fn byte_offsets_place_the_cursor() {
 }
 
 #[test]
-fn key_capture_matches_event_handling_in_every_mode() {
-    assert_capture_matches(EditMode::Text, false, &[]);
-    assert_capture_matches(EditMode::Text, true, &[]);
-    assert_capture_matches(EditMode::Vi, false, &[]);
-    assert_capture_matches(EditMode::Vi, false, &["i"]);
-    assert_capture_matches(EditMode::Vi, false, &["v"]);
-    assert_capture_matches(EditMode::Vi, false, &["/"]);
-    assert_capture_matches(EditMode::Vi, false, &["g"]);
-    assert_capture_matches(EditMode::Vi, false, &["d"]);
-    assert_capture_matches(EditMode::Vi, false, &["c"]);
-    assert_capture_matches(EditMode::Vi, false, &["y"]);
-    assert_capture_matches(EditMode::Vi, false, &["v", "g"]);
-    assert_capture_matches(EditMode::Vi, true, &["i"]);
+fn each_mode_accepts_its_own_keys() {
+    let (text, vi) = (EditMode::Text, EditMode::Vi);
+    let (edit, view) = (Interaction::Edit, Interaction::View);
+    let arrows = "left right up down";
+    let chars = "a q z i d h G x y p P $ ? 2";
+    for (mode, interaction, setup, expected) in [
+        (
+            text,
+            edit,
+            "",
+            format!("{chars} enter backspace delete {arrows} home end"),
+        ),
+        (text, view, "", format!("{arrows} home end")),
+        (
+            vi,
+            edit,
+            "",
+            format!("a i d h G x y p P $ ? {arrows} ctrl-r"),
+        ),
+        (vi, view, "", format!("h G y $ ? {arrows}")),
+        (
+            vi,
+            edit,
+            "i",
+            format!("{chars} esc enter backspace delete {arrows}"),
+        ),
+        (vi, edit, "v", format!("a i d h G x y $ ? esc {arrows}")),
+        (vi, view, "v", format!("a i h G y $ ? esc {arrows}")),
+        (vi, edit, "/", format!("{chars} esc enter backspace")),
+    ] {
+        assert_eq!(
+            accepted_keys(mode, interaction, setup),
+            expected.split(' ').collect::<Vec<_>>(),
+            "{mode:?} mode, {interaction:?}, after {setup:?}"
+        );
+    }
 }
 
 #[test]
@@ -316,21 +327,20 @@ fn a_waiting_prefix_takes_every_key() {
     let normal = ["d", "dg", "di", "df", "g", "f", "r"];
     let visual = ["vg", "vf", "vr", "vi"];
     for prefix in normal.into_iter().chain(visual) {
-        for spec in CAPTURE_KEYS {
-            let probe = key::Key::parse_spec(spec).expect("valid key spec");
-            let mut editor = Editor::new("alpha", EditorConfig::new().with_mode(EditMode::Vi));
-            keys::drive(&mut editor, prefix);
-            let predicted = keys::in_root(|ctx| Ok(editor.key_outcome(probe, ctx)));
-            assert_eq!(predicted, EventOutcome::Handle, "{spec} after {prefix}");
-        }
+        assert_eq!(
+            accepted_keys(EditMode::Vi, Interaction::Edit, prefix),
+            CAPTURE_KEYS,
+            "after {prefix}"
+        );
         // A key that completes nothing ends the prefix, and does nothing else.
         for spec in ["ctrl-s", "alt-x", "f1", "pagedown", "tab", "esc"] {
             let probe = key::Key::parse_spec(spec).expect("valid key spec");
             let mut editor = Editor::new("alpha", EditorConfig::new().with_mode(EditMode::Vi));
             keys::drive(&mut editor, prefix);
             let mode = editor.vi_mode();
-            keys::in_root(|ctx| editor.on_event(&Event::Key(probe), ctx));
-            assert_eq!(editor.vi.pending, None, "{spec} after {prefix}");
+            assert!(editor.prefix_waits(), "after {prefix}");
+            keys::in_root(|ctx| editor.on_key(probe, ctx));
+            assert!(!editor.prefix_waits(), "{spec} after {prefix}");
             assert_eq!(editor.vi_mode(), mode, "{spec} after {prefix}");
             assert_eq!(editor.text(), "alpha", "{spec} after {prefix}");
             assert_eq!(
@@ -349,8 +359,8 @@ fn a_prefix_that_outlives_its_editable_text_still_takes_its_key() {
         let mut editor = Editor::new("alpha", config.clone());
         keys::drive(&mut editor, prefix);
         editor.set_config(config.with_interaction(Interaction::View));
-        let predicted = keys::in_root(|ctx| Ok(editor.key_outcome('w'.into(), ctx)));
-        assert_eq!(predicted, EventOutcome::Handle, "{prefix}");
+        let accepts = keys::in_root(|ctx| Ok(editor.accepts_key('w'.into(), ctx)));
+        assert!(accepts, "{prefix}");
         keys::drive(&mut editor, "w");
         assert_eq!(editor.vi.pending, None, "{prefix}");
         assert_eq!(editor.text(), "alpha", "{prefix}");

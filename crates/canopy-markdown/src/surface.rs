@@ -1259,11 +1259,7 @@ impl RenderedSurface {
         if let Some(delta) = event.action.scroll_delta() {
             let before = ctx.view().scroll;
             self.scroll(ctx, ScrollOp::By(delta.x, delta.y))?;
-            return Ok(if before != ctx.view().scroll {
-                EventOutcome::Handle
-            } else {
-                EventOutcome::Ignore
-            });
+            return Ok(EventOutcome::from_handled(before != ctx.view().scroll));
         }
         if event.button != mouse::Button::Left {
             return Ok(EventOutcome::Ignore);
@@ -1273,11 +1269,7 @@ impl RenderedSurface {
             let handled = state.press.take().is_some();
             ctx.release_mouse()?;
             state.notify()?;
-            return Ok(if handled {
-                EventOutcome::Handle
-            } else {
-                EventOutcome::Ignore
-            });
+            return Ok(EventOutcome::from_handled(handled));
         }
         if !matches!(event.action, mouse::Action::Down | mouse::Action::Drag) {
             return Ok(EventOutcome::Ignore);
@@ -1316,11 +1308,7 @@ impl RenderedSurface {
                 marked = true;
             }
         }
-        let ignore = if marked {
-            EventOutcome::Handle
-        } else {
-            EventOutcome::Ignore
-        };
+        let ignore = EventOutcome::from_handled(marked);
         let Some(hit) = point.and_then(|point| presentation.hit(point)) else {
             return Ok(ignore);
         };

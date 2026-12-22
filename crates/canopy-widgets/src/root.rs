@@ -674,7 +674,7 @@ mod tests {
         commands::{CommandNode, CommandSpec, CommandStatus},
         error::Result,
         geom::{Line, Point, Size},
-        input::{BindingSnapshot, BindingTier, Event},
+        input::{BindingSnapshot, BindingTier, Event, key},
         layout::Layout,
         render::{Cell, NopBackend, Render},
         testing::harness::Harness,
@@ -714,6 +714,7 @@ mod tests {
         }
     }
 
+    /// Focusable leaf that accepts the `Q` key.
     struct FocusLeaf {
         name: &'static str,
     }
@@ -736,10 +737,19 @@ mod tests {
         }
 
         fn on_event(&mut self, event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
-            if matches!(event, Event::Key(_) | Event::Mouse(_)) {
+            if matches!(event, Event::Mouse(_)) {
                 APP_EVENTS.with(|count| count.set(count.get() + 1));
             }
             Ok(EventOutcome::Ignore)
+        }
+
+        fn accepts_key(&self, key: key::Key, _ctx: &dyn ViewContext) -> bool {
+            key == 'Q'
+        }
+
+        fn on_key(&mut self, _key: key::Key, _ctx: &mut dyn Context) -> Result<()> {
+            APP_EVENTS.with(|count| count.set(count.get() + 1));
+            Ok(())
         }
 
         fn name(&self) -> NodeName {
@@ -1190,6 +1200,7 @@ mod tests {
         canopy.render(&mut backend)?;
         assert!(!canopy.with_context(left, |context| Ok(context.has_mouse_capture()))?);
         send_key(&mut canopy, "x")?;
+        send_key(&mut canopy, "Q")?;
         let list = binding_list_id(&canopy);
         let view =
             canopy.with_root_view(|context| context.view_of(list).expect("binding-list view"));
@@ -1206,6 +1217,7 @@ mod tests {
         send_key(&mut canopy, "ctrl-g")?;
         send_key(&mut canopy, "x")?;
         assert_eq!(canopy.mode(), "leaked");
+        send_key(&mut canopy, "Q")?;
         assert_eq!(APP_EVENTS.with(LocalCell::get), 1);
         Ok(())
     }

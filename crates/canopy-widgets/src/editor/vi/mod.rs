@@ -10,7 +10,7 @@ mod visual;
 use std::mem;
 
 use canopy::{
-    Context, EventOutcome,
+    Context,
     input::{Event, key},
 };
 use motion::{FindKind, FindSpec};
@@ -796,32 +796,24 @@ impl Editor {
         })
     }
 
-    /// Handle events in vi mode.
-    pub(super) fn handle_vi_event(&mut self, event: &Event, ctx: &mut dyn Context) -> EventOutcome {
-        let Event::Key(key) = event else {
-            if self.prompt.is_none()
-                && self.vi.mode() == ViMode::Insert
-                && let Event::Paste(content) = event
-            {
-                self.insert_key(InsertKey::Text(content.clone()));
-                self.ensure_cursor_visible(ctx);
-                return EventOutcome::Handle;
-            }
-            // Only a key completes a prefix.
-            self.vi.pending = None;
-            return EventOutcome::Ignore;
-        };
-        match self.vi_command(*key) {
-            Some(command) => {
-                self.execute_vi_command(command, ctx);
-                EventOutcome::Handle
-            }
-            None => EventOutcome::Ignore,
+    /// Handle an event that is not a key in vi mode, and return whether the
+    /// editor took it.
+    pub(super) fn handle_vi_event(&mut self, event: &Event, ctx: &mut dyn Context) -> bool {
+        if self.prompt.is_none()
+            && self.vi.mode() == ViMode::Insert
+            && let Event::Paste(content) = event
+        {
+            self.insert_key(InsertKey::Text(content.clone()));
+            self.ensure_cursor_visible(ctx);
+            return true;
         }
+        // Only a key completes a prefix.
+        self.vi.pending = None;
+        false
     }
 
     /// Run one classified vi command.
-    fn execute_vi_command(&mut self, command: ViCommand, ctx: &mut dyn Context) {
+    pub(super) fn execute_vi_command(&mut self, command: ViCommand, ctx: &mut dyn Context) {
         match command {
             ViCommand::Prompt(command) => self.execute_prompt(command, ctx),
             ViCommand::Insert(command) => self.execute_insert(command, ctx),

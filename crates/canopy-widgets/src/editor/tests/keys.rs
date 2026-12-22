@@ -77,11 +77,14 @@ pub(super) fn step(token: &str) -> Step {
     })
 }
 
-/// Run one step on `editor`.
+/// Run one step on `editor`. A key that the editor declines does nothing, as
+/// when the route offers it.
 pub(super) fn run_step(editor: &mut Editor, step: Step, ctx: &mut dyn Context) -> Result<()> {
     match step {
         Step::Key(key) => {
-            editor.on_event(&Event::Key(key), ctx)?;
+            if editor.accepts_key(key, ctx) {
+                editor.on_key(key, ctx)?;
+            }
         }
         Step::Undo => editor.undo(ctx),
         Step::Redo => editor.redo(ctx),

@@ -31,16 +31,21 @@ mod tests {
             render.text("text", Line::new(0, 0, 8), &self.text)
         }
 
+        fn accepts_key(&self, key: key::Key, _ctx: &dyn ViewContext) -> bool {
+            key == 'f'
+        }
+
+        fn on_key(&mut self, _key: key::Key, _ctx: &mut dyn Context) -> Result<()> {
+            self.text = "failed".into();
+            Err(Error::Invalid("input failed".into()))
+        }
+
         fn on_event(&mut self, event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
-            if matches!(event, Event::Key(key) if *key == 'f') {
-                self.text = "failed".into();
-                Err(Error::Invalid("input failed".into()))
-            } else if matches!(event, Event::FocusGained) {
+            let gained = matches!(event, Event::FocusGained);
+            if gained {
                 self.text = "gained".into();
-                Ok(EventOutcome::Handle)
-            } else {
-                Ok(EventOutcome::Ignore)
             }
+            Ok(EventOutcome::from_handled(gained))
         }
     }
 
@@ -280,26 +285,17 @@ mod tests {
             Ok(())
         }
 
-        fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
-            let Event::Key(pressed) = event else {
-                return Ok(EventOutcome::Ignore);
-            };
-            if *pressed == 'h' {
-                ctx.set_hidden(self.top.expect("mounted"), true)?;
-            } else if *pressed == 'c' {
-                self.keys += 1;
-            } else {
-                return Ok(EventOutcome::Ignore);
-            }
-            Ok(EventOutcome::Handle)
+        fn accepts_key(&self, key: key::Key, _ctx: &dyn ViewContext) -> bool {
+            key == 'h' || key == 'c'
         }
 
-        fn key_outcome(&self, key: key::Key, _ctx: &dyn ViewContext) -> EventOutcome {
-            if key == 'h' || key == 'c' {
-                EventOutcome::Handle
+        fn on_key(&mut self, key: key::Key, ctx: &mut dyn Context) -> Result<()> {
+            if key == 'h' {
+                ctx.set_hidden(self.top.expect("mounted"), true)?;
             } else {
-                EventOutcome::Ignore
+                self.keys += 1;
             }
+            Ok(())
         }
     }
 

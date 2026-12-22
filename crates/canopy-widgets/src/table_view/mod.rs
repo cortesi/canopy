@@ -1016,21 +1016,15 @@ impl Widget for TableView {
         }
         Ok(())
     }
-    fn key_outcome(&self, key: Key, _ctx: &dyn ViewContext) -> EventOutcome {
-        if self.prompt_takes(key) {
-            EventOutcome::Handle
-        } else {
-            EventOutcome::Ignore
-        }
+    /// Only the open coordinate prompt reads raw keys. The other keys of the
+    /// table are bindings and navigation intents.
+    fn accepts_key(&self, key: Key, _ctx: &dyn ViewContext) -> bool {
+        self.prompt_takes(key)
+    }
+    fn on_key(&mut self, key: Key, ctx: &mut dyn Context) -> Result<()> {
+        self.prompt_key(ctx, key)
     }
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
-        if let Event::Key(key) = event {
-            if self.prompt_takes(*key) {
-                self.prompt_key(ctx, *key)?;
-                return Ok(EventOutcome::Handle);
-            }
-            return Ok(EventOutcome::Ignore);
-        }
         let Event::Mouse(mouse) = event else {
             return Ok(EventOutcome::Ignore);
         };

@@ -859,6 +859,12 @@ impl MarkdownSource {
             .set((width != self.width).then_some(width));
     }
 
+    /// Return whether `key` is the Escape that ends a selection. An Escape
+    /// that a prefix waits for only cancels the prefix, as in the editor.
+    fn ends_selection(&self, key: key::Key) -> bool {
+        key.key == key::KeyCode::Esc && !self.editor.prefix_waits()
+    }
+
     /// Whether Escape must end a selection before reaching the host.
     fn selection_active(&self) -> bool {
         self.editor.selection_drag_active()
@@ -892,30 +898,7 @@ impl Widget for MarkdownSource {
         self.editor.render(render, ctx)
     }
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> UiResult<EventOutcome> {
-        if let Event::Key(key) = event {
-            if key.key == key::KeyCode::Esc {
-                let selected = self.selection_active();
-                if selected {
-                    self.cancel_drag(ctx)?;
-                    self.editor.set_vi_mode(ViMode::Normal);
-                    self.editor
-                        .set_selection(Selection::caret(self.editor.cursor()));
-                    self.retained_selection = None;
-                }
-                return Ok(if selected {
-                    EventOutcome::Handle
-                } else {
-                    EventOutcome::Ignore
-                });
-            }
-            if host_search_or_copy(*key) {
-                return Ok(EventOutcome::Ignore);
-            }
-        }
         let outcome = self.editor.on_event(event, ctx)?;
-        if matches!(event, Event::Key(_)) && outcome == EventOutcome::Handle {
-            self.retained_selection = None;
-        }
         if let Event::Mouse(mouse) = event
             && mouse.button == mouse::Button::Left
         {
@@ -931,18 +914,24 @@ impl Widget for MarkdownSource {
         }
         Ok(outcome)
     }
-    fn key_outcome(&self, key: key::Key, ctx: &dyn ViewContext) -> EventOutcome {
-        if key.key == key::KeyCode::Esc {
-            return if self.selection_active() {
-                EventOutcome::Handle
-            } else {
-                EventOutcome::Ignore
-            };
+    fn accepts_key(&self, key: key::Key, ctx: &dyn ViewContext) -> bool {
+        if self.ends_selection(key) {
+            return self.selection_active();
         }
-        if host_search_or_copy(key) {
-            return EventOutcome::Ignore;
+        // The key that a prefix waits for is the editor's, whatever it is.
+        (self.editor.prefix_waits() || !host_search_or_copy(key))
+            && self.editor.accepts_key(key, ctx)
+    }
+    fn on_key(&mut self, key: key::Key, ctx: &mut dyn Context) -> UiResult<()> {
+        self.retained_selection = None;
+        if !self.ends_selection(key) {
+            return self.editor.on_key(key, ctx);
         }
-        self.editor.key_outcome(key, ctx)
+        self.cancel_drag(ctx)?;
+        self.editor.set_vi_mode(ViMode::Normal);
+        self.editor
+            .set_selection(Selection::caret(self.editor.cursor()));
+        Ok(())
     }
     fn reveal_anchor(&self, content: Size) -> Option<Rect> {
         self.editor.reveal_anchor(content)
@@ -1056,6 +1045,46 @@ mod tests {
         harness.with_root_widget(|source: &mut MarkdownSource| {
             assert!(source.selection_range().is_empty());
         });
+    }
+
+    #[test]
+    fn a_waiting_prefix_takes_the_keys_that_the_source_leaves_to_its_host() {
+        // Regression: `f` then `n` ran the host's search, and the `f` still
+        // waited.
+        let source = MarkdownSource::from_prepared(prepared(1, 0, "one two"));
+        let mut harness = Harness::builder(source).size(12, 4).build().unwrap();
+        harness
+            .with_root_widget_context(|_: &mut MarkdownSource, ctx| ctx.set_focus(ctx.node_id()))
+            .unwrap();
+        let accepted = |harness: &mut Harness| -> Vec<bool> {
+            harness
+                .with_root_widget_context(|source: &mut MarkdownSource, ctx| {
+                    Ok(["/", "?", "n", "N", "y", "esc"]
+                        .map(|spec| {
+                            source.accepts_key(key::Key::parse_spec(spec).expect("a key"), ctx)
+                        })
+                        .to_vec())
+                })
+                .unwrap()
+        };
+        assert_eq!(accepted(&mut harness), [false; 6]);
+        harness.key('f').unwrap();
+        assert_eq!(accepted(&mut harness), [true; 6]);
+        harness.key('n').unwrap();
+        harness.with_root_widget(|source: &mut MarkdownSource| {
+            assert_eq!(source.cursor(), TextPosition::new(0, 1));
+        });
+        assert_eq!(accepted(&mut harness), [false; 6]);
+
+        // Esc cancels the prefix, and the next one ends the selection.
+        harness.keys(['v', 'e', 'f']).unwrap();
+        for selected in [true, false] {
+            harness.key(key::KeyCode::Esc).unwrap();
+            harness.with_root_widget(|source: &mut MarkdownSource| {
+                assert_eq!(!source.selection_range().is_empty(), selected);
+            });
+        }
+        assert_eq!(accepted(&mut harness), [false; 6]);
     }
 
     #[test]

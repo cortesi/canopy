@@ -670,8 +670,8 @@ fn register_observation_info(builder: &mut module::Builder) {
                 declaration::Type::named("StepBinding").optional(),
             )
             .doc("Binding selected at this node, when one exists."),
-            declaration::Field::new("widget", declaration::Type::literals(["handle", "ignore"]))
-                .doc("Widget prediction for the key."),
+            declaration::Field::new("accepts", declaration::Type::Boolean)
+                .doc("Whether the node's widget accepts the key."),
         ]),
     ));
     builder.alias(declaration::Alias::new(

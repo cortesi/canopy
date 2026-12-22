@@ -17,7 +17,7 @@ use crate::{
 /// The snapshot answers what one context would do with an input, not what the
 /// next event will do. A route is only hypothetical here: hit testing and mouse
 /// capture pick the real mouse target. Key discovery asks each widget along the
-/// route through [`crate::Widget::key_outcome`], so a key a widget consumes
+/// route through [`crate::Widget::accepts_key`], so a key a widget consumes
 /// hides the after-widget bindings it would shadow.
 #[derive(Clone, Debug)]
 pub struct BindingSnapshot {
@@ -236,9 +236,9 @@ impl Core {
 
     /// Return the binding that wins `mouse` along the route from `focus`.
     ///
-    /// Mouse discovery has no widget prediction, so this walk selects at each
-    /// route node as mouse routing does. Key discovery uses
-    /// [`Core::explain_key`].
+    /// A widget cannot say which mouse events it takes, so this walk selects a
+    /// binding at each route node as if every widget declined. Key discovery
+    /// uses [`Core::explain_key`].
     fn mouse_winner(&self, focus: NodeId, mouse: Mouse) -> Result<Option<AvailableBinding<Mouse>>> {
         let winner = self.route(focus).find_map(|(node, path)| {
             self.select_binding(node, &path, InputSpec::Mouse(mouse), focus)
@@ -315,7 +315,7 @@ mod tests {
         error::Error,
         input::{BindingAction, BindingOptions, InputSpec, ModalBindings, key::KeyCode},
         script::LuauFunctionId,
-        widget::{EventOutcome, Widget},
+        widget::Widget,
     };
 
     struct Leaf;
@@ -331,12 +331,8 @@ mod tests {
     struct CapturingLeaf;
 
     impl Widget for CapturingLeaf {
-        fn key_outcome(&self, key: Key, _context: &dyn ViewContext) -> EventOutcome {
-            if key.key == KeyCode::Char('x') {
-                EventOutcome::Handle
-            } else {
-                EventOutcome::Ignore
-            }
+        fn accepts_key(&self, key: Key, _context: &dyn ViewContext) -> bool {
+            key.key == KeyCode::Char('x')
         }
 
         fn name(&self) -> NodeName {
@@ -830,12 +826,8 @@ mod tests {
         struct ControlCodeLeaf;
 
         impl Widget for ControlCodeLeaf {
-            fn key_outcome(&self, key: Key, _context: &dyn ViewContext) -> EventOutcome {
-                if key.key == KeyCode::Char('\u{1}') {
-                    EventOutcome::Handle
-                } else {
-                    EventOutcome::Ignore
-                }
+            fn accepts_key(&self, key: Key, _context: &dyn ViewContext) -> bool {
+                key.key == KeyCode::Char('\u{1}')
             }
 
             fn name(&self) -> NodeName {
@@ -861,14 +853,12 @@ mod tests {
         )?;
 
         let raw = Key::from('\u{1}');
-        assert_eq!(
-            core.node_key_outcome(leaf, raw, leaf)?,
-            EventOutcome::Handle,
+        assert!(
+            core.node_accepts_key(leaf, raw, leaf),
             "dispatch passes the raw control code"
         );
-        assert_eq!(
-            core.node_key_outcome(leaf, Key::parse_spec("ctrl-a")?, leaf)?,
-            EventOutcome::Ignore,
+        assert!(
+            !core.node_accepts_key(leaf, Key::parse_spec("ctrl-a")?, leaf),
             "discovery probes the canonical key"
         );
         let snapshot = core.available_bindings(None)?;

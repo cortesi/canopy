@@ -1261,7 +1261,7 @@ fn script_explains_routes_and_checks_dispatch() -> Result<()> {
         canopy.assert(outcome.action == "command", "the binding runs a command")
         canopy.assert(#explanation.steps == 1, "the walk stops at the winner")
         local step = explanation.steps[1]
-        canopy.assert(step.widget == "ignore", "every widget predicts its keys")
+        canopy.assert(step.accepts == false, "the widget declines the key")
         local selected = step.binding
         canopy.assert(selected ~= nil, "the step names a binding")
         if selected ~= nil then

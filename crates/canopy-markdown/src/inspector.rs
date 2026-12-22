@@ -759,6 +759,48 @@ impl MarkdownInspector {
         }
         Ok(())
     }
+    /// Close the open prompt, and go to its line or start its search. A line
+    /// that is no one-based number leaves the prompt open.
+    fn submit_prompt(&mut self, ctx: &mut dyn Context) -> Result<()> {
+        let Some(prompt) = self.prompt.take() else {
+            return Ok(());
+        };
+        let status = match prompt.kind {
+            PromptKind::Line => {
+                let line = match prompt.value.parse::<usize>() {
+                    Ok(line) if line > 0 => line,
+                    _ => {
+                        self.prompt = Some(prompt);
+                        return self.show_status(ctx, "Enter a one-based line number");
+                    }
+                };
+                if let Some(source) = self.source_reader() {
+                    ctx.with_widget_mut(source, |source: &mut MarkdownSource, ctx| {
+                        source.jump_line(ctx, line);
+                        Ok(())
+                    })?;
+                }
+                format!("Line {line}")
+            }
+            PromptKind::Search => {
+                if self.source_reader().is_some() {
+                    self.search = Search::Running(WorkSearch {
+                        query: SearchQuery {
+                            text: prompt.value.clone(),
+                            ..SearchQuery::default()
+                        },
+                        generation: self.generation + 1,
+                        limits: SearchLimits::default(),
+                    });
+                    self.submit(ctx)?;
+                }
+                format!("Find: {}", prompt.value)
+            }
+        };
+        self.restore_focus(ctx)?;
+        self.show_status(ctx, status)
+    }
+
     /// Escape unwinds a prompt, a table's selection, a search, or a cell
     /// detail before dismissing the modal.
     #[command]
@@ -1384,98 +1426,40 @@ impl Widget for Inspector {
     fn on_unmount(&mut self, _ctx: &mut dyn Context) {
         self.lane = None;
     }
-    fn key_outcome(&self, key: Key, _ctx: &dyn ViewContext) -> EventOutcome {
-        if self.prompt.is_some()
+    fn on_event(&mut self, event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
+        Ok(EventOutcome::from_handled(matches!(event, Event::Mouse(_))))
+    }
+    /// Only the open prompt reads raw keys.
+    fn accepts_key(&self, key: Key, _ctx: &dyn ViewContext) -> bool {
+        self.prompt.is_some()
             && !key.mods.ctrl
             && !key.mods.alt
             && matches!(
                 key.key,
                 KeyCode::Char(_) | KeyCode::Backspace | KeyCode::Enter | KeyCode::Esc
             )
-        {
-            EventOutcome::Handle
-        } else {
-            EventOutcome::Ignore
-        }
     }
-    fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
-        let Event::Key(key) = event else {
-            return Ok(if matches!(event, Event::Mouse(_)) {
-                EventOutcome::Handle
-            } else {
-                EventOutcome::Ignore
-            });
+    fn on_key(&mut self, key: Key, ctx: &mut dyn Context) -> Result<()> {
+        let Some(prompt) = self.prompt.as_mut() else {
+            return Ok(());
         };
-        if self.key_outcome(*key, ctx) == EventOutcome::Ignore {
-            return Ok(EventOutcome::Ignore);
-        }
-        if key.key == KeyCode::Esc {
-            self.dismiss(ctx)?;
-            return Ok(EventOutcome::Handle);
-        }
-        let prompt = self.prompt.as_mut().expect("prompt key");
         match key.key {
+            KeyCode::Esc => return self.dismiss(ctx),
+            KeyCode::Enter => return self.submit_prompt(ctx),
             KeyCode::Backspace => {
                 prompt.value.pop();
             }
             KeyCode::Char(ch) if prompt.value.len() + ch.len_utf8() <= 4096 => {
                 prompt.value.push(ch)
             }
-            KeyCode::Enter => {
-                let prompt = self.prompt.take().expect("prompt");
-                let status = match prompt.kind {
-                    PromptKind::Line => {
-                        let line = match prompt.value.parse::<usize>() {
-                            Ok(line) if line > 0 => line,
-                            _ => {
-                                self.prompt = Some(prompt);
-                                self.show_status(ctx, "Enter a one-based line number")?;
-                                return Ok(EventOutcome::Handle);
-                            }
-                        };
-                        if let Some(source) = self.source_reader() {
-                            ctx.with_widget_mut(source, |source: &mut MarkdownSource, ctx| {
-                                source.jump_line(ctx, line);
-                                Ok(())
-                            })?;
-                        }
-                        format!("Line {line}")
-                    }
-                    PromptKind::Search => {
-                        if self.source_reader().is_some() {
-                            self.search = Search::Running(WorkSearch {
-                                query: SearchQuery {
-                                    text: prompt.value.clone(),
-                                    ..SearchQuery::default()
-                                },
-                                generation: self.generation + 1,
-                                limits: SearchLimits::default(),
-                            });
-                            self.submit(ctx)?;
-                        }
-                        format!("Find: {}", prompt.value)
-                    }
-                };
-                self.restore_focus(ctx)?;
-                self.show_status(ctx, status)?;
-                return Ok(EventOutcome::Handle);
-            }
             _ => {}
         }
-        let prompt = self.prompt.as_ref().expect("prompt retained");
-        self.show_status(
-            ctx,
-            format!(
-                "{}: {}",
-                if matches!(prompt.kind, PromptKind::Search) {
-                    "Find"
-                } else {
-                    "Line"
-                },
-                prompt.value
-            ),
-        )?;
-        Ok(EventOutcome::Handle)
+        let label = match prompt.kind {
+            PromptKind::Search => "Find",
+            PromptKind::Line => "Line",
+        };
+        let status = format!("{label}: {}", prompt.value);
+        self.show_status(ctx, status)
     }
 }
 

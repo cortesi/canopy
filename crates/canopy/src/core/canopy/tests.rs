@@ -1,7 +1,6 @@
 use std::{
     any::Any,
     cell::{Cell, RefCell},
-    panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
     sync::{
         Arc,
@@ -1019,16 +1018,16 @@ impl Widget for Faulty {
         true
     }
 
-    fn on_event(&mut self, event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
-        match event {
-            Event::Key(_) if self.fatal => Err(Error::Internal("handler broke".into())),
-            Event::Key(_) => Err(Error::app("handler failed")),
-            _ => Ok(EventOutcome::Ignore),
-        }
+    fn accepts_key(&self, _key: key::Key, _ctx: &dyn ViewContext) -> bool {
+        true
     }
 
-    fn key_outcome(&self, _key: key::Key, _ctx: &dyn ViewContext) -> EventOutcome {
-        EventOutcome::Handle
+    fn on_key(&mut self, _key: key::Key, _ctx: &mut dyn Context) -> Result<()> {
+        if self.fatal {
+            Err(Error::Internal("handler broke".into()))
+        } else {
+            Err(Error::app("handler failed"))
+        }
     }
 
     fn name(&self) -> NodeName {
@@ -1039,7 +1038,11 @@ impl Widget for Faulty {
 #[test]
 fn a_widget_handler_failure_is_a_notice_unless_it_is_a_runtime_failure() -> Result<()> {
     let (mut canopy, child) = faulty_app(false)?;
+    canopy.eval_script(
+        r#"canopy.bind("x", { description = "Bound" }, function() canopy.enter_mode("ran") end)"#,
+    )?;
     canopy.key(None, 'x')?;
+    assert_eq!(canopy.mode(), "", "a failed handler still consumes the key");
     let notice = canopy
         .notices()
         .last()
@@ -1882,16 +1885,8 @@ fn tkey_no_render() -> Result<()> {
             r.text("any", ctx.view().outer_rect_local().line(0)?, "<n>")
         }
 
-        fn on_event(&mut self, event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
-            let outcome = match event {
-                Event::Key(_) => EventOutcome::Handle,
-                _ => EventOutcome::Ignore,
-            };
-            Ok(outcome)
-        }
-
-        fn key_outcome(&self, _key: key::Key, _ctx: &dyn ViewContext) -> EventOutcome {
-            EventOutcome::Handle
+        fn accepts_key(&self, _key: key::Key, _ctx: &dyn ViewContext) -> bool {
+            true
         }
 
         fn name(&self) -> NodeName {
@@ -1992,35 +1987,24 @@ fn visible_render_limits_reject_sizes_before_publication() -> Result<()> {
     Ok(())
 }
 
-/// Handles and predicts `Handle` for `x`, and ignores every other key.
-struct PredictingLeaf;
+/// Takes `x`, and declines every other key.
+struct KeyLeaf;
 
-impl Widget for PredictingLeaf {
+impl Widget for KeyLeaf {
     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
         true
     }
 
-    fn on_event(&mut self, event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
-        Ok(match event {
-            Event::Key(key) if *key == 'x' => EventOutcome::Handle,
-            _ => EventOutcome::Ignore,
-        })
-    }
-
-    fn key_outcome(&self, key: key::Key, _context: &dyn ViewContext) -> EventOutcome {
-        if key == 'x' {
-            EventOutcome::Handle
-        } else {
-            EventOutcome::Ignore
-        }
+    fn accepts_key(&self, key: key::Key, _context: &dyn ViewContext) -> bool {
+        key == 'x'
     }
 
     fn name(&self) -> NodeName {
-        NodeName::convert("predicting_leaf")
+        NodeName::convert("key_leaf")
     }
 }
 
-/// Keeps the default prediction and ignores every key.
+/// Keeps the default, which declines every key.
 struct PlainLeaf;
 
 impl Widget for PlainLeaf {
@@ -2029,38 +2013,86 @@ impl Widget for PlainLeaf {
     }
 }
 
-/// Predicts `Ignore` for every key but handles them anyway.
-struct OverclaimingLeaf;
-
-impl Widget for OverclaimingLeaf {
-    fn on_event(&mut self, event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
-        Ok(if matches!(event, Event::Key(_)) {
-            EventOutcome::Handle
-        } else {
-            EventOutcome::Ignore
-        })
-    }
-
-    fn name(&self) -> NodeName {
-        NodeName::convert("overclaiming_leaf")
-    }
+/// What a [`Recorder`] saw, shared with its test.
+#[derive(Clone, Default)]
+struct Seen {
+    /// Name of each recorder that a key ran on, in order.
+    keys: Rc<RefCell<Vec<&'static str>>>,
+    /// Number of calls of `on_event`.
+    events: Rc<Cell<usize>>,
 }
 
-/// Predicts `Handle` for every key but ignores them.
-struct UnderclaimingLeaf;
+/// Records the calls of its handlers, and takes one key.
+struct Recorder {
+    /// Name of the node.
+    name: &'static str,
+    /// The key that this widget takes.
+    takes: char,
+    /// Whether the widget removes its own node when it takes the key.
+    leaves: bool,
+    /// The record.
+    seen: Seen,
+}
 
-impl Widget for UnderclaimingLeaf {
-    fn on_event(&mut self, _event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
+impl Widget for Recorder {
+    fn layout(&self) -> Layout {
+        Layout::fill()
+    }
+
+    fn accept_focus(&self, _context: &dyn ViewContext) -> bool {
+        true
+    }
+
+    fn accepts_key(&self, key: key::Key, _context: &dyn ViewContext) -> bool {
+        key == self.takes
+    }
+
+    fn on_key(&mut self, key: key::Key, context: &mut dyn Context) -> Result<()> {
+        assert!(
+            matches!(context.current_event(), Some(Event::Key(current)) if *current == key),
+            "the handler runs inside the event scope of its key"
+        );
+        self.seen.keys.borrow_mut().push(self.name);
+        if self.leaves {
+            context.remove_after_dispatch(context.node_id())?;
+        }
+        Ok(())
+    }
+
+    fn on_event(&mut self, _event: &Event, _context: &mut dyn Context) -> Result<EventOutcome> {
+        self.seen.events.set(self.seen.events.get() + 1);
         Ok(EventOutcome::Ignore)
     }
 
-    fn key_outcome(&self, _key: key::Key, _context: &dyn ViewContext) -> EventOutcome {
-        EventOutcome::Handle
-    }
-
     fn name(&self) -> NodeName {
-        NodeName::convert("underclaiming_leaf")
+        NodeName::convert(self.name)
     }
+}
+
+/// Mount an `outer` recorder that takes `outer`, with a focused `inner` one
+/// below it that takes `inner`. Return the application, the two nodes, and
+/// their record.
+fn recorders(outer: char, inner: char, leaves: bool) -> Result<(Canopy, [NodeId; 2], Seen)> {
+    let mut canopy = app();
+    let seen = Seen::default();
+    let recorder = |name, takes, leaves| Recorder {
+        name,
+        takes,
+        leaves,
+        seen: seen.clone(),
+    };
+    let parent = canopy
+        .core
+        .create_detached(recorder("outer", outer, false))?;
+    canopy.core.attach(canopy.core.root, parent)?;
+    let leaf = canopy
+        .core
+        .create_detached(recorder("inner", inner, leaves))?;
+    canopy.core.attach(parent, leaf)?;
+    canopy.core.set_focus(leaf)?;
+    canopy.set_screen_size(Size::new(10, 2))?;
+    canopy.turn(TurnInput::Prepare)?;
+    Ok((canopy, [parent, leaf], seen))
 }
 
 /// Attach a leaf and focus it.
@@ -2094,56 +2126,95 @@ fn bind_key_phase(canopy: &mut Canopy, key: char, phase: BindingPhase) -> Result
     Ok(id)
 }
 
-#[cfg(debug_assertions)]
 #[test]
-#[should_panic(expected = "key prediction mismatch")]
-fn an_ignored_prediction_that_handles_panics_in_debug() {
-    let mut canopy = app();
-    focused_leaf(&mut canopy, OverclaimingLeaf).expect("leaf mounted");
-    canopy.key(None, 'x').expect("route dispatched");
+fn an_accepted_key_runs_on_one_widget_and_no_later_binding() -> Result<()> {
+    let (mut canopy, _, seen) = recorders('x', 'x', false)?;
+    bind_key(&mut canopy, 'x')?;
+    canopy.key(None, 'x')?;
+    assert_eq!(*seen.keys.borrow(), ["inner"]);
+    assert_eq!(seen.events.get(), 0, "a key is no event of `on_event`");
+    assert!(
+        !canopy
+            .route_trace()
+            .iter()
+            .any(|entry| entry.kind == RouteTraceKind::RunBinding)
+    );
+    Ok(())
 }
 
-#[cfg(debug_assertions)]
 #[test]
-#[should_panic(expected = "key prediction mismatch")]
-fn a_handled_prediction_that_ignores_panics_in_debug() {
-    let mut canopy = app();
-    focused_leaf(&mut canopy, UnderclaimingLeaf).expect("leaf mounted");
-    canopy.key(None, 'x').expect("route dispatched");
+fn a_declined_key_runs_no_handler_and_requests_no_frame() -> Result<()> {
+    let (mut canopy, _, seen) = recorders('x', 'x', false)?;
+    let outcome = canopy.turn(TurnInput::Events(vec![Event::Key('y'.into())]))?;
+    assert!(seen.keys.borrow().is_empty());
+    assert_eq!(seen.events.get(), 0);
+    assert_eq!(outcome.frame, None);
+
+    // The same key takes a frame once a widget accepts it.
+    let outcome = canopy.turn(TurnInput::Events(vec![Event::Key('x'.into())]))?;
+    assert!(outcome.frame.is_some());
+    Ok(())
 }
 
 #[test]
-fn a_prediction_mismatch_records_a_route_trace_entry() {
-    let mut canopy = app();
-    focused_leaf(&mut canopy, OverclaimingLeaf).expect("leaf mounted");
-    // A debug build also fails an assertion once the entry is recorded.
-    let _outcome = catch_unwind(AssertUnwindSafe(|| canopy.key(None, 'x')));
-    assert!(canopy.route_trace().iter().any(|entry| {
-        entry.kind == RouteTraceKind::Widget
-            && entry.detail == "key prediction mismatch: predicted Ignore, actual Handle"
-    }));
+fn a_widget_that_leaves_in_its_key_handler_ends_the_route() -> Result<()> {
+    let (mut canopy, [_, leaf], seen) = recorders('x', 'x', true)?;
+    canopy.key(None, 'x')?;
+    assert!(!canopy.core.nodes.contains_key(leaf));
+    assert_eq!(*seen.keys.borrow(), ["inner"], "the parent gets no key");
+    Ok(())
+}
+
+#[test]
+fn explain_key_names_the_widget_that_then_acts() -> Result<()> {
+    let (mut canopy, [parent, leaf], seen) = recorders('p', 'x', false)?;
+    for (key, node, name) in [('x', leaf, "inner"), ('p', parent, "outer")] {
+        let explanation = canopy.explain_key(None, key.into())?;
+        assert!(
+            matches!(explanation.outcome, RouteOutcome::Widget { node: at, .. } if at == node),
+            "{key}: {explanation:?}"
+        );
+        canopy.key(None, key)?;
+        assert_eq!(seen.keys.borrow().last(), Some(&name));
+    }
+
+    // The owner of a modal keeps its bindings, but its widget takes no key
+    // while the modal is open.
+    canopy.core.open_modal(ModalOptions {
+        owner: parent,
+        modal: leaf,
+        initial_focus: leaf,
+        dim_target: None,
+        bindings: ModalBindings::Application,
+    })?;
+    seen.keys.borrow_mut().clear();
+    let explanation = canopy.explain_key(None, 'p'.into())?;
+    assert_eq!(explanation.outcome, RouteOutcome::Unhandled);
+    canopy.key(None, 'p')?;
+    assert!(seen.keys.borrow().is_empty());
+    Ok(())
 }
 
 #[test]
 fn explain_key_reports_a_widget_outcome_for_the_focus() -> Result<()> {
     let mut canopy = app();
-    let leaf = focused_leaf(&mut canopy, PredictingLeaf)?;
+    let leaf = focused_leaf(&mut canopy, KeyLeaf)?;
     let explanation = canopy.explain_key(Some(leaf), 'x'.into())?;
     assert_eq!(explanation.focus, leaf);
     assert_eq!(
         explanation.outcome,
         RouteOutcome::Widget {
             node: leaf,
-            path: Path::from("/root/predicting_leaf")
+            path: Path::from("/root/key_leaf")
         }
     );
     assert_eq!(explanation.steps.len(), 1);
-    assert_eq!(explanation.steps[0].widget, EventOutcome::Handle);
+    assert!(explanation.steps[0].accepts);
     Ok(())
 }
 
 #[test]
-fn a_default_prediction_passes_the_key_to_an_after_widget_binding() -> Result<()> {
+fn a_widget_without_keys_passes_a_key_to_an_after_widget_binding() -> Result<()> {
     let mut canopy = app();
     let leaf = focused_leaf(&mut canopy, PlainLeaf)?;
     let id = bind_key(&mut canopy, 'q')?;
@@ -2153,7 +2224,7 @@ fn a_default_prediction_passes_the_key_to_an_after_widget_binding() -> Result<()
         Some(id)
     );
     assert_eq!(explanation.steps[0].node, leaf);
-    assert_eq!(explanation.steps[0].widget, EventOutcome::Ignore);
+    assert!(!explanation.steps[0].accepts);
     assert_eq!(
         explanation.steps[0].binding.map(|binding| binding.phase),
         Some(BindingPhase::AfterWidget)
@@ -2180,7 +2251,7 @@ fn send_key_checked_delivers_a_matching_binding_from_a_script() -> Result<()> {
 #[test]
 fn send_key_checked_allows_a_widget_to_suppress_an_after_widget_binding() -> Result<()> {
     let mut canopy = app();
-    let leaf = focused_leaf(&mut canopy, PredictingLeaf)?;
+    let leaf = focused_leaf(&mut canopy, KeyLeaf)?;
     bind_key(&mut canopy, 'x')?;
 
     canopy.send_key_checked('x', KeyExpectation::Widget(leaf))?;
@@ -2213,7 +2284,7 @@ fn send_key_checked_accepts_an_unhandled_route_at_a_modal_boundary() -> Result<(
 /// Open a modal over a focused leaf and return the leaf and the modal's
 /// token.
 fn modal_leaf(canopy: &mut Canopy, bindings: ModalBindings) -> Result<(NodeId, ModalToken)> {
-    let modal = focused_leaf(canopy, PredictingLeaf)?;
+    let modal = focused_leaf(canopy, KeyLeaf)?;
     let token = canopy.core.open_modal(ModalOptions {
         owner: canopy.root_id(),
         modal,
@@ -2361,7 +2432,7 @@ fn a_framework_modal_suspends_a_transient_mode() -> Result<()> {
 #[test]
 fn explain_key_reports_before_widget_and_unhandled_outcomes() -> Result<()> {
     let mut canopy = app();
-    let leaf = focused_leaf(&mut canopy, PredictingLeaf)?;
+    let leaf = focused_leaf(&mut canopy, KeyLeaf)?;
     let id = bind_key_phase(&mut canopy, 'b', BindingPhase::BeforeWidget)?;
 
     let before = canopy.explain_key(Some(leaf), 'b'.into())?;
@@ -2370,7 +2441,7 @@ fn explain_key_reports_before_widget_and_unhandled_outcomes() -> Result<()> {
         RouteOutcome::Binding(RouteWinner {
             binding: id,
             node: leaf,
-            path: Path::from("/root/predicting_leaf"),
+            path: Path::from("/root/key_leaf"),
             kind: BindingActionKind::Script,
             phase: BindingPhase::BeforeWidget,
         })
@@ -2491,8 +2562,8 @@ fn send_key_checked_rechecks_between_calls() -> Result<()> {
 #[test]
 fn send_key_checked_rechecks_focus_and_tree_changes() -> Result<()> {
     let mut canopy = app();
-    let first = focused_leaf(&mut canopy, PredictingLeaf)?;
-    let second = canopy.core.create_detached(PredictingLeaf)?;
+    let first = focused_leaf(&mut canopy, KeyLeaf)?;
+    let second = canopy.core.create_detached(KeyLeaf)?;
     canopy.core.attach(canopy.root_id(), second)?;
 
     // Focus moving to another consumer invalidates the first expectation.
@@ -2540,7 +2611,7 @@ struct IntentLeaf {
     accepted: bool,
     /// Number of completed intent calls.
     calls: Arc<AtomicUsize>,
-    /// Number of raw key events the leaf observed.
+    /// Number of raw keys the leaf was asked for. It declines each one.
     raw: Arc<AtomicUsize>,
 }
 
@@ -2549,11 +2620,9 @@ impl Widget for IntentLeaf {
         true
     }
 
-    fn on_event(&mut self, event: &Event, _context: &mut dyn Context) -> Result<EventOutcome> {
-        if matches!(event, Event::Key(_)) {
-            self.raw.fetch_add(1, Ordering::Relaxed);
-        }
-        Ok(EventOutcome::Ignore)
+    fn accepts_key(&self, _key: key::Key, _context: &dyn ViewContext) -> bool {
+        self.raw.fetch_add(1, Ordering::Relaxed);
+        false
     }
 
     fn accepts_intent(&self, intent: Intent, _context: &dyn ViewContext) -> bool {
@@ -2681,7 +2750,7 @@ fn a_dormant_action_does_not_shadow_the_next_candidate() -> Result<()> {
     assert_eq!(
         raw.load(Ordering::Relaxed),
         1,
-        "the raw key reaches the widget first"
+        "the widget is asked for the raw key first"
     );
     let explanation = canopy.core.explain_key(Some(leaf), key)?;
     assert!(matches!(
@@ -2694,41 +2763,11 @@ fn a_dormant_action_does_not_shadow_the_next_candidate() -> Result<()> {
     Ok(())
 }
 
-/// Focus nodes of the route test, filled once the tree is built.
-#[derive(Default)]
-struct RouteNodes {
-    /// The node the key starts at.
-    start: Cell<Option<NodeId>>,
-    /// The node the start moves the focus to.
-    moved: Cell<Option<NodeId>>,
-}
+/// A scrollable root that accepts the down intent only for a route that starts
+/// at itself.
+struct RouteRoot(Rc<Cell<usize>>);
 
-/// A leaf that moves the focus to its sibling and declines the key.
-struct FocusMover(Rc<RouteNodes>);
-
-impl Widget for FocusMover {
-    fn accept_focus(&self, _context: &dyn ViewContext) -> bool {
-        true
-    }
-
-    fn on_event(&mut self, event: &Event, context: &mut dyn Context) -> Result<EventOutcome> {
-        if matches!(event, Event::Key(_))
-            && let Some(moved) = self.0.moved.get()
-        {
-            context.set_focus(moved)?;
-        }
-        Ok(EventOutcome::Ignore)
-    }
-}
-
-/// A scrollable parent that accepts the down intent only for a route that
-/// starts at its first child.
-struct RouteParent {
-    nodes: Rc<RouteNodes>,
-    calls: Rc<Cell<usize>>,
-}
-
-impl Widget for RouteParent {
+impl Widget for RouteRoot {
     fn layout(&self) -> Layout {
         Layout::fill()
     }
@@ -2738,58 +2777,33 @@ impl Widget for RouteParent {
     }
 
     fn accepts_intent(&self, intent: Intent, context: &dyn ViewContext) -> bool {
-        intent == Intent::Nav(NavIntent::Down) && context.focused_node() == self.nodes.start.get()
+        intent == Intent::Nav(NavIntent::Down) && context.is_focused()
     }
 
     fn on_intent(&mut self, _intent: Intent, _context: &mut dyn Context) -> Result<()> {
-        self.calls.set(self.calls.get() + 1);
+        self.0.set(self.0.get() + 1);
         Ok(())
     }
 }
 
 #[test]
-fn an_intent_dispatches_for_the_route_focus_after_a_widget_moves_focus() -> Result<()> {
+fn an_intent_dispatches_for_the_route_focus_when_nothing_has_the_focus() -> Result<()> {
     let mut canopy = app();
-    let nodes = Rc::new(RouteNodes::default());
     let calls = Rc::new(Cell::new(0));
-    let parent = canopy.core.add_child_to_boxed(
-        canopy.core.root,
-        Box::new(RouteParent {
-            nodes: Rc::clone(&nodes),
-            calls: Rc::clone(&calls),
-        }),
-    )?;
-    canopy.core.set_layout_of(parent, Layout::fill())?;
-    let mut leaves = Vec::new();
-    for _ in 0..2 {
-        let leaf = canopy
-            .core
-            .add_child_to_boxed(parent, Box::new(FocusMover(Rc::clone(&nodes))))?;
-        canopy
-            .core
-            .set_layout_of(leaf, Layout::column().fixed_width(10).fixed_height(1))?;
-        leaves.push(leaf);
-    }
-    nodes.start.set(Some(leaves[0]));
-    nodes.moved.set(Some(leaves[1]));
+    canopy.replace_root(RouteRoot(Rc::clone(&calls)))?;
     canopy.set_screen_size(Size::new(10, 5))?;
     canopy.render(&mut TestRender::new())?;
-    canopy.core.set_focus(leaves[0])?;
     canopy.eval_script(r#"canopy.bind("ctrl-x", {description = "Down"}, "canopy.nav.down")"#)?;
 
     canopy.key(None, key::Key::parse_spec("ctrl-x")?)?;
-    assert_eq!(
-        canopy.core.focus,
-        Some(leaves[1]),
-        "the first leaf moved focus"
-    );
+    assert_eq!(canopy.core.focus, None, "the root takes no focus");
     assert_eq!(
         calls.get(),
         1,
-        "the parent runs the intent that selection admitted for the route focus"
+        "the root runs the intent that selection admitted for the route focus"
     );
     assert_eq!(
-        canopy.core.nodes[parent].scroll,
+        canopy.core.nodes[canopy.core.root].scroll,
         Point::ZERO,
         "the navigation fallback does not run"
     );
@@ -2978,26 +2992,26 @@ fn a_declining_child_leaves_an_intent_to_its_accepting_ancestor() -> Result<()> 
     Ok(())
 }
 
-/// A container that asks, while it predicts a key, which key reaches the
+/// A container that asks, while it answers for a key, which key reaches the
 /// `test.clear` intent.
 struct KeyForAsker {
-    /// Each answer `key_for` gave during a prediction.
+    /// Each answer `key_for` gave to a call of `accepts_key`.
     answers: Rc<RefCell<Vec<Option<key::Key>>>>,
-    /// Whether a `key_for` call is running. Its own discovery predicts keys
-    /// on this widget again, and those nested predictions must not ask.
+    /// Whether a `key_for` call is running. Its own discovery asks this
+    /// widget for keys again, and those nested calls must not ask.
     asking: Cell<bool>,
 }
 
 impl Widget for KeyForAsker {
-    fn key_outcome(&self, _key: key::Key, context: &dyn ViewContext) -> EventOutcome {
+    fn accepts_key(&self, _key: key::Key, context: &dyn ViewContext) -> bool {
         if self.asking.replace(true) {
-            return EventOutcome::Ignore;
+            return false;
         }
         let target = BindingTarget::Intent(CLEAR.into());
         let answer = context.key_for(&target);
         self.asking.set(false);
         self.answers.borrow_mut().push(answer);
-        EventOutcome::Ignore
+        false
     }
 
     fn name(&self) -> NodeName {
@@ -3006,7 +3020,7 @@ impl Widget for KeyForAsker {
 }
 
 #[test]
-fn key_for_in_a_prediction_follows_the_predicted_focus() -> Result<()> {
+fn key_for_in_a_key_answer_follows_the_focus_of_the_route() -> Result<()> {
     let mut canopy = clear_intent_app();
     let answers = Rc::new(RefCell::new(Vec::new()));
     let asker = canopy.core.create_detached(KeyForAsker {
@@ -3037,7 +3051,7 @@ fn key_for_in_a_prediction_follows_the_predicted_focus() -> Result<()> {
     canopy.explain_key(Some(declining), 'y'.into())?;
     assert_eq!(answers.borrow().as_slice(), &[None]);
 
-    // The prediction for the other leaf names the key that reaches the intent
+    // The answer for the other leaf names the key that reaches the intent
     // there, although the live focus has not moved.
     answers.borrow_mut().clear();
     canopy.explain_key(Some(accepting), 'y'.into())?;
@@ -3371,6 +3385,18 @@ fn an_unreadable_widget_declines_an_intent() -> Result<()> {
 }
 
 #[test]
+fn an_unreadable_widget_declines_a_key() -> Result<()> {
+    let mut canopy = app();
+    let leaf = focused_leaf(&mut canopy, KeyLeaf)?;
+    let explanation = canopy
+        .core
+        .with_widget_dyn_mut(leaf, |_, core| core.explain_key(Some(leaf), 'x'.into()))??;
+    assert_eq!(explanation.outcome, RouteOutcome::Unhandled);
+    assert!(!explanation.steps[0].accepts);
+    Ok(())
+}
+
+#[test]
 fn checked_dispatch_accepts_an_intent_expectation() -> Result<()> {
     let mut canopy = clear_intent_app();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -3407,13 +3433,21 @@ fn checked_dispatch_accepts_an_intent_expectation() -> Result<()> {
 
 #[test]
 fn a_checked_key_stops_before_an_unexpected_intent_runs() -> Result<()> {
-    /// A leaf that declines each key, and opens the parent to intents.
-    struct Waker(Rc<Cell<bool>>);
+    /// A leaf that declines each key. Its answer is no pure read: the second
+    /// one, which the route asks for after the analysis, opens the parent to
+    /// intents.
+    struct Waker {
+        /// Number of keys the leaf was asked for.
+        asked: Cell<usize>,
+        /// Whether the parent accepts intents.
+        awake: Rc<Cell<bool>>,
+    }
 
     impl Widget for Waker {
-        fn on_event(&mut self, _event: &Event, _context: &mut dyn Context) -> Result<EventOutcome> {
-            self.0.set(true);
-            Ok(EventOutcome::Ignore)
+        fn accepts_key(&self, _key: key::Key, _context: &dyn ViewContext) -> bool {
+            self.asked.set(self.asked.get() + 1);
+            self.awake.set(self.asked.get() > 1);
+            false
         }
     }
 
@@ -3444,7 +3478,10 @@ fn a_checked_key_stops_before_an_unexpected_intent_runs() -> Result<()> {
         calls: Rc::clone(&calls),
     })?;
     canopy.core.attach(canopy.core.root, parent)?;
-    let leaf = canopy.core.create_detached(Waker(awake))?;
+    let leaf = canopy.core.create_detached(Waker {
+        asked: Cell::new(0),
+        awake,
+    })?;
     canopy.core.attach(parent, leaf)?;
     canopy.core.set_focus(leaf)?;
     let key = key::Key::parse_spec("ctrl-x")?;
@@ -3466,6 +3503,53 @@ fn a_checked_key_stops_before_an_unexpected_intent_runs() -> Result<()> {
 
     canopy.key(None, key)?;
     assert_eq!(calls.get(), 1, "an unchecked key runs it");
+    Ok(())
+}
+
+#[test]
+fn a_checked_key_stops_before_an_unexpected_widget_gets_it() -> Result<()> {
+    /// A leaf whose answer is no pure read: it declines the key for the
+    /// analysis, and accepts it for each later question.
+    struct Turncoat {
+        /// Whether the leaf was asked before.
+        asked: Cell<bool>,
+        /// Number of keys that the leaf got.
+        keys: Rc<Cell<usize>>,
+    }
+
+    impl Widget for Turncoat {
+        fn accepts_key(&self, _key: key::Key, _context: &dyn ViewContext) -> bool {
+            self.asked.replace(true)
+        }
+
+        fn on_key(&mut self, _key: key::Key, _context: &mut dyn Context) -> Result<()> {
+            self.keys.set(self.keys.get() + 1);
+            Ok(())
+        }
+    }
+
+    let mut canopy = app();
+    let keys = Rc::new(Cell::new(0));
+    let leaf = focused_leaf(
+        &mut canopy,
+        Turncoat {
+            asked: Cell::new(false),
+            keys: Rc::clone(&keys),
+        },
+    )?;
+
+    let error = canopy
+        .send_key_checked('x', KeyExpectation::Unhandled)
+        .expect_err("the leaf changed its answer");
+    let Error::KeyDispatchDivergence(divergence) = error else {
+        panic!("expected a divergence, got {error:?}");
+    };
+    assert_eq!(divergence.analysis_step.map(|step| step.node), Some(leaf));
+    assert_eq!(divergence.actual_accepts, Some(true));
+    assert_eq!(keys.get(), 0, "the unexpected widget does not get the key");
+
+    canopy.key(None, 'x')?;
+    assert_eq!(keys.get(), 1, "an unchecked key reaches it");
     Ok(())
 }
 

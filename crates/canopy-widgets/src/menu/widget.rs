@@ -1,12 +1,12 @@
 use canopy::{
-    Context, EventOutcome, Mount, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    Context, Mount, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
     commands::CommandCall,
     derive_commands,
     error::Result,
     geom::{Line, Point, Rect, Size},
     input::{
-        BindingAction, BindingOptions, BindingPhase, BindingTier, Event, FrameworkBindingGroup,
-        Intent, NavIntent,
+        BindingAction, BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup, Intent,
+        NavIntent,
         key::{Key, KeyCode},
     },
     layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement, ScrollOp},
@@ -536,23 +536,15 @@ impl Widget for MenuList {
         self.selectable
     }
 
-    fn key_outcome(&self, key: Key, _context: &dyn ViewContext) -> EventOutcome {
-        if self.accelerated(key).is_some() {
-            EventOutcome::Handle
-        } else {
-            EventOutcome::Ignore
-        }
+    fn accepts_key(&self, key: Key, _context: &dyn ViewContext) -> bool {
+        self.accelerated(key).is_some()
     }
 
-    fn on_event(&mut self, event: &Event, context: &mut dyn Context) -> Result<EventOutcome> {
-        let Event::Key(key) = event else {
-            return Ok(EventOutcome::Ignore);
-        };
-        let Some(index) = self.accelerated(*key) else {
-            return Ok(EventOutcome::Ignore);
-        };
-        self.activate_row(context, index)?;
-        Ok(EventOutcome::Handle)
+    fn on_key(&mut self, key: Key, context: &mut dyn Context) -> Result<()> {
+        match self.accelerated(key) {
+            Some(index) => self.activate_row(context, index),
+            None => Ok(()),
+        }
     }
 
     fn accepts_intent(&self, intent: Intent, _context: &dyn ViewContext) -> bool {

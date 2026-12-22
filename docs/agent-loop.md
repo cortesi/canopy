@@ -142,8 +142,9 @@ Observation helpers are script-visible:
 - `canopy.bindings()` for the complete application and framework binding
   registry.
 - `canopy.available_bindings(node?)` for effective keys, active modes, and the
-  framework group an open modal admits. Every widget predicts its keys, so the
-  key list is exact for the current state.
+  framework group an open modal admits. The keys that a widget takes itself
+  hide the bindings they shadow, so the key list is exact for the current
+  state.
 - `canopy.explain_key(key, node?)` to inspect the prospective route for one
   key before sending it: the examined steps and the decisive outcome. It is
   advisory; `canopy.route_trace()` reports what actually happened.

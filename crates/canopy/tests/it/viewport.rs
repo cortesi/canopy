@@ -117,11 +117,7 @@ end)
         fn on_event(&mut self, event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
             let wheel =
                 matches!(event, Event::Mouse(mouse) if mouse.action.scroll_delta().is_some());
-            Ok(if wheel && self.consume_wheel {
-                EventOutcome::Handle
-            } else {
-                EventOutcome::Ignore
-            })
+            Ok(EventOutcome::from_handled(wheel && self.consume_wheel))
         }
 
         fn name(&self) -> NodeName {

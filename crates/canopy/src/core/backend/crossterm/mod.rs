@@ -279,19 +279,12 @@ mod tests {
         fn accept_focus(&self, _ctx: &dyn crate::ViewContext) -> bool {
             true
         }
-        fn on_event(
-            &mut self,
-            event: &Event,
-            _ctx: &mut dyn crate::Context,
-        ) -> Result<crate::EventOutcome> {
-            if matches!(event, Event::Key(_)) {
-                self.0.fetch_add(1, Ordering::SeqCst);
-                return Ok(crate::EventOutcome::Handle);
-            }
-            Ok(crate::EventOutcome::Ignore)
+        fn accepts_key(&self, _key: Key, _ctx: &dyn crate::ViewContext) -> bool {
+            true
         }
-        fn key_outcome(&self, _key: Key, _ctx: &dyn crate::ViewContext) -> crate::EventOutcome {
-            crate::EventOutcome::Handle
+        fn on_key(&mut self, _key: Key, _ctx: &mut dyn crate::Context) -> Result<()> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(())
         }
     }
 

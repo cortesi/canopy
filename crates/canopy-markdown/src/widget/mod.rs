@@ -1226,6 +1226,13 @@ impl Markdown {
             }
         })
     }
+    /// The source view that takes the keys and events which reach the reader
+    /// itself: while it shows a document as source, and holds the focus.
+    fn forwarding_source(&self, ctx: &dyn ViewContext) -> Option<NodeId> {
+        (self.displayed.is_some() && self.active == ViewType::Source && ctx.is_focused())
+            .then(|| self.navigation_node())
+            .flatten()
+    }
     /// The view of the scrolling surface, when it is mounted.
     fn active_view(&self, ctx: &dyn ViewContext) -> Option<View> {
         self.navigation_node().and_then(|node| ctx.view_of(node))
@@ -3459,30 +3466,31 @@ impl Widget for Markdown {
                 return Ok(EventOutcome::Handle);
             }
         }
-        if self.displayed.is_some()
-            && self.active == ViewType::Source
-            && ctx.is_focused()
-            && let Some(source) = self.navigation_node()
-        {
-            return ctx.with_widget_mut(source, |source: &mut MarkdownSource, ctx| {
+        match self.forwarding_source(ctx) {
+            Some(source) => ctx.with_widget_mut(source, |source: &mut MarkdownSource, ctx| {
                 source.on_event(event, ctx)
-            });
+            }),
+            None => Ok(EventOutcome::Ignore),
         }
-        Ok(EventOutcome::Ignore)
     }
-    fn key_outcome(&self, key: Key, ctx: &dyn ViewContext) -> EventOutcome {
-        if self.displayed.is_some()
-            && self.active == ViewType::Source
-            && ctx.is_focused()
-            && let Some(source) = self.navigation_node()
-        {
-            return ctx
-                .with_widget(source, |source: &MarkdownSource| {
-                    Ok(source.key_outcome(key, ctx))
-                })
-                .unwrap_or(EventOutcome::Ignore);
-        }
-        EventOutcome::Ignore
+    fn accepts_key(&self, key: Key, ctx: &dyn ViewContext) -> bool {
+        self.forwarding_source(ctx).is_some_and(|source| {
+            ctx.with_widget(source, |source: &MarkdownSource| {
+                Ok(source.accepts_key(key, ctx))
+            })
+            .unwrap_or(false)
+        })
+    }
+    fn on_key(&mut self, key: Key, ctx: &mut dyn Context) -> Result<()> {
+        let Some(source) = self.forwarding_source(ctx) else {
+            return Ok(());
+        };
+        ctx.with_widget_mut(source, |source: &mut MarkdownSource, ctx| {
+            if source.accepts_key(key, ctx) {
+                source.on_key(key, ctx)?;
+            }
+            Ok(())
+        })
     }
     fn accepts_intent(&self, intent: Intent, ctx: &dyn ViewContext) -> bool {
         // A prompt is a sibling of the reading surface. Reader navigation must

@@ -720,9 +720,10 @@ impl Canopy {
 
     /// Explain where `key` would go for a node or the current focus.
     ///
-    /// The result is advisory: it predicts the route from the same resolver
-    /// and widget predictions as dispatch, but routing still acts one node at
-    /// a time. Use [`Canopy::route_trace`] for what actually happened.
+    /// The result is exact for the current state, because dispatch asks the
+    /// same resolver and the same widgets. It is advisory: dispatch asks them
+    /// again, and the state can change first. Use [`Canopy::route_trace`] for
+    /// what actually happened.
     pub fn explain_key(
         &self,
         focus: Option<NodeId>,

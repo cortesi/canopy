@@ -112,7 +112,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        Context, EventOutcome, ViewContext, Widget,
+        Context, ViewContext, Widget,
         error::ScriptErrorKind,
         geom::Size,
         input::{Event, key::Key},
@@ -229,25 +229,18 @@ mod tests {
             Ok(())
         }
 
-        fn on_event(&mut self, event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
-            let Event::Key(key) = event else {
-                return Ok(EventOutcome::Ignore);
-            };
-            if *key == 'a' {
-                self.pending.set(true);
-                self.wake.borrow().as_ref().expect("mounted wake").wake()?;
-            } else if *key == 'b' {
-                self.seen_pending.borrow_mut().push(self.pending.get());
-            }
-            Ok(EventOutcome::Handle)
+        fn accepts_key(&self, key: Key, _ctx: &dyn ViewContext) -> bool {
+            key == 'a' || key == 'b'
         }
 
-        fn key_outcome(&self, key: Key, _ctx: &dyn ViewContext) -> EventOutcome {
-            if key == 'a' || key == 'b' {
-                EventOutcome::Handle
+        fn on_key(&mut self, key: Key, _ctx: &mut dyn Context) -> Result<()> {
+            if key == 'a' {
+                self.pending.set(true);
+                self.wake.borrow().as_ref().expect("mounted wake").wake()?;
             } else {
-                EventOutcome::Ignore
+                self.seen_pending.borrow_mut().push(self.pending.get());
             }
+            Ok(())
         }
 
         fn poll(&mut self, _ctx: &mut dyn Context) -> Result<Option<Duration>> {

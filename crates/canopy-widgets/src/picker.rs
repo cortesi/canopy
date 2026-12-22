@@ -843,50 +843,15 @@ where
         title
     }
 
-    /// Edit the open filter with one event.
+    /// Classify one key for the open filter. A closed filter takes none.
     ///
     /// Enter keeps the filter and closes the field, and escape drops it.
     /// Every character is filter text, `j` and `k` too, and the arrows, the
     /// page keys, Home, and End move the selection. Other keys pass on.
-    fn filter_event(&mut self, event: &Event, context: &mut dyn Context) -> Result<EventOutcome> {
-        let mut text = self.filter.text().to_string();
-        match event {
-            Event::Key(key) => match self.filter_command(*key) {
-                Some(FilterCommand::Accept) => {
-                    // A blank query matches as no filter does, so the shown
-                    // items stay as they are.
-                    self.filter = mem::replace(&mut self.filter, PickerFilter::Off).give();
-                    self.refresh(context)?;
-                    return Ok(EventOutcome::Handle);
-                }
-                Some(FilterCommand::Clear) => {
-                    self.clear_filter(context)?;
-                    return Ok(EventOutcome::Handle);
-                }
-                Some(FilterCommand::Backspace) => {
-                    let _ = text.pop();
-                }
-                Some(FilterCommand::Push(character)) => text.push(character),
-                Some(FilterCommand::Move(movement)) => {
-                    self.apply_move(context, movement)?;
-                    return Ok(EventOutcome::Handle);
-                }
-                None => return Ok(EventOutcome::Ignore),
-            },
-            Event::Paste(pasted) => {
-                text.extend(pasted.chars().filter(|character| !character.is_control()));
-            }
-            _ => return Ok(EventOutcome::Ignore),
-        }
-        self.set_filter(context, text)?;
-        Ok(EventOutcome::Handle)
-    }
-
-    /// Classify one key while the filter is open.
-    ///
-    /// `None` means the key passes on to bindings, matching
-    /// [`PickerList::filter_event`].
     fn filter_command(&self, key: key::Key) -> Option<FilterCommand> {
+        if !self.filter.editing() {
+            return None;
+        }
         match key.key {
             KeyCode::Enter => Some(FilterCommand::Accept),
             KeyCode::Esc => Some(FilterCommand::Clear),
@@ -1160,18 +1125,42 @@ where
     }
 
     fn on_event(&mut self, event: &Event, context: &mut dyn Context) -> Result<EventOutcome> {
-        if self.filter.editing() {
-            return self.filter_event(event, context);
+        let Event::Paste(pasted) = event else {
+            return Ok(EventOutcome::Ignore);
+        };
+        if !self.filter.editing() {
+            return Ok(EventOutcome::Ignore);
         }
-        Ok(EventOutcome::Ignore)
+        let mut text = self.filter.text().to_string();
+        text.extend(pasted.chars().filter(|character| !character.is_control()));
+        self.set_filter(context, text)?;
+        Ok(EventOutcome::Handle)
     }
 
-    fn key_outcome(&self, key: key::Key, _context: &dyn ViewContext) -> EventOutcome {
-        if self.filter.editing() && self.filter_command(key).is_some() {
-            EventOutcome::Handle
-        } else {
-            EventOutcome::Ignore
+    fn accepts_key(&self, key: key::Key, _context: &dyn ViewContext) -> bool {
+        self.filter_command(key).is_some()
+    }
+
+    fn on_key(&mut self, key: key::Key, context: &mut dyn Context) -> Result<()> {
+        let Some(command) = self.filter_command(key) else {
+            return Ok(());
+        };
+        let mut text = self.filter.text().to_string();
+        match command {
+            FilterCommand::Accept => {
+                // A blank query matches as no filter does, so the shown items
+                // stay as they are.
+                self.filter = mem::replace(&mut self.filter, PickerFilter::Off).give();
+                return self.refresh(context);
+            }
+            FilterCommand::Clear => return self.clear_filter(context),
+            FilterCommand::Move(movement) => return self.apply_move(context, movement),
+            FilterCommand::Backspace => {
+                text.pop();
+            }
+            FilterCommand::Push(character) => text.push(character),
         }
+        self.set_filter(context, text)
     }
 
     fn accepts_intent(&self, intent: Intent, _context: &dyn ViewContext) -> bool {
@@ -1575,10 +1564,10 @@ mod tests {
                     !list.accepts_intent(down, context),
                     "an open filter leaves j and k to the text"
                 );
-                list.on_event(&Event::Key(key::Key::parse_spec("down")?), context)?;
+                list.on_key(key::Key::parse_spec("down")?, context)?;
                 assert_eq!(list.selected_name(), "jade", "the arrow moves");
                 for character in ['j', 'k'] {
-                    list.on_event(&Event::Key(character.into()), context)?;
+                    list.on_key(character.into(), context)?;
                 }
                 assert_eq!(list.filter(), "jk");
                 Ok(())
@@ -1588,39 +1577,34 @@ mod tests {
     }
 
     #[test]
-    fn filter_keys_predict_their_handling() -> Result<()> {
-        let keys = [
-            "a",
-            "j",
-            "enter",
-            "esc",
-            "backspace",
-            "up",
-            "pagedown",
-            "end",
-            "f1",
-            "ctrl-a",
-            "ctrl-x",
-            "alt-x",
-        ];
-        for filtering in [false, true] {
-            for spec in keys {
-                let mut harness = picker(&["alpha", "beta"], 40, 12)?;
+    fn only_an_open_filter_accepts_keys() -> Result<()> {
+        for (spec, accepts) in [
+            ("a", true),
+            ("j", true),
+            ("enter", true),
+            ("esc", true),
+            ("backspace", true),
+            ("up", true),
+            ("pagedown", true),
+            ("end", true),
+            ("f1", false),
+            ("ctrl-a", false),
+            ("ctrl-x", false),
+            ("alt-x", false),
+        ] {
+            let key = key::Key::parse_spec(spec).expect("valid key spec");
+            let mut harness = picker(&["alpha", "beta"], 40, 12)?;
+            for (filtering, expected) in [(false, false), (true, accepts)] {
                 if filtering {
                     on_list(&mut harness, PickerList::start_filter)?;
-                    on_list(&mut harness, |list, context| {
-                        list.set_filter(context, "al".into())
-                    })?;
                 }
-                harness.with_root_widget_context(|picker: &mut Picker<String>, context| {
-                    let list = picker.list()?;
-                    context.with_widget_mut(list, |list: &mut PickerList<String>, context| {
-                        let key = key::Key::parse_spec(spec).expect("valid key spec");
-                        let predicted = list.key_outcome(key, context);
-                        let actual = list.on_event(&Event::Key(key), context)?;
-                        assert_eq!(predicted, actual, "filtering {filtering}: {spec}");
-                        Ok(())
-                    })
+                on_list(&mut harness, |list, context| {
+                    assert_eq!(
+                        list.accepts_key(key, context),
+                        expected,
+                        "filtering {filtering}: {spec}"
+                    );
+                    Ok(())
                 })?;
             }
         }

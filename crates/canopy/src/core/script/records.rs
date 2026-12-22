@@ -14,7 +14,6 @@ use crate::{
     input::{KeyRouteExplanation, KeyRouteStep, RouteOutcome, key::Key},
     render::cursor::{CursorMotion, CursorShape, CursorSnapshot},
     runtime::{FrameSnapshot, NodeSnapshot},
-    widget::EventOutcome,
 };
 
 /// Return the value a binding identifier crosses to a script as.
@@ -861,10 +860,7 @@ fn key_route_step_to_arg(step: &KeyRouteStep) -> ArgValue {
     let mut record = BTreeMap::from([
         ("node".to_string(), ArgValue::Node(step.node)),
         ("path".to_string(), ArgValue::String(step.path.to_string())),
-        (
-            "widget".to_string(),
-            ArgValue::String(event_outcome_label(step.widget).to_string()),
-        ),
+        ("accepts".to_string(), ArgValue::Bool(step.accepts)),
     ]);
     if let Some(binding) = step.binding {
         record.insert(
@@ -883,14 +879,6 @@ fn key_route_step_to_arg(step: &KeyRouteStep) -> ArgValue {
         );
     }
     ArgValue::Map(record)
-}
-
-/// Return the script label for a widget event outcome.
-fn event_outcome_label(outcome: EventOutcome) -> &'static str {
-    match outcome {
-        EventOutcome::Handle => "handle",
-        EventOutcome::Ignore => "ignore",
-    }
 }
 
 /// Convert the decisive route outcome.

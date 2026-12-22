@@ -26,6 +26,14 @@ pub enum EventOutcome {
     Ignore,
 }
 
+impl EventOutcome {
+    /// Return [`Handle`](Self::Handle) when `handled`, or else
+    /// [`Ignore`](Self::Ignore).
+    pub const fn from_handled(handled: bool) -> Self {
+        if handled { Self::Handle } else { Self::Ignore }
+    }
+}
+
 /// The axis a scrollbar measures.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum ScrollAxis {
@@ -95,28 +103,37 @@ pub trait Widget: Any {
         Ok(())
     }
 
-    /// Handle events.
+    /// Handle a mouse, paste, or focus event.
+    ///
+    /// This never gets [`Event::Key`]: a key goes to [`Widget::accepts_key`]
+    /// and [`Widget::on_key`].
     fn on_event(&mut self, _event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
         Ok(EventOutcome::Ignore)
     }
 
-    /// Predict this widget's result for `key` without changing any state.
+    /// Return whether this widget consumes `key` now.
+    ///
+    /// This is a pure read: routing, key help, and key explanation all ask it.
+    /// The route runs [`Widget::on_key`] after an accept, and the key is then
+    /// consumed. A declined key changes nothing here, and goes to the
+    /// after-widget bindings and then to the parent. The default declines
+    /// every key.
     ///
     /// `ctx` is a read-only view bound to this widget's node. Its focus
     /// answers follow the route focus the caller is asking about, which can
-    /// differ from the live focus.
+    /// differ from the live focus. Routing asks about the raw key of the
+    /// event, and discovery about the canonical key of a binding, so the two
+    /// differ for a widget that tells such keys apart.
+    fn accepts_key(&self, _key: Key, _ctx: &dyn ViewContext) -> bool {
+        false
+    }
+
+    /// Act on a key that [`Widget::accepts_key`] just accepted.
     ///
-    /// The prediction must equal the next routed
-    /// `on_event(Event::Key(key), ...)` result for the same pre-event state.
-    /// The default, [`EventOutcome::Ignore`], is right for a widget that
-    /// handles no keys; a widget that consumes keys in `on_event` must
-    /// predict them here. Dispatch passes the raw event key and checks the
-    /// prediction against the actual result: a mismatch records a route trace
-    /// entry and fails a debug assertion. Discovery probes the canonical
-    /// binding key instead, so a prediction is exact for the raw key and
-    /// best-effort for a canonical probe.
-    fn key_outcome(&self, _key: Key, _ctx: &dyn ViewContext) -> EventOutcome {
-        EventOutcome::Ignore
+    /// The key is consumed, also when this fails. A widget that forwards keys
+    /// to another widget asks that widget's `accepts_key` first.
+    fn on_key(&mut self, _key: Key, _ctx: &mut dyn Context) -> Result<()> {
+        Ok(())
     }
 
     /// Return whether this widget consumes `intent` now.

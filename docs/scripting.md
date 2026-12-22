@@ -385,21 +385,20 @@ routing.
 A snapshot says what the named context would do with an input, not what the
 next event will do. The mouse route starts at the requested node, as a click on
 it would, and the pointer's own position plays no part: hit testing and mouse
-capture choose the real target. Key discovery asks each widget's `key_outcome`
-along the route. A `Handle` prediction hides the `after_widget` bindings it
-would shadow, and `Ignore` lets the route continue. Every widget predicts its
-keys, so the key list is exact for the current state.
+capture choose the real target. Key discovery asks each widget along the route
+whether it accepts the key, as routing does. An accepted key hides the
+`after_widget` bindings it shadows, and a declined key lets the route continue.
+The key list is exact for the current state.
 
 `canopy.explain_key(key, node?)` analyzes one key without sending it. The record
-names the focus and path, and one step per examined node. A step has the
-widget prediction, `handle` or `ignore`, and an optional `binding` record with
-the selected binding's `id`, `target`, and `phase`. The `outcome` has a `kind`:
-`binding`, `transient`, `widget`, `transient_dismiss`, or `unhandled`. A
+names the focus and path, and one step per examined node. A step has `accepts`,
+which says whether the widget accepts the key, and an optional `binding` record
+with the selected binding's `id`, `target`, and `phase`. The `outcome` has a
+`kind`: `binding`, `transient`, `widget`, `transient_dismiss`, or `unhandled`. A
 `binding` or `transient` outcome names the winning `binding`, its `node` and
 `path`, its `action` (`script`, `command`, `intent`, or `menu`), and its
-`phase`. A `widget` outcome names the consuming
-`node` and `path`. The explanation is advisory, because routing still acts one
-node at a time.
+`phase`. A `widget` outcome names the consuming `node` and `path`. The
+explanation is advisory: the state can change before the key arrives.
 
 `canopy.key_for(action)` returns the label of a key that reaches a
 `CommandCall` or a registered intent name from the current focus, such as
@@ -412,9 +411,7 @@ them.
 `after_widget_binding`, `run_binding`, `default_action`, `bubble`, `handled`,
 `unhandled`, or `notice`. An intent offer traces as `offer_intent`. A
 `notice` entry ends a route whose binding or widget handler failed, and its
-detail is the notice's message. A `widget`
-entry that begins with "key prediction mismatch" marks a widget whose
-`key_outcome` disagreed with its result.
+detail is the notice's message.
 
 `canopy.send_key_checked(key, expectation)` sends a key only when its analyzed
 route matches. An expectation is `{ kind = "widget", node = ... }`,
@@ -422,7 +419,7 @@ route matches. An expectation is `{ kind = "widget", node = ... }`,
 `{ kind = "transient", binding = ... }`, `{ kind = "transient_dismiss" }`, or
 `{ kind = "unhandled" }`. A detached node or a mismatched outcome is rejected
 before delivery. During delivery a guard compares each step and stops before
-an unexpected consumer acts, without rolling back earlier steps.
+an unexpected widget or binding gets the key.
 
 An `input` field is the spec a binding is written in, such as `Ctrl+LeftDown`
 or `ScrollUp`, so a reported label parses back to the record it names.

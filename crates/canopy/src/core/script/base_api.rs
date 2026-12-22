@@ -152,8 +152,8 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         name: "send_key_checked",
         docs: Some(
             "Send a key only when its analyzed route matches `expectation`. \
-             Native routing still acts one step at a time; an unexpected \
-             widget or binding stops the route with a divergence error.",
+             An unexpected widget or binding stops the route before it acts, \
+             with a divergence error.",
         ),
         signature: || {
             FunctionSignature::new()

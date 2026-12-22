@@ -545,43 +545,10 @@ impl Terminal {
         true
     }
 
-    /// Encode and send a keyboard event to the backend session.
-    fn handle_key(&mut self, key: key::Key) -> bool {
-        match self.classify_key(key) {
-            Some(TerminalKey::ScrollPageUp) => {
-                if let Some(session) = self.session_mut() {
-                    session.scroll_page_up();
-                }
-                true
-            }
-            Some(TerminalKey::ScrollPageDown) => {
-                if let Some(session) = self.session_mut() {
-                    session.scroll_page_down();
-                }
-                true
-            }
-            Some(TerminalKey::CopySelection) => {
-                self.copy_selection();
-                true
-            }
-            Some(TerminalKey::Forward(mapped)) => {
-                self.clear_selection();
-                if let Some(session) = self.life.running() {
-                    drop(session.send_key(mapped));
-                    true
-                } else {
-                    false
-                }
-            }
-            None => false,
-        }
-    }
-
     /// Classify one key without running its effect.
     ///
-    /// This is the only place the terminal decides which keys it consumes, so
-    /// prediction and dispatch cannot drift. Scrollback and copy keys work
-    /// while a session remains; only a running process takes other keys.
+    /// Scrollback and copy keys work while a session remains; only a running
+    /// process takes other keys.
     fn classify_key(&self, key: key::Key) -> Option<TerminalKey> {
         self.session()?;
         if key.mods.shift {
@@ -681,7 +648,6 @@ impl Widget for Terminal {
         }
 
         let handled = match event {
-            input::Event::Key(key) => self.handle_key(*key),
             input::Event::Paste(content) => self.handle_paste(content),
             input::Event::Mouse(mouse_event) if mouse_event.action == mouse::Action::Leave => false,
             input::Event::Mouse(mouse_event) => {
@@ -736,19 +702,35 @@ impl Widget for Terminal {
             }
             _ => false,
         };
-        Ok(if handled {
-            EventOutcome::Handle
-        } else {
-            EventOutcome::Ignore
-        })
+        Ok(EventOutcome::from_handled(handled))
     }
 
-    fn key_outcome(&self, key: key::Key, _context: &dyn ViewContext) -> EventOutcome {
-        if self.classify_key(key).is_some() {
-            EventOutcome::Handle
-        } else {
-            EventOutcome::Ignore
+    fn accepts_key(&self, key: key::Key, _context: &dyn ViewContext) -> bool {
+        self.classify_key(key).is_some()
+    }
+
+    fn on_key(&mut self, key: key::Key, _context: &mut dyn Context) -> Result<()> {
+        match self.classify_key(key) {
+            Some(TerminalKey::ScrollPageUp) => {
+                if let Some(session) = self.session_mut() {
+                    session.scroll_page_up();
+                }
+            }
+            Some(TerminalKey::ScrollPageDown) => {
+                if let Some(session) = self.session_mut() {
+                    session.scroll_page_down();
+                }
+            }
+            Some(TerminalKey::CopySelection) => self.copy_selection(),
+            Some(TerminalKey::Forward(mapped)) => {
+                self.clear_selection();
+                if let Some(session) = self.life.running() {
+                    drop(session.send_key(mapped));
+                }
+            }
+            None => {}
         }
+        Ok(())
     }
 
     fn measure(&self, c: MeasureConstraints) -> Measurement {
@@ -1105,44 +1087,24 @@ mod tests {
     }
 
     #[test]
-    fn key_capture_matches_event_handling() -> Result<()> {
-        let (mut terminal, _receiver) = stream_terminal();
-        let mut app = CanopyBuilder::new().build()?;
-        for spec in [
-            "a",
-            "Z",
-            "2",
-            "ctrl-a",
-            "alt-x",
-            "ctrl-shift-c",
-            "shift-pageup",
-            "pagedown",
-            "up",
-            "f1",
-            "esc",
-            "enter",
-            "backspace",
-            "tab",
-            "insert",
-            "delete",
-            "home",
-            "end",
-            "capslock",
-            "printscreen",
-            "null",
-            "keypadbegin",
-        ] {
-            let key = key::Key::parse_spec(spec).expect("valid key spec");
-            let (predicted, outcome) = app.with_root_context(|ctx| {
-                let predicted = terminal.key_outcome(key, ctx);
-                Ok((predicted, terminal.on_event(&input::Event::Key(key), ctx)?))
-            })?;
-            assert_eq!(
-                predicted, outcome,
-                "prediction must match handling for {spec}"
-            );
-        }
-        Ok(())
+    fn a_running_terminal_accepts_the_keys_it_can_encode() -> Result<()> {
+        let (terminal, _receiver) = stream_terminal();
+        CanopyBuilder::new().build()?.with_root_context(|ctx| {
+            for (specs, accepts) in [
+                (
+                    "a Z 2 ctrl-a alt-x ctrl-shift-c shift-pageup pagedown up f1 esc enter \
+                     backspace tab insert delete home end",
+                    true,
+                ),
+                ("capslock printscreen null keypadbegin", false),
+            ] {
+                for spec in specs.split_whitespace() {
+                    let key = key::Key::parse_spec(spec).expect("valid key spec");
+                    assert_eq!(terminal.accepts_key(key, ctx), accepts, "{spec}");
+                }
+            }
+            Ok(())
+        })
     }
 
     fn stream_terminal() -> (Terminal, itty_core::StreamInputReceiver) {
@@ -1687,34 +1649,21 @@ mod tests {
     fn regression_an_exited_terminal_keeps_only_its_own_keys() -> Result<()> {
         let mut app = CanopyBuilder::new().build()?;
         let mut terminal = exited_terminal("exit 0", |_| true)?;
-        for (spec, expected) in [
-            ("a", EventOutcome::Ignore),
-            ("enter", EventOutcome::Ignore),
-            ("shift-pageup", EventOutcome::Handle),
-            ("shift-pagedown", EventOutcome::Handle),
-        ] {
-            let key = key::Key::parse_spec(spec).expect("valid key spec");
-            let (predicted, outcome) = app.with_root_context(|ctx| {
-                let predicted = terminal.key_outcome(key, ctx);
-                Ok((predicted, terminal.on_event(&input::Event::Key(key), ctx)?))
-            })?;
-            assert_eq!(predicted, expected, "prediction for {spec}");
-            assert_eq!(outcome, expected, "handling of {spec}");
-        }
-        let copy = key::Mods {
-            shift: true,
-            ctrl: true,
-            alt: false,
-        } + key::KeyCode::Char('c');
-        let (predicted, outcome) = app.with_root_context(|ctx| {
-            let predicted = terminal.key_outcome(copy, ctx);
-            Ok((predicted, terminal.on_event(&input::Event::Key(copy), ctx)?))
-        })?;
-        assert_eq!(
-            (predicted, outcome),
-            (EventOutcome::Handle, EventOutcome::Handle)
-        );
-        Ok(())
+        app.with_root_context(|ctx| {
+            for (spec, accepts) in [
+                ("a", false),
+                ("enter", false),
+                ("shift-pageup", true),
+                ("shift-pagedown", true),
+            ] {
+                let key = key::Key::parse_spec(spec).expect("valid key spec");
+                assert_eq!(terminal.accepts_key(key, ctx), accepts, "{spec}");
+                terminal.on_key(key, ctx)?;
+            }
+            let copy = key::Ctrl + key::Shift + 'c';
+            assert!(terminal.accepts_key(copy, ctx));
+            terminal.on_key(copy, ctx)
+        })
     }
 
     #[test]

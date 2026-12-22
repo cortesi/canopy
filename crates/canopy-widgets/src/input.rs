@@ -587,16 +587,20 @@ impl Widget for Input {
     }
 
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
-        let key = match event {
-            Event::Key(key) => *key,
-            Event::Paste(text) => {
-                self.edit(ctx, |buffer| buffer.insert(text))?;
-                return Ok(EventOutcome::Handle);
-            }
-            _ => return Ok(EventOutcome::Ignore),
-        };
-        let Some(action) = self.classify_key(key) else {
+        let Event::Paste(text) = event else {
             return Ok(EventOutcome::Ignore);
+        };
+        self.edit(ctx, |buffer| buffer.insert(text))?;
+        Ok(EventOutcome::Handle)
+    }
+
+    fn accepts_key(&self, key: key::Key, _context: &dyn ViewContext) -> bool {
+        self.classify_key(key).is_some()
+    }
+
+    fn on_key(&mut self, key: key::Key, ctx: &mut dyn Context) -> Result<()> {
+        let Some(action) = self.classify_key(key) else {
+            return Ok(());
         };
         match action {
             InputKey::Text(character) => {
@@ -621,15 +625,7 @@ impl Widget for Input {
                 }
             }
         }
-        Ok(EventOutcome::Handle)
-    }
-
-    fn key_outcome(&self, key: key::Key, _context: &dyn ViewContext) -> EventOutcome {
-        if self.classify_key(key).is_some() {
-            EventOutcome::Handle
-        } else {
-            EventOutcome::Ignore
-        }
+        Ok(())
     }
 
     fn accepts_intent(&self, intent: Intent, _context: &dyn ViewContext) -> bool {
@@ -667,7 +663,7 @@ impl Widget for Input {
 #[cfg(test)]
 mod tests {
     use canopy::{
-        CanopyBuilder, EventOutcome, NodeId, Setup, Widget,
+        CanopyBuilder, NodeId, Setup, Widget,
         error::Result,
         geom::Point,
         input::{Event, Intent, IntentName, key},
@@ -793,39 +789,46 @@ mod tests {
     }
 
     #[test]
-    fn key_outcome_matches_event_handling_for_every_spec() -> Result<()> {
-        let specs = [
-            "a",
-            "Z",
-            "2",
-            "space",
-            "ctrl-a",
-            "ctrl-x",
-            "ctrl-alt-x",
-            "alt-x",
-            "ctrl-alt-z",
-            "enter",
-            "backspace",
-            "left",
-            "f1",
-            "esc",
-            "tab",
-            "shift-a",
-        ];
-        let mut app = CanopyBuilder::new().build()?;
-        for spec in specs {
-            let mut input = Input::new("");
-            let key = key::Key::parse_spec(spec).expect("valid key spec");
-            let (predicted, actual) = app.with_root_context(|ctx| {
-                let predicted = input.key_outcome(key, ctx);
-                Ok((predicted, input.on_event(&Event::Key(key), ctx)?))
-            })?;
-            assert_eq!(
-                predicted, actual,
-                "prediction must match handling for {spec}"
-            );
-        }
-        Ok(())
+    fn a_field_accepts_its_own_keys() -> Result<()> {
+        let mut plain = Input::new("");
+        let mut calling = Input::new("")
+            .with_on_submit(Owner::call_submit())
+            .with_on_cancel(Owner::call_cancel());
+        CanopyBuilder::new().build()?.with_root_context(|ctx| {
+            for (spec, accepts, accepts_with_calls) in [
+                ("a", true, true),
+                ("Z", true, true),
+                ("2", true, true),
+                ("space", true, true),
+                ("shift-a", true, true),
+                ("ctrl-a", false, false),
+                ("ctrl-alt-x", false, false),
+                ("alt-x", false, false),
+                ("left", true, true),
+                ("right", true, true),
+                ("home", true, true),
+                ("end", true, true),
+                ("backspace", true, true),
+                ("delete", true, true),
+                ("ctrl-left", false, false),
+                ("enter", false, true),
+                ("esc", false, true),
+                ("tab", false, false),
+                ("f1", false, false),
+            ] {
+                let key = key::Key::parse_spec(spec).expect("valid key spec");
+                assert_eq!(plain.accepts_key(key, ctx), accepts, "{spec}");
+                assert_eq!(calling.accepts_key(key, ctx), accepts_with_calls, "{spec}");
+            }
+            // A chord that the field declines types nothing.
+            for field in [&mut plain, &mut calling] {
+                field.on_key(key::Ctrl + 'a', ctx)?;
+                assert_eq!(field.value(), "");
+                field.on_key('a'.into(), ctx)?;
+                assert_eq!(field.value(), "a");
+            }
+            Ok(())
+        })
     }
 
     #[test]
@@ -842,29 +845,6 @@ mod tests {
             input.set_value("kept");
             input.on_intent(other, ctx)?;
             assert_eq!(input.value(), "kept");
-            Ok(())
-        })
-    }
-
-    #[test]
-    fn input_ignores_ctrl_and_alt_chords() -> Result<()> {
-        let mut input = Input::new("");
-        CanopyBuilder::new().build()?.with_root_context(|ctx| {
-            for mods in [key::Ctrl, key::Alt] {
-                let event = Event::Key(key::Key {
-                    key: key::KeyCode::Char('a'),
-                    mods,
-                });
-                assert_eq!(input.on_event(&event, ctx)?, EventOutcome::Ignore);
-                assert_eq!(input.value(), "");
-            }
-
-            let event = Event::Key(key::Key {
-                key: key::KeyCode::Char('a'),
-                mods: key::Empty,
-            });
-            assert_eq!(input.on_event(&event, ctx)?, EventOutcome::Handle);
-            assert_eq!(input.value(), "a");
             Ok(())
         })
     }
@@ -991,7 +971,7 @@ mod tests {
                     key::Key::from('b'),
                     key::KeyCode::Enter.into(),
                 ] {
-                    input.on_event(&Event::Key(key), ctx)?;
+                    input.on_key(key, ctx)?;
                 }
                 Ok(())
             })?;

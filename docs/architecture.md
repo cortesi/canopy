@@ -850,7 +850,7 @@ application tier instead. `Confirm::open` asks a question in a modal of a named
 owner that admits `Confirm::BINDINGS` and `Answers::BINDINGS`, and
 `Picker::set_on_accept` and `set_on_cancel` name what the picker's Enter and
 Esc run. The keys of the answers of an `Answers` row depend on their labels, so
-the row takes them in `on_event` rather than as bindings, and help does not list
+the row accepts them itself rather than as bindings, and help does not list
 them.
 
 Core registers the navigation intents (`input::NavIntent`) in every catalog.
@@ -866,14 +866,16 @@ view inside it. The intent is a parameter, so a pane can forward the vertical
 intents alone. When the target cannot move, the route offers the intent to the
 next node.
 
-Every widget predicts its keys. `Widget::key_outcome` returns the
-`EventOutcome` that `on_event` would return for the same key and pre-event
-state, and its default, `Ignore`, suits a widget that handles no keys. Routing
-reads the prediction before each key reaches a widget and compares it with the
-actual result. A mismatch records a `RouteTraceKind::Widget` entry and fails a
-debug assertion, so tests catch a widget that forgot to predict. A widget that
-cannot be read, because it is running the callback that asks, predicts `Ignore`
-during analysis.
+A key has the same two halves as an intent. `Widget::accepts_key` says whether
+the widget consumes a key now, and `Widget::on_key` acts on a key that the
+widget accepted. `accepts_key` only reads: routing, help, and automation all ask
+it, and its default declines every key. The key is consumed once the widget
+accepts it, also when `on_key` fails. A widget that declines a key gets no
+handler call, so the key causes no layout and no paint there, and the route goes
+on. A widget that forwards keys to another widget asks that widget first. A
+widget that cannot be read, because it is running the callback that asks,
+declines. `Widget::on_event` handles mouse, paste, and focus events, and never
+gets a key.
 
 Routing and `available_bindings` call the same selection at each node in the
 focus-to-root route. Availability returns an owned snapshot with one effective
@@ -885,21 +887,20 @@ The snapshot also names the framework group the top modal admits.
 
 The mouse route starts at the requested node, as a click on it would. The
 pointer's position plays no part, and hit testing and capture still choose the
-real target. Key discovery asks each widget's `key_outcome` along the route:
-`Handle` hides the after-widget bindings at that node and above, and `Ignore`
-continues. An intent without an accepting consumer does not appear. Diagnostic
+real target. Key discovery asks each widget's `accepts_key` along the route. An
+accepted key hides the after-widget bindings at that node and every binding
+above it. An intent without an accepting consumer does not appear. Diagnostic
 binding output uses the same registry and reports why records are active,
 dormant, shadowed, blocked by the top modal's framework group, or unmatched.
 
 `Canopy::explain_key` walks the same route without acting and returns an owned
-`KeyRouteExplanation`. Each examined step records its node, path, widget
-prediction, and the binding selected there as one `StepBinding` of id, target
-kind, and phase. The outcome is a `RouteOutcome`: `Binding` or `Transient` with
-a `RouteWinner`, `Widget`, `TransientDismiss`, or `Unhandled`. A `RouteWinner`
-names the binding, its node and path, its target kind, and its phase. The
-explanation is exact for the current state, but it is advisory. Routing still
-resolves and dispatches one node at a time, because an ignored widget can change
-the tree, focus, or bindings before the route reaches an ancestor.
+`KeyRouteExplanation`. Each examined step records its node, its path, whether
+the widget accepts the key, and the binding selected there as one `StepBinding`
+of id, target kind, and phase. The outcome is a `RouteOutcome`: `Binding` or
+`Transient` with a `RouteWinner`, `Widget`, `TransientDismiss`, or `Unhandled`.
+A `RouteWinner` names the binding, its node and path, its target kind, and its
+phase. The explanation is exact for the current state, but it is advisory: the
+state can change before the key arrives, and routing asks each node again.
 `available_bindings` projects its key results from the same analysis, so
 discovery and explanation cannot disagree.
 
@@ -912,8 +913,9 @@ notice. Labels are snake_case, such as `before_widget_binding`.
 
 `Canopy::send_key_checked` analyzes the route, rejects a mismatched expectation
 before delivery, then guards each normal route step and stops before an
-unexpected consumer acts. It never selects a target from the stored analysis,
-and it is not a transaction: earlier widgets may already have observed the key.
+unexpected consumer acts. A stopped key runs no widget and no binding, although
+it can end a transient mode. The guard never selects a target from the stored
+analysis.
 
 One label names an input everywhere. `Mouse` writes the spec `parse_spec`
 reads back, such as `Ctrl+LeftDown`, and it carries no space, so help can
@@ -923,13 +925,14 @@ Mouse events go to the capture node when capture is active; otherwise hit-
 testing chooses the target.
 
 Routing visits each admitted node from the target toward the root. At each node
-the widget receives the event, then a matching binding runs, then the runtime
-applies the input's default action. The first of these that acts ends the
-route; otherwise the route continues to the parent. An ancestor binding runs
-only after every descendant declines. The route stops at the modal owner and
-never applies a default action outside the modal region. Paste and focus-change
-events take the same route from the focus to the modal owner, offered to
-widgets only.
+a before-widget binding runs, or an accepted intent. Otherwise the widget gets
+the input: a key when the widget accepts it, and a mouse event always. If the
+widget declines, an after-widget binding runs, then the runtime applies the
+input's default action. The first of these that acts ends the route; otherwise
+the route continues to the parent. An ancestor binding runs only after every
+descendant declines. The route stops at the modal owner and never applies a
+default action outside the modal region. Paste and focus-change events take the
+same route from the focus to the modal owner, offered to widgets only.
 
 Wheel input is the only input with a default action. It scrolls the node by
 the step that `event::mouse::Action::scroll_delta()` returns. The runtime

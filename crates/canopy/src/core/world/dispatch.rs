@@ -2,10 +2,11 @@ use super::*;
 use crate::widget::EventOutcome;
 
 impl Core {
-    /// Dispatch an event along the input route from `start` until a widget
-    /// handles it.
+    /// Dispatch a paste or focus event along the input route from `start`
+    /// until a widget handles it.
     ///
-    /// The route has the modal bounds of [`Core::route`].
+    /// The route has the modal bounds of [`Core::route`]. A key takes the
+    /// binding route instead, because `Widget::on_event` never gets one.
     pub fn dispatch_event(
         &mut self,
         start: impl Into<NodeId>,
@@ -31,7 +32,7 @@ impl Core {
         Ok(EventOutcome::Ignore)
     }
 
-    /// Dispatch an event to a single node without bubbling.
+    /// Dispatch an event that is not a key to a single node without bubbling.
     pub fn dispatch_event_on_node(
         &mut self,
         node_id: impl Into<NodeId>,
