@@ -334,11 +334,10 @@ mod tests {
             let (_, mut resources, _) = in_state(state);
             resources.recheck(|_, _| false);
             assert_eq!(name(&resources), state, "a recheck of others");
-            resources.recheck(|kind, destination| (kind, destination) == (ResourceKind::Link, "n"));
-            let expected = if state == "skipped" { state } else { recheck };
-            assert_eq!(name(&resources), expected, "a recheck from {state}");
+            resources.recheck(|_, _| true);
+            assert_eq!(name(&resources), recheck, "a recheck from {state}");
             // What the reader asks for again leaves the bound.
-            let counted = usize::from(!matches!(expected, "unasked" | "skipped"));
+            let counted = usize::from(!matches!(recheck, "unasked" | "skipped"));
             assert_eq!(resources.asked, counted, "a recheck from {state}");
         }
     }

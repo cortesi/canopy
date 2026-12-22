@@ -226,6 +226,16 @@ mod tests {
     }
 
     #[test]
+    fn a_byte_that_is_on_no_line_has_no_paragraph() {
+        let text = "one\r\ntwo\n";
+        assert_eq!(paragraph(text, 3), Some(0..8));
+        // Inside the CRLF pair, on the empty last line, and past the end.
+        for byte in [4, text.len(), text.len() + 1, usize::MAX] {
+            assert_eq!(paragraph(text, byte), None, "{byte}");
+        }
+    }
+
+    #[test]
     fn a_replace_keeps_the_structure_of_its_block() {
         let text = "# Old title\n\n- [ ] old task\n";
         assert_eq!(
