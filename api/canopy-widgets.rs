@@ -6788,111 +6788,27 @@ pub mod rows {
     //! the selection on the same row. A row without a key is a heading, and the
     //! cursor passes over it.
     //!
-    //! A widget that holds rows must do three things:
+    //! A widget that holds rows connects them in these methods of
+    //! [`Widget`](canopy::Widget):
     //!
-    //! - return [`Rows::anchor`] from [`Widget::reveal_anchor`]. Without it, a move
-    //!   of the cursor does not scroll the view.
-    //! - return [`Rows::height`] from [`Widget::canvas`]. Without it, the view does
+    //! - `canvas` returns [`Rows::height`] as the height. Without it, the view does
     //!   not scroll at all.
-    //! - observe its own layout, and call [`Rows::keep_in_view`] from
-    //!   [`Widget::poll`]. Without it, a view that gets shorter can lose the
+    //! - `reveal_anchor` returns [`Rows::anchor`]. Without it, a move of the cursor
+    //!   does not scroll the view.
+    //! - `on_mount` observes the layout of the widget's own node, and `poll` calls
+    //!   [`Rows::keep_in_view`]. Without it, a view that gets shorter can lose the
     //!   selection.
+    //! - `accept_focus` returns `true`, so that the keys reach the widget.
+    //! - `accepts_intent` returns [`Rows::accepts`] for a navigation intent, and
+    //!   `on_intent` passes the intent to [`Rows::navigate`].
+    //! - `on_event` passes a mouse event to [`Rows::press`], and handles the event
+    //!   when a row took the press.
+    //! - `render` draws the rows of [`Rows::visible`], each in its area. A selected
+    //!   row fills its area with the style of
+    //!   [`roles::selection`](canopy::style::roles::selection).
     //!
-    //! [`Widget::reveal_anchor`]: canopy::Widget::reveal_anchor
-    //! [`Widget::canvas`]: canopy::Widget::canvas
-    //! [`Widget::poll`]: canopy::Widget::poll
-    //!
-    //! ```
-    //! use std::time::Duration;
-    //!
-    //! use canopy::{
-    //!     Context, EventOutcome, ViewContext, Widget,
-    //!     error::Result,
-    //!     geom::{Rect, Size},
-    //!     input::{Event, Intent},
-    //!     layout::CanvasContext,
-    //!     render::Render,
-    //!     style::roles,
-    //! };
-    //! use canopy_widgets::rows::{Row, Rows};
-    //!
-    //! /// A list of names, one on each line.
-    //! struct Names {
-    //!     names: Vec<String>,
-    //!     rows: Rows<String>,
-    //! }
-    //!
-    //! impl Names {
-    //!     fn new() -> Self {
-    //!         Self {
-    //!             names: Vec::new(),
-    //!             rows: Rows::new(),
-    //!         }
-    //!     }
-    //!
-    //!     /// Show `names`, and keep the selected name if it is still here.
-    //!     fn set(&mut self, names: Vec<String>) {
-    //!         self.rows.set(names.iter().cloned().map(Row::new));
-    //!         self.names = names;
-    //!     }
-    //! }
-    //!
-    //! impl Widget for Names {
-    //!     fn canvas(&self, view: Size, _ctx: &CanvasContext) -> Size {
-    //!         Size::new(view.w, self.rows.height())
-    //!     }
-    //!
-    //!     fn reveal_anchor(&self, content: Size) -> Option<Rect> {
-    //!         self.rows.anchor(content)
-    //!     }
-    //!
-    //!     fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
-    //!         ctx.observe_layout(ctx.node_id())
-    //!     }
-    //!
-    //!     fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {
-    //!         self.rows.keep_in_view(ctx);
-    //!         Ok(None)
-    //!     }
-    //!
-    //!     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
-    //!         true
-    //!     }
-    //!
-    //!     fn accepts_intent(&self, intent: Intent, _ctx: &dyn ViewContext) -> bool {
-    //!         intent.nav().is_some_and(|nav| self.rows.accepts(nav))
-    //!     }
-    //!
-    //!     fn on_intent(&mut self, intent: Intent, ctx: &mut dyn Context) -> Result<()> {
-    //!         if let Some(nav) = intent.nav() {
-    //!             self.rows.navigate(ctx, nav);
-    //!         }
-    //!         Ok(())
-    //!     }
-    //!
-    //!     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
-    //!         let Event::Mouse(mouse) = event else {
-    //!             return Ok(EventOutcome::Ignore);
-    //!         };
-    //!         Ok(EventOutcome::from_handled(
-    //!             self.rows.press(ctx, mouse).is_some(),
-    //!         ))
-    //!     }
-    //!
-    //!     fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
-    //!         for visible in self.rows.visible(&ctx.view()) {
-    //!             let style = if visible.selected {
-    //!                 roles::selection(ctx.is_focused())
-    //!             } else {
-    //!                 roles::TEXT
-    //!             };
-    //!             render.fill(style, visible.area, ' ')?;
-    //!             render.text(style, visible.area.line(0), &self.names[visible.row])?;
-    //!         }
-    //!         Ok(())
-    //!     }
-    //! }
-    //! ```
+    //! When the data changes, the widget gives a [`Row`] for each item to
+    //! [`Rows::set`], usually with an owned key such as the item's name.
 
     /// What a press on a row did.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
