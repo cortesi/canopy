@@ -29,8 +29,10 @@
 - Sibling path dependencies: `../itty` (the terminal widget's emulator),
   `../../private/ruau` (the Luau runtime), `../tmcp` (MCP), and `../musq`
   (todo's store). A sibling mid-edit can break the build for a while.
-- `../fh` is the main consumer. API changes migrate it in the same change;
-  there are no compatibility shims.
+- Five projects depend on these crates: `../fh`, `../burndown`,
+  `../../private/epea`, `../../private/markkit`, and `../../private/verber-mono`
+  (the crates under `products/cli/crates`). An API change migrates every one of
+  them in the same change; there are no compatibility shims.
 - `cargo xtask smoke` runs every tracked smoke suite through `canopyctl`.
 - To check behavior in the interactive app, host it with the MCP `launch`
   tool, or `canopyctl run --pty WxH --detach`, and drive it with `keys`,
