@@ -6,7 +6,7 @@
 //! expected HTML are separated by a line holding only `.`.
 
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -73,15 +73,23 @@ pub fn run(workspace_root: &Path, check: bool) -> bool {
     }
 }
 
-/// Generate every suite and its `mod.rs`, returning the files that changed.
+/// Return the files with `extension` in `directory`.
+fn files(directory: &Path, extension: &str) -> Result<Vec<PathBuf>, String> {
+    let failed = |error: io::Error| format!("reading {}: {error}", directory.display());
+    let entries = fs::read_dir(directory).map_err(failed)?;
+    let mut files = entries
+        .map(|entry| entry.map(|entry| entry.path()).map_err(failed))
+        .collect::<Result<Vec<_>, _>>()?;
+    files.retain(|path| path.extension().is_some_and(|name| name == extension));
+    Ok(files)
+}
+
+/// Generate every suite and its `mod.rs`, and remove each generated suite
+/// whose spec is gone. Return the files that changed, which with `check` stay
+/// as they are.
 fn generate(crate_dir: &Path, check: bool) -> Result<Vec<PathBuf>, String> {
-    let mut specs = fs::read_dir(crate_dir.join("specs"))
-        .map_err(|error| format!("reading specs: {error}"))?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "txt"))
-        .chain(THIRD_PARTY.iter().map(|path| crate_dir.join(path)))
-        .collect::<Vec<_>>();
+    let mut specs = files(&crate_dir.join("specs"), "txt")?;
+    specs.extend(THIRD_PARTY.iter().map(|path| crate_dir.join(path)));
     specs.sort_by(|a, b| a.file_stem().cmp(&b.file_stem()));
 
     let suite = crate_dir.join("tests/suite");
@@ -102,6 +110,23 @@ fn generate(crate_dir: &Path, check: bool) -> Result<Vec<PathBuf>, String> {
     outputs.push((suite.join("mod.rs"), module));
 
     let mut changed = Vec::new();
+    for path in files(&suite, "rs")? {
+        if outputs.iter().any(|(output, _)| *output == path) {
+            continue;
+        }
+        let failed = |error: io::Error| format!("removing {}: {error}", path.display());
+        // A file that this task did not write stays.
+        if !fs::read_to_string(&path)
+            .map_err(failed)?
+            .starts_with(HEADER)
+        {
+            continue;
+        }
+        if !check {
+            fs::remove_file(&path).map_err(failed)?;
+        }
+        changed.push(path);
+    }
     for (path, contents) in outputs {
         if fs::read_to_string(&path).ok().as_deref() == Some(contents.as_str()) {
             continue;
@@ -187,4 +212,38 @@ fn {name}_test_{number}() {{
         ));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn regression_a_suite_whose_spec_is_gone_is_stale() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let suite = root.join("tests/suite");
+        fs::create_dir_all(&suite).unwrap();
+        fs::create_dir(root.join("specs")).unwrap();
+        let spec = format!("{FENCE} example\na\n.\n<p>a</p>\n{FENCE}\n");
+        for path in THIRD_PARTY.iter().copied().chain(["specs/own.txt"]) {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, &spec).unwrap();
+        }
+        generate(root, false).unwrap();
+        assert_eq!(generate(root, true), Ok(Vec::new()));
+
+        let own = suite.join("own.rs");
+        let handwritten = suite.join("handwritten.rs");
+        fs::write(&handwritten, "// Written by hand.\n").unwrap();
+        fs::remove_file(root.join("specs/own.txt")).unwrap();
+        let stale = Ok(vec![own.clone(), suite.join("mod.rs")]);
+        assert_eq!(generate(root, true), stale);
+        assert!(own.exists(), "a check changes nothing");
+        assert_eq!(generate(root, false), stale);
+        assert!(!own.exists());
+        assert!(handwritten.exists());
+        assert_eq!(generate(root, true), Ok(Vec::new()));
+    }
 }
