@@ -842,7 +842,7 @@ impl LuauHost {
                 "Luau API finalization is already active or complete".into(),
             ));
         }
-        let mut names = TypeNames::default();
+        let mut names = TypeNames::new();
         let mut modules = vec![build_base_module(&mut names, intents)?];
         defs::claim_type_names(&mut names, commands)?;
         modules.extend(build_owner_modules(

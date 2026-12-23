@@ -418,6 +418,13 @@ export type Item = {
         pub enum Route {
             Road,
         }
+
+        /// A name that Luau has.
+        #[derive(Clone, Copy, PartialEq, ScriptEnum)]
+        #[script(name = "string")]
+        pub enum Text {
+            Plain,
+        }
     }
 
     /// A widget that takes a type whose name another widget uses.
@@ -536,6 +543,9 @@ export type Item = {
         let error = build_error(|setup| setup.add_commands::<Holder<other::NodeInfo>>());
         let owners =
             format!("are named `NodeInfo`: the `canopy` module and {this}::other::NodeInfo");
+        assert!(error.contains(&owners), "{error}");
+        let error = build_error(|setup| setup.add_commands::<Holder<other::Text>>());
+        let owners = format!("are named `string`: a type of Luau and {this}::other::Text");
         assert!(error.contains(&owners), "{error}");
     }
 

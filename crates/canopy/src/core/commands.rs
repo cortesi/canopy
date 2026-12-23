@@ -578,11 +578,16 @@ macro_rules! impl_string_map_args {
 
 impl_string_map_args!(BTreeMap, HashMap);
 
+/// The names of Luau's own types that a type of an API could take. The other
+/// one, `nil`, is a keyword.
+const LUAU_TYPES: [&str; 9] = [
+    "any", "boolean", "buffer", "never", "number", "string", "thread", "unknown", "vector",
+];
+
 /// The Rust type behind each Luau type name of one API.
 ///
 /// The modules of an API share one name space, in which the last of two types
-/// with one name would hide the other.
-#[derive(Default)]
+/// with one name would hide the other. Luau's own types are in it too.
 pub(crate) struct TypeNames {
     /// Rust type by Luau name.
     owners: HashMap<String, &'static str>,
@@ -591,6 +596,16 @@ pub(crate) struct TypeNames {
 }
 
 impl TypeNames {
+    /// Return the names of an API without types.
+    pub(crate) fn new() -> Self {
+        Self {
+            owners: LUAU_TYPES
+                .map(|name| (name.to_string(), "a type of Luau"))
+                .into(),
+            conflict: None,
+        }
+    }
+
     /// Give `name` to the Rust type `rust`. Returns false when another type has
     /// it.
     fn claim(&mut self, name: &str, rust: &'static str) -> bool {

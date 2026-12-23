@@ -43,7 +43,8 @@ the enum. `#[script(name = "Mode")]` on the enum, or `#[option(name = "Mode")]`
 for `OptionEnum`, gives the Luau type another name.
 
 All commands share one set of type names. Two Rust types of one name fail API
-finalization, and so does a type with a name that the `canopy` module declares.
+finalization, and so does a type with a name that the `canopy` module declares or
+that Luau has, such as `string`.
 
 ## Evaluation Model
 

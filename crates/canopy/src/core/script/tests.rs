@@ -425,7 +425,7 @@ fn marshaled_table_policy_uses_shared_layouts_and_paths() {
 fn live_and_marshaled_value_policy_agree_without_erasing_node_identity() {
     let surface = Surface::builder()
         .module(
-            build_base_module(&mut TypeNames::default(), &IntentCatalog::default())
+            build_base_module(&mut TypeNames::new(), &IntentCatalog::default())
                 .expect("base module builds"),
         )
         .build()
@@ -513,7 +513,7 @@ fn strip_error_root(message: String, root: &str) -> String {
 fn scoped_and_marshaled_value_policy_agree_on_layouts_and_errors() {
     let surface = Surface::builder()
         .module(
-            build_base_module(&mut TypeNames::default(), &IntentCatalog::default())
+            build_base_module(&mut TypeNames::new(), &IntentCatalog::default())
                 .expect("base module builds"),
         )
         .build()
