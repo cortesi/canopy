@@ -273,6 +273,9 @@ one of two looks, chosen with `with_look`:
   each box uses `tabs/box/border`. The parts of the active tab add `active`, such
   as `tabs/box/border/active`.
 
+A bar wider than its view scrolls to show the active tab whole, and by no more
+than that takes.
+
 While focus is within the tabs, the paths of the active tab add `focused`, such
 as `tabs/tab/active/focused`, which falls back to `tabs/tab/active`.
 

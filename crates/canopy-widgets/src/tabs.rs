@@ -15,7 +15,7 @@ use canopy::{
     tree::FocusScope,
 };
 
-use crate::{border::BoxGlyphs, rows::is_primary_click};
+use crate::{border::BoxGlyphs, rows::is_primary_click, text::columns_from};
 
 /// Columns left blank between tab labels.
 const TAB_GAP: u32 = 1;
@@ -82,7 +82,8 @@ canopy.keymap({
 /// label `tabs/tab/active`, or `tabs/tab/active/focused` while focus is within
 /// the tabs. A bordered bar paints `tabs/box`, and each tab
 /// `tabs/box/label` and `tabs/box/border`, with the same `active` and
-/// `active/focused` suffixes.
+/// `active/focused` suffixes. A bar wider than its view scrolls to the active
+/// tab, by no more than that takes.
 ///
 /// An owner that follows the active tab, whether a command or a click changes
 /// it, sets [`Tabs::with_on_select`].
@@ -94,8 +95,8 @@ pub struct Tabs {
     tabs: Vec<Tab>,
     /// Index of the active tab.
     active: usize,
-    /// How the bar draws.
-    look: TabsLook,
+    /// How the bar draws, and where it is scrolled.
+    bar: Bar,
     /// Takes the index of a tab that a command or a click made active.
     on_select: Option<Callback<usize>>,
 }
@@ -132,54 +133,142 @@ fn spans<'a>(
     })
 }
 
-/// Draw the bar of `labels` across the top rows of `outer`, with the tab at
-/// `active` marked, and lit while `focused`.
-fn draw_bar<'a>(
-    rndr: &mut Render,
-    outer: Rect,
+/// Return the first column to show of a bar in `view` columns that started at
+/// `offset`: the nearest one that shows the tab at `active` whole, or the start
+/// of that tab when the view is narrower than it.
+///
+/// A bar that fits starts at its first column, and a longer one leaves no
+/// blank after its last tab.
+fn reveal<'a>(
+    offset: u32,
+    view: u32,
     look: TabsLook,
     labels: impl IntoIterator<Item = &'a str>,
     active: usize,
-    focused: bool,
-) -> Result<()> {
-    if outer.w == 0 || outer.h == 0 {
-        return Ok(());
-    }
-    let bar = Rect::new(outer.tl.x, outer.tl.y, outer.w, look.rows().min(outer.h));
-    let state = |index| match (index == active, focused) {
-        (false, _) => 0,
-        (true, false) => 1,
-        (true, true) => 2,
-    };
-    match look {
-        TabsLook::Solid => {
-            rndr.fill("tabs/bar", bar, ' ')?;
-            for (index, text, start, width) in spans(look, labels) {
-                let line = Line::new(bar.tl.x.saturating_add(start), bar.tl.y, width);
-                rndr.text(SOLID[state(index)], line, &text)?;
-            }
-        }
-        TabsLook::Bordered(glyphs) => {
-            rndr.fill("tabs/box", bar, ' ')?;
-            if bar.h < 3 {
-                return Ok(());
-            }
-            for (index, text, start, width) in spans(look, labels) {
-                let x = bar.tl.x.saturating_add(start);
-                let (border, label) = (BORDER[state(index)], LABEL[state(index)]);
-                let rule = glyphs.horizontal.to_string().repeat(width as usize - 2);
-                let vertical = glyphs.vertical.to_string();
-                let top = format!("{}{rule}{}", glyphs.topleft, glyphs.topright);
-                let bottom = format!("{}{rule}{}", glyphs.bottomleft, glyphs.bottomright);
-                rndr.text(border, Line::new(x, bar.tl.y, width), &top)?;
-                rndr.text(border, Line::new(x, bar.tl.y + 1, 1), &vertical)?;
-                rndr.text(label, Line::new(x + 1, bar.tl.y + 1, width - 2), &text)?;
-                rndr.text(border, Line::new(x + width - 1, bar.tl.y + 1, 1), &vertical)?;
-                rndr.text(border, Line::new(x, bar.tl.y + 2, width), &bottom)?;
-            }
+) -> u32 {
+    let mut tab = 0..0;
+    let mut end = 0u32;
+    for (index, _, start, width) in spans(look, labels) {
+        end = start.saturating_add(width);
+        if index == active {
+            tab = start..end;
         }
     }
-    Ok(())
+    offset
+        .min(end.saturating_sub(view))
+        .max(tab.end.saturating_sub(view))
+        .min(tab.start)
+}
+
+/// How a bar of tabs draws, and where it is scrolled.
+#[derive(Default)]
+struct Bar {
+    /// How the bar draws.
+    look: TabsLook,
+    /// The first column of the bar that its last frame showed.
+    offset: u32,
+}
+
+impl Bar {
+    /// Draw the bar of `labels` across the top rows of `outer`, scrolled to
+    /// the tab at `active`, which is marked, and lit while `focused`.
+    fn draw<'a>(
+        &mut self,
+        rndr: &mut Render,
+        outer: Rect,
+        labels: impl Iterator<Item = &'a str> + Clone,
+        active: usize,
+        focused: bool,
+    ) -> Result<()> {
+        if outer.w == 0 || outer.h == 0 {
+            return Ok(());
+        }
+        let look = self.look;
+        self.offset = reveal(self.offset, outer.w, look, labels.clone(), active);
+        let bar = Rect::new(outer.tl.x, outer.tl.y, outer.w, look.rows().min(outer.h));
+        let state = |index| match (index == active, focused) {
+            (false, _) => 0,
+            (true, false) => 1,
+            (true, true) => 2,
+        };
+        match look {
+            TabsLook::Solid => {
+                rndr.fill("tabs/bar", bar, ' ')?;
+                for (index, text, start, _) in spans(look, labels) {
+                    self.text(rndr, SOLID[state(index)], bar, start, 0, &text)?;
+                }
+            }
+            TabsLook::Bordered(glyphs) => {
+                rndr.fill("tabs/box", bar, ' ')?;
+                if bar.h < 3 {
+                    return Ok(());
+                }
+                for (index, text, start, width) in spans(look, labels) {
+                    let (border, label) = (BORDER[state(index)], LABEL[state(index)]);
+                    let rule = glyphs.horizontal.to_string().repeat(width as usize - 2);
+                    let vertical = glyphs.vertical.to_string();
+                    let top = format!("{}{rule}{}", glyphs.topleft, glyphs.topright);
+                    let bottom = format!("{}{rule}{}", glyphs.bottomleft, glyphs.bottomright);
+                    self.text(rndr, border, bar, start, 0, &top)?;
+                    self.text(rndr, border, bar, start, 1, &vertical)?;
+                    self.text(rndr, label, bar, start + 1, 1, &text)?;
+                    self.text(rndr, border, bar, start + width - 1, 1, &vertical)?;
+                    self.text(rndr, border, bar, start, 2, &bottom)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Draw the part in view of `text`, which starts at column `start` of the
+    /// bar, on row `row` of `bar`.
+    fn text(
+        &self,
+        rndr: &mut Render,
+        style: &str,
+        bar: Rect,
+        start: u32,
+        row: u32,
+        text: &str,
+    ) -> Result<()> {
+        // The columns of the text that lie before the view.
+        let cut = self.offset.saturating_sub(start);
+        let x = start.saturating_sub(self.offset);
+        let width = text::width(text).saturating_sub(cut);
+        if width == 0 || x >= bar.w {
+            return Ok(());
+        }
+        let line = Line::new(bar.tl.x + x, bar.tl.y + row, width.min(bar.w - x));
+        rndr.text(
+            style,
+            line,
+            &columns_from(text, cut as usize, line.w as usize),
+        )
+    }
+
+    /// Return the tab that a left press on the bar of `labels` lands on, if
+    /// any.
+    fn clicked<'a>(
+        &self,
+        event: &Event,
+        ctx: &dyn Context,
+        labels: impl IntoIterator<Item = &'a str>,
+    ) -> Option<usize> {
+        let Event::Mouse(m) = event else {
+            return None;
+        };
+        if !is_primary_click(*m) {
+            return None;
+        }
+        let point: Point = ctx
+            .view()
+            .outer_point(m.location)
+            .filter(|point| point.y < self.look.rows())?;
+        let column = point.x.saturating_add(self.offset);
+        spans(self.look, labels)
+            .find(|(_, _, start, width)| column >= *start && column < start + width)
+            .map(|(index, ..)| index)
+    }
 }
 
 /// Describe a bar whose active tab is at `active` and shows `label`, which is
@@ -193,28 +282,6 @@ fn describe_bar(active: usize, label: Option<&str>) -> WidgetSemantics {
     }
 }
 
-/// Return the tab that a left press on the bar of `labels` lands on, if any.
-fn clicked<'a>(
-    event: &Event,
-    ctx: &dyn Context,
-    look: TabsLook,
-    labels: impl IntoIterator<Item = &'a str>,
-) -> Option<usize> {
-    let Event::Mouse(m) = event else {
-        return None;
-    };
-    if !is_primary_click(*m) {
-        return None;
-    }
-    let point: Point = ctx
-        .view()
-        .outer_point(m.location)
-        .filter(|point| point.y < look.rows())?;
-    spans(look, labels)
-        .find(|(_, _, start, width)| point.x >= *start && point.x < start + width)
-        .map(|(index, ..)| index)
-}
-
 #[derive_commands]
 impl Tabs {
     /// Construct tabs with no pages.
@@ -222,7 +289,7 @@ impl Tabs {
         Self {
             tabs: Vec::new(),
             active: 0,
-            look: TabsLook::default(),
+            bar: Bar::default(),
             on_select: None,
         }
     }
@@ -230,7 +297,7 @@ impl Tabs {
     /// Draw the bar in `look`.
     #[must_use]
     pub fn with_look(mut self, look: TabsLook) -> Self {
-        self.look = look;
+        self.bar.look = look;
         self
     }
 
@@ -418,11 +485,6 @@ impl Tabs {
         }
         Ok(())
     }
-
-    /// Return the tab labels, in bar order.
-    fn labels(&self) -> impl Iterator<Item = &str> {
-        self.tabs.iter().map(|tab| tab.label.as_str())
-    }
 }
 
 impl Default for Tabs {
@@ -445,17 +507,19 @@ impl Widget for Tabs {
     }
 
     fn layout(&self) -> Layout {
-        Layout::fill().padding(Edges::new(self.look.rows(), 0, 0, 0))
+        Layout::fill().padding(Edges::new(self.bar.look.rows(), 0, 0, 0))
     }
 
     fn render(&mut self, rndr: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
         let focused = ctx.is_on_focus_path(ctx.node_id());
         let outer = ctx.view().outer_rect_local();
-        draw_bar(rndr, outer, self.look, self.labels(), self.active, focused)
+        let labels = self.tabs.iter().map(|tab| tab.label.as_str());
+        self.bar.draw(rndr, outer, labels, self.active, focused)
     }
 
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
-        match clicked(event, ctx, self.look, self.labels()) {
+        let labels = self.tabs.iter().map(|tab| tab.label.as_str());
+        match self.bar.clicked(event, ctx, labels) {
             Some(index) => {
                 self.select(ctx, index)?;
                 Ok(EventOutcome::Handle)
@@ -479,8 +543,8 @@ pub struct TabBar {
     labels: Vec<String>,
     /// Index of the active tab.
     active: usize,
-    /// How the bar draws.
-    look: TabsLook,
+    /// How the bar draws, and where it is scrolled.
+    bar: Bar,
     /// The node whose focus lights the active label.
     scope: Option<NodeId>,
     /// Takes the index of a clicked tab that is not active.
@@ -496,7 +560,7 @@ impl TabBar {
     /// Draw the bar in `look`.
     #[must_use]
     pub fn with_look(mut self, look: TabsLook) -> Self {
-        self.look = look;
+        self.bar.look = look;
         self
     }
 
@@ -548,19 +612,19 @@ impl Widget for TabBar {
     fn layout(&self) -> Layout {
         Layout::row()
             .flex_horizontal(1)
-            .fixed_height(self.look.rows())
+            .fixed_height(self.bar.look.rows())
     }
 
     fn render(&mut self, rndr: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
         let focused = self.scope.is_some_and(|scope| ctx.is_on_focus_path(scope));
         let outer = ctx.view().outer_rect_local();
         let labels = self.labels.iter().map(String::as_str);
-        draw_bar(rndr, outer, self.look, labels, self.active, focused)
+        self.bar.draw(rndr, outer, labels, self.active, focused)
     }
 
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
         let labels = self.labels.iter().map(String::as_str);
-        let Some(index) = clicked(event, ctx, self.look, labels) else {
+        let Some(index) = self.bar.clicked(event, ctx, labels) else {
             return Ok(EventOutcome::Ignore);
         };
         if let Some(callback) = &self.on_select
@@ -578,7 +642,7 @@ mod tests {
 
     use canopy::{
         Register, Setup,
-        geom::PointI32,
+        geom::{PointI32, Size},
         input::{ModalOptions, ModalToken, key, mouse},
         testing::harness::Harness,
     };
@@ -993,6 +1057,93 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// Renders on a screen of `width` columns, and returns the bar without its
+    /// blank end.
+    fn bar_at(harness: &mut Harness, width: u32) -> Result<String> {
+        harness.canopy.set_screen_size(Size::new(width, 5))?;
+        harness.render()?;
+        Ok(harness.tbuf().lines()[0].trim_end().to_owned())
+    }
+
+    #[test]
+    fn a_bar_wider_than_its_view_scrolls_to_the_active_tab() -> Result<()> {
+        // Each tab is five columns wide, with a blank column between two, so
+        // the bar takes 23 columns.
+        let mut harness = board(&["one", "two", "six", "ten"], 0, false)?;
+        for (active, width, bar) in [
+            (0, 20, " one   two   six   t"),
+            (1, 20, " one   two   six   t"),
+            (3, 20, "e   two   six   ten"),
+            (1, 20, "e   two   six   ten"),
+            (0, 20, " one   two   six   t"),
+            // The view shrinks and grows around the active tab, and a wider
+            // view leaves no blank after the last one.
+            (2, 20, " one   two   six   t"),
+            (2, 11, " two   six"),
+            (2, 5, " six"),
+            (3, 5, " ten"),
+            (3, 12, "  six   ten"),
+            (3, 23, " one   two   six   ten"),
+            (3, 40, " one   two   six   ten"),
+            // A tab wider than the view shows its start.
+            (1, 3, " tw"),
+            (3, 3, " te"),
+            (2, 12, "  six   ten"),
+        ] {
+            harness.with_unique(|tabs: &mut Tabs, c| tabs.select(c, active))?;
+            let shown = bar_at(&mut harness, width)?;
+            assert_eq!(shown, bar, "tab {active} in {width} columns");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_click_on_a_scrolled_bar_takes_the_tab_under_it() -> Result<()> {
+        let mut harness = board(&["one", "two", "six", "ten"], 3, false)?;
+        assert_eq!(bar_at(&mut harness, 12)?, "  six   ten");
+        harness.click_text("six")?;
+        assert_eq!(
+            harness.with_unique(|tabs: &mut Tabs, _| Ok(tabs.active()))?,
+            2
+        );
+
+        let mut harness = Harness::builder(BarOwner::default())
+            .register::<BarOwner>()
+            .size(12, 5)
+            .build()?;
+        assert_eq!(bar_at(&mut harness, 12)?, " view   term");
+        harness.click_text("term")?;
+        assert_eq!(bar_at(&mut harness, 12)?, "   terminal");
+        // The last column of the first tab is still in view.
+        harness.mouse(mouse::MouseEvent {
+            action: mouse::Action::Down,
+            button: mouse::Button::Left,
+            modifiers: key::Empty,
+            location: PointI32 { x: 0, y: 0 },
+        })?;
+        assert_eq!(bar_at(&mut harness, 12)?, " view   term");
+        Ok(())
+    }
+
+    #[test]
+    fn a_scrolled_bar_cuts_a_box_and_a_wide_character_at_its_start() -> Result<()> {
+        let mut harness =
+            Harness::builder(Tabs::new().with_look(TabsLook::Bordered(BoxGlyphs::ROUND)))
+                .size(12, 5)
+                .build()?;
+        harness.with_root_widget_context(|tabs: &mut Tabs, c| {
+            for label in ["界x", "Two"] {
+                tabs.add_tab(c, label, Page)?;
+            }
+            tabs.select(c, 1)
+        })?;
+        harness.render()?;
+        let lines = harness.tbuf().lines();
+        // The view starts at the second column of the wide character.
+        assert_eq!(lines[..3], ["───╮ ╭─────╮", " x │ │ Two │", "───╯ ╰─────╯"]);
         Ok(())
     }
 

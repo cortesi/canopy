@@ -5031,7 +5031,8 @@ impl !Sync for TableView {}
 /// label `tabs/tab/active`, or `tabs/tab/active/focused` while focus is within
 /// the tabs. A bordered bar paints `tabs/box`, and each tab
 /// `tabs/box/label` and `tabs/box/border`, with the same `active` and
-/// `active/focused` suffixes.
+/// `active/focused` suffixes. A bar wider than its view scrolls to the active
+/// tab, by no more than that takes.
 ///
 /// An owner that follows the active tab, whether a command or a click changes
 /// it, sets [`Tabs::with_on_select`].

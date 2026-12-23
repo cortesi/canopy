@@ -796,7 +796,8 @@ fn a_page_of_tabs_comes_back_where_it_was_left() -> Result<()> {
     // Regression: hiding a page put its view back at the top.
     let lines: Vec<_> = (0..40).map(|line| format!("line {line}")).collect();
     let text = lines.join("\n");
-    let (mut harness, nodes) = scene(20, 6, move |c| {
+    // The view holds the whole bar, which would else scroll to the active tab.
+    let (mut harness, nodes) = scene(40, 6, move |c| {
         let root = c.node_id();
         let tabs = c.add_child(root, Tabs::new())?;
         c.set_layout_override(tabs, LayoutOverride::fill())?;
