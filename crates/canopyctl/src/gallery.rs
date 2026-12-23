@@ -426,13 +426,14 @@ fn section_title(script: &str) -> String {
     })
 }
 
-/// Return the leading `--` comment of a Luau script as one line, or `None`
-/// for a script that starts with code.
+/// Return the leading `--` comment of a Luau script as one line, without the
+/// directives such as `--!strict`, or `None` for a script without one.
 fn leading_comment(source: &str) -> Option<String> {
     let lines = source
         .lines()
         .map(str::trim)
         .take_while(|line| line.starts_with("--") && !line.starts_with("--[["))
+        .filter(|line| !line.starts_with("--!"))
         .map(|line| line.trim_start_matches('-').trim())
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>();
@@ -563,6 +564,12 @@ mod tests {
             Some("One line. Two lines.")
         );
         assert_eq!(leading_comment("local x = 1\n"), None);
+        // A directive to the type checker is no text.
+        assert_eq!(
+            leading_comment("--!strict\n-- One line.\n").as_deref(),
+            Some("One line.")
+        );
+        assert_eq!(leading_comment("--!nonstrict\nlocal x = 1\n"), None);
     }
 
     #[test]
