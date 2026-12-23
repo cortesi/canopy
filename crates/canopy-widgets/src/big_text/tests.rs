@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use canopy::{
-    NodeId,
+    NodeId, ScriptEnum,
     geom::Point,
     layout::{Constraint, Edges, LayoutOverride},
     render::Glyphs,
@@ -62,9 +62,23 @@ fn size_of(text: &str) -> Size {
 }
 
 #[test]
+fn a_face_and_a_weight_have_names_that_find_them() {
+    for &face in BigFace::ALL {
+        assert_eq!(
+            face.name(),
+            format!("{face:?}").to_lowercase(),
+            "one word for each face"
+        );
+        assert_eq!(BigFace::from_name(face.name()), Some(face));
+    }
+    assert_eq!(BigFace::Tamzen10x20.label(), "Tamzen 10×20");
+    assert_eq!(BigWeight::from_name("regular"), Some(BigWeight::Regular));
+}
+
+#[test]
 fn every_face_and_weight_draws_the_repertoire() {
-    for face in BigFace::ALL {
-        for weight in [BigWeight::Bold, BigWeight::Regular] {
+    for &face in BigFace::ALL {
+        for &weight in BigWeight::ALL {
             let unknown = face.glyph(weight, '?');
             for ch in REPERTOIRE.chars() {
                 let glyph = face.glyph(weight, ch);
@@ -80,8 +94,8 @@ fn every_face_and_weight_draws_the_repertoire() {
 
 #[test]
 fn digits_and_capitals_stand_on_one_baseline_at_the_cap_height() {
-    for face in BigFace::ALL {
-        for weight in [BigWeight::Bold, BigWeight::Regular] {
+    for &face in BigFace::ALL {
+        for &weight in BigWeight::ALL {
             for ch in "0123456789HKX".chars() {
                 let glyph = face.glyph(weight, ch);
                 assert_eq!(

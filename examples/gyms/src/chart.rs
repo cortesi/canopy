@@ -24,8 +24,8 @@
 use std::{collections::VecDeque, f64::consts::TAU, time::Duration};
 
 use canopy::{
-    CanopyBuilder, Context, NodeId, Register, Setup, TypedId, ViewContext, Widget,
-    commands::{Callback, ScriptEnum},
+    CanopyBuilder, Context, NodeId, Register, ScriptEnum, Setup, TypedId, ViewContext, Widget,
+    commands::Callback,
     derive_commands,
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
@@ -778,9 +778,10 @@ impl ChartGym {
 
     /// Adds the text page below `page` and returns its live clock.
     fn text_page(c: &mut dyn Context, page: NodeId) -> Result<TypedId<BigText>> {
-        for (weight, name) in [(BigWeight::Bold, "bold"), (BigWeight::Regular, "regular")] {
-            for face in BigFace::ALL {
-                heading(c, page, &format!("{face:?}, {name}, scale 1"))?;
+        for &weight in BigWeight::ALL {
+            for &face in BigFace::ALL {
+                let name = format!("{}, {}, scale 1", face.label(), weight.label());
+                heading(c, page, &name)?;
                 let sample = BigText::new(LADDER_SAMPLE)
                     .with_size(BigSize::Exact { face, scale: 1 })
                     .with_weight(weight);

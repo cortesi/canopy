@@ -3,7 +3,7 @@
 
 use std::mem;
 
-use canopy::geom::Size;
+use canopy::{ScriptEnum, geom::Size};
 
 use super::face::{BigFace, BigWeight, Glyph};
 
@@ -429,7 +429,10 @@ pub(super) fn resolve(
             (per_line || wrapped.grid_rows(scale, grid) <= room).then_some((scale, wrapped))
         })
     };
-    let laid = BigFace::ALL.map(|face| Laid::new(face, weight, lines, strut));
+    let laid: Vec<Laid> = BigFace::ALL
+        .iter()
+        .map(|face| Laid::new(*face, weight, lines, strut))
+        .collect();
     let pairs = || {
         laid.iter()
             .enumerate()

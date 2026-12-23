@@ -1,5 +1,7 @@
 //! The bitmap faces of the big text ladder.
 
+use canopy::{ScriptEnum, commands::Variant};
+
 use super::faces;
 
 /// One glyph of a bitmap face: a bitmap placed against the pen and the
@@ -62,7 +64,8 @@ impl Face {
     }
 }
 
-/// A face of the big text ladder, smallest first.
+/// A face of the big text ladder, smallest first. A fit that ties takes the
+/// earlier face.
 ///
 /// Every face and weight draws one repertoire: printable ASCII, the Latin-1
 /// letters and most of its symbols, the light box-drawing lines, and
@@ -88,9 +91,10 @@ pub enum BigFace {
     Tamzen10x20,
 }
 
-impl BigFace {
-    /// Every face, smallest first. A fit that ties takes the earlier face.
-    pub const ALL: [Self; 8] = [
+// The derive would split the size of a face into words, such as `tamzen_5_x_9`.
+impl ScriptEnum for BigFace {
+    const TYPE_NAME: &'static str = "BigFace";
+    const ALL: &'static [Self] = &[
         Self::Compact,
         Self::Tamzen5x9,
         Self::Tamzen6x12,
@@ -100,7 +104,28 @@ impl BigFace {
         Self::Tamzen8x16,
         Self::Tamzen10x20,
     ];
+    const VARIANTS: &'static [Variant] = &[
+        named("compact", "compact"),
+        named("tamzen5x9", "Tamzen 5×9"),
+        named("tamzen6x12", "Tamzen 6×12"),
+        named("tamzen7x13", "Tamzen 7×13"),
+        named("tamzen7x14", "Tamzen 7×14"),
+        named("tamzen8x15", "Tamzen 8×15"),
+        named("tamzen8x16", "Tamzen 8×16"),
+        named("tamzen10x20", "Tamzen 10×20"),
+    ];
+}
 
+/// Return the metadata of a face.
+const fn named(name: &'static str, label: &'static str) -> Variant {
+    Variant {
+        name,
+        label,
+        key: None,
+    }
+}
+
+impl BigFace {
     /// Returns the pixel height of the digits and capitals.
     pub fn cap_height(self) -> u32 {
         u32::from(self.layers(BigWeight::Bold)[0].cap)
@@ -153,7 +178,7 @@ impl BigFace {
 }
 
 /// The weight of big text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, ScriptEnum)]
 pub enum BigWeight {
     /// Strokes two pixels wide where the face has them. Numbers read best
     /// bold at these sizes, so this is the default.

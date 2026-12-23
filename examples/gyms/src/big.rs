@@ -13,8 +13,8 @@
 use std::time::Duration;
 
 use canopy::{
-    CanopyBuilder, Context, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
-    derive_commands,
+    CanopyBuilder, Context, NodeId, NodeName, Register, ScriptEnum, Setup, TypedId, ViewContext,
+    Widget, derive_commands,
     error::{Error, Result},
     geom::{Line, Rect, Size},
     layout::{Align, Direction, Edges, Layout, LayoutOverride, ScrollOp},
@@ -264,11 +264,11 @@ impl State {
                 Mode::Exact => "exact",
             }
             .to_owned(),
-            Setting::Face => face_name(self.face()).to_owned(),
+            Setting::Face => self.face().label().to_owned(),
             Setting::Scale => format!("×{}", self.scale),
             Setting::MaxRows => self.max_rows.to_string(),
             Setting::Wrap => if self.wrap { "on" } else { "off" }.to_owned(),
-            Setting::Weight => weight_name(self.weight).to_owned(),
+            Setting::Weight => self.weight.label().to_owned(),
             Setting::Align => align_name(self.align).to_owned(),
             Setting::Vertical => align_name(self.vertical).to_owned(),
             Setting::Width => extent(self.width),
@@ -313,7 +313,7 @@ impl State {
             Setting::MaxRows => self.max_rows = step_number(self.max_rows, delta, MOST_ROWS),
             Setting::Wrap => self.wrap = !self.wrap,
             Setting::Weight => {
-                self.weight = cycle(&[BigWeight::Bold, BigWeight::Regular], self.weight, delta);
+                self.weight = cycle(BigWeight::ALL, self.weight, delta);
             }
             Setting::Align => self.align = cycle(&ALIGNS, self.align, delta),
             Setting::Vertical => self.vertical = cycle(&ALIGNS, self.vertical, delta),
@@ -436,28 +436,6 @@ fn count_up(text: &str) -> String {
     chars.into_iter().collect()
 }
 
-/// Returns the name of a face.
-const fn face_name(face: BigFace) -> &'static str {
-    match face {
-        BigFace::Compact => "compact",
-        BigFace::Tamzen5x9 => "Tamzen 5×9",
-        BigFace::Tamzen6x12 => "Tamzen 6×12",
-        BigFace::Tamzen7x13 => "Tamzen 7×13",
-        BigFace::Tamzen7x14 => "Tamzen 7×14",
-        BigFace::Tamzen8x15 => "Tamzen 8×15",
-        BigFace::Tamzen8x16 => "Tamzen 8×16",
-        BigFace::Tamzen10x20 => "Tamzen 10×20",
-    }
-}
-
-/// Returns the name of a weight.
-const fn weight_name(weight: BigWeight) -> &'static str {
-    match weight {
-        BigWeight::Bold => "bold",
-        BigWeight::Regular => "regular",
-    }
-}
-
 /// Returns the name of an alignment.
 const fn align_name(align: Align) -> &'static str {
     match align {
@@ -499,7 +477,7 @@ impl Settings {
         let size = big.size_in(area);
         let lines = lines(&self.state.text).lines().count().max(1);
         vec![
-            ("draws", format!("{} ×{scale}", face_name(face))),
+            ("draws", format!("{} ×{scale}", face.label())),
             ("grid", grid.to_owned()),
             ("text", format!("{}×{}", size.w, size.h)),
             ("area", format!("{}×{}", area.w, area.h)),
@@ -718,7 +696,7 @@ impl BigGym {
             None => area.flex_vertical(1),
         };
         c.set_layout_override(nodes.frame, area)?;
-        for (step, face) in nodes.steps.iter().zip(BigFace::ALL) {
+        for (step, &face) in nodes.steps.iter().zip(BigFace::ALL) {
             let size = BigSize::Exact {
                 face,
                 scale: state.scale,
@@ -731,8 +709,8 @@ impl BigGym {
             c.set_layout_override(step.big, fixed_row(drawn.h.max(1)))?;
             let heading = format!(
                 "{} · {} · ×{} · {}×{}",
-                face_name(face),
-                weight_name(state.weight),
+                face.label(),
+                state.weight.label(),
                 state.scale,
                 drawn.w,
                 drawn.h

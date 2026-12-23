@@ -442,6 +442,10 @@ letters, the light box-drawing lines, and `× ÷ ≤ ≥ ° · — … ↑ ↓ �
   rendering, and the text takes the rows of all its lines.
 - `Exact { face, scale }` takes one face at one scale, on the half grid.
 
+`BigFace` and `BigWeight` implement `ScriptEnum`, so a command or a config file
+can name one. The names are `compact`, `tamzen5x9` and so on to `tamzen10x20`,
+and `bold` and `regular`. `ScriptEnum::ALL` lists the faces, smallest first.
+
 A newline starts a line. With `with_wrap(true)`, a line also breaks at a space
 where it would pass the width of the area. A word wider than the area breaks
 between its characters. A fit then takes the largest capitals whose wrapped

@@ -237,7 +237,8 @@ impl Register for Answers {}
 
 impl Widget for Answers {}
 
-/// A face of the big text ladder, smallest first.
+/// A face of the big text ladder, smallest first. A fit that ties takes the
+/// earlier face.
 ///
 /// Every face and weight draws one repertoire: printable ASCII, the Latin-1
 /// letters and most of its symbols, the light box-drawing lines, and
@@ -264,10 +265,14 @@ pub enum BigFace {
 }
 
 impl BigFace {
-    /// Every face, smallest first. A fit that ties takes the earlier face.
-    pub const ALL: [Self; 8] = _;
     /// Returns the pixel height of the digits and capitals.
     pub fn cap_height(self) -> u32;
+}
+
+impl ScriptEnum for BigFace {
+    const ALL: &'static [Self] = _;
+    const TYPE_NAME: &'static str = "BigFace";
+    const VARIANTS: &'static [Variant] = _;
 }
 
 /// The grid of a cell: how many font pixels it holds, at scale 1.
@@ -464,6 +469,12 @@ pub enum BigWeight {
     Bold,
     /// Strokes one pixel wide. The compact face keeps its numerals.
     Regular,
+}
+
+impl ScriptEnum for BigWeight {
+    const ALL: &'static [Self] = _;
+    const TYPE_NAME: &'static str = "BigWeight";
+    const VARIANTS: &'static [Variant] = _;
 }
 
 /// A simple box container around its children. Its frame paints in the `border`
