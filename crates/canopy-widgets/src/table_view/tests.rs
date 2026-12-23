@@ -511,6 +511,31 @@ fn narrow_and_empty_axes_keep_navigation_and_header_copy() -> Result<()> {
     Ok(())
 }
 #[test]
+fn an_empty_table_leaves_the_navigation_keys_to_the_host() -> Result<()> {
+    let build = |rows| {
+        bound(TableView::new(table("d", 1, rows), Default::default()))
+            .script(
+                "host-keys",
+                r#"canopy.bind({ key = "ctrl-End", description = "All", action = command.table_view.select_all() })"#,
+            )
+            .size(25, 7)
+            .build()
+    };
+    for (rows, cursor, columns) in [(0, None, 3), (4, Some((3, 0)), 0)] {
+        let mut h = build(rows)?;
+        h.key(Key::parse_spec("ctrl-End")?)?;
+        with(&mut h, |v, c| {
+            assert_eq!(v.cursor_index(), cursor, "{rows} rows");
+            assert_eq!(v.selection().columns().len(), columns, "{rows} rows");
+            for nav in [NavIntent::Down, NavIntent::Right, NavIntent::Last] {
+                assert_eq!(v.accepts_intent(Intent::Nav(nav), c), rows > 0, "{nav:?}");
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+#[test]
 fn coordinate_prompt_tab_and_all_four_boundaries_are_deterministic() -> Result<()> {
     let mut h = harness(3, 25, 6)?;
     h.key(':')?;

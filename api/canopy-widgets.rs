@@ -4683,7 +4683,8 @@ impl !Sync for TableReader {}
 /// offsets. Header, gutter, and tracks stay outside that body's canvas.
 ///
 /// The view itself takes the focus, and the navigation intents move its
-/// cursor. Its keys are bindings, which a host takes with
+/// cursor. A table without cells declines them, so a binding of the host gets
+/// the key. The keys of the view are bindings, which a host takes with
 /// `nav.default_bindings()` for the moves that every widget shares and
 /// `table_view.default_bindings()` for the table's own keys, or replaces with
 /// its own. The view reads keys and pastes only while its coordinate prompt is

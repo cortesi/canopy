@@ -186,7 +186,8 @@ impl Widget for TableBody {
 /// offsets. Header, gutter, and tracks stay outside that body's canvas.
 ///
 /// The view itself takes the focus, and the navigation intents move its
-/// cursor. Its keys are bindings, which a host takes with
+/// cursor. A table without cells declines them, so a binding of the host gets
+/// the key. The keys of the view are bindings, which a host takes with
 /// `nav.default_bindings()` for the moves that every widget shares and
 /// `table_view.default_bindings()` for the table's own keys, or replaces with
 /// its own. The view reads keys and pastes only while its coordinate prompt is
@@ -986,14 +987,14 @@ impl Widget for TableView {
         }
         Ok(())
     }
-    /// The navigation intents move the cursor, [`CLEAR_INTENT`] clears the
-    /// selection when there is one, and [`TableView::ACTIVATE_INTENT`]
-    /// activates a cell when the host takes it. All stay dormant while the
-    /// coordinate prompt reads the keys.
+    /// The navigation intents move the cursor when there is a cell to move it
+    /// to, [`CLEAR_INTENT`] clears the selection when there is one, and
+    /// [`TableView::ACTIVATE_INTENT`] activates a cell when the host takes it.
+    /// All stay dormant while the coordinate prompt reads the keys.
     fn accepts_intent(&self, intent: Intent, _ctx: &dyn ViewContext) -> bool {
         self.options.interactive
             && self.prompt.is_none()
-            && (intent.nav().is_some()
+            && ((intent.nav().is_some() && self.cursor.is_some())
                 || (intent == CLEAR_INTENT && self.clears())
                 || (intent == Self::ACTIVATE_INTENT && self.on_activate.is_some()))
     }
