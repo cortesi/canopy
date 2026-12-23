@@ -469,6 +469,54 @@ fn a_new_block_lies_in_the_containers_of_the_unit_before_it() {
             "new",
             "[^1]: a\n\n    > b\n    >\n    > new\n",
         ),
+        (">[^1]: a\n", 0, "new", ">[^1]: a\n>\n>     new\n"),
+        // Text right under a marker line or a link definition can leave out the
+        // quote marker, and can have any indent.
+        ("> [!note]\ntext\n", 0, "new", "> [!note]\ntext\n>\n> new\n"),
+        (
+            "- a\n  > [!note]\n      text\n",
+            1,
+            "new",
+            "- a\n  > [!note]\n      text\n  >\n  > new\n",
+        ),
+        (
+            "> - a\n>   > [!note]\ntext\n> b\n",
+            1,
+            "new",
+            "> - a\n>   > [!note]\ntext\n> b\n>   >\n>   > new\n",
+        ),
+        (
+            "- a\n\n  [r]: /u\n      text\n",
+            1,
+            "new",
+            "- a\n\n  [r]: /u\n      text\n\n  new\n",
+        ),
+        // The indent of an item is that of its text, also after a tab, and one
+        // column when code or a blank line follows the marker.
+        ("-\ta\n", 0, "new", "-\ta\n\n \tnew\n"),
+        ("-      code\n", 0, "new", "-      code\n\n  new\n"),
+        ("-\n  a\n", 0, "new", "-\n  a\n\n  new\n"),
+        (">- a\n", 0, "new", ">- a\n>\n>   new\n"),
+        // Blanks past the marker of an indented item, and past a footnote
+        // label, are no part of its indent. A footnote ends the one before it.
+        (
+            "  1.  a\n\n      # H\n",
+            1,
+            "new",
+            "  1.  a\n\n      # H\n\n      new\n",
+        ),
+        (
+            "[^1]:   - > a\n        > # H\n",
+            1,
+            "new",
+            "[^1]:   - > a\n        > # H\n      >\n      > new\n",
+        ),
+        (
+            "[^1]: a\n    [^2]: b\n",
+            1,
+            "new",
+            "[^1]: a\n    [^2]: b\n\n    new\n",
+        ),
         // CRLF text takes CRLF, and breaks at the end of the text drop.
         (
             "a\r\n\r\nb\r\n",
@@ -530,7 +578,16 @@ fn a_new_item_follows_its_item_at_the_same_level() {
             "- new",
             "> - a\n> - new\n> - b\n",
         ),
+        // An indented item keeps its indent.
+        (
+            "  - a\n    - b\n",
+            0,
+            "- ",
+            "- new",
+            "  - a\n    - b\n  - new\n",
+        ),
         // A task takes an open box.
+        ("- [ ]\n", 0, "- [ ] ", "- [ ] new", "- [ ]\n- [ ] new\n"),
         (
             "- [x] done\n",
             0,
@@ -665,6 +722,8 @@ fn a_deletion_keeps_the_blocks_around_the_unit_apart() {
         ("> ```\n>\n# H\n>\n> b\n", 1, "> ```\n>\n\n> b\n"),
         ("> > ```\n> # H\n> > b\n", 1, "> > ```\n>\n> > b\n"),
         ("> - ```\n> - a\n>\n\n> - b\n", 1, "> - ```\n\n> - b\n"),
+        // A paragraph that leaves out the quote marker lies in the quote too.
+        ("> [!note]\na\n> - b\n", 0, "> [!note]\n>\n> - b\n"),
         // Code with a closing fence takes in no blank line.
         ("- ```\n  ```\n# H\nb\n", 1, "- ```\n  ```\n\nb\n"),
         // The next line can become the first of its quote, and open a callout.
@@ -877,10 +936,9 @@ fn check_new_block_in(
     Ok(())
 }
 
-/// Spec examples where a new block after a unit joins other blocks, by their
-/// corner cases: a comment across blocks, a footnote definition inside
-/// another, and the continuation lines of a link definition.
-const JOINING_EXAMPLES: [usize; 5] = [42, 116, 117, 416, 419];
+/// The spec example where a new block after a unit joins other blocks: a
+/// comment across blocks.
+const JOINING_EXAMPLE: usize = 42;
 
 /// Check a new block after each unit of every spec example whose number is
 /// `shard` modulo the shards. The unit invariants of each new text have
@@ -894,7 +952,7 @@ fn check_new_block_shard(shard: usize) {
         .skip(shard)
         .step_by(SPEC_SHARDS)
     {
-        if JOINING_EXAMPLES.contains(&number) {
+        if number == JOINING_EXAMPLE {
             continue;
         }
         let document = testing::parse(example);

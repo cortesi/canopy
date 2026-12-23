@@ -27,7 +27,7 @@ use canopy::ScriptEnum;
 pub(crate) use shift::shift_byte;
 
 use crate::{
-    document::{DocumentSnapshot, ParseLimits, line_text_end, parse_document},
+    document::{BlockContainer, DocumentSnapshot, ParseLimits, line_text_end, parse_document},
     source_store::SourceStore,
 };
 
@@ -301,21 +301,17 @@ impl NewBlock {
         }
         let item = document.syntax(unit.blocks.start)?.item.clone()?;
         let source = document.source.text();
-        let start = item.range.start;
-        if start > source.len() || !source.is_char_boundary(start) {
-            return None;
-        }
-        let rest = &source[start..];
-        let width = marker_width(rest)?;
+        let marker = item_marker(&source, item.range.start)?;
+        let rest = &source[marker.end..];
         let seed = format!(
             "{}{}{}",
-            next_marker(&rest[..width]),
-            marker_gap(&rest[width..]),
-            if task_box(&rest[width..]) { "[ ] " } else { "" }
+            next_marker(&source[marker.clone()]),
+            marker_gap(rest),
+            if task_box(rest) { "[ ] " } else { "" }
         );
         // The containers of the item: the text before its marker, with
         // blanks in place of the markers of the items it lies in.
-        let first = continuation(&source[line_start(&source, start)..start]);
+        let first = continuation(&source[line_start(&source, marker.start)..marker.start]);
         let prefix = format!("{first}{}", " ".repeat(seed.chars().count()));
         // The item ends with the lines of its last block.
         let at = document.blocks[unit.blocks.start..]
@@ -458,6 +454,22 @@ fn marker_width(text: &str) -> Option<usize> {
     }
     let digits = text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
     ((1..=9).contains(&digits) && text[digits..].starts_with(['.', ')'])).then_some(digits + 1)
+}
+
+/// Return the bytes of the marker of the list item whose range starts at
+/// `start`: after the marker's indent, or, for a task whose box ends its line,
+/// before the box.
+fn item_marker(text: &str, start: usize) -> Option<Range<usize>> {
+    let (before, rest) = text.split_at_checked(start)?;
+    let at = text.len() - rest.trim_start_matches([' ', '\t']).len();
+    if let Some(width) = marker_width(&text[at..]) {
+        return Some(at..at + width);
+    }
+    let task = before.strip_suffix(']')?;
+    let marker = task[..task.rfind('[')?].trim_end_matches([' ', '\t']);
+    let number = marker.strip_suffix(['-', '*', '+', '.', ')'])?;
+    let number = number.trim_end_matches(|c: char| c.is_ascii_digit());
+    Some(number.len()..marker.len())
 }
 
 /// Return whether `line` starts with a list marker after its indent: a
@@ -606,6 +618,21 @@ fn delete_after_fence(
     removed(range.start..following, "")
 }
 
+/// Return the column after `text`, the start of a line.
+fn column(text: &str) -> usize {
+    text.chars().fold(0, next_column)
+}
+
+/// Return the column after `c` at `column`. A tab ends at the next multiple of
+/// four.
+fn next_column(column: usize, c: char) -> usize {
+    if c == '\t' {
+        column / 4 * 4 + 4
+    } else {
+        column + 1
+    }
+}
+
 /// Return whether `unit` is a fence that nothing closes, whose code runs to its
 /// end.
 fn open_fence(unit: &EditUnit) -> bool {
@@ -708,84 +735,76 @@ fn next_text_start(source: &str, mut at: usize) -> usize {
 const FOOTNOTE_INDENT: &str = "    ";
 
 /// Return the prefix of the lines of a new block in the containers of block
-/// `index`: the text before the block on its first line, with blanks in
-/// place of list markers. A footnote label takes the indent of a footnote's
-/// body. The block's own indent is not part of it: the indent of indented
-/// code, and, unless a list item lies between them, every blank after the last
-/// quote marker but one.
+/// `index`.
+///
+/// The lines of the block itself do not tell it. Text right under the marker
+/// line of a callout or under a link definition goes on with a paragraph, so it
+/// can have any indent, and can leave out the quote markers.
 fn block_prefix(document: &DocumentSnapshot, index: usize) -> String {
-    let text = document.source.text();
-    let Some(block) = document.blocks.get(index) else {
+    (document.syntax(index)).map_or_else(String::new, |syntax| {
+        container_prefix(&document.source.text(), &syntax.containers)
+    })
+}
+
+/// Return the prefix of the lines in `containers`: what the line where the
+/// innermost one starts has before it, with blanks in place of list markers and
+/// footnote labels, and then a quote marker, the indent of a list item's text,
+/// or the indent of a footnote's body.
+fn container_prefix(text: &str, containers: &[BlockContainer]) -> String {
+    let Some((innermost, outer)) = containers.split_last() else {
         return String::new();
     };
-    let mut start = block.source.start.min(text.len());
-    while !text.is_char_boundary(start) {
-        start -= 1;
-    }
-    let line = &text[line_start(&text, start)..start];
-    if let Some((label, rest)) = footnote_label(line) {
-        return code_unindented(
-            document,
-            index,
-            format!(
-                "{}{FOOTNOTE_INDENT}{}",
-                continuation(&line[..label]),
-                continuation(&line[rest..])
-            ),
-        );
-    }
-    // In a quote that the item holds, the item's indent ends before the quote's
-    // marker, when the line has one. The text right under the marker line of a
-    // callout goes on with that line's paragraph, so its own indent has no
-    // bound.
-    let quoted = line.matches('>').count() == block.quote_depth
-        && document.syntax(index).is_some_and(|syntax| syntax.quoted);
-    if block.depth > block.quote_depth && !quoted {
-        return code_unindented(document, index, continuation(line));
-    }
-    // Otherwise the innermost container is a quote or a footnote body.
-    let quotes = line.rfind('>').map_or(0, |last| {
-        let after = &line[last + 1..];
-        last + 1
-            + after
-                .chars()
-                .next()
-                .filter(|c| matches!(c, ' ' | '\t'))
-                .map_or(0, char::len_utf8)
-    });
-    let mut prefix = continuation(&line[..quotes]);
-    // The body of a footnote has its indent after the quotes around it. A quote
-    // in the body has the indent before its marker.
-    if document.syntax(index).is_some_and(|syntax| syntax.footnote) {
-        prefix.push_str(FOOTNOTE_INDENT);
-    }
-    prefix
-}
-
-/// Return `prefix` without the indent of indented code, when block `index`
-/// is indented code.
-fn code_unindented(document: &DocumentSnapshot, index: usize, mut prefix: String) -> String {
-    let indented = document
-        .syntax(index)
-        .is_some_and(|syntax| syntax.kind == EditKind::IndentedCode);
-    if indented {
-        if prefix.ends_with('\t') {
-            prefix.pop();
-        } else {
-            let spaces = prefix.len() - prefix.trim_end_matches(' ').len();
-            prefix.truncate(prefix.len() - spaces.min(4));
+    match *innermost {
+        BlockContainer::Quote(start) => prefix_before(text, outer, start) + "> ",
+        // A footnote ends one before it, whose indent its label can have.
+        BlockContainer::Footnote(_) => container_prefix(text, outer) + FOOTNOTE_INDENT,
+        BlockContainer::Item(start) => {
+            let Some(marker) = item_marker(text, start) else {
+                return container_prefix(text, outer);
+            };
+            let mut prefix = prefix_before(text, outer, marker.start);
+            // The blank right after a quote marker is the marker's own.
+            if prefix.ends_with('>') {
+                prefix.push(' ');
+            }
+            prefix.push_str(&" ".repeat(marker.len()));
+            let gap = item_gap(column(&prefix), &text[marker.end..]);
+            prefix + gap
         }
     }
-    prefix
 }
 
-/// Return where the first footnote label of `line` starts, and where the
-/// text after the label and its blanks starts.
-fn footnote_label(line: &str) -> Option<(usize, usize)> {
-    let start = line.find("[^")?;
-    let after = start + line[start..].find("]:")? + 2;
-    let rest = line.len() - line[after..].trim_start_matches([' ', '\t']).len();
-    Some((start, rest))
+/// Return the text before byte `at` on its line, with blanks in place of list
+/// markers and footnote labels. A quote or a list item in `containers` starts
+/// at `at`.
+fn prefix_before(text: &str, containers: &[BlockContainer], at: usize) -> String {
+    let line = line_start(text, at);
+    let footnote = containers.iter().rposition(
+        |container| matches!(container, BlockContainer::Footnote(start) if *start >= line),
+    );
+    match footnote {
+        // The text of a footnote starts after the blanks past its label.
+        Some(footnote) => {
+            let start = containers.get(footnote + 1).map_or(at, |next| next.start());
+            container_prefix(text, &containers[..=footnote]) + &continuation(&text[start..at])
+        }
+        None => continuation(&text[line..at]),
+    }
+}
+
+/// Return the blanks between a list marker that ends at `column` and the item's
+/// text that the later lines of the item have too, from `text` after the
+/// marker: the item's own, or one space for an item that starts with a blank
+/// line or with code.
+fn item_gap(column: usize, text: &str) -> &str {
+    let rest = text.trim_start_matches([' ', '\t']);
+    let gap = &text[..text.len() - rest.len()];
+    let width = gap.chars().fold(column, next_column) - column;
+    if (1..=4).contains(&width) && !rest.is_empty() && !rest.starts_with(['\n', '\r']) {
+        gap
+    } else {
+        " "
+    }
 }
 
 /// Return the bytes of the whole lines that hold `source`, from the start of

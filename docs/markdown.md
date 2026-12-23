@@ -509,13 +509,15 @@ started, with the rows between the two units above and below it, so it shows
 as a block of its own. Its commit puts the text after the unit as a new block,
 with a blank line between them, and a blank line after it when a line follows
 with none. Each line takes the prefix of the containers of the unit's first
-block: its quote markers, and blanks in place of its list markers. A footnote
-label takes the indent of a footnote's body, and the indent of indented code is
-no container. So a new block after a quoted paragraph is a paragraph of the
-same quote, and one after a list item is a paragraph of that item. A blank
-text adds nothing. A fence or raw HTML block that runs to the end of its
-container takes the new block in, as it would take any text after it. The
-block cursor then marks the new block. With no unit, `a` opens the editor at
+block: a marker for each quote, the indent of a list item's text, and four
+blanks for a footnote. So a new block after a quoted paragraph is a paragraph of
+the same quote, also when the paragraph leaves out the quote markers. The indent
+of the block itself, as of indented code, is no part of the prefix. After the
+text of a list item, the new block is the next item of the list instead, and the
+editor opens with its marker; a text without that marker is a paragraph after
+the item. A blank text adds nothing. A fence or raw HTML block that runs to the
+end of its container takes the new block in, as it would take any text after it.
+The block cursor then marks the new block. With no unit, `a` opens the editor at
 the end of the text, as `e` does.
 
 `d`, or `delete_block`, deletes the marked unit as one edit, with the blank

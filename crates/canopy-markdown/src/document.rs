@@ -345,7 +345,7 @@ pub struct DocumentSnapshot {
 
 /// What edit units need of one block's syntax, as the parser read it: its
 /// edit kind, the bytes of its own text, the item of a list item's text, and
-/// whether it lies right in a quote or in a footnote.
+/// the containers that it lies in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LeafSyntax {
     /// The kind of edit unit the block makes alone.
@@ -357,19 +357,45 @@ pub(crate) struct LeafSyntax {
     /// The list item whose text the block is, for a block of the
     /// [`EditKind::ListItem`] kind.
     pub(crate) item: Option<ItemSyntax>,
-    /// Whether the innermost container of the block is a quote, and no list
-    /// item or footnote inside it.
-    pub(crate) quoted: bool,
-    /// Whether the block lies in the body of a footnote, and in no quote inside
-    /// it. A list may lie between them.
-    pub(crate) footnote: bool,
+    /// The containers of the block, outermost first. A callout of only its
+    /// marker line stands for its quote, so it does not lie in it.
+    pub(crate) containers: Vec<BlockContainer>,
+}
+
+/// A construct that gives the lines of the blocks in it a prefix, by its
+/// source start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BlockContainer {
+    /// A quote or a callout, by its marker.
+    Quote(usize),
+    /// A list item, by the start of its [`ItemSyntax::range`].
+    Item(usize),
+    /// A footnote definition, by its label.
+    Footnote(usize),
+}
+
+impl BlockContainer {
+    /// Return the source start.
+    pub(crate) fn start(self) -> usize {
+        match self {
+            Self::Quote(start) | Self::Item(start) | Self::Footnote(start) => start,
+        }
+    }
+}
+
+/// Return the quotes among `containers`, in their order.
+fn quotes(containers: &[BlockContainer]) -> impl Iterator<Item = &BlockContainer> {
+    containers
+        .iter()
+        .filter(|container| matches!(container, BlockContainer::Quote(_)))
 }
 
 /// What a new item after a list item needs of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ItemSyntax {
-    /// The source bytes of the whole item, from its marker, with its nested
-    /// blocks.
+    /// The source bytes of the whole item, with its nested blocks: from the
+    /// indent of its marker, or, for a task whose box ends its line, from the
+    /// end of the box.
     pub(crate) range: Range<usize>,
     /// Whether blank lines set the items of its list apart.
     pub(crate) loose: bool,
@@ -414,6 +440,14 @@ impl DocumentSnapshot {
                 .saturating_mul(size_of::<LeafSyntax>()),
         ] {
             bytes = bytes.saturating_add(allocation);
+        }
+        for syntax in &self.syntax {
+            bytes = bytes.saturating_add(
+                syntax
+                    .containers
+                    .capacity()
+                    .saturating_mul(size_of::<BlockContainer>()),
+            );
         }
         for unit in &self.units {
             bytes = bytes
@@ -868,8 +902,8 @@ struct Context {
     quote_depth: usize,
     /// Optional first-leaf alert label.
     quote_kind: Option<String>,
-    /// Source start of each enclosing quote, outermost first.
-    quotes: Vec<usize>,
+    /// The enclosing quotes, list items, and footnotes, outermost first.
+    containers: Vec<BlockContainer>,
     /// The alert quotes the leaf lies in, outermost first.
     alerts: Vec<Alert>,
     /// Generated list marker for the containing item.
@@ -926,6 +960,7 @@ fn collect<N: Borrow<Node>>(nodes: &[N], context: &Context, out: &mut Vec<Leaf>)
                 let start = out.len();
                 let mut c = context.clone();
                 c.enclosing = node.range.start;
+                c.containers.push(BlockContainer::Item(node.range.start));
                 c.item = Some(ItemSyntax {
                     range: node.range.clone(),
                     loose: c.loose,
@@ -956,7 +991,7 @@ fn collect<N: Borrow<Node>>(nodes: &[N], context: &Context, out: &mut Vec<Leaf>)
                 let mut c = context.clone();
                 c.quote_depth += 1;
                 c.enclosing = node.range.start;
-                c.quotes.push(node.range.start);
+                c.containers.push(BlockContainer::Quote(node.range.start));
                 collect(&node.children, &c, out);
                 // A GitHub alert names its kind, and a callout its label and
                 // title.
@@ -1007,6 +1042,8 @@ fn collect<N: Borrow<Node>>(nodes: &[N], context: &Context, out: &mut Vec<Leaf>)
                 let mut c = context.clone();
                 c.footnote = Some(label.to_string());
                 c.enclosing = node.range.start;
+                c.containers
+                    .push(BlockContainer::Footnote(node.range.start));
                 collect(&node.children, &c, out);
             }
             // A block id between blocks names the block before it.
@@ -1092,8 +1129,8 @@ struct Builder<'a> {
     previous: Option<&'a DocumentSnapshot>,
     /// Bounds controlling rich semantic adaptation.
     limits: &'a ParseLimits,
-    /// Enclosing quotes of the last block pushed.
-    quotes: Vec<usize>,
+    /// Containers of the last block pushed.
+    containers: Vec<BlockContainer>,
 }
 impl Builder<'_> {
     /// Interpret a table leaf, or a source card past the cell limit.
@@ -1353,14 +1390,12 @@ impl Builder<'_> {
             });
         }
         if let Some(last) = self.document.blocks.last_mut() {
-            last.quote_join = self
-                .quotes
-                .iter()
-                .zip(&context.quotes)
+            last.quote_join = quotes(&self.containers)
+                .zip(quotes(&context.containers))
                 .take_while(|(a, b)| a == b)
                 .count();
         }
-        self.quotes.clone_from(&context.quotes);
+        self.containers.clone_from(&context.containers);
         self.document
             .syntax
             .push(leaf_syntax(leaf, &kind, literal, text));
@@ -1483,8 +1518,7 @@ impl Builder<'_> {
             kind: EditKind::Source,
             own: None,
             item: None,
-            quoted: false,
-            footnote: false,
+            containers: Vec::new(),
         });
         self.document
             .unit_index
@@ -1604,14 +1638,15 @@ fn leaf_syntax(leaf: &Leaf, kind: &BlockKind, literal: bool, text: &str) -> Leaf
     let item = (kind == EditKind::ListItem)
         .then(|| leaf.context.item.clone())
         .flatten();
-    let context = &leaf.context;
-    let quoted = context.quotes.last() == Some(&context.enclosing);
+    let mut containers = leaf.context.containers.clone();
+    if leaf.title {
+        containers.pop();
+    }
     LeafSyntax {
         kind,
         own,
         item,
-        quoted,
-        footnote: context.footnote.is_some() && !quoted,
+        containers,
     }
 }
 
@@ -2011,7 +2046,7 @@ pub fn parse_document(
         },
         previous,
         limits,
-        quotes: Vec::new(),
+        containers: Vec::new(),
     };
     // Comments are hidden before parsing. Every byte keeps its offset, so
     // source ranges still index `text`, which source cards show.
