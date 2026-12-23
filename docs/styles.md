@@ -23,11 +23,12 @@ One rule names every stock widget's styles:
 | `roles::TITLE` | `title` | |
 | `roles::THUMB` | `thumb` | |
 
-Widgets that push their layer: `button`, `input`, `picker`, `menu`, `confirm`,
-`prompt`, `help`, `dialog`, `notice_log`, `status_bar`, `search_bar`,
+Widgets that push their layer: `button`, `input`, `picker`, `menu`, `palette`,
+`confirm`, `prompt`, `help`, `dialog`, `notice_log`, `status_bar`, `search_bar`,
 `search_progress`, `selector`, `dropdown`, `dropdown_popup`, `editor`,
-`diff_view`, `spans`, `sparkline`, `meter`, `big_text`, and `column_chart`.
-Containers that paint prefixed paths: `frame`, `tabs`, `columns`, and `root`.
+`diff_view`, `spans`, `sparkline`, `meter`, `big_text`, `column_chart`, `pane`,
+`inspector`, and `logs`. Widgets that paint prefixed paths: `frame`, `tabs`,
+`columns`, `table`, and `root`.
 
 A parent can put a layer around a child with `Child::with_layer`. The layer is
 outside the layers that the child pushes, and it covers the descendants of the
@@ -262,10 +263,35 @@ do not show, and the label shows as one span.
 
 ## Tabs
 
-`Tabs` paints a one-row bar above its pages. The bar fill uses `tabs/bar`, each
-label uses `tabs/tab`, and the active label uses `tabs/tab/active`. While focus
-is within the tabs, the active label uses `tabs/tab/active/focused`, which falls
-back to `tabs/tab/active`. The built-in themes define all four paths.
+`Tabs` paints a bar above its pages, and `TabBar` paints the bar alone. Both draw
+one of two looks, chosen with `with_look`:
+
+- `TabsLook::Solid`, the default, is one row tall. The bar fill uses `tabs/bar`,
+  each label uses `tabs/tab`, and the active label uses `tabs/tab/active`.
+- `TabsLook::Bordered` is three rows tall, with a box of the given glyphs around
+  each label. The bar fill uses `tabs/box`, each label uses `tabs/box/label`, and
+  each box uses `tabs/box/border`. The parts of the active tab add `active`, such
+  as `tabs/box/border/active`.
+
+While focus is within the tabs, the paths of the active tab add `focused`, such
+as `tabs/tab/active/focused`, which falls back to `tabs/tab/active`.
+
+## Tables
+
+`TableView` and `TableReader` push no layer. Both fill their area with `table`,
+paint cells with `table/cell`, the cell under the cursor with `table/cursor`, and
+the lines between cells with `table/separator`. The rest differs:
+
+- `TableView` paints its header with `table/header` and its row numbers with
+  `table/gutter`. Selected cells use `table/selection`. The scroll bars use
+  `table/scrollbar` and `table/scrollbar/thumb`, and the field that takes a row
+  and a column uses `table/prompt`.
+- `TableReader` paints its header with `table/flow/header`. The line that names
+  the columns in view uses `table/label`, and a mark of cut columns uses
+  `table/more`.
+
+Each widget installs rules for these paths from the palette when it registers.
+`table/cell` has no rule, so a cell takes the style of `table`.
 
 ## Charts
 
