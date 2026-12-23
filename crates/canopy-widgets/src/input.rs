@@ -1014,6 +1014,16 @@ mod tests {
     }
 
     #[test]
+    fn a_pasted_line_break_is_one_space() {
+        // Regression: a CRLF pasted two spaces.
+        for text in ["a\nb", "a\rb", "a\r\nb"] {
+            let mut buf = InputBuffer::new("");
+            buf.insert(text);
+            assert_eq!(buf.value(), "a b", "{text:?}");
+        }
+    }
+
+    #[test]
     fn a_field_accepts_its_own_keys() -> Result<()> {
         let mut harness = owned(Owner::default(), |setup| setup.add_commands::<Owner>())?;
         harness.with_root_widget_context(|_: &mut Owner, ctx| {

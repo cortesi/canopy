@@ -1,8 +1,9 @@
 use canopy::text;
 
-/// Replace newline characters with spaces for single-line text.
+/// Replace each line break with a space for single-line text. A CRLF is one
+/// line break.
 pub fn single_line(text: &str) -> String {
-    text.replace(['\n', '\r'], " ")
+    text.replace("\r\n", "\n").replace(['\n', '\r'], " ")
 }
 
 /// Return the grapheme boundary immediately before a char column, or 0.
