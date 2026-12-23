@@ -40,16 +40,17 @@ pub fn push_html<'a>(
 fn gather_footnotes(events: Vec<Event<'_>>) -> Vec<Event<'_>> {
     let mut notes: HashMap<CowStr<'_>, Vec<Event<'_>>> = HashMap::new();
     let mut body = Vec::with_capacity(events.len());
-    let mut note: Option<(CowStr<'_>, Vec<Event<'_>>)> = None;
+    // The notes still open, as a note's blocks can define another.
+    let mut open: Vec<(CowStr<'_>, Vec<Event<'_>>)> = Vec::new();
     for event in events {
         match event {
-            Event::Start(Tag::FootnoteDefinition(name)) => note = Some((name, Vec::new())),
+            Event::Start(Tag::FootnoteDefinition(name)) => open.push((name, Vec::new())),
             Event::End(TagEnd::FootnoteDefinition) => {
-                if let Some((name, events)) = note.take() {
+                if let Some((name, events)) = open.pop() {
                     notes.entry(name).or_insert(events);
                 }
             }
-            event => match &mut note {
+            event => match open.last_mut() {
                 Some((_, events)) => events.push(event),
                 None => body.push(event),
             },

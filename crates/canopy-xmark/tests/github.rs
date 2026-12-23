@@ -78,6 +78,19 @@ fn front_matter_shows_as_a_table_of_its_properties() {
 }
 
 #[test]
+fn a_note_defined_inside_another_leaves_both_whole() {
+    let html = render("a[^1] b[^2]\n\n[^1]: > first\n    > [^2]: second\n");
+    for note in ["first", "second"] {
+        assert_eq!(html.matches(note).count(), 1, "{note} {html}");
+    }
+    assert_eq!(
+        html.matches("<blockquote>").count(),
+        html.matches("</blockquote>").count(),
+        "{html}"
+    );
+}
+
+#[test]
 fn a_reference_finds_its_note_in_another_case() {
     let html = render("a[^Note]\n\n[^note]: the note\n");
     assert!(html.contains("href=\"#fn-1\""), "{html}");
