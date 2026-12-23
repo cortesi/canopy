@@ -54,12 +54,13 @@ impl NoticeLog {
             .ok_or_else(|| Error::Internal("the notice log has no list".into()))
     }
 
-    /// Copy the log into the panel at `panel`, newest first.
+    /// Copy the log into the panel at `panel`, newest first, and ask for the
+    /// poll that advances the ages while the panel shows.
     pub(crate) fn sync(context: &mut dyn Context, panel: NodeId) -> Result<()> {
         let list = Self::list_id(context, panel)?;
         context.with_widget_mut(list, |list: &mut NoticeList, context| {
             list.rows = rows(context);
-            Ok(())
+            context.request_poll()
         })
     }
 }
@@ -227,7 +228,7 @@ impl Widget for NoticeList {
 
     fn poll(&mut self, context: &mut dyn Context) -> Result<Option<Duration>> {
         // The ages advance only while the panel shows. A closed panel's view
-        // is empty, and the next open asks for a poll again.
+        // is empty, and the next open syncs the log, which asks for a poll.
         if context.view().outer.w == 0 || self.rows.is_empty() {
             return Ok(None);
         }
@@ -242,7 +243,11 @@ impl Widget for NoticeList {
 
 #[cfg(test)]
 mod tests {
-    use canopy::{input::key::KeyCode, runtime::NoticePost, testing::harness::Harness};
+    use canopy::{
+        input::key::KeyCode,
+        runtime::{NoticePost, TurnInput},
+        testing::harness::Harness,
+    };
 
     use super::*;
     use crate::notice_test_support::{advance, app, notify, rows};
@@ -307,6 +312,23 @@ mod tests {
         assert!(row_of(&harness, "saved").1.contains(" 0s"));
         advance(&mut harness, &clock, 61_000)?;
         assert!(row_of(&harness, "saved").1.contains(" 1m"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_notice_that_arrives_while_open_ages() -> Result<()> {
+        let (mut harness, clock) = app(Size::new(40, 12))?;
+        harness.script("root.toggle_notices()")?;
+        // The poll of the open panel finds no notice to age.
+        harness.canopy.turn(TurnInput::Wake)?;
+        notify(&mut harness, NoticePost::info("saved"))?;
+        // Only the wakes draw, as they do under a driver.
+        for age in ["10s", "20s"] {
+            clock.advance(Duration::from_secs(10))?;
+            harness.canopy.turn(TurnInput::Wake)?;
+            let row = row_of(&harness, "saved").1;
+            assert!(row.contains(age), "{age} in {row:?}");
+        }
         Ok(())
     }
 

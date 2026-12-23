@@ -342,8 +342,7 @@ impl Root {
         NoticeLog::sync(c, panel)?;
         c.with_widget_mut(list, |_: &mut notice_log::NoticeList, context| {
             context.scroll(ScrollOp::To(Point::ZERO));
-            // The ages advance while the panel shows.
-            context.request_poll()
+            Ok(())
         })
     }
 
