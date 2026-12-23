@@ -82,6 +82,28 @@ progress, and where a selected link leads. A notice reports a copy and a
 failure, and the host reports a local link that it followed. A whole, current
 document reports nothing.
 
+## Show a short text
+
+`MarkdownText` shows a short Markdown text at its natural height, such as a
+note in a dialog. The host registers it with `MarkdownText::register`, and
+changes it with `set_text`. The `notes` gym puts each of its texts in a frame of
+the text's height:
+
+```rust
+let frame = ctx.add_child(parent, Frame::new().with_title(title))?;
+let size = LayoutOverride::new()
+    .flex_horizontal(1)
+    .height(Sizing::Measure);
+ctx.set_layout_override(frame, size)?;
+ctx.add_child(frame, MarkdownText::new(text))
+```
+
+The text takes the width that its parent offers. Where the parent sets no
+bound, it takes the width of a prose column. Its height is that of its lines,
+with no blank row at the end, and an empty text has no rows. It lays out in
+place, not on a worker, so a long document belongs in a reader. It takes no
+focus and no keys: its links, images, and tables only show.
+
 ## Paint documents yourself
 
 A host that lays out many documents in one canvas, such as a transcript, uses

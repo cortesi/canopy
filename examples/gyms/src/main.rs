@@ -50,6 +50,8 @@ mod list;
 mod markdown;
 /// Motion gym example nodes.
 mod motion;
+/// Short Markdown texts at their natural height.
+mod notes;
 /// Pager example nodes.
 mod pager;
 /// Shared viewport controls and launcher footer.
@@ -199,6 +201,8 @@ enum Demo {
     Markdown,
     /// Watch colors change over time.
     Motion,
+    /// Read short Markdown notes, each as high as its text.
+    Notes,
     /// Page through a text file.
     Pager {
         /// File to page.
@@ -269,6 +273,7 @@ impl Demo {
                 markdown::binding_setup(builder.configure(markdown::MarkdownGym::register))
             }
             Self::Motion => motion::binding_setup(builder),
+            Self::Notes => notes::binding_setup(builder.configure(notes::NotesGym::register)),
             Self::Pager { .. } => pager::binding_setup(builder),
             Self::Style => style::binding_setup(builder.configure(style::Stylegym::register)),
             Self::Table => table::binding_setup(builder.configure(table::TableGym::register)),
@@ -309,6 +314,7 @@ impl Demo {
             Self::List => install(builder, list::ListGym::new(), inspector),
             Self::Markdown => install(builder, markdown::MarkdownGym::new(), inspector),
             Self::Motion => install(builder, motion::MotionGym::new(), inspector),
+            Self::Notes => install(builder, notes::NotesGym::new(), inspector),
             Self::Pager { file } => install(builder, pager::Pager::new(&read(file)?), inspector),
             Self::Style => install(builder, style::Stylegym::new(), inspector),
             Self::Table => install(builder, table::TableGym::new(), inspector),

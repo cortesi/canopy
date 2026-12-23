@@ -72,6 +72,7 @@ fn every_demo_has_the_same_view_selector_and_restores_focus() -> Result<()> {
         Demo::List,
         Demo::Markdown,
         Demo::Motion,
+        Demo::Notes,
         Demo::Pager {
             file: root.join("README.md"),
         },

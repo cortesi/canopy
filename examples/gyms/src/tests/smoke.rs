@@ -56,6 +56,7 @@ fn the_gallery_scripts_run() -> Result<()> {
         (Demo::Markdown, "markdown.luau"),
         (Demo::Markdown, "blocks.luau"),
         (Demo::Blocks, "block-edit.luau"),
+        (Demo::Notes, "notes.luau"),
         (Demo::Table, "table.luau"),
         (Demo::Font, "font.luau"),
         (
@@ -100,6 +101,11 @@ fn the_font_gym_script_passes() -> Result<()> {
 #[test]
 fn the_big_text_gym_script_passes() -> Result<()> {
     run_gym_script(Demo::Big, "big.luau")
+}
+
+#[test]
+fn the_notes_gym_script_passes() -> Result<()> {
+    run_gym_script(Demo::Notes, "notes.luau")
 }
 
 #[test]

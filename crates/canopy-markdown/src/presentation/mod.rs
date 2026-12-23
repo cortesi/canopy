@@ -181,6 +181,15 @@ impl GeometryKey {
         let inset = if width > 3 { 2 } else { 0 };
         (inset, width.saturating_sub(inset + u32::from(width > 0)))
     }
+    /// Return the narrowest width at which prose wraps at the prose width.
+    pub(crate) fn full_width(&self) -> u32 {
+        let wide = Self {
+            width: 65535,
+            ..*self
+        };
+        let (_, body) = wide.edges();
+        wide.width - body + self.prose_width.clamp(1, 65535)
+    }
     /// Return how far a centered document moves its margin in, so the prose
     /// column sits centered and every block starts at the margin. Outside
     /// centered mode the margin stays at the canvas edge.
@@ -732,6 +741,13 @@ impl PresentationSnapshot {
     /// Indexed canvas height, including block decoration and spacing.
     pub fn height(&self) -> u32 {
         self.height
+    }
+    /// Return the rows through the last block's content, without the spacing
+    /// under it.
+    pub(crate) fn content_height(&self) -> u32 {
+        self.blocks
+            .last()
+            .map_or(0, |block| block.start + block.content.end)
     }
     /// Canvas width from the geometry key.
     pub fn width(&self) -> u32 {

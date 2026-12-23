@@ -32,6 +32,8 @@ mod surface;
 /// Proptest strategies and invariant checks that other tests share.
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+/// A short Markdown text at its natural height.
+mod text;
 /// The whole source lines of each block, and spoken replaces of their text.
 pub mod units;
 /// The document controller and view control.
@@ -41,6 +43,7 @@ use canopy::Setup;
 use canopy_widgets::{highlight, table};
 pub use options::{Follow, MarkdownOptions, Mode, ViewType};
 pub use prepared::PreparedDocument;
+pub use text::MarkdownText;
 pub use widget::{BlockEdit, Markdown, ReaderPosition};
 
 /// Source replacement with an explicit initial lifecycle.

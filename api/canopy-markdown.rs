@@ -1022,6 +1022,29 @@ pub struct MarkdownOptions {
     pub status_row: bool,
 }
 
+/// A short Markdown text at its natural height, such as a note in a dialog.
+///
+/// It is as wide as its parent offers, up to the width of a prose column where
+/// the parent sets no bound, and as high as its last line. An empty text has no
+/// rows. It takes no focus and no keys, so its links, images, and tables only
+/// show. It parses and lays out in place, so a long document belongs in a
+/// [`Markdown`](crate::Markdown) reader.
+pub struct MarkdownText {/* private fields */}
+
+impl MarkdownText {
+    /// Show `text`.
+    pub fn new(text: impl Into<String>) -> Self;
+
+    /// Show `text` in place of the current text.
+    pub fn set_text(&mut self, text: impl Into<String>);
+}
+
+impl Register for MarkdownText {}
+
+impl Widget for MarkdownText {}
+
+impl !Sync for MarkdownText {}
+
 /// Interaction within the rendered representation.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Mode {
