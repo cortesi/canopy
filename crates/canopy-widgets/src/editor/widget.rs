@@ -1464,11 +1464,12 @@ impl Editor {
         self.buffer.offset_of_position(position)
     }
 
-    /// Move the cursor to `position`, and scroll it into view. A position
-    /// past the end of its line or of the text clamps to that end. The
-    /// typing before the move commits as one undo step, and a vi insert
-    /// repeats only the typing after it. In vi visual mode, the anchor stays,
-    /// so the call moves the free end of the selection.
+    /// Move the cursor to `position`, and scroll it into view. A line past the
+    /// last one becomes the last line, with the same column, and a column past
+    /// the end of its line becomes that end. The typing before the move commits
+    /// as one undo step, and a vi insert repeats only the typing after it. In
+    /// vi visual mode, the anchor stays, so the call moves the free end of the
+    /// selection.
     pub fn set_cursor(&mut self, ctx: &mut dyn Context, position: TextPosition) {
         self.relocate_cursor(position);
         self.ensure_cursor_visible(ctx);
