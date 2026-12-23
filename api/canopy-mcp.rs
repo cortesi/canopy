@@ -373,6 +373,18 @@ impl Launch {
 /// The application answers `api` and `default_config` itself, before
 /// [`resolve`](Self::resolve): both print and exit, and neither reads the
 /// user's configuration.
+///
+/// An application whose help says more about an argument changes it by the name
+/// of its field, with an attribute on the struct that flattens the arguments:
+///
+/// ```
+/// #[derive(Parser)]
+/// #[command(mut_arg("config_home", |arg| arg.help("Directory of the notes.")))]
+/// struct Args {
+///     #[command(flatten)]
+///     launch: LaunchArgs,
+/// }
+/// ```
 #[derive(Clone, Debug, Default)]
 pub struct LaunchArgs {
     /// Print the generated Luau API and exit.

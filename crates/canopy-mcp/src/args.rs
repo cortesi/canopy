@@ -13,6 +13,18 @@ use crate::{ConfigHome, Error, LaunchMode, Result};
 /// The application answers `api` and `default_config` itself, before
 /// [`resolve`](Self::resolve): both print and exit, and neither reads the
 /// user's configuration.
+///
+/// An application whose help says more about an argument changes it by the name
+/// of its field, with an attribute on the struct that flattens the arguments:
+///
+/// ```
+/// #[derive(Parser)]
+/// #[command(mut_arg("config_home", |arg| arg.help("Directory of the notes.")))]
+/// struct Args {
+///     #[command(flatten)]
+///     launch: LaunchArgs,
+/// }
+/// ```
 #[derive(Args, Clone, Debug, Default)]
 pub struct LaunchArgs {
     /// Print the generated Luau API and exit.
@@ -202,6 +214,36 @@ mod tests {
             command.get_about().map(ToString::to_string).as_deref(),
             Some("An application that adds nothing to the shared arguments")
         );
+    }
+
+    #[test]
+    fn a_host_changes_the_help_of_a_flattened_argument() {
+        /// An application that keeps more in its home.
+        #[derive(Debug, Parser)]
+        #[command(mut_arg("config_home", |arg| arg.help("Directory of the notes.")))]
+        struct Notes {
+            /// The shared arguments.
+            #[command(flatten)]
+            launch: LaunchArgs,
+        }
+
+        let command = Notes::command();
+        command.clone().debug_assert();
+        let help = |id: &str| {
+            let mut arguments = command.get_arguments();
+            let argument = arguments.find(|argument| argument.get_id() == id);
+            argument.and_then(|argument| argument.get_help().map(ToString::to_string))
+        };
+        assert_eq!(
+            help("config_home").as_deref(),
+            Some("Directory of the notes.")
+        );
+        assert_eq!(
+            help("api").as_deref(),
+            Some("Print the generated Luau API and exit")
+        );
+        let app = Notes::parse_from(["notes", "--config-home", "there"]);
+        assert_eq!(app.launch.config_home.as_deref(), Some(Path::new("there")));
     }
 
     #[test]
