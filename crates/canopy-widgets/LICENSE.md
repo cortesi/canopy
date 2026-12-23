@@ -6,6 +6,7 @@ embeds third-party material under its own terms:
 | Material | Path | Terms |
 | --- | --- | --- |
 | Tamzen, which draws `BigText` | `assets/fonts/tamzen/`, converted into `src/big_text/faces.rs` | The Tamsyn and Tamzen terms, in `assets/fonts/tamzen/LICENSE` |
+| The Blood grammar, which highlights Blood | `syntaxes/Blood.sublime-syntax` | MIT, in `syntaxes/Blood.LICENSE.md` |
 | The Luau grammar, which highlights Luau | `syntaxes/Luau.sublime-syntax` | MIT, in `syntaxes/Luau.LICENSE.md` |
 
 Tests and examples also read Bungee, Fira Mono, and Tangerine from
