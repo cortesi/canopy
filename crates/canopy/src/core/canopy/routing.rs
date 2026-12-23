@@ -136,27 +136,36 @@ impl Canopy {
     }
 
     /// Return the starting target and binding path for a mouse event.
-    fn mouse_route_start(&mut self, location: PointI32) -> Result<(Option<NodeId>, Path)> {
-        if let Some(modal) = self.core.modal_region() {
-            let hit = self.node_at(location)?;
-            if !hit.is_some_and(|node| self.core.is_ancestor_or_self(modal, node)) {
-                return Ok((None, Path::empty()));
-            }
+    ///
+    /// The node that holds the mouse gets the event, or else the node under
+    /// the pointer. A modal takes an event outside its region, except the
+    /// motion and the release of a drag that a node inside the modal holds.
+    fn mouse_route_start(&mut self, event: mouse::MouseEvent) -> Result<(Option<NodeId>, Path)> {
+        let hit = self.node_at(event.location)?;
+        let inside = self
+            .core
+            .modal_region()
+            .is_none_or(|modal| hit.is_some_and(|node| self.core.is_ancestor_or_self(modal, node)));
+        let drags = matches!(
+            event.action,
+            mouse::Action::Drag | mouse::Action::Moved | mouse::Action::Up
+        );
+        if (inside || drags)
+            && let Some(holder) = self.core.mouse_capture
+            && self.core.validate_attached_node(holder).is_ok()
+            && self.core.modal_admits(holder)
+        {
+            return Ok((Some(holder), self.core.path_of(self.core.root, holder)));
         }
-        if let Some(capture) = self.core.mouse_capture {
-            if self.core.validate_attached_node(capture).is_ok() && self.core.modal_admits(capture)
-            {
-                return Ok((Some(capture), self.core.path_of(self.core.root, capture)));
-            } else {
-                self.core.clear_mouse_capture()?;
-            }
+        if !inside {
+            return Ok((None, Path::empty()));
         }
-
-        let target = self.node_at(location)?;
-        let path = target
+        // A holder that is gone, or that a modal shuts out, loses the mouse.
+        self.core.clear_mouse_capture()?;
+        let path = hit
             .map(|id| self.core.path_of(self.core.root, id))
             .unwrap_or_else(Path::empty);
-        Ok((target, path))
+        Ok((hit, path))
     }
 
     /// Add one entry to the current route trace.
@@ -663,7 +672,7 @@ impl Canopy {
         }
         let under = self.node_at(m.location)?;
         self.leave(under, m.location)?;
-        let (target, path) = self.mouse_route_start(m.location)?;
+        let (target, path) = self.mouse_route_start(m)?;
         let changed = self.route_input(target, path, RoutedInput::Mouse(m), scope, None);
         if m.action == mouse::Action::Down || m.action.scroll_delta().is_some() {
             self.end_input();

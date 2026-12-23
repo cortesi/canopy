@@ -230,6 +230,44 @@ fn a_capture_holds_the_pointer_over_the_layer_child() -> Result<()> {
 }
 
 #[test]
+fn a_drag_that_starts_in_a_modal_goes_on_outside_it() -> Result<()> {
+    // Regression: the modal took the drag and the release outside it, so the
+    // widget inside held a drag that had ended.
+    let Tree {
+        mut canopy, app, ..
+    } = tree(true)?;
+    let root = canopy.core.root;
+    canopy.core.open_modal(ModalOptions::new(root, app, app))?;
+    mouse_at(&mut canopy, mouse::Action::Down, 2, 1)?;
+    // The child stands outside the modal, and the last place is off the screen.
+    for (action, x, y) in [
+        (mouse::Action::Drag, 16, 4),
+        (mouse::Action::Moved, 16, 4),
+        (mouse::Action::Down, 16, 4),
+        (mouse::Action::ScrollDown, 16, 4),
+        (mouse::Action::Up, 50, 50),
+    ] {
+        mouse_at(&mut canopy, action, x, y)?;
+    }
+    assert_eq!(
+        routed(),
+        [
+            ("app", mouse::Action::Down),
+            ("app", mouse::Action::Drag),
+            ("app", mouse::Action::Moved),
+            ("app", mouse::Action::Up)
+        ],
+        "the capture takes the motion and the release, and no press or wheel step"
+    );
+
+    canopy.core.clear_mouse_capture()?;
+    mouse_at(&mut canopy, mouse::Action::Drag, 16, 4)?;
+    mouse_at(&mut canopy, mouse::Action::Up, 16, 4)?;
+    assert_eq!(routed(), [], "without a capture, the modal takes them");
+    Ok(())
+}
+
+#[test]
 fn a_modal_admits_a_click_that_passes_through_the_layer() -> Result<()> {
     let Tree {
         mut canopy, app, ..

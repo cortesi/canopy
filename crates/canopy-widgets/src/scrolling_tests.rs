@@ -10,7 +10,7 @@ use canopy::{
     Context, EventOutcome, NodeId, ViewContext, Widget,
     error::Result,
     geom::{Point, PointI32, Rect, Size},
-    input::{Event, key, mouse},
+    input::{Event, ModalOptions, key, mouse},
     layout::{
         CanvasContext, Direction, Edges, Layout, LayoutOverride, MeasureConstraints, Measurement,
         ScrollAxis, ScrollMark, ScrollOp,
@@ -91,6 +91,19 @@ struct Boxed(Layout);
 impl Widget for Boxed {
     fn layout(&self) -> Layout {
         self.0
+    }
+}
+
+/// A container that takes the focus, as a modal needs of one of its nodes.
+struct Focusable;
+
+impl Widget for Focusable {
+    fn layout(&self) -> Layout {
+        Layout::fill()
+    }
+
+    fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
+        true
     }
 }
 
@@ -525,6 +538,35 @@ fn dragging_a_thumb_scrolls_its_target_and_releases_capture() -> Result<()> {
     harness.mouse(pointer(mouse::Action::Up, 30, 50))?;
     assert!(!captured(&mut harness, frame)?);
     assert_eq!(color_at(&harness, 19, 8), Some(Color::Red));
+    Ok(())
+}
+
+#[test]
+fn a_thumb_in_a_modal_follows_the_pointer_out_of_it_until_the_release() -> Result<()> {
+    // Regression: the thumb stayed held when the button went up outside.
+    let (mut harness, nodes) = scene(20, 12, |c| {
+        let root = c.node_id();
+        let column = boxed(c, root, Layout::fill())?;
+        let modal = boxed(c, column, Layout::fill().fixed_height(10))?;
+        let focus: NodeId = c.add_child(modal, Focusable)?.into();
+        let frame: NodeId = c.add_child(focus, Frame::new())?.into();
+        let body = surface(c, frame, Size::new(1, 64))?;
+        Ok(vec![modal, frame, body])
+    })?;
+    let (modal, frame, body) = (nodes[0], nodes[1], nodes[2]);
+    harness.canopy.with_root_context(|c| {
+        c.open_modal(ModalOptions::new(c.node_id(), modal, modal))
+            .map(drop)
+    })?;
+    harness.render()?;
+    harness.mouse(pointer(mouse::Action::Down, 19, 1))?;
+    assert!(captured(&mut harness, frame)?);
+    harness.mouse(pointer(mouse::Action::Drag, 10, 11))?;
+    assert_eq!(scroll(&harness, body), Point { x: 0, y: 56 });
+    harness.mouse(pointer(mouse::Action::Up, 10, 11))?;
+    assert!(!captured(&mut harness, frame)?, "the release ends the drag");
+    harness.mouse(pointer(mouse::Action::Drag, 19, 1))?;
+    assert_eq!(scroll(&harness, body), Point { x: 0, y: 56 });
     Ok(())
 }
 

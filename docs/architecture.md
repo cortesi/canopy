@@ -1188,7 +1188,11 @@ reads back, such as `Ctrl+LeftDown`, and it carries no space, so help can
 separate several inputs with one.
 
 Mouse events go to the capture node when capture is active; otherwise hit-
-testing chooses the target.
+testing chooses the target. An open modal takes each mouse event outside its
+region, with one exception. When a node inside the modal holds the capture, the
+motion and the release go to that node, wherever the pointer is. A drag that
+starts in a modal thus goes on outside it, and ends there. A press or a wheel
+step outside the modal still does nothing.
 
 Routing visits each admitted node from the target toward the root. At each node
 a before-widget binding runs, or an accepted intent. Otherwise the widget gets
