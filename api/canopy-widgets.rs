@@ -1306,10 +1306,25 @@ pub struct DiffView {/* private fields */}
 
 impl DiffView {
     /// Build a positional call with typed user arguments.
+    pub fn call_clear_search() -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
     pub fn call_next_change() -> CommandCall;
 
     /// Build a positional call with typed user arguments.
     pub fn call_prev_change() -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_search_matches() -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_search_next(delta: i32) -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_search_position() -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_clear_search(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_next_change(ctx: &dyn ViewContext) -> Callback<()>;
@@ -1317,11 +1332,32 @@ impl DiffView {
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_prev_change(ctx: &dyn ViewContext) -> Callback<()>;
 
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_search_matches(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_search_next(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_search_position(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Return the command spec for this command.
+    pub fn spec_clear_search() -> &'static CommandSpec;
+
     /// Return the command spec for this command.
     pub fn spec_next_change() -> &'static CommandSpec;
 
     /// Return the command spec for this command.
     pub fn spec_prev_change() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_search_matches() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_search_next() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_search_position() -> &'static CommandSpec;
 }
 
 impl DiffView {
@@ -1367,14 +1403,14 @@ impl DiffView {
     pub fn scope(&self) -> Scope;
 
     /// Return the number of displayed search matches.
-    #[must_use]
     pub fn search_matches(&self) -> usize;
 
-    /// Move between matches, wrapping at either end, and reveal the match.
+    /// Make another match current, wrapping at either end, and reveal it.
+    /// @param delta Matches to move; negative values move backward.
     pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> canopy::error::Result<()>;
 
-    /// Return the one-based current match position, or zero with no match.
-    #[must_use]
+    /// Return the one-based position of the current search match.
+    /// @return The position, or 0 when there is no current match.
     pub fn search_position(&self) -> usize;
 
     /// Return the canvas row each section starts at, in a view `width`

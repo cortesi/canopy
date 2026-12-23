@@ -826,7 +826,9 @@ impl DiffView {
         }
     }
 
-    /// Move between matches, wrapping at either end, and reveal the match.
+    /// Make another match current, wrapping at either end, and reveal it.
+    /// @param delta Matches to move; negative values move backward.
+    #[command]
     pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> Result<()> {
         self.current_match = view_search::step(self.current_match, self.matches.len(), delta);
         self.reveal_match(ctx);
@@ -834,18 +836,20 @@ impl DiffView {
     }
 
     /// Remove the search and its highlights without moving the view.
+    #[command]
     pub fn clear_search(&mut self, ctx: &mut dyn Context) -> Result<()> {
         self.set_search(ctx, SearchQuery::default(), Keep::Nothing)
     }
 
     /// Return the number of displayed search matches.
-    #[must_use]
+    #[command]
     pub fn search_matches(&self) -> usize {
         self.matches.len()
     }
 
-    /// Return the one-based current match position, or zero with no match.
-    #[must_use]
+    /// Return the one-based position of the current search match.
+    /// @return The position, or 0 when there is no current match.
+    #[command]
     pub fn search_position(&self) -> usize {
         self.current_match.map_or(0, |index| index + 1)
     }
@@ -2404,6 +2408,56 @@ mod tests {
             })?;
         }
         Ok(())
+    }
+
+    #[test]
+    fn scripts_step_through_read_and_clear_the_search() -> Result<()> {
+        let view = DiffView::new(DiffModel::from_texts(
+            "old needle\nneedle\n",
+            "new needle\nneedle\n",
+        ));
+        let mut harness = Harness::builder(view)
+            .register::<DiffView>()
+            .size(30, 5)
+            .build()?;
+        harness.render()?;
+        harness.with_root_widget_context(|view: &mut DiffView, ctx| {
+            view.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
+        })?;
+        harness.script(
+            r#"
+            canopy.assert(diff_view.search_matches() == 3, "the matches of both versions")
+            canopy.assert(diff_view.search_position() == 1, "the first match is current")
+            canopy.run(command.diff_view.search_next(1))
+            canopy.assert(diff_view.search_position() == 2, "the next match")
+            canopy.run(command.diff_view.search_next(-2))
+            canopy.assert(diff_view.search_position() == 3, "a step back wraps")
+            diff_view.clear_search()
+            canopy.assert(diff_view.search_matches() == 0, "no match is left")
+            canopy.assert(diff_view.search_position() == 0, "no match is current")
+            "#,
+        )
+    }
+
+    #[test]
+    fn an_empty_query_drops_the_matches_and_the_error() -> Result<()> {
+        let view = DiffView::new(DiffModel::from_texts("needle\n", "needles\n"));
+        let mut harness = Harness::builder(view).size(30, 5).build()?;
+        harness.render()?;
+        harness.with_root_widget_context(|view: &mut DiffView, ctx| {
+            for (query, matches) in [
+                (SearchQuery::literal("needle"), 2),
+                (SearchQuery::regex("("), 0),
+            ] {
+                view.set_search(ctx, query, Keep::Nothing)?;
+                assert_eq!(view.search_matches(), matches);
+                view.set_search(ctx, SearchQuery::default(), Keep::Place)?;
+                let status = view.search_status();
+                assert_eq!((status.count, status.position), (0, 0));
+                assert_eq!(status.error, None);
+            }
+            Ok(())
+        })
     }
 
     #[test]
