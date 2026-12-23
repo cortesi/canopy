@@ -22,7 +22,7 @@ use super::{
         LayoutCache, LineLayout, Wrap, WrapSegment, layout_line, metrics, point_for_position,
     },
     search::{PromptState, SearchDirection, SearchState},
-    vi::{Entry, InsertKey, Target, ViMode, ViState},
+    vi::{Entry, InsertKey, Motion, Target, ViMode, ViState},
 };
 use crate::{
     CLEAR_INTENT,
@@ -1293,13 +1293,23 @@ impl Editor {
     }
 
     /// Move the cursor. The typing before the move commits as one undo
-    /// step, and a vi insert repeats only the typing after it.
+    /// step, and a vi insert repeats only the typing after it. In vi visual
+    /// mode, the anchor stays, as when a key moves the cursor.
     /// @param dir The direction to move the cursor.
     #[command]
     pub fn move_cursor(&mut self, ctx: &mut dyn Context, dir: FocusDirection) {
         self.end_prefix();
         self.end_entry();
+        let visual = self.visual_mode().is_some();
         match dir {
+            FocusDirection::Left | FocusDirection::Prev if visual => {
+                self.apply_motion(Motion::Left, ctx);
+            }
+            FocusDirection::Right | FocusDirection::Next if visual => {
+                self.apply_motion(Motion::Right, ctx);
+            }
+            FocusDirection::Up if visual => self.apply_motion(Motion::Up, ctx),
+            FocusDirection::Down if visual => self.apply_motion(Motion::Down, ctx),
             FocusDirection::Left | FocusDirection::Prev => {
                 let _ = self.buffer.move_left(self.config.multiline);
                 self.update_preferred_column();
@@ -1308,12 +1318,8 @@ impl Editor {
                 let _ = self.buffer.move_right(self.config.multiline);
                 self.update_preferred_column();
             }
-            FocusDirection::Up => {
-                self.move_vertical(-1);
-            }
-            FocusDirection::Down => {
-                self.move_vertical(1);
-            }
+            FocusDirection::Up => self.move_vertical(-1),
+            FocusDirection::Down => self.move_vertical(1),
         }
         self.ensure_cursor_visible(ctx);
     }
@@ -1384,13 +1390,21 @@ impl Editor {
     /// Move the cursor to `position`, and scroll it into view. A position
     /// past the end of its line or of the text clamps to that end. The
     /// typing before the move commits as one undo step, and a vi insert
-    /// repeats only the typing after it.
+    /// repeats only the typing after it. In vi visual mode, the anchor stays,
+    /// so the call moves the free end of the selection.
     pub fn set_cursor(&mut self, ctx: &mut dyn Context, position: TextPosition) {
+        self.relocate_cursor(position);
+        self.ensure_cursor_visible(ctx);
+    }
+
+    /// Move the cursor to `position` for a call of the host, and keep the
+    /// anchor of a visual selection.
+    fn relocate_cursor(&mut self, position: TextPosition) {
         self.end_prefix();
         self.end_entry();
-        self.buffer.set_cursor(position);
+        self.place_cursor(position);
+        self.snap_visual_ends();
         self.update_preferred_column();
-        self.ensure_cursor_visible(ctx);
     }
 
     /// Return the vi mode, or `None` for a text editor.
@@ -1600,7 +1614,8 @@ impl Editor {
             .map(|range| range.start)
     }
 
-    /// Put the cursor on the current search match and scroll it into view.
+    /// Put the cursor on the current search match and scroll it into view. In
+    /// visual mode, the anchor stays, as when `n` finds the match.
     ///
     /// The match lands near the middle of the view, as
     /// [`view_search::REVEAL`] places it; near the start or end of the text
@@ -1610,10 +1625,7 @@ impl Editor {
         let Some(range) = self.search.current_match() else {
             return;
         };
-        self.end_prefix();
-        self.end_entry();
-        self.buffer.set_cursor(range.start);
-        self.update_preferred_column();
+        self.relocate_cursor(range.start);
         ctx.reveal_anchor(view_search::REVEAL);
     }
 }

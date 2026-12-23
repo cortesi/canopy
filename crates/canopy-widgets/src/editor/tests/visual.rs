@@ -768,6 +768,63 @@ fn the_host_can_switch_between_kinds_of_selection() {
 }
 
 #[test]
+fn a_move_that_the_host_calls_keeps_the_anchor() {
+    // Regression: each call dropped the anchor, so the selection shrank to
+    // the character at the cursor.
+    type Call = fn(&mut Editor, &mut dyn Context);
+    let moves: [(Call, TextPosition); 7] = [
+        (
+            |editor, ctx| editor.move_cursor(ctx, FocusDirection::Left),
+            TextPosition::new(1, 1),
+        ),
+        (
+            |editor, ctx| editor.move_cursor(ctx, FocusDirection::Right),
+            TextPosition::new(1, 3),
+        ),
+        (
+            |editor, ctx| editor.move_cursor(ctx, FocusDirection::Up),
+            TextPosition::new(0, 2),
+        ),
+        (
+            |editor, ctx| editor.move_cursor(ctx, FocusDirection::Down),
+            TextPosition::new(2, 2),
+        ),
+        (
+            |editor, ctx| editor.set_cursor(ctx, TextPosition::new(2, 1)),
+            TextPosition::new(2, 1),
+        ),
+        (
+            |editor, ctx| editor.search(ctx, "ghi".into()),
+            TextPosition::new(2, 0),
+        ),
+        (
+            |editor, ctx| {
+                editor.set_matches(vec![TextRange::new(
+                    TextPosition::new(0, 1),
+                    TextPosition::new(0, 2),
+                )]);
+                editor.search_next(ctx, 1).expect("the search steps");
+            },
+            TextPosition::new(0, 1),
+        ),
+    ];
+    for (index, (call, head)) in moves.into_iter().enumerate() {
+        for keys in ["vl", "Vl"] {
+            let config = EditorConfig::new().with_mode(EditMode::Vi);
+            let mut harness = build_harness("abcd\nabcd\nghij", config, 10, 3);
+            harness.keys(['j', 'l']).unwrap();
+            harness.keys(keys.chars()).unwrap();
+            edit_in_one_turn(&mut harness, call);
+            let ends = editor_selection(&mut harness);
+            let expected = Selection::new(TextPosition::new(1, 1), head);
+            assert_eq!(ends, expected, "call {index} after {keys}");
+            let mode = with_editor(&mut harness, |editor| editor.vi_mode());
+            assert!(matches!(mode, Some(ViMode::Visual(_))), "call {index}");
+        }
+    }
+}
+
+#[test]
 fn a_click_ends_visual_mode() {
     let mut harness = build_harness(
         "abc def",
