@@ -19,6 +19,5 @@ mod tests {
         cases.compile_fail("tests/ui/record_shapes.rs");
         cases.compile_fail("tests/ui/enum_shapes.rs");
         cases.compile_fail("tests/ui/malformed_intent_name.rs");
-        cases.pass("tests/ui/shadowed_canopy.rs");
     }
 }

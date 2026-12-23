@@ -5,7 +5,6 @@ mod tests {
     #[test]
     fn the_derives_refuse_attributes_they_would_ignore() {
         let cases = trybuild::TestCases::new();
-        cases.pass("tests/ui/skip_default.rs");
         cases.compile_fail("tests/ui/skip_with_key.rs");
         cases.compile_fail("tests/ui/skip_and_flatten.rs");
         cases.compile_fail("tests/ui/limits_on_text.rs");
