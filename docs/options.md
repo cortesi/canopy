@@ -264,6 +264,13 @@ back one level, and `q` closes the panel from any level, so no option can
 take `q` as its key. In quick mode, `options.open(nil, true)`, the first
 change closes the panel. The panel's help lists its keys.
 
+The keys of the panel are in the framework groups `options.panel` and
+`options.edit`, so `canopy.rebind("x", "F8", { group = "options.panel" })` moves
+the key that reverts an option. The letter that a row shows is its accelerator,
+and is no binding. It acts on its row also when a key of the panel has the same
+letter, and that key then does nothing in the level. In an edit, a character is
+text, whatever is bound to it.
+
 A click on a row of the panel selects it, and a click on the selected row does
 what Enter does. A click on a row during an edit ends the edit as Enter does,
 and does no more. A panel that is taller than the screen scrolls with the wheel

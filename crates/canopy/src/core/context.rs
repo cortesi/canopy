@@ -290,6 +290,19 @@ impl dyn ViewContext + '_ {
             .flatten()
     }
 
+    /// Return the key whose binding offers an intent, while the widget answers
+    /// for that intent in `Widget::accepts_intent`.
+    ///
+    /// A widget that reads some keys itself, such as the letters of its rows,
+    /// declines an intent that one of them offers. The same intent on another
+    /// key still reaches it, so it follows the bindings as they are now.
+    ///
+    /// It is `None` for a mouse input, for a key of an open menu, because no
+    /// widget gets that key, and outside `Widget::accepts_intent`.
+    pub fn offered_key(&self) -> Option<Key> {
+        self.reborrow().offered_key
+    }
+
     /// Return the currently focused node, including one not yet laid out.
     pub fn focused_node(&self) -> Option<NodeId> {
         let this = self.reborrow();
@@ -1488,6 +1501,8 @@ pub struct NodeCtx<C> {
     /// Key selection uses this, so the queries of a widget on a hypothetical
     /// route answer as if the start of that route held the keyboard.
     focus_override: Option<NodeId>,
+    /// Key whose binding offers the intent that the widget answers for.
+    offered_key: Option<Key>,
 }
 
 /// Mutating context bound to a specific node.
@@ -1503,6 +1518,7 @@ impl<C> NodeCtx<C> {
             core,
             node_id,
             focus_override: None,
+            offered_key: None,
         }
     }
 
@@ -1515,6 +1531,15 @@ impl<C> NodeCtx<C> {
             core,
             node_id,
             focus_override: Some(focus),
+            offered_key: None,
+        }
+    }
+
+    /// Report `key` as the key whose binding offers the intent in question.
+    pub(crate) fn offering(self, key: Option<Key>) -> Self {
+        Self {
+            offered_key: key,
+            ..self
         }
     }
 }
@@ -1525,6 +1550,7 @@ impl<C: Deref<Target = Core>> sealed::ViewContext for NodeCtx<C> {
             core: &self.core,
             node_id: self.node_id,
             focus_override: self.focus_override,
+            offered_key: self.offered_key,
         }
     }
 }
@@ -1537,6 +1563,7 @@ impl sealed::Context for CoreContext<'_> {
             core: self.core,
             node_id: self.node_id,
             focus_override: self.focus_override,
+            offered_key: self.offered_key,
         }
     }
 }

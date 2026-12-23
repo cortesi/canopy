@@ -151,7 +151,7 @@ impl Core {
         key: Option<Key>,
         focus: NodeId,
     ) -> bool {
-        self.widget_accepts_intent(node, intent, focus)
+        self.widget_accepts_intent(node, intent, key, focus)
             || intent.nav().is_some_and(|nav| {
                 self.nav_scroll(self.nav_scroll_target(node, nav, focus), nav)
                     .is_some()
@@ -175,9 +175,16 @@ impl Core {
         .unwrap_or(node)
     }
 
-    /// Return whether the widget at `node` itself accepts `intent`.
-    fn widget_accepts_intent(&self, node: NodeId, intent: Intent, focus: NodeId) -> bool {
-        let context = CoreViewContext::with_focus(self, node, focus);
+    /// Return whether the widget at `node` itself accepts `intent` from the
+    /// binding of `key`, the [`Core::widget_key`] of the input.
+    fn widget_accepts_intent(
+        &self,
+        node: NodeId,
+        intent: Intent,
+        key: Option<Key>,
+        focus: NodeId,
+    ) -> bool {
+        let context = CoreViewContext::with_focus(self, node, focus).offering(key);
         self.with_widget(
             node,
             WidgetOperation::access("intent selection"),
@@ -189,21 +196,22 @@ impl Core {
     /// Run one intent on the node that accepted it, for the route that `focus`
     /// started.
     ///
-    /// Selection admitted the intent for that route focus, so dispatch asks
-    /// the same question of it. When nothing has the focus, the route starts at
-    /// the root, which is then its focus and not the live one.
+    /// Selection admitted the intent for that route focus and for `key`, so
+    /// dispatch asks the same question of it. When nothing has the focus, the
+    /// route starts at the root, which is then its focus and not the live one.
     pub(crate) fn dispatch_intent_on_node(
         &mut self,
         node: NodeId,
         intent: Intent,
         event: &Event,
+        key: Option<Key>,
         focus: NodeId,
     ) -> Result<()> {
         // A navigation intent the widget declines is the runtime's default:
         // it scrolls the widget's scroll target, or else the node's view.
         // Selection left the keys that the widget takes itself to it.
         if let Some(nav) = intent.nav()
-            && !self.widget_accepts_intent(node, intent, focus)
+            && !self.widget_accepts_intent(node, intent, key, focus)
         {
             let target = self.nav_scroll_target(node, nav, focus);
             if let Some(op) = self.nav_scroll(target, nav) {

@@ -1225,11 +1225,7 @@ struct Shadowing {
 #[test]
 fn an_accelerator_takes_a_panel_key_in_its_level() {
     let store: Store<Shadowing> = Store::default();
-    let mut harness = Harness::builder(Options::new(&store, Blank))
-        .register::<Options>()
-        .size(80, 24)
-        .build()
-        .unwrap();
+    let mut harness = open_harness(&store, 24);
     harness.script("options.open()").unwrap();
     // Count sorts before Extra.
     keys(&mut harness, &["+"]);
@@ -1245,6 +1241,71 @@ fn an_accelerator_takes_a_panel_key_in_its_level() {
     // R always reverts.
     keys(&mut harness, &["R"]);
     assert_eq!(*store.current(), Shadowing::default());
+}
+
+/// Open the panel of `store` after `canopy.rebind(from, to)` moved a key of the
+/// panel.
+fn rebound_panel(store: &Store<Shadowing>, from: &str, to: &str) -> Harness {
+    let mut harness = open_harness(store, 24);
+    harness
+        .script(&format!(
+            r#"canopy.rebind("{from}", {to}, {{ group = "options.panel" }}); options.open()"#
+        ))
+        .unwrap();
+    harness
+}
+
+#[test]
+fn regression_a_moved_panel_key_acts_beside_the_accelerator_on_its_old_key() {
+    // The panel key moves off the accelerator, or gets a second key.
+    for to in [r#""F8""#, r#"{ "x", "F8" }"#] {
+        let store: Store<Shadowing> = Store::default();
+        let mut harness = rebound_panel(&store, "x", to);
+        keys(&mut harness, &["+"]);
+        assert_eq!(store.current().count, 2, "{to}");
+        assert!(bound(&harness, "F8", "Revert the unsaved value"), "{to}");
+        keys(&mut harness, &["F8"]);
+        assert_eq!(store.current().count, 1, "{to}");
+
+        // x still toggles its option, on the selected row or not.
+        assert!(!bound(&harness, "x", "Revert the unsaved value"), "{to}");
+        keys(&mut harness, &["+", "x"]);
+        assert!(store.current().extra, "{to}");
+        assert_eq!(store.current().count, 2, "{to}");
+    }
+}
+
+#[test]
+fn regression_an_accelerator_takes_a_panel_key_that_moves_onto_it() {
+    // n is the accelerator of the count, so it opens the edit of the count,
+    // from any row, and neither steps the count nor moves the selection.
+    for (from, description) in [("+", "Increase the number"), ("Up", "Previous row")] {
+        let store: Store<Shadowing> = Store::default();
+        let mut harness = rebound_panel(&store, from, r#""n""#);
+        keys(&mut harness, &["Down"]);
+        assert!(!bound(&harness, "n", description), "{from}");
+        keys(&mut harness, &["n"]);
+        assert!(bound(&harness, "Enter", "Commit the edit"), "{from}");
+        harness.type_text("2").unwrap();
+        keys(&mut harness, &["Backspace", "Enter"]);
+        assert_eq!(*store.current(), Shadowing::default(), "{from}");
+    }
+}
+
+#[test]
+fn regression_an_edit_takes_a_character_that_an_edit_key_moves_onto() {
+    let store: Store<Shadowing> = Store::default();
+    let mut harness = open_harness(&store, 24);
+    harness
+        .script(
+            r#"
+            canopy.rebind("Backspace", { "Backspace", "7" }, { group = "options.edit" })
+            options.open()
+            "#,
+        )
+        .unwrap();
+    keys(&mut harness, &["n", "Backspace", "7", "Enter"]);
+    assert_eq!(store.current().count, 7);
 }
 
 #[test]

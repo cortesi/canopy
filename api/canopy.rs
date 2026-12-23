@@ -124,6 +124,10 @@ pub trait Widget: Any {
     ///
     /// `ctx` is a read-only view bound to this widget's node. Its focus
     /// answers follow the route focus the caller is asking about.
+    ///
+    /// The intent comes before the raw key. A widget that reads some keys
+    /// itself declines the intent when `ctx.offered_key()` is one of them, and
+    /// then gets that key.
     fn accepts_intent(&self, _intent: Intent, _ctx: &dyn ViewContext) -> bool {}
 
     /// Return whether this widget consumes `key` now.

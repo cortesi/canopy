@@ -5,13 +5,14 @@ use std::{error::Error, fmt, iter, marker::PhantomData};
 
 use canopy::commands::{ArgValue, CommandError, FromArgValue, ScriptEnum, Variant};
 
-/// Keys that the options panel always binds, and that no option or variant
+/// Keys that the options panel binds by default, and that no option or variant
 /// can take as its accelerator: the navigation keys, revert all, save, and
 /// `q`, which closes the panel from any level.
 ///
 /// The panel binds other keys too, such as `x` and `+`. An accelerator can
 /// take one of those, and the panel then leaves that key to the accelerator
-/// in its level. An accelerator is a visible character, never a space.
+/// in its level, as it does for a key that a user moves onto an accelerator.
+/// An accelerator is a visible character, never a space.
 pub const RESERVED_KEYS: [char; 7] = ['h', 'j', 'k', 'l', 'q', 'R', 'S'];
 
 /// Keys that the panel binds in every level besides the reserved keys, and

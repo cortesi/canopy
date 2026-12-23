@@ -3193,6 +3193,108 @@ fn a_navigation_intent_scrolls_only_where_the_widget_gets_no_key() -> Result<()>
     Ok(())
 }
 
+/// A leaf that moves down for an intent, but reads `y` itself.
+#[derive(Default)]
+struct LetterLeaf {
+    /// How many times the leaf moved, and how many times it read its letter.
+    counts: Rc<Cell<(usize, usize)>>,
+}
+
+impl LetterLeaf {
+    /// The key that the leaf reads itself.
+    const LETTER: key::Key = key::Key {
+        mods: key::Empty,
+        key: key::KeyCode::Char('y'),
+    };
+}
+
+impl Widget for LetterLeaf {
+    fn layout(&self) -> Layout {
+        Layout::fill()
+    }
+
+    fn canvas(&self, view: Size, _context: &CanvasContext) -> Size {
+        Size::new(view.w, 100)
+    }
+
+    fn accept_focus(&self, _context: &dyn ViewContext) -> bool {
+        true
+    }
+
+    fn accepts_key(&self, key: key::Key, context: &dyn ViewContext) -> bool {
+        assert_eq!(context.offered_key(), None, "no binding offers a raw key");
+        key == Self::LETTER
+    }
+
+    fn on_key(&mut self, _key: key::Key, _context: &mut dyn Context) -> Result<()> {
+        let (moved, read) = self.counts.get();
+        self.counts.set((moved, read + 1));
+        Ok(())
+    }
+
+    fn accepts_intent(&self, intent: Intent, context: &dyn ViewContext) -> bool {
+        intent == Intent::Nav(NavIntent::Down) && context.offered_key() != Some(Self::LETTER)
+    }
+
+    fn on_intent(&mut self, _intent: Intent, _context: &mut dyn Context) -> Result<()> {
+        let (moved, read) = self.counts.get();
+        self.counts.set((moved + 1, read));
+        Ok(())
+    }
+}
+
+#[test]
+fn a_widget_declines_an_intent_for_the_keys_that_it_reads_itself() -> Result<()> {
+    let mut canopy = app();
+    let leaf = LetterLeaf::default();
+    let counts = Rc::clone(&leaf.counts);
+    let leaf = focused_leaf(&mut canopy, leaf)?;
+    canopy.set_screen_size(Size::new(10, 5))?;
+    canopy.render(&mut TestRender::new())?;
+    let down = inputmap::BindingAction::Intent(NavIntent::Down.into());
+    let mut ids = Vec::new();
+    for key in ['x', 'y'] {
+        let options = default_options(None, "Down", None)?;
+        ids.push(bind(&mut canopy, key, options, down.clone())?);
+    }
+
+    // The same intent reaches the leaf by one key and not by the other, and
+    // discovery agrees with dispatch.
+    let offered: Vec<_> = canopy
+        .available_bindings(None)?
+        .bindings
+        .iter()
+        .map(|binding| binding.id)
+        .collect();
+    assert_eq!(offered, [ids[0]]);
+    assert_eq!(
+        canopy.core.binding_verdict(ids[0], leaf),
+        BindingVerdict::Exact
+    );
+    assert_eq!(
+        canopy.core.binding_verdict(ids[1], leaf),
+        BindingVerdict::NoConsumer
+    );
+    canopy.key(None, 'x')?;
+    assert_eq!(counts.get(), (1, 0));
+    canopy.key(None, 'y')?;
+    assert_eq!(counts.get(), (1, 1));
+
+    // A menu takes its keys from every widget, so the letter offers the intent
+    // there.
+    bind(
+        &mut canopy,
+        'y',
+        inputmap::BindingOptions::new(BindingTier::Mode("window".to_string()), "Down"),
+        down,
+    )?;
+    open_menu(&mut canopy, "window")?;
+    canopy.key(None, 'y')?;
+    assert_eq!(counts.get(), (2, 1));
+    assert_eq!(canopy.core.nodes[leaf].scroll, Point::ZERO);
+    Ok(())
+}
+
 #[test]
 fn a_dormant_global_action_falls_through_to_the_default_tier() -> Result<()> {
     let mut canopy = clear_intent_app();

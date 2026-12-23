@@ -1003,6 +1003,11 @@ An eligible intent runs before the node's raw key handler, so its stored phase
 is always `before_widget`, and an explicit `after_widget` on one is an error.
 `Widget::accepts_intent` decides whether the widget consumes the key. After an
 accept, the route calls `Widget::on_intent` and stops, also when the call fails.
+A widget that reads some keys itself, such as the letters of its rows, takes them
+from `ViewContext::offered_key`, which names the key whose binding offers the
+intent. It declines the intent for such a key, and then gets the key itself. The
+same intent on another key still reaches it, so the user can move the keys with
+`canopy.rebind`.
 A host can also call `on_intent` directly: a widget with nothing to do for the
 intent does nothing, and that is no error. A menu closes before its intent runs,
 and an intent without a consumer only closes the menu, as an unbound key does.

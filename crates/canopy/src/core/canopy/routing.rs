@@ -288,7 +288,8 @@ impl Canopy {
                             return Ok(true);
                         }
                     }
-                    return self.run_intent(intent, id, &path, route_focus, input);
+                    let key = self.core.widget_key(input.input_spec());
+                    return self.run_intent(intent, id, &path, route_focus, input, key);
                 }
                 Some(ResolvedBinding::Run(binding))
                     if binding.phase == BindingPhase::BeforeWidget =>
@@ -566,7 +567,8 @@ impl Canopy {
                         return Ok(true);
                     }
                 }
-                return self.run_intent(intent, id, &path, start, input);
+                // The menu took the key, so no widget gets it.
+                return self.run_intent(intent, id, &path, start, input, None);
             }
             ResolvedBinding::Run(binding) => binding,
         };
@@ -755,8 +757,8 @@ impl Canopy {
     }
 
     /// Run one selected intent on the node that accepted it, for the route
-    /// that `focus` started. The input is consumed, also when the widget
-    /// fails.
+    /// that `focus` started. `key` is the key that selection offered it for.
+    /// The input is consumed, also when the widget fails.
     fn run_intent(
         &mut self,
         intent: Intent,
@@ -764,10 +766,11 @@ impl Canopy {
         path: &Path,
         focus: NodeId,
         input: RoutedInput,
+        key: Option<key::Key>,
     ) -> Result<bool> {
         let event = input.event_for_node(&self.core, node);
         let dispatched =
-            self.run_handler(|core| core.dispatch_intent_on_node(node, intent, &event, focus));
+            self.run_handler(|core| core.dispatch_intent_on_node(node, intent, &event, key, focus));
         if let Err(error) = dispatched {
             return self.route_notice(error, NoticeSource::Widget, node, path);
         }

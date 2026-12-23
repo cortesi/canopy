@@ -625,7 +625,8 @@ function can move its own key as it runs.
 
 A key that a widget reads itself is not a binding, so it does not move. Examples
 are Enter and Escape in a `Prompt`, Escape and the text keys in an open filter,
-the letters of answers and of menu rows, and the vi keys of an editor.
+the letters of answers, of menu rows, and of the rows of the options panel, and
+the vi keys of an editor.
 
 ## Persistent Modules
 

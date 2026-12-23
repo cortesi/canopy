@@ -980,18 +980,6 @@ impl PanelBody {
         }
     }
 
-    /// Return whether an accelerator of the current level takes a key that
-    /// binds `intent`. The panel then leaves the key to the accelerator.
-    fn yields(&self, intent: PanelIntent) -> bool {
-        KEYS.iter()
-            .filter(|(group, _, bound, _)| *group == BROWSE_BINDINGS && *bound == intent)
-            .filter_map(|(_, key, _, _)| {
-                let mut chars = key.chars();
-                chars.next().filter(|_| chars.next().is_none())
-            })
-            .any(|key| self.accelerator(key).is_some())
-    }
-
     /// Return whether `intent` acts in the panel's current state.
     fn accepts(&self, intent: PanelIntent) -> bool {
         match &self.mode {
@@ -1002,7 +990,6 @@ impl PanelBody {
                     | PanelIntent::Erase
                     | PanelIntent::EraseAll
             ),
-            Mode::Browse if self.yields(intent) => false,
             Mode::Browse => match intent {
                 PanelIntent::Back | PanelIntent::Quit => true,
                 PanelIntent::Nav(nav) => self.level().rows.accepts(nav),
@@ -1588,8 +1575,13 @@ impl Widget for PanelBody {
         Ok(())
     }
 
-    fn accepts_intent(&self, intent: Intent, _context: &dyn ViewContext) -> bool {
-        PanelIntent::of(intent).is_some_and(|intent| self.accepts(intent))
+    fn accepts_intent(&self, intent: Intent, context: &dyn ViewContext) -> bool {
+        // An accelerator of the level and a character of an edit stay the
+        // panel's own, whatever the bindings run with their keys.
+        let typed = context
+            .offered_key()
+            .is_some_and(|key| self.typed(key).is_some());
+        !typed && PanelIntent::of(intent).is_some_and(|intent| self.accepts(intent))
     }
 
     fn on_intent(&mut self, intent: Intent, context: &mut dyn Context) -> Result<()> {
