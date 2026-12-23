@@ -132,11 +132,13 @@ mod tests {
         Ok((canopy, widget, clock))
     }
 
+    /// Return a request that waits for text that no frame shows yet. The limit
+    /// of the wait is past every time that a test moves its clock to.
     fn waiting_request(timeout: Option<Duration>) -> EvalRequest {
         EvalRequest {
             source: "return canopy.wait_for(function() \
                      return canopy.screen_text():find(\"ready\", 1, true) ~= nil \
-                     end, 1000)"
+                     end, 60_000)"
                 .into(),
             timeout,
         }
@@ -215,19 +217,24 @@ mod tests {
     #[test]
     fn manual_clock_expires_parked_evaluation_at_its_deadline() -> Result<()> {
         let (mut canopy, _widget, clock) = eval_app()?;
-        let timeout = Duration::from_millis(10);
+        // The rest of the limit also bounds the run of the script in real time,
+        // so it has to leave a loaded host enough.
+        let timeout = Duration::from_secs(10);
         let started = canopy.turn(TurnInput::StartEval(waiting_request(Some(timeout))))?;
         let id = started.started.unwrap();
         assert!(started.completed.is_empty());
-        clock.advance(Duration::from_millis(9))?;
+        clock.advance(Duration::from_secs(9))?;
         assert!(canopy.turn(TurnInput::Wake)?.completed.is_empty());
-        clock.advance(Duration::from_millis(1))?;
+        clock.advance(Duration::from_secs(1))?;
         let expired = canopy.turn(TurnInput::Wake)?;
         assert_eq!(expired.completed.len(), 1);
         assert_eq!(expired.completed[0].id, id);
         assert!(matches!(
             expired.completed[0].result.as_ref(),
-            Err(Error::ScriptTimeout { timeout_ms: 10, .. })
+            Err(Error::ScriptTimeout {
+                timeout_ms: 10_000,
+                ..
+            })
         ));
         Ok(())
     }
