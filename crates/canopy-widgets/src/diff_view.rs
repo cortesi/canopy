@@ -1872,13 +1872,16 @@ fn side_rows(rows: &[DiffRow]) -> Vec<SideRow> {
     out
 }
 
-/// Return the heading text for one change block.
+/// Return the heading text for one change block. As in a unified diff, a range
+/// names its first line, counted from one, or the line before it when it holds
+/// no line.
 fn header_text(old: &Range<usize>, new: &Range<usize>) -> String {
+    let first = |range: &Range<usize>| range.start + usize::from(!range.is_empty());
     format!(
         "@@ -{},{} +{},{} @@",
-        old.start + 1,
+        first(old),
         old.len(),
-        new.start + 1,
+        first(new),
         new.len()
     )
 }
@@ -2652,6 +2655,12 @@ mod tests {
     fn headers_name_both_ranges_one_based() {
         assert_eq!(header_text(&(0..3), &(0..2)), "@@ -1,3 +1,2 @@");
         assert_eq!(header_text(&(9..12), &(9..12)), "@@ -10,3 +10,3 @@");
+    }
+
+    #[test]
+    fn a_header_names_the_line_before_an_empty_range() {
+        assert_eq!(header_text(&(0..0), &(0..3)), "@@ -0,0 +1,3 @@");
+        assert_eq!(header_text(&(4..6), &(4..4)), "@@ -5,2 +4,0 @@");
     }
 
     /// Build a view of three titled sections: a diff, a message, and an
