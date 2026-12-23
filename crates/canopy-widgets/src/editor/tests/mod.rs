@@ -2083,6 +2083,18 @@ fn entering_visual_mode_ends_a_drag() {
 }
 
 #[test]
+fn a_drag_from_another_widget_leaves_the_view_where_it_is() {
+    // Regression: the drag scrolled the editor back to its cursor.
+    let mut harness = build_harness(&numbered(20), EditorConfig::new(), 10, 3);
+    scroll_editor_to(&mut harness, 0, 10);
+    for action in [mouse::Action::Drag, mouse::Action::Up] {
+        harness.mouse(mouse_event(action, 1, 1)).unwrap();
+        harness.render().unwrap();
+        assert_eq!(editor_view_scroll(&mut harness).y, 10, "{action:?}");
+    }
+}
+
+#[test]
 fn mouse_triple_click_selects_line() {
     let config = EditorConfig::new().with_mode(EditMode::Text);
     let mut harness = build_harness("hello", config, 10, 1);

@@ -1066,7 +1066,9 @@ impl Editor {
         true
     }
 
-    /// Handle mouse interactions for selection and cursor movement.
+    /// Handle mouse interactions for selection and cursor movement, and
+    /// return whether the editor took the event. A drag or a release of a
+    /// press elsewhere is not the editor's.
     fn handle_mouse_event(
         &mut self,
         event: &mouse::MouseEvent,
@@ -1110,15 +1112,15 @@ impl Editor {
                 true
             }
             mouse::Action::Drag if event.button == mouse::Button::Left => {
-                if let Some(anchor) = self.mouse.drag {
-                    self.buffer.set_selection(Selection::new(anchor, pos));
-                    self.update_preferred_column();
-                }
+                let Some(anchor) = self.mouse.drag else {
+                    return Ok(false);
+                };
+                self.buffer.set_selection(Selection::new(anchor, pos));
+                self.update_preferred_column();
                 true
             }
             mouse::Action::Up if event.button == mouse::Button::Left => {
-                self.mouse.end_drag();
-                true
+                self.mouse.drag.take().is_some()
             }
             _ => false,
         })
