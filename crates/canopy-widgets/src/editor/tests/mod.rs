@@ -2537,6 +2537,21 @@ fn search_command_uses_smart_case_and_scrolls_to_matches() {
 }
 
 #[test]
+fn a_search_step_counts_down_the_text_after_a_backward_search() {
+    // Regression: a positive step went back after a `?` search.
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("a a a a", config, 20, 2);
+    harness.keys(['?', 'a']).unwrap();
+    harness.key(key::KeyCode::Enter).unwrap();
+    let (_, position, _) = run_search(&mut harness, |_, _| Ok(()));
+    assert_eq!(position, 4, "the search wraps to the last match");
+    let (_, position, _) = run_search(&mut harness, |editor, ctx| editor.search_next(ctx, -1));
+    assert_eq!(position, 3);
+    let (_, position, _) = run_search(&mut harness, |editor, ctx| editor.search_next(ctx, 1));
+    assert_eq!(position, 4);
+}
+
+#[test]
 fn revealed_search_match_sits_near_the_middle_of_the_view() {
     let text = (1..=40)
         .map(|n| {

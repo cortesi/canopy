@@ -1487,18 +1487,9 @@ impl Editor {
     #[command]
     pub fn search_next(&mut self, ctx: &mut dyn Context, delta: i32) -> Result<()> {
         self.search.update(&self.buffer);
-        let count = self.search.match_count();
-        if count == 0 {
-            return Ok(());
-        }
-        if self.search.current_index().is_none() {
-            self.search
-                .set_current(view_search::step(None, count, delta));
-        } else {
-            for _ in 0..(delta.unsigned_abs() as usize % count) {
-                self.search.move_next(&self.buffer, delta < 0);
-            }
-        }
+        let search = &mut self.search;
+        let next = view_search::step(search.current_index(), search.match_count(), delta);
+        search.set_current(next);
         self.reveal_search_match(ctx);
         Ok(())
     }

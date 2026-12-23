@@ -281,29 +281,6 @@ impl SearchState {
         &self.matches[start..end]
     }
 
-    /// Move to the next match and return its position.
-    pub fn move_next(&mut self, buffer: &TextBuffer, reverse: bool) -> Option<TextPosition> {
-        self.update(buffer);
-        if self.matches.is_empty() {
-            return None;
-        }
-        let direction = match (self.direction(), reverse) {
-            (direction, false) => direction,
-            (SearchDirection::Forward, true) => SearchDirection::Backward,
-            (SearchDirection::Backward, true) => SearchDirection::Forward,
-        };
-
-        let current = self.current.unwrap_or(0);
-        let next = match direction {
-            SearchDirection::Forward => (current + 1) % self.matches.len(),
-            SearchDirection::Backward => {
-                (current + self.matches.len().saturating_sub(1)) % self.matches.len()
-            }
-        };
-        self.current = Some(next);
-        self.matches.get(next).map(|range| range.start)
-    }
-
     /// Make the next match from `from` current and return it, as Vim's `n`
     /// finds it: the first match that starts after `from` in the direction
     /// of the search, or the opposite direction with `reverse`. The search
@@ -745,18 +722,6 @@ mod tests {
     }
 
     #[test]
-    fn search_moves_forward_and_backward() {
-        let buffer = TextBuffer::new("alpha beta alpha");
-        let mut state = SearchState::new();
-        state.set_query(&buffer, "alpha", SearchDirection::Forward);
-        let first = state.current_match().unwrap().start;
-        let second = state.move_next(&buffer, false).unwrap();
-        assert_ne!(first, second);
-        let back = state.move_next(&buffer, true).unwrap();
-        assert_eq!(back, first);
-    }
-
-    #[test]
     fn installed_matches_make_the_first_match_at_or_after_from_current() {
         let buffer = TextBuffer::new("one two one");
         let ranges = find_matches(&buffer, "one");
@@ -769,17 +734,11 @@ mod tests {
     }
 
     #[test]
-    fn installed_matches_wrap_and_survive_navigation() {
+    fn installed_matches_wrap() {
         let buffer = TextBuffer::new("one two one");
         let ranges = find_matches(&buffer, "one");
         let mut state = SearchState::new();
         state.set_matches(&buffer, ranges.clone(), Some(TextPosition::new(0, 99)));
-        assert_eq!(state.current_match(), Some(ranges[0]));
-        // The buffer did not change, so navigation keeps the installed set
-        // instead of recomputing a literal query.
-        state.move_next(&buffer, false);
-        assert_eq!(state.current_match(), Some(ranges[1]));
-        state.move_next(&buffer, false);
         assert_eq!(state.current_match(), Some(ranges[0]));
     }
 
