@@ -17,8 +17,9 @@ use canopy::{
 ///
 /// `Spans` pushes the `spans` layer and paints each span in the style path it
 /// names, and the fill in its own path, such as `rule`. The right spans give
-/// way when the line is too narrow for both sides, and the left spans clip at
-/// the right edge. The fill keeps one cell clear on each side.
+/// way when the line is too narrow for them, or for both sides with a cell
+/// between them, and the left spans clip at the right edge. The fill keeps one
+/// cell clear on each side.
 ///
 /// The default is a blank line.
 #[derive(Default)]
@@ -93,21 +94,22 @@ impl Widget for Spans {
         let cells = |start: u32, end: u32| Line::new(start, area.tl.y, end - start);
         let left_end = area.tl.x + render.spans(area.line(0), &self.left)?;
         let right_width = self.right.width();
+        // The fill and the right side start a cell past a left side.
+        let free = left_end + u32::from(!self.left.is_empty());
         let right_start = edge.saturating_sub(right_width);
-        let right_fits = right_width > 0 && right_start > left_end;
+        let right_fits = right_width > 0 && right_width <= area.w && right_start >= free;
         if right_fits {
             render.spans(cells(right_start, edge), &self.right)?;
         }
         if let Some((glyph, style)) = &self.fill {
-            let start = if self.left.is_empty() {
-                left_end
+            let end = if right_fits {
+                right_start.saturating_sub(1)
             } else {
-                left_end + 1
+                edge
             };
-            let end = if right_fits { right_start - 1 } else { edge };
-            if end > start {
-                let rule: String = iter::repeat_n(*glyph, (end - start) as usize).collect();
-                render.text(style, cells(start, end), &rule)?;
+            if end > free {
+                let rule: String = iter::repeat_n(*glyph, (end - free) as usize).collect();
+                render.text(style, cells(free, end), &rule)?;
             }
         }
         Ok(())
@@ -193,6 +195,25 @@ mod tests {
     fn an_empty_span_leaves_the_spans_after_it() {
         let spans = Spans::new([Span::new("name", ""), Span::new("name", "abc")]);
         assert_eq!(painted(spans, 6).tbuf().lines()[0], "abc   ");
+    }
+
+    #[test]
+    fn a_right_side_alone_can_take_the_whole_line() {
+        let right = || Spans::default().with_right([Span::new("name", "xyz")]);
+        assert_eq!(painted(right(), 3).tbuf().lines()[0], "xyz");
+        assert_eq!(
+            painted(right().with_fill('─', "rule"), 3).tbuf().lines()[0],
+            "xyz"
+        );
+        assert_eq!(
+            painted(right().with_fill('─', "rule"), 5).tbuf().lines()[0],
+            "─ xyz"
+        );
+        assert_eq!(
+            painted(right(), 2).tbuf().lines()[0],
+            "  ",
+            "it never clips"
+        );
     }
 
     #[test]

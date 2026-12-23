@@ -4238,8 +4238,9 @@ impl !Sync for Selector {}
 ///
 /// `Spans` pushes the `spans` layer and paints each span in the style path it
 /// names, and the fill in its own path, such as `rule`. The right spans give
-/// way when the line is too narrow for both sides, and the left spans clip at
-/// the right edge. The fill keeps one cell clear on each side.
+/// way when the line is too narrow for them, or for both sides with a cell
+/// between them, and the left spans clip at the right edge. The fill keeps one
+/// cell clear on each side.
 ///
 /// The default is a blank line.
 #[derive(Default)]
