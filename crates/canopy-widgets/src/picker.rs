@@ -282,7 +282,7 @@ where
         placeholder: impl Into<Cow<'static, str>>,
         items: Vec<T>,
     ) -> Result<()> {
-        let list = self.typed_list()?;
+        let list = self.list()?;
         let (title, placeholder) = (title.into(), placeholder.into());
         context.with_widget_mut(list, |list: &mut PickerList<T>, context| {
             list.set_items(context, title, placeholder, items)
@@ -298,7 +298,7 @@ where
         placeholder: impl Into<Cow<'static, str>>,
         items: Vec<T>,
     ) -> Result<()> {
-        let list = self.typed_list()?;
+        let list = self.list()?;
         let (title, placeholder) = (title.into(), placeholder.into());
         context.with_widget_mut(list, |list: &mut PickerList<T>, context| {
             list.update_items(context, title, placeholder, items)
@@ -309,7 +309,7 @@ where
     /// its items until it is told otherwise. A filter that matches nothing
     /// shows its count in both cases.
     pub fn set_counted(&mut self, context: &mut dyn Context, counted: bool) -> Result<()> {
-        let list = self.typed_list()?;
+        let list = self.list()?;
         context.with_widget_mut(list, |list: &mut PickerList<T>, context| {
             list.set_counted(context, counted)
         })
@@ -318,7 +318,7 @@ where
     /// Show `note` in the title after the count. See
     /// [`PickerList::set_note`].
     pub fn set_note(&mut self, context: &mut dyn Context, note: String) -> Result<()> {
-        let list = self.typed_list()?;
+        let list = self.list()?;
         context.with_widget_mut(list, |list: &mut PickerList<T>, context| {
             list.set_note(context, note)
         })
@@ -333,7 +333,7 @@ where
     where
         T: Clone,
     {
-        let list = self.typed_list()?;
+        let list = self.list()?;
         context.with_widget(list, |list: &PickerList<T>| Ok(list.selected().cloned()))
     }
 
@@ -408,7 +408,7 @@ where
 
     /// Return the key of the selected item of the list.
     fn selected_key(&self, context: &dyn ViewContext) -> Result<Option<String>> {
-        context.with_widget(self.typed_list()?, |list: &PickerList<T>| {
+        context.with_widget(self.list()?, |list: &PickerList<T>| {
             Ok(list.selected_key().map(str::to_owned))
         })
     }
@@ -425,8 +425,8 @@ where
 
     /// Return the list, which takes the keyboard while the modal is open, or
     /// an error before the picker mounts.
-    pub fn list(&self) -> Result<NodeId> {
-        self.typed_list().map(Into::into)
+    pub fn list(&self) -> Result<TypedId<PickerList<T>>> {
+        Ok(self.parts.mounted()?.list)
     }
 
     /// Return the filter field, or an error before the picker mounts.
@@ -439,12 +439,7 @@ where
         if self.modal.is_open(context) {
             return Err(Error::Invalid("the picker is already open".into()));
         }
-        self.typed_list()
-    }
-
-    /// Return the typed list, or an error before the picker mounts.
-    fn typed_list(&self) -> Result<TypedId<PickerList<T>>> {
-        Ok(self.parts.mounted()?.list)
+        self.list()
     }
 }
 
@@ -1371,7 +1366,7 @@ mod tests {
     fn parts(harness: &mut Harness) -> Result<Geometry> {
         let (list, filter) =
             harness.with_root_widget_context(|picker: &mut Picker<String>, _| {
-                Ok((picker.list()?, NodeId::from(picker.field()?)))
+                Ok((NodeId::from(picker.list()?), NodeId::from(picker.field()?)))
             })?;
         let frame = harness
             .find_nodes("**/picker/**/frame")?
@@ -1542,7 +1537,7 @@ mod tests {
             ctx.with_widget(host.picker()?, Picker::<String>::list)
         })?;
         harness.render()?;
-        Ok(list)
+        Ok(list.into())
     }
 
     /// Open the hosted picker on `/a`, `/b`, and `/c`, with both callbacks of
@@ -1868,8 +1863,7 @@ mod tests {
     fn a_click_selects_an_item_and_a_second_activates_it() -> Result<()> {
         for filtering in [false, true] {
             let (mut harness, picker) = hosting(false)?;
-            let list =
-                harness.with_widget(picker, |picker: &mut Picker<String>| picker.typed_list())?;
+            let list = harness.with_widget(picker, |picker: &mut Picker<String>| picker.list())?;
             if filtering {
                 harness.canopy.with_context(list, |ctx| {
                     ctx.with_widget_mut(list, |list: &mut PickerList<String>, ctx| {
@@ -3030,7 +3024,7 @@ mod tests {
         );
         assert_eq!(
             focused(&harness),
-            Some(list),
+            Some(list.into()),
             "the list takes the keyboard back"
         );
         assert_eq!(

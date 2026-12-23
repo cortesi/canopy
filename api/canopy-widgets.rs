@@ -3110,7 +3110,7 @@ where
 
     /// Return the list, which takes the keyboard while the modal is open, or
     /// an error before the picker mounts.
-    pub fn list(&self) -> canopy::error::Result<NodeId>;
+    pub fn list(&self) -> canopy::error::Result<TypedId<PickerList<T>>>;
 
     /// Build an empty picker.
     #[must_use]
