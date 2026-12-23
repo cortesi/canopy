@@ -240,7 +240,10 @@ pub async fn run(
             let mut request = script.request.clone();
             request.screen = Some(*screen);
             let started = Instant::now();
-            let report = session.eval(request).await?;
+            let report = session
+                .eval(request)
+                .await
+                .with_context(|| format!("run gallery={name} size={label}"))?;
             let elapsed = started.elapsed().as_millis();
             let shots = report.shots.len();
             let verdict = if report.success() && shots > 0 {
