@@ -105,6 +105,15 @@ impl Kind {
         }
     }
 
+    /// Return the name of the kind with its article, such as `an integer`.
+    pub(crate) fn a_name(&self) -> String {
+        let article = match self {
+            Self::Int { .. } | Self::Order(_) => "an",
+            Self::Bool | Self::Text | Self::Choice(_) | Self::Set(_) | Self::List => "a",
+        };
+        format!("{article} {}", self.name())
+    }
+
     /// Return the variants of a choice, a set, or an order.
     #[must_use]
     pub fn variants(&self) -> &[Variant] {

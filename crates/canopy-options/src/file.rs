@@ -160,7 +160,7 @@ impl<T: OptionGroup> Reader<'_, T> {
             return;
         }
         let Some(mut value) = from_toml(&leaf.kind, item) else {
-            self.warn(path, &format!("expected a {}", leaf.kind.name()));
+            self.warn(path, &format!("expected {}", leaf.kind.a_name()));
             return;
         };
         // A set or an order keeps the names it knows, so a file from a newer

@@ -178,9 +178,9 @@ impl<T: OptionGroup> Options<T> {
         let leaf = self.leaf(&path)?;
         if leaf.kind != Kind::Bool {
             return Err(Error::Invalid(format!(
-                "{} is a {}, not a bool",
+                "{} is {}, not a bool",
                 path.as_str(),
-                leaf.kind.name()
+                leaf.kind.a_name()
             )));
         }
         // An unset optional bool reads as off.
@@ -203,9 +203,9 @@ impl<T: OptionGroup> Options<T> {
         let current = self.backend.get(path.as_str()).unwrap_or(Value::Unset);
         let next = step_value(&leaf, &current, delta.unwrap_or(1)).ok_or_else(|| {
             Error::Invalid(format!(
-                "{} is a {}, which does not cycle",
+                "{} is {}, which does not cycle",
                 path.as_str(),
-                leaf.kind.name()
+                leaf.kind.a_name()
             ))
         })?;
         self.write(context, &path, &leaf, next)
@@ -409,7 +409,7 @@ pub fn to_arg(value: &Value) -> ArgValue {
 
 /// Convert a script value into a value for `leaf`.
 pub fn from_arg(leaf: &Leaf, value: &ArgValue) -> StdResult<Value, String> {
-    let mismatch = || format!("expected a {}, got {value:?}", leaf.kind.name());
+    let mismatch = || format!("expected {}, got {value:?}", leaf.kind.a_name());
     if matches!(value, ArgValue::Null) {
         return if leaf.optional {
             Ok(Value::Unset)
