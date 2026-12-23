@@ -536,6 +536,13 @@ mod syntect_highlighter {
                 Some(code::YELLOW),
                 None,
             ),
+            // Blood names a type by its path, and its grammar scopes the last
+            // part of `shop.Line` as it does the variant `.Some`.
+            (
+                "source.blood variable.other.enummember",
+                Some(code::YELLOW),
+                None,
+            ),
             (
                 "variable.language, variable.parameter",
                 Some(code::CORAL),
@@ -1585,6 +1592,7 @@ mod syntect_highlighter {
                 "@derive(Copy)",
                 "pub struct Line { sku: str }",
                 "let s = \"$name has ${count + 1} items\"",
+                "fn first(cart: shop.Cart) -> Option<shop.Line> { .None }",
             ];
             let highlighter = SyntectHighlighter::for_path("shop.blood");
             highlighter.prepare(&(lines.join("\n") + "\n"));
@@ -1597,6 +1605,8 @@ mod syntect_highlighter {
             assert_eq!(at(0, "@"), at(0, "derive"), "its mark is part of it");
             assert_eq!(at(1, "struct"), at(1, "pub"), "both are keywords");
             assert_eq!(at(1, "str }"), at(1, "Line"), "both are types");
+            assert_eq!(at(3, "Cart"), at(1, "Line"), "so is a qualified name");
+            assert_eq!(at(3, "None"), at(1, "Line"), "a variant reads as a type");
             let string = at(2, "items");
             assert_eq!(at(2, "count"), plain, "interpolated code is not string");
             assert_eq!(at(2, "$name"), plain, "nor is an interpolated name");
