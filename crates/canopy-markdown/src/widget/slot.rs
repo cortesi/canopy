@@ -12,8 +12,9 @@ use std::{cell::RefCell, iter, mem, ops::Range, rc::Rc};
 use canopy::{
     Context, NodeId, NodeName, TypedId, ViewContext, Widget,
     commands::CommandTarget,
-    error::Result,
+    error::{Error, Result},
     geom::Rect,
+    input::Opened,
     layout::{Layout, LayoutOverride, RevealAlign},
     render::Render,
 };
@@ -730,6 +731,8 @@ pub(super) fn close(reader: &mut Markdown, ctx: &mut dyn Context) -> Result<()> 
     let Some(slot) = reader.slot.take() else {
         return Ok(());
     };
+    // The question about a discard ends with the editor it is about.
+    reader.discarding.close(ctx)?;
     let focused = ctx.is_on_focus_path(slot.column);
     ctx.remove_subtree(slot.column)?;
     if focused && let Some(nodes) = reader.nodes.as_ref() {
@@ -787,6 +790,7 @@ fn finish(reader: &mut Markdown, ctx: &mut dyn Context, target: &str) -> Result<
         .map_or(slot.row, |view| view.outer.h);
     let first = slot.first_byte(target);
     reader.edit_text(ctx, edit, first, Some(row))?;
+    reader.discarding.close(ctx)?;
     if let Some(slot) = reader.slot.commit() {
         // The committed editor shows until the new layout does, and takes
         // no more keys: they go to the reader, whose keys that need the new
@@ -856,9 +860,6 @@ fn ask_discard(reader: &mut Markdown, ctx: &mut dyn Context) -> Result<()> {
             confirm
         }
     };
-    if ctx.with_widget(confirm, |dialog: &Confirm| Ok(dialog.is_open(ctx)))? {
-        return Ok(());
-    }
     let target = CommandTarget::Exact(owner);
     let request = ConfirmRequest::new(
         "Discard changes",
@@ -873,8 +874,13 @@ fn ask_discard(reader: &mut Markdown, ctx: &mut dyn Context) -> Result<()> {
         Markdown::call_focus_block().with_target(target),
     ))
     .with_closing(Closing::BeforeCall);
-    Confirm::open(ctx, confirm, owner, request)?;
-    Ok(())
+    let opened = reader
+        .discarding
+        .open_with(ctx, (), |ctx| Confirm::open(ctx, confirm, owner, request))?;
+    match opened {
+        Opened::Now | Opened::Already => Ok(()),
+        Opened::Closing => Err(Error::ModalClosing),
+    }
 }
 
 /// Return the screen row of the first row of the unit that holds `byte`, if

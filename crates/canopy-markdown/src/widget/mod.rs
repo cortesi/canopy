@@ -18,7 +18,7 @@ use canopy::{
     derive_commands,
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
-    input::{Event, Intent, IntentName, IntentSpec, NavIntent, key::Key, mouse},
+    input::{Event, Intent, IntentName, IntentSpec, ModalSession, NavIntent, key::Key, mouse},
     layout::{
         Constraint, Direction, Edges, Layout, MeasureConstraints, Measurement, RevealAlign,
         ScrollOp, View,
@@ -198,6 +198,8 @@ pub struct Markdown {
     slot: slot::Edit,
     /// The dialog that asks before a discard drops changes, once mounted.
     confirm: Option<TypedId<Confirm>>,
+    /// The question of that dialog, while it shows.
+    discarding: ModalSession,
     /// The notice of the host's lock on every change through the reader,
     /// which each change of the user that the lock refuses shows.
     lock: Option<String>,
@@ -297,6 +299,7 @@ impl Markdown {
             deferred_publication: false,
             slot: slot::Edit::Idle,
             confirm: None,
+            discarding: ModalSession::new(),
             lock: None,
         }
     }

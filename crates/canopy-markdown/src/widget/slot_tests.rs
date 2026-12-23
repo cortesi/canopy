@@ -328,6 +328,50 @@ fn a_command_is_offered_only_while_it_can_act() {
 }
 
 #[test]
+fn a_question_about_a_discard_ends_with_its_editor() {
+    let replace: Step = |reader, ctx| {
+        reader
+            .replace(
+                ctx,
+                DocumentInput::Complete("other\n".into()),
+                Keep::Nothing,
+            )
+            .map(drop)
+    };
+    let commit: Step = |reader, ctx| reader.commit_block(ctx);
+    for (name, end) in [("a new text", replace), ("a commit", commit)] {
+        let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
+        settle(&mut harness, &manual);
+        press(&mut harness, "e");
+        press(&mut harness, "x");
+        press(&mut harness, "ctrl-x");
+        let asks = |harness: &mut Harness| {
+            reader(harness, |reader, ctx| {
+                let confirm = reader.confirm.expect("the dialog mounted");
+                ctx.with_widget(confirm, |dialog: &Confirm| Ok(dialog.is_open(ctx)))
+            })
+        };
+        assert!(asks(&mut harness), "{name}");
+        reader(&mut harness, end);
+        settle(&mut harness, &manual);
+        assert!(!asks(&mut harness), "{name}");
+        // The reader's keys work again.
+        assert!(
+            reader(&mut harness, |reader, ctx| {
+                let rendered = reader.nodes.as_ref().unwrap().rendered;
+                Ok(ctx.focused_node() == Some(rendered))
+            }),
+            "{name}"
+        );
+        press(&mut harness, "e");
+        assert!(
+            reader(&mut harness, |reader, _| Ok(reader.block_open())),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn a_discard_without_changes_closes_at_once() {
     let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
     let events = serve(&mut harness, &[EventKind::Edit]);
