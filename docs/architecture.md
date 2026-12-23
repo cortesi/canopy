@@ -1218,8 +1218,8 @@ the owner retires it, as for a nested modal.
 
 `ViewContext::overlay_owner` returns the owner for an overlay modal that the
 current node opens now: the node itself, or the open modal that refuses it. Help,
-the notice log, and the options panel use it, so each opens over any modal and
-closes with that modal. A modal whose close is queued does not count. An overlay
+the command palette, the notice log, and the options panel use it, so each opens
+over any modal and closes with that modal. A modal whose close is queued does not count. An overlay
 that must wait for that close fails with `Error::ModalClosing`, and can open in
 a later dispatch.
 
@@ -1228,6 +1228,15 @@ Root captures a help snapshot, and then opens a modal that admits
 the help overlay draws only its panel, so the dimmed application stays visible
 around it. The modal admits only Root-owned help controls. Its close restores
 the original focus when that node remains live.
+
+The command palette opens the same way, with `PALETTE_BINDINGS` and with the
+keyboard in its field. Root reads the commands before the modal opens: the
+bindings of the help tree that run a command, and then the enabled commands that
+`ViewContext::command_availability` returns for the focus. Each row holds the
+exact node that takes its call. Enter queues the close of the modal and then
+posts the call, so the command runs with the focus back, and can open a modal of
+its own.
+
 Removing or replacing a subtree retires modals whose owner or modal widget
 no longer belongs to the tree.
 

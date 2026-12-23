@@ -1,12 +1,13 @@
-//! The tree of keys that help searches: the bindings of a focus, and of each
-//! menu they lead to.
+//! The tree of keys that help and the command palette search: the bindings of
+//! a focus, and of each menu they lead to.
 
 use std::collections::{BTreeMap, VecDeque};
 
 use canopy::{
     Context, NodeId,
+    commands::{CommandCall, CommandSpec},
     error::Result,
-    input::{AvailableBinding, BindingSnapshot, key::Key},
+    input::{AvailableBinding, BindingCommand, BindingSnapshot, key::Key},
 };
 
 use super::binding_list::{acts, key_sort_key};
@@ -53,6 +54,11 @@ impl HelpTree {
         Ok(Self { snapshot, menus })
     }
 
+    /// Return the node whose bindings the tree holds.
+    pub(crate) const fn focus(&self) -> NodeId {
+        self.snapshot.focus
+    }
+
     /// A tree of `snapshot` alone, with no menus.
     #[cfg(test)]
     pub(super) fn flat(snapshot: BindingSnapshot) -> Self {
@@ -64,8 +70,8 @@ impl HelpTree {
 }
 
 /// One way to reach one action: a chain of keys, and the menus on the way.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct HelpEntry {
+#[derive(Clone, Debug)]
+pub struct HelpEntry {
     /// The label of each key, from where help opened.
     pub(super) chain: Vec<String>,
     /// The descriptions of the menus the chain passes through.
@@ -74,12 +80,40 @@ pub(super) struct HelpEntry {
     pub(super) description: String,
     /// Whether the last key opens a menu.
     pub(super) opens_menu: bool,
+    /// Whether help shows the entry: no binding on the way hides from it.
+    pub(crate) listed: bool,
+    /// The command that the last key runs, if it runs one. Absent for a mouse
+    /// input.
+    pub(crate) command: Option<EntryCommand>,
+}
+
+/// The command that an entry runs, on the node that takes it.
+#[derive(Clone, Debug)]
+pub struct EntryCommand {
+    /// The command.
+    pub(crate) spec: &'static CommandSpec,
+    /// The call, as the binding holds it.
+    pub(crate) call: CommandCall,
+    /// The node that takes the call.
+    pub(crate) target: NodeId,
+}
+
+impl EntryCommand {
+    /// Return the command of a binding, or `None` when no node takes it.
+    fn new(command: &BindingCommand) -> Option<Self> {
+        let availability = command.availability.as_ref()?;
+        Some(Self {
+            spec: availability.spec,
+            call: command.call.clone(),
+            target: availability.resolution?.target(),
+        })
+    }
 }
 
 impl HelpEntry {
     /// Return the text a search matches, which is also the text its row
     /// shows before any menu marker: the trail, then the description.
-    pub(super) fn haystack(&self) -> String {
+    pub(crate) fn haystack(&self) -> String {
         let mut text = String::new();
         for menu in &self.trail {
             text.push_str(menu);
@@ -90,7 +124,7 @@ impl HelpEntry {
     }
 
     /// Return the chain as one label, with a space between the keys.
-    pub(super) fn chain_label(&self) -> String {
+    pub(crate) fn chain_label(&self) -> String {
         self.chain.join(" ")
     }
 }
@@ -99,16 +133,16 @@ impl HelpEntry {
 /// entries of a menu right after the key that opens it.
 ///
 /// Each distinct chain is one entry. A chain never passes through the same
-/// menu twice, so a cycle of menus ends. Hidden bindings, and bindings whose
-/// command cannot run now, are left out, as the list leaves them out.
-pub(super) fn entries(tree: &HelpTree) -> Vec<HelpEntry> {
+/// menu twice, so a cycle of menus ends. Bindings whose command cannot run now
+/// are left out. A key binding that hides from help is here, but not `listed`.
+pub fn entries(tree: &HelpTree) -> Vec<HelpEntry> {
     let mut out = Vec::new();
     let mut walk = Walk {
         menus: &tree.menus,
         path: Vec::new(),
         out: &mut out,
     };
-    walk.level(&tree.snapshot.bindings, &[], &[]);
+    walk.level(&tree.snapshot.bindings, &[], &[], true);
     let mut mice = tree
         .snapshot
         .mouse_bindings
@@ -125,6 +159,8 @@ pub(super) fn entries(tree: &HelpTree) -> Vec<HelpEntry> {
             trail: Vec::new(),
             description: binding.description.clone(),
             opens_menu: false,
+            listed: true,
+            command: None,
         });
     }
     out
@@ -141,17 +177,25 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    /// Add the entries of one level, under `chain` and `trail`.
-    fn level(&mut self, bindings: &'a [AvailableBinding<Key>], chain: &[String], trail: &[String]) {
+    /// Add the entries of one level, under `chain` and `trail`. `listed` says
+    /// whether help shows the menus on the way.
+    fn level(
+        &mut self,
+        bindings: &'a [AvailableBinding<Key>],
+        chain: &[String],
+        trail: &[String],
+        listed: bool,
+    ) {
         let mut shown = bindings
             .iter()
-            .filter(|binding| binding.show_in_help && acts(binding))
+            .filter(|binding| acts(binding))
             .collect::<Vec<_>>();
         shown.sort_by_key(|binding| key_sort_key(binding.input));
         for binding in shown {
             if self.out.len() >= ENTRY_LIMIT {
                 return;
             }
+            let listed = listed && binding.show_in_help;
             let mut next = chain.to_vec();
             next.push(Key::label(&binding.input));
             self.out.push(HelpEntry {
@@ -159,6 +203,8 @@ impl<'a> Walk<'a> {
                 trail: trail.to_vec(),
                 description: binding.description.clone(),
                 opens_menu: binding.menu.is_some(),
+                listed,
+                command: binding.command.as_ref().and_then(EntryCommand::new),
             });
             let Some(menu) = binding.menu.as_deref() else {
                 continue;
@@ -172,7 +218,7 @@ impl<'a> Walk<'a> {
             let mut deeper = trail.to_vec();
             deeper.push(binding.description.clone());
             self.path.push(menu);
-            self.level(offered, &next, &deeper);
+            self.level(offered, &next, &deeper, listed);
             self.path.pop();
         }
     }

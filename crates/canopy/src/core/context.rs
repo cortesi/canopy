@@ -16,7 +16,9 @@ use super::{
 };
 use crate::{
     ChangeOutcome,
-    commands::{ArgValue, CommandCall, CommandError, CommandStatus, CommandTarget},
+    commands::{
+        ArgValue, CommandAvailability, CommandCall, CommandError, CommandStatus, CommandTarget,
+    },
     desktop::Clip,
     error::{Error, Result},
     geom::{Point, Rect, Size},
@@ -240,6 +242,16 @@ impl dyn ViewContext + '_ {
     /// returned as disabled reasons; eligibility hook failures remain errors.
     pub fn command_status(&self, call: &CommandCall) -> Result<CommandStatus> {
         commands::command_status(self.core(), self.node_id(), call)
+    }
+
+    /// Return the availability of every registered command, hidden ones
+    /// included, for a call with no arguments that searches from `target`.
+    ///
+    /// This runs the eligibility hook of each command that has a target. A hook
+    /// that fails, or that must read a widget whose callback runs now, fails
+    /// the call.
+    pub fn command_availability(&self, target: CommandTarget) -> Result<Vec<CommandAvailability>> {
+        commands::CommandResolver::for_target(self.core(), target).availability()
     }
 
     /// Widget type identifier for a specific node.

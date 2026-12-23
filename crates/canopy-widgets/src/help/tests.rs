@@ -757,6 +757,7 @@ fn tree(
 fn entry_rows(tree: &HelpTree) -> Vec<(String, String)> {
     super::index::entries(tree)
         .iter()
+        .filter(|entry| entry.listed)
         .map(|entry| (entry.chain_label(), entry.haystack()))
         .collect()
 }

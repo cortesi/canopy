@@ -694,7 +694,16 @@ mod tests {
             .build()?;
         Root::new().install(&mut canopy, PromptHost::default())?;
         let mut harness = Harness::from_canopy(canopy, Size::new(80, 24))?;
-        harness.script("root.default_bindings()")?;
+        harness.script(
+            r#"canopy.bind({
+                key = "Ctrl+g",
+                tier = "global",
+                phase = "before_widget",
+                description = "Show key bindings",
+                show_in_help = false,
+                action = command.root.toggle_help(),
+            })"#,
+        )?;
         harness.canopy.with_root_context(|ctx| {
             ctx.with_unique_descendant::<PromptHost, _>(|host, ctx| {
                 let request = request(ctx).with_value("draft");

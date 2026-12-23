@@ -19,7 +19,7 @@ use canopy::{
     layout::{Edges, Layout, ScrollOp},
     render::Render,
 };
-pub use index::HelpTree;
+pub use index::{HelpTree, entries};
 pub use mode::{ModeHelp, Shown};
 
 use crate::{Container, Dialog, SearchBar};

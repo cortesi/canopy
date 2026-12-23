@@ -380,6 +380,9 @@ The notice log panel pushes `notice_log` and paints `panel`, `age`,
 the ages, color warnings yellow and errors red, and give a repeat's count the
 accent.
 
+The command palette pushes `palette`. Its frame takes the `dialog` rules, its
+field those of `input`, and its rows those of `menu`.
+
 ## Images
 
 `ImageView` draws its image in block mosaics. Each cell is an 8×8 matrix of the

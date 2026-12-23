@@ -4,7 +4,7 @@ use canopy::{
     geom::Point,
     input::{
         BindingOptions, BindingPhase, BindingTier, FrameworkBindingGroup, ModalOptions,
-        ModalSession, Opened, key::Key,
+        ModalSession, NavIntent, Opened, key::Key,
     },
     layout::{Direction, Layout, LayoutOverride, ScrollOp},
     style::effects,
@@ -16,8 +16,10 @@ use crate::inspector::Inspector;
 use crate::{
     Button, Container, KeyHint, SearchBar,
     help::{self, BindingList, Help, HelpTree, ModeHelp, Shown},
+    input::{CLEAR_INTENT, register_clear_intent},
     menu,
     notice_log::{self, NoticeLog},
+    palette::{self, Palette},
     toast::ToastLayer,
 };
 
@@ -27,7 +29,8 @@ use crate::{
 /// defaults can activate a button without knowing that buttons carry bindings,
 /// and can still rebind either afterwards. Control chords carry the standard
 /// bindings that typed text must not swallow: `Ctrl+g` opens help even while a
-/// field has focus, where `?` is a character to insert.
+/// field has focus, where `?` is a character to insert. `F1` opens the command
+/// palette after the widget, so an embedded terminal keeps its own `F1`.
 const DEFAULT_BINDINGS: &str = r#"
 button.default_bindings()
 
@@ -40,6 +43,13 @@ canopy.bind({
     description = "Show key bindings",
     show_in_help = false,
     action = command.root.toggle_help(),
+})
+
+canopy.bind({
+    key = "F1",
+    tier = "global",
+    description = "Show commands",
+    action = command.root.toggle_palette(),
 })
 "#;
 
@@ -67,6 +77,9 @@ const HELP_BINDINGS: FrameworkBindingGroup = FrameworkBindingGroup::new("root.he
 /// Framework binding group used while the notice log is open.
 const NOTICE_BINDINGS: FrameworkBindingGroup = FrameworkBindingGroup::new("root.notices");
 
+/// Framework binding group used while the command palette is open.
+const PALETTE_BINDINGS: FrameworkBindingGroup = FrameworkBindingGroup::new("root.palette");
+
 // Typed key for the inspector slot
 #[cfg(feature = "devtools")]
 canopy::slot!(InspectorSlot: Inspector);
@@ -79,6 +92,9 @@ canopy::slot!(ModeHelpSlot: ModeHelp);
 
 // Typed key for the notice log slot
 canopy::slot!(NoticeLogSlot: NoticeLog);
+
+// Typed key for the command palette slot
+canopy::slot!(PaletteSlot: Palette);
 
 /// Key for the application subtree under root (widget type varies).
 const KEY_APP: &str = "AppSlot";
@@ -102,6 +118,8 @@ pub struct Root {
     help: ModalSession,
     /// The modal of the notice log.
     notices: ModalSession,
+    /// The modal of the command palette.
+    palette: ModalSession,
 }
 
 impl Default for Root {
@@ -119,6 +137,7 @@ impl Root {
             inspector_at_start: false,
             help: ModalSession::new(),
             notices: ModalSession::new(),
+            palette: ModalSession::new(),
         }
     }
 
@@ -341,6 +360,61 @@ impl Root {
         }
     }
 
+    /// Show the command palette: the commands that can run from the focus.
+    fn show_palette(&mut self, c: &mut dyn Context) -> Result<()> {
+        let palette = c.get_slot::<PaletteSlot>(c.node_id())?;
+        let field = c.with_widget(palette, Palette::field)?;
+        // The commands are read before the modal opens, because the modal
+        // admits few of them.
+        let commands = palette::commands(c, Self::spec_toggle_palette().id)?;
+        let options = self
+            .panel_options(c, palette, field, PALETTE_BINDINGS)?
+            .with_intents([CLEAR_INTENT]);
+        match self.palette.open(c, options, ())? {
+            Opened::Now => {}
+            Opened::Already => return Ok(()),
+            Opened::Closing => return Err(Error::ModalClosing),
+        }
+        c.with_widget_mut(palette, |palette: &mut Palette, context| {
+            palette.show(context, commands)
+        })
+    }
+
+    #[command(hidden)]
+    /// Close the command palette without running a command.
+    pub fn hide_palette(&mut self, c: &mut dyn Context) -> Result<()> {
+        self.palette.close(c).map(drop)
+    }
+
+    #[command(hidden)]
+    /// Close the command palette, and run its selected command after that, with
+    /// the focus back where it was. Without a selected command, or with the
+    /// palette closed, this does nothing.
+    pub fn run_from_palette(&mut self, c: &mut dyn Context) -> Result<()> {
+        let palette = c.get_slot::<PaletteSlot>(c.node_id())?;
+        let call = c.with_widget(palette, |palette: &Palette| palette.selected(c))?;
+        // The close is queued before the call, so the call runs without the
+        // palette. A call that is refused here fails the dispatch, which
+        // discards the close.
+        if let Some(call) = call
+            && self.palette.close(c)?.is_some()
+        {
+            c.post(&call)?;
+        }
+        Ok(())
+    }
+
+    #[command(label = "Show commands", group = "Help")]
+    /// Show or hide the command palette: the commands that can run now, with
+    /// their keys.
+    pub fn toggle_palette(&mut self, c: &mut dyn Context) -> Result<()> {
+        if self.palette.is_open(c) {
+            self.hide_palette(c)
+        } else {
+            self.show_palette(c)
+        }
+    }
+
     /// Install the application, shared help, and enabled developer tools.
     pub fn install<W>(self, canopy: &mut Canopy, app: W) -> Result<TypedId<W>>
     where
@@ -372,14 +446,19 @@ impl Root {
             let mode_help = ModeHelp::install(context)?;
             let notices = NoticeLog::install(context)?;
             let help = Help::install(context)?;
+            let on_run = Self::callback_run_from_palette(context);
+            let on_close = Self::callback_hide_palette(context);
+            let palette = Palette::install(context, on_run, on_close)?;
             context.attach_slot(root_id, KEY_MAIN_PANE, main_pane)?;
             context.attach_slot(root_id, KEY_TOASTS, toasts)?;
             context.attach_slot(root_id, ModeHelpSlot::KEY, mode_help)?;
             context.attach_slot(root_id, NoticeLogSlot::KEY, notices)?;
             context.attach_slot(root_id, HelpSlot::KEY, help)?;
+            context.attach_slot(root_id, PaletteSlot::KEY, palette)?;
             context.set_hidden(mode_help, true)?;
             context.set_hidden(notices, true)?;
             context.set_hidden(help, true)?;
+            context.set_hidden(palette, true)?;
 
             #[cfg(feature = "devtools")]
             context.set_hidden(inspector, !inspector_at_start)?;
@@ -408,12 +487,16 @@ impl Register for Root {
         #[cfg(feature = "devtools")]
         Inspector::register(setup)?;
         Button::register(setup)?;
-        // The help of a menu takes the styles of the menu widget.
+        // The help of a menu and the palette take the styles of the menu
+        // widget.
         setup.widget_styles(menu::style_rules);
         setup.add_commands::<Help>()?;
+        setup.add_commands::<Palette>()?;
+        register_clear_intent(setup)?;
         SearchBar::register(setup)?;
         register_help_bindings(setup)?;
         register_notice_bindings(setup)?;
+        register_palette_bindings(setup)?;
         setup.register_mode_hook("root.mode_help", sync_mode_help);
         setup.register_notice_hook("root.notice", sync_notice);
         Ok(())
@@ -493,6 +576,18 @@ fn register_notice_bindings(setup: &mut Setup) -> Result<()> {
         .keys(NOTICE_BINDINGS, "/root/notice_log/**/")
         .scroll("notice")
         .key("Esc", "Close the notice log", Root::call_hide_notices())
+        .bind()
+}
+
+/// Register the Root-owned controls admitted by the command palette. The field
+/// has the keyboard, and takes Enter, Esc, and every other key that edits.
+fn register_palette_bindings(setup: &mut Setup) -> Result<()> {
+    setup
+        .keys(PALETTE_BINDINGS, "/root/palette/**/")
+        .key("Up", "Previous command", NavIntent::Up)
+        .key("Down", "Next command", NavIntent::Down)
+        .key("PageUp", "Page up", NavIntent::PageUp)
+        .key("PageDown", "Page down", NavIntent::PageDown)
         .bind()
 }
 
@@ -1538,6 +1633,7 @@ mod tests {
         for (command, group) in [
             ("root.toggle_help()", HELP_BINDINGS),
             ("root.toggle_notices()", NOTICE_BINDINGS),
+            ("root.toggle_palette()", PALETTE_BINDINGS),
         ] {
             let (mut canopy, _backend, left, _right) = setup_root_tree()?;
             let (dialog, focused) = open_dialog(&mut canopy)?;
@@ -1565,6 +1661,7 @@ mod tests {
         for (show, group) in [
             (Root::show_help as Show, HELP_BINDINGS),
             (Root::show_notices as Show, NOTICE_BINDINGS),
+            (Root::show_palette as Show, PALETTE_BINDINGS),
         ] {
             let (mut canopy, _backend, _left, _right) = setup_root_tree()?;
             let (dialog, _) = open_dialog(&mut canopy)?;

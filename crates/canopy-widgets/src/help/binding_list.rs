@@ -89,6 +89,7 @@ impl BindingList {
     /// Show `tree` in place of the captured tree. The query clears with it.
     pub(crate) fn set_tree(&mut self, tree: HelpTree) {
         self.entries = index::entries(&tree);
+        self.entries.retain(|entry| entry.listed);
         self.results = None;
         self.searching = false;
         self.tree = Some(tree);

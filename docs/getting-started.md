@@ -400,7 +400,8 @@ authority. See [Scripting](./scripting.md) for the mount, trust, and module
 resolution rules.
 
 `src/default_config.luau` is the default configuration. `root.default_bindings()`
-installs the framework defaults, including `Ctrl+g` for contextual help.
+installs the framework defaults, including `Ctrl+g` for contextual help and
+`F1` for the command palette.
 `canopy.keymap` binds each entry's keys to an action, and
 `command.hello.bump(1)` is a typed command value with its arguments:
 

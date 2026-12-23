@@ -3616,7 +3616,13 @@ impl Root {
     pub fn call_hide_notices() -> CommandCall;
 
     /// Build a positional call with typed user arguments.
+    pub fn call_hide_palette() -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
     pub fn call_quit() -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_run_from_palette() -> CommandCall;
 
     /// Build a positional call with typed user arguments.
     pub fn call_toggle_help() -> CommandCall;
@@ -3626,6 +3632,9 @@ impl Root {
 
     /// Build a positional call with typed user arguments.
     pub fn call_toggle_notices() -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_toggle_palette() -> CommandCall;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_focus(ctx: &dyn ViewContext) -> Callback<FocusDirection>;
@@ -3640,7 +3649,13 @@ impl Root {
     pub fn callback_hide_notices(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_hide_palette(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_quit(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_run_from_palette(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_toggle_help(ctx: &dyn ViewContext) -> Callback<()>;
@@ -3650,6 +3665,9 @@ impl Root {
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_toggle_notices(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_toggle_palette(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Return the command spec for this command.
     pub fn spec_focus() -> &'static CommandSpec;
@@ -3664,7 +3682,13 @@ impl Root {
     pub fn spec_hide_notices() -> &'static CommandSpec;
 
     /// Return the command spec for this command.
+    pub fn spec_hide_palette() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
     pub fn spec_quit() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_run_from_palette() -> &'static CommandSpec;
 
     /// Return the command spec for this command.
     pub fn spec_toggle_help() -> &'static CommandSpec;
@@ -3674,6 +3698,9 @@ impl Root {
 
     /// Return the command spec for this command.
     pub fn spec_toggle_notices() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_toggle_palette() -> &'static CommandSpec;
 }
 
 impl Root {
@@ -3695,6 +3722,9 @@ impl Root {
     /// Hide the notice log.
     pub fn hide_notices(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
 
+    /// Close the command palette without running a command.
+    pub fn hide_palette(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
+
     /// Install the application, shared help, and enabled developer tools.
     pub fn install<W>(self, canopy: &mut Canopy, app: W) -> canopy::error::Result<TypedId<W>>
     where
@@ -3706,6 +3736,11 @@ impl Root {
     /// Exit from the program, restoring terminal state. If help or inspector is
     /// open, close them first.
     pub fn quit(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
+
+    /// Close the command palette, and run its selected command after that, with
+    /// the focus back where it was. Without a selected command, or with the
+    /// palette closed, this does nothing.
+    pub fn run_from_palette(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Keep the toasts above `floor` while it shows, or at the bottom right
     /// again with `None`.
@@ -3727,6 +3762,10 @@ impl Root {
 
     /// Toggle the notice log.
     pub fn toggle_notices(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
+
+    /// Show or hide the command palette: the commands that can run now, with
+    /// their keys.
+    pub fn toggle_palette(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Start with the inspector open.
     #[must_use]

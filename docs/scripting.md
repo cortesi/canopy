@@ -362,6 +362,23 @@ ignores case. Each result shows the chain of keys that reaches it, such as
 results and returns the keys to the list. Esc clears the search, and the next
 Esc closes help.
 
+`F1` opens the command palette, which `root.default_bindings()` binds after the
+widget, so an embedded terminal keeps the key. Another key can run
+`command.root.toggle_palette()`. The palette lists the commands that can run from
+the focus:
+
+- First come the commands that a key runs, also inside a menu and also with
+  `show_in_help = false`. Such a row shows the chain of keys and the words of
+  help. A binding that runs a function is not listed.
+- Then come the other commands that need no argument and return nothing, by
+  `group` and `label`.
+
+A disabled command, a command marked `hidden`, and a command that needs the event
+that ran it are not listed. Typed text searches the words and the groups, and
+selects the best match. Up, Down, Page Up, and Page Down move the selection. Enter
+closes the palette and runs the selected command, with the focus back where it
+was, and Esc only closes it.
+
 ### Key scope
 
 Keys that belong to one pane follow focus. Put focus in the pane, and scope its

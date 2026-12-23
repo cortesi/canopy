@@ -69,6 +69,8 @@ mod notice_log;
 #[cfg(test)]
 mod notice_test_support;
 pub mod paged;
+/// The command palette, which Root owns.
+mod palette;
 /// A column that paints the ground of a pane.
 mod pane;
 /// Modal filtered list of items.

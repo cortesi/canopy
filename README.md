@@ -106,4 +106,4 @@ In every gym, `Ctrl+l` opens the view selector. Choose Full (terminal size),
 Narrow (up to 40 columns), or Short (up to 12 rows) with the arrows or `j`/`k`,
 then press Enter. Esc cancels. The preset sizes the whole application, including
 its footer, help, and inspectors, as a smaller terminal would, and fits within
-the terminal. `Ctrl+g` shows contextual help.
+the terminal. `Ctrl+g` shows contextual help, and `F1` the command palette.
