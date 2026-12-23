@@ -1187,8 +1187,9 @@ impl dyn Context + '_ {
     /// The new offset does not say that this happened. A widget that must tell
     /// it from a scroll keeps the last offset, and passes it to
     /// [`View::clamp_scroll`] of the new view. If the result is the new offset,
-    /// the layout can account for the change. Otherwise a scroll moved the
-    /// node.
+    /// the layout can account for the change. Otherwise a scroll or a reveal
+    /// moved the node, or two layouts did: a poll that `Self::observe_layout`
+    /// asks for can change the canvas or the view again in the same frame.
     ///
     /// The observation ends when either node is removed, or when this
     /// node's widget is replaced. Observing the same node again has no
