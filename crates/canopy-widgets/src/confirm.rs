@@ -276,7 +276,8 @@ impl Confirm {
     }
 
     /// Give the answer at `index`, as the request's `closing` says. A dialog
-    /// that is not open gives nothing.
+    /// that is not open gives nothing. The delay that arms the keys and the
+    /// clicks does not hold this back, because no stray input can give it.
     /// @param index Position of the answer, from the left.
     #[command(enabled = "answer_status")]
     pub fn answer(&mut self, ctx: &mut dyn Context, index: usize) -> Result<()> {

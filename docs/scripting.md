@@ -295,7 +295,9 @@ Some commands take the index of an item, counted from 0, and need no selection:
   closes the menu. `activate` is disabled for a row that does nothing, and while
   the menu is closed.
 - `confirm.answer(index)` gives an answer of the open question, and
-  `confirm.decline()` gives the one that declines.
+  `confirm.decline()` gives the one that declines. A question can ignore keys
+  and clicks for a moment after it opens. That delay does not hold `answer`
+  back, but `decline` is disabled until it ends.
 - `tabs.select(index)` activates a tab. `tabs.cycle(delta)` moves by tabs from the
   active one, and wraps around at the ends.
 
