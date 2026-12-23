@@ -2673,10 +2673,12 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
     /// Construct an empty list.
     pub fn new() -> Self;
 
-    /// Move selection by one page.
-    /// Positive values move down; negative values move up. Zero is a no-op.
-    /// @param delta Signed page delta. Positive moves down and negative moves
-    /// up.
+    /// Move selection by pages, each the height of the view, and stop at both
+    /// ends.
+    ///
+    /// A page down passes at least one row, also when the selected row is
+    /// taller than the view. Zero is a no-op.
+    /// @param delta Pages to move. Positive moves down and negative moves up.
     pub fn page(&mut self, c: &mut dyn Context, delta: i32) -> canopy::error::Result<()>;
 
     /// Reconcile domain keys while retaining widgets and selection for

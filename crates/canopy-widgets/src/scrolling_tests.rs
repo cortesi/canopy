@@ -675,6 +675,53 @@ fn select_last(harness: &mut Harness, list: NodeId) -> Result<()> {
     })
 }
 
+/// Page a list, and return the index of the row it then selects.
+fn page_list(harness: &mut Harness, list: NodeId, delta: i32) -> Result<Option<usize>> {
+    let selected = harness.canopy.with_root_context(|c| {
+        c.with_widget_mut(list, |list: &mut List<Tall>, c| {
+            list.page(c, delta)?;
+            Ok(list.selected_index())
+        })
+    })?;
+    harness.render()?;
+    Ok(selected)
+}
+
+#[test]
+fn a_page_passes_a_list_row_taller_than_the_view() -> Result<()> {
+    let (mut harness, nodes) = scene(20, 4, |c| {
+        let root = c.node_id();
+        let list = tall_list(c, root, 3, &Rc::new(Cell::new(1)))?;
+        for row in c.children_of(list) {
+            c.set_layout_override(row, LayoutOverride::new().fixed_height(10))?;
+        }
+        Ok(vec![list])
+    })?;
+    for (delta, row) in [(1, 1), (1, 2), (1, 2), (-1, 1), (-1, 0), (-1, 0)] {
+        assert_eq!(page_list(&mut harness, nodes[0], delta)?, Some(row));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_list_pages_by_as_many_views_as_the_delta_counts() -> Result<()> {
+    let (mut harness, nodes) = scene(20, 5, |c| {
+        let root = c.node_id();
+        Ok(vec![tall_list(c, root, 40, &Rc::new(Cell::new(1)))?])
+    })?;
+    for (delta, row) in [
+        (1, 5),
+        (3, 20),
+        (0, 20),
+        (-2, 10),
+        (i32::MAX, 39),
+        (i32::MIN, 0),
+    ] {
+        assert_eq!(page_list(&mut harness, nodes[0], delta)?, Some(row));
+    }
+    Ok(())
+}
+
 /// Return a table of 40 rows and one column.
 fn long_table() -> TableView {
     let rows = (0..40)

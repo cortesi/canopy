@@ -651,46 +651,34 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
         }
     }
 
-    /// Move selection by one page.
-    /// Positive values move down; negative values move up. Zero is a no-op.
-    /// @param delta Signed page delta. Positive moves down and negative moves
-    /// up.
+    /// Move selection by pages, each the height of the view, and stop at both
+    /// ends.
+    ///
+    /// A page down passes at least one row, also when the selected row is
+    /// taller than the view. Zero is a no-op.
+    /// @param delta Pages to move. Positive moves down and negative moves up.
     #[command]
     pub fn page(&mut self, c: &mut dyn Context, delta: i32) -> Result<()> {
-        if delta == 0 {
+        let height = c.view().view_rect().h;
+        if delta == 0 || height == 0 || self.items.is_empty() {
             return Ok(());
         }
-        self.page_shift(c, delta > 0)
-    }
-
-    /// Move selection by one page and keep it visible.
-    fn page_shift(&mut self, c: &mut dyn Context, forward: bool) -> Result<()> {
-        if self.items.is_empty() {
-            return Ok(());
-        }
-
-        let view = c.view();
-        let view_rect = view.view_rect();
-        if view_rect.h == 0 {
-            return Ok(());
-        }
-
         let metrics = self.item_metrics(c);
-        let selected_idx = self.selected_index().unwrap_or(0).min(self.items.len() - 1);
-        let Some((start, _height)) = metrics.get(selected_idx).copied() else {
+        let last = self.items.len() - 1;
+        let selected = self.selected_index().unwrap_or(0).min(last);
+        let Some((start, _height)) = metrics.get(selected).copied() else {
             return Ok(());
         };
 
-        let page = view_rect.h.max(1);
-        let target_y = if forward {
-            start.saturating_add(page)
-        } else {
-            start.saturating_sub(page)
-        };
-
+        let span = height.saturating_mul(delta.unsigned_abs());
         // Keyboard paging clamps at the last row; mouse hit testing does not.
-        let target_idx = Self::index_at_y(&metrics, target_y).unwrap_or(self.items.len() - 1);
-        self.select_and_reveal(c, target_idx)
+        let row_at = |y| Self::index_at_y(&metrics, y).unwrap_or(last);
+        let target = if delta > 0 {
+            row_at(start.saturating_add(span)).max(selected + 1)
+        } else {
+            row_at(start.saturating_sub(span))
+        };
+        self.select_and_reveal(c, target)
     }
 
     /// Find the item index at a viewport-local location.
