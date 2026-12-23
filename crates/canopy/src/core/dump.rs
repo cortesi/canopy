@@ -2,8 +2,8 @@ use std::fmt::Write;
 
 use crate::{NodeId, core::Core, error::Result};
 
-/// Traverses the node tree and returns a string showing the node names and
-/// views for each node for visual display, marking the focused node when it is
+/// Traverses the node tree and returns a string showing the name, ID, and
+/// views of each node for visual display, marking the focused node when it is
 /// set. This is a debug function.
 pub fn dump(core: &Core) -> Result<String> {
     let mut output = String::new();
@@ -24,12 +24,11 @@ fn dump_node(output: &mut String, core: &Core, node_id: NodeId, level: usize) ->
     let indent = "    ".repeat(level);
 
     // Get node information
-    let id = node_id;
     let is_hidden = node.hidden;
     let is_focused = core.focus == Some(node_id);
 
-    // Write indent and node name
-    write!(output, "{indent}{id:?}").expect("writing to a String cannot fail");
+    // Write indent, node name, and ID
+    write!(output, "{indent}{} {node_id:?}", node.name).expect("writing to a String cannot fail");
 
     // Add status indicators
     let mut indicators = Vec::new();

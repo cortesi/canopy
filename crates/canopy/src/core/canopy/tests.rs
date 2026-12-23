@@ -365,6 +365,22 @@ fn a_failure_of_semantics_names_its_node() -> Result<()> {
 }
 
 #[test]
+fn a_diagnostic_dump_names_each_node() -> Result<()> {
+    run_ttree(|canopy, _, tree| {
+        let dump = canopy.diagnostic_dump(tree.root);
+        let nodes = dump
+            .split_once("node tree:")
+            .expect("the dump ends with the tree")
+            .1;
+        for (node, name) in [(tree.root, "r"), (tree.a, "ba"), (tree.b_a, "bb_la")] {
+            let line = format!("{name} {node:?}");
+            assert!(nodes.contains(&line), "{line}: {nodes}");
+        }
+        Ok(())
+    })
+}
+
+#[test]
 fn ignored_mouse_callback_conservatively_requests_render() -> Result<()> {
     let mut canopy = app();
     let app_id = canopy
