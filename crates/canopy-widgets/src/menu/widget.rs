@@ -287,9 +287,9 @@ impl MenuRequest {
 /// call then runs with the focus back where it was before the menu opened.
 ///
 /// The arrows, `j` and `k`, the page keys, Home and `g`, and End and `G` move
-/// the selection, and Enter and Space activate it. A row whose key is `q` or a
-/// space takes that key instead. The keys that move the selection come before
-/// the rows, so `j`, `k`, `g`, and `G` activate no row.
+/// the selection, and Enter and Space activate it. The key of a row activates
+/// that row, also when it is one of these keys or a key that the user moved
+/// onto it.
 pub struct Menu {
     /// The frame and the list, once mounted.
     parts: Mount<(), Parts>,
@@ -419,8 +419,8 @@ impl Register for Menu {
         setup.add_commands::<Self>()?;
         setup.add_commands::<MenuList>()?;
         setup.widget_styles(style_rules);
-        // The commands run after the list, so a row's accelerator reaches the
-        // list first. The navigation letters never do.
+        // The commands run after the list, and the list declines an intent on
+        // the accelerator of a row, so an accelerator always reaches the list.
         setup
             .keys(Self::BINDINGS, "**/menu/**/")
             .nav("row")
@@ -678,8 +678,13 @@ impl Widget for MenuList {
         Ok(EventOutcome::Handle)
     }
 
-    fn accepts_intent(&self, intent: Intent, _context: &dyn ViewContext) -> bool {
-        self.selectable && intent.nav().is_some_and(|nav| self.rows.accepts(nav))
+    fn accepts_intent(&self, intent: Intent, context: &dyn ViewContext) -> bool {
+        // The accelerator of a row stays the list's own, whatever the bindings
+        // run with that key.
+        let accelerator = context
+            .offered_key()
+            .is_some_and(|key| self.accelerated(key).is_some());
+        !accelerator && self.selectable && intent.nav().is_some_and(|nav| self.rows.accepts(nav))
     }
 
     fn on_intent(&mut self, intent: Intent, context: &mut dyn Context) -> Result<()> {
@@ -1086,15 +1091,51 @@ mod tests {
     }
 
     #[test]
-    fn the_navigation_letters_move_before_the_rows_and_space_activates() -> Result<()> {
-        let (mut harness, list) = hosting_keys(&['g', 'j', 'c'])?;
-        for (key, row) in [('g', 0), ('j', 1), ('G', 3), ('k', 2)] {
+    fn a_row_takes_its_letter_and_the_others_move_the_selection() -> Result<()> {
+        let keys = ['g', 'j', 'c'];
+        let (mut harness, list) = hosting_keys(&keys)?;
+        for (key, row) in [('k', 0), ('G', 3), ('k', 2)] {
             harness.key(key)?;
             assert_eq!(selected(&mut harness, list), Some(row), "after {key}");
         }
-        assert!(chosen(&mut harness).is_empty(), "no letter activates a row");
+        assert!(chosen(&mut harness).is_empty(), "these are keys of no row");
         harness.key(' ')?;
         assert_eq!(chosen(&mut harness), ["c"]);
+        for key in ['g', 'j'] {
+            open(&mut harness, &keys)?;
+            harness.key(key)?;
+            assert!(!is_open(&mut harness)?, "{key} activates its row");
+        }
+        assert_eq!(chosen(&mut harness), ["c", "g", "j"]);
+        Ok(())
+    }
+
+    #[test]
+    fn regression_a_row_keeps_its_letter_when_a_menu_key_moves_onto_it() -> Result<()> {
+        // The key of a navigation intent, and the key of a command.
+        for from in ["Down", "Enter"] {
+            let (mut harness, list) = hosting()?;
+            press(&mut harness, &["Home"])?;
+            harness.script(&format!(
+                r#"
+                canopy.rebind("{from}", {{ "b", "F8" }}, {{ group = "menu" }})
+                for _, binding in canopy.available_bindings().bindings do
+                    canopy.assert(binding.input ~= "b", "the row takes the letter")
+                end
+                "#
+            ))?;
+            press(&mut harness, &["b"])?;
+            assert_eq!(chosen(&mut harness), ["b"], "{from} moved onto b");
+
+            // The other key of the binding acts.
+            open(&mut harness, &['a', 'b'])?;
+            press(&mut harness, &["Home", "F8"])?;
+            if from == "Down" {
+                assert_eq!(selected(&mut harness, list), Some(1));
+            } else {
+                assert_eq!(chosen(&mut harness), ["b", "a"]);
+            }
+        }
         Ok(())
     }
 

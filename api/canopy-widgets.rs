@@ -2740,9 +2740,9 @@ impl<W: 'static + Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> Widge
 /// call then runs with the focus back where it was before the menu opened.
 ///
 /// The arrows, `j` and `k`, the page keys, Home and `g`, and End and `G` move
-/// the selection, and Enter and Space activate it. A row whose key is `q` or a
-/// space takes that key instead. The keys that move the selection come before
-/// the rows, so `j`, `k`, `g`, and `G` activate no row.
+/// the selection, and Enter and Space activate it. The key of a row activates
+/// that row, also when it is one of these keys or a key that the user moved
+/// onto it.
 #[derive(Default)]
 pub struct Menu {/* private fields */}
 
@@ -6337,9 +6337,9 @@ pub mod menu {
     //! Each row names one action: its key, a label, and a value at the right,
     //! such as a setting's current state. In a selectable menu, the arrows, `j`
     //! and `k`, the page keys, Home and `g`, and End and `G` move the selection,
-    //! Enter or Space activates the selected row, any other key of a row activates
-    //! that row, and Esc or `q` closes. A click selects a row, and a click on the
-    //! selected row activates it.
+    //! Enter or Space activates the selected row, and Esc or `q` closes. The key of
+    //! a row activates that row, also when it is one of these keys. A click selects
+    //! a row, and a click on the selected row activates it.
     //! A menu without selection only lists its rows, as the help of a menu of keys
     //! does while that menu waits for its key.
     //!
