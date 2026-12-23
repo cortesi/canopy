@@ -354,7 +354,7 @@ pub(super) fn natural_width(rows: &[BindingRow]) -> usize {
 }
 
 /// Separator between keys that share one action.
-const KEY_SEPARATOR: &str = ", ";
+pub const KEY_SEPARATOR: &str = ", ";
 
 /// Render one display line from column `x` of row `y`, within `width` cells.
 pub(super) fn render_line(

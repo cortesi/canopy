@@ -27,7 +27,7 @@ use canopy::{
 use crate::{
     Container, Dialog, Input, MenuRow,
     fuzzy::{Case, Haystack, Pattern, Scorer},
-    help::{HelpTree, entries},
+    help::{HelpTree, KEY_SEPARATOR, entries},
     menu::{RowLayout, render_row},
     rows::{Press, Row, Rows, is_vertical},
 };
@@ -38,8 +38,6 @@ const TITLE: &str = "Commands";
 const MAX_WIDTH: u32 = 72;
 /// Most rows that show at once.
 const MAX_ROWS: u32 = 16;
-/// What separates the keys that share a row, as in help.
-const KEY_SEPARATOR: &str = ", ";
 /// What the list shows when no command matches the query.
 const NO_MATCH: &str = "no commands match";
 

@@ -10,7 +10,7 @@ mod mode;
 #[cfg(test)]
 mod tests;
 
-pub use binding_list::BindingList;
+pub use binding_list::{BindingList, KEY_SEPARATOR};
 use canopy::{
     Context, EventOutcome, NodeId, TypedId, ViewContext, Widget, derive_commands,
     error::{Error, Result},
