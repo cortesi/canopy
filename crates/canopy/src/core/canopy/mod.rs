@@ -668,8 +668,9 @@ impl Canopy {
     }
 
     /// Return the copies and URLs that no desktop took: those of a test, a
-    /// headless run, and a run in a hosted terminal. It stays empty while the
-    /// stock service acts, and with a service from `Setup::set_desktop`.
+    /// headless run, and a run in a hosted terminal. The log keeps the newest
+    /// 100 of each. It stays empty while the stock service acts, and with a
+    /// service from `Setup::set_desktop`.
     pub fn desktop_log(&self) -> &DesktopLog {
         self.core.desktop.log()
     }

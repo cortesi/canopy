@@ -495,7 +495,8 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         name: "desktop_log",
         docs: Some(
             "Return the texts copied and the URLs opened, oldest first, in a run that draws on \
-             no person's terminal. Such a run leaves the clipboard and the browser alone.",
+             no person's terminal. Such a run leaves the clipboard and the browser alone. Each \
+             list keeps its newest 100 entries.",
         ),
         signature: || FunctionSignature::new().ret(Type::named("DesktopLog")),
         handler: Handler::Sync(host_desktop_log),

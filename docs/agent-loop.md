@@ -136,8 +136,9 @@ Observation helpers are script-visible:
   poll. Each record has a `message`, a `kind`, a `source`, and the `node` when
   known. A failed binding does not fail the evaluation that sent its key, so
   assert on the newest notice instead.
-- `canopy.desktop_log()` for the texts copied and the URLs opened. A headless or
-  hosted app keeps them there, and never touches the clipboard or the browser.
+- `canopy.desktop_log()` for the newest 100 texts copied and the newest 100 URLs
+  opened. A headless or hosted app keeps them there, and never touches the
+  clipboard or the browser.
 - `canopy.mode()` for the newest active mode, or nil when no mode is active.
 - `canopy.bindings()` for the complete application and framework binding
   registry.

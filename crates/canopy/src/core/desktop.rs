@@ -17,6 +17,10 @@ use crate::error::{Error, Result};
 /// base64 it takes 99,992 bytes, and common terminals take a string of 100,000.
 const OSC52_LIMIT: usize = 74_994;
 
+/// Most copies, and most URLs, that the [`DesktopLog`] keeps. The oldest is
+/// dropped first.
+const DESKTOP_LOG_LIMIT: usize = 100;
+
 /// What starts a URL that opens.
 const URL_STARTS: [&str; 3] = ["http://", "https://", "mailto:"];
 
@@ -101,13 +105,22 @@ pub trait Desktop {
     fn open_url(&mut self, url: &str) -> Result<()>;
 }
 
-/// The calls that no desktop took, oldest first.
+/// The calls that no desktop took, oldest first. It keeps the newest 100 copies
+/// and the newest 100 URLs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DesktopLog {
     /// What was copied.
     pub copied: Vec<Clip>,
     /// The URLs that were opened.
     pub opened: Vec<String>,
+}
+
+/// Add `entry` to one list of the log, and drop the oldest entry of a full one.
+fn record<T>(entries: &mut Vec<T>, entry: T) {
+    if entries.len() == DESKTOP_LOG_LIMIT {
+        entries.remove(0);
+    }
+    entries.push(entry);
 }
 
 /// Fail for a URL of another kind than [`URL_STARTS`], and for one that holds
@@ -181,7 +194,7 @@ impl DesktopState {
         clip.check()?;
         match &mut self.target {
             Target::Log => {
-                self.log.copied.push(clip);
+                record(&mut self.log.copied, clip);
                 Ok(())
             }
             Target::Stock(stock) => stock.copy(clip),
@@ -196,7 +209,7 @@ impl DesktopState {
         match &mut self.target {
             Target::Log => {
                 check_url(url)?;
-                self.log.opened.push(url.to_owned());
+                record(&mut self.log.opened, url.to_owned());
                 Ok(())
             }
             Target::Stock(stock) => {
@@ -400,6 +413,26 @@ mod tests {
         assert_eq!(log.copied[1].text(), None);
         assert_eq!(log.copied[0].text(), Some("one"));
         assert_eq!(canopy.core.desktop.take_terminal_copy(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn the_log_keeps_the_newest_calls() -> Result<()> {
+        let mut canopy = CanopyBuilder::new().build()?;
+        canopy.with_root_context(|ctx| {
+            for index in 0..DESKTOP_LOG_LIMIT + 3 {
+                ctx.copy(index.to_string())?;
+            }
+            for index in 0..=DESKTOP_LOG_LIMIT {
+                ctx.open_url(&format!("https://example.com/{index}"))?;
+            }
+            Ok(())
+        })?;
+        let log = canopy.desktop_log();
+        assert_eq!(log.copied.len(), DESKTOP_LOG_LIMIT);
+        assert_eq!(log.copied[0], "3".into(), "the oldest drop first");
+        assert_eq!(log.opened.len(), DESKTOP_LOG_LIMIT);
+        assert_eq!(log.opened[0], "https://example.com/1");
         Ok(())
     }
 

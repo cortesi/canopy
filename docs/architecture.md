@@ -1492,7 +1492,8 @@ Where a call goes depends on the run:
    acts on the desktop.
 3. Otherwise the call goes to the `DesktopLog` and succeeds. This is a test
    harness, a headless run, a gallery, and code that runs before the run loop.
-   `Canopy::desktop_log` and Luau `canopy.desktop_log()` return the log.
+   `Canopy::desktop_log` and Luau `canopy.desktop_log()` return the log. It keeps
+   the newest 100 copies and the newest 100 URLs.
 
 A run in a terminal that a test or a tool hosts takes the third way too. The
 host sets the environment variable `CANOPY_LOG_DESKTOP`, and
