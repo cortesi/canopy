@@ -72,7 +72,10 @@ canopy.keymap({
 /// switch hides the page that held focus, the page remembers the node that
 /// held it, and focus moves into the new page: to the node that it remembers,
 /// or to its first focusable node when it remembers none, or when that node
-/// can no longer take focus.
+/// can no longer take focus. Under an open modal, the page that would get the
+/// focus back counts as the one that holds it, and the focus moves as the modal
+/// closes. When nothing holds the focus, as after a page with no focusable
+/// node, a page that remembers a node gives the focus back to it.
 ///
 /// The bar occupies the top rows of padding, as many as its [`TabsLook`]
 /// takes. A solid bar paints `tabs/bar`, each label `tabs/tab`, and the active
@@ -104,7 +107,8 @@ struct Tab {
     label: String,
     /// The page node.
     page: NodeId,
-    /// The node of the page that held focus when a switch hid the page.
+    /// The node of the page that held focus, or was to get it back from a
+    /// modal, when a switch hid the page.
     focus: Option<NodeId>,
 }
 
@@ -314,10 +318,7 @@ impl Tabs {
         }
         self.active = self.active.min(self.tabs.len().saturating_sub(1));
         self.show_active(c)?;
-        if had_focus {
-            self.focus_active(c)?;
-        }
-        Ok(())
+        self.focus_active(c, had_focus)
     }
 
     /// Replace the label of the tab at `index`. Fails with [`Error::Invalid`]
@@ -351,13 +352,14 @@ impl Tabs {
             return Ok(());
         }
         let left = &mut self.tabs[self.active];
-        left.focus = c.focused_within(left.page);
+        // Under a modal, the page holds the focus that the modal gives back.
+        left.focus = c
+            .returning_focus(left.page)
+            .filter(|focus| c.is_within(*focus, left.page));
         let had_focus = left.focus.is_some();
         self.active = index;
         self.show_active(c)?;
-        if had_focus {
-            self.focus_active(c)?;
-        }
+        self.focus_active(c, had_focus)?;
         if let Some(callback) = &self.on_select {
             c.post(&callback.call(index))?;
         }
@@ -384,18 +386,30 @@ impl Tabs {
     }
 
     /// Move focus into the active page, which takes over from a page that is
-    /// hidden or gone: to the node that the page remembers, or else to its
-    /// first focusable node.
-    fn focus_active(&self, c: &mut dyn Context) -> Result<()> {
+    /// hidden or gone and that `had_focus`: to the node that the page
+    /// remembers, or else to its first focusable node. Under a modal that
+    /// refuses the page, the focus moves there as the modal closes.
+    ///
+    /// A page with no focusable node can leave the focus nowhere, and the next
+    /// frame gives it to the first node of the app. So a page that remembers a
+    /// node takes the focus also when nothing holds it.
+    fn focus_active(&self, c: &mut dyn Context, had_focus: bool) -> Result<()> {
         let Some(tab) = self.tabs.get(self.active) else {
             return Ok(());
         };
+        let remembered = tab
+            .focus
+            .filter(|node| c.is_attached(*node) && c.is_within(*node, tab.page));
+        let unclaimed = remembered.is_some() && c.returning_focus(tab.page).is_none();
+        if !had_focus && !unclaimed {
+            return Ok(());
+        }
+        if !c.modal_admits(tab.page) {
+            return c.focus_when_admitted(remembered.unwrap_or(tab.page));
+        }
         // A page that was hidden has no view until the next layout, so the
         // target must not depend on one.
-        let restored = match tab
-            .focus
-            .filter(|node| c.is_attached(*node) && c.is_within(*node, tab.page))
-        {
+        let restored = match remembered {
             Some(node) => c.focus_first(FocusScope::Node(node))?.changed(),
             None => false,
         };
@@ -757,6 +771,39 @@ mod tests {
         Ok(())
     }
 
+    /// A call of the host on its tabs.
+    type Change = fn(&mut Tabs, &mut dyn Context) -> Result<()>;
+
+    #[test]
+    fn a_page_gets_back_its_focus_after_a_page_that_takes_none() -> Result<()> {
+        // Regression: nothing had the focus on the page between, so the next
+        // frame gave it to the first field.
+        let nodes = Rc::new(RefCell::new(Vec::new()));
+        let mut harness = Harness::builder(Fields {
+            nodes: Rc::clone(&nodes),
+        })
+        .size(20, 5)
+        .build()?;
+        harness.render()?;
+        let second = nodes.borrow()[2];
+        harness.with_unique(|tabs: &mut Tabs, c| {
+            tabs.insert_tab(c, 0, "Idle", Container::new(Layout::fill()))?;
+            c.set_focus(second).map(drop)
+        })?;
+        let focused = |harness: &Harness| harness.canopy.with_root_view(|c| c.focused_node());
+        // The page of the field takes over by a switch, and by a removal.
+        let changes: [Change; 2] = [|tabs, c| tabs.select(c, 1), |tabs, c| tabs.remove_tab(c, 0)];
+        for change in changes {
+            harness.with_unique(|tabs: &mut Tabs, c| tabs.select(c, 0))?;
+            harness.render()?;
+            assert_eq!(focused(&harness), None, "nothing can take it");
+            harness.with_unique(|tabs: &mut Tabs, c| change(tabs, c))?;
+            harness.render()?;
+            assert_eq!(focused(&harness), Some(second), "the field that was left");
+        }
+        Ok(())
+    }
+
     /// A page that shows its name and takes focus.
     struct Named {
         /// The name, which the page shows.
@@ -981,6 +1028,56 @@ mod tests {
         harness.with_root_widget_context(|_: &mut Board, c| c.close_modal(token))?;
         let of_host = shown(&mut harness)?;
         assert_eq!((of_page, of_host), (expected.clone(), expected));
+        Ok(())
+    }
+
+    #[test]
+    fn a_page_gets_back_its_focus_as_the_modal_over_the_tabs_closes() -> Result<()> {
+        // Regression: a switch under a modal forgot the field of the page that
+        // it left, and the page that it showed took the focus at its first
+        // field.
+        let nodes = Rc::new(RefCell::new(Vec::new()));
+        let mut harness = Harness::builder(Fields {
+            nodes: Rc::clone(&nodes),
+        })
+        .size(20, 5)
+        .build()?;
+        harness.render()?;
+        let [_, _, second, two] = nodes.borrow().clone()[..] else {
+            panic!("the scene mounts tabs, two fields, and a page");
+        };
+        // Changes the tabs under a modal of the host, and returns the focus
+        // that is left once the modal closes.
+        let under_a_modal = |harness: &mut Harness,
+                             change: &dyn Fn(&mut Tabs, &mut dyn Context) -> Result<()>|
+         -> Result<Option<NodeId>> {
+            let token = open_over(harness, |root, _| root)?;
+            let modal = harness.canopy.with_root_view(|c| c.focused_node());
+            harness.with_unique(|tabs: &mut Tabs, c| change(tabs, c))?;
+            harness.render()?;
+            let focused = harness.canopy.with_root_view(|c| c.focused_node());
+            assert_eq!(focused, modal, "the modal keeps the keys while it is open");
+            harness.canopy.with_root_context(|c| c.close_modal(token))?;
+            harness.render()?;
+            Ok(harness.canopy.with_root_view(|c| c.focused_node()))
+        };
+
+        harness
+            .canopy
+            .with_root_context(|c| c.set_focus(second).map(drop))?;
+        let focused = under_a_modal(&mut harness, &|tabs, c| tabs.select(c, 1))?;
+        assert_eq!(focused, Some(two), "the page that the switch shows");
+        let focused = under_a_modal(&mut harness, &|tabs, c| tabs.select(c, 0))?;
+        assert_eq!(focused, Some(second), "the field that was left");
+        // Two switches under one modal end where they began.
+        let focused = under_a_modal(&mut harness, &|tabs, c| {
+            tabs.select(c, 1)?;
+            tabs.select(c, 0)
+        })?;
+        assert_eq!(focused, Some(second), "the field that was left twice");
+        harness.with_unique(|tabs: &mut Tabs, c| tabs.select(c, 1))?;
+        let focused = under_a_modal(&mut harness, &|tabs, c| tabs.remove_tab(c, 1))?;
+        assert_eq!(focused, Some(second), "the page after a removed one");
         Ok(())
     }
 

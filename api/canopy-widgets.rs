@@ -4987,7 +4987,10 @@ impl !Sync for TableView {}
 /// switch hides the page that held focus, the page remembers the node that
 /// held it, and focus moves into the new page: to the node that it remembers,
 /// or to its first focusable node when it remembers none, or when that node
-/// can no longer take focus.
+/// can no longer take focus. Under an open modal, the page that would get the
+/// focus back counts as the one that holds it, and the focus moves as the modal
+/// closes. When nothing holds the focus, as after a page with no focusable
+/// node, a page that remembers a node gives the focus back to it.
 ///
 /// The bar occupies the top rows of padding, as many as its [`TabsLook`]
 /// takes. A solid bar paints `tabs/bar`, each label `tabs/tab`, and the active
