@@ -113,8 +113,9 @@ changing the contract.
 `canopy-widgets` enables its complete bundle by default. Basic forms can set
 `default-features = false`; Input, List, Root, Help, and Editor remain
 available. Input and Editor share a crate-private text buffer; `editor`
-re-exports only `TextPosition` and `TextRange`, which `Editor::set_marks`
-takes. Every widget is exported at the crate root
+re-exports from it only `Selection`, `TextPosition`, and `TextRange`, which the
+methods of `Editor` take, and the functions that count a string in the same
+positions. Every widget is exported at the crate root
 once, and a module is public only when it carries a family of supporting
 types: `chart`, `diff`, `editor`, `font`, `fuzzy`, `highlight`, `list`, `menu`,
 `mosaic`, `paged`, `regex_search`, `rows`, `scrollbar`, `table`, `terminal`, and
