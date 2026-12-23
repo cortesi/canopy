@@ -488,14 +488,13 @@ offers none. Help search reads each menu this way.
 
 Native Rust installs bindings during setup with `Setup::bind(input, options,
 target)`. The target is a `BindingAction`: a command call built by a generated
-`Widget::call_command(arguments...)` builder, a registered intent, or a menu
-that names the mode it opens. The
-tier in the options decides the semantics: a framework tier is registered
-idempotently for the group it names, and an application tier replaces any
-binding with the same tier, input, and path. `Setup::keys(group, path)` installs
-a table of framework keys that share a group and a path. A `CommandCall` holds
-the command id, its arguments, and an optional target.
-`CommandCall::with_target` sets exact, relative, or focus targeting, and a
+`call_<command>` function, such as `Root::call_toggle_help()`, a registered
+intent, or a menu that names the mode it opens. The tier in the options decides
+the semantics: a framework tier is registered idempotently for the group it
+names, and an application tier replaces any binding with the same tier, input,
+and path. `Setup::keys(group, path)` installs a table of framework keys that
+share a group and a path. A `CommandCall` holds the command id, its arguments,
+and an optional target. `CommandCall::with_target` sets exact, relative, or focus targeting, and a
 Button or a native binding keeps it with the stored call. A call without a
 target resolves from its origin: the dispatching node, or the node where a
 binding wins.
