@@ -957,7 +957,8 @@ impl DiffView {
         self.step_change(c, -1);
     }
 
-    /// Scroll `step` changes from the current one, stopping at either end.
+    /// Scroll `step` changes from the current one, stopping at either end. A
+    /// step back from above the first change stays there.
     fn step_change(&mut self, c: &mut dyn Context, step: isize) {
         let view_rect = c.view().view_rect();
         let heads = self.change_heads(view_rect.w);
@@ -971,9 +972,11 @@ impl DiffView {
         let current = self
             .change
             .or_else(|| heads.iter().rposition(|&head| head < bottom));
-        let change = current.map_or(0, |index| {
-            index.saturating_add_signed(step).min(heads.len() - 1)
-        });
+        let change = match current {
+            Some(index) => index.saturating_add_signed(step).min(heads.len() - 1),
+            None if step < 0 => return,
+            None => 0,
+        };
         self.change = Some(change);
         c.scroll(ScrollOp::To(Point {
             x: 0,
@@ -2337,6 +2340,33 @@ mod tests {
             assert_eq!(ctx.view().scroll.y, 22, "the second change");
             Ok(())
         })?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_previous_change_stays_put_above_the_first_change() -> Result<()> {
+        let shared = "shared\n".repeat(10);
+        let old = format!("{shared}old\n{shared}");
+        let new = format!("{shared}new\n{shared}");
+        let view = DiffView::new(DiffModel::from_texts(&old, &new));
+        let mut harness = Harness::builder(view).size(80, 4).build()?;
+        harness.render()?;
+        for (step, row) in [(-1, 0), (1, 10), (-1, 10)] {
+            harness.with_root_widget_context(|view: &mut DiffView, ctx| {
+                assert_eq!(view.change_heads(80), [10]);
+                if step < 0 {
+                    view.prev_change(ctx);
+                } else {
+                    view.next_change(ctx);
+                }
+                Ok(())
+            })?;
+            harness.render()?;
+            harness.with_root_widget_context(|_: &mut DiffView, ctx| {
+                assert_eq!(ctx.view().scroll.y, row, "after a step of {step}");
+                Ok(())
+            })?;
+        }
         Ok(())
     }
 
