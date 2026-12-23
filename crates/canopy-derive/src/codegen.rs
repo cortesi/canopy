@@ -309,11 +309,6 @@ impl ReturnMeta {
 }
 
 impl CommandMeta {
-    /// Render this command name as an identifier.
-    fn name_ident(&self) -> syn::Ident {
-        syn::Ident::new(&self.name, proc_macro2::Span::call_site())
-    }
-
     /// Identifier for the generated invoke shim.
     fn invoke_ident(&self) -> syn::Ident {
         syn::Ident::new(
@@ -542,11 +537,10 @@ impl CommandMeta {
         let shared_bindings = self.shared_bindings();
         let mutable_context_bindings = self.mutable_context_bindings();
         let target_ident = syn::Ident::new("target", proc_macro2::Span::call_site());
-        let method_ident = self.name_ident();
         let call_args = self.call_args();
         let call_tokens =
             self.ret
-                .call_tokens(self.ignore_result, &target_ident, &method_ident, &call_args);
+                .call_tokens(self.ignore_result, &target_ident, &self.method, &call_args);
         let decode = self.decode_tokens(&quote! {
             #(#mutable_context_bindings)*
             #call_tokens

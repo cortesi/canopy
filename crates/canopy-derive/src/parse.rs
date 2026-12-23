@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 
 use convert_case::{Case, Casing};
+use proc_macro2::Span;
 use quote::ToTokens;
 use syn::{
     Attribute, GenericArgument, ImplItemFn, ItemImpl, Meta, Pat, PathArguments, Result, ReturnType,
-    Type, TypeParamBound, meta::ParseNestedMeta, punctuated::Punctuated,
+    Type, TypeParamBound, ext::IdentExt, meta::ParseNestedMeta, punctuated::Punctuated,
 };
 
 use crate::model::{CommandMeta, MacroArgs, ParamKind, ParamMeta, ReturnKind, ReturnMeta};
@@ -320,11 +321,8 @@ fn classify_value_param(ty: &Type) -> Result<(ParamKind, bool)> {
 /// Parse a typed argument from a command method signature.
 fn parse_command_param(pat: &syn::PatType, index: usize) -> Result<ParamMeta> {
     let user_ident = parse_param_ident(&pat.pat)?;
-    let name = user_ident.to_string();
-    let ident = syn::Ident::new(
-        &format!("__canopy_param_{index}"),
-        proc_macro2::Span::mixed_site(),
-    );
+    let name = user_ident.unraw().to_string();
+    let ident = syn::Ident::new(&format!("__canopy_param_{index}"), Span::mixed_site());
     let ty = (*pat.ty).clone();
     let ty_str = type_to_string(&ty);
 
@@ -379,7 +377,9 @@ pub fn parse_command_method(owner: &str, method: &ImplItemFn) -> Result<Option<C
     }
 
     let ret = parse_return_type(&method.sig.output, return_doc);
-    let name = method.sig.ident.to_string();
+    let name = method.sig.ident.unraw().to_string();
+    let mut method_ident = method.sig.ident.clone();
+    method_ident.set_span(Span::call_site());
 
     Ok(Some(CommandMeta {
         cfg_attrs: cfg_attributes(&method.attrs)?,
@@ -387,6 +387,7 @@ pub fn parse_command_method(owner: &str, method: &ImplItemFn) -> Result<Option<C
         group: macro_args.group.unwrap_or_else(|| in_words(owner)),
         hidden: macro_args.hidden,
         name,
+        method: method_ident,
         vis: method.vis.clone(),
         owner: owner.to_string(),
         params,

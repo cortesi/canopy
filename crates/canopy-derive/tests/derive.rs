@@ -211,6 +211,39 @@ mod tests {
         );
     }
 
+    /// A command and a parameter that Rust keywords name.
+    #[derive(Default)]
+    struct Keywords {
+        /// The kind that the command took.
+        kind: String,
+    }
+
+    #[derive_commands]
+    impl Keywords {
+        /// Move to a kind.
+        /// @param type The kind.
+        #[command]
+        fn r#move(&mut self, r#type: String) {
+            self.kind = r#type;
+        }
+    }
+
+    #[test]
+    fn regression_a_keyword_names_a_command_and_a_parameter_plainly() {
+        let mut target = Keywords::default();
+        let spec = Keywords::spec_move();
+        assert_eq!((spec.id.0, spec.name), ("keywords::move", "move"));
+        assert_eq!(spec.params[0].name, "type");
+        assert_eq!(spec.params[0].ty.doc, Some("The kind."));
+        let args = CommandArgs::Named([("type".to_string(), "file".to_arg_value())].into());
+        with_ctx(|ctx| (spec.invoke)(&mut target, ctx, &args)).unwrap();
+        assert_eq!(target.kind, "file");
+        assert_eq!(
+            Keywords::call_move("file".into()).args,
+            CommandArgs::Positional(vec!["file".to_arg_value()])
+        );
+    }
+
     struct Reader;
 
     #[derive_commands]

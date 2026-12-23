@@ -81,8 +81,10 @@ pub struct ReturnMeta {
 pub struct CommandMeta {
     /// Conditional compilation gates shared by every generated item.
     pub(crate) cfg_attrs: Vec<syn::Attribute>,
-    /// Command name (snake_case).
+    /// Command name (snake_case), without the `r#` of a raw identifier.
     pub(crate) name: String,
+    /// Identifier that calls the method, which can be raw.
+    pub(crate) method: syn::Ident,
     /// Visibility of the command method, which the generated accessor and
     /// builders share.
     pub(crate) vis: syn::Visibility,
