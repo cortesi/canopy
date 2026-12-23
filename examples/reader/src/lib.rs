@@ -262,6 +262,36 @@ mod tests {
     }
 
     #[test]
+    fn a_link_to_a_page_that_cannot_be_read_says_why_and_the_page_stays() -> Result<()> {
+        let directory = tempfile::tempdir().expect("a directory");
+        let write = |name: &str, text: &[u8]| {
+            fs::write(directory.path().join(name), text).expect("a written page");
+        };
+        write(
+            "first.md",
+            b"The [first](broken.md) and the [second](second.md).\n",
+        );
+        write("broken.md", b"Not \xff text.\n");
+        write("second.md", b"The second page.\n");
+
+        let app = create_app(directory.path().join("first.md"), None)?;
+        let mut harness = Harness::from_canopy(app, Size::new(60, 20))?;
+        wait(&mut harness, "The first and the second.")?;
+        harness.script(r#"for _, key in { "Tab", "Enter" } do canopy.send_key(key) end"#)?;
+        wait(&mut harness, "cannot read")?;
+        assert!(
+            harness.tbuf().contains_text("The first and the second."),
+            "{}",
+            harness.screen()
+        );
+
+        harness.script(r#"for _, key in { "Tab", "Enter" } do canopy.send_key(key) end"#)?;
+        wait(&mut harness, "The second page.")?;
+        harness.script("canopy.run(command.reader.back())")?;
+        wait(&mut harness, "The first and the second.")
+    }
+
+    #[test]
     fn a_file_that_cannot_be_read_stops_the_start() {
         let error = create_app(page("nowhere.md"), None)
             .err()
