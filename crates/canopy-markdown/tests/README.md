@@ -27,6 +27,6 @@ Other layers keep their tests with their source: [source_view.rs](../src/source_
 checks exact Source mappings and mounted editor behavior;
 [presentation/tests.rs](../src/presentation/tests.rs) checks layout, projection, and paint;
 [widget/tests.rs](../src/widget/tests.rs) checks controller behavior; and
-[executor.rs](../src/executor.rs) checks publication, stale results, queue bounds, and removal.
+[executor/lane.rs](../src/executor/lane.rs) checks publication, stale results, queue bounds, and removal.
 The [qualification harness](../benches/README.md) describes generated performance workloads.
 Its output is measurement evidence, rather than semantic fixture provenance.

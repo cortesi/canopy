@@ -1,8 +1,8 @@
 //! Read-only Markdown source presentation over immutable accepted UTF-8 bytes.
 
 use std::{
-    cell::Cell, error::Error as StdError, fmt, iter::Peekable, mem::size_of, ops::Range,
-    str::CharIndices, sync::Arc,
+    error::Error as StdError, fmt, iter::Peekable, mem::size_of, ops::Range, str::CharIndices,
+    sync::Arc,
 };
 
 use canopy::{
@@ -79,8 +79,6 @@ pub enum SourceError {
     WrongEpoch,
     /// A range is outside the source or cuts a UTF-8 character.
     InvalidRange,
-    /// Exact output would exceed its configured byte budget.
-    OutputLimit,
 }
 
 impl fmt::Display for SourceError {
@@ -91,7 +89,6 @@ impl fmt::Display for SourceError {
             Self::DragActive => f.write_str("source selection drag is active"),
             Self::WrongEpoch => f.write_str("source location belongs to another epoch"),
             Self::InvalidRange => f.write_str("invalid UTF-8 source range"),
-            Self::OutputLimit => f.write_str("source copy exceeds the output limit"),
         }
     }
 }
@@ -362,12 +359,6 @@ impl PreparedSource {
         }
     }
 
-    /// Retained derived storage estimate, computed on the preparing worker.
-    /// Accepted source bytes and shared executor allocations are excluded.
-    pub fn derived_bytes(&self) -> usize {
-        self.derived_bytes
-    }
-
     /// Verify an append against the currently displayed immutable source.
     ///
     /// Run this on the preparation worker. Publication recognizes the shared
@@ -453,8 +444,6 @@ pub struct MarkdownSource {
     map: SourceMap,
     /// Read-only interaction, selection, and prepared line rendering.
     editor: Editor,
-    /// New allocated width awaiting host preparation.
-    requested_width: Cell<Option<u32>>,
     /// Whether the syntax-work cap suppressed automatic highlighting.
     syntax_limited: bool,
     /// Exact endpoints retained when CRLF or display decoration hides a byte
@@ -467,17 +456,6 @@ pub struct MarkdownSource {
 }
 
 impl MarkdownSource {
-    /// Construct a standalone widget. Mounted hosts should prepare at their
-    /// actual width with [`PreparedSource::new`].
-    pub fn new(source: impl Into<Arc<str>>) -> Self {
-        Self::with_options(source, SourceOptions::default())
-    }
-
-    /// Construct a standalone widget with explicit presentation options.
-    pub fn with_options(source: impl Into<Arc<str>>, options: SourceOptions) -> Self {
-        Self::from_prepared(PreparedSource::new(1, 0, source.into(), 80, options))
-    }
-
     /// Mount already prepared data without scanning its text.
     pub fn from_prepared(prepared: PreparedSource) -> Self {
         let syntax_limited = prepared.syntax_limited;
@@ -494,7 +472,6 @@ impl MarkdownSource {
             options: prepared.options,
             map: prepared.map,
             editor,
-            requested_width: Cell::new(None),
             syntax_limited,
             retained_selection: None,
             derived_bytes: prepared.derived_bytes,
@@ -553,7 +530,6 @@ impl MarkdownSource {
         self.options = prepared.options;
         self.derived_bytes = prepared.derived_bytes;
         self.search_bytes = 0;
-        self.requested_width.set(None);
         Ok(())
     }
 
@@ -583,10 +559,6 @@ impl MarkdownSource {
     pub fn syntax_limited(&self) -> bool {
         self.syntax_limited
     }
-    /// Return the allocated width awaiting preparation, if geometry changed.
-    pub fn requested_width(&self) -> Option<u32> {
-        self.requested_width.get()
-    }
     /// Return the width of the displayed prepared geometry.
     pub fn prepared_width(&self) -> u32 {
         self.width
@@ -603,29 +575,6 @@ impl MarkdownSource {
             ctx.release_mouse()?;
         }
         Ok(())
-    }
-    /// Return the editor's logical display cursor.
-    pub fn cursor(&self) -> TextPosition {
-        self.editor.cursor()
-    }
-    /// Move the display cursor and reveal it without taking focus.
-    pub fn set_cursor(&mut self, ctx: &mut dyn Context, position: TextPosition) {
-        self.retained_selection = None;
-        self.editor.set_cursor(ctx, position);
-    }
-    /// Return the source byte at the display cursor.
-    pub fn source_anchor(&self) -> SourceAnchor {
-        // The head of a visual selection lies after the cursor when the
-        // cursor follows the anchor.
-        let byte = if matches!(self.editor.vi_mode(), Some(ViMode::Visual(_))) {
-            self.map.byte(self.editor.cursor())
-        } else {
-            self.selection_bytes().1
-        };
-        SourceAnchor {
-            epoch: self.epoch,
-            byte,
-        }
     }
     /// Return the source location at a prepared content point, such as the
     /// viewport top.
@@ -705,23 +654,6 @@ impl MarkdownSource {
         self.retained_selection = Some((anchor, head, self.editor.selection()));
         Ok(())
     }
-    /// Copy an exact byte range only when its full output fits the budget.
-    pub fn copy_range(&self, range: Range<usize>, limit: usize) -> Result<String, SourceError> {
-        let text = self.source.get(range).ok_or(SourceError::InvalidRange)?;
-        if text.len() > limit {
-            return Err(SourceError::OutputLimit);
-        }
-        Ok(text.to_owned())
-    }
-    /// Copy the exact selected bytes within an explicit byte budget.
-    pub fn copy_selection(&self, limit: usize) -> Result<String, SourceError> {
-        self.copy_range(self.selection_range(), limit)
-    }
-    /// Copy the whole displayed revision, including its final newline.
-    pub fn copy_source(&self, limit: usize) -> Result<String, SourceError> {
-        self.copy_range(0..self.source.len(), limit)
-    }
-
     /// Find the matches of `query` in the raw lines of `source`, within
     /// `limits`, independent of rendering.
     pub fn find_matches(
@@ -795,21 +727,10 @@ impl MarkdownSource {
     pub fn search_matches(&self) -> usize {
         self.editor.search_matches()
     }
-    /// Return the current one-based match index, or zero when there is none.
-    pub fn search_position(&self) -> usize {
-        self.editor.search_position()
-    }
     /// Clear stored search results without moving the reader.
     pub fn clear_search(&mut self, ctx: &mut dyn Context) -> UiResult<()> {
         self.search_bytes = 0;
         self.editor.clear_search(ctx)
-    }
-
-    /// Request preparation at a newly allocated width, or withdraw the request
-    /// when the allocation returns to the displayed geometry.
-    fn observe_width(&self, width: u32) {
-        self.requested_width
-            .set((width != self.width).then_some(width));
     }
 
     /// Return whether `key` is the Escape that ends a selection. An Escape
@@ -837,14 +758,12 @@ impl Widget for MarkdownSource {
         self.editor.measure(constraints)
     }
     fn canvas(&self, content: Size, ctx: &CanvasContext) -> Size {
-        self.observe_width(content.w);
         self.editor.canvas(content, ctx)
     }
     fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> UiResult<()> {
         if self.editor.selection_drag_active() && !ctx.has_mouse_capture() {
             self.editor.end_selection_drag();
         }
-        self.observe_width(ctx.view().content.w);
         self.editor.render(render, ctx)
     }
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> UiResult<EventOutcome> {
@@ -940,17 +859,18 @@ mod tests {
         )
     }
 
+    /// Return the exact selected bytes, as a copy takes them.
+    fn selected(source: &MarkdownSource) -> &str {
+        &source.source[source.selection_range()]
+    }
+
     #[test]
     fn exact_source_copy_keeps_crlf_tabs_final_newline_and_controls() {
         let text = "# α\r\n\ttext\u{1b}[31m\0\r\n";
         let mut source = MarkdownSource::from_prepared(prepared(1, 0, text));
-        assert_eq!(source.copy_source(text.len()).unwrap(), text);
+        assert_eq!(&*source.source_text(), text);
         source.set_selection(0, text.len()).unwrap();
-        assert_eq!(source.copy_selection(text.len()).unwrap(), text);
-        assert_eq!(
-            source.copy_source(text.len() - 1),
-            Err(SourceError::OutputLimit)
-        );
+        assert_eq!(selected(&source), text);
         assert!(!source.editor.text().contains('\r'));
         assert!(!source.editor.text().contains('\u{1b}'));
         assert!(!source.editor.text().contains('\0'));
@@ -961,14 +881,14 @@ mod tests {
     fn append_preserves_selection_cursor_and_epoch_replacement_resets() {
         let mut source = MarkdownSource::from_prepared(prepared(3, 0, "a\r\nb\n"));
         source.set_selection(1, 4).unwrap();
-        let before = source.source_anchor();
+        let before = source.selection_bytes();
         source.publish(prepared(3, 1, "a\r\nb\nc\n")).unwrap();
-        assert_eq!(source.source_anchor(), before);
+        assert_eq!(source.selection_bytes(), before);
         assert_eq!(source.selection_range(), 1..4);
-        assert_eq!(source.copy_selection(20).unwrap(), "\r\nb");
+        assert_eq!(selected(&source), "\r\nb");
         source.publish(prepared(4, 0, "new")).unwrap();
         assert_eq!(source.selection_range(), 0..0);
-        assert_eq!(source.source_anchor(), SourceAnchor { epoch: 4, byte: 0 });
+        assert_eq!((source.epoch(), source.selection_bytes()), (4, (0, 0)));
     }
 
     #[test]
@@ -986,13 +906,14 @@ mod tests {
         harness.keys(['w', 'v', 'e']).unwrap();
         harness.with_root_widget(|source: &mut MarkdownSource| {
             assert_eq!(source.selection_range(), 4..7);
-            assert_eq!(source.copy_selection(20).unwrap(), "two");
-            assert_eq!(source.source_anchor().byte, 6, "the anchor is the cursor");
+            assert_eq!(selected(source), "two");
+            let cursor = |source: &MarkdownSource| source.map.byte(source.editor.cursor());
+            assert_eq!(cursor(source), 6, "the cursor is on the last character");
             source
                 .publish(prepared(2, 1, "one two\nthree\nfour"))
                 .unwrap();
             assert_eq!(source.selection_range(), 4..7);
-            assert_eq!(source.source_anchor().byte, 6);
+            assert_eq!(cursor(source), 6);
         });
         harness.key(key::KeyCode::Esc).unwrap();
         harness.with_root_widget(|source: &mut MarkdownSource| {
@@ -1025,7 +946,7 @@ mod tests {
         assert_eq!(accepted(&mut harness), [true; 6]);
         harness.key('n').unwrap();
         harness.with_root_widget(|source: &mut MarkdownSource| {
-            assert_eq!(source.cursor(), TextPosition::new(0, 1));
+            assert_eq!(source.editor.cursor(), TextPosition::new(0, 1));
         });
         assert_eq!(accepted(&mut harness), [false; 6]);
 
@@ -1069,19 +990,10 @@ mod tests {
         harness
             .with_root_widget_context(|source: &mut MarkdownSource, ctx| {
                 assert_eq!(ctx.view().scroll, Point::new(0, 2));
-                assert_eq!(source.copy_selection(100).unwrap(), &text[6..12]);
+                assert_eq!(selected(source), &text[6..12]);
                 Ok(())
             })
             .unwrap();
-    }
-
-    #[test]
-    fn width_request_withdraws_when_allocation_returns() {
-        let source = MarkdownSource::from_prepared(prepared(1, 0, "text"));
-        source.observe_width(20);
-        assert_eq!(source.requested_width(), Some(20));
-        source.observe_width(12);
-        assert_eq!(source.requested_width(), None);
     }
 
     #[test]
@@ -1089,14 +1001,14 @@ mod tests {
         let mut source = MarkdownSource::from_prepared(prepared(1, 0, "a\r"));
         source.set_selection(0, 2).unwrap();
         source.publish(prepared(1, 1, "a\r\n")).unwrap();
-        assert_eq!(source.copy_selection(20).unwrap(), "a\r");
         // A CR-to-CRLF merge maps a cursor inside the line separator to
-        // its preceding display boundary, while exact byte copy remains
-        // available.
-        assert_eq!(source.copy_range(0..2, 20).unwrap(), "a\r");
-        let empty = MarkdownSource::new("");
+        // its preceding display boundary, while the exact selected bytes
+        // remain available.
+        assert_eq!(source.selection_range(), 0..2);
+        assert_eq!(selected(&source), "a\r");
+        let empty = MarkdownSource::from_prepared(prepared(1, 0, ""));
         assert_eq!(empty.selection_range(), 0..0);
-        assert_eq!(empty.copy_source(0).unwrap(), "");
+        assert_eq!(&*empty.source_text(), "");
     }
 
     #[test]
@@ -1161,7 +1073,7 @@ mod tests {
             source.source_anchor_at(point),
             SourceAnchor { epoch: 1, byte: 4 }
         );
-        assert_eq!(source.copy_source(9).unwrap(), "abc def\r\n");
+        assert_eq!(&*source.source_text(), "abc def\r\n");
     }
 
     #[test]
@@ -1215,7 +1127,7 @@ mod tests {
             source.publish(prepared(1, 3, "abd")),
             Err(SourceError::NonAppend)
         );
-        assert_eq!(source.copy_source(3).unwrap(), "abc");
+        assert_eq!(&*source.source_text(), "abc");
     }
 
     #[test]
@@ -1237,8 +1149,8 @@ mod tests {
                 ..options
             },
         );
-        assert!(wrapped.derived_bytes() > unwrapped.derived_bytes());
-        let prepared_bytes = wrapped.derived_bytes();
+        assert!(wrapped.derived_bytes > unwrapped.derived_bytes);
+        let prepared_bytes = wrapped.derived_bytes;
         let mut source = MarkdownSource::from_prepared(wrapped);
         assert_eq!(source.derived_bytes(), prepared_bytes);
         let found =
@@ -1248,10 +1160,7 @@ mod tests {
         assert!(Arc::ptr_eq(&source.source_text(), &text));
         source.set_selection(text.len(), 0).unwrap();
         assert_eq!(source.selection_bytes(), (text.len(), 0));
-        assert_eq!(
-            source.copy_selection(text.len()).unwrap().as_str(),
-            text.as_ref()
-        );
+        assert_eq!(selected(&source), text.as_ref());
     }
 
     #[test]

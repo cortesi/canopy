@@ -31,7 +31,7 @@ impl Default for SearchLimits {
 /// The budget can end inside a line. Where that line ends is then unknown, and
 /// a match of its start could take the end of the budget for the end of a line
 /// or of a word, so the line does not count.
-pub(crate) fn whole_lines(text: &str, budget: usize) -> &str {
+pub fn whole_lines(text: &str, budget: usize) -> &str {
     if text.len() <= budget {
         return text;
     }

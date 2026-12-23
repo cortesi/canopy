@@ -21,7 +21,7 @@ use super::{
     *,
 };
 use crate::{
-    executor::{ExecutorOptions, HeldWork, ManualExecutor, MarkdownExecutor},
+    executor::{ExecutorOptions, ManualExecutor, MarkdownExecutor, lane::HeldWork},
     presentation::GlyphPreset,
 };
 
@@ -2391,10 +2391,7 @@ fn parse_failure_keeps_outgoing_view_and_explicit_source_recovers_accepted_bytes
             ctx.with_widget(
                 reader.navigation_node().unwrap(),
                 |source: &MarkdownSource| {
-                    assert_eq!(
-                        source.copy_source(1000).unwrap(),
-                        format!("{initial}{suffix}")
-                    );
+                    assert_eq!(&*source.source_text(), format!("{initial}{suffix}"));
                     Ok(())
                 },
             )?;
@@ -2434,7 +2431,7 @@ fn a_focused_reader_forwards_the_keys_that_its_source_accepts() {
                 if forwards {
                     let source = reader.navigation_node().unwrap();
                     ctx.with_widget(source, |source: &MarkdownSource| {
-                        assert_eq!(source.cursor().column, 4);
+                        assert_eq!(source.selection_bytes(), (4, 4));
                         Ok(())
                     })?;
                 }
@@ -2491,7 +2488,7 @@ fn source_selection_pauses_follow_and_survives_independently_of_rendered_selecti
                 reader.navigation_node().unwrap(),
                 |source: &MarkdownSource| {
                     assert_eq!(source.selection_bytes(), (5, 0));
-                    assert_eq!(source.copy_selection(100).unwrap(), &text[..5]);
+                    assert_eq!(&source.source_text()[source.selection_range()], &text[..5]);
                     Ok(())
                 },
             )
@@ -2548,7 +2545,10 @@ fn zero_cache_budget_restores_evicted_source_selection_and_view_anchor() {
                 reader.navigation_node().unwrap(),
                 |source: &MarkdownSource| {
                     assert_eq!(source.selection_bytes(), (byte + 9, byte));
-                    assert_eq!(source.copy_selection(100).unwrap(), &text[byte..byte + 9]);
+                    assert_eq!(
+                        &source.source_text()[source.selection_range()],
+                        &text[byte..byte + 9]
+                    );
                     Ok(())
                 },
             )
@@ -2641,7 +2641,8 @@ fn source_visual_navigation_extends_selection_before_reader_scroll_bindings() {
     service(&mut harness);
     harness.with_root_widget_context(|reader: &mut Markdown, ctx| {
         ctx.with_widget(reader.navigation_node().unwrap(), |source: &MarkdownSource| {
-            let selected = source.copy_selection(1000).unwrap();
+            let text = source.source_text();
+            let selected = &text[source.selection_range()];
             assert!(selected.contains('\n'), "Source v+j must extend the Editor selection across its logical line, got {selected:?}");
             assert!(selected.starts_with("# Heading 0"));
             Ok(())
@@ -3202,7 +3203,11 @@ fn an_intent_of_the_reader_ends_a_waiting_prefix_of_its_source() {
             ctx.with_widget(
                 reader.navigation_node().unwrap(),
                 |source: &MarkdownSource| {
-                    assert!(source.cursor().line > 0, "G moves the cursor to the end");
+                    let cursor = source.selection_bytes().1;
+                    assert!(
+                        source.source_text()[..cursor].contains('\n'),
+                        "G moves the cursor to the end"
+                    );
                     Ok(())
                 },
             )

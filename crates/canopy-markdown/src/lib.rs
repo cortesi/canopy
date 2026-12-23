@@ -22,11 +22,11 @@ mod prepared;
 /// Prepared terminal presentation.
 pub mod presentation;
 /// Bounded literal and regex queries.
-pub mod search;
+mod search;
 /// Accepted source and streaming lifecycle.
 pub mod source_store;
 /// Exact source text viewing.
-pub mod source_view;
+mod source_view;
 /// The rendered reading surface.
 mod surface;
 /// Proptest strategies and invariant checks that other tests share.

@@ -24,11 +24,26 @@ use proptest::{
 use crate::{
     BlockEdit, DocumentInput, Markdown, MarkdownOptions, Mode,
     document::{DocumentSnapshot, ParseLimits, parse_document},
-    executor::{ExecutorOptions, HeldWork, ManualExecutor, MarkdownExecutor},
+    executor::{ExecutorOptions, ManualExecutor, MarkdownExecutor, lane::HeldWork},
     host::{EventKind, ReaderEvent, ReaderEvents},
     source_store::SourceStore,
     units::{EditKind, EditUnit, edit_units, parse_units, replace_own_text, unit_at},
 };
+
+/// The worker lane under the reader, for a benchmark that drives it alone.
+pub mod lane {
+    use crate::executor::{MarkdownExecutor, lane::SubmitError};
+    pub use crate::{
+        executor::lane::{PreparedView, WorkHandle, WorkRequest},
+        source_view::{MarkdownSource, PreparedSource, SourceOptions},
+    };
+
+    /// Register a lane with `executor`. A completed job wakes no node, so the
+    /// caller polls the handle.
+    pub fn register(executor: &MarkdownExecutor) -> Result<WorkHandle, SubmitError> {
+        executor.register(None)
+    }
+}
 
 /// The seed of routine property runs, so each run checks the same cases.
 pub const ROUTINE_SEED: u64 = 0x6d61_726b_646f_776e;

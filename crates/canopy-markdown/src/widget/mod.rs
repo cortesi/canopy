@@ -51,7 +51,7 @@ use crate::{
         BlockKind, DocumentSnapshot, LocalLink, ObjectKind, ReadingPosition, ReadingRange,
         ResolvedLink, cell_spans,
     },
-    executor::{
+    executor::lane::{
         CopyInput, CopyResult, PreparedView, SearchOutput, WorkHandle, WorkRequest, WorkResult,
         WorkSearch,
     },

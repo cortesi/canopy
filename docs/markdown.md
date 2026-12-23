@@ -40,8 +40,9 @@ preparation.
 Create one `MarkdownExecutor` per host and clone it into the `MarkdownOptions` of
 all readers. The default options create a service for a single reader. Inspectors
 share their reader's service. Hosts own shutdown; dropping a document cancels its
-work without blocking the UI thread. Tests can inject `MarkdownExecutor::manual`
-and explicitly complete, reject, or reorder held work.
+work without blocking the UI thread. A test takes `MarkdownExecutor::manual`
+instead, which starts no thread, and finishes the waiting work itself with
+`ManualExecutor::run_until_idle`.
 
 For a stream, construct `Markdown::streaming(options)`, then call `append` with
 complete UTF-8 chunks and `finish` with `FinishOutcome::Completed` or
@@ -162,8 +163,8 @@ does. `selected_block` returns the marked unit.
 The object cursor works inside the block cursor. `Tab` and `shift-Tab` move
 it through the links, cards, and tables of the document, in source order, and
 enter the block cursor from Scroll. The block cursor follows to the object's
-unit, and a move to another unit drops the object. The active object takes an accent-tinted ground, which spans the
-full width of a card or table.
+unit, and a move to another unit drops the object. The active object takes an
+accent-tinted ground, which spans the full width of a card or table.
 
 `Enter` opens the active object. With none, it opens the marked unit's own
 card, such as its code or table, or else the first object in the unit. `y`
@@ -223,9 +224,6 @@ cursor marks, or what an open inspector selects, such as a table's cells.
 
 Source preserves Markdown syntax, tabs, CRLF, and final-newline bytes. Its display
 substitutes unsafe terminal controls, but exact copy uses accepted source ranges.
-`MarkdownSource` is also usable on its own: prepare a `PreparedSource` off the UI
-thread and publish it without resetting the current selection or paused viewport.
-A standalone host must prepare new geometry when `requested_width()` changes.
 
 The reader copies through `Context::copy`, and opens a web or `mailto:` link
 through `Context::open_url`. It asks the host for nothing. "Desktop" in
@@ -493,12 +491,24 @@ inspectors. Theme changes reuse prepared text and geometry. Fence grammar
 selection uses the shared resolver, including Luau, grammar names, and fence
 attributes such as `rust,ignore`; unknown languages remain plain text.
 
-## Consumer boundary and checks
+## What a host owns
 
-fh owns file loading, raw input limits, its held regex query and focus policy, and
-clipboard/browser services. It retains the pane's preferred Markdown view during
-the session. Partial files use Source with truncation metadata outside the exact
-source payload. The `fh-markdown` browser server and fh's `F m` action remain in fh.
+A host uses the crate at one of four levels:
+
+| A host that | uses |
+| --- | --- |
+| Shows documents to read, such as fh | `Markdown`, with one `MarkdownExecutor` for all of its readers, and `Markdown::serve` for the links and the images |
+| Edits documents, by hand or by voice | The same, with `block_editor` or `apply_edit`, and `units` for its own copy of the text |
+| Shows a note in a dialog or a panel | `MarkdownText` |
+| Lays out many documents in one canvas, such as a transcript | `SourceStore`, `PreparedDocument`, and `register_styles` |
+
+At every level the host owns the text: it loads and saves files, bounds what it
+reads, and decides what a local link may reach. A file that a host reads in
+part shows in Source, and the host says outside the text that it is partial.
+The worker lane, the search, and the Source view have no API of their own: a host
+drives them through the reader.
+
+## Checks
 
 The `testing` feature shares Proptest strategies with other tests: a grammar
 of documents, hostile edits, and the parser's spec examples. Its `check_units`
@@ -510,14 +520,16 @@ with `cargo xtask fuzz TARGET`, from seeds of the spec examples and of the
 regressions of the property tests. Its `Schedule` drives a harness with the manual
 executor and a manual clock: `schedule` generates steps that run turns,
 start, finish, or reject held work, and advance the clock, and `pump`
-finishes all work until each reader shows its current text. Routine runs
-use a fixed seed. `cargo xtask soak` runs the property tests with many cases
-and random seeds, and keeps each failure in the test's
-`proptest-regressions` file.
+finishes all work until each reader shows its current text. Its module `lane`
+exports the worker lane and the Source view for the qualification bench, and
+for nothing else. Routine runs use a fixed seed. `cargo xtask soak` runs the
+property tests with many cases and random seeds, and keeps each failure in the
+test's `proptest-regressions` file.
 
 The tracked gym smoke suites live in `examples/gyms/markdown-smoke` and
-`examples/gyms/table-smoke`. Gallery scripts cover both representations, inspectors,
-streaming transitions, narrow sizes, and TableView. See the
-[qualification harness](../crates/canopy-markdown/benches/README.md) for reproducible
-latency and memory workloads. Correctness tests use controlled work completion;
-performance measurements run separately in release mode.
+`examples/gyms/table-smoke`, and `examples/gyms/scripts/notes.luau` checks the
+notes gym. Gallery scripts cover both representations, inspectors, streaming
+transitions, narrow sizes, and TableView. See the
+[qualification harness](../crates/canopy-markdown/benches/README.md) for
+reproducible latency and memory workloads. Correctness tests use controlled
+work completion; performance measurements run separately in release mode.

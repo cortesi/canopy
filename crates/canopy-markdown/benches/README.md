@@ -3,11 +3,11 @@
 Run with a release build. A relative --output path resolves against the workspace root,
 whatever the working directory:
 
-    cargo bench -p canopy-markdown --bench qualification -- --stream --output tmp/markdown-qualification/release
+    cargo bench -p canopy-markdown --features testing --bench qualification -- --stream --output tmp/markdown-qualification/release
 
 A diagnostic run uses 64 KiB fixtures, 25 input events, and two cold samples:
 
-    cargo bench -p canopy-markdown --bench qualification -- --quick --stream --output tmp/markdown-qualification/diagnostic
+    cargo bench -p canopy-markdown --features testing --bench qualification -- --quick --stream --output tmp/markdown-qualification/diagnostic
 
 Diagnostic output has qualification=false and does not establish release acceptance.
 Quick mode also sends stream chunks without the 50 Hz pacing.
@@ -70,7 +70,7 @@ bytes, a flattened copy, code payload, and readable projection can coexist.
 
 For a process peak on macOS, preserve the system profiler output alongside the report:
 
-    /usr/bin/time -l cargo bench -p canopy-markdown --bench qualification -- --stream --output tmp/markdown-qualification/release
+    /usr/bin/time -l cargo bench -p canopy-markdown --features testing --bench qualification -- --stream --output tmp/markdown-qualification/release
 
 That command also measures Cargo and process startup. Use the already built benchmark
 executable directly under time -l when isolating the benchmark process's peak resident set.

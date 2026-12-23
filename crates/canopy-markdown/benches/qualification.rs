@@ -24,10 +24,12 @@ use canopy::{
 use canopy_markdown::{
     DocumentInput, FinishOutcome, Markdown, MarkdownOptions, ViewType,
     document::{BlockKind, ParseLimits, parse_document},
-    executor::{ExecutorOptions, MarkdownExecutor, PreparedView, WorkHandle, WorkRequest},
+    executor::{ExecutorOptions, MarkdownExecutor},
     presentation::{GeometryKey, PaintOverlays, PaintStats, PresentationSnapshot, Supplied},
     source_store::{SourceSnapshot, SourceStore},
-    source_view::{MarkdownSource, PreparedSource, SourceOptions},
+    testing::lane::{
+        self, MarkdownSource, PreparedSource, PreparedView, SourceOptions, WorkHandle, WorkRequest,
+    },
 };
 use canopy_widgets::{
     regex_search::SearchQuery,
@@ -434,11 +436,12 @@ fn run_fixture(report: &mut Report, config: &Config, name: &str, bytes: usize) {
         WIDTH,
         SourceOptions::default(),
     );
+    let source_view = MarkdownSource::from_prepared(source_prepared);
     report.counters.insert(
         format!("{name}.source_derived_bytes"),
-        source_prepared.derived_bytes(),
+        source_view.derived_bytes(),
     );
-    let mut source_view = Harness::builder(MarkdownSource::from_prepared(source_prepared))
+    let mut source_view = Harness::builder(source_view)
         .size(WIDTH, HEIGHT)
         .build()
         .unwrap();
@@ -570,7 +573,7 @@ fn adversarial_chunk(index: usize) -> String {
 fn stream(report: &mut Report, config: &Config, pattern: StreamPattern) {
     let bursty = matches!(pattern, StreamPattern::Bursty);
     let executor = MarkdownExecutor::new(ExecutorOptions::default());
-    let handle = executor.register(None).unwrap();
+    let handle = lane::register(&executor).unwrap();
     let initial = fixture(
         if matches!(pattern, StreamPattern::TableCode) {
             "mixed"

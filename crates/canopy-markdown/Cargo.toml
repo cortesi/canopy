@@ -33,3 +33,5 @@ workspace = true
 [[bench]]
 name = "qualification"
 harness = false
+# The bench drives a worker lane, which only this feature exports.
+required-features = ["testing"]

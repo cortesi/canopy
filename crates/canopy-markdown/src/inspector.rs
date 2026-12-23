@@ -35,7 +35,10 @@ use canopy_widgets::{
 use crate::{
     ViewType,
     document::ParseLimits,
-    executor::{MarkdownExecutor, PreparedView, SearchOutput, WorkHandle, WorkRequest, WorkSearch},
+    executor::{
+        MarkdownExecutor,
+        lane::{PreparedView, SearchOutput, WorkHandle, WorkRequest, WorkSearch},
+    },
     presentation::GeometryKey,
     search::SearchLimits,
     source_store::{SourceSnapshot, SourceStore},
@@ -1794,14 +1797,14 @@ mod interaction_tests {
         assert!(manual.run_next());
         harness.canopy.turn(TurnInput::Prepare)?;
         harness.with_unique(|source: &mut MarkdownSource, _| {
-            assert_eq!(source.source_anchor().byte, 3);
+            assert_eq!(source.selection_bytes().1, 3);
             Ok(())
         })?;
         harness
             .canopy
             .with_root_context(|ctx| handle.reveal_source_byte(ctx, 5))?;
         harness.with_unique(|source: &mut MarkdownSource, _| {
-            assert_eq!(source.source_anchor().byte, 5);
+            assert_eq!(source.selection_bytes().1, 5);
             Ok(())
         })?;
         Ok(())
@@ -1843,17 +1846,17 @@ mod interaction_tests {
         harness.canopy.turn(TurnInput::Prepare)?;
         harness.with_unique(|source: &mut MarkdownSource, _| {
             assert_eq!(source.search_matches(), 2);
-            assert_eq!(source.source_anchor().byte, 0);
+            assert_eq!(source.selection_bytes().1, 0);
             Ok(())
         })?;
         harness.key(key::KeyCode::F(3))?;
         harness.with_unique(|source: &mut MarkdownSource, _| {
-            assert_eq!(source.source_anchor().byte, 6);
+            assert_eq!(source.selection_bytes().1, 6);
             Ok(())
         })?;
         harness.key(key::KeyCode::F(3))?;
         harness.with_unique(|source: &mut MarkdownSource, _| {
-            assert_eq!(source.source_anchor().byte, 18);
+            assert_eq!(source.selection_bytes().1, 18);
             Ok(())
         })?;
         harness.key(key::KeyCode::Esc)?;

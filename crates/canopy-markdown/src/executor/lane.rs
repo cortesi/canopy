@@ -1,4 +1,4 @@
-//! Bounded Markdown work shared by the host's readers.
+//! The queue of an executor, its workers, and the lane of each reader.
 //!
 //! Each reader owns a lane with one running request, one replaceable desired
 //! request, and one completed result. Owners acknowledge accepted and rejected
@@ -736,7 +736,7 @@ impl MarkdownExecutor {
     /// # Panics
     ///
     /// Panics if a default executor cannot start a worker thread.
-    pub fn register(&self, wake: Option<NodeWakeHandle>) -> Result<WorkHandle, SubmitError> {
+    pub(crate) fn register(&self, wake: Option<NodeWakeHandle>) -> Result<WorkHandle, SubmitError> {
         let handle = self.reserve(wake)?;
         if self.service.deferred.swap(false, Ordering::AcqRel) {
             self.start_workers().expect("start Markdown worker threads");
@@ -992,14 +992,14 @@ pub struct ManualExecutor {
 
 impl ManualExecutor {
     /// Start the next fair queued job while respecting the worker bound.
-    pub fn start_next(&self) -> Option<HeldWork> {
+    pub(crate) fn start_next(&self) -> Option<HeldWork> {
         let shared = &self.executor.service.shared;
         let mut state = shared.lock();
         shared.take_ready(&mut state)
     }
 
     /// Run and deliver one job; return false when none can start.
-    pub fn run_next(&self) -> bool {
+    pub(crate) fn run_next(&self) -> bool {
         if let Some(work) = self.start_next() {
             work.finish();
             true
@@ -1014,7 +1014,8 @@ impl ManualExecutor {
     }
 
     /// Reject one subsequent preparation admission for deterministic tests.
-    pub fn reject_next_submission(&self) {
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn reject_next_submission(&self) {
         self.executor.service.shared.lock().reject_submissions += 1;
     }
 }
@@ -1032,6 +1033,7 @@ pub struct HeldWork {
 
 impl HeldWork {
     /// Inspect a held preparation request; copy jobs return None.
+    #[cfg(test)]
     pub fn request(&self) -> Option<&WorkRequest> {
         match self.job.as_ref()? {
             Job::Prepare(request) => Some(request),
@@ -1040,6 +1042,7 @@ impl HeldWork {
     }
 
     /// The identity of a held copy job.
+    #[cfg(test)]
     pub fn copy_id(&self) -> Option<u64> {
         match self.job.as_ref()? {
             Job::Copy(request) => Some(request.id),
@@ -1093,6 +1096,7 @@ impl HeldWork {
     }
 
     /// Deliver a controlled failure through the normal completion path.
+    #[cfg(test)]
     pub fn fail(mut self, message: impl Into<String>) {
         let error = WorkError::Failed(message.into());
         self.complete_error(error);
@@ -1623,6 +1627,24 @@ mod tests {
             panic!("source matches expected")
         };
         assert_eq!(matches.ranges, vec![6..8]);
+    }
+
+    #[test]
+    fn source_copy_takes_exact_bytes_within_its_limit() {
+        let text: Arc<str> = "a\r\n\t\u{e9}\r\n".into();
+        let copy = |range: Range<usize>, limit| {
+            let text = text.clone();
+            serialize_copy(CopyInput::Source { text, range }, limit)
+        };
+        assert_eq!(copy(0..text.len(), text.len()).unwrap(), &*text);
+        assert_eq!(copy(1..4, 3).unwrap(), "\r\n\t");
+        let failed = |message: &str| Err(WorkError::Failed(message.into()));
+        assert_eq!(copy(0..text.len(), 7), failed("Copy exceeds 7 bytes"));
+        assert_eq!(
+            copy(0..5, text.len()),
+            failed("Invalid source selection"),
+            "byte 5 is inside a character"
+        );
     }
 
     #[test]
