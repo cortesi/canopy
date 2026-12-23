@@ -190,6 +190,9 @@ in the bootstrap reply, and the rendered API does not declare a type that only
 hidden commands use. Rust calls it through its `call_*` and `callback_*`
 builders as any other command.
 
+A script cannot test a hidden command. A test in Rust sends the event or the key
+that runs it, or runs the call itself with `Context::dispatch_exact`.
+
 Injected Rust parameters, such as context and events, are not supplied by
 scripts. They are filled by command dispatch when available. Missing injections
 fail the command.

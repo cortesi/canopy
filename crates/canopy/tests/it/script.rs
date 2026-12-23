@@ -13,7 +13,7 @@ mod tests {
         geom::{Line, Size},
         input::{
             BindingAction, BindingOptions, BindingPhase, BindingTier, Event, FrameworkBindingGroup,
-            NavIntent, key::Key, mouse,
+            ModalOptions, NavIntent, key::Key, mouse,
         },
         layout::{Layout, LayoutOverride},
         render::Render,
@@ -2063,6 +2063,15 @@ mod tests {
 
     #[derive_commands]
     impl Listener {
+        /// Group of the framework key that runs a hidden command.
+        const GROUP: FrameworkBindingGroup = FrameworkBindingGroup::new("listener");
+
+        /// Hear seven, as a framework key asks.
+        #[command(hidden)]
+        fn hear_seven(&mut self) {
+            self.heard += 7;
+        }
+
         /// Take the value of an event.
         #[command(hidden)]
         fn heard(&mut self, payload: HiddenPayload) {
@@ -2087,6 +2096,10 @@ mod tests {
     impl Register for Listener {
         fn register(setup: &mut Setup) -> Result<()> {
             setup.add_commands::<Self>()?;
+            setup
+                .keys(Self::GROUP, "**/")
+                .key("s", "Hear seven", Self::call_hear_seven())
+                .bind()?;
             setup.add_commands::<AllHidden>()
         }
     }
@@ -2140,11 +2153,60 @@ mod tests {
         let known = harness
             .canopy
             .command_availability(CommandTarget::From(harness.canopy.root_id()))?;
-        let heard = known
-            .iter()
-            .find(|command| command.spec.id == Listener::spec_heard().id)
-            .expect("the application sees a hidden command");
-        assert!(heard.spec.hidden && heard.resolution.is_some());
+        // The application sees a hidden command, also one that no node on the
+        // route can take.
+        for (spec, resolves) in [
+            (Listener::spec_heard(), true),
+            (AllHidden::spec_quiet(), false),
+        ] {
+            let found = known.iter().find(|command| command.spec.id == spec.id);
+            let found = found.expect("the application sees a hidden command");
+            assert!(found.spec.hidden, "{}", spec.id.0);
+            assert_eq!(found.resolution.is_some(), resolves, "{}", spec.id.0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_framework_key_runs_a_hidden_command() -> Result<()> {
+        let mut harness = Harness::builder(Listener::default())
+            .register::<Listener>()
+            .register::<ApiLeaf>()
+            .size(10, 1)
+            .build()?;
+        harness.with_root_widget_context(|_: &mut Listener, ctx| {
+            let root = ctx.node_id();
+            let modal = ctx.add_child(root, ApiLeaf::new())?;
+            let options = ModalOptions::new(root, modal, modal);
+            ctx.open_modal(options.with_groups([Listener::GROUP]))
+        })?;
+        harness.key('s')?;
+        harness.with_root_widget::<Listener, _>(|listener| assert_eq!(listener.heard, 7));
+        Ok(())
+    }
+
+    #[test]
+    fn the_typechecker_refuses_a_hidden_command() -> Result<()> {
+        let mut harness = Harness::builder(Listener::default())
+            .register::<Listener>()
+            .size(10, 1)
+            .build()?;
+        for (call, refused) in [
+            ("listener.reset()", false),
+            ("canopy.run(command.listener.reset())", false),
+            ("listener.hear_seven()", true),
+            ("canopy.run(command.listener.hear_seven())", true),
+            ("listener.heard({ count = 1 })", true),
+            ("canopy.run(command.listener.heard({ count = 1 }))", true),
+            ("all_hidden.quiet()", true),
+            ("canopy.run(command.all_hidden.quiet())", true),
+        ] {
+            let source = format!("--!strict\n{call}");
+            let checked = harness.canopy.check_script("hidden.luau", &source)?;
+            assert_eq!(checked.has_errors(), refused, "{call}: {checked:?}");
+            assert_eq!(harness.canopy.eval_script(&source).is_err(), refused);
+        }
+        harness.with_root_widget::<Listener, _>(|listener| assert_eq!(listener.heard, 0));
         Ok(())
     }
 
