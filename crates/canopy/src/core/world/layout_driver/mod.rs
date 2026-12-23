@@ -736,10 +736,11 @@ impl<'a> LayoutPass<'a> {
     /// available width, takes no offset.
     fn natural_offset(&mut self, child: NodeId, available: Size) -> Result<u32> {
         let layout = self.node_layout_snapshot(child)?.0;
-        let constraints = MeasureConstraints::new(
-            Constraint::Unbounded,
-            Constraint::Exact(available.h.saturating_sub(layout.padding.vertical())),
-        );
+        let constraints = MeasureConstraints {
+            width: Constraint::Unbounded,
+            height: Constraint::Exact(available.h.saturating_sub(layout.padding.vertical())),
+            glyphs: self.core.glyphs,
+        };
         let content = self.measure_content(child, layout, constraints, available)?;
         if content.w == 0 {
             return Ok(0);

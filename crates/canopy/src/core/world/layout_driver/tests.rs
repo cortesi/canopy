@@ -1240,3 +1240,31 @@ fn center_natural_starts_a_child_where_its_natural_width_centers() -> Result<()>
     }
     Ok(())
 }
+
+/// A widget whose width depends on its symbols measures its natural width with
+/// the symbols that it renders.
+#[test]
+fn a_natural_width_reads_the_terminal_glyphs() -> Result<()> {
+    let mut core = Core::new();
+    core.glyphs = Glyphs::Blocks;
+    assert_ne!(core.glyphs, Glyphs::default());
+    let parent = wrap_node(&mut core)?;
+    let (widget, calls) = TestWidget::new(|c| {
+        let natural = if c.glyphs == Glyphs::Blocks { 20 } else { 10 };
+        c.clamp(Size::new(c.width.limit().unwrap_or(natural), 1))
+    });
+    let child = core.create_detached(widget)?;
+    core.set_layout_override(child, LayoutOverride::fill())?;
+    core.set_children(parent, vec![child])?;
+    attach_root_child(&mut core, parent)?;
+    core.set_layout_of(parent, Layout::fill().center_natural(true))?;
+    core.update_layout(Size::new(40, 5))?;
+    let rect = core.nodes[child].rect;
+    assert_eq!((rect.tl.x, rect.w), (10, 30));
+    let calls = calls.lock().unwrap();
+    assert!(
+        calls.iter().all(|c| c.glyphs == Glyphs::Blocks),
+        "{calls:?}"
+    );
+    Ok(())
+}
