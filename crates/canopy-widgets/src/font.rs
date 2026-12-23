@@ -1,6 +1,7 @@
 use std::{
     cmp::{max, min},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    mem,
     sync::Arc,
 };
 
@@ -145,8 +146,12 @@ pub struct FontRenderer {
     font: Font,
     /// Fallback glyph for missing characters.
     fallback: char,
-    /// Cached glyph rasters.
+    /// Cached glyph rasters. A layout drops those of older sizes, so a banner
+    /// that changes its size many times does not keep them all.
     cache: HashMap<GlyphCacheKey, Arc<Glyph>>,
+    /// Pixel sizes, as bits, that text was placed at since the last layout: by
+    /// the measurements before the next one, and then by the next one itself.
+    sizes: HashSet<u32>,
 }
 
 impl FontRenderer {
@@ -156,6 +161,7 @@ impl FontRenderer {
             font,
             fallback: '?',
             cache: HashMap::new(),
+            sizes: HashSet::new(),
         }
     }
 
@@ -186,6 +192,8 @@ impl FontRenderer {
             width_px: content_width_px,
             height_px: content_height_px,
         } = self.place(&lines, size, effects);
+        let sizes = mem::take(&mut self.sizes);
+        self.cache.retain(|key, _| sizes.contains(&key.px_bits));
 
         let content_width = content_width_px.div_ceil(COVERAGE_SCALE);
         let content_height = content_height_px.div_ceil(COVERAGE_SCALE);
@@ -308,6 +316,7 @@ impl FontRenderer {
 
     /// Place `lines` at a scale of `px`.
     fn place_at(&mut self, lines: &[&str], px: f32, effects: FontEffects) -> Placed {
+        self.sizes.insert(px.to_bits());
         let metrics = self.line_metrics(px);
         let ascent = metrics.ascent.round() as i32;
         let descent = metrics.descent.abs().round() as i32;
@@ -781,6 +790,41 @@ mod tests {
         });
         assert!(top_half);
         assert!(bottom_half);
+    }
+
+    #[test]
+    fn a_layout_keeps_only_the_rasters_of_its_own_sizes() {
+        let mut renderer = FontRenderer::new(test_font());
+        // Measures and lays out at one size, as a banner does, and returns the
+        // rasters that the renderer holds after it.
+        let mut held = |width: u32, height: u32| {
+            let size = Size::new(width, height);
+            let effects = FontEffects::default();
+            renderer.content_size("Hello", Size::new(80, height), effects);
+            renderer.layout(
+                "Hello",
+                size,
+                LayoutOptions::default(),
+                effects,
+                Tier::Blocks,
+            );
+            renderer.cache.clone()
+        };
+        let first = held(24, 8);
+        assert!(!first.is_empty());
+        for height in 1..40 {
+            held(24 + height, height);
+        }
+        let mut again = held(24, 8);
+        assert_eq!(again.len(), first.len(), "the sizes between are gone");
+        assert!(first.keys().all(|key| again.contains_key(key)));
+
+        // The same size again makes no raster, not even for the measurement.
+        for (key, glyph) in held(24, 8) {
+            let kept = again.remove(&key).expect("the same rasters");
+            assert!(Arc::ptr_eq(&kept, &glyph), "{key:?}");
+        }
+        assert!(again.is_empty());
     }
 
     #[test]
