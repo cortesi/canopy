@@ -716,7 +716,7 @@ impl<T: OptionGroup + Send + Sync> Shared<T> {
             };
             let root: &AnyRoot = &*current;
             if let Err(error) = callback(context, root, changes) {
-                failures.push(error.to_string());
+                failures.push(error.message());
             }
         }
     }

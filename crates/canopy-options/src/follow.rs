@@ -321,6 +321,26 @@ mod tests {
     }
 
     #[test]
+    fn an_apply_that_runs_at_once_reports_its_failure_as_a_waiting_one_does() {
+        let store = Store::<Root>::default();
+        let mut harness = harness(&store);
+        shower(&mut harness, |shower| shower.fail = true);
+        harness
+            .canopy
+            .with_root_context(|context| {
+                store
+                    .handle()
+                    .update(context, |root| set(root, HIDDEN, &Value::Bool(true)))
+            })
+            .unwrap();
+        assert_eq!(
+            notices(&harness, NoticeLevel::Error),
+            ["options: apply failed"]
+        );
+        assert!(shower(&mut harness, |shower| shower.hidden));
+    }
+
+    #[test]
     fn a_removed_widget_hears_no_changes() {
         let store = Store::<Root>::default();
         let mut harness = harness(&store);
