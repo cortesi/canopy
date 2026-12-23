@@ -1195,6 +1195,24 @@ fn the_pointer_moves_while_a_prefix_waits() {
 }
 
 #[test]
+fn the_pointer_moves_between_typed_characters() {
+    // Regression: a move of the pointer over the editor split the undo step.
+    let config = EditorConfig::new().with_mode(EditMode::Text);
+    let mut harness = build_harness("", config, 20, 2);
+    harness.key('a').unwrap();
+    harness
+        .mouse(mouse::MouseEvent {
+            button: mouse::Button::None,
+            ..mouse_event(mouse::Action::Moved, 3, 0)
+        })
+        .unwrap();
+    harness.key('b').unwrap();
+    assert_eq!(editor_text(&mut harness), "ab");
+    with_editor(&mut harness, Editor::undo_edit);
+    assert_eq!(editor_text(&mut harness), "");
+}
+
+#[test]
 fn a_paste_or_a_wheel_step_ends_a_waiting_prefix() {
     let paste = Event::Paste("x".into());
     let wheel = Event::Mouse(mouse::MouseEvent {

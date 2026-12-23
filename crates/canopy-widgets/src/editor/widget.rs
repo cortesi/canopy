@@ -1051,11 +1051,20 @@ impl Editor {
     /// Handle an event that is not a key in text-entry mode, and return
     /// whether the editor took it.
     ///
-    /// A read-only editor ignores a paste, so the application sees it.
+    /// A read-only editor ignores a paste, so the application sees it. Any
+    /// other event ends the typing, except a pointer that only passes.
     fn handle_text_entry_event(&mut self, event: &Event, ctx: &mut dyn Context) -> bool {
-        let Event::Paste(content) = event else {
-            self.end_entry();
-            return false;
+        use mouse::Action::{Drag, Leave, Moved, Up};
+
+        let content = match event {
+            Event::Paste(content) => content,
+            Event::Mouse(mouse) if matches!(mouse.action, Moved | Leave | Drag | Up) => {
+                return false;
+            }
+            _ => {
+                self.end_entry();
+                return false;
+            }
         };
         if self.config.interaction.read_only() {
             return false;
