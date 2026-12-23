@@ -30,7 +30,8 @@ impl Core {
             .is_some_and(|other| *other != node && self.nodes.contains_key(*other))
         {
             return Err(Error::Invalid(format!(
-                "duplicate identity {key:?} in scope {scope:?}"
+                "duplicate identity {key:?} in the scope of {}",
+                self.node_path_label(scope)
             )));
         }
         self.clear_identity(node)?;
@@ -146,7 +147,13 @@ mod tests {
         core.set_identity(b, b, "field")?;
         let duplicate = core.create_detached(Leaf)?;
         core.attach(a, duplicate)?;
-        assert!(core.set_identity(duplicate, a, "field").is_err());
+        let error = core
+            .set_identity(duplicate, a, "field")
+            .expect_err("one node holds the key");
+        assert_eq!(
+            error.to_string(),
+            "invalid: duplicate identity \"field\" in the scope of /root/leaf"
+        );
         assert!(core.set_identity(child, b, "outside").is_err());
         core.with_tree_edit("wrap", |core| {
             let wrapper = core.create_detached(Leaf)?;
