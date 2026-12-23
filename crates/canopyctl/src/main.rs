@@ -658,10 +658,11 @@ async fn run_command(config: LoadedConfig, args: RunArgs) -> Result<()> {
     }
 
     let status = child.wait().await.context("wait for interactive app")?;
-    if let Some(code) = status.code() {
-        exit(code);
-    }
-    Ok(())
+    // An app that a signal ends has no code to pass on.
+    let Some(code) = status.code() else {
+        bail!("the app ended by {status}");
+    };
+    exit(code)
 }
 
 /// Host the app in a terminal that canopyctl owns and serve its control
@@ -1218,6 +1219,25 @@ mod tests {
         assert!(!socket.exists());
         let name = socket.file_name().expect("a socket file name");
         assert!(name.to_string_lossy().starts_with("cctl-"), "{name:?}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn regression_a_run_that_a_signal_ends_fails() -> Result<()> {
+        let project = tempfile::tempdir()?;
+        let config = LoadedConfig::from_toml("", project.path());
+        let args = RunArgs {
+            fixture: None,
+            pty: None,
+            detach: false,
+            ready_timeout: 1,
+            host_socket: None,
+            command: ["sh", "-c", "kill -KILL $$"].map(str::to_owned).to_vec(),
+        };
+        let error = run_command(config, args)
+            .await
+            .expect_err("the app has no status of its own");
+        assert!(error.to_string().contains("signal: 9"), "{error}");
         Ok(())
     }
 
