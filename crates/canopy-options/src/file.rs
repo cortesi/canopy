@@ -443,13 +443,31 @@ fn write_group<T: OptionGroup>(out: &mut String, group: &Group, path: &str, defa
     }
 }
 
+/// The most symlinks that lead to one file, as on Linux.
+const MAX_LINKS: usize = 40;
+
+/// Return the file that `path` names through its symlinks, which need not
+/// exist.
+fn linked_file(path: &Path) -> PathBuf {
+    let mut file = path.to_path_buf();
+    for _ in 0..MAX_LINKS {
+        let (Ok(target), Some(directory)) = (fs::read_link(&file), file.parent()) else {
+            break;
+        };
+        // A relative target starts at the directory of its link.
+        file = directory.join(target);
+    }
+    file
+}
+
 /// Write `text` to `path` through a temporary file in the same directory,
 /// creating the directory if needed.
 ///
 /// A path that is a symlink writes the file it names, such as one in a
-/// dotfiles repository, and an existing file keeps its permissions.
+/// dotfiles repository, also when that file does not exist yet. An existing
+/// file keeps its permissions.
 pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
-    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let path = linked_file(path);
     let directory = path
         .parent()
         .ok_or_else(|| io::Error::other("an option file needs a directory"))?;
@@ -561,6 +579,22 @@ mod tests {
         assert_eq!(fs::read_to_string(&target).unwrap(), "a = 1\n");
         let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o644);
+    }
+
+    #[test]
+    fn regression_a_write_through_a_symlink_makes_the_file_that_it_names() {
+        let root = tempfile::tempdir().unwrap();
+        let link = root.path().join("options.toml");
+        symlink("dotfiles/options.toml", &link).unwrap();
+        write_atomic(&link, "a = 1\n").unwrap();
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        let target = root.path().join("dotfiles").join("options.toml");
+        assert_eq!(fs::read_to_string(target).unwrap(), "a = 1\n");
     }
 
     #[test]
