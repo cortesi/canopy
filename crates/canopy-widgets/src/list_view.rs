@@ -87,8 +87,9 @@ pub trait Selectable: Widget {
 /// items holds it itself, so the keys that are bound on its path still work,
 /// and the first item that arrives takes it. A list that does not have the
 /// focus takes none when its items change or when its selection moves, so a
-/// host can move the selection from elsewhere, and also under a modal. A click
-/// on a row gives the list the focus.
+/// host can move the selection from elsewhere, and also under a modal. When the
+/// modal closes and gives the focus back to the list, the item that is selected
+/// then gets it. A click on a row gives the list the focus.
 ///
 /// This holds also for items that refuse the focus. The empty list takes it,
 /// so a key on its path, such as one that adds an item, works. Once such an
@@ -524,8 +525,8 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
 
         self.selected = Some(self.items.keys()[index].clone());
         debug_assert!(self.selection_invariant_holds());
-        if old_id != Some(new_id) && ctx.is_on_focus_path(ctx.node_id()) {
-            self.focus_selected(ctx)?;
+        if old_id != Some(new_id) {
+            self.keep_focus_on_selected(ctx)?;
         }
         Ok(())
     }
@@ -550,9 +551,7 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
     /// The index is clamped to the last item. An empty list is a no-op.
     fn select_and_reveal(&mut self, c: &mut dyn Context, index: usize) -> Result<()> {
         self.select(c, index)?;
-        if c.is_on_focus_path(c.node_id()) {
-            self.focus_selected(c)?;
-        }
+        self.keep_focus_on_selected(c)?;
         if let Some(item) = self.selected_item() {
             c.reveal_node(item, RevealAlign::Nearest)?;
         }
@@ -660,6 +659,17 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
             }
             _ => Ok(false),
         }
+    }
+
+    /// Give the selected item the focus that the list has. Under a modal that
+    /// gives the focus back to the list, the item gets it as the modal closes.
+    fn keep_focus_on_selected(&self, c: &mut dyn Context) -> Result<()> {
+        if let Some(item) = self.selected_item()
+            && c.keeps_focus(c.node_id())
+        {
+            c.focus_when_admitted(item)?;
+        }
+        Ok(())
     }
 
     /// Set focus on the currently selected item.
@@ -2286,20 +2296,33 @@ mod tests {
     }
 
     #[test]
-    fn a_movement_under_a_modal_moves_the_selection_and_no_focus() -> Result<()> {
-        let (mut harness, _, list) = beside_a_list()?;
+    fn a_movement_under_a_modal_moves_the_focus_as_the_modal_closes() -> Result<()> {
+        let (mut harness, beside, list) = beside_a_list()?;
         let rows = append_rows(&mut harness, list, 3)?;
         let modal = harness.canopy.with_root_context(|ctx| {
-            ctx.set_focus(rows[0])?;
             let modal: NodeId = ctx.add_child(ctx.node_id(), Row::new())?.into();
             ctx.set_hidden(modal, true)?;
-            ctx.open_modal(ModalOptions::new(ctx.node_id(), modal, modal))?;
             Ok(modal)
         })?;
-        for (name, step, index) in MOVES {
-            let focus = focus_after(&mut harness, list, step)?;
-            assert_eq!(focus, Some(modal), "{name}");
-            assert_eq!(selected(&mut harness, list), Some(index), "{name}");
+        for (holder, in_list) in [(beside, false), (rows[2], true)] {
+            harness
+                .canopy
+                .with_root_context(|ctx| ctx.set_focus(holder).map(drop))?;
+            for (name, step, index) in MOVES {
+                let token = harness.canopy.with_root_context(|ctx| {
+                    ctx.open_modal(ModalOptions::new(ctx.node_id(), modal, modal))
+                })?;
+                let focus = focus_after(&mut harness, list, step)?;
+                assert_eq!(focus, Some(modal), "{name}");
+                assert_eq!(selected(&mut harness, list), Some(index), "{name}");
+                harness
+                    .canopy
+                    .with_root_context(|ctx| ctx.close_modal(token))?;
+                harness.render()?;
+                // Regression: the row that was selected before got it back.
+                let expected = if in_list { rows[index] } else { beside };
+                assert_eq!(focused_row(&harness), Some(expected), "{name}");
+            }
         }
         Ok(())
     }
