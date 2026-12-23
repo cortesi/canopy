@@ -13,7 +13,7 @@ use canopy::{
 use super::widget::{Editor, prompt_text};
 use crate::{
     paste_line,
-    text_buffer::{Selection, TextBuffer, TextPosition, TextRange},
+    text_buffer::{LineChange, Selection, TextBuffer, TextPosition, TextRange},
     view_search,
 };
 
@@ -70,6 +70,9 @@ pub struct SearchState {
     current: Option<usize>,
     /// Buffer revision that matches were computed for.
     revision: u64,
+    /// Whether the matches include those of a replace that asks, which a
+    /// search of the whole text can miss. The next edit searches it all.
+    asked: bool,
     /// Where the match that was current started, once a new text dropped it.
     /// The next search takes it.
     place: Option<TextPosition>,
@@ -85,6 +88,7 @@ impl SearchState {
             matches: Vec::new(),
             current: None,
             revision: 0,
+            asked: false,
             place: None,
             error: None,
         }
@@ -174,10 +178,15 @@ impl SearchState {
             &self.source,
             Source::Query { text, ignore_case: false, .. } if text == query
         );
-        if !searched || self.revision != buffer.revision() || !self.matches.ends_with(asked) {
+        if searched {
+            self.update(buffer);
+        } else {
             self.set_query(buffer, query, SearchDirection::Forward);
+        }
+        if !self.matches.ends_with(asked) {
             self.matches.retain(|range| range.end <= first.start);
             self.matches.extend(asked);
+            self.asked = true;
         }
         self.set_current(Some(self.matches.len() - asked.len() + index));
     }
@@ -274,7 +283,11 @@ impl SearchState {
             Source::Installed => *self = Self::new(),
             Source::Query { .. } => {
                 let current = self.current_match();
-                self.recompute(buffer);
+                let change = buffer.change_since(self.revision);
+                match change.filter(|_| !self.asked) {
+                    Some(change) => self.search_change(buffer, change),
+                    None => self.recompute(buffer),
+                }
                 self.current = current.and_then(|range| self.first_at_or_after(range.start));
             }
         }
@@ -343,6 +356,38 @@ impl SearchState {
             self.matches = find_matches_in(buffer, text, TextPosition::new(0, 0), *ignore_case);
         }
         self.revision = buffer.revision();
+        self.asked = false;
+    }
+
+    /// Search only the lines of one edit again, so that a key in a large text
+    /// does not wait for a search of it all. The matches before those lines
+    /// stay, and the matches after them move with their lines.
+    fn search_change(&mut self, buffer: &TextBuffer, change: LineChange) {
+        let Source::Query {
+            text, ignore_case, ..
+        } = &self.source
+        else {
+            return;
+        };
+        let start = change.start_line;
+        let old_end = start + change.old_line_count;
+        let new_end = start + change.new_line_count;
+        let from = TextPosition::new(start, 0);
+        let found = find_matches_between(buffer, text, from, new_end, *ignore_case);
+        let first = self
+            .matches
+            .partition_point(|range| range.start.line < start);
+        let last = self
+            .matches
+            .partition_point(|range| range.start.line < old_end);
+        if new_end != old_end {
+            for range in &mut self.matches[last..] {
+                range.start.line = range.start.line - old_end + new_end;
+                range.end.line = range.end.line - old_end + new_end;
+            }
+        }
+        self.matches.splice(first..last, found);
+        self.revision = buffer.revision();
     }
 }
 
@@ -363,6 +408,18 @@ fn find_matches_in(
     start: TextPosition,
     ignore_case: bool,
 ) -> Vec<TextRange> {
+    find_matches_between(buffer, query, start, buffer.line_count(), ignore_case)
+}
+
+/// Find the matches that [`find_matches_in`] does, up to the line `end`, which
+/// is not searched.
+fn find_matches_between(
+    buffer: &TextBuffer,
+    query: &str,
+    start: TextPosition,
+    end: usize,
+    ignore_case: bool,
+) -> Vec<TextRange> {
     if query.is_empty() || query.contains('\n') {
         return Vec::new();
     }
@@ -375,7 +432,7 @@ fn find_matches_in(
     };
 
     let mut out = Vec::new();
-    for line_idx in start.line..buffer.line_count() {
+    for line_idx in start.line..end {
         let mut line = buffer.line_text(line_idx);
         if ignore_case {
             line.make_ascii_lowercase();
@@ -725,6 +782,8 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     #[test]
@@ -842,6 +901,61 @@ mod tests {
         buffer.insert_text("x ");
         state.update(&buffer);
         assert_eq!(state.current_index(), Some(1));
+    }
+
+    #[test]
+    fn an_edit_searches_the_whole_text_after_a_question() {
+        // The search finds the first two characters of `aaa`, and a replace
+        // that goes on from the second character asks about the last two.
+        let mut buffer = TextBuffer::new("aaa\naa");
+        let mut state = SearchState::new();
+        state.set_query(&buffer, "aa", SearchDirection::Forward);
+        let asked = find_matches_in(&buffer, "aa", TextPosition::new(0, 1), false);
+        state.ask(&buffer, "aa", &asked, 0);
+        assert_eq!(state.matches(), asked);
+        buffer.set_cursor(TextPosition::new(1, 0));
+        buffer.insert_text("x");
+        state.update(&buffer);
+        assert_eq!(state.matches(), find_matches(&buffer, "aa"));
+    }
+
+    proptest! {
+        #[test]
+        fn an_edit_leaves_the_matches_that_a_new_search_finds(
+            text in "[aAb\n\r\u{301}]{0,24}",
+            edits in prop::collection::vec(
+                (0usize..6, 0usize..8, 0usize..6, 0usize..8, "[aAb\n]{0,4}", 0u8..6),
+                1..8,
+            ),
+            query in "[aA]{1,2}",
+        ) {
+            let mut buffer = TextBuffer::new(text);
+            let mut state = SearchState::new();
+            state.set_smart_query(&buffer, query.clone(), TextPosition::new(1, 0));
+            for (line, column, end_line, end_column, insert, then) in edits {
+                buffer.set_selection(Selection::new(
+                    TextPosition::new(line, column),
+                    TextPosition::new(end_line, end_column),
+                ));
+                buffer.insert_text(&insert);
+                match then {
+                    0 => {
+                        buffer.undo();
+                    }
+                    // Two edits come before the next search.
+                    1 => continue,
+                    _ => {}
+                }
+                let place = state.current_match().map(|range| range.start);
+                state.update(&buffer);
+                let mut fresh = SearchState::new();
+                fresh.set_smart_query(&buffer, query.clone(), place.unwrap_or(TextPosition::new(0, 0)));
+                prop_assert_eq!(state.matches(), fresh.matches());
+                if place.is_some() {
+                    prop_assert_eq!(state.current_index(), fresh.current_index());
+                }
+            }
+        }
     }
 
     #[test]

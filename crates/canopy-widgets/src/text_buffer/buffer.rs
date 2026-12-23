@@ -46,6 +46,9 @@ pub struct TextBuffer {
     revision: u64,
     /// Latest line change since the last sync.
     pending_change: PendingChange,
+    /// The line change that led to the current revision, or `None` when no
+    /// single edit did.
+    last_change: Option<LineChange>,
     /// Undo history.
     undo: Vec<Transaction>,
     /// Redo history.
@@ -68,6 +71,7 @@ impl TextBuffer {
             selection,
             revision: 0,
             pending_change: PendingChange::None,
+            last_change: None,
             undo: Vec::new(),
             redo: Vec::new(),
             transaction: None,
@@ -83,6 +87,7 @@ impl TextBuffer {
     /// revision becomes one past `previous`.
     pub(crate) fn follow_revision(&mut self, previous: u64) {
         self.revision = previous.saturating_add(1);
+        self.last_change = None;
     }
 
     /// Estimate retained rope text and tree storage for worker preparation.
@@ -178,6 +183,13 @@ impl TextBuffer {
             PendingChange::One(change) => Some(change),
             PendingChange::None | PendingChange::Dirty => None,
         }
+    }
+
+    /// Return the line change that led from `revision` to the current text,
+    /// when exactly one edit did. An undo or a redo names no change.
+    pub(crate) fn change_since(&self, revision: u64) -> Option<LineChange> {
+        self.last_change
+            .filter(|_| revision.checked_add(1) == Some(self.revision))
     }
 
     /// Begin a grouped transaction.
@@ -456,6 +468,7 @@ impl TextBuffer {
             old_line_count,
             new_line_count,
         };
+        self.last_change = Some(change);
         self.pending_change = match self.pending_change {
             PendingChange::None => PendingChange::One(change),
             PendingChange::One(_) | PendingChange::Dirty => PendingChange::Dirty,
@@ -475,6 +488,7 @@ impl TextBuffer {
         self.rope.insert(start_char, insert_text);
         self.revision = self.revision.saturating_add(1);
         self.pending_change = PendingChange::Dirty;
+        self.last_change = None;
     }
 }
 
