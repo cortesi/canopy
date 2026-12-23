@@ -2164,9 +2164,12 @@ fn prepare_code(
     }
 }
 
-/// Card lines without terminators, with their byte offsets.
+/// Card lines without terminators, with their byte offsets. A text of more
+/// lines than a layout holds gives one line past the limit, which marks the
+/// layout as cut.
 fn card_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    text.split_inclusive('\n').scan(0, |offset, raw| {
+    let lines = text.split_inclusive('\n').take(MAX_PREPARED_ROWS + 1);
+    lines.scan(0, |offset, raw| {
         let start = *offset;
         *offset += raw.len();
         let line = raw.strip_suffix('\n').unwrap_or(raw);

@@ -1095,6 +1095,16 @@ fn a_reading_offset_finds_the_first_row_that_shows_past_it() {
 }
 
 #[test]
+fn a_card_prepares_no_rows_past_the_layout_limit() {
+    let code = "\n".repeat(2 * MAX_PREPARED_ROWS);
+    assert_eq!(card_lines(&code).count(), MAX_PREPARED_ROWS + 1);
+    let p = prepared(&format!("```\n{code}```\n"), 40);
+    assert!(p.truncated);
+    assert_eq!(p.height() as usize, MAX_PREPARED_ROWS);
+    assert_eq!(row_text(&p, p.height() - 1), "Layout limit; inspect source");
+}
+
+#[test]
 fn the_source_of_a_card_starts_after_its_fence_line() {
     let text = "```rust\nrust\n```\n";
     let p = prepared(text, 30);
