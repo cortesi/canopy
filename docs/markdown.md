@@ -296,11 +296,13 @@ view that it switches to by itself.
 
 When the matches of a new query publish in Rendered, the first match at or below
 the top of the view becomes current, and the reader centres it, unless the
-reader has moved or follows its tail since the query. With `Keep::Place`, a new
-query does not move the reader, and the match that was current stays current, or
-the next one does. A position that a host restores before the matches publish
-wins over the reveal. The first match still becomes current when both wait for a
-new text.
+reader has moved or follows its tail since the query. A complete text without a
+match ends the search for the first match, so the reader does not move when a
+later text has one. While a text still arrives, the reader moves to the first
+match that arrives. With `Keep::Place`, a new query does not move the reader,
+and the match that was current stays current, or the next one does. A position
+that a host restores before the matches publish wins over the reveal. The first
+match still becomes current when both wait for a new text.
 
 The current match paints apart from the others, and the scrollbar
 marks every row that holds a match. A match in a code line or a table cell

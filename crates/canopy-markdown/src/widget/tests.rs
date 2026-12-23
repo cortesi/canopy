@@ -529,6 +529,12 @@ fn a_scroll_on_the_scrollbar_cancels_the_search_reveal() {
         .unwrap();
 }
 
+/// A change of a text to the one that it takes, by its name.
+type Step = (
+    &'static str,
+    fn(&mut Markdown, &mut dyn Context, &str) -> Result<()>,
+);
+
 /// The ways that the view of a reader moves by a scroll.
 #[derive(Clone, Copy, Debug)]
 enum Way {
@@ -966,6 +972,76 @@ fn search_without_matches_keeps_follow_and_saved_anchors() {
             Ok(())
         })
         .unwrap();
+}
+
+#[test]
+fn a_search_without_matches_moves_to_no_match_of_a_later_text() {
+    let text = format!("{}The end.\n", "Filler paragraph.\n\n".repeat(40));
+    let changes: [Step; 3] = [
+        ("an edit", |reader, ctx, text| {
+            // The cursor goes to the start of an edit, so this one starts at
+            // the top.
+            let (epoch, end) = (reader.epoch(), reader.accepted_source().len());
+            reader.apply_edit(ctx, epoch, 0, end, text.to_owned())
+        }),
+        ("a text at its place", |reader, ctx, text| {
+            let input = DocumentInput::Complete(text.to_owned());
+            reader.replace(ctx, input, Keep::Place).map(drop)
+        }),
+        ("another text", |reader, ctx, text| {
+            let input = DocumentInput::Complete(text.to_owned());
+            reader.replace(ctx, input, Keep::Nothing).map(drop)
+        }),
+    ];
+    let later = format!("{text}\nneedle\n");
+    for receiving in [false, true] {
+        for (name, change) in changes {
+            let (mut harness, manual) = fixture(&text, ViewType::Rendered, receiving);
+            settle(&mut harness, &manual);
+            reader(&mut harness, |reader, ctx| {
+                reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
+            });
+            settle(&mut harness, &manual);
+            if receiving {
+                reader(&mut harness, |reader, ctx| {
+                    reader.finish(ctx, FinishOutcome::Completed).map(drop)
+                });
+                settle(&mut harness, &manual);
+            }
+            reader(&mut harness, |reader, ctx| change(reader, ctx, &later));
+            settle(&mut harness, &manual);
+            reader(&mut harness, |reader, ctx| {
+                assert_eq!(
+                    (reader.search_matches(), reader.search_position()),
+                    (1, 0),
+                    "{name}, receiving: {receiving}"
+                );
+                assert_eq!(reader.view_offset(ctx), 0, "{name}, receiving: {receiving}");
+                Ok(())
+            });
+        }
+    }
+}
+
+#[test]
+fn a_search_of_an_arriving_text_reveals_the_first_match_that_arrives() {
+    let text = "Filler paragraph.\n\n".repeat(40);
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, true);
+    settle(&mut harness, &manual);
+    reader(&mut harness, |reader, ctx| {
+        reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
+    });
+    settle(&mut harness, &manual);
+    reader(&mut harness, |reader, ctx| {
+        assert_eq!((reader.search_matches(), reader.view_offset(ctx)), (0, 0));
+        reader.append(ctx, "needle\n\nmore\n\n").map(drop)
+    });
+    settle(&mut harness, &manual);
+    reader(&mut harness, |reader, ctx| {
+        assert_eq!((reader.search_matches(), reader.search_position()), (1, 1));
+        assert!(reader.view_offset(ctx) > 0);
+        Ok(())
+    });
 }
 
 #[test]

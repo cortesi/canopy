@@ -2505,8 +2505,9 @@ impl Markdown {
             .get(self.matches.rendered_current()?)
     }
     /// Make the first Rendered match at or below the top of the view current
-    /// and reveal it, once for each new query. Reader input since the query,
-    /// or a followed tail, leaves the reader where it is.
+    /// and reveal it, once for each new query. Reader input since the query, a
+    /// followed tail, or a complete text without a match ends the wait for it,
+    /// and leaves the reader where it is.
     fn reveal_first_match(&mut self, ctx: &mut dyn Context) -> Result<()> {
         if self.follow_state() == Follow::Following {
             self.shared.borrow_mut().search_reveal = false;
@@ -2518,12 +2519,11 @@ impl Markdown {
             .and_then(|nodes| ctx.view_of(nodes.rendered))
             .map_or(0, |view| view.scroll.y);
         let first = {
-            let state = self.shared.borrow();
+            let mut state = self.shared.borrow_mut();
+            let state = &mut *state;
             if !state.search_reveal {
                 return Ok(());
             }
-            // A publication without matches, as of a document still
-            // arriving, leaves the reveal for the matches to come.
             let Some(p) = state.presentation.as_ref() else {
                 return Ok(());
             };
@@ -2532,16 +2532,16 @@ impl Markdown {
                 .search
                 .iter()
                 .map(|range| p.row_for_unit(range.start.unit_id, range.start.offset));
-            let Some(first) = view_search::first_at_or_below(rows, top) else {
+            let first = view_search::first_at_or_below(rows, top);
+            // Without a match, only the rest of a text that still arrives can
+            // hold the first one. A later text is no part of the search.
+            state.search_reveal = first.is_none() && !p.document.source.lifecycle.is_complete();
+            let Some(first) = first else {
                 return Ok(());
             };
+            state.navigation += 1;
             first
         };
-        {
-            let mut state = self.shared.borrow_mut();
-            state.search_reveal = false;
-            state.navigation += 1;
-        }
         self.reveal_rendered_match(ctx, first)
     }
     /// Make the Rendered match at `place` current, without a reveal, as
@@ -3380,7 +3380,9 @@ impl Searchable for Markdown {
     /// - With [`Keep::Nothing`] in Rendered, the first match becomes current
     ///   and the reader reveals it once the matches publish. Reader navigation
     ///   before then, or a followed tail, leaves the reader where it is, and no
-    ///   match current.
+    ///   match current. So does a text without a match, also when a later text
+    ///   has one. While a text still arrives, the reader waits for its first
+    ///   match.
     /// - With [`Keep::Place`], the query that the reader holds changes nothing,
     ///   as the reader searches by itself.
     /// - Source keeps no place and does not move, so no match is current until

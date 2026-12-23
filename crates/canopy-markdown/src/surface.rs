@@ -59,7 +59,8 @@ pub struct SurfaceState {
     /// Prepared canvas rectangle for the next local reveal request.
     pub reveal: Option<Rect>,
     /// Whether a new query waits to reveal its first match once its matches
-    /// publish. Reader input clears it.
+    /// publish. Reader input clears it, and so do the matches of a complete
+    /// text.
     pub search_reveal: bool,
     /// The mode that `Esc` returns to: Scroll, or Interact for a view that
     /// rests in the block cursor.
