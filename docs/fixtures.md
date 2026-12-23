@@ -56,7 +56,7 @@ coverage.
 | Fixture | State | Covered Workflows |
 | --- | --- | --- |
 | `empty` | Fresh store with no todo items. | Add an item through the prompt and verify the list updates. |
-| `with_items` | Store seeded with representative todo items. | Navigate the list and delete an item. |
+| `with_items` | Store seeded with representative todo items. | Navigate the list and delete an item; change the order and the wrapping through the options, and open their panel; find and run a command in the palette. |
 | `modal_open` | Store seeded with items, and the prompt for a new item open and empty. | Verify the prompt is visible and its field has focus. |
 
 Root-level smoke scripts run without a fixture:

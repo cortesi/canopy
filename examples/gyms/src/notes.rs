@@ -20,7 +20,8 @@ const RELEASES: [&str; 3] = [
 const KEYS: &str = "Press **n** for the next note. The frames take the height of their texts, and the \
                     page scrolls when they do not fit.\n\n```luau\nlocal note = canopy.find_node(\"**/markdown_text\")\n```";
 
-/// The gym's bindings: the next note, and the keys that scroll the page.
+/// The gym's own binding, for the next note. `TEXT_SCROLL_BINDINGS` holds the
+/// keys that scroll the page.
 const BINDINGS: &str = r#"
 canopy.keymap({
     path = "notes_gym",

@@ -468,7 +468,7 @@ struct LuauState {
     phase: HostPhase,
     /// Whether a top-level async eval is currently driving the retained VM.
     active_eval: bool,
-    /// Deferred hooks to execute after the first live render.
+    /// Hooks to run once, between the layout and the paint of the next frame.
     on_start_hooks: Vec<LuauFunctionId>,
     /// Injected abort failures, and a count of aborts that released VM work.
     #[cfg(test)]

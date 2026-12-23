@@ -1196,11 +1196,12 @@ as an injected `Event` or `MouseEvent` parameter.
 A declarative binding whose command reports itself disabled consumes its input
 without running it. The route stops there rather than offering the input to an
 ancestor, so a control the user saw as unavailable cannot be acted on in its
-place. Help lists such a binding with the reason the command gives.
-Availability is read inside the event scope at dispatch, not taken from the last
-rendered frame, and the route trace records the reason. An invoked command's own
-failure, or an opaque script callback's, consumes the input and becomes a
-notice, unless it is fatal; see [Notices](#notices).
+place. Help and the command palette leave such a binding out, and
+`canopy.available_bindings()` reports the reason in the `availability` of the
+binding. Availability is read inside the event scope at dispatch, not taken from
+the last rendered frame, and the route trace records the reason. An invoked
+command's own failure, or an opaque script callback's, consumes the input and
+becomes a notice, unless it is fatal; see [Notices](#notices).
 
 Widget activation is a command like any other. `Button::activate` posts the
 action of the button, and `button.default_bindings()` binds unmodified

@@ -690,7 +690,10 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
     },
     BaseFunction {
         name: "on_start",
-        docs: Some("Register a callback that runs after the first live render."),
+        docs: Some(
+            "Register a callback that runs once, after the layout of the next frame and before \
+             the frame is painted and published.",
+        ),
         signature: || {
             FunctionSignature::new().param(("handler", Type::func(FunctionSignature::new())))
         },
@@ -2435,7 +2438,8 @@ fn host_api<'s>(
     )))
 }
 
-/// `canopy.on_start`: register a callback to run after the first render.
+/// `canopy.on_start`: register a callback to run once, between the layout and
+/// the painting of the next frame.
 fn host_on_start<'s>(
     scope: &Scope<'s>,
     args: MultiValue<'s>,

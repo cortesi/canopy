@@ -117,7 +117,7 @@ when its keys match parameter names.
 command, or nil when the command returns nothing:
 
 - With a node, exactly that node runs the command, also when it is hidden. A
-  node that is gone is an error of the kind `invalid_node`, and a node that does
+  node that is gone is an error of the kind `node_invalid`, and a node that does
   not own the command is one of the kind `wrong_owner`. `canopy.run` never
   searches for another node.
 - With `"focus"`, the search starts at the node that has the focus when the call
