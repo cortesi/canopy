@@ -6608,8 +6608,14 @@ pub mod text {
     /// grapheme segmentation.
     pub fn printable_ascii(s: &str) -> bool;
 
-    /// Slice a string by display columns, returning the substring and its width.
-    pub fn slice_by_columns(s: &str, start: usize, max: usize) -> (&str, usize);
+    /// Return what a window of `max` display columns shows of `s`, from column
+    /// `start` on, and the columns that it takes.
+    ///
+    /// A wide character that the start of the window cuts leaves its visible
+    /// column blank, so the text after it keeps its column. One that the end of
+    /// the window cuts is left out, so the result can be a column narrower than
+    /// the window.
+    pub fn slice_by_columns(s: &str, start: usize, max: usize) -> (Cow<'_, str>, usize);
 
     /// Return the kept head and the marker that shorten `s` to `budget` display
     /// columns by dropping its tail.

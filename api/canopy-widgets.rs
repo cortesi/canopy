@@ -1756,9 +1756,9 @@ impl Editor {
     /// Return the cursor position.
     pub fn cursor(&self) -> TextPosition;
 
-    /// End an unfinished pointer gesture, retaining its selected text.
-    /// The host that owns pointer capture must release it separately.
-    pub fn end_selection_drag(&mut self);
+    /// End an unfinished pointer gesture, retaining its selected text, and
+    /// release the pointer, which the editor captured at the press.
+    pub fn end_selection_drag(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Insert `text` at the cursor, as a paste does. A vi editor takes the
     /// text only in insert mode, and a read-only editor never takes it.
@@ -1769,7 +1769,8 @@ impl Editor {
     pub fn marks(&self) -> &[TextRange];
 
     /// Move the cursor. The typing before the move commits as one undo
-    /// step, and a vi insert repeats only the typing after it.
+    /// step, and a vi insert repeats only the typing after it. In vi visual
+    /// mode, the anchor stays, as when a key moves the cursor.
     /// @param dir The direction to move the cursor.
     pub fn move_cursor(&mut self, ctx: &mut dyn Context, dir: FocusDirection);
 
@@ -1892,7 +1893,8 @@ impl Editor {
     /// Move the cursor to `position`, and scroll it into view. A position
     /// past the end of its line or of the text clamps to that end. The
     /// typing before the move commits as one undo step, and a vi insert
-    /// repeats only the typing after it.
+    /// repeats only the typing after it. In vi visual mode, the anchor stays,
+    /// so the call moves the free end of the selection.
     pub fn set_cursor(&mut self, ctx: &mut dyn Context, position: TextPosition);
 
     /// Install already prepared highlighting without a whole-source render
@@ -2799,6 +2801,9 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
 
 impl<W: Selectable> List<W, AutoKey> {
     /// Append a widget with a fresh automatic key.
+    ///
+    /// Each call passes over every row of the list. A host that adds many rows
+    /// at once gives them keys of its own and calls [`List::reconcile`].
     pub fn append(&mut self, ctx: &mut dyn Context, widget: W)
     -> canopy::error::Result<TypedId<W>>;
 
@@ -3905,7 +3910,9 @@ impl Widget for Scroll {}
 /// A bar with a [target](SearchBar::set_target) searches that view, such as an
 /// [`Editor`](crate::Editor). It runs the query as a
 /// [regular expression](SearchQuery::regex) after each edit, and shows what the
-/// target found. A bar without one runs no search. Its owner runs the query on
+/// target found, or why the query cannot run. Where that reason has no room,
+/// a query that is no valid expression reads `invalid regex`.
+/// A bar without a target runs no search. Its owner runs the query on
 /// what it searches, such as the rows of a list, and says what it found with
 /// [`SearchBar::set_status`].
 ///
@@ -5875,7 +5882,8 @@ pub mod editor {
         /// Focusable and navigable, but read-only.
         View,
         /// Read-only and unfocusable: text embedded for display alone, which
-        /// focus traversal skips.
+        /// focus traversal skips. Such an editor leaves the pointer to its parent,
+        /// so a click neither focuses it nor selects.
         Display,
     }
 
@@ -6861,9 +6869,15 @@ pub mod regex_search {
         const VARIANTS: &'static [Variant] = _;
     }
 
-    /// Why a query cannot run, in one line, such as `unclosed group`.
+    /// Why a query cannot run. It displays as the reason, in one line.
     #[derive(Clone, Debug, Display, Eq, Error, PartialEq)]
-    pub struct SearchError(pub String);
+    pub enum SearchError {
+        /// The text is no valid expression, for a reason such as `unclosed group`.
+        Syntax(String),
+        /// The text is no query that runs, whatever it says, such as one over
+        /// [`QUERY_LIMIT`].
+        Refused(String),
+    }
 
     /// How a query reads its text.
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
