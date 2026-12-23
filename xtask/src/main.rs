@@ -6,6 +6,7 @@ mod cargo_env;
 #[cfg(test)]
 mod docs;
 mod luau_grammar;
+mod smoke;
 mod soak;
 mod unicode_mosaics;
 mod xmark_specs;
@@ -30,11 +31,12 @@ struct Cli {
 /// Supported xtask commands.
 #[derive(Subcommand)]
 enum Task {
-    /// Build the production profile and isolated widget capability profiles.
+    /// Build the production profile, isolated widget capability profiles, and
+    /// the apps that lack a capability.
     FeatureCheck,
     /// Compile every benchmark target without running benchmarks.
     BenchCheck,
-    /// Run all smoke-test integration targets.
+    /// Run every tracked smoke suite through canopyctl.
     Smoke,
     /// Capture the screenshots of the README: each gallery script of the
     /// gyms against its own gym, into `docs/gallery`.
@@ -121,7 +123,7 @@ fn main() -> ExitCode {
     exit_code(match Cli::parse().task {
         Task::FeatureCheck => run_feature_check(&root),
         Task::BenchCheck => run_bench_check(&root),
-        Task::Smoke => run_smoke(&root),
+        Task::Smoke => smoke::run(&root),
         Task::Gallery => run_gallery(&root),
         Task::LuauGrammar { checkout } => luau_grammar::run(&root, &checkout),
         Task::BigText { check } => big_text::run(&root, check),
@@ -140,44 +142,6 @@ fn main() -> ExitCode {
             run_cargo_command(&root, &command)
         }
     })
-}
-
-/// Run the workspace smoke-test workflow.
-fn run_smoke(workspace_root: &Path) -> bool {
-    let suites = match discover_smoke_suites(workspace_root) {
-        Ok(suites) => suites,
-        Err(error) => {
-            eprintln!("{error}");
-            return false;
-        }
-    };
-
-    if suites.is_empty() {
-        eprintln!("No smoke suites found under {}", workspace_root.display());
-        return false;
-    }
-
-    for suite in suites {
-        let label = suite
-            .strip_prefix(workspace_root)
-            .unwrap_or(&suite)
-            .display()
-            .to_string();
-        println!("Suite {label}");
-        // The app starts through `cargo run`, and a cold build of it can
-        // outlast the time that canopyctl waits for its first answer.
-        let built = run_cargo_command(&suite, &["build", "--quiet"]);
-        if !built
-            || !run_cargo_command(
-                &suite,
-                &["run", "--quiet", "-p", "canopyctl", "--", "smoke"],
-            )
-        {
-            return false;
-        }
-    }
-
-    true
 }
 
 /// The gallery of the README: each gallery script of `examples/gyms/gallery`,
@@ -254,7 +218,7 @@ fn workspace_root() -> PathBuf {
 }
 
 /// Build the production profile, then isolated minimum and independent
-/// widget capability profiles.
+/// widget capability profiles, then the apps that lack a capability.
 fn run_feature_check(workspace_root: &Path) -> bool {
     // The production profile omits `--all-targets` and `--all-features` on
     // purpose. Either flag pulls in dev-dependencies, which re-enable the
@@ -295,7 +259,11 @@ fn run_feature_check(workspace_root: &Path) -> bool {
             return false;
         }
     }
-    true
+    // The smoke run builds every app together with the gyms, which enable every
+    // capability, and so hides one that another app lacks. The reader enables
+    // some, and the last two none.
+    run_cargo_command(workspace_root, &["check", "-p", "reader"])
+        && run_cargo_command(workspace_root, &["check", "-p", "hello", "-p", "todo"])
 }
 
 /// Compile every benchmark target without running benchmarks.
@@ -401,27 +369,6 @@ fn run_command(command: &mut Command, label: &str) -> bool {
             false
         }
     }
-}
-
-/// Discover smoke-suite directories from tracked `.canopyctl.toml` files.
-fn discover_smoke_suites(workspace_root: &Path) -> Result<Vec<PathBuf>, String> {
-    let output = Command::new("git")
-        .args(["ls-files", "--", "*.canopyctl.toml"])
-        .current_dir(workspace_root)
-        .output()
-        .map_err(|error| format!("listing tracked smoke suites failed: {error}"))?;
-    if !output.status.success() {
-        return Err("listing tracked smoke suites failed".to_string());
-    }
-    let files = String::from_utf8(output.stdout)
-        .map_err(|error| format!("tracked smoke suite path is not UTF-8: {error}"))?;
-    let mut suites = files
-        .lines()
-        .filter_map(|file| Path::new(file).parent())
-        .map(|suite| workspace_root.join(suite))
-        .collect::<Vec<_>>();
-    suites.sort();
-    Ok(suites)
 }
 
 /// Run a cargo command from the given directory.

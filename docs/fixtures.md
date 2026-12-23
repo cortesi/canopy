@@ -74,8 +74,11 @@ fixture.
 ## Guardrails
 
 `cargo xtask smoke` lists the `.canopyctl.toml` files that Git tracks and runs
-the configured smoke suite of each. Five suites are tracked: those of Hello,
-Todo, and Gyms, and the `markdown-smoke` and `table-smoke` suites of Gyms. New
+the configured smoke suite of each. It first builds canopyctl and every app with
+one Cargo command, then starts the programs of that build, so the
+`[app].headless` command of a suite must be `cargo run -p PACKAGE -- ARGS`. Six
+suites are tracked: those of Hello, Reader, Todo, and Gyms, and the
+`markdown-smoke` and `table-smoke` suites of Gyms. New
 examples should add a `.canopyctl.toml`, at least one root smoke script, and
 fixture-specific scripts for every non-trivial state they register.
 
