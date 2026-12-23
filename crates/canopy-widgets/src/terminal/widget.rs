@@ -295,7 +295,8 @@ pub struct Terminal {
     last_size: TerminalSize,
     /// Cursor the child program shows, cached for rendering.
     cursor: Option<(geom::Point, CursorRequest)>,
-    /// Anchor of the selection drag in progress, in viewport coordinates.
+    /// The cell of the press that a selection drag starts from, in viewport
+    /// coordinates, until the button goes up.
     selection_drag: Option<geom::Point>,
     /// Multi-click tracking state.
     last_click: ClickTracker,
@@ -515,7 +516,12 @@ impl Terminal {
         )
     }
 
-    /// Begin a selection at the provided location, for a click at `now`.
+    /// Handle a press at `location`, for a click at `now`, and return whether
+    /// the terminal took it.
+    ///
+    /// The first click of a run drops the selection and anchors the next one,
+    /// which starts at the first drag. The second and the third click select
+    /// the word and the line.
     fn handle_selection_start(&mut self, location: geom::Point, now: Instant) -> bool {
         let Some(point) = self.selection_point(location) else {
             return false;
@@ -531,8 +537,9 @@ impl Terminal {
                 self.select_line(point)
             }
             _ => {
+                self.clear_selection();
                 self.selection_drag = Some(point);
-                self.set_selection(point, point)
+                true
             }
         }
     }
@@ -1868,6 +1875,50 @@ mod tests {
         })?;
         assert_eq!(app.desktop_log().copied, ["hello".into()]);
         assert!(app.notices().is_empty(), "a selection copy is silent");
+        Ok(())
+    }
+
+    #[test]
+    fn a_plain_click_selects_nothing_and_drops_the_selection() -> Result<()> {
+        let mut app = CanopyBuilder::new().build()?;
+        let (mut terminal, _receiver) = stream_terminal();
+        feed(&terminal, b"hello world");
+        let mut send = |terminal: &mut Terminal, events: &[input::Event]| -> Result<()> {
+            app.with_root_context(|ctx| {
+                for event in events {
+                    assert_eq!(terminal.on_event(event, ctx)?, EventOutcome::Handle);
+                }
+                Ok(())
+            })
+        };
+        let selected = |terminal: &Terminal| terminal.session().and_then(Session::copy_selection);
+
+        // Each press is far from the last one, so no two make a double click.
+        send(&mut terminal, &[left(mouse::Action::Down, 2, 0)])?;
+        assert_eq!(selected(&terminal), None, "the press alone");
+        send(&mut terminal, &[left(mouse::Action::Up, 2, 0)])?;
+        assert_eq!(selected(&terminal), None, "the click");
+        send(
+            &mut terminal,
+            &[
+                left(mouse::Action::Down, 6, 0),
+                left(mouse::Action::Drag, 10, 0),
+                left(mouse::Action::Up, 10, 0),
+            ],
+        )?;
+        assert_eq!(selected(&terminal).as_deref(), Some("world"));
+        send(
+            &mut terminal,
+            &[
+                left(mouse::Action::Down, 1, 0),
+                left(mouse::Action::Up, 1, 0),
+            ],
+        )?;
+        assert_eq!(selected(&terminal), None, "a click elsewhere");
+
+        let copy = key::Ctrl + key::Shift + 'c';
+        app.with_root_context(|ctx| terminal.on_key(copy, ctx))?;
+        assert!(app.desktop_log().copied.is_empty(), "nothing to copy");
         Ok(())
     }
 
