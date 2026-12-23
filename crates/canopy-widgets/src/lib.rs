@@ -142,7 +142,7 @@ pub use image;
 pub use image_view::{
     DecodedImage, ImagePreview, ImageView, ZoomDirection, image_cells, is_svg_path, read_preview,
 };
-pub use input::{CLEAR_INTENT, Input, ValueExposure, register_clear_intent};
+pub use input::{CLEAR_INTENT, Input, ValueExposure, paste_line, register_clear_intent};
 pub use keyed::KeyedChildren;
 pub use label::{ItemLabel, ItemVisibility};
 pub use list_view::{List, Selectable};

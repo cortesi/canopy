@@ -1,7 +1,10 @@
 use canopy::{
     desktop::Clip,
     geom::{PointI32, Size},
-    input::key::{self, Key},
+    input::{
+        Event,
+        key::{self, Key},
+    },
     runtime::TurnInput,
     testing::harness::{Harness, HarnessBuilder},
 };
@@ -650,6 +653,24 @@ fn an_open_prompt_takes_the_keys_that_are_bound_to_the_table() -> Result<()> {
         (10, 1),
         "the closed prompt frees the keys"
     );
+    Ok(())
+}
+#[test]
+fn an_open_prompt_takes_a_paste() -> Result<()> {
+    // Regression: the prompt read keys alone.
+    let paste = |h: &mut Harness, text: &str| {
+        let paste = Event::Paste(text.into());
+        h.canopy.turn(TurnInput::Events(vec![paste])).map(drop)
+    };
+    let mut h = harness(12, 40, 6)?;
+    paste(&mut h, "G")?;
+    assert_eq!(state(&mut h)?.0, (0, 0), "a closed prompt takes none");
+    h.key(':')?;
+    paste(&mut h, "row 10,\n2\n")?;
+    h.render()?;
+    assert!(h.tbuf().contains_text("Go to row,column:  10, 2"));
+    h.key(KeyCode::Enter)?;
+    assert_eq!(state(&mut h)?.0, (9, 1));
     Ok(())
 }
 #[test]

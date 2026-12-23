@@ -296,7 +296,8 @@ The keys of the panel are in the framework groups `options.panel` and
 the key that reverts an option. The letter that a row shows is its accelerator,
 and is no binding. It acts on its row also when a key of the panel has the same
 letter, and that key then does nothing in the level. In an edit, a character is
-text, whatever is bound to it.
+text, whatever is bound to it. An edit also takes a paste, as one line. Outside
+an edit, a paste does nothing.
 
 A click on a row of the panel selects it, and a click on the selected row does
 what Enter does. A click on a row during an edit ends the edit as Enter does,

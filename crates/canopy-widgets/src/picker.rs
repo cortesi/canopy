@@ -38,7 +38,7 @@ use canopy::{
 use crate::{
     CLEAR_INTENT, Container, Dialog, ItemLabel, ItemVisibility,
     frame::Frame,
-    input::{Input, register_clear_intent},
+    input::{Input, paste_line, register_clear_intent},
     label,
     rows::{Press, Row, Rows},
 };
@@ -1239,11 +1239,7 @@ where
             }
             Event::Paste(pasted) if self.filter.editing() => {
                 let mut text = self.filter.text().to_string();
-                // Line breaks and tabs stay between the words, as spaces.
-                text.extend(pasted.chars().filter_map(|character| match character {
-                    '\n' | '\r' | '\t' => Some(' '),
-                    character => (!character.is_control()).then_some(character),
-                }));
+                text.push_str(&paste_line(pasted).replace('\t', " "));
                 self.set_filter(context, text)?;
                 Ok(EventOutcome::Handle)
             }
@@ -2399,7 +2395,7 @@ mod tests {
     fn a_pasted_filter_keeps_its_words_apart() -> Result<()> {
         let mut harness = picker(&["/tmp/alpha", "/tmp/beta"], 40, 12)?;
         on_list(&mut harness, PickerList::start_filter)?;
-        let paste = Event::Paste("tmp\nbe\tta\u{7}".into());
+        let paste = Event::Paste("tmp\r\nbe\tta\u{7}".into());
         harness.canopy.turn(TurnInput::Events(vec![paste]))?;
         harness.render()?;
         assert_eq!(from_list(&mut harness, PickerList::filter), "tmp be ta");

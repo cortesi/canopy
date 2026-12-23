@@ -4684,8 +4684,8 @@ impl !Sync for TableReader {}
 /// cursor. Its keys are bindings, which a host takes with
 /// `nav.default_bindings()` for the moves that every widget shares and
 /// `table_view.default_bindings()` for the table's own keys, or replaces with
-/// its own. The view reads keys only while its coordinate prompt is open: the
-/// prompt then takes every key but the Ctrl and Alt chords.
+/// its own. The view reads keys and pastes only while its coordinate prompt is
+/// open: the prompt then takes every key but the Ctrl and Alt chords.
 ///
 /// A host that acts on a cell sets [`TableView::with_on_activate`]. Enter in
 /// those bindings then activates the cell under the cursor. Without an
@@ -5314,6 +5314,14 @@ pub fn is_svg_path(path: &Path) -> bool;
 /// those columns mark that pane. A node outside `Columns` has the keys while
 /// focus is within it.
 pub fn pane_has_keys(ctx: &dyn ViewContext, node: impl Into<NodeId>, keys: &PaneKeys) -> bool;
+
+/// Return `text` as a field of one line takes it from a paste: each line break
+/// is one space, a tab stays, and other control characters drop out.
+///
+/// A widget that reads the keys of a field of its own gives the text of an
+/// [`Event::Paste`] this form, so that it takes a paste as [`Input`] does.
+#[must_use]
+pub fn paste_line(text: &str) -> String;
 
 /// Decode the image at `path` as a preview that fits `bounds` pixels, under
 /// the limits of [`DecodedImage::read`] and 1024 pixels an edge, as

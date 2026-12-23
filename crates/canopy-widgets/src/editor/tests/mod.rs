@@ -21,7 +21,7 @@ use canopy::{
 
 use super::{
     search::{PromptState, SearchDirection, find_matches},
-    vi::ViMode,
+    vi::{ViMode, VisualMode},
     widget::prompt_text,
 };
 use crate::{
@@ -1231,6 +1231,76 @@ fn a_paste_or_a_wheel_step_ends_a_waiting_prefix() {
         harness.key('w').unwrap();
         assert_eq!(editor_text(&mut harness), "alpha beta", "{event:?}");
     }
+}
+
+/// Paste `text`, as a terminal does.
+fn paste(harness: &mut Harness, text: &str) {
+    let paste = Event::Paste(text.into());
+    harness
+        .canopy
+        .turn(TurnInput::Events(vec![paste]))
+        .expect("a paste");
+}
+
+/// Return what the open prompt of the editor shows.
+fn shown_prompt(harness: &mut Harness) -> Option<String> {
+    with_editor(harness, |editor| editor.prompt.as_ref().map(prompt_text))
+}
+
+#[test]
+fn a_prompt_takes_a_paste_as_one_line() {
+    // Regression: the search and replace prompts read keys alone.
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("a one two b", config, 40, 2);
+    harness.key('/').unwrap();
+    paste(&mut harness, "one\r\ntwo\u{7}");
+    assert_eq!(shown_prompt(&mut harness).as_deref(), Some("/one two"));
+    harness.key(key::KeyCode::Enter).unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 2));
+
+    harness.key('R').unwrap();
+    paste(&mut harness, "one two");
+    harness.key(key::KeyCode::Enter).unwrap();
+    paste(&mut harness, "y\nq");
+    harness.key(key::KeyCode::Enter).unwrap();
+    // The confirmation reads letters as answers, and a paste is none.
+    paste(&mut harness, "a");
+    assert_eq!(editor_text(&mut harness), "a one two b");
+    harness.key('y').unwrap();
+    assert_eq!(editor_text(&mut harness), "a y q b");
+}
+
+#[test]
+fn a_paste_outside_insert_mode_changes_nothing_and_says_so() {
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    for (keys, mode) in [
+        ("", ViMode::Normal),
+        ("d", ViMode::Normal),
+        ("v", ViMode::Visual(VisualMode::Character)),
+        ("V", ViMode::Visual(VisualMode::Line)),
+    ] {
+        let mut harness = build_harness("alpha\nbeta", config.clone(), 20, 2);
+        harness.type_text(keys).unwrap();
+        paste(&mut harness, "dd\nix");
+        assert_eq!(editor_text(&mut harness), "alpha\nbeta", "{keys:?}");
+        assert_eq!(editor_cursor(&mut harness), TextPosition::new(0, 0));
+        assert_eq!(
+            with_editor(&mut harness, |editor| editor.vi_mode()),
+            Some(mode)
+        );
+        let notices = harness.canopy.notices().iter();
+        let notices: Vec<_> = notices.map(|notice| notice.message.as_str()).collect();
+        assert_eq!(
+            notices,
+            ["Not pasted: a vi editor takes text in insert mode"]
+        );
+    }
+
+    let mut harness = build_harness("", config, 20, 3);
+    harness.key('i').unwrap();
+    paste(&mut harness, "dd\nix");
+    assert_eq!(editor_text(&mut harness), "dd\nix");
+    assert!(harness.canopy.notices().is_empty());
 }
 
 #[test]

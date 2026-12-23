@@ -92,7 +92,21 @@ Text objects work in **Visual** mode (`viw`, `va"`, `vi(`, …) and after **oper
 | `u` / `ctrl-r` | Normal | Undo / redo |
 | `.` | Normal | Repeat last edit (excludes `y`) |
 
+## Pastes
+
+A paste of the terminal is text, and never runs a command.
+
+| Where | What a paste does |
+|---|---|
+| Insert | Inserts the text, with its line breaks |
+| Normal, Visual | Changes nothing, and a notice says so. Press `i` first |
+| Search and replace prompts | Adds the text to the field, as one line |
+| Replace confirmation | Gives no answer, and a notice says so |
+| Read-only editor | Leaves the paste to the host. An open search prompt still takes it |
+
 ## Notes & deliberate differences from Vim
+
+- **Pastes in Normal mode:** Vim inserts a bracketed paste in Normal mode. This editor does not, because it takes text only in Insert mode.
 
 - **Wrapped movement:** `j`/`k` and `Down`/`Up` move by wrapped display rows in Normal, Insert, and character-wise Visual (`v`), while `gj`/`gk` jump logical lines. Line-wise Visual (`V`) and operator-pending motions (`dj`, `dk`, `cj`, `yj`) always operate on logical lines so edits do not depend on viewport width.
 - **Insert exit:** `Esc` leaves the cursor after typed text rather than stepping back one character.

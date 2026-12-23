@@ -28,6 +28,7 @@ use canopy::{
 use canopy_widgets::{
     Container, TableView, Text,
     editor::{LineNumbers, WrapMode},
+    paste_line,
     regex_search::SearchQuery,
     table::{CellKey, PreparedTable, TableCell, TableOverlay, TableViewOptions},
 };
@@ -413,12 +414,26 @@ enum InspectorReveal {
     /// Reveal an exact accepted source byte.
     Byte(usize),
 }
+/// Longest text of a prompt, in bytes.
+const PROMPT_BYTES: usize = 4096;
 /// Input for one bounded search or line-jump request.
 struct Prompt {
     /// The operation performed when the prompt is submitted.
     kind: PromptKind,
     /// Current bounded prompt input.
     value: String,
+}
+
+impl Prompt {
+    /// Add `text`, up to [`PROMPT_BYTES`] in all.
+    fn push(&mut self, text: &str) {
+        for ch in text.chars() {
+            if self.value.len() + ch.len_utf8() > PROMPT_BYTES {
+                return;
+            }
+            self.value.push(ch);
+        }
+    }
 }
 
 /// Short controller-facing name for the command-owning overlay type.
@@ -677,6 +692,18 @@ impl MarkdownInspector {
         }
         Ok(())
     }
+    /// Show the open prompt and its text in the status row.
+    fn show_prompt(&self, ctx: &mut dyn Context) -> Result<()> {
+        let Some(prompt) = &self.prompt else {
+            return Ok(());
+        };
+        let label = match prompt.kind {
+            PromptKind::Search => "Find",
+            PromptKind::Line => "Line",
+        };
+        let status = format!("{label}: {}", prompt.value);
+        self.show_status(ctx, status)
+    }
     /// Close the open prompt, and go to its line or start its search. A line
     /// that is no one-based number leaves the prompt open.
     fn submit_prompt(&mut self, ctx: &mut dyn Context) -> Result<()> {
@@ -685,7 +712,7 @@ impl MarkdownInspector {
         };
         let status = match prompt.kind {
             PromptKind::Line => {
-                let line = match prompt.value.parse::<usize>() {
+                let line = match prompt.value.trim().parse::<usize>() {
                     Ok(line) if line > 0 => line,
                     _ => {
                         self.prompt = Some(prompt);
@@ -1241,7 +1268,12 @@ impl Widget for Inspector {
     fn on_unmount(&mut self, _ctx: &mut dyn Context) {
         self.lane = None;
     }
-    fn on_event(&mut self, event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
+    fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
+        if let (Event::Paste(text), Some(prompt)) = (event, &mut self.prompt) {
+            prompt.push(&paste_line(text));
+            self.show_prompt(ctx)?;
+            return Ok(EventOutcome::Handle);
+        }
         Ok(EventOutcome::from_handled(matches!(event, Event::Mouse(_))))
     }
     /// Only the open prompt reads raw keys.
@@ -1264,17 +1296,10 @@ impl Widget for Inspector {
             KeyCode::Backspace => {
                 prompt.value.pop();
             }
-            KeyCode::Char(ch) if prompt.value.len() + ch.len_utf8() <= 4096 => {
-                prompt.value.push(ch)
-            }
+            KeyCode::Char(ch) => prompt.push(ch.encode_utf8(&mut [0; 4])),
             _ => {}
         }
-        let label = match prompt.kind {
-            PromptKind::Search => "Find",
-            PromptKind::Line => "Line",
-        };
-        let status = format!("{label}: {}", prompt.value);
-        self.show_status(ctx, status)
+        self.show_prompt(ctx)
     }
 }
 
@@ -1639,9 +1664,9 @@ mod tests {
 
 #[cfg(test)]
 mod interaction_tests {
-    #[cfg(feature = "syntax")]
-    use canopy::testing::harness::Harness;
-    use canopy::{commands::CommandTarget, input::key, runtime::TurnInput};
+    use canopy::{
+        commands::CommandTarget, input::key, runtime::TurnInput, testing::harness::Harness,
+    };
 
     use super::{tests::fixture, *};
 
@@ -1830,6 +1855,39 @@ mod interaction_tests {
         harness.render()?;
         assert!(harness.tbuf().contains_text("Find: b"));
         Ok(())
+    }
+
+    #[test]
+    fn a_prompt_takes_a_paste_as_one_line() -> Result<()> {
+        // Regression: the prompt read keys alone.
+        let snapshot = SourceStore::complete("a\nb\nc\n").unwrap().snapshot();
+        let (mut harness, _, _, manual) = fixture(InspectorContent::Source { snapshot })?;
+        assert!(manual.run_next());
+        harness.canopy.turn(TurnInput::Prepare)?;
+        let paste = |harness: &mut Harness, text: &str| {
+            let paste = Event::Paste(text.into());
+            harness.canopy.turn(TurnInput::Events(vec![paste]))?;
+            harness.render()
+        };
+        harness.key(Key::parse_spec("ctrl-f")?)?;
+        paste(&mut harness, "b\r\nc\u{7}")?;
+        assert!(harness.tbuf().contains_text("Find: b c"));
+        harness.key(key::KeyCode::Esc)?;
+
+        // The line break of a copied line does not spoil its number.
+        harness.key(':')?;
+        paste(&mut harness, "2\n")?;
+        harness.key(key::KeyCode::Enter)?;
+        harness.render()?;
+        assert!(harness.tbuf().contains_text("Line 2"));
+
+        harness.key(Key::parse_spec("ctrl-f")?)?;
+        paste(&mut harness, &"é".repeat(PROMPT_BYTES))?;
+        harness.with_unique(|inspector: &mut Inspector, _| {
+            let prompt = inspector.prompt.as_ref().expect("a prompt");
+            assert_eq!(prompt.value.len(), PROMPT_BYTES, "the prompt has a limit");
+            Ok(())
+        })
     }
 
     #[test]

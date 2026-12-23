@@ -11,7 +11,9 @@ use std::mem;
 
 use canopy::{
     Context, ViewContext,
+    error::Result,
     input::{Event, key},
+    runtime::NoticePost,
 };
 use motion::{FindKind, FindSpec};
 pub(super) use operator::{Operator, OperatorTarget};
@@ -22,6 +24,9 @@ use super::{
     widget::Editor,
 };
 use crate::text_buffer::{TextPosition, TextRange};
+
+/// The notice for a paste that the mode of the editor does not take.
+const PASTE_REFUSED: &str = "Not pasted: a vi editor takes text in insert mode";
 
 /// Vi mode state for the editor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -837,18 +842,27 @@ impl Editor {
     /// Handle an event that is not a key in vi mode, and return whether the
     /// editor took it.
     ///
-    /// A read-only editor ignores a paste, so the application sees it.
-    pub(super) fn handle_vi_event(&mut self, event: &Event, ctx: &mut dyn Context) -> bool {
-        if self.prompt.is_none()
-            && !self.config.interaction.read_only()
-            && self.vi.mode() == ViMode::Insert
-            && let Event::Paste(content) = event
-        {
+    /// An open prompt takes a paste into its field. Otherwise a read-only
+    /// editor ignores a paste, so the application sees it, and insert mode
+    /// inserts it. Normal and visual mode, and a prompt that waits for an
+    /// answer, take no text: a notice says so.
+    pub(super) fn handle_vi_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<bool> {
+        let Event::Paste(content) = event else {
+            return Ok(false);
+        };
+        if self.paste_in_prompt(content) {
+            return Ok(true);
+        }
+        if self.config.interaction.read_only() {
+            return Ok(false);
+        }
+        if self.prompt.is_none() && self.vi.mode() == ViMode::Insert {
             self.insert_key(InsertKey::Text(content.clone()));
             self.ensure_cursor_visible(ctx);
-            return true;
+        } else {
+            ctx.notify(NoticePost::info(PASTE_REFUSED))?;
         }
-        false
+        Ok(true)
     }
 
     /// Run one classified vi command.

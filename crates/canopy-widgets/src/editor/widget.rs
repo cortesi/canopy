@@ -1760,7 +1760,7 @@ impl Widget for Editor {
 
         Ok(EventOutcome::from_handled(match self.config.mode {
             EditMode::Text => self.handle_text_entry_event(event, ctx),
-            EditMode::Vi => self.handle_vi_event(event, ctx),
+            EditMode::Vi => self.handle_vi_event(event, ctx)?,
         }))
     }
 

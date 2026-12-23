@@ -22,7 +22,7 @@ use canopy::{
 };
 
 use crate::{
-    CLEAR_INTENT, copied_notice, register_clear_intent,
+    CLEAR_INTENT, copied_notice, paste_line, register_clear_intent,
     scrollbar::Scrollbar,
     table::{
         CellKey, PreparedTable, TableCopy, TableData, TableGlyphs, TableHit, TableOverlay,
@@ -189,8 +189,8 @@ impl Widget for TableBody {
 /// cursor. Its keys are bindings, which a host takes with
 /// `nav.default_bindings()` for the moves that every widget shares and
 /// `table_view.default_bindings()` for the table's own keys, or replaces with
-/// its own. The view reads keys only while its coordinate prompt is open: the
-/// prompt then takes every key but the Ctrl and Alt chords.
+/// its own. The view reads keys and pastes only while its coordinate prompt is
+/// open: the prompt then takes every key but the Ctrl and Alt chords.
 ///
 /// A host that acts on a cell sets [`TableView::with_on_activate`]. Enter in
 /// those bindings then activates the cell under the cursor. Without an
@@ -808,14 +808,17 @@ impl TableView {
                 self.goto(ctx, r, c)?;
                 self.prompt = None;
             }
-            KeyCode::Char(c)
-                if (c.is_ascii_digit() || [',', ':', ' '].contains(&c)) && prompt.len() < 64 =>
-            {
-                prompt.push(c)
-            }
+            KeyCode::Char(c) => push_coordinate(prompt, c),
             _ => {}
         }
         Ok(())
+    }
+}
+/// Add `c` to the text of the coordinate prompt, if it can stand in
+/// coordinates and there is room.
+fn push_coordinate(prompt: &mut String, c: char) {
+    if (c.is_ascii_digit() || [',', ':', ' '].contains(&c)) && prompt.len() < 64 {
+        prompt.push(c);
     }
 }
 /// Construct scrollbar chrome for the prepared glyph preset.
@@ -1029,6 +1032,12 @@ impl Widget for TableView {
         self.prompt_key(ctx, key)
     }
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
+        if let (Event::Paste(text), Some(prompt)) = (event, &mut self.prompt) {
+            for c in paste_line(text).chars() {
+                push_coordinate(prompt, c);
+            }
+            return Ok(EventOutcome::Handle);
+        }
         let Event::Mouse(mouse) = event else {
             return Ok(EventOutcome::Ignore);
         };

@@ -12,6 +12,7 @@ use canopy::{
 
 use super::widget::{Editor, prompt_text};
 use crate::{
+    paste_line,
     text_buffer::{Selection, TextBuffer, TextPosition, TextRange},
     view_search,
 };
@@ -462,6 +463,16 @@ impl Editor {
             PromptState::ReplaceWith { replacement, .. } => Some(replacement),
             PromptState::ReplaceConfirm { .. } => None,
         }
+    }
+
+    /// Add a paste to the field of the open prompt, as one line. Returns
+    /// whether a prompt with a field is open.
+    pub(super) fn paste_in_prompt(&mut self, text: &str) -> bool {
+        let Some(field) = self.prompt.as_mut().and_then(Self::prompt_edit_field) else {
+            return false;
+        };
+        field.push_str(&paste_line(text));
+        true
     }
 
     /// Clear the field of the open prompt, if it has one. Returns whether a

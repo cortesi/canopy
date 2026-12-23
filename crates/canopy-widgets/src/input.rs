@@ -101,13 +101,9 @@ impl InputBuffer {
         columns_from(&expanded, self.scroll, self.view_width).into_owned()
     }
 
-    /// Insert text at the cursor position, with line breaks as spaces and
-    /// other control characters dropped.
+    /// Insert text at the cursor position, as [`paste_line`] gives it.
     fn insert(&mut self, text: &str) {
-        let insert = single_line(text)
-            .chars()
-            .filter(|c| !c.is_control() || *c == '\t')
-            .collect::<String>();
+        let insert = paste_line(text);
         if insert.is_empty() {
             return;
         }
@@ -202,6 +198,18 @@ impl InputBuffer {
         let max_scroll = text_width.saturating_add(1).saturating_sub(self.view_width);
         self.scroll = self.scroll.min(max_scroll);
     }
+}
+
+/// Return `text` as a field of one line takes it from a paste: each line break
+/// is one space, a tab stays, and other control characters drop out.
+///
+/// A widget that reads the keys of a field of its own gives the text of an
+/// [`Event::Paste`] this form, so that it takes a paste as [`Input`] does.
+#[must_use]
+pub fn paste_line(text: &str) -> String {
+    let mut line = single_line(text);
+    line.retain(|c| !c.is_control() || c == '\t');
+    line
 }
 
 /// Name of [`CLEAR_INTENT`].

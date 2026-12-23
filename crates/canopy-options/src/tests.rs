@@ -16,9 +16,11 @@ use canopy::{
     error::{Error, Result},
     geom::{Point, PointI32, Size},
     input::{
+        Event,
         key::{self, Key},
         mouse,
     },
+    runtime::TurnInput,
     testing::harness::Harness,
 };
 use proptest::{
@@ -1280,6 +1282,34 @@ fn an_edit_that_fails_reports_as_a_toast_and_stays_open() {
         "the edit stays open"
     );
     assert_eq!(store.current().diff.context, 3);
+}
+
+#[test]
+fn an_edit_takes_a_paste_as_one_line_and_a_level_takes_none() {
+    // Regression: the panel read keys alone.
+    let store: Store<Root> = Store::default();
+    let mut harness = options_harness(&store);
+    let paste = |harness: &mut Harness, text: &str| {
+        let paste = Event::Paste(text.into());
+        harness
+            .canopy
+            .turn(TurnInput::Events(vec![paste]))
+            .expect("a paste");
+    };
+    harness.script("options.open()").unwrap();
+    paste(&mut harness, "dc");
+    assert!(
+        !bound(&harness, "Enter", "Commit the edit"),
+        "a paste runs no accelerator"
+    );
+    keys(&mut harness, &["d", "c", "Backspace"]);
+    paste(&mut harness, "1\u{7}2\n");
+    keys(&mut harness, &["Enter"]);
+    assert_eq!(store.current().diff.context, 12);
+    keys(&mut harness, &["Left", "a"]);
+    paste(&mut harness, "one\r\ntwo");
+    keys(&mut harness, &["Enter"]);
+    assert_eq!(store.current().name, "one two");
 }
 
 #[test]

@@ -21,6 +21,7 @@ use canopy::{
 use canopy_widgets::{
     Dialog, Frame, MenuRow,
     menu::{self, RowLayout},
+    paste_line,
     rows::{self, Press, Rows},
 };
 
@@ -1595,6 +1596,15 @@ impl Widget for PanelBody {
 
     fn on_event(&mut self, event: &Event, context: &mut dyn Context) -> Result<EventOutcome> {
         let press = match event {
+            Event::Paste(text) => {
+                self.sync();
+                let Mode::Edit(edit) = &mut self.mode else {
+                    return Ok(EventOutcome::Ignore);
+                };
+                edit.buffer.push_str(&paste_line(text));
+                self.settle(context);
+                return Ok(EventOutcome::Handle);
+            }
             Event::Mouse(event)
                 if event.action == mouse::Action::Down && event.button == mouse::Button::Left =>
             {
