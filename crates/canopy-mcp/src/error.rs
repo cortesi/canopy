@@ -23,8 +23,9 @@ pub enum Error {
     /// An MCP transport or protocol error.
     #[error(transparent)]
     Tmcp(#[from] tmcp::Error),
-    /// The application factory failed to build an app instance.
-    #[error("app setup failed: {0}")]
+    /// The application factory failed to build an app instance, for the reason
+    /// in the source.
+    #[error("app setup failed")]
     App(#[source] Box<dyn StdError + Send + Sync>),
     /// The UDS listener thread panicked while shutting down.
     #[error("UDS listener thread panicked")]
@@ -54,6 +55,23 @@ impl Error {
             format!("{}: {error}", path.display()),
         ))
     }
+
+    /// Return the text of the error and of its sources, for a report that
+    /// carries no source chain. An application's error may print its own
+    /// source, so a source that ends the text so far is not repeated.
+    pub(crate) fn report(&self) -> String {
+        let mut text = self.to_string();
+        let mut source = self.source();
+        while let Some(error) = source {
+            let cause = error.to_string();
+            if !text.ends_with(&cause) {
+                text.push_str(": ");
+                text.push_str(&cause);
+            }
+            source = error.source();
+        }
+        text
+    }
 }
 
 impl From<TurnError> for Error {
@@ -72,5 +90,28 @@ mod tests {
         let source = StdError::source(&error).expect("app error source");
 
         assert_eq!(source.to_string(), "setup exploded");
+    }
+
+    /// An application's error over the error that caused it.
+    #[derive(Debug, Error)]
+    enum Setup {
+        /// Prints its source, as some errors do.
+        #[error("opening the store: {0}")]
+        Prints(#[source] io::Error),
+        /// Leaves its source to the report.
+        #[error("opening the store")]
+        Leaves(#[source] io::Error),
+    }
+
+    #[test]
+    fn regression_a_setup_error_names_each_cause_once() {
+        for setup in [Setup::Prints, Setup::Leaves] {
+            let error = Error::app(setup(io::Error::other("disk full")));
+            assert_eq!(error.to_string(), "app setup failed");
+            assert_eq!(
+                error.report(),
+                "app setup failed: opening the store: disk full"
+            );
+        }
     }
 }

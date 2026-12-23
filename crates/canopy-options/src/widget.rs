@@ -19,7 +19,7 @@ use crate::{
     model::{Kind, Leaf, OptionGroup, Value},
     panel::{self, OptionsPanel},
     path::{AnyPath, GroupPath, LeafPath},
-    store::{Backend, Cleared, Saved, Source, Store, StoreError},
+    store::{Backend, Cleared, LeafStep, Saved, Source, Store, StoreError, value_notice},
 };
 
 /// What `options.save` and `options.clear` return for a change that waits
@@ -116,16 +116,25 @@ impl<T: OptionGroup> Options<T> {
         leaf: &Leaf,
         value: Value,
     ) -> Result<()> {
-        let path = path.as_str();
-        let shown = self
-            .backend
-            .set(context, path, value)?
-            .map_err(store_error)?;
-        context.notify(NoticePost::info(format!(
-            "{}: {}",
-            leaf.label,
-            display_value(leaf, &shown)
-        )))
+        let written = self.backend.set(context, path.as_str(), value)?;
+        let shown = written.map_err(store_error)?;
+        context.notify(NoticePost::info(value_notice(leaf, &shown)))
+    }
+
+    /// Step the leaf `leaf` at `path`, and show a toast that names its new
+    /// value. A step that waits for a notification round posts its own.
+    fn step(
+        &self,
+        context: &mut dyn Context,
+        path: &LeafPath<T>,
+        leaf: &Leaf,
+        step: LeafStep,
+    ) -> Result<()> {
+        let stepped = self.backend.step(context, path.as_str(), step)?;
+        match stepped.map_err(store_error)? {
+            Some(shown) => context.notify(NoticePost::info(value_notice(leaf, &shown))),
+            None => Ok(()),
+        }
     }
 
     /// Return the current value of an option.
@@ -171,7 +180,8 @@ impl<T: OptionGroup> Options<T> {
             .map_err(store_error)
     }
 
-    /// Toggle a bool option.
+    /// Toggle a bool option. A toggle that a subscriber of a change makes
+    /// waits until the change's subscribers have run.
     /// @param path The dotted path of the option.
     #[command]
     pub fn toggle(&mut self, context: &mut dyn Context, path: LeafPath<T>) -> Result<()> {
@@ -184,12 +194,13 @@ impl<T: OptionGroup> Options<T> {
             )));
         }
         // An unset optional bool reads as off.
-        let current = self.backend.get(path.as_str()) == Some(Value::Bool(true));
-        self.write(context, &path, &leaf, Value::Bool(!current))
+        let step = |current: &Value| Value::Bool(*current != Value::Bool(true));
+        self.step(context, &path, &leaf, Box::new(step))
     }
 
     /// Move a choice to a later or earlier variant, wrapping at the ends, or
-    /// step an integer.
+    /// step an integer. A step that a subscriber of a change makes waits until
+    /// the change's subscribers have run.
     /// @param path The dotted path of the option.
     /// @param delta The number of variants or steps, 1 if not given.
     #[command]
@@ -200,15 +211,20 @@ impl<T: OptionGroup> Options<T> {
         delta: Option<i64>,
     ) -> Result<()> {
         let leaf = self.leaf(&path)?;
+        let delta = delta.unwrap_or(1);
         let current = self.backend.get(path.as_str()).unwrap_or(Value::Unset);
-        let next = step_value(&leaf, &current, delta.unwrap_or(1)).ok_or_else(|| {
-            Error::Invalid(format!(
+        if step_value(&leaf, &current, delta).is_none() {
+            return Err(Error::Invalid(format!(
                 "{} is {}, which does not cycle",
                 path.as_str(),
                 leaf.kind.a_name()
-            ))
-        })?;
-        self.write(context, &path, &leaf, next)
+            )));
+        }
+        let stepped = leaf.clone();
+        let step = move |current: &Value| {
+            step_value(&stepped, current, delta).unwrap_or_else(|| current.clone())
+        };
+        self.step(context, &path, &leaf, Box::new(step))
     }
 
     /// Remove the live value of an option, or of every option, so it has its
@@ -244,16 +260,16 @@ impl<T: OptionGroup> Options<T> {
     /// that a subscriber of a change makes waits until the change's
     /// subscribers have run, and posts its outcome as a notice.
     /// @param scope The file to save to.
-    /// @return The file that the save wrote, or "deferred" for a save that
-    /// waits.
+    /// @return The file that the save wrote, nil if there was nothing to
+    /// save, or "deferred" for a save that waits.
     #[command]
-    pub fn save(&mut self, context: &mut dyn Context, scope: Scope) -> Result<String> {
-        Ok(
-            match self.backend.save(context, scope)?.map_err(store_error)? {
-                Saved::Written(file) => file.display().to_string(),
-                Saved::Deferred => DEFERRED.to_string(),
-            },
-        )
+    pub fn save(&mut self, context: &mut dyn Context, scope: Scope) -> Result<Option<String>> {
+        let saved = self.backend.save(context, scope)?;
+        Ok(match saved.map_err(store_error)? {
+            Saved::Written(file) => Some(file.display().to_string()),
+            Saved::Nothing => None,
+            Saved::Deferred => Some(DEFERRED.to_string()),
+        })
     }
 
     /// Return the layer that sets the value of an option.

@@ -1,24 +1,27 @@
 use std::{
     fmt::Display,
     fs, io,
-    os::unix::fs::FileTypeExt,
+    os::unix::{fs::FileTypeExt, net::UnixStream as StdUnixStream},
     path::{Path, PathBuf},
     result,
     sync::{Arc, mpsc},
     thread,
+    time::Duration,
 };
 
 use canopy::script::AutomationHandle;
 use ruau_script_api::{ScriptApiError, ScriptApiQuery, ScriptApiResponse};
+use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use tmcp::{
     Server, ServerCtx, ToolError, ToolResult, mcp_server, schema::CallToolResult, tool_params,
 };
 use tokio::{
-    net::UnixListener,
+    net::{UnixListener, UnixStream},
     runtime::Builder,
     sync::{Semaphore, oneshot},
     task::{block_in_place, spawn_blocking},
+    time::sleep,
 };
 
 use crate::{
@@ -32,6 +35,10 @@ use crate::{
 
 #[cfg(test)]
 mod headless_tests;
+
+/// How long the live listener waits before it accepts again after an error
+/// that can pass, such as too many open files.
+const ACCEPT_RETRY: Duration = Duration::from_secs(1);
 
 /// Convert an arbitrary error into a tmcp tool error.
 fn tool_error(error: impl Display) -> ToolError {
@@ -142,7 +149,8 @@ impl CanopyMcpServer {
         params: BootstrapRequest,
     ) -> ToolResult<CallToolResult> {
         self.run_headless(context, move |factory, _cancelled| {
-            to_tool_result(factory.bootstrap(&params).map_err(tool_error)?)
+            let bootstrap = factory.bootstrap(&params);
+            to_tool_result(bootstrap.map_err(|error| tool_error(error.report()))?)
         })
         .await
     }
@@ -170,7 +178,8 @@ impl CanopyMcpServer {
         params: ScriptApiQuery,
     ) -> ToolResult<CallToolResult> {
         self.run_headless(context, move |factory, _cancelled| {
-            let api = factory.script_api().map_err(tool_error)?;
+            let api = factory.script_api();
+            let api = api.map_err(|error| tool_error(error.report()))?;
             script_api_tool_result(query_script_api(api, &params))
         })
         .await
@@ -304,8 +313,107 @@ impl Drop for UdsServerHandle {
     }
 }
 
+/// Remove the socket that an ended app left at `path`, so that a listener can
+/// bind it. A path that holds no socket, and a socket on which an app answers,
+/// stay as they are and are errors.
+fn remove_stale_socket(path: &Path) -> Result<()> {
+    let failed = |error: io::Error| Error::file(path, &error);
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_socket() => {}
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("MCP socket path is not a socket: {}", path.display()),
+            )
+            .into());
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(failed(error)),
+    }
+    match StdUnixStream::connect(path) {
+        Ok(_) => Err(failed(io::Error::new(
+            io::ErrorKind::AddrInUse,
+            "a running app already serves this socket",
+        ))),
+        Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
+            fs::remove_file(path).map_err(failed)
+        }
+        // The app that served it has just ended.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(failed(error)),
+    }
+}
+
+/// What the live listener does after an accept fails.
+#[derive(Debug, PartialEq, Eq)]
+enum AcceptFailure {
+    /// Accept at once: a client that gave up ends only its own connection.
+    Accept,
+    /// Accept after [`ACCEPT_RETRY`]: the cause can pass.
+    Wait,
+    /// End: the listening socket itself is broken, so no accept can work.
+    End,
+}
+
+impl AcceptFailure {
+    /// Return what follows `error`.
+    fn of(error: &io::Error) -> Self {
+        if matches!(
+            error.kind(),
+            io::ErrorKind::ConnectionAborted | io::ErrorKind::Interrupted
+        ) {
+            return Self::Accept;
+        }
+        match Errno::from_io_error(error) {
+            Some(Errno::BADF | Errno::FAULT | Errno::INVAL | Errno::NOTSOCK | Errno::OPNOTSUPP) => {
+                Self::End
+            }
+            _ => Self::Wait,
+        }
+    }
+}
+
+/// Give each connection of `accept` to `serve`, until `shutdown` or an error
+/// that cannot pass.
+async fn listen<A>(
+    mut accept: impl FnMut() -> A,
+    mut serve: impl FnMut(UnixStream),
+    mut shutdown: oneshot::Receiver<()>,
+) -> Result<()>
+where
+    A: Future<Output = io::Result<UnixStream>>,
+{
+    loop {
+        let error = tokio::select! {
+            _ = &mut shutdown => return Ok(()),
+            accepted = accept() => match accepted {
+                Ok(stream) => {
+                    serve(stream);
+                    continue;
+                }
+                Err(error) => error,
+            },
+        };
+        match AcceptFailure::of(&error) {
+            AcceptFailure::Accept => {}
+            AcceptFailure::Wait => {
+                tracing::warn!(%error, "the live automation socket could not accept a client");
+                tokio::select! {
+                    _ = &mut shutdown => return Ok(()),
+                    () = sleep(ACCEPT_RETRY) => {}
+                }
+            }
+            AcceptFailure::End => return Err(error.into()),
+        }
+    }
+}
+
 /// Serve live MCP automation for a running canopy app over a Unix-domain
 /// socket.
+///
+/// The listener takes over a socket that an ended app left at the path, and
+/// refuses one on which an app answers.
+///
 /// This low-level entry point grants trusted-local access. The application must
 /// choose a private socket directory and enforce suitable host filesystem
 /// permissions.
@@ -316,21 +424,7 @@ pub fn serve_uds(
 ) -> Result<UdsServerHandle> {
     let context = LiveContext::new(metadata);
     let socket_path = socket_path.as_ref().to_path_buf();
-    let failed = |error: io::Error| Error::file(&socket_path, &error);
-    match fs::symlink_metadata(&socket_path) {
-        Ok(metadata) if metadata.file_type().is_socket() => {
-            fs::remove_file(&socket_path).map_err(failed)?;
-        }
-        Ok(_) => {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!("MCP socket path is not a socket: {}", socket_path.display()),
-            )
-            .into());
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(failed(error)),
-    }
+    remove_stale_socket(&socket_path)?;
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let (ready_tx, ready_rx) = mpsc::channel();
@@ -356,41 +450,23 @@ pub fn serve_uds(
                 }
             };
 
-            let mut shutdown_rx = shutdown_rx;
-            loop {
-                tokio::select! {
-                    _ = &mut shutdown_rx => break,
-                    accept_result = listener.accept() => {
-                        let stream = match accept_result {
-                            Ok((stream, _)) => stream,
-                            // A client that gave up before the accept ends
-                            // only its own connection.
-                            Err(error) if matches!(
-                                error.kind(),
-                                io::ErrorKind::ConnectionAborted | io::ErrorKind::Interrupted
-                            ) => continue,
-                            Err(error) => {
-                                let _ignored = fs::remove_file(&listener_path);
-                                return Err(error.into());
-                            }
-                        };
-                        let automation = automation.clone();
-                        let context = context.clone();
-                        tokio::spawn(async move {
-                            let (reader, writer) = stream.into_split();
-                            let _ignored = Server::new(move || LiveCanopyMcpServer {
-                                automation: automation.clone(),
-                                context: context.clone(),
-                            })
-                            .serve_stream(reader, writer)
-                            .await;
-                        });
-                    }
-                }
-            }
-
+            let accept = async || listener.accept().await.map(|(stream, _)| stream);
+            let serve = |stream: UnixStream| {
+                let automation = automation.clone();
+                let context = context.clone();
+                tokio::spawn(async move {
+                    let (reader, writer) = stream.into_split();
+                    let _ignored = Server::new(move || LiveCanopyMcpServer {
+                        automation: automation.clone(),
+                        context: context.clone(),
+                    })
+                    .serve_stream(reader, writer)
+                    .await;
+                });
+            };
+            let result = listen(accept, serve, shutdown_rx).await;
             let _ignored = fs::remove_file(&listener_path);
-            Ok(())
+            result
         })
     });
 
@@ -408,6 +484,8 @@ pub fn serve_uds(
 #[cfg(test)]
 mod tests {
     use std::{
+        collections::VecDeque,
+        future,
         os::unix::{fs::symlink, net::UnixListener as StdUnixListener},
         panic::catch_unwind,
         path::Path,
@@ -417,7 +495,7 @@ mod tests {
         CanopyBuilder, Register, Setup, Widget, derive_commands, error::Result as CanopyResult,
         geom::Size, runtime::TurnInput, script::Fixture, testing::contracts,
     };
-    use tokio::{net::UnixStream, sync::mpsc as async_mpsc};
+    use tokio::{sync::mpsc as async_mpsc, time::timeout};
 
     use super::*;
     use crate::metadata::test_app_factory as app_factory;
@@ -486,6 +564,75 @@ mod tests {
             server.stop()?;
             assert!(!path.exists());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn regression_a_socket_of_a_running_app_is_refused() -> crate::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("app.sock");
+        let serve = || -> crate::Result<UdsServerHandle> {
+            serve_uds(
+                &path,
+                CanopyBuilder::new().build()?.automation_handle(),
+                AppMetadata::test(),
+            )
+        };
+        let running = serve()?;
+        let error = serve().err().expect("the socket is in use");
+        assert!(
+            matches!(&error, crate::Error::Io(error) if error.kind() == io::ErrorKind::AddrInUse),
+            "{error:?}"
+        );
+        assert!(
+            error.to_string().starts_with(&path.display().to_string()),
+            "{error}"
+        );
+        StdUnixStream::connect(&path).expect("the running app still answers");
+        running.stop()?;
+        serve()?.stop()
+    }
+
+    /// Run the listener over accepts that end with each of `accepts` in turn,
+    /// and then with none. Return the number of clients that it served as
+    /// [`ACCEPT_RETRY`] passed for each accept, and its result, if it ended.
+    async fn listen_to(
+        accepts: impl IntoIterator<Item = io::Result<UnixStream>>,
+    ) -> (usize, Option<crate::Result<()>>) {
+        let mut accepts = accepts.into_iter().collect::<VecDeque<_>>();
+        let limit = ACCEPT_RETRY * u32::try_from(accepts.len() + 1).expect("a few accepts");
+        let accept = || {
+            let next = accepts.pop_front();
+            async move {
+                match next {
+                    Some(accepted) => accepted,
+                    None => future::pending().await,
+                }
+            }
+        };
+        let mut served = 0;
+        let (_shutdown, stopped) = oneshot::channel::<()>();
+        let ended = timeout(limit, listen(accept, |_| served += 1, stopped)).await;
+        (served, ended.ok())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn regression_an_accept_error_that_can_pass_keeps_the_listener() -> crate::Result<()> {
+        let (client, _app) = UnixStream::pair()?;
+        let errors =
+            [Errno::CONNABORTED, Errno::MFILE, Errno::NFILE].map(|errno| Err(errno.into()));
+        let (served, ended) = listen_to(errors.into_iter().chain([Ok(client)])).await;
+        assert_eq!(served, 1, "the listener serves the client after the errors");
+        assert!(ended.is_none(), "{ended:?}");
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_accept_error_that_cannot_pass_ends_the_listener() -> crate::Result<()> {
+        let (client, _app) = UnixStream::pair()?;
+        let (served, ended) = listen_to([Err(Errno::BADF.into()), Ok(client)]).await;
+        assert_eq!(served, 0);
+        assert!(matches!(ended, Some(Err(crate::Error::Io(_)))), "{ended:?}");
         Ok(())
     }
 

@@ -424,6 +424,7 @@ dependencies = [
  "clap",
  "futures",
  "ruau-script-api",
+ "rustix",
  "schemars",
  "serde",
  "serde_json",
@@ -431,6 +432,7 @@ dependencies = [
  "thiserror",
  "tmcp",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -4273,6 +4275,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "serde_json",
+ "tempfile",
  "toml",
 ]
 

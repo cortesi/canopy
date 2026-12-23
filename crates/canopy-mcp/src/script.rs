@@ -79,6 +79,13 @@ impl ScriptEvalRequest {
     }
 }
 
+/// How long an evaluation may take beyond the timeout of its script, for the
+/// deadline of the client that calls it. A headless app is built, takes its
+/// fixture, and draws around the script, and a live app first ends its current
+/// turn. A client that waits less can miss the report of a script that timed
+/// out.
+pub const EVAL_MARGIN: Duration = Duration::from_secs(30);
+
 /// Optional dimensions for bootstrap replay preflight.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[tool_params]
@@ -509,7 +516,7 @@ impl AppFactory {
                     Err(error) => {
                         return EvalReport::error_only(
                             ScriptErrorType::Build,
-                            error.to_string(),
+                            error.report(),
                             ScriptTiming::default(),
                         );
                     }
@@ -1317,6 +1324,15 @@ declare command: {
         assert!(outcome.success());
         assert_eq!(outcome.state(), ScriptTaskState::Completed);
         assert_eq!(outcome.value(), Some(&JsonValue::from(6)));
+    }
+
+    #[test]
+    fn a_failed_setup_reports_its_cause() {
+        let factory = app_factory(|| Err(crate::Error::app("no database")));
+        let report = factory.evaluate(&ScriptEvalRequest::new("return 1"));
+        let error = report.error().expect("the app did not build");
+        assert_eq!(error.error_type, ScriptErrorType::Build);
+        assert_eq!(error.message, "app setup failed: no database");
     }
 
     #[test]

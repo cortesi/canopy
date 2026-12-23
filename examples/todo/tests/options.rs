@@ -64,7 +64,7 @@ mod tests {
             canopy.assert(options.source("list.order"):find("options.toml") ~= nil)
             options.set("list.wrap", true)
             local saved = options.save("global")
-            canopy.assert(saved:find("options.toml") ~= nil, saved)
+            canopy.assert(saved ~= nil and saved:find("options.toml") ~= nil, tostring(saved))
             "#,
         )?;
         assert!(shown(&mut harness)[0].1 > 1, "the long todo wraps again");

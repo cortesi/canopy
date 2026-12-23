@@ -412,7 +412,8 @@ fn saves_clears_and_reverts_write_the_right_files() {
         backend
             .set(context, "programs.editor", Value::List(vec!["vim".into()]))?
             .unwrap();
-        backend.save(context, Scope::Local)?.unwrap();
+        let saved = backend.save(context, Scope::Local)?.unwrap();
+        assert_eq!(saved, Saved::Nothing);
         assert_eq!(backend.source("programs.editor"), Source::Live);
         backend.revert(context, Some("programs.editor"))?;
         assert_eq!(backend.get("programs.editor"), Some(Value::Unset));
@@ -630,7 +631,7 @@ fn script_commands_read_and_write_options() {
     let api = harness.canopy.script_api().unwrap();
     for declaration in [
         r#"type Scope = "global" | "local""#,
-        "save: (scope: Scope) -> string",
+        "save: (scope: Scope) -> string?",
     ] {
         assert!(api.contains(declaration), "{declaration}");
     }
@@ -1836,6 +1837,37 @@ fn regression_a_save_in_a_round_writes_the_queued_writes() {
 }
 
 #[test]
+fn regression_a_save_without_an_edit_says_so() {
+    let directory = tempfile::tempdir().unwrap();
+    let global = directory.path().join("options.toml");
+    let store: Store<Root> = Store::load(&OptionFiles {
+        global: Some(global.clone()),
+        ..OptionFiles::default()
+    });
+    let mut harness = options_harness(&store);
+    harness
+        .script(r#"canopy.assert(options.save("global") == nil, "nothing was saved")"#)
+        .unwrap();
+    harness.script("options.open()").unwrap();
+    keys(&mut harness, &["S", "g"]);
+    assert_eq!(last_notice(&harness), "Nothing to save");
+
+    // A save that waits for a round tells the same when it runs.
+    let root = store.handle();
+    let backend = store.backend();
+    root.subscribe("diff", move |context, root, _| {
+        if root.diff.context == 1 {
+            backend.revert(context, None)?;
+            backend.save(context, Scope::Global)?.unwrap();
+        }
+        Ok(())
+    });
+    let harness = in_harness(|context| root.update(context, |root| root.diff.context = 1));
+    assert_eq!(notices(&harness), ["Nothing to save"]);
+    assert!(!global.exists());
+}
+
+#[test]
 fn a_save_that_fails_in_a_round_posts_its_error() {
     let store: Store<Root> = Store::default();
     let root = store.handle();
@@ -1907,7 +1939,7 @@ fn the_save_and_clear_commands_in_a_round_defer_and_post_their_notices() {
                 context.with_widget_mut(host, |options: &mut Options<Root>, context| {
                     let saved = options.save(context, Scope::Global)?;
                     let cleared = options.clear(context, leaf("diff.context"))?;
-                    Ok([Some(saved), cleared])
+                    Ok([saved, cleared])
                 })?;
             seen.borrow_mut().extend(results);
         }
@@ -1958,6 +1990,42 @@ fn regression_a_set_in_a_round_names_the_value_that_it_writes() {
 }
 
 #[test]
+fn regression_steps_in_a_round_follow_each_other() {
+    let store: Store<Root> = Store::default();
+    let mut harness = options_harness(&store);
+    let root = store.handle();
+    root.subscribe("diff.tab_width", |context, root, _| {
+        if root.diff.tab_width != 8 {
+            return Ok(());
+        }
+        let host = context.root_id();
+        context.with_widget_mut(host, |options: &mut Options<Root>, context| {
+            for _ in 0..2 {
+                options.toggle(context, leaf("listing.hidden"))?;
+                options.cycle(context, leaf("diff.context"), None)?;
+            }
+            Ok(())
+        })
+    });
+    harness
+        .canopy
+        .with_root_context(|context| root.update(context, |root| root.diff.tab_width = 8))
+        .unwrap();
+    let current = store.current();
+    assert!(!current.browser.listing.hidden, "two toggles cancel out");
+    assert_eq!(current.diff.context, 5, "two steps from 3");
+    assert_eq!(
+        notices(&harness),
+        [
+            "hidden files: on",
+            "context: 4",
+            "hidden files: off",
+            "context: 5"
+        ]
+    );
+}
+
+#[test]
 fn regression_two_subscribers_in_one_round_see_the_same_store() {
     let store: Store<Root> = Store::default();
     let root = store.handle();
@@ -1995,7 +2063,8 @@ fn saves_write_only_what_changed() {
     assert_eq!(backend.get("diff.tab_width"), Some(Value::Int(8)));
     with_context(|context| {
         // Nothing live, nothing written.
-        backend.save(context, Scope::Local)?.unwrap();
+        let saved = backend.save(context, Scope::Local)?.unwrap();
+        assert_eq!(saved, Saved::Nothing);
         assert!(!local.exists(), "an empty save creates no file");
 
         backend

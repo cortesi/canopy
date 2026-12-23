@@ -228,20 +228,12 @@ impl LoadedConfig {
         self.app_command(argv)
     }
 
-    /// Resolve the smoke suite directory.
-    pub fn smoke_suite_dir(&self, override_suite: Option<&Path>) -> PathBuf {
-        if let Some(override_suite) = override_suite {
-            self.resolve_path(override_suite)
-        } else if let Some(configured) = self
-            .file
-            .smoke
-            .as_ref()
-            .and_then(|smoke| smoke.suite.as_ref())
-        {
-            self.resolve_path(configured)
-        } else {
-            self.config_dir.join("smoke")
-        }
+    /// Return the smoke suite directory: `[smoke].suite`, else `smoke/` beside
+    /// the config.
+    pub fn smoke_suite_dir(&self) -> PathBuf {
+        let smoke = self.file.smoke.as_ref();
+        let suite = smoke.and_then(|smoke| smoke.suite.as_deref());
+        self.resolve_path(suite.unwrap_or_else(|| Path::new("smoke")))
     }
 
     /// Resolve the effective smoke timeout.

@@ -21,8 +21,9 @@ use canopy::{
 
 use crate::{
     file::{self, FileLayer, Scope, display_path},
-    model::{OptionGroup, Schema, SetError, Value, join_path},
+    model::{Leaf, OptionGroup, Schema, SetError, Value, join_path},
     option_files::OptionFiles,
+    widget::display_value,
 };
 
 /// The root value as the handles see it.
@@ -39,6 +40,9 @@ type RootCallback = Box<dyn FnMut(&mut dyn Context, &AnyRoot, &Changes) -> Canop
 
 /// A write to the root.
 type RootWrite = Box<dyn FnOnce(&mut dyn Any)>;
+
+/// Gives the new value of a leaf from the value that it has.
+pub type LeafStep = Box<dyn FnOnce(&Value) -> Value>;
 
 /// The paths of the leaves that one change touched.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -89,6 +93,13 @@ fn below(path: &str, prefix: &str) -> bool {
 enum Deferred {
     /// A write to the root.
     Write(RootWrite),
+    /// A step of the leaf at a path.
+    Step {
+        /// The leaf path.
+        path: String,
+        /// The step.
+        step: LeafStep,
+    },
     /// A default for the leaf at a path.
     SetDefault {
         /// The leaf path.
@@ -121,16 +132,20 @@ enum Round {
 pub enum Saved {
     /// The save wrote this file.
     Written(PathBuf),
+    /// No live value goes to the file, so the save wrote nothing.
+    Nothing,
     /// The save waits for a notification round, and posts its outcome as a
     /// notice when it runs.
     Deferred,
 }
 
 impl Saved {
-    /// Return the file that the save wrote, or none for a save that waits.
-    pub fn written(self) -> Option<PathBuf> {
+    /// Return the notice of the save, or none for a save that waits, which
+    /// posts its own.
+    pub fn notice(&self) -> Option<String> {
         match self {
-            Self::Written(file) => Some(file),
+            Self::Written(file) => Some(format!("Saved to {}", display_path(file))),
+            Self::Nothing => Some("Nothing to save".into()),
             Self::Deferred => None,
         }
     }
@@ -157,9 +172,9 @@ impl Cleared {
     }
 }
 
-/// Return the notice of a save that wrote `file`.
-pub fn saved_notice(file: &Path) -> String {
-    format!("Saved to {}", display_path(file))
+/// Return the notice of a live value that a command wrote to `leaf`.
+pub fn value_notice(leaf: &Leaf, value: &Value) -> String {
+    format!("{}: {}", leaf.label, display_value(leaf, value))
 }
 
 /// Return the notice of a clear of the leaf at `path`, which removed it from
@@ -600,6 +615,17 @@ pub trait Backend {
         value: Value,
     ) -> CanopyResult<StdResult<Value, StoreError>>;
 
+    /// Write the live value that `step` makes of the value of the leaf at
+    /// `path`, and return the value that the leaf then has. A step that waits
+    /// for a notification round takes the value that the leaf has as it runs.
+    /// It returns none, and posts its outcome as a notice.
+    fn step(
+        &self,
+        context: &mut dyn Context,
+        path: &str,
+        step: LeafStep,
+    ) -> CanopyResult<StdResult<Option<Value>, StoreError>>;
+
     /// Write a default to the leaf at `path`.
     fn set_default(
         &self,
@@ -728,6 +754,15 @@ impl<T: OptionGroup + Send + Sync> Shared<T> {
     fn apply(&self, change: Deferred) -> StdResult<(Changes, Option<String>), StoreError> {
         match change {
             Deferred::Write(write) => self.write_now(write).map(|changes| (changes, None)),
+            Deferred::Step { path, step } => {
+                let (value, changes) = self.step_now(&path, step)?;
+                let inner = self.inner.borrow();
+                let notice = inner
+                    .schema
+                    .leaf(&path)
+                    .map(|leaf| value_notice(leaf, &value));
+                Ok((changes, notice))
+            }
             Deferred::SetDefault { path, value } => Ok((self.set_default_now(path, value), None)),
             Deferred::Revert(path) => Ok((self.revert_now(path.as_deref()), None)),
             Deferred::Clear(path) => self
@@ -735,7 +770,7 @@ impl<T: OptionGroup + Send + Sync> Shared<T> {
                 .map(|(file, changes)| (changes, Some(cleared_notice(&path, file.as_deref())))),
             Deferred::Save(scope) => self
                 .save_now(scope)
-                .map(|(file, changes)| (changes, Some(saved_notice(&file)))),
+                .map(|(saved, changes)| (changes, saved.notice())),
         }
     }
 
@@ -747,6 +782,19 @@ impl<T: OptionGroup + Send + Sync> Shared<T> {
         let mut next = (*self.inner.borrow().current).clone();
         write(&mut next);
         self.inner.borrow_mut().commit(next)
+    }
+
+    /// Write the live value that `step` makes of the value of the leaf at
+    /// `path`, and return the new value and the changes.
+    fn step_now(&self, path: &str, step: LeafStep) -> StdResult<(Value, Changes), StoreError> {
+        let mut next = (*self.inner.borrow().current).clone();
+        let value = step(&next.get(path).unwrap_or(Value::Unset));
+        next.set(path, &value).map_err(|error| StoreError::Set {
+            path: path.to_string(),
+            error,
+        })?;
+        let changes = self.inner.borrow_mut().commit(next)?;
+        Ok((value, changes))
     }
 
     /// Set the default of the leaf at `path`, and return the changes.
@@ -794,9 +842,9 @@ impl<T: OptionGroup + Send + Sync> Shared<T> {
         Ok((Some(file), inner.rebuild()))
     }
 
-    /// Save the live values to the file for `scope`, and return the file and
-    /// the changes.
-    fn save_now(&self, scope: Scope) -> StdResult<(PathBuf, Changes), StoreError> {
+    /// Save the live values to the file for `scope`, and return what the
+    /// save did and the changes.
+    fn save_now(&self, scope: Scope) -> StdResult<(Saved, Changes), StoreError> {
         let (file, edits, index) = {
             let mut inner = self.inner.borrow_mut();
             let index = inner.target_index(scope)?;
@@ -820,7 +868,7 @@ impl<T: OptionGroup + Send + Sync> Shared<T> {
             (file, edits, index)
         };
         if edits.is_empty() {
-            return Ok((file, Changes::default()));
+            return Ok((Saved::Nothing, Changes::default()));
         }
         Self::edit_file(&file, &edits)?;
         let mut inner = self.inner.borrow_mut();
@@ -835,7 +883,7 @@ impl<T: OptionGroup + Send + Sync> Shared<T> {
                 }
             }
         }
-        Ok((file, inner.rebuild()))
+        Ok((Saved::Written(file), inner.rebuild()))
     }
 
     /// Return `path` if it names a leaf, or an error.
@@ -984,6 +1032,31 @@ impl<T: OptionGroup + Send + Sync> Backend for Shared<T> {
         Ok(Ok(written.unwrap_or(Value::Unset)))
     }
 
+    fn step(
+        &self,
+        context: &mut dyn Context,
+        path: &str,
+        step: LeafStep,
+    ) -> CanopyResult<StdResult<Option<Value>, StoreError>> {
+        let path = match self.leaf_path(path) {
+            Ok(path) => path,
+            Err(error) => return Ok(Err(error)),
+        };
+        let Some((path, step)) =
+            self.defer((path, step), |(path, step)| Deferred::Step { path, step })
+        else {
+            return Ok(Ok(None));
+        };
+        match self.step_now(&path, step) {
+            Ok((value, changes)) => {
+                self.notify(context, &changes)?;
+                // A subscriber of the write can change the leaf again.
+                Ok(Ok(Some(self.get(&path).unwrap_or(value))))
+            }
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
     fn set_default(
         &self,
         context: &mut dyn Context,
@@ -1046,9 +1119,9 @@ impl<T: OptionGroup + Send + Sync> Backend for Shared<T> {
             return Ok(Ok(Saved::Deferred));
         };
         match self.save_now(scope) {
-            Ok((file, changes)) => {
+            Ok((saved, changes)) => {
                 self.notify(context, &changes)?;
-                Ok(Ok(Saved::Written(file)))
+                Ok(Ok(saved))
             }
             Err(error) => Ok(Err(error)),
         }

@@ -152,7 +152,9 @@ Subscribers of one change run in a round, and see the same store. A change
 that a subscriber makes, such as an update, a revert, a save, or a clear,
 waits until the round ends, and the changes then run in the order of their
 calls. A save or a clear that waits returns `"deferred"`, and posts its
-outcome or its error as a notice when it runs.
+outcome or its error as a notice when it runs. A toggle or a cycle that waits
+starts from the value that the option then has, and also posts its notice when
+it runs.
 
 ## Following options in a widget
 
@@ -255,7 +257,7 @@ group, and `open` takes a group:
 | `cycle(path, delta)` | Step a choice, wrapping, or an integer, and show it in a toast. |
 | `revert(path)` | Remove the live values at or below a path, or every one if not given. |
 | `clear(path)` | Remove the option from the nearest file that sets it. |
-| `save(scope)` | Save the live values to the `"global"` or `"local"` file. |
+| `save(scope)` | Save the live values to the `"global"` or `"local"` file. Return the file, or nil if there was nothing to save. |
 | `source(path)` | Return `"default"`, `"live"`, or the file that sets the value. |
 | `open(path, quick)` | Open the panel at a group, or at the root if not given. |
 | `close()` | Close the panel. |

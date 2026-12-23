@@ -6,7 +6,13 @@
 //! the parser's spec files. [`check_units`] and [`check_edit`] check the
 //! invariants of edit units, and compare their ranges with a slow reference.
 
-use std::{env, fs, io, ops::Range, path::Path, sync::Arc, time::Duration};
+use std::{
+    env, fs, io,
+    ops::Range,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use canopy::{
     Context, NodeId,
@@ -343,10 +349,30 @@ pub fn hostile_text() -> impl Strategy<Value = String> {
 /// The fence of 32 backticks that opens and closes each spec example.
 const SPEC_FENCE: &str = "````````````````````````````````";
 
+/// Return the root of the workspace: the nearest directory with a `Cargo.lock`
+/// at or above the package that Cargo runs, or the current directory when Cargo
+/// runs none.
+fn workspace_root() -> io::Result<PathBuf> {
+    let start = match env::var_os("CARGO_MANIFEST_DIR") {
+        Some(package) => PathBuf::from(package),
+        None => env::current_dir()?,
+    };
+    start
+        .ancestors()
+        .find(|directory| directory.join("Cargo.lock").is_file())
+        .map(Path::to_path_buf)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("no Cargo.lock at or above {}", start.display()),
+            )
+        })
+}
+
 /// Return the Markdown of every example in the spec files of `canopy-xmark`,
 /// the files that `cargo xtask xmark-specs` reads, in a fixed order.
 pub fn spec_examples() -> io::Result<Vec<String>> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../canopy-xmark");
+    let root = workspace_root()?.join("crates/canopy-xmark");
     let mut files = fs::read_dir(root.join("specs"))?
         .filter_map(Result::ok)
         .map(|entry| entry.path())

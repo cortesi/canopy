@@ -1,6 +1,6 @@
 use std::{
     fs, io,
-    path::{Component, Path, PathBuf},
+    path::{Component, Path, PathBuf, absolute},
 };
 
 use crate::{
@@ -112,10 +112,12 @@ pub fn run_suite(factory: &AppFactory, config: &SuiteConfig) -> Result<SuiteOutc
 
 /// Derive a fixture name from the first path component under the suite root.
 ///
-/// Only a normal component names a fixture; a root, prefix, or `..` component
-/// does not.
+/// A relative path is relative to the current directory, so either path can be
+/// absolute. Only a normal component names a fixture; a root, prefix, or `..`
+/// component does not.
 pub fn fixture_for_script(suite_dir: &Path, script: &Path) -> Option<String> {
-    let relative = script.strip_prefix(suite_dir).ok()?;
+    let script = absolute(script).ok()?;
+    let relative = script.strip_prefix(absolute(suite_dir).ok()?).ok()?;
     let mut components = relative.components();
     let first = components.next()?;
     components.next()?;
@@ -175,7 +177,7 @@ fn collect_luau_scripts(root: &Path, output: &mut Vec<PathBuf>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{env, fs};
 
     use canopy::testing::contracts;
     use tempfile::TempDir;
@@ -262,6 +264,19 @@ mod tests {
             fixture_for_script(suite, Path::new("/tmp/smoke/bootstrap.luau")),
             None
         );
+    }
+
+    #[test]
+    fn regression_either_path_of_a_fixture_can_be_absolute() -> Result<()> {
+        let relative = Path::new("smoke");
+        let absolute = env::current_dir()?.join(relative);
+        for (suite, script) in [(relative, &*absolute), (&*absolute, relative)] {
+            assert_eq!(
+                fixture_for_script(suite, &script.join("with_items/navigation.luau")),
+                Some("with_items".to_string())
+            );
+        }
+        Ok(())
     }
 
     #[test]

@@ -21,7 +21,7 @@ use std::{
     fmt::Display,
     fs,
     io::{self, BufRead, Write},
-    path::{Path, PathBuf},
+    path::{Path, PathBuf, absolute},
     process::{self, Stdio, exit, id},
     result,
     sync::Arc,
@@ -213,7 +213,7 @@ struct ApiArgs {
 struct SmokeArgs {
     /// Optional explicit script paths relative to the suite root.
     scripts: Vec<PathBuf>,
-    /// Optional suite directory override.
+    /// Suite directory, in place of `[smoke].suite`.
     #[arg(long)]
     suite: Option<PathBuf>,
     /// Stop after the first failing script.
@@ -792,10 +792,20 @@ async fn connect_or_spawn(config: &LoadedConfig, target: &TargetArgs) -> Result<
     }
 }
 
+/// Return the directory that an option of the command line names, or
+/// `configured` without one. As in any command line, a relative path is
+/// relative to the current directory, and not to the directory of the config.
+fn named_dir(named: Option<&Path>, configured: PathBuf) -> Result<PathBuf> {
+    match named {
+        Some(dir) => absolute(dir).with_context(|| format!("resolve {}", dir.display())),
+        None => Ok(configured),
+    }
+}
+
 /// Execute `canopyctl smoke`.
 async fn smoke_command(config: LoadedConfig, args: SmokeArgs) -> Result<()> {
     let session = connect_or_spawn(&config, &args.target).await?;
-    let suite_dir = config.smoke_suite_dir(args.suite.as_deref());
+    let suite_dir = named_dir(args.suite.as_deref(), config.smoke_suite_dir())?;
     let mut suite = SuiteConfig::new(&suite_dir);
     suite.scripts = args.scripts;
     suite.timeout_ms = config.smoke_timeout_ms(args.timeout_ms);
@@ -850,12 +860,8 @@ async fn smoke_scripts(
 /// Execute `canopyctl gallery`.
 async fn gallery_command(config: LoadedConfig, args: GalleryArgs) -> Result<()> {
     let mut settings = config.gallery();
-    if let Some(suite) = &args.suite {
-        settings.suite = config.resolve_path(suite);
-    }
-    if let Some(out) = &args.out {
-        settings.out = config.resolve_path(out);
-    }
+    settings.suite = named_dir(args.suite.as_deref(), settings.suite)?;
+    settings.out = named_dir(args.out.as_deref(), settings.out)?;
     if !args.sizes.is_empty() {
         settings.sizes = args.sizes;
     }
@@ -1981,6 +1987,21 @@ mod tests {
         assert!(parse_screen("0x3").is_err());
         assert!(parse_screen("12x0").is_err());
         assert!(parse_screen("12x3").is_ok());
+    }
+
+    #[test]
+    fn regression_a_directory_of_the_command_line_is_relative_to_the_current_one() -> Result<()> {
+        let configured = PathBuf::from("/repo/smoke");
+        assert_eq!(
+            named_dir(Some(Path::new("other")), configured.clone())?,
+            env::current_dir()?.join("other")
+        );
+        assert_eq!(
+            named_dir(Some(Path::new("/other")), configured.clone())?,
+            Path::new("/other")
+        );
+        assert_eq!(named_dir(None, configured.clone())?, configured);
+        Ok(())
     }
 
     #[tokio::test]

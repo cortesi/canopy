@@ -30,6 +30,13 @@ use serde_core::{de::Deserialize, ser::Serialize};
 use serde_json::Value;
 use tmcp::schema::CallToolResult;
 
+/// How long an evaluation may take beyond the timeout of its script, for the
+/// deadline of the client that calls it. A headless app is built, takes its
+/// fixture, and draws around the script, and a live app first ends its current
+/// turn. A client that waits less can miss the report of a script that timed
+/// out.
+pub const EVAL_MARGIN: Duration = _;
+
 /// Startup file a configuration home must hold to be mounted.
 pub const INIT_SCRIPT: &str = "init.luau";
 
@@ -234,8 +241,9 @@ pub enum Error {
     /// An MCP transport or protocol error.
     #[error(transparent)]
     Tmcp(tmcp::Error),
-    /// The application factory failed to build an app instance.
-    #[error("app setup failed: {0}")]
+    /// The application factory failed to build an app instance, for the reason
+    /// in the source.
+    #[error("app setup failed")]
     App(Box<dyn Send + std::error::Error + Sync>),
     /// The UDS listener thread panicked while shutting down.
     #[error("UDS listener thread panicked")]
@@ -670,6 +678,10 @@ pub fn serve_stdio(factory: AppFactory) -> crate::Result<()>;
 
 /// Serve live MCP automation for a running canopy app over a Unix-domain
 /// socket.
+///
+/// The listener takes over a socket that an ended app left at the path, and
+/// refuses one on which an app answers.
+///
 /// This low-level entry point grants trusted-local access. The application must
 /// choose a private socket directory and enforce suitable host filesystem
 /// permissions.

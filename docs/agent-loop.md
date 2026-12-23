@@ -25,6 +25,9 @@ and URLs reach the desktop.
 Low-level `serve_stdio` and `serve_uds` calls are explicit trusted-local
 operations. Socket placement and host filesystem permissions are deployment
 responsibilities: use a private directory accessible only to intended clients.
+`serve_uds` takes over a socket that an ended app left at its path. It refuses a
+socket on which an app still answers, and the launch then fails with an error
+that names the path.
 The launcher does not provide a first-use approval interface or an application
 permission profile.
 
@@ -401,8 +404,10 @@ setup = ["cargo", "run", "-p", "xtask", "--", "gallery-fixture"]
 headless = ["cargo", "run", "-p", "app", "--", "mcp", "{fixture}/tree"]
 ```
 
-`--size`, `--suite`, and `--out` replace the defaults for one run. Explicit
-script paths run only those scripts, and keep the pages of the other scripts
+`--size`, `--suite`, and `--out` replace the defaults for one run. A relative
+path of `--suite` or `--out` starts at the current directory, and a path in
+`.canopyctl.toml` at the directory of that file. Explicit script paths, which
+are relative to the suite, run only those scripts, and keep the pages of the other scripts
 from the last run, unless the font size or the scale changed. The run
 publishes into `out` only after every image is written, and only over a
 gallery or an empty directory. It publishes even when a script fails: the
