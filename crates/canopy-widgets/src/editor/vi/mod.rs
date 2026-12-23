@@ -872,20 +872,14 @@ impl Editor {
         };
         self.vi.pending = None;
         match plain {
-            PlainCommand::BeginInsert => self.enter_insert(Entry::Insert),
-            PlainCommand::AppendAfter => self.enter_insert(Entry::Append),
-            PlainCommand::InsertLineStart => self.enter_insert(Entry::InsertLineStart),
-            PlainCommand::AppendLineEnd => self.enter_insert(Entry::AppendLineEnd),
-            PlainCommand::OpenBelow => self.enter_insert(Entry::OpenBelow),
-            PlainCommand::OpenAbove => self.enter_insert(Entry::OpenAbove),
-            PlainCommand::SubstituteChar => {
-                self.enter_insert(Entry::SubstituteChar);
-                self.ensure_cursor_visible(ctx);
-            }
-            PlainCommand::SubstituteLine => {
-                self.enter_insert(Entry::ChangeLine);
-                self.ensure_cursor_visible(ctx);
-            }
+            PlainCommand::BeginInsert => self.insert_at(Entry::Insert, ctx),
+            PlainCommand::AppendAfter => self.insert_at(Entry::Append, ctx),
+            PlainCommand::InsertLineStart => self.insert_at(Entry::InsertLineStart, ctx),
+            PlainCommand::AppendLineEnd => self.insert_at(Entry::AppendLineEnd, ctx),
+            PlainCommand::OpenBelow => self.insert_at(Entry::OpenBelow, ctx),
+            PlainCommand::OpenAbove => self.insert_at(Entry::OpenAbove, ctx),
+            PlainCommand::SubstituteChar => self.insert_at(Entry::SubstituteChar, ctx),
+            PlainCommand::SubstituteLine => self.insert_at(Entry::ChangeLine, ctx),
             PlainCommand::BeginVisual(mode) => {
                 self.enter_visual(mode);
             }
@@ -941,10 +935,7 @@ impl Editor {
                 self.record_and_apply(RepeatableEdit::DeleteToEnd, ctx);
                 self.ensure_cursor_visible(ctx);
             }
-            PlainCommand::ChangeToEnd => {
-                self.enter_insert(Entry::ChangeToEnd);
-                self.ensure_cursor_visible(ctx);
-            }
+            PlainCommand::ChangeToEnd => self.insert_at(Entry::ChangeToEnd, ctx),
             PlainCommand::JoinLines => {
                 if self.record_and_apply(RepeatableEdit::JoinLines, ctx) {
                     self.ensure_cursor_visible(ctx);
@@ -1065,6 +1056,13 @@ impl Editor {
         if let Target::Insert(_) = to {
             self.buffer.begin_transaction();
         }
+    }
+
+    /// Enter insert mode at `entry`, as its key does, and scroll the caret
+    /// into view.
+    fn insert_at(&mut self, entry: Entry, ctx: &mut dyn Context) {
+        self.enter_insert(entry);
+        self.ensure_cursor_visible(ctx);
     }
 
     /// Enter insert mode at `entry`, and run the edits of the entry in the

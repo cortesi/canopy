@@ -1775,6 +1775,34 @@ fn open_below_enters_the_new_line() {
 }
 
 #[test]
+fn a_key_that_enters_insert_mode_reveals_the_caret() {
+    // Regression: `o` on the last row left the caret below the view until
+    // the first typed key.
+    for key in ['i', 'a', 'I', 'A', 'o', 'O'] {
+        let config = EditorConfig::new()
+            .with_mode(EditMode::Vi)
+            .with_wrap(WrapMode::None);
+        let text = ["abcdefghijkl"; 10].join("\n");
+        let mut harness = build_harness(&text, config, 5, 2);
+        edit_in_one_turn(&mut harness, |editor, ctx| {
+            editor.set_cursor(ctx, TextPosition::new(5, 6));
+        });
+        scroll_editor_to(&mut harness, 0, 0);
+        harness.key(key).unwrap();
+        harness.render().unwrap();
+        let (scroll, point) = (
+            editor_view_scroll(&mut harness),
+            with_editor(&mut harness, |editor| editor.point_at(editor.cursor())),
+        );
+        assert!(
+            (scroll.x..scroll.x + 5).contains(&point.x)
+                && (scroll.y..scroll.y + 2).contains(&point.y),
+            "{key}: the caret at {point:?} shows in the view at {scroll:?}"
+        );
+    }
+}
+
+#[test]
 fn repeat_empty_open_below_enters_another_new_line() {
     let config = EditorConfig::new().with_mode(EditMode::Vi);
     let mut harness = build_harness("one\ntwo", config, 20, 5);
