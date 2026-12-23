@@ -4,8 +4,8 @@
 use std::{rc::Rc, result::Result as StdResult, time::Duration};
 
 use canopy::{
-    Context, EventOutcome, Mount, NodeId, NodeName, Setup, TypedId, ViewContext, Widget,
-    commands::ScriptEnum,
+    Context, EventOutcome, Mount, NodeName, Setup, TypedId, ViewContext, Widget,
+    commands::{Callback, ScriptEnum},
     error::Result,
     geom::{Point, Rect, Size},
     input::{
@@ -28,7 +28,7 @@ use crate::{
     file::{Scope, display_path},
     model::{Item, Kind, Leaf, Value, assign_keys, join_path, panel_items},
     store::{Backend, Cleared, Saved, Source, StoreError, cleared_notice, saved_notice},
-    widget::{Options, display_value, source_mark, step_value},
+    widget::{display_value, source_mark, step_value},
 };
 
 /// The narrowest the text of the panel gets, without its padding and
@@ -368,17 +368,18 @@ impl OptionsPanel {
     }
 
     /// Show the group at `group`, in quick mode if `quick` is set, and return
-    /// the body, which takes the keys.
+    /// the body, which takes the keys. The panel posts `on_close` when the user
+    /// closes it, and the host then closes its modal.
     pub(crate) fn reset(
         &self,
         context: &mut dyn Context,
-        host: NodeId,
+        on_close: Callback<()>,
         group: &str,
         quick: bool,
     ) -> Result<TypedId<PanelBody>> {
         let body = *self.mount.mounted()?;
         context.with_widget_mut(body, |body: &mut PanelBody, context| {
-            body.reset(host, group, quick);
+            body.reset(on_close, group, quick);
             body.show_level(context)
         })?;
         Ok(body)
@@ -589,8 +590,8 @@ impl Row {
 pub struct PanelBody {
     /// The store.
     backend: Rc<dyn Backend>,
-    /// The `options` widget that opened the panel.
-    host: Option<NodeId>,
+    /// Closes the panel, once a host opened it.
+    on_close: Option<Callback<()>>,
     /// The frame, to retitle.
     frame: Option<TypedId<Frame>>,
     /// When a change closes the panel.
@@ -606,7 +607,7 @@ impl PanelBody {
     fn new(backend: Rc<dyn Backend>) -> Self {
         Self {
             backend,
-            host: None,
+            on_close: None,
             frame: None,
             close: Close::Never,
             levels: vec![Level::new(LevelKind::Group(String::new()))],
@@ -615,8 +616,8 @@ impl PanelBody {
     }
 
     /// Start again at the group at `group`. The caller shows the level.
-    fn reset(&mut self, host: NodeId, group: &str, quick: bool) {
-        self.host = Some(host);
+    fn reset(&mut self, on_close: Callback<()>, group: &str, quick: bool) {
+        self.on_close = Some(on_close);
         self.close = if quick { Close::OnChange } else { Close::Never };
         self.levels = vec![Level::new(LevelKind::Group(group.to_string()))];
         self.mode = Mode::Browse;
@@ -1015,15 +1016,13 @@ impl PanelBody {
         }
     }
 
-    /// Close the panel through its host.
+    /// Ask the host to close the panel, which it does as this dispatch ends.
     fn close(&mut self, context: &mut dyn Context) -> Result<()> {
         self.mode = Mode::Browse;
-        let Some(host) = self.host else {
-            return Ok(());
-        };
-        context.with_widget_mut(host, |options: &mut Options, context| {
-            options.close(context)
-        })
+        match &self.on_close {
+            Some(on_close) => context.post(&on_close.call(())),
+            None => Ok(()),
+        }
     }
 
     /// Go back one level, or close the panel at the top.

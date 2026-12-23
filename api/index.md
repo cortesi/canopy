@@ -118,7 +118,7 @@ Declared options for Canopy applications.
 - Publish: crates.io
 - Workspace dependencies: canopy, canopy-options-derive, canopy-widgets
 - Workspace dependents: canopy-options-derive (dev), todo
-- Items: 152
+- Items: 156
 - Exposes: canopy, canopy-widgets
 
 ## hello

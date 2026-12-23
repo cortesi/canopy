@@ -228,9 +228,10 @@ poll.
 
 ## The Options widget
 
-`Options` wraps the application, so that a binding anywhere in the
-application finds the `options` commands. Register it with `Options::register`,
-and install it around the application:
+`Options<T>` wraps the application, so that a binding anywhere in the
+application finds the `options` commands. `T` is the root group. Register the
+widget with `Options::<TodoOptions>::register`, and install it around the
+application:
 
 ```rust
 .assemble(move |cnpy| {
@@ -240,7 +241,8 @@ and install it around the application:
 })
 ```
 
-The `options` commands take a leaf's dotted path:
+The `options` commands take the dotted path of a leaf. `revert` takes a leaf or a
+group, and `open` takes a group:
 
 | Command | Effect |
 | --- | --- |
@@ -249,20 +251,39 @@ The `options` commands take a leaf's dotted path:
 | `set_default(path, value)` | Set a default, below the files. |
 | `toggle(path)` | Toggle a bool, and show it in a toast. |
 | `cycle(path, delta)` | Step a choice, wrapping, or an integer, and show it in a toast. |
-| `revert(path)` | Remove the live values at or below a path, or every one. |
+| `revert(path)` | Remove the live values at or below a path, or every one if not given. |
 | `clear(path)` | Remove the option from the nearest file that sets it. |
 | `save(scope)` | Save the live values to the `"global"` or `"local"` file. |
 | `source(path)` | Return `"default"`, `"live"`, or the file that sets the value. |
-| `open(path, quick)` | Open the panel, at a group if given. |
+| `open(path, quick)` | Open the panel at a group, or at the root if not given. |
 | `close()` | Close the panel. |
 | `is_open()` | Return whether the panel is open. |
 
 A binding changes an option with a command value, such as
-`command.options.toggle("list.wrap")`. The panel lists each group's options
-with their values, and marks a value from a file or a live value. Esc goes
-back one level, and `q` closes the panel from any level, so no option can
-take `q` as its key. In quick mode, `options.open(nil, true)`, the first
-change closes the panel. The panel's help lists its keys.
+`command.options.toggle("list.wrap")`.
+
+The script API declares the paths of the application's options:
+
+```luau
+type OptionPath = "list.order" | "list.wrap"
+type OptionGroupPath = "list"
+```
+
+The type check of a script therefore finds a wrong path before the script runs,
+also in the configuration of a user. A path that the check cannot see, such as
+one that a script builds, needs a cast to `OptionPath`, and an unknown one fails
+the call. A value stays `any`, and the store checks it. With no group,
+`OptionGroupPath` is `never`.
+
+In Rust, the commands take a `LeafPath<T>`, a `GroupPath<T>`, or an `AnyPath<T>`.
+Only `FromArgValue` makes one, from a path that the options have. A widget
+changes its options through a handle instead.
+
+The panel lists each group's options with their values, and marks a value from a
+file or a live value. Esc goes back one level, and `q` closes the panel from any
+level, so no option can take `q` as its key. In quick mode,
+`options.open(nil, true)`, the first change closes the panel. The panel's help
+lists its keys.
 
 The keys of the panel are in the framework groups `options.panel` and
 `options.edit`, so `canopy.rebind("x", "F8", { group = "options.panel" })` moves

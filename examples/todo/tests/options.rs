@@ -75,6 +75,22 @@ mod tests {
     }
 
     #[test]
+    fn a_script_knows_the_options_of_the_todo() -> AnyResult<()> {
+        let mut harness = app(&[], None)?;
+        let api = harness.canopy.script_api()?;
+        for declaration in [
+            r#"type OptionPath = "list.order" | "list.wrap""#,
+            r#"type OptionGroupPath = "list""#,
+        ] {
+            assert!(api.contains(declaration), "{declaration}");
+        }
+        harness
+            .script(r#"options.toggle("list.warp")"#)
+            .expect_err("the type check finds the wrong path");
+        Ok(())
+    }
+
+    #[test]
     fn the_file_of_a_first_run_acts_as_no_file() -> AnyResult<()> {
         const BINDINGS: &str = "return canopy.bindings()";
         let root = tempfile::tempdir()?;

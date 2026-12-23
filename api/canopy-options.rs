@@ -29,7 +29,10 @@ use std::{
 
 use canopy::{
     Context, Register, ViewContext, Widget,
-    commands::{ArgValue, Callback, CommandCall, CommandNode, CommandSpec, ScriptEnum, Variant},
+    commands::{
+        ArgValue, Callback, CommandCall, CommandNode, CommandSpec, CommandType, FromArgValue,
+        ScriptEnum, ToArgValue, Variant,
+    },
     render::Glyphs,
     runtime::NodeWakeHandle,
 };
@@ -171,6 +174,18 @@ pub trait OptionGroup: 'static + Clone + Default + PartialEq {
     /// Set the value at `path`, relative to this group.
     fn set_path(&mut self, path: &[&str], value: &Value) -> Result<(), SetError>;
 }
+
+/// The dotted path of one option or one group of the root group `T`.
+///
+/// Luau declares it as `OptionPath | OptionGroupPath`. Only decoding makes
+/// one, so it always names one of them.
+pub struct AnyPath<T> {/* private fields */}
+
+impl<T: crate::OptionGroup> CommandType for AnyPath<T> {}
+
+impl<T: crate::OptionGroup> FromArgValue for AnyPath<T> {}
+
+impl<T> ToArgValue for AnyPath<T> {}
 
 /// The paths of the leaves that one change touched.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -321,6 +336,19 @@ pub struct Group {
     pub items: Vec<Item>,
 }
 
+/// The dotted path of one group of the root group `T`, such as `listing`.
+///
+/// Luau declares it as `OptionGroupPath`, the union of the paths of the
+/// groups below `T`, or `never` when it has none. The root has no path.
+/// Only decoding makes one, so it always names a group.
+pub struct GroupPath<T> {/* private fields */}
+
+impl<T: crate::OptionGroup> CommandType for GroupPath<T> {}
+
+impl<T: crate::OptionGroup> FromArgValue for GroupPath<T> {}
+
+impl<T> ToArgValue for GroupPath<T> {}
+
 /// A leaf or a group.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Item {
@@ -399,6 +427,19 @@ pub struct Leaf {
     pub global: bool,
 }
 
+/// The dotted path of one option of the root group `T`, such as
+/// `listing.hidden`.
+///
+/// Luau declares it as `OptionPath`, the union of the paths of `T`. Only
+/// decoding makes one, so it always names an option.
+pub struct LeafPath<T> {/* private fields */}
+
+impl<T: crate::OptionGroup> CommandType for LeafPath<T> {}
+
+impl<T: crate::OptionGroup> FromArgValue for LeafPath<T> {}
+
+impl<T> ToArgValue for LeafPath<T> {}
+
 /// The limits of an integer field, from its attributes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Limits {
@@ -434,7 +475,10 @@ impl OptionFiles {
     pub fn discover(search: FileSearch<'_>) -> Self;
 }
 
-/// The `options` command owner.
+/// The `options` command owner, for the options of the root group `T`.
+///
+/// The commands take the paths of `T` alone, so the type check of a script
+/// finds a wrong path.
 ///
 /// The widget wraps the application, so that a binding anywhere in the
 /// application finds the `options` commands. It also owns the options panel,
@@ -442,80 +486,83 @@ impl OptionFiles {
 ///
 /// The widget mounts once: its first mount takes the application, so a
 /// later mount, also after a failed one, fails with an error that says so.
-pub struct Options {/* private fields */}
+pub struct Options<T> {/* private fields */}
 
-impl Options {
+impl<T: crate::OptionGroup> Options<T> {
     /// Build a positional call with typed user arguments.
-    pub fn call_clear(path: String) -> CommandCall;
+    pub fn call_clear(path: LeafPath<T>) -> CommandCall;
 
     /// Build a positional call with typed user arguments.
     pub fn call_close() -> CommandCall;
 
     /// Build a positional call with typed user arguments.
-    pub fn call_cycle(path: String, delta: Option<i64>) -> CommandCall;
+    pub fn call_cycle(path: LeafPath<T>, delta: Option<i64>) -> CommandCall;
 
     /// Build a positional call with typed user arguments.
-    pub fn call_get(path: String) -> CommandCall;
+    pub fn call_get(path: LeafPath<T>) -> CommandCall;
 
     /// Build a positional call with typed user arguments.
     pub fn call_is_open() -> CommandCall;
 
     /// Build a positional call with typed user arguments.
-    pub fn call_open(path: Option<String>, quick: Option<bool>) -> CommandCall;
+    pub fn call_open(path: Option<GroupPath<T>>, quick: Option<bool>) -> CommandCall;
 
     /// Build a positional call with typed user arguments.
-    pub fn call_revert(path: Option<String>) -> CommandCall;
+    pub fn call_revert(path: Option<AnyPath<T>>) -> CommandCall;
 
     /// Build a positional call with typed user arguments.
     pub fn call_save(scope: Scope) -> CommandCall;
 
     /// Build a positional call with typed user arguments.
-    pub fn call_set(path: String, value: ArgValue) -> CommandCall;
+    pub fn call_set(path: LeafPath<T>, value: ArgValue) -> CommandCall;
 
     /// Build a positional call with typed user arguments.
-    pub fn call_set_default(path: String, value: ArgValue) -> CommandCall;
+    pub fn call_set_default(path: LeafPath<T>, value: ArgValue) -> CommandCall;
 
     /// Build a positional call with typed user arguments.
-    pub fn call_source(path: String) -> CommandCall;
+    pub fn call_source(path: LeafPath<T>) -> CommandCall;
 
     /// Build a positional call with typed user arguments.
-    pub fn call_toggle(path: String) -> CommandCall;
+    pub fn call_toggle(path: LeafPath<T>) -> CommandCall;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_clear(ctx: &dyn ViewContext) -> Callback<String>;
+    pub fn callback_clear(ctx: &dyn ViewContext) -> Callback<LeafPath<T>>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_close(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_cycle(ctx: &dyn ViewContext, path: String) -> Callback<Option<i64>>;
+    pub fn callback_cycle(ctx: &dyn ViewContext, path: LeafPath<T>) -> Callback<Option<i64>>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_get(ctx: &dyn ViewContext) -> Callback<String>;
+    pub fn callback_get(ctx: &dyn ViewContext) -> Callback<LeafPath<T>>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_is_open(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_open(ctx: &dyn ViewContext, path: Option<String>) -> Callback<Option<bool>>;
+    pub fn callback_open(
+        ctx: &dyn ViewContext,
+        path: Option<GroupPath<T>>,
+    ) -> Callback<Option<bool>>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_revert(ctx: &dyn ViewContext) -> Callback<Option<String>>;
+    pub fn callback_revert(ctx: &dyn ViewContext) -> Callback<Option<AnyPath<T>>>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_save(ctx: &dyn ViewContext) -> Callback<Scope>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_set(ctx: &dyn ViewContext, path: String) -> Callback<ArgValue>;
+    pub fn callback_set(ctx: &dyn ViewContext, path: LeafPath<T>) -> Callback<ArgValue>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_set_default(ctx: &dyn ViewContext, path: String) -> Callback<ArgValue>;
+    pub fn callback_set_default(ctx: &dyn ViewContext, path: LeafPath<T>) -> Callback<ArgValue>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_source(ctx: &dyn ViewContext) -> Callback<String>;
+    pub fn callback_source(ctx: &dyn ViewContext) -> Callback<LeafPath<T>>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_toggle(ctx: &dyn ViewContext) -> Callback<String>;
+    pub fn callback_toggle(ctx: &dyn ViewContext) -> Callback<LeafPath<T>>;
 
     /// Return the command spec for this command.
     pub fn spec_clear() -> &'static CommandSpec;
@@ -554,7 +601,7 @@ impl Options {
     pub fn spec_toggle() -> &'static CommandSpec;
 }
 
-impl Options {
+impl<T: crate::OptionGroup> Options<T> {
     /// Remove an option from the nearest option file that sets it. A clear
     /// that a subscriber of a change makes waits until the change's
     /// subscribers have run, and posts its outcome as a notice.
@@ -564,7 +611,7 @@ impl Options {
     pub fn clear(
         &mut self,
         context: &mut dyn Context,
-        path: String,
+        path: LeafPath<T>,
     ) -> canopy::error::Result<Option<String>>;
 
     /// Close the options panel.
@@ -577,7 +624,7 @@ impl Options {
     pub fn cycle(
         &mut self,
         context: &mut dyn Context,
-        path: String,
+        path: LeafPath<T>,
         delta: Option<i64>,
     ) -> canopy::error::Result<()>;
 
@@ -585,16 +632,17 @@ impl Options {
     /// @param path The dotted path of the option, such as `listing.hidden`.
     /// @return The value: a bool, an integer, a string, a list of strings, or
     /// nil for an unset option.
-    pub fn get(&self, path: String) -> canopy::error::Result<ArgValue>;
+    #[must_use]
+    pub fn get(&self, path: LeafPath<T>) -> ArgValue;
 
     /// Return whether the options panel is open.
     #[must_use]
     pub fn is_open(&self, context: &dyn ViewContext) -> bool;
 
     /// Wrap `app`, and own the options of `store`.
-    pub fn new<T, W>(store: &Store<T>, app: W) -> Self
+    pub fn new<W>(store: &Store<T>, app: W) -> Self
     where
-        T: crate::OptionGroup + Send + Sync,
+        T: Send + Sync,
         W: 'static + Widget;
 
     /// Open the options panel.
@@ -604,7 +652,7 @@ impl Options {
     pub fn open(
         &mut self,
         context: &mut dyn Context,
-        path: Option<String>,
+        path: Option<GroupPath<T>>,
         quick: Option<bool>,
     ) -> canopy::error::Result<()>;
 
@@ -615,7 +663,7 @@ impl Options {
     pub fn revert(
         &mut self,
         context: &mut dyn Context,
-        path: Option<String>,
+        path: Option<AnyPath<T>>,
     ) -> canopy::error::Result<()>;
 
     /// Save the live values to the global or the local option file. A save
@@ -636,7 +684,7 @@ impl Options {
     pub fn set(
         &mut self,
         context: &mut dyn Context,
-        path: String,
+        path: LeafPath<T>,
         value: ArgValue,
     ) -> canopy::error::Result<()>;
 
@@ -647,25 +695,30 @@ impl Options {
     pub fn set_default(
         &mut self,
         context: &mut dyn Context,
-        path: String,
+        path: LeafPath<T>,
         value: ArgValue,
     ) -> canopy::error::Result<()>;
 
     /// Return the layer that sets the value of an option.
     /// @param path The dotted path of the option.
     /// @return "default", "live", or the path of an option file.
-    pub fn source(&self, path: String) -> canopy::error::Result<String>;
+    #[must_use]
+    pub fn source(&self, path: LeafPath<T>) -> String;
 
     /// Toggle a bool option.
     /// @param path The dotted path of the option.
-    pub fn toggle(&mut self, context: &mut dyn Context, path: String) -> canopy::error::Result<()>;
+    pub fn toggle(
+        &mut self,
+        context: &mut dyn Context,
+        path: LeafPath<T>,
+    ) -> canopy::error::Result<()>;
 }
 
-impl CommandNode for Options {}
+impl<T: crate::OptionGroup> CommandNode for Options<T> {}
 
-impl Register for Options {}
+impl<T: crate::OptionGroup> Register for Options<T> {}
 
-impl Widget for Options {}
+impl<T: crate::OptionGroup> Widget for Options<T> {}
 
 impl !Send for Options {}
 impl !Sync for Options {}
@@ -765,6 +818,11 @@ impl Schema {
     /// Return the group at `path`, where an empty path is the root.
     #[must_use]
     pub fn group(&self, path: &str) -> Option<&Group>;
+
+    /// Return the path of each group below the root, in declaration order, with
+    /// a group before the groups in it.
+    #[must_use]
+    pub fn groups(&self) -> Vec<String>;
 
     /// Return problems that the derive cannot see across flattened groups:
     /// clashing accelerator keys, and two leaves with one path.

@@ -261,7 +261,7 @@ mod tests {
     /// Host a shower of `store` inside the options widget.
     fn harness(store: &Store<Root>) -> Harness {
         Harness::builder(Options::new(store, Shower::new(store)))
-            .register::<Options>()
+            .register::<Options<Root>>()
             .register::<Shower>()
             .size(80, 24)
             .build()

@@ -275,6 +275,15 @@ impl Schema {
         Some(group)
     }
 
+    /// Return the path of each group below the root, in declaration order, with
+    /// a group before the groups in it.
+    #[must_use]
+    pub fn groups(&self) -> Vec<String> {
+        let mut groups = Vec::new();
+        collect_groups(&self.root, "", &mut groups);
+        groups
+    }
+
     /// Return problems that the derive cannot see across flattened groups:
     /// clashing accelerator keys, and two leaves with one path.
     #[must_use]
@@ -385,6 +394,17 @@ fn collect_leaves(group: &Group, prefix: &str, out: &mut Vec<(String, Leaf)>) {
         match item {
             Item::Leaf(leaf) => out.push((join_path(prefix, leaf.name), leaf.clone())),
             Item::Group(child) => collect_leaves(child, &join_path(prefix, child.name), out),
+        }
+    }
+}
+
+/// Add the path of each group below `group` to `out`.
+fn collect_groups(group: &Group, prefix: &str, out: &mut Vec<String>) {
+    for item in &group.items {
+        if let Item::Group(child) = item {
+            let path = join_path(prefix, child.name);
+            out.push(path.clone());
+            collect_groups(child, &path, out);
         }
     }
 }

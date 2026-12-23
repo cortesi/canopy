@@ -11,7 +11,7 @@ use std::{
 
 use canopy::{
     Context, Register, Setup, Widget,
-    commands::{ArgValue, ScriptEnum, Variant},
+    commands::{ArgValue, FromArgValue, ScriptEnum, ToArgValue, Variant},
     derive_commands,
     error::{Error, Result},
     geom::{Point, PointI32, Size},
@@ -29,8 +29,8 @@ use proptest::{
 };
 
 use crate::{
-    Changes, Follower, Kind, OptionEnum, OptionFiles, OptionGroup, Options, Set, SetError, Store,
-    Value,
+    AnyPath, Changes, Follower, GroupPath, Kind, LeafPath, OptionEnum, OptionFiles, OptionGroup,
+    Options, Set, SetError, Store, Value,
     file::{Scope, display_path},
     model,
     store::{Cleared, Saved, Source},
@@ -517,7 +517,7 @@ fn options_harness(store: &Store<Root>) -> Harness {
 /// margin.
 fn open_harness<T: OptionGroup + Send + Sync>(store: &Store<T>, height: u32) -> Harness {
     Harness::builder(Options::new(store, Blank))
-        .register::<Options>()
+        .register::<Options<T>>()
         .size(80, height)
         .build()
         .expect("the harness builds")
@@ -525,9 +525,13 @@ fn open_harness<T: OptionGroup + Send + Sync>(store: &Store<T>, height: u32) -> 
 
 /// Return whether the options panel is open.
 fn panel_open(harness: &mut Harness) -> bool {
-    harness
-        .with_root_widget_context(|options: &mut Options, context| Ok(options.is_open(context)))
-        .unwrap()
+    let open = harness.canopy.eval_script("return options.is_open()");
+    open.unwrap() == ArgValue::Bool(true)
+}
+
+/// Decode the path of an option of the test root, as a command does.
+fn leaf(path: &str) -> LeafPath<Root> {
+    LeafPath::from_arg_value(&path.to_arg_value()).expect("the root has the option")
 }
 
 /// Render, then return the screen as text.
@@ -607,8 +611,7 @@ fn script_commands_read_and_write_options() {
         assert!(api.contains(declaration), "{declaration}");
     }
     let value = harness
-        .with_root_widget(|options: &mut Options| options.get("listing.metadata".into()))
-        .unwrap();
+        .with_root_widget(|options: &mut Options<Root>| options.get(leaf("listing.metadata")));
     assert_eq!(
         value,
         ArgValue::Array(vec![
@@ -616,6 +619,134 @@ fn script_commands_read_and_write_options() {
             ArgValue::String("size".into())
         ])
     );
+}
+
+/// Decode `path` as `P`, and return its text back, or the error.
+fn decoded<P: FromArgValue + ToArgValue>(path: impl ToArgValue) -> StdResult<ArgValue, String> {
+    P::from_arg_value(&path.to_arg_value())
+        .map(ToArgValue::to_arg_value)
+        .map_err(|error| error.at("path").to_string())
+}
+
+#[test]
+fn a_path_decodes_only_when_the_options_have_it() {
+    let refusal = |message: &str| {
+        Err(format!(
+            "conversion error for parameter `path`: unknown {message}"
+        ))
+    };
+    let taken = |path: &str| Ok(path.to_arg_value());
+
+    // The path of an option in a flattened group has no name of that group.
+    assert_eq!(
+        decoded::<LeafPath<Root>>("listing.hidden"),
+        taken("listing.hidden")
+    );
+    assert_eq!(decoded::<LeafPath<Root>>("name"), taken("name"));
+    for path in ["listing", "browser.listing.hidden", "Name", "name.", ""] {
+        let message = format!("option `{path}`");
+        assert_eq!(decoded::<LeafPath<Root>>(path), refusal(&message));
+    }
+
+    // The root is no group path: it has no name.
+    assert_eq!(decoded::<GroupPath<Root>>("listing"), taken("listing"));
+    for path in ["listing.hidden", "listing.", ""] {
+        let message = format!("option group `{path}`");
+        assert_eq!(decoded::<GroupPath<Root>>(path), refusal(&message));
+    }
+
+    assert_eq!(decoded::<AnyPath<Root>>("listing"), taken("listing"));
+    assert_eq!(
+        decoded::<AnyPath<Root>>("listing.hidden"),
+        taken("listing.hidden")
+    );
+    assert_eq!(
+        decoded::<AnyPath<Root>>("nope"),
+        refusal("option or group `nope`")
+    );
+
+    assert_eq!(
+        decoded::<LeafPath<Root>>(3_i64),
+        Err("type mismatch for parameter `path`: expected String, got Int".into())
+    );
+}
+
+#[test]
+fn the_script_api_declares_the_paths_of_the_options() {
+    let harness = options_harness(&Store::default());
+    let api = harness.canopy.script_api().unwrap();
+    for declaration in [
+        r#"type OptionPath = "listing.hidden" | "listing.order" | "listing.metadata" | "diff.context" | "diff.tab_width" | "programs.editor" | "name""#,
+        r#"type OptionGroupPath = "listing" | "diff" | "programs""#,
+        "get: (path: OptionPath) -> any",
+        "set: (path: OptionPath, value: any) -> ()",
+        "set_default: (path: OptionPath, value: any) -> ()",
+        "toggle: (path: OptionPath) -> ()",
+        "cycle: (path: OptionPath, delta: number?) -> ()",
+        "clear: (path: OptionPath) -> string?",
+        "source: (path: OptionPath) -> string",
+        "revert: (path: (OptionPath | OptionGroupPath)?) -> ()",
+        "open: (path: OptionGroupPath?, quick: boolean?) -> ()",
+    ] {
+        assert!(api.contains(declaration), "{declaration}\n{api}");
+    }
+
+    // Options without a group still open at the root.
+    let mut harness = open_harness(&Store::<OneOption>::default(), 24);
+    let api = harness.canopy.script_api().unwrap();
+    assert!(api.contains("type OptionGroupPath = never"), "{api}");
+    harness.script("options.open(nil, true)").unwrap();
+    assert!(panel_open(&mut harness));
+}
+
+#[test]
+fn a_script_with_a_wrong_path_does_not_run() {
+    let store: Store<Root> = Store::default();
+    let mut harness = options_harness(&store);
+    for call in [
+        r#"options.set("listing.hiden", true)"#,
+        r#"options.set("listing", true)"#,
+        r#"options.open("listing.hidden")"#,
+        r#"options.revert("nope")"#,
+        r#"canopy.bind({ key = "x", description = "Hide", action = command.options.toggle("nope") })"#,
+    ] {
+        // The type check fails the whole script, so its first line never runs.
+        let source = format!("options.set(\"name\", \"ran\")\n{call}");
+        harness.script(&source).expect_err(call);
+        assert_eq!(*store.current(), Root::default(), "{call}");
+    }
+
+    // A path that the check cannot see fails as it decodes.
+    let error = harness
+        .script(r#"options.toggle("listing.hiden" :: any)"#)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("unknown option `listing.hiden`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_revert_takes_the_path_of_an_option_or_of_a_group() {
+    let store: Store<Root> = Store::default();
+    let mut harness = options_harness(&store);
+    harness
+        .script(
+            r#"
+            options.set("listing.hidden", true)
+            options.set("listing.order", "size")
+            options.set("diff.context", 5)
+            options.set("diff.tab_width", 8)
+            options.revert("listing.hidden")
+            canopy.assert(options.source("listing.hidden") == "default")
+            canopy.assert(options.source("listing.order") == "live")
+            options.revert("diff")
+            canopy.assert(options.source("diff.context") == "default")
+            canopy.assert(options.source("diff.tab_width") == "default")
+            canopy.assert(options.source("listing.order") == "live")
+            "#,
+        )
+        .unwrap();
 }
 
 #[test]
@@ -826,11 +957,7 @@ struct OneOption {
 #[test]
 fn the_panel_is_as_tall_as_its_rows() {
     let store: Store<OneOption> = Store::default();
-    let mut harness = Harness::builder(Options::new(&store, Blank))
-        .register::<Options>()
-        .size(80, 24)
-        .build()
-        .unwrap();
+    let mut harness = open_harness(&store, 24);
     harness.script("options.open()").unwrap();
     let text = screen(&mut harness);
     let lines: Vec<&str> = text.lines().collect();
@@ -885,11 +1012,7 @@ fn a_short_panel_pages_by_the_rows_it_shows() {
         "juliet", "kilo", "lima",
     ];
     let store: Store<ManyOptions> = Store::default();
-    let mut harness = Harness::builder(Options::new(&store, Blank))
-        .register::<Options>()
-        .size(80, 8)
-        .build()
-        .unwrap();
+    let mut harness = open_harness(&store, 8);
     harness.script("options.open()").unwrap();
     let first = screen(&mut harness);
     assert!(
@@ -1395,7 +1518,7 @@ fn set_editor(harness: &mut Harness, store: &Store<Root>, items: &[&str]) {
     let handle = store.handle();
     let items: Vec<String> = items.iter().map(|item| (*item).to_string()).collect();
     harness
-        .with_root_widget_context(|_: &mut Options, context| {
+        .with_root_widget_context(|_: &mut Options<Root>, context| {
             handle.update(context, move |root| root.programs.editor = Some(items))
         })
         .unwrap();
@@ -1541,11 +1664,7 @@ fn inline_groups_show_in_their_parent() {
         ]
     );
     let store: Store<InlineRoot> = Store::default();
-    let mut harness = Harness::builder(Options::new(&store, Blank))
-        .register::<Options>()
-        .size(80, 24)
-        .build()
-        .unwrap();
+    let mut harness = open_harness(&store, 24);
     harness.script("options.open(nil, true)").unwrap();
     let text = screen(&mut harness);
     assert!(text.contains("hidden files"), "{text}");
@@ -1736,11 +1855,12 @@ fn the_save_and_clear_commands_in_a_round_defer_and_post_their_notices() {
     root.subscribe("diff.tab_width", move |context, root, _| {
         if root.diff.tab_width == 8 {
             let host = context.root_id();
-            let results = context.with_widget_mut(host, |options: &mut Options, context| {
-                let saved = options.save(context, Scope::Global)?;
-                let cleared = options.clear(context, "diff.context".into())?;
-                Ok([Some(saved), cleared])
-            })?;
+            let results =
+                context.with_widget_mut(host, |options: &mut Options<Root>, context| {
+                    let saved = options.save(context, Scope::Global)?;
+                    let cleared = options.clear(context, leaf("diff.context"))?;
+                    Ok([Some(saved), cleared])
+                })?;
             seen.borrow_mut().extend(results);
         }
         Ok(())
@@ -1931,11 +2051,7 @@ fn a_file_set_or_order_keeps_the_names_it_knows() {
 #[test]
 fn regression_quick_mode_keeps_a_changed_set_open_under_the_save_level() {
     let store: Store<Ranked> = Store::default();
-    let mut harness = Harness::builder(Options::new(&store, Blank))
-        .register::<Options>()
-        .size(80, 24)
-        .build()
-        .unwrap();
+    let mut harness = open_harness(&store, 24);
     harness.script("options.open(nil, true)").unwrap();
     keys(&mut harness, &["m", "g"]);
     assert!(!store.current().shown.is_full());
@@ -1978,13 +2094,7 @@ fn quick_mode_closes_only_after_a_change_on_a_level_left() {
         Ok(())
     });
     // One harness serves every case, which starts from the defaults.
-    let harness = RefCell::new(
-        Harness::builder(Options::new(&store, Blank))
-            .register::<Options>()
-            .size(80, 24)
-            .build()
-            .unwrap(),
-    );
+    let harness = RefCell::new(open_harness(&store, 24));
     let presses = vec(select(vec!["r", "m", "g", "J", "S", "Esc"]), 1..12);
     // A fixed seed makes each run, and so each failure, the same.
     let mut runner = TestRunner::new_with_rng(
@@ -2035,11 +2145,7 @@ fn quick_mode_closes_only_after_a_change_on_a_level_left() {
 #[test]
 fn the_panel_moves_an_order_and_quick_mode_waits_for_its_level() {
     let store: Store<Ranked> = Store::default();
-    let mut harness = Harness::builder(Options::new(&store, Blank))
-        .register::<Options>()
-        .size(80, 24)
-        .build()
-        .unwrap();
+    let mut harness = open_harness(&store, 24);
     harness.script("options.open(nil, true)").unwrap();
     let text = screen(&mut harness);
     assert!(

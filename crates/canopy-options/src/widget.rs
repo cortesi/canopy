@@ -1,7 +1,7 @@
 //! The `options` command owner, which wraps the application and opens the
 //! options panel.
 
-use std::{iter, mem, rc::Rc, result::Result as StdResult, time::Duration};
+use std::{iter, marker::PhantomData, mem, rc::Rc, result::Result as StdResult, time::Duration};
 
 use canopy::{
     Context, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
@@ -18,6 +18,7 @@ use crate::{
     file::Scope,
     model::{Kind, Leaf, OptionGroup, Value},
     panel::{self, OptionsPanel},
+    path::{AnyPath, GroupPath, LeafPath},
     store::{Backend, Cleared, Saved, Source, Store, StoreError},
 };
 
@@ -28,7 +29,10 @@ const DEFERRED: &str = "deferred";
 /// Builds the application child when the widget mounts.
 type PendingApp = Box<dyn FnOnce(&mut dyn Context, NodeId) -> Result<NodeId>>;
 
-/// The `options` command owner.
+/// The `options` command owner, for the options of the root group `T`.
+///
+/// The commands take the paths of `T` alone, so the type check of a script
+/// finds a wrong path.
 ///
 /// The widget wraps the application, so that a binding anywhere in the
 /// application finds the `options` commands. It also owns the options panel,
@@ -36,9 +40,11 @@ type PendingApp = Box<dyn FnOnce(&mut dyn Context, NodeId) -> Result<NodeId>>;
 ///
 /// The widget mounts once: its first mount takes the application, so a
 /// later mount, also after a failed one, fails with an error that says so.
-pub struct Options {
-    /// The store.
+pub struct Options<T> {
+    /// The store, whose root group is `T`.
     backend: Rc<dyn Backend>,
+    /// The root group, whose paths the commands take.
+    root: PhantomData<fn() -> T>,
     /// The application, until it mounts, and the nodes the mount built.
     mount: Mount<Option<PendingApp>, Parts>,
     /// The modal of the panel.
@@ -61,15 +67,16 @@ struct Parts {
     clippy::needless_pass_by_value,
     reason = "command arguments are owned values"
 )]
-impl Options {
+impl<T: OptionGroup> Options<T> {
     /// Wrap `app`, and own the options of `store`.
-    pub fn new<T, W>(store: &Store<T>, app: W) -> Self
+    pub fn new<W>(store: &Store<T>, app: W) -> Self
     where
-        T: OptionGroup + Send + Sync,
+        T: Send + Sync,
         W: Widget + 'static,
     {
         Self {
             backend: store.backend(),
+            root: PhantomData,
             mount: Mount::new(Some(Box::new(move |context, parent| {
                 Ok(context.add_child(parent, app)?.into())
             }))),
@@ -90,13 +97,14 @@ impl Options {
         Ok(())
     }
 
-    /// Return the leaf at `path`, or an error that names the path.
-    fn leaf(&self, path: &str) -> Result<Leaf> {
+    /// Return the leaf at `path`.
+    fn leaf(&self, path: &LeafPath<T>) -> Result<Leaf> {
+        let path = path.as_str();
         self.backend
             .schema()
             .leaf(path)
             .cloned()
-            .ok_or_else(|| Error::Invalid(format!("unknown option: {path}")))
+            .ok_or_else(|| Error::Internal(format!("the store has no option {path}")))
     }
 
     /// Write a live value to the leaf `leaf` at `path`, and show a toast that
@@ -104,10 +112,11 @@ impl Options {
     fn write(
         &self,
         context: &mut dyn Context,
-        path: &str,
+        path: &LeafPath<T>,
         leaf: &Leaf,
         value: Value,
     ) -> Result<()> {
+        let path = path.as_str();
         self.backend
             .set(context, path, value)?
             .map_err(store_error)?;
@@ -124,16 +133,21 @@ impl Options {
     /// @return The value: a bool, an integer, a string, a list of strings, or
     /// nil for an unset option.
     #[command]
-    pub fn get(&self, path: String) -> Result<ArgValue> {
-        self.leaf(&path)?;
-        Ok(to_arg(&self.backend.get(&path).unwrap_or(Value::Unset)))
+    #[must_use]
+    pub fn get(&self, path: LeafPath<T>) -> ArgValue {
+        to_arg(&self.backend.get(path.as_str()).unwrap_or(Value::Unset))
     }
 
     /// Set the live value of an option for this run.
     /// @param path The dotted path of the option.
     /// @param value The new value.
     #[command]
-    pub fn set(&mut self, context: &mut dyn Context, path: String, value: ArgValue) -> Result<()> {
+    pub fn set(
+        &mut self,
+        context: &mut dyn Context,
+        path: LeafPath<T>,
+        value: ArgValue,
+    ) -> Result<()> {
         let leaf = self.leaf(&path)?;
         let value = from_arg(&leaf, &value).map_err(Error::Invalid)?;
         self.write(context, &path, &leaf, value)
@@ -147,29 +161,30 @@ impl Options {
     pub fn set_default(
         &mut self,
         context: &mut dyn Context,
-        path: String,
+        path: LeafPath<T>,
         value: ArgValue,
     ) -> Result<()> {
         let leaf = self.leaf(&path)?;
         let value = from_arg(&leaf, &value).map_err(Error::Invalid)?;
         self.backend
-            .set_default(context, &path, value)?
+            .set_default(context, path.as_str(), value)?
             .map_err(store_error)
     }
 
     /// Toggle a bool option.
     /// @param path The dotted path of the option.
     #[command]
-    pub fn toggle(&mut self, context: &mut dyn Context, path: String) -> Result<()> {
+    pub fn toggle(&mut self, context: &mut dyn Context, path: LeafPath<T>) -> Result<()> {
         let leaf = self.leaf(&path)?;
         if leaf.kind != Kind::Bool {
             return Err(Error::Invalid(format!(
-                "{path} is a {}, not a bool",
+                "{} is a {}, not a bool",
+                path.as_str(),
                 leaf.kind.name()
             )));
         }
         // An unset optional bool reads as off.
-        let current = self.backend.get(&path) == Some(Value::Bool(true));
+        let current = self.backend.get(path.as_str()) == Some(Value::Bool(true));
         self.write(context, &path, &leaf, Value::Bool(!current))
     }
 
@@ -181,14 +196,15 @@ impl Options {
     pub fn cycle(
         &mut self,
         context: &mut dyn Context,
-        path: String,
+        path: LeafPath<T>,
         delta: Option<i64>,
     ) -> Result<()> {
         let leaf = self.leaf(&path)?;
-        let current = self.backend.get(&path).unwrap_or(Value::Unset);
+        let current = self.backend.get(path.as_str()).unwrap_or(Value::Unset);
         let next = step_value(&leaf, &current, delta.unwrap_or(1)).ok_or_else(|| {
             Error::Invalid(format!(
-                "{path} is a {}, which does not cycle",
+                "{} is a {}, which does not cycle",
+                path.as_str(),
                 leaf.kind.name()
             ))
         })?;
@@ -200,8 +216,9 @@ impl Options {
     /// @param path The dotted path of an option or a group. Every option
     /// reverts if not given.
     #[command]
-    pub fn revert(&mut self, context: &mut dyn Context, path: Option<String>) -> Result<()> {
-        self.backend.revert(context, path.as_deref())
+    pub fn revert(&mut self, context: &mut dyn Context, path: Option<AnyPath<T>>) -> Result<()> {
+        self.backend
+            .revert(context, path.as_ref().map(AnyPath::as_str))
     }
 
     /// Remove an option from the nearest option file that sets it. A clear
@@ -211,14 +228,16 @@ impl Options {
     /// @return The file that changed, nil if no file sets the option, or
     /// "deferred" for a clear that waits.
     #[command]
-    pub fn clear(&mut self, context: &mut dyn Context, path: String) -> Result<Option<String>> {
-        self.leaf(&path)?;
-        Ok(
-            match self.backend.clear(context, &path)?.map_err(store_error)? {
-                Cleared::Done(file) => file.map(|file| file.display().to_string()),
-                Cleared::Deferred => Some(DEFERRED.to_string()),
-            },
-        )
+    pub fn clear(
+        &mut self,
+        context: &mut dyn Context,
+        path: LeafPath<T>,
+    ) -> Result<Option<String>> {
+        let cleared = self.backend.clear(context, path.as_str())?;
+        Ok(match cleared.map_err(store_error)? {
+            Cleared::Done(file) => file.map(|file| file.display().to_string()),
+            Cleared::Deferred => Some(DEFERRED.to_string()),
+        })
     }
 
     /// Save the live values to the global or the local option file. A save
@@ -241,9 +260,9 @@ impl Options {
     /// @param path The dotted path of the option.
     /// @return "default", "live", or the path of an option file.
     #[command]
-    pub fn source(&self, path: String) -> Result<String> {
-        self.leaf(&path)?;
-        Ok(self.backend.source(&path).to_string())
+    #[must_use]
+    pub fn source(&self, path: LeafPath<T>) -> String {
+        self.backend.source(path.as_str()).to_string()
     }
 
     /// Open the options panel.
@@ -254,18 +273,15 @@ impl Options {
     pub fn open(
         &mut self,
         context: &mut dyn Context,
-        path: Option<String>,
+        path: Option<GroupPath<T>>,
         quick: Option<bool>,
     ) -> Result<()> {
         self.reconcile(context)?;
         let &Parts { app, panel } = self.mount.mounted()?;
-        let group = path.unwrap_or_default();
-        if self.backend.schema().group(&group).is_none() {
-            return Err(Error::Invalid(format!("unknown option group: {group}")));
-        }
-        let host = context.node_id();
+        let group = path.as_ref().map_or("", GroupPath::as_str);
+        let on_close = Self::callback_close(context);
         let body = context.with_widget_mut(panel, |panel: &mut OptionsPanel, context| {
-            panel.reset(context, host, &group, quick.unwrap_or(false))
+            panel.reset(context, on_close, group, quick.unwrap_or(false))
         })?;
         // The panel can open over another modal, such as an inspector, and
         // closes with it.
@@ -310,7 +326,7 @@ impl Options {
     }
 }
 
-impl Widget for Options {
+impl<T: OptionGroup> Widget for Options<T> {
     fn layout(&self) -> Layout {
         Layout::fill()
     }
@@ -357,7 +373,7 @@ impl Widget for Options {
     }
 }
 
-impl Register for Options {
+impl<T: OptionGroup> Register for Options<T> {
     fn register(setup: &mut Setup) -> Result<()> {
         setup.add_commands::<Self>()?;
         setup.widget_styles(menu::style_rules);
@@ -578,7 +594,7 @@ mod tests {
         #[command]
         pub fn close_options_and_fail(&self, context: &mut dyn Context) -> Result<()> {
             let root = context.root_id();
-            context.with_widget_mut(root, |options: &mut Options, context| {
+            context.with_widget_mut(root, |options: &mut Options<Root>, context| {
                 options.close(context)?;
                 assert!(!options.is_open(context), "a closing panel reads closed");
                 Ok(())
@@ -621,7 +637,7 @@ mod tests {
             polls: 0,
         };
         let mut harness = Harness::builder(Options::new(store, opener))
-            .register::<Options>()
+            .register::<Options<Root>>()
             .register::<Opener>()
             .size(80, 24)
             .build()
@@ -648,7 +664,9 @@ mod tests {
     /// Return whether the panel is open.
     fn panel_open(harness: &mut Harness) -> bool {
         harness
-            .with_root_widget_context(|options: &mut Options, context| Ok(options.is_open(context)))
+            .with_root_widget_context(|options: &mut Options<Root>, context| {
+                Ok(options.is_open(context))
+            })
             .expect("the root is the options widget")
     }
 
@@ -681,7 +699,7 @@ mod tests {
         let other = harness
             .with_unique(|opener: &mut Opener, _| Ok(opener.other.expect("the pane is open")))
             .expect("one opener");
-        let refused = harness.with_root_widget_context(|options: &mut Options, context| {
+        let refused = harness.with_root_widget_context(|options: &mut Options<Root>, context| {
             context.close_modal(other)?;
             options.open(context, None, None)
         });
@@ -765,7 +783,7 @@ mod tests {
             let root = context.root_id();
             let attached = context.attach(root, options);
             assert!(attached.is_err(), "the application's mount fails");
-            context.update(options, |options: &mut Options| {
+            context.update(options, |options: &mut Options<Root>| {
                 assert!(!options.mount.is_mounted(), "the mount is pending");
                 assert!(!options.told, "the store heard of no panel");
             })?;

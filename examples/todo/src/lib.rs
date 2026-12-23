@@ -472,7 +472,7 @@ fn app_builder(home: Option<&ConfigHome>) -> CanopyBuilder {
     CanopyBuilder::new()
         .configure(|setup| {
             Root::register(setup)?;
-            Options::register(setup)?;
+            Options::<TodoOptions>::register(setup)?;
             Todo::register(setup)?;
             setup.widget_styles(style);
             register_fixtures(setup)
