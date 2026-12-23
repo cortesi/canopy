@@ -179,17 +179,19 @@ pub trait Widget: Any {
     /// Return the descendant that takes this widget's focus, for a widget
     /// that takes none itself.
     ///
-    /// The runtime asks at two moments. When it repairs a focus that rests on
-    /// a widget that refuses it, it asks that widget. When a modal closes, it
-    /// asks the node that gets the focus back, if that node refuses it, and
-    /// then the ancestors of that node, until one can pass the focus on.
+    /// The runtime asks at three moments. When it repairs a focus that rests
+    /// on a widget that refuses it, it asks that widget. When a modal opens, it
+    /// asks the initial focus of the modal, if that node refuses the focus.
+    /// When a modal closes, it asks the node that gets the focus back, if that
+    /// node refuses it, and then the ancestors of that node, until one can pass
+    /// the focus on.
     ///
     /// The focus goes to the returned node, or to its first descendant that
     /// takes focus. With no such node, as by default, a repair goes to the
     /// next node in pre-order that takes focus, which is usually the widget's
-    /// first focusable descendant, and a closing modal goes to that
-    /// descendant. A container uses this to give its keys to the child that
-    /// has them, wherever a host focuses it.
+    /// first focusable descendant, and an opening or closing modal goes to
+    /// that descendant. A container uses this to give its keys to the child
+    /// that has them, wherever a host focuses it.
     fn focus_target(&self, _ctx: &dyn ViewContext) -> Option<NodeId> {}
 
     /// Layout configuration for this widget.
@@ -2758,7 +2760,11 @@ pub mod input {
     impl ModalOptions {
         /// Open `modal` for `owner`. The owner owns the lifetime and bounds the
         /// binding route, `modal` takes the input, and `focus`, inside `modal`,
-        /// takes the keyboard.
+        /// takes the keyboard. A `focus` that takes no focus itself passes it to
+        /// the node that its
+        /// [`Widget::focus_target`](crate::Widget::focus_target) names, or else to
+        /// its first descendant that takes focus. With no such node, the modal
+        /// does not open.
         pub fn new(
             owner: impl Into<NodeId>,
             modal: impl Into<NodeId>,

@@ -12,7 +12,7 @@ use std::{
 use super::{
     Core,
     completion::CompletionRequest,
-    focus::{can_rest_focus, is_focus_candidate, is_shown},
+    focus::{can_rest_focus, is_shown},
 };
 use crate::{
     Invalidation, NodeId, WidgetStamp,
@@ -52,7 +52,8 @@ pub struct ModalOptions {
     owner: NodeId,
     /// Subtree that receives normal input while this scope is on top.
     modal: NodeId,
-    /// Focusable node inside the modal to focus on successful open.
+    /// Node inside the modal that gets the focus on successful open, or passes
+    /// it on.
     focus: NodeId,
     /// Optional subtree dimmed while the scope remains active.
     dim_target: Option<NodeId>,
@@ -63,7 +64,11 @@ pub struct ModalOptions {
 impl ModalOptions {
     /// Open `modal` for `owner`. The owner owns the lifetime and bounds the
     /// binding route, `modal` takes the input, and `focus`, inside `modal`,
-    /// takes the keyboard.
+    /// takes the keyboard. A `focus` that takes no focus itself passes it to
+    /// the node that its
+    /// [`Widget::focus_target`](crate::Widget::focus_target) names, or else to
+    /// its first descendant that takes focus. With no such node, the modal
+    /// does not open.
     pub fn new(
         owner: impl Into<NodeId>,
         modal: impl Into<NodeId>,
@@ -483,12 +488,13 @@ impl Core {
             overlay,
         });
         self.sync_modal_bindings();
-        let result = if is_focus_candidate(self, options.focus, false) {
-            self.set_focus(options.focus).map(|_| ())
-        } else {
-            Err(Error::Invalid(
-                "initial modal focus does not accept focus or is hidden".into(),
-            ))
+        let result = match self.focus_passed_to(options.focus) {
+            Some(focus) => self.set_focus(focus).map(drop),
+            None => Err(Error::Invalid(
+                "the initial focus of the modal takes no focus or is hidden, \
+                 and so do the nodes below it"
+                    .into(),
+            )),
         };
         if let Err(error) = result {
             self.modals.scopes.pop();
@@ -501,6 +507,26 @@ impl Core {
         }
         self.invalidate(Invalidation::Layout);
         Ok(token)
+    }
+
+    /// Return the node that takes the focus of `node`: the node itself, or
+    /// else the one that its widget names, or else the first one below it.
+    fn focus_passed_to(&self, node: NodeId) -> Option<NodeId> {
+        if can_rest_focus(self, node) {
+            return Some(node);
+        }
+        self.named_focus(node, false)
+            .or_else(|| self.first_focus_in(node))
+    }
+
+    /// Return the first node of a subtree that can take the focus, which is
+    /// its root when the root can. The open modals must admit it. A widget
+    /// that a callback holds cannot answer yet, so it counts, and the focus
+    /// rests on it until the callback returns.
+    fn first_focus_in(&self, root: NodeId) -> Option<NodeId> {
+        self.subtree_pre_order(root)
+            .into_iter()
+            .find(|node| can_rest_focus(self, *node))
     }
 
     /// Capture the identities of `node` and its ancestors, nearest first.
@@ -575,23 +601,6 @@ impl Core {
             }
         }
         self.invalidate(Invalidation::Layout);
-        // The first node of a subtree that can take the focus, which is its
-        // root when the root can. The modals must admit it. A widget whose
-        // own callback removes the modal cannot answer yet, so it counts, and
-        // the focus rests on it until the callback returns.
-        let first_in = |root: NodeId| {
-            self.subtree_pre_order(root)
-                .into_iter()
-                .find(|node| can_rest_focus(self, *node))
-        };
-        // The node that takes the focus of `node`: the node itself, or else
-        // the one that its widget names, or else the first one below.
-        let focus_of = |node: NodeId| {
-            if can_rest_focus(self, node) {
-                return Some(node);
-            }
-            self.named_focus(node, false).or_else(|| first_in(node))
-        };
         // Focus goes to the target of the scope, or else to its nearest
         // ancestor that still lives and has a node to take it, or else to the
         // first such node of the region left open.
@@ -599,8 +608,8 @@ impl Core {
             .focus_ancestry
             .iter()
             .filter(|identity| self.modal_identity_live(**identity))
-            .find_map(|identity| focus_of(identity.node()))
-            .or_else(|| first_in(self.modal_region().unwrap_or(self.root)));
+            .find_map(|identity| self.focus_passed_to(identity.node()))
+            .or_else(|| self.first_focus_in(self.modal_region().unwrap_or(self.root)));
         let focused = self.transition_focus(focus).map(drop);
         let woken = self.wake_ended_modals();
         focused.and(woken)

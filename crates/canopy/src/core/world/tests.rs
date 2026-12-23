@@ -1359,6 +1359,31 @@ fn a_composite_names_the_child_that_takes_the_keys_when_a_modal_closes() -> Resu
 }
 
 #[test]
+fn a_modal_that_opens_on_a_composite_focuses_the_child_that_takes_the_keys() -> Result<()> {
+    for named in [false, true] {
+        let (mut core, container, [first, second], target) = container_of_two()?;
+        target.set(named.then_some(second));
+        core.open_modal(ModalOptions::new(core.root, container, container))?;
+        assert_eq!(core.focus, Some(if named { second } else { first }));
+    }
+
+    // A modal in which nothing takes the focus still refuses to open.
+    let (mut core, container, [first, second], _) = container_of_two()?;
+    core.set_hidden(first, true)?;
+    core.set_hidden(second, true)?;
+    let focus = core.focus;
+    let error = core
+        .open_modal(ModalOptions::new(core.root, container, container))
+        .expect_err("no node of the modal takes the focus");
+    assert!(
+        error.to_string().contains("the initial focus of the modal"),
+        "{error}"
+    );
+    assert_eq!(core.focus, focus);
+    Ok(())
+}
+
+#[test]
 fn a_composite_that_removes_a_modal_itself_still_names_its_child() -> Result<()> {
     let (mut core, container, [first, second], target) = container_of_two()?;
     let token = modal_over_container(&mut core, first)?;
