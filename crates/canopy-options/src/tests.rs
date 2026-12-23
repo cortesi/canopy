@@ -1897,6 +1897,59 @@ fn regression_a_save_without_an_edit_says_so() {
     assert!(!global.exists());
 }
 
+/// A save that leaves its file as it is saves nothing, and writes no file.
+#[test]
+fn regression_a_save_that_changes_no_file_says_so() {
+    let root = tempfile::tempdir().unwrap();
+    let global = root.path().join("global").join("options.toml");
+    let text = "[diff]\ncontext = 5\n[listing]\norder = 'size'\n";
+    let local = options_file(&root.path().join("local"), text);
+    let store: Store<Root> = Store::load(&OptionFiles {
+        global: Some(global.clone()),
+        locals: vec![local.clone()],
+        local_target: Some(local.clone()),
+    });
+    let mut harness = options_harness(&store);
+    // The live value is the default, and only the local file sets another.
+    harness.script(r#"options.set("diff.context", 3)"#).unwrap();
+    harness.script("options.open()").unwrap();
+    keys(&mut harness, &["S", "g"]);
+    assert_eq!(last_notice(&harness), "Nothing to save");
+    assert!(!global.exists(), "it creates no file");
+    let backend = store.backend();
+    assert_eq!(backend.source("diff.context"), Source::Live);
+
+    with_context(|context| {
+        // The global file takes one value, and then holds it already.
+        backend
+            .set(context, "listing.hidden", Value::Bool(true))?
+            .unwrap();
+        let saved = backend.save(context, Scope::Global)?.unwrap();
+        assert_eq!(saved, Saved::Written(global.clone()));
+        assert_eq!(
+            fs::read_to_string(&global).unwrap(),
+            "[listing]\nhidden = true\n"
+        );
+        let saved = backend.save(context, Scope::Global)?.unwrap();
+        assert_eq!(saved, Saved::Nothing);
+        assert_eq!(backend.source("diff.context"), Source::Live);
+
+        // Another program wrote the value to the file, in its own style.
+        fs::write(&global, "[listing]\norder = 'modified'\n").unwrap();
+        backend
+            .set(context, "listing.order", Value::Choice("modified".into()))?
+            .unwrap();
+        let saved = backend.save(context, Scope::Global)?.unwrap();
+        assert_eq!(saved, Saved::Nothing);
+        assert_eq!(
+            fs::read_to_string(&global).unwrap(),
+            "[listing]\norder = 'modified'\n"
+        );
+        Ok(())
+    });
+    assert_eq!(fs::read_to_string(&local).unwrap(), text);
+}
+
 #[test]
 fn a_save_that_fails_in_a_round_posts_its_error() {
     let store: Store<Root> = Store::default();

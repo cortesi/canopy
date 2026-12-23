@@ -233,21 +233,56 @@ pub fn to_toml(value: &Value) -> Option<toml_edit::Value> {
     })
 }
 
-/// Set or remove the entry at each path in `document`.
+/// Set or remove the entry at each path in `document`, and return whether that
+/// changed it.
 ///
 /// A `None` value removes the entry. A table that an edit leaves empty goes
 /// too, unless a comment sits before its header. A set inside an inline table
-/// makes it a standard table, which keeps its other entries.
-pub fn apply_edits(document: &mut DocumentMut, edits: &[(String, Option<Value>)]) {
+/// makes it a standard table, which keeps its other entries. An edit leaves
+/// the document as it is when the entry holds the value already, or is not
+/// there to remove.
+pub fn apply_edits(document: &mut DocumentMut, edits: &[(String, Option<Value>)]) -> bool {
+    let mut changed = false;
     for (path, value) in edits {
         let parts: Vec<&str> = path.split('.').collect();
         let Some((name, groups)) = parts.split_last() else {
             continue;
         };
-        match value.as_ref().and_then(to_toml) {
+        let value = value.as_ref().filter(|value| **value != Value::Unset);
+        let unchanged = match (entry_at(document.as_table(), groups, name), value) {
+            (Some(item), Some(value)) => holds(item, value),
+            (item, value) => item.is_none() && value.is_none(),
+        };
+        if unchanged {
+            continue;
+        }
+        changed = true;
+        match value.and_then(to_toml) {
             Some(value) => set_in(table_at(document.as_table_mut(), groups), name, value),
             None => remove_at(document.as_table_mut(), groups, name),
         }
+    }
+    changed
+}
+
+/// Return the entry `name` below `groups` of `table`.
+fn entry_at<'a>(table: &'a dyn TableLike, groups: &[&str], name: &str) -> Option<&'a TomlItem> {
+    match groups.split_first() {
+        Some((head, rest)) => entry_at(table.get(head)?.as_table_like()?, rest, name),
+        None => table.get(name),
+    }
+}
+
+/// Return whether `item` holds `value`, in any TOML style.
+fn holds(item: &TomlItem, value: &Value) -> bool {
+    match value {
+        Value::Bool(value) => item.as_bool() == Some(*value),
+        Value::Int(value) => item.as_integer() == Some(*value),
+        Value::Text(text) | Value::Choice(text) => item.as_str() == Some(text.as_str()),
+        Value::Set(items) | Value::List(items) => {
+            item.as_value().and_then(strings).as_ref() == Some(items)
+        }
+        Value::Unset => false,
     }
 }
 

@@ -132,7 +132,9 @@ enum Round {
 pub enum Saved {
     /// The save wrote this file.
     Written(PathBuf),
-    /// No live value goes to the file, so the save wrote nothing.
+    /// The file holds what the save would leave in it, so the save wrote
+    /// nothing. So it is when no live value goes to the file, or when each
+    /// equals the layers below it.
     Nothing,
     /// The save waits for a notification round, and posts its outcome as a
     /// notice when it runs.
@@ -870,7 +872,7 @@ impl<T: OptionGroup + Send + Sync> Shared<T> {
         if edits.is_empty() {
             return Ok((Saved::Nothing, Changes::default()));
         }
-        Self::edit_file(&file, &edits)?;
+        let wrote = Self::edit_file(&file, &edits)?;
         let mut inner = self.inner.borrow_mut();
         let layer = inner.layer_mut(index);
         for (path, value) in edits {
@@ -883,7 +885,12 @@ impl<T: OptionGroup + Send + Sync> Shared<T> {
                 }
             }
         }
-        Ok((Saved::Written(file), inner.rebuild()))
+        let saved = if wrote {
+            Saved::Written(file)
+        } else {
+            Saved::Nothing
+        };
+        Ok((saved, inner.rebuild()))
     }
 
     /// Return `path` if it names a leaf, or an error.
@@ -899,14 +906,18 @@ impl<T: OptionGroup + Send + Sync> Shared<T> {
     }
 
     /// Write `edits` to the file at `path`, reading it first so that the
-    /// rest of the file stays.
-    fn edit_file(path: &Path, edits: &[(String, Option<Value>)]) -> StdResult<(), StoreError> {
+    /// rest of the file stays. Edits that change nothing in it write nothing.
+    /// Return whether they wrote the file.
+    fn edit_file(path: &Path, edits: &[(String, Option<Value>)]) -> StdResult<bool, StoreError> {
         let mut document = file::read_document(path)
             .map_err(StoreError::File)?
             .unwrap_or_default();
-        file::apply_edits(&mut document, edits);
+        if !file::apply_edits(&mut document, edits) {
+            return Ok(false);
+        }
         file::write_atomic(path, &document.to_string())
-            .map_err(|error| StoreError::File(format!("{}: {error}", path.display())))
+            .map_err(|error| StoreError::File(format!("{}: {error}", path.display())))?;
+        Ok(true)
     }
 }
 

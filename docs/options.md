@@ -134,7 +134,8 @@ TOML loads nothing, and becomes one warning.
 
 A save writes the live values to the global or the local file, and keeps
 the rest of that file as it was, with its comments. A value that equals the
-layers below it leaves the file.
+layers below it leaves the file. A save that would change nothing in the file
+writes no file, and says that there is nothing to save.
 
 ## Handles
 
