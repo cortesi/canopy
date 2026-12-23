@@ -536,6 +536,42 @@ fn an_empty_table_leaves_the_navigation_keys_to_the_host() -> Result<()> {
     Ok(())
 }
 #[test]
+fn a_revision_keeps_the_open_prompt_and_enter_clamps_to_it() -> Result<()> {
+    let mut h = harness(12, 40, 6)?;
+    let typed = |h: &mut Harness| {
+        h.key(':')?;
+        for c in "10,3".chars() {
+            h.key(c)?;
+        }
+        Ok::<_, Error>(())
+    };
+    typed(&mut h)?;
+    with(&mut h, |v, c| v.publish(c, table("d", 2, 4)))?;
+    h.render()?;
+    assert!(h.tbuf().contains_text("Go to row,column: 10,3"));
+    h.key(KeyCode::Enter)?;
+    with(&mut h, |v, _| {
+        assert_eq!(v.cursor_index(), Some((3, 2)), "the last row");
+        assert!(v.prompt.is_none(), "Enter closes the prompt");
+        Ok(())
+    })?;
+    // Coordinates in a table without rows name no cell.
+    typed(&mut h)?;
+    with(&mut h, |v, c| v.publish(c, table("d", 3, 0)))?;
+    h.key(KeyCode::Enter)?;
+    with(&mut h, |v, _| {
+        assert_eq!((v.cursor_index(), v.prompt.as_deref()), (None, None));
+        Ok(())
+    })?;
+    // Another dataset is another table, so its prompt starts anew.
+    typed(&mut h)?;
+    with(&mut h, |v, c| {
+        v.publish(c, table("other", 1, 12))?;
+        assert!(v.prompt.is_none());
+        Ok(())
+    })
+}
+#[test]
 fn coordinate_prompt_tab_and_all_four_boundaries_are_deterministic() -> Result<()> {
     let mut h = harness(3, 25, 6)?;
     h.key(':')?;

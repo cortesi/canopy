@@ -288,6 +288,10 @@ impl TableView {
     /// Display one coherent snapshot. Older revisions of the same dataset
     /// reject without changing data, geometry, cursor, selection, or
     /// offsets.
+    ///
+    /// A revision keeps the coordinate prompt that the user has open, and Enter
+    /// then goes to the nearest cell of the new table. Another dataset closes
+    /// it.
     pub fn publish(&mut self, ctx: &mut dyn Context, table: Arc<PreparedTable>) -> Result<()> {
         let same = table.data().dataset() == self.table.data().dataset();
         if same && table.data().revision() < self.table.data().revision() {
@@ -328,9 +332,9 @@ impl TableView {
         } else {
             self.cursor = initial_cursor(self.table.data());
             self.selection = TableSelection::default();
+            self.prompt = None;
         }
         self.anchor = None;
-        self.prompt = None;
         self.sync_paint();
         if let Some(body) = self.body {
             let origin = if same {

@@ -4945,6 +4945,10 @@ impl TableView {
     /// Display one coherent snapshot. Older revisions of the same dataset
     /// reject without changing data, geometry, cursor, selection, or
     /// offsets.
+    ///
+    /// A revision keeps the coordinate prompt that the user has open, and Enter
+    /// then goes to the nearest cell of the new table. Another dataset closes
+    /// it.
     pub fn publish(
         &mut self,
         ctx: &mut dyn Context,
