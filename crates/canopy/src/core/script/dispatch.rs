@@ -102,22 +102,15 @@ impl CallTarget {
     }
 }
 
-/// Run a resolved callable inside a live scope and convert its result.
+/// Run a resolved callable inside a live scope, and drop the values that it
+/// returns.
 pub(super) fn call_in_scope<'s>(
     scope: &Scope<'s>,
     function: Function<'s>,
     label: &str,
-) -> Result<ArgValue> {
+) -> Result<()> {
     match scope.call_protected::<_, MultiValue>(function, ()) {
-        Ok(Ok(values)) => {
-            let value = values
-                .into_vec()
-                .into_iter()
-                .next()
-                .unwrap_or(ScopedValue::Nil);
-            scoped_to_arg_value(scope, value)
-                .map_err(|message| error::Error::script(format!("{label}: {message}")))
-        }
+        Ok(Ok(_)) => Ok(()),
         Ok(Err(script_error)) => Err(script_error_to_canopy(scope, &script_error, label)),
         Err(runtime_error) => Err(runtime_error_to_canopy(&runtime_error, label, None)),
     }

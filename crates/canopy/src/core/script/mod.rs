@@ -1199,7 +1199,7 @@ impl LuauHost {
         let _guard = ScriptOriginGuard::push(scope, node_id)
             .map_err(|err| runtime_error_to_canopy(&err, label, None))?;
         let function = target.resolve(scope, label)?;
-        call_in_scope(scope, function, label).map(|_| ())
+        call_in_scope(scope, function, label)
     }
 
     /// Promote and release callback handles between retained-runtime

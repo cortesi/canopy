@@ -2326,6 +2326,44 @@ mod tests {
     }
 
     #[test]
+    fn a_result_of_a_callback_is_dropped_unread() -> Result<()> {
+        // The type of a callback returns nothing, so a cast lets the value past
+        // the checker. None of these values has a form outside the script.
+        for value in ["print", "{ print }", "{ [{}] = 1 }"] {
+            let mut harness = Harness::builder(ScriptTarget::new())
+                .register::<ScriptTarget>()
+                .size(10, 1)
+                .build()?;
+            harness.canopy.eval_script(&format!(
+                r#"
+                canopy.on_start((function()
+                    script_target.set(1)
+                    return {value}
+                end) :: any)
+                canopy.bind({{
+                    key = "x",
+                    description = "Set",
+                    action = (function()
+                        script_target.set(2)
+                        return {value}
+                    end) :: any,
+                }})
+                "#
+            ))?;
+            harness.render()?;
+            harness.with_root_widget::<ScriptTarget, _>(|target| {
+                assert_eq!(target.value, 1, "{value}");
+            });
+            harness.key('x')?;
+            harness.with_root_widget::<ScriptTarget, _>(|target| {
+                assert_eq!(target.value, 2, "{value}");
+            });
+            assert_eq!(harness.canopy.notices(), [], "{value}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn failing_on_start_hook_releases_drained_and_newly_queued_hooks() -> Result<()> {
         let mut harness = Harness::builder(ScriptTarget::new())
             .register::<ScriptTarget>()
