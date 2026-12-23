@@ -284,8 +284,8 @@ impl Life {
 
 /// Terminal widget backed by `itty`.
 ///
-/// While the program reports the mouse, it gets the events that its mouse
-/// mode asks for, and the terminal selects no text.
+/// A press takes the focus. While the program reports the mouse, it gets the
+/// events that its mouse mode asks for, and the terminal selects no text.
 pub struct Terminal {
     /// User-provided configuration.
     config: TerminalConfig,
@@ -671,7 +671,9 @@ impl Widget for Terminal {
             input::Event::Paste(content) => self.handle_paste(content),
             input::Event::Mouse(mouse_event) if mouse_event.action == mouse::Action::Leave => false,
             input::Event::Mouse(mouse_event) => {
-                ctx.set_focus(ctx.node_id())?;
+                if mouse_event.action == mouse::Action::Down {
+                    ctx.set_focus(ctx.node_id())?;
+                }
                 let Some(state) = self.state() else {
                     return Ok(EventOutcome::Ignore);
                 };
@@ -1109,6 +1111,7 @@ mod tests {
     use itty_core::{clipboard::SystemClipboard, colors::Rgba8, palette::builtin};
 
     use super::*;
+    use crate::Container;
 
     #[test]
     fn the_environment_reaches_the_process_config() {
@@ -2119,6 +2122,38 @@ mod tests {
             }
             feed(&terminal, format!("\x1b[?{mode}l").as_bytes());
         }
+    }
+
+    #[test]
+    fn only_a_press_takes_the_focus() -> Result<()> {
+        let (terminal, _receiver) = stream_terminal();
+        let mut harness = Harness::builder(TerminalHost(Some(terminal)))
+            .size(20, 6)
+            .build()?;
+        let (terminal, beside) =
+            harness.with_root_widget_context(|_: &mut TerminalHost, ctx| {
+                let host = ctx.node_id();
+                let row = Container::new(Layout::row().flex_horizontal(1).fixed_height(1));
+                let beside = ctx.add_child(host, row.with_focusable(true))?;
+                ctx.set_focus(beside)?;
+                Ok((ctx.children_of(host)[0], NodeId::from(beside)))
+            })?;
+        harness.render()?;
+        for (action, button, focus) in [
+            (mouse::Action::Moved, mouse::Button::None, beside),
+            (mouse::Action::ScrollUp, mouse::Button::None, beside),
+            (mouse::Action::Down, mouse::Button::Left, terminal),
+        ] {
+            harness.mouse(mouse::MouseEvent {
+                action,
+                button,
+                modifiers: key::Empty,
+                location: geom::PointI32 { x: 2, y: 2 },
+            })?;
+            let focused = harness.canopy.with_root_view(|ctx| ctx.focused_node());
+            assert_eq!(focused, Some(focus), "{action:?}");
+        }
+        Ok(())
     }
 
     #[test]
