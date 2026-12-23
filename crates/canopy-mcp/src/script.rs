@@ -1411,14 +1411,16 @@ declare command: {
 
     #[test]
     fn a_wait_that_times_out_reports_its_line_and_the_screen() -> serde_json::Result<()> {
+        // The limit also covers the start of the app and the compilation, and
+        // the script must reach its wait on a loaded host.
         let report = test_factory().evaluate(&ScriptEvalRequest {
-            timeout_ms: Some(20),
+            timeout_ms: Some(500),
             ..ScriptEvalRequest::new("canopy.wait_for(function() return false end)")
         });
         let report = serde_json::to_value(report)?;
         assert_eq!(
             report["error"]["message"],
-            "script evaluation exceeded 20ms, waiting at canopy:1"
+            "script evaluation exceeded 500ms, waiting at canopy:1"
         );
         let screen = report["error"]["screen"].as_str().unwrap_or_default();
         assert_eq!(screen.lines().next().map(str::trim), Some("on target"));
