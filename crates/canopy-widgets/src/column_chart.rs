@@ -684,7 +684,7 @@ impl Widget for ColumnChart {
         let width = u32::try_from(self.columns.len()).unwrap_or(u32::MAX);
         c.clamp(Size::new(
             width.saturating_add(6),
-            FRAME_ROWS + UPPER_ROWS + self.lower_rows,
+            self.lower_rows.saturating_add(FRAME_ROWS + UPPER_ROWS),
         ))
     }
 
@@ -779,7 +779,7 @@ mod tests {
     use canopy::{
         geom::{Point, PointI32},
         input::key,
-        layout::LayoutOverride,
+        layout::{Constraint, LayoutOverride},
         runtime::TurnInput,
         style::{Color, ResolvedStyle},
         testing::harness::Harness,
@@ -1057,6 +1057,15 @@ mod tests {
         })?;
         assert_eq!(screen(&harness)[6], "────────");
         Ok(())
+    }
+
+    #[test]
+    fn the_most_lower_rows_measure_as_the_room_there_is() {
+        let room = MeasureConstraints::new(Constraint::AtMost(20), Constraint::AtMost(9));
+        assert_eq!(
+            ColumnChart::new().with_lower_rows(u32::MAX).measure(room),
+            Measurement::Fixed(Size::new(6, 9))
+        );
     }
 
     #[test]
