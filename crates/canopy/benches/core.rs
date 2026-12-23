@@ -1,6 +1,6 @@
 //! Core layout, rendering, and terminal buffer benchmarks.
 
-use std::hint::black_box;
+use std::{hint::black_box, time::Duration};
 
 use canopy::{
     Canopy, CanopyBuilder, Context, NodeId, NodeName, ViewContext, Widget,
@@ -15,7 +15,7 @@ use canopy::{
     runtime::TurnInput,
     style::{AttrSet, Color, ResolvedStyle},
 };
-use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
+use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 
 /// Viewport size used for tree layout and rendering.
 const SCREEN: Size = Size { w: 120, h: 40 };
@@ -27,6 +27,8 @@ const TREE_FANOUT: usize = 4;
 const BROWSER_PANES: usize = 3;
 /// Rows in each file-browser listing, more than one screen shows.
 const BROWSER_ROWS: usize = 60;
+/// Row counts of the row edit benchmarks.
+const ROW_COUNTS: [usize; 3] = [250, 1_000, 2_000];
 
 /// Widget used to build benchmark trees without depending on example apps.
 struct BenchNode {
@@ -358,6 +360,30 @@ fn add_children(
     context.set_children(parent, children)
 }
 
+/// Build one row of the row edit benchmarks.
+fn row() -> BrowserNode {
+    BrowserNode::new(
+        "row",
+        BrowserRole::Container,
+        Layout::row().flex_horizontal(1).fixed_height(1),
+    )
+}
+
+/// Build an app with a column of `count` rows, and return the column and the
+/// rows in order.
+fn build_rows(count: usize) -> Result<(Canopy, NodeId, Vec<NodeId>)> {
+    let mut app = CanopyBuilder::new().build()?;
+    let (column, rows) = app.with_root_context(|context| {
+        let column = context.add_child(context.node_id(), BenchNode::branch(0))?;
+        let rows = (0..count)
+            .map(|_| context.create_detached(row()).map(NodeId::from))
+            .collect::<Result<Vec<_>>>()?;
+        context.set_children(column, rows.clone())?;
+        Ok((column.into(), rows))
+    })?;
+    Ok((app, column, rows))
+}
+
 /// Return the solid style used in terminal buffer benchmarks.
 fn style() -> ResolvedStyle {
     ResolvedStyle::new(Color::White, Color::Black, AttrSet::default())
@@ -447,6 +473,65 @@ fn bench_tree_edit(c: &mut Criterion) {
             BatchSize::SmallInput,
         );
     });
+}
+
+/// Edit of one row in the row edit benchmarks.
+type RowEdit = fn(&mut dyn Context, Option<NodeId>) -> Result<()>;
+
+/// Benchmark edits that add, remove, or replace every row of a column one by
+/// one, inside one outer edit and as an edit for each row.
+fn bench_row_edits(c: &mut Criterion) {
+    let add: RowEdit = |context, _| context.add_child(context.node_id(), row()).map(drop);
+    let remove: RowEdit = |context, old| old.map_or(Ok(()), |old| context.remove_subtree(old));
+    let replace: RowEdit = |context, old| {
+        if let Some(old) = old {
+            context.remove_subtree(old)?;
+        }
+        context.add_child(context.node_id(), row()).map(drop)
+    };
+    let mut group = c.benchmark_group("rows");
+    group
+        .sample_size(10)
+        .warm_up_time(Duration::from_millis(500))
+        .measurement_time(Duration::from_secs(2));
+    for (name, filled, edit) in [
+        ("add", false, add),
+        ("remove", true, remove),
+        ("replace", true, replace),
+    ] {
+        for (scope, nested) in [("one_edit", true), ("edit_per_row", false)] {
+            for count in ROW_COUNTS {
+                let id = BenchmarkId::new(format!("{name}_{scope}"), count);
+                group.bench_function(id, |b| {
+                    b.iter_batched(
+                        || {
+                            let (app, column, rows) = build_rows(if filled { count } else { 0 })
+                                .expect("benchmark rows should build");
+                            let mut rows: Vec<_> = rows.into_iter().map(Some).collect();
+                            rows.resize(count, None);
+                            (app, column, rows)
+                        },
+                        |(mut app, column, rows)| {
+                            app.with_context(column, |context| {
+                                let each = |context: &mut dyn Context| {
+                                    rows.iter().try_for_each(|old| edit(context, *old))
+                                };
+                                if nested {
+                                    context.edit_structure(each)
+                                } else {
+                                    each(context)
+                                }
+                            })
+                            .expect("row edits should succeed");
+                            app
+                        },
+                        BatchSize::PerIteration,
+                    );
+                });
+            }
+        }
+    }
+    group.finish();
 }
 
 /// Benchmark diff rendering from an empty buffer to a populated buffer.
@@ -575,6 +660,7 @@ fn bench_large_tree_render(c: &mut Criterion) {
 criterion_group!(
     benches,
     bench_tree_edit,
+    bench_row_edits,
     bench_layout,
     bench_turn_invalidation,
     bench_render_diffing,

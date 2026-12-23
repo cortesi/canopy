@@ -3,6 +3,7 @@ use std::{
     hash::{Hash, Hasher},
     marker::PhantomData,
     ops::{Index, IndexMut},
+    rc::Rc,
 };
 
 use slotmap::{SlotMap, new_key_type};
@@ -50,10 +51,14 @@ impl WidgetStamp {
 }
 
 /// Internal arena that translates between opaque node IDs and slotmap keys.
+///
+/// A clone is a cheap checkpoint. It shares the values with the original, and
+/// mutable access to a shared value copies that one value first, so no change
+/// to one arena shows in the other.
 #[derive(Clone)]
-pub struct NodeArena<T>(SlotMap<RawNodeId, T>);
+pub struct NodeArena<T>(SlotMap<RawNodeId, Rc<T>>);
 
-impl<T> NodeArena<T> {
+impl<T: Clone> NodeArena<T> {
     /// Construct an empty node arena.
     pub fn new() -> Self {
         Self(SlotMap::with_key())
@@ -61,7 +66,7 @@ impl<T> NodeArena<T> {
 
     /// Insert a value and return its opaque node identifier.
     pub fn insert(&mut self, value: T) -> NodeId {
-        NodeId(self.0.insert(value))
+        NodeId(self.0.insert(Rc::new(value)))
     }
 
     /// Return whether the arena contains an identifier.
@@ -71,12 +76,13 @@ impl<T> NodeArena<T> {
 
     /// Borrow the value for an identifier.
     pub fn get(&self, id: NodeId) -> Option<&T> {
-        self.0.get(id.0)
+        self.0.get(id.0).map(Rc::as_ref)
     }
 
-    /// Mutably borrow the value for an identifier.
+    /// Mutably borrow the value for an identifier, copied first if a clone
+    /// of the arena shares it.
     pub fn get_mut(&mut self, id: NodeId) -> Option<&mut T> {
-        self.0.get_mut(id.0)
+        self.0.get_mut(id.0).map(Rc::make_mut)
     }
 
     /// Borrow the value for an identifier, or fail with `Error::NodeNotFound`.
@@ -90,9 +96,9 @@ impl<T> NodeArena<T> {
         self.get_mut(id).ok_or(Error::NodeNotFound(id))
     }
 
-    /// Remove and return the value for an identifier.
-    pub fn remove(&mut self, id: NodeId) -> Option<T> {
-        self.0.remove(id.0)
+    /// Remove the value for an identifier, if there is one.
+    pub fn remove(&mut self, id: NodeId) {
+        self.0.remove(id.0);
     }
 
     /// Return the number of stored nodes.
@@ -102,13 +108,13 @@ impl<T> NodeArena<T> {
 
     /// Iterate over identifiers and borrowed values.
     pub fn iter(&self) -> impl Iterator<Item = (NodeId, &T)> + '_ {
-        self.0.iter().map(|(id, value)| (NodeId(id), value))
+        self.0.iter().map(|(id, value)| (NodeId(id), &**value))
     }
 
     /// Iterate over borrowed values in testing builds.
     #[cfg(any(test, feature = "testing"))]
     pub fn values(&self) -> impl Iterator<Item = &T> + '_ {
-        self.0.values()
+        self.0.values().map(Rc::as_ref)
     }
 }
 
@@ -120,9 +126,9 @@ impl<T> Index<NodeId> for NodeArena<T> {
     }
 }
 
-impl<T> IndexMut<NodeId> for NodeArena<T> {
+impl<T: Clone> IndexMut<NodeId> for NodeArena<T> {
     fn index_mut(&mut self, id: NodeId) -> &mut Self::Output {
-        &mut self.0[id.0]
+        Rc::make_mut(&mut self.0[id.0])
     }
 }
 
@@ -182,5 +188,31 @@ impl<T> Hash for TypedId<T> {
 impl<T> From<TypedId<T>> for NodeId {
     fn from(value: TypedId<T>) -> Self {
         value.id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ptr;
+
+    use super::*;
+
+    #[test]
+    fn a_change_to_an_arena_copies_only_that_value_from_its_clone() {
+        let mut arena = NodeArena::new();
+        let changed = arena.insert(1);
+        let removed = arena.insert(2);
+        let kept = arena.insert(3);
+        let checkpoint = arena.clone();
+        arena[changed] = 10;
+        arena.remove(removed);
+        let added = arena.insert(4);
+        assert_eq!((arena[changed], checkpoint[changed]), (10, 1));
+        assert_eq!(
+            (arena.get(removed), checkpoint.get(removed)),
+            (None, Some(&2))
+        );
+        assert!(!checkpoint.contains_key(added));
+        assert!(ptr::eq(&arena[kept], &checkpoint[kept]), "shared");
     }
 }
