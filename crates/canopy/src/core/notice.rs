@@ -330,7 +330,7 @@ mod tests {
     use crate::{
         commands::CommandError,
         core::id::{NodeArena, testing_node_id},
-        error::NodeOperationKind,
+        error::{NodeOperationError, NodeOperationKind},
     };
 
     /// A log, and a clock time to post at.
@@ -466,12 +466,14 @@ mod tests {
 
     #[test]
     fn a_refusal_reports_its_message_without_a_label() {
-        let access = |source: Error| Error::NodeOperation {
-            kind: NodeOperationKind::Access,
-            operation: "test",
-            node: testing_node_id(),
-            path: "/root".into(),
-            source: Box::new(source),
+        let access = |source: Error| {
+            Error::NodeOperation(Box::new(NodeOperationError {
+                kind: NodeOperationKind::Access,
+                operation: "test",
+                node: testing_node_id(),
+                path: "/root".into(),
+                source,
+            }))
         };
         let command = |source: Error| Error::Command(CommandError::execution(source));
         let (mut log, now) = log();

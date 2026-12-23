@@ -990,13 +990,10 @@ fn measure_errors_include_operation_node_and_path() -> Result<()> {
         })?
         .expect_err("measure should fail while the widget is extracted");
 
-    assert!(matches!(
-        error,
-        Error::NodeOperation {
-            kind: NodeOperationKind::Layout,
-            ..
-        }
-    ));
+    assert!(
+        matches!(&error, Error::NodeOperation(failure) if failure.kind == NodeOperationKind::Layout
+        )
+    );
     assert_error_context(&error, "measure", child, &path);
     Ok(())
 }
@@ -1015,13 +1012,10 @@ fn canvas_errors_include_operation_node_and_path() -> Result<()> {
         })?
         .expect_err("canvas should fail while the widget is extracted");
 
-    assert!(matches!(
-        error,
-        Error::NodeOperation {
-            kind: NodeOperationKind::Layout,
-            ..
-        }
-    ));
+    assert!(
+        matches!(&error, Error::NodeOperation(failure) if failure.kind == NodeOperationKind::Layout
+        )
+    );
     assert_error_context(&error, "canvas", child, &path);
     Ok(())
 }

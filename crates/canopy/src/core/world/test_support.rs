@@ -105,18 +105,11 @@ pub(super) fn wrap_node(core: &mut Core) -> Result<NodeId> {
 /// Assert that a node operation error carries its operation, node, path, and
 /// source.
 pub fn assert_error_context(error: &Error, operation: &str, node_id: NodeId, path: &str) {
-    let Error::NodeOperation {
-        operation: actual_operation,
-        node,
-        path: actual_path,
-        source,
-        ..
-    } = error
-    else {
+    let Error::NodeOperation(failure) = error else {
         panic!("expected node operation error, got {error:?}");
     };
-    assert_eq!(*actual_operation, operation);
-    assert_eq!(*node, node_id);
-    assert_eq!(actual_path, path);
-    assert!(!source.to_string().is_empty());
+    assert_eq!(failure.operation, operation);
+    assert_eq!(failure.node, node_id);
+    assert_eq!(failure.path, path);
+    assert!(!failure.source.to_string().is_empty());
 }

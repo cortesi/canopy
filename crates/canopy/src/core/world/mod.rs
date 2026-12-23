@@ -24,7 +24,7 @@ use crate::{
     ChangeOutcome, Context, NodeId, NodeName,
     commands::CommandSet,
     core::{context::CoreContext, id::NodeArena, node::Node, path::Path},
-    error::{Error, NodeOperationKind, Result},
+    error::{Error, NodeOperationError, NodeOperationKind, Result},
     input::Event,
     layout::Layout,
     render::Glyphs,
@@ -381,13 +381,13 @@ impl Core {
         node_id: NodeId,
         source: Error,
     ) -> Error {
-        Error::NodeOperation {
+        Error::NodeOperation(Box::new(NodeOperationError {
             kind: operation.kind,
             operation: operation.name,
             node: node_id,
             path: self.node_path_label(node_id),
-            source: Box::new(source),
-        }
+            source,
+        }))
     }
 
     /// Return a path label suitable for diagnostics.

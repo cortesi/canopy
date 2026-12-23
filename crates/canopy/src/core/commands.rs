@@ -1643,9 +1643,9 @@ pub enum CommandError {
     #[error("command target type mismatch")]
     TargetTypeMismatch,
 
-    /// Command execution failure.
-    #[error("command execution failed: {0}")]
-    Exec(#[source] Box<dyn StdError + Send + Sync>),
+    /// The failure of a command's own code, which speaks for itself.
+    #[error(transparent)]
+    Exec(Box<dyn StdError + Send + Sync>),
 }
 
 impl CommandError {

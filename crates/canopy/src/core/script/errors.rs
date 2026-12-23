@@ -349,7 +349,10 @@ mod tests {
     use super::*;
     use crate::{
         commands::CommandError,
-        core::{error::NodeOperationKind, id::testing_node_id},
+        core::{
+            error::{NodeOperationError, NodeOperationKind},
+            id::testing_node_id,
+        },
     };
 
     #[test]
@@ -361,13 +364,13 @@ mod tests {
             (script_timeout(None), "timeout"),
             (error::Error::NodeDetached(node), "node_detached"),
             (
-                error::Error::NodeOperation {
+                error::Error::NodeOperation(Box::new(NodeOperationError {
                     kind: NodeOperationKind::Access,
                     operation: "test",
                     node,
                     path: "/root".into(),
-                    source: Box::new(error::Error::NodeNotFound(node)),
-                },
+                    source: error::Error::NodeNotFound(node),
+                })),
                 "node_not_found",
             ),
             (

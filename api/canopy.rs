@@ -1419,13 +1419,13 @@ pub mod commands {
             owner: String,
         },
         /// A node handle no longer points at a live node.
-        #[error("node handle is no longer valid: {id:?}")]
+        #[error("the node handle is no longer valid")]
         InvalidNode {
             /// Stale node id.
             id: NodeId,
         },
         /// An exact target does not own the requested node command.
-        #[error("node {node:?} does not own command {id} (expected owner {expected})")]
+        #[error("the target node does not own command {id} (expected owner {expected})")]
         WrongOwner {
             /// Requested command identifier.
             id: String,
@@ -1437,7 +1437,7 @@ pub mod commands {
         /// A node has the name of the command's owner, but the application did not
         /// register the commands of its widget type.
         #[error(
-            "node {node:?} is called `{owner}`, but its widget type registered no commands, so it \
+            "the target node is called `{owner}`, but its widget type registered no commands, so it \
          does not take {id}; `Setup::add_commands` registers a type"
         )]
         UnregisteredType {
@@ -1508,8 +1508,8 @@ pub mod commands {
         /// The entrypoint of a command got a widget of another type than its own.
         #[error("command target type mismatch")]
         TargetTypeMismatch,
-        /// Command execution failure.
-        #[error("command execution failed: {0}")]
+        /// The failure of a command's own code, which speaks for itself.
+        #[error(transparent)]
         Exec(Box<dyn Send + std::error::Error + Sync>),
     }
 
@@ -1934,7 +1934,8 @@ pub mod error {
         /// Invalid layout configuration.
         #[error(transparent)]
         InvalidLayout(LayoutValidationError),
-        /// Terminal I/O failure.
+        /// Terminal I/O failure. The text holds that of the I/O error, which is
+        /// therefore no source of its own.
         #[error("terminal I/O failed: {0}")]
         TerminalIo(std::io::Error),
         /// Turn driver failure: a closed channel, a failed backend, or a runtime
@@ -1949,11 +1950,11 @@ pub mod error {
         #[error("internal: {0}")]
         Internal(String),
         /// Re-entrant widget borrow attempt.
-        #[error("re-entrant widget borrow: {0:?}")]
+        #[error("re-entrant widget borrow")]
         ReentrantWidgetBorrow(NodeId),
         /// A removal or replacement reached a widget whose callback is running.
         #[error(
-            "{0:?} is running a callback, so it cannot be removed or replaced now: \
+            "the widget is running a callback, so it cannot be removed or replaced now: \
          a handler ends its own subtree with Context::remove_after_dispatch, and \
          a widget notifies its host with Context::post"
         )]
@@ -1963,20 +1964,8 @@ pub mod error {
         #[error("the modal is closing: open it again after the dispatch that closes it")]
         ModalClosing,
         /// Node-bound widget operation failure with its original source.
-        #[error("{kind} {operation} for node {node:?} at {path}: {source}")]
-        NodeOperation {
-            /// Operation phase.
-            kind: NodeOperationKind,
-            /// Stable operation name.
-            operation: &'static str,
-            /// Node being operated on.
-            node: NodeId,
-            /// Node path at the time of failure.
-            path: String,
-            /// Original typed failure.
-            #[source]
-            source: Box<Self>,
-        },
+        #[error(transparent)]
+        NodeOperation(Box<NodeOperationError>),
         /// Refused input or operation. From a command, a handler, or a poll it is
         /// a notice that shows the message alone; see [`Error::is_notice`].
         #[error("invalid: {0}")]
@@ -1987,7 +1976,7 @@ pub mod error {
         #[error("not found: {0}")]
         NotFound(String),
         /// A live node stores a different widget type than requested.
-        #[error("node {node:?} does not store {expected}")]
+        #[error("node does not store {expected}")]
         NodeTypeMismatch {
             /// Node whose widget type was checked.
             node: NodeId,
@@ -2001,7 +1990,7 @@ pub mod error {
         #[error("duplicate child key: {0}")]
         DuplicateSlot(String),
         /// Duplicate child under the same parent.
-        #[error("duplicate child {child:?} under parent {parent:?}")]
+        #[error("duplicate child under one parent")]
         DuplicateChild {
             /// Parent node.
             parent: NodeId,
@@ -2009,10 +1998,10 @@ pub mod error {
             child: NodeId,
         },
         /// Child is already attached to a parent.
-        #[error("already attached: {0:?}")]
+        #[error("node is already attached")]
         AlreadyAttached(NodeId),
         /// Attaching would create a parent/child cycle.
-        #[error("would create cycle: parent {parent:?}, child {child:?}")]
+        #[error("attaching the node would create a cycle")]
         WouldCreateCycle {
             /// Parent node involved in the cycle.
             parent: NodeId,
@@ -2037,11 +2026,11 @@ pub mod error {
         /// A checked key dispatch diverged from its prospective analysis.
         #[error("checked key dispatch diverged from the analyzed route")]
         KeyDispatchDivergence(Box<KeyDispatchDivergence>),
-        /// Parsing failure.
-        #[error("parse error: {0}")]
+        /// Parsing failure, or the errors that a check of a script found.
+        #[error(transparent)]
         Parse(ParseError),
         /// Script execution failure with stable host category fields.
-        #[error("script run error: {message}")]
+        #[error("{message}")]
         ScriptStructured {
             /// Stable script-visible category.
             kind: ScriptErrorKind,
@@ -2049,7 +2038,9 @@ pub mod error {
             command: Option<String>,
             /// Owner name when the error came from node-target resolution.
             owner: Option<String>,
-            /// Human-readable error message.
+            /// What failed. The failure of a script that ran starts with its
+            /// place, as `source:line: reason`, and the traceback follows on the
+            /// next lines.
             message: String,
         },
         /// Script execution exceeded its cooperative timeout.
@@ -2065,10 +2056,10 @@ format!(", waiting at {at}")).unwrap_or_default())]
             waited_at: Option<String>,
         },
         /// Node not found in the arena.
-        #[error("node not found: {0:?}")]
+        #[error("node not found")]
         NodeNotFound(NodeId),
         /// Node exists but is not attached to the root tree.
-        #[error("node is detached: {0:?}")]
+        #[error("node is detached")]
         NodeDetached(NodeId),
         /// An application's own failure, returned unwrapped from app code.
         ///
@@ -2129,6 +2120,24 @@ format!(", waiting at {at}")).unwrap_or_default())]
     impl From<TurnError> for Error {}
 
     impl From<canopy_geom::Error> for Error {}
+
+    /// A widget operation that failed on a node.
+    ///
+    /// The text holds that of the source, so the chain of causes goes on below the
+    /// source and names each cause once.
+    #[derive(Debug, Display, std::error::Error)]
+    pub struct NodeOperationError {
+        /// Operation phase.
+        pub kind: NodeOperationKind,
+        /// Stable operation name.
+        pub operation: &'static str,
+        /// Node being operated on.
+        pub node: NodeId,
+        /// Node path at the time of failure.
+        pub path: String,
+        /// Original typed failure.
+        pub source: Error,
+    }
 
     /// Phase in which a node-bound widget operation failed.
     #[derive(Clone, Copy, Debug, Display, Eq, PartialEq)]

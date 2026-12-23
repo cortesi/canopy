@@ -225,11 +225,15 @@ mod tests {
                 "Shift+ScrollRight 2,1",
             ]
         );
-        for spec in ["Leave", "LeftClick", ""] {
+        for (spec, reason) in [
+            ("Leave", "the pointer leaving a node runs no binding"),
+            ("LeftClick", "unknown mouse action: LeftClick"),
+            ("", "input specification cannot be empty"),
+        ] {
             let error = harness
                 .script(&format!("canopy.send_mouse({spec:?}, {{ x = 0, y = 0 }})"))
                 .expect_err(spec);
-            assert!(error.to_string().contains("parse error"), "{spec}: {error}");
+            assert!(error.to_string().contains(reason), "{spec}: {error}");
         }
         assert!(seen(&mut harness, left).is_empty());
         Ok(())

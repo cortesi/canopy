@@ -473,20 +473,13 @@ fn the_running_widget_error_keeps_its_structure() -> Result<()> {
         .core
         .with_widget_ctx(notifier, |_widget, ctx| ctx.remove_subtree(notifier))?
         .expect_err("a callback cannot remove its own node");
-    let Error::NodeOperation {
-        kind,
-        operation,
-        node,
-        source,
-        ..
-    } = &error
-    else {
+    let Error::NodeOperation(failure) = &error else {
         panic!("a node operation error, not {error:?}");
     };
-    assert_eq!(*kind, NodeOperationKind::Access);
-    assert_eq!(*operation, "remove subtree");
-    assert_eq!(*node, notifier);
-    assert!(matches!(**source, Error::WidgetRunning(running) if running == notifier));
+    assert_eq!(failure.kind, NodeOperationKind::Access);
+    assert_eq!(failure.operation, "remove subtree");
+    assert_eq!(failure.node, notifier);
+    assert!(matches!(failure.source, Error::WidgetRunning(running) if running == notifier));
     Ok(())
 }
 

@@ -333,13 +333,10 @@ fn render_errors_include_operation_node_and_path() -> Result<()> {
         .render(&mut render)
         .expect_err("render should include node context");
 
-    assert!(matches!(
-        error,
-        Error::NodeOperation {
-            kind: NodeOperationKind::Render,
-            ..
-        }
-    ));
+    assert!(
+        matches!(&error, Error::NodeOperation(failure) if failure.kind == NodeOperationKind::Render
+        )
+    );
     assert_error_context(&error, "render", node_id, &path);
     Ok(())
 }

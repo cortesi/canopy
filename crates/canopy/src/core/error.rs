@@ -82,6 +82,43 @@ impl fmt::Display for NodeOperationKind {
     }
 }
 
+/// A widget operation that failed on a node.
+///
+/// The text holds that of the source, so the chain of causes goes on below the
+/// source and names each cause once.
+#[derive(Debug)]
+pub struct NodeOperationError {
+    /// Operation phase.
+    pub kind: NodeOperationKind,
+    /// Stable operation name.
+    pub operation: &'static str,
+    /// Node being operated on.
+    pub node: NodeId,
+    /// Node path at the time of failure.
+    pub path: String,
+    /// Original typed failure.
+    pub source: Error,
+}
+
+impl fmt::Display for NodeOperationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            kind,
+            operation,
+            path,
+            source,
+            ..
+        } = self;
+        write!(f, "{kind} {operation} at {path}: {source}")
+    }
+}
+
+impl StdError for NodeOperationError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        self.source.source()
+    }
+}
+
 /// Define the structured script error categories and their protocol labels.
 macro_rules! script_error_kinds {
     ($( $(#[$meta:meta])* $variant:ident => $label:literal ),* $(,)?) => {
@@ -230,9 +267,10 @@ pub enum Error {
     /// Invalid layout configuration.
     #[error(transparent)]
     InvalidLayout(#[from] LayoutValidationError),
-    /// Terminal I/O failure.
+    /// Terminal I/O failure. The text holds that of the I/O error, which is
+    /// therefore no source of its own.
     #[error("terminal I/O failed: {0}")]
-    TerminalIo(#[source] io::Error),
+    TerminalIo(io::Error),
     /// Turn driver failure: a closed channel, a failed backend, or a runtime
     /// that could not start.
     #[error("driver: {0}")]
@@ -259,20 +297,8 @@ pub enum Error {
     #[error("the modal is closing: open it again after the dispatch that closes it")]
     ModalClosing,
     /// Node-bound widget operation failure with its original source.
-    #[error("{kind} {operation} at {path}: {source}")]
-    NodeOperation {
-        /// Operation phase.
-        kind: NodeOperationKind,
-        /// Stable operation name.
-        operation: &'static str,
-        /// Node being operated on.
-        node: NodeId,
-        /// Node path at the time of failure.
-        path: String,
-        /// Original typed failure.
-        #[source]
-        source: Box<Self>,
-    },
+    #[error(transparent)]
+    NodeOperation(Box<NodeOperationError>),
     /// Refused input or operation. From a command, a handler, or a poll it is
     /// a notice that shows the message alone; see [`Error::is_notice`].
     #[error("invalid: {0}")]
@@ -334,8 +360,8 @@ pub enum Error {
     #[error("checked key dispatch diverged from the analyzed route")]
     KeyDispatchDivergence(Box<KeyDispatchDivergence>),
 
-    /// Parsing failure.
-    #[error("parse error: {0}")]
+    /// Parsing failure, or the errors that a check of a script found.
+    #[error(transparent)]
     Parse(#[from] ParseError),
 
     /// Script execution failure with stable host category fields.
@@ -400,7 +426,7 @@ impl Error {
             Self::ScriptTimeout { .. } => ScriptErrorKind::Timeout,
             Self::ScriptStructured { kind, .. } => *kind,
             Self::Command(error) => error.script_kind(),
-            Self::NodeOperation { source, .. } => source.script_kind(),
+            Self::NodeOperation(failure) => failure.source.script_kind(),
             Self::NodeNotFound(_) => ScriptErrorKind::NodeNotFound,
             Self::NodeDetached(_) => ScriptErrorKind::NodeDetached,
             Self::NodeTypeMismatch { .. } => ScriptErrorKind::TypeMismatch,
@@ -467,8 +493,8 @@ impl Error {
             // A callback gets this one only from a call that sets a layout.
             | Self::InvalidLayout(_) => true,
             Self::Command(error) => error.source_error().is_none_or(Self::is_notice),
-            Self::NodeOperation { kind, source, .. } => match kind {
-                NodeOperationKind::Access => source.is_notice(),
+            Self::NodeOperation(failure) => match failure.kind {
+                NodeOperationKind::Access => failure.source.is_notice(),
                 NodeOperationKind::Layout | NodeOperationKind::Render => false,
             },
             Self::ScriptStructured { kind, .. } => !matches!(
@@ -521,11 +547,9 @@ impl Error {
                         None => return reported.to_string(),
                     }
                 }
-                Self::NodeOperation {
-                    kind: NodeOperationKind::Access,
-                    source,
-                    ..
-                } => error = source,
+                Self::NodeOperation(failure) if failure.kind == NodeOperationKind::Access => {
+                    error = &failure.source;
+                }
                 _ => return reported.to_string(),
             }
         }
@@ -562,13 +586,13 @@ mod tests {
 
     /// Wrap `source` as the failure of a widget operation of `kind`.
     fn operation(kind: NodeOperationKind, source: Error) -> Error {
-        Error::NodeOperation {
+        Error::NodeOperation(Box::new(NodeOperationError {
             kind,
             operation: "test",
             node: testing_node_id(),
             path: "/root".into(),
-            source: Box::new(source),
-        }
+            source,
+        }))
     }
 
     /// Wrap `source` as the failure of a command's own code.
@@ -807,6 +831,44 @@ mod tests {
             // The typed error still has the node.
             assert!(format!("{error:?}").contains("NodeId"), "{error:?}");
         }
+    }
+
+    #[test]
+    fn a_chain_of_causes_names_each_cause_once() {
+        /// A failure of an application, over the failure that caused it.
+        #[derive(Debug, Error)]
+        #[error("the file was not saved")]
+        struct Unsaved(#[source] io::Error);
+
+        let unsaved = || Error::app(Unsaved(io::Error::other("disk full")));
+        let saved = ["the file was not saved", "disk full"];
+        let access = |source| operation(NodeOperationKind::Access, source);
+        let accessed = access(unsaved()).to_string();
+        for (error, expected) in [
+            (unsaved(), saved.to_vec()),
+            (command(unsaved()), saved.to_vec()),
+            (command(command(unsaved())), saved.to_vec()),
+            (access(unsaved()), vec![accessed.as_str(), "disk full"]),
+            (
+                access(command(unsaved())),
+                vec![accessed.as_str(), "disk full"],
+            ),
+            (command(Error::Invalid("bad".into())), vec!["invalid: bad"]),
+            (Error::Parse(ParseError::new("no key")), vec!["no key"]),
+            (
+                Error::TerminalIo(io::Error::other("gone")),
+                vec!["terminal I/O failed: gone"],
+            ),
+        ] {
+            let mut chain = vec![error.to_string()];
+            let mut cause = error.source();
+            while let Some(error) = cause {
+                chain.push(error.to_string());
+                cause = error.source();
+            }
+            assert_eq!(chain, expected, "{error:?}");
+        }
+        assert!(accessed.ends_with(": the file was not saved"), "{accessed}");
     }
 
     #[test]

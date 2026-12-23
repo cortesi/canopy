@@ -785,13 +785,10 @@ fn widget_read_errors_include_operation_node_and_path() -> Result<()> {
         })?
         .expect_err("nested read should fail while the widget is extracted");
 
-    assert!(matches!(
-        error,
-        Error::NodeOperation {
-            kind: NodeOperationKind::Access,
-            ..
-        }
-    ));
+    assert!(
+        matches!(&error, Error::NodeOperation(failure) if failure.kind == NodeOperationKind::Access
+        )
+    );
     assert_error_context(&error, "test read", child, &path);
     Ok(())
 }
@@ -804,12 +801,7 @@ fn widget_slot_restores_after_nested_access_error() -> Result<()> {
     core.with_widget_dyn_mut(child, |_widget, core| {
         let nested = core.with_widget_dyn_mut(child, |_widget, _core| ());
         let error = nested.expect_err("nested mutation should fail");
-        assert!(matches!(
-            error,
-            Error::NodeOperation {
-                kind: NodeOperationKind::Access,
-                ..
-            }
+        assert!(matches!(&error, Error::NodeOperation(failure) if failure.kind == NodeOperationKind::Access
         ));
         assert_error_context(&error, "mutation callback", child, "<detached>");
     })?;
@@ -830,13 +822,10 @@ fn layout_refresh_errors_include_operation_node_and_path() -> Result<()> {
         .with_widget_dyn_mut(child, |_widget, core| refresh_layouts(core))?
         .expect_err("layout refresh should fail while the widget is extracted");
 
-    assert!(matches!(
-        error,
-        Error::NodeOperation {
-            kind: NodeOperationKind::Layout,
-            ..
-        }
-    ));
+    assert!(
+        matches!(&error, Error::NodeOperation(failure) if failure.kind == NodeOperationKind::Layout
+        )
+    );
     assert_error_context(&error, "layout refresh", child, &path);
     Ok(())
 }
@@ -1013,13 +1002,10 @@ fn callback_cannot_remove_current_node() -> Result<()> {
     })?
     .expect_err("callback should not remove the current node");
 
-    assert!(matches!(
-        error,
-        Error::NodeOperation {
-            kind: NodeOperationKind::Access,
-            ..
-        }
-    ));
+    assert!(
+        matches!(&error, Error::NodeOperation(failure) if failure.kind == NodeOperationKind::Access
+        )
+    );
     assert_error_context(&error, "remove subtree", nodes.current, &path);
     assert!(core.nodes.contains_key(nodes.current));
     core.validate_invariants()
@@ -1035,13 +1021,10 @@ fn callback_cannot_replace_current_node() -> Result<()> {
     })?
     .expect_err("callback should not replace the current node");
 
-    assert!(matches!(
-        error,
-        Error::NodeOperation {
-            kind: NodeOperationKind::Access,
-            ..
-        }
-    ));
+    assert!(
+        matches!(&error, Error::NodeOperation(failure) if failure.kind == NodeOperationKind::Access
+        )
+    );
     assert_error_context(&error, "replace subtree", nodes.current, &path);
     assert_eq!(
         core.nodes[nodes.current].widget_type,
@@ -1060,13 +1043,10 @@ fn callback_cannot_remove_parent_containing_current_node() -> Result<()> {
     })?
     .expect_err("callback should not remove the current node's parent");
 
-    assert!(matches!(
-        error,
-        Error::NodeOperation {
-            kind: NodeOperationKind::Access,
-            ..
-        }
-    ));
+    assert!(
+        matches!(&error, Error::NodeOperation(failure) if failure.kind == NodeOperationKind::Access
+        )
+    );
     assert_error_context(&error, "remove subtree", nodes.current, &path);
     assert!(core.nodes.contains_key(nodes.parent));
     assert!(core.nodes.contains_key(nodes.current));
@@ -1083,13 +1063,10 @@ fn callback_cannot_replace_parent_containing_current_node() -> Result<()> {
     })?
     .expect_err("callback should not replace the current node's parent");
 
-    assert!(matches!(
-        error,
-        Error::NodeOperation {
-            kind: NodeOperationKind::Access,
-            ..
-        }
-    ));
+    assert!(
+        matches!(&error, Error::NodeOperation(failure) if failure.kind == NodeOperationKind::Access
+        )
+    );
     assert_error_context(&error, "replace subtree", nodes.current, &path);
     assert!(core.nodes.contains_key(nodes.parent));
     assert!(core.nodes.contains_key(nodes.current));

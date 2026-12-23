@@ -1201,19 +1201,12 @@ fn view_has_cached_state(view: View) -> bool {
 /// error keeps its operation, node, and path.
 fn name_running_widget(error: Error) -> Error {
     match error {
-        Error::NodeOperation {
-            kind,
-            operation,
-            node,
-            path,
-            source,
-        } if matches!(*source, Error::ReentrantWidgetBorrow(_)) => Error::NodeOperation {
-            kind,
-            operation,
-            node,
-            path,
-            source: Box::new(Error::WidgetRunning(node)),
-        },
+        Error::NodeOperation(mut failure)
+            if matches!(failure.source, Error::ReentrantWidgetBorrow(_)) =>
+        {
+            failure.source = Error::WidgetRunning(failure.node);
+            Error::NodeOperation(failure)
+        }
         error => error,
     }
 }
