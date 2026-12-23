@@ -504,7 +504,8 @@ impl Editor {
     /// Classify one key while a prompt is open.
     ///
     /// Esc cancels every prompt. Editable prompts take backspace, plain text,
-    /// and enter; a replace confirmation takes the characters it answers.
+    /// and enter; a replace confirmation takes the characters it answers. A
+    /// chord with Ctrl or Alt is the host's.
     pub(super) fn prompt_command(&self, key: key::Key) -> Option<PromptCommand> {
         let prompt = self.prompt.as_ref()?;
         if matches!(key.key, key::KeyCode::Esc) {
@@ -512,7 +513,9 @@ impl Editor {
         }
         match prompt {
             PromptState::ReplaceConfirm { .. } => match key.key {
-                key::KeyCode::Char(character) => Some(PromptCommand::Confirm(character)),
+                key::KeyCode::Char(character) if !key.mods.ctrl && !key.mods.alt => {
+                    Some(PromptCommand::Confirm(character))
+                }
                 _ => None,
             },
             _ => match key.key {

@@ -1568,6 +1568,18 @@ fn replace_confirmation_preserves_skips_and_forward_order() {
 }
 
 #[test]
+fn a_replace_confirmation_leaves_chords_to_the_host() {
+    // Regression: Ctrl-A replaced every match.
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("foo foo", config, 20, 2);
+    prepare_replace(&mut harness, "foo", "bar");
+    harness.key(key::Ctrl + 'a').unwrap();
+    harness.key(key::Alt + 'y').unwrap();
+    assert_eq!(editor_text(&mut harness), "foo foo");
+    assert!(with_editor(&mut harness, |editor| editor.prompt.is_some()));
+}
+
+#[test]
 fn replace_confirmation_preserves_read_only_contents_and_selection() {
     for response in ['y', 'a'] {
         let config = EditorConfig::new()
