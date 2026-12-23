@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
 
 use canopy::{
+    ViewContext, Widget,
     commands::{ArgValue, FromArgValue, ToArgValue},
+    layout::Layout,
     style::{Attr, AttrSet, Color, Paint, themes},
+    testing::harness::Harness,
 };
 
 use super::*;
@@ -479,4 +482,47 @@ fn a_flow_names_the_first_line_of_each_row() {
     let second = flow.row_line(Some(1)).unwrap();
     assert!(second > 3, "{second}");
     assert_eq!(flow.row_line(Some(2)), None);
+}
+
+/// Paints one flow over its whole view.
+struct FlowPainter(FlowTable);
+
+impl Widget for FlowPainter {
+    fn layout(&self) -> Layout {
+        Layout::fill()
+    }
+
+    fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
+        let area = ctx.view().view_rect_local();
+        self.0
+            .paint(render, area, Point::ZERO, &TableOverlay::default())
+    }
+}
+
+#[test]
+fn a_wide_character_in_a_column_of_one_cell_paints_nothing() -> Result<()> {
+    for alignment in [
+        TableAlignment::Left,
+        TableAlignment::Center,
+        TableAlignment::Right,
+    ] {
+        let mut column = TableColumn::new("a", "A");
+        column.alignment = alignment;
+        let rows = vec![TableRow::new("r", vec!["\u{754c}".into()])];
+        let flow = FlowTable::prepare(
+            Arc::new(TableData::new("d", 1, vec![column], rows)?),
+            FlowOptions {
+                width: 1,
+                cell_lines: 4,
+                glyphs: TableGlyphs::UNICODE,
+                first_column: 0,
+            },
+        )?;
+        assert_eq!(flow.widths(), [1]);
+        let mut harness = Harness::builder(FlowPainter(flow)).size(1, 3).build()?;
+        harness.render()?;
+        assert_eq!(harness.tbuf().lines()[0], "A", "{alignment:?}");
+        assert_eq!(harness.tbuf().lines()[2].trim(), "", "{alignment:?}");
+    }
+    Ok(())
 }

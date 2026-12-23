@@ -251,12 +251,14 @@ pub enum TableAlignment {
 
 impl TableAlignment {
     /// The blank columns before a value `used` columns wide in a column
-    /// `width` wide.
+    /// `width` wide. A value wider than its column, such as a wide character in
+    /// a column of one cell, takes none.
     fn padding(self, width: u32, used: u32) -> u32 {
+        let blank = width.saturating_sub(used);
         match self {
             Self::Left => 0,
-            Self::Center => (width - used) / 2,
-            Self::Right => width - used,
+            Self::Center => blank / 2,
+            Self::Right => blank,
         }
     }
 }
