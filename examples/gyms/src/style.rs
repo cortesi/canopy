@@ -768,11 +768,11 @@ impl Stylegym {
     }
 
     /// Do nothing: the action of the enabled button samples.
-    #[command]
+    #[command(hidden)]
     pub fn sample(&self) {}
 
     /// Never run: the action of the disabled button samples.
-    #[command(enabled = "never")]
+    #[command(hidden, enabled = "never")]
     pub fn unavailable(&self) {}
 
     /// Report the sample action that is never available.

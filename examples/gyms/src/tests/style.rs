@@ -241,6 +241,25 @@ fn the_theme_dropdown_applies_the_theme_that_the_user_chooses() -> Result<()> {
 }
 
 #[test]
+fn scripts_do_not_list_the_actions_of_the_button_samples() -> Result<()> {
+    let mut harness = setup_harness(Size::new(120, 40))?;
+    harness.script(
+        r#"
+        local seen: { [string]: boolean } = {}
+        for _, info in canopy.commands() do
+            if info.owner == "stylegym" then
+                seen[info.name] = true
+            end
+        end
+        canopy.assert(seen.show_modal, "the gym lists its own commands")
+        for _, name in { "sample", "unavailable" } do
+            canopy.assert(not seen[name], name)
+        end
+        "#,
+    )
+}
+
+#[test]
 fn enter_chooses_in_the_sample_selector_and_the_effects_selector() -> Result<()> {
     let mut harness = setup_harness(Size::new(120, 40))?;
     show_tab(&mut harness, WIDGETS)?;
