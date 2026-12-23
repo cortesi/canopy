@@ -1,7 +1,7 @@
 //! Where option files are: the global file, and the chain of local files
 //! from the start directory up to the home directory.
 
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 
 /// The name of an option file in its directory.
 pub const OPTIONS_FILE: &str = "options.toml";
@@ -67,7 +67,10 @@ impl OptionFiles {
                 ..Self::default()
             };
         }
+        // The global file is never a local one, which a config home inside
+        // the walk could make it.
         let global_canonical = global.as_deref().map(canonical);
+        let is_global = |file: &Path| global_canonical.as_ref() == Some(&canonical(file));
         let file_in = |directory: &Path| directory.join(app_dir).join(OPTIONS_FILE);
         let mut locals = Vec::new();
         for directory in start.ancestors() {
@@ -75,10 +78,7 @@ impl OptionFiles {
                 break;
             }
             let file = file_in(directory);
-            if global_canonical.as_deref() == Some(file.as_path()) {
-                continue;
-            }
-            if file.is_file() {
+            if file.is_file() && !is_global(&file) {
                 locals.push(file);
             }
         }
@@ -98,9 +98,7 @@ impl OptionFiles {
             (Some(file), None) | (None, Some(file)) => Some(file),
             (None, None) => Some(file_in(&start)),
         };
-        // The global file is never a local one, which a config home inside
-        // the walk could make it.
-        let local_target = local_target.filter(|target| Some(target) != global_canonical.as_ref());
+        let local_target = local_target.filter(|target| !is_global(target));
         Self {
             global,
             locals,
@@ -109,9 +107,17 @@ impl OptionFiles {
     }
 }
 
-/// Return the canonical form of `path`, or `path` itself if it has none.
+/// Return the canonical form of `path`. A part that does not exist yet
+/// follows the canonical form of its nearest ancestor that does.
 fn canonical(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    let path = path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let real = path.ancestors().find_map(|ancestor| {
+        let real = ancestor.canonicalize().ok()?;
+        let rest = path.strip_prefix(ancestor).ok()?;
+        // Joining the empty rest of a whole path would end it with a slash.
+        Some(real.components().chain(rest.components()).collect())
+    });
+    real.unwrap_or(path)
 }
 
 /// Return the number of components of `path`.
@@ -240,6 +246,42 @@ mod tests {
             files.local_target, None,
             "a local save never writes the global file"
         );
+    }
+
+    #[test]
+    fn regression_a_global_file_that_does_not_exist_yet_is_no_local_target() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let work = home.join("work");
+        fs::create_dir_all(&work).unwrap();
+        let link = root.path().join("link");
+        symlink(&work, &link).unwrap();
+        // The config home names the start directory by another path, and
+        // holds no file, so nothing canonical exists to compare.
+        let config = link.join(".fh");
+        let files = OptionFiles::discover(FileSearch {
+            config_home: Some(&config),
+            ..fh(&work, &home)
+        });
+        assert_eq!(files.local_target, None);
+    }
+
+    #[test]
+    fn regression_a_global_file_that_is_a_symlink_is_not_local() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let work = home.join("work");
+        let config = work.join(".fh");
+        fs::create_dir_all(&config).unwrap();
+        let dotfile = root.path().join("dotfile.toml");
+        fs::write(&dotfile, "").unwrap();
+        symlink(&dotfile, config.join(OPTIONS_FILE)).unwrap();
+        let files = OptionFiles::discover(FileSearch {
+            config_home: Some(&config),
+            ..fh(&work, &home)
+        });
+        assert_eq!(files.locals, Vec::<PathBuf>::new());
+        assert_eq!(files.local_target, None);
     }
 
     /// Create a directory and return its canonical path.
