@@ -404,7 +404,7 @@ impl Widget for OptionsPanel {
                 .with_title("Options")
                 .with_max_width(MAX_WIDTH + CHROME_WIDTH)
                 .add(context, me, PanelBody::new(Rc::clone(backend)))?;
-            let frame = Dialog::frame(context, dialog.into())?;
+            let frame = Dialog::frame(context, dialog)?;
             context.update(body, |body: &mut PanelBody| body.frame = Some(frame))?;
             Ok(body)
         })

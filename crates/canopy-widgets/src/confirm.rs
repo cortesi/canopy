@@ -492,7 +492,7 @@ impl Widget for Confirm {
             // The dialog fits the question, so it is only as large as what it
             // asks.
             let (dialog, body) = Dialog::new().add(ctx, root, ConfirmBody::new(look.rows()))?;
-            let frame = Dialog::frame(ctx, dialog.into())?;
+            let frame = Dialog::frame(ctx, dialog)?;
             let message = ctx.add_child(
                 body,
                 Text::new("")

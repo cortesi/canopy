@@ -92,9 +92,10 @@ impl Resolution {
 /// read, so an owner can call this while it renders or handles an event.
 pub fn scroll_target(
     ctx: &dyn ViewContext,
-    owner: NodeId,
+    owner: impl Into<NodeId>,
     axis: ScrollAxis,
 ) -> Result<Option<ScrollTarget>> {
+    let owner = owner.into();
     let Some(clip) = ancestor_clip(ctx, owner) else {
         return Ok(None);
     };

@@ -254,7 +254,7 @@ impl Widget for Prompt {
             .with_fill()
             .named("prompt_body");
             let (dialog, body) = Dialog::new().add(ctx, me, body)?;
-            let frame = Dialog::frame(ctx, dialog.into())?;
+            let frame = Dialog::frame(ctx, dialog)?;
             // The frame takes the width that the view gives, up to its widest,
             // and not the width of the text, so it stands still under the
             // typing. Its height follows the message and the error.

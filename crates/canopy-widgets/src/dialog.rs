@@ -81,7 +81,7 @@ impl Dialog {
     pub fn add<W: Widget + 'static>(
         self,
         ctx: &mut dyn Context,
-        parent: NodeId,
+        parent: impl Into<NodeId>,
         body: impl Into<Child<W>>,
     ) -> Result<(TypedId<Self>, TypedId<W>)> {
         let frame = match &self.title {
@@ -102,14 +102,14 @@ impl Dialog {
     }
 
     /// Return the frame of the dialog at `dialog`.
-    pub fn frame(ctx: &dyn Context, dialog: NodeId) -> Result<TypedId<Frame>> {
+    pub fn frame(ctx: &dyn Context, dialog: impl Into<NodeId>) -> Result<TypedId<Frame>> {
         ctx.get_slot::<FrameSlot>(dialog)
     }
 
     /// Show `title` on the frame of the dialog at `dialog`.
     pub fn set_title(
         ctx: &mut dyn Context,
-        dialog: NodeId,
+        dialog: impl Into<NodeId>,
         title: impl Into<String>,
     ) -> Result<()> {
         let frame = Self::frame(ctx, dialog)?;

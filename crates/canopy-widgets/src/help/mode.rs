@@ -35,7 +35,7 @@ impl ModeHelp {
         // selection.
         Dialog::new().with_max_width(MAX_FRAME_WIDTH).add(
             context,
-            overlay.into(),
+            overlay,
             MenuList::new().with_selection(false),
         )?;
         Ok(overlay.into())
@@ -67,7 +67,7 @@ impl ModeHelp {
         let list = context
             .unique_descendant::<MenuList>(overlay)?
             .ok_or_else(|| Error::Internal("the mode help has no list of keys".into()))?;
-        Dialog::set_title(context, dialog.into(), mode.clone())?;
+        Dialog::set_title(context, dialog, mode.clone())?;
         context.update(list, |list: &mut MenuList| list.set_rows(mode, rows))?;
         if !context.set_hidden(overlay, false)?.changed() {
             return Ok(Shown::Kept);

@@ -43,7 +43,7 @@ impl NoticeLog {
             .with_title("Notices")
             .with_max_width(72)
             .with_margin(Edges::symmetric(2, 1))
-            .add(context, overlay.into(), NoticeList::default())?;
+            .add(context, overlay, NoticeList::default())?;
         Ok(overlay.into())
     }
 

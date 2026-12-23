@@ -125,7 +125,13 @@ impl Columns {
     /// The label draws with a space on each side, and a cell of the rule
     /// between it and the corner. A label too wide for the rule, and the
     /// label of a row without a frame, do not draw.
-    pub fn set_label(&mut self, pane: NodeId, style: impl Into<String>, text: impl Into<String>) {
+    pub fn set_label(
+        &mut self,
+        pane: impl Into<NodeId>,
+        style: impl Into<String>,
+        text: impl Into<String>,
+    ) {
+        let pane = pane.into();
         let text = text.into();
         self.labels.retain(|(labelled, ..)| *labelled != pane);
         if !text.is_empty() {
@@ -135,7 +141,8 @@ impl Columns {
 
     /// Return the label text of `pane`, or none.
     #[must_use]
-    pub fn label(&self, pane: NodeId) -> Option<&str> {
+    pub fn label(&self, pane: impl Into<NodeId>) -> Option<&str> {
+        let pane = pane.into();
         self.labels
             .iter()
             .find(|(labelled, ..)| *labelled == pane)
@@ -153,11 +160,12 @@ impl Columns {
     /// a row without a frame.
     pub fn set_title(
         &mut self,
-        pane: NodeId,
+        pane: impl Into<NodeId>,
         style: impl Into<String>,
         text: impl Into<String>,
         truncate: Truncate,
     ) {
+        let pane = pane.into();
         let text = text.into();
         self.titles.retain(|(titled, _)| *titled != pane);
         if !text.is_empty() {
@@ -176,7 +184,8 @@ impl Columns {
     /// Return the title text of `pane`, as it stands before truncation, or
     /// none.
     #[must_use]
-    pub fn title(&self, pane: NodeId) -> Option<&str> {
+    pub fn title(&self, pane: impl Into<NodeId>) -> Option<&str> {
+        let pane = pane.into();
         self.titles
             .iter()
             .find(|(titled, _)| *titled == pane)
@@ -236,7 +245,8 @@ impl Columns {
     ///
     /// Return `None` when no pane is marked, or when `columns` is not a
     /// `Columns`.
-    pub fn marked_pane(ctx: &dyn ViewContext, columns: NodeId) -> Option<NodeId> {
+    pub fn marked_pane(ctx: &dyn ViewContext, columns: impl Into<NodeId>) -> Option<NodeId> {
+        let columns = columns.into();
         ctx.with_widget(columns, |row: &Self| {
             Ok(row.marked(ctx, columns, &Self::panes(ctx, columns)))
         })

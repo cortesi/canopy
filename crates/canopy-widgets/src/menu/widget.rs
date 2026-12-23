@@ -456,7 +456,7 @@ impl Widget for Menu {
         list.set_on_activate(Self::callback_activate(context));
         self.parts.mount(|()| {
             let (dialog, list) = Dialog::new().add(context, me, list)?;
-            let frame = Dialog::frame(context, dialog.into())?;
+            let frame = Dialog::frame(context, dialog)?;
             Ok(Parts { frame, list })
         })
     }

@@ -511,7 +511,6 @@ where
                     .named("picker_body")
                     .with_layer("picker"),
             )?;
-            let dialog: NodeId = dialog.into();
             let frame: NodeId = Dialog::frame(context, dialog)?.into();
             let list = context.add_child(body, PickerList::<T>::new())?;
             // The field takes no focus and no keys of its own: the list owns

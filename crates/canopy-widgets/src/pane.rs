@@ -82,7 +82,8 @@ impl Pane {
 /// its ancestor that is a child of a `Columns`. The node has the keys while
 /// those columns mark that pane. A node outside `Columns` has the keys while
 /// focus is within it.
-pub fn pane_has_keys(ctx: &dyn ViewContext, node: NodeId, keys: &PaneKeys) -> bool {
+pub fn pane_has_keys(ctx: &dyn ViewContext, node: impl Into<NodeId>, keys: &PaneKeys) -> bool {
+    let node = node.into();
     match *keys {
         PaneKeys::Within(region) => ctx.is_on_focus_path(region),
         PaneKeys::Marked => match holding_columns(ctx, node) {

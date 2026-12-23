@@ -489,8 +489,8 @@ impl TabBar {
     /// Light the active label while focus is within `scope`, such as the
     /// region that shows the pages.
     #[must_use]
-    pub fn with_scope(mut self, scope: NodeId) -> Self {
-        self.scope = Some(scope);
+    pub fn with_scope(mut self, scope: impl Into<NodeId>) -> Self {
+        self.scope = Some(scope.into());
         self
     }
 
@@ -1196,7 +1196,7 @@ mod tests {
             let scope = c.add_child(c.node_id(), Page)?;
             let other = c.add_child(c.node_id(), Page)?;
             let mut bar = TabBar::new()
-                .with_scope(scope.into())
+                .with_scope(scope)
                 .with_on_select(Self::callback_selected(c));
             bar.set_tabs(vec!["view".into(), "terminal".into()], 0);
             let bar = c.add_child(c.node_id(), bar)?;

@@ -906,7 +906,7 @@ impl Columns {
 
     /// Return the label text of `pane`, or none.
     #[must_use]
-    pub fn label(&self, pane: NodeId) -> Option<&str>;
+    pub fn label(&self, pane: impl Into<NodeId>) -> Option<&str>;
 
     /// Return the pane that the columns at `columns` mark, as their frame
     /// does: the displayed pane on the focus path, or the first displayed home
@@ -914,7 +914,7 @@ impl Columns {
     ///
     /// Return `None` when no pane is marked, or when `columns` is not a
     /// `Columns`.
-    pub fn marked_pane(ctx: &dyn ViewContext, columns: NodeId) -> Option<NodeId>;
+    pub fn marked_pane(ctx: &dyn ViewContext, columns: impl Into<NodeId>) -> Option<NodeId>;
 
     /// Construct columns with no panes.
     pub fn new() -> Self;
@@ -933,7 +933,12 @@ impl Columns {
     /// The label draws with a space on each side, and a cell of the rule
     /// between it and the corner. A label too wide for the rule, and the
     /// label of a row without a frame, do not draw.
-    pub fn set_label(&mut self, pane: NodeId, style: impl Into<String>, text: impl Into<String>);
+    pub fn set_label(
+        &mut self,
+        pane: impl Into<NodeId>,
+        style: impl Into<String>,
+        text: impl Into<String>,
+    );
 
     /// Title `pane` with `text` in `style`, at the left end of the frame's
     /// rule above it, or take its title away with an empty `text`.
@@ -946,7 +951,7 @@ impl Columns {
     /// a row without a frame.
     pub fn set_title(
         &mut self,
-        pane: NodeId,
+        pane: impl Into<NodeId>,
         style: impl Into<String>,
         text: impl Into<String>,
         truncate: Truncate,
@@ -955,7 +960,7 @@ impl Columns {
     /// Return the title text of `pane`, as it stands before truncation, or
     /// none.
     #[must_use]
-    pub fn title(&self, pane: NodeId) -> Option<&str>;
+    pub fn title(&self, pane: impl Into<NodeId>) -> Option<&str>;
 
     /// Build columns that box each pane in `light` and the pane with focus
     /// in `focused`.
@@ -1265,12 +1270,15 @@ impl Dialog {
     pub fn add<W: 'static + Widget>(
         self,
         ctx: &mut dyn Context,
-        parent: NodeId,
+        parent: impl Into<NodeId>,
         body: impl Into<Child<W>>,
     ) -> canopy::error::Result<(TypedId<Self>, TypedId<W>)>;
 
     /// Return the frame of the dialog at `dialog`.
-    pub fn frame(ctx: &dyn Context, dialog: NodeId) -> canopy::error::Result<TypedId<Frame>>;
+    pub fn frame(
+        ctx: &dyn Context,
+        dialog: impl Into<NodeId>,
+    ) -> canopy::error::Result<TypedId<Frame>>;
 
     /// Construct an untitled dialog with a one-cell margin.
     pub fn new() -> Self;
@@ -1278,7 +1286,7 @@ impl Dialog {
     /// Show `title` on the frame of the dialog at `dialog`.
     pub fn set_title(
         ctx: &mut dyn Context,
-        dialog: NodeId,
+        dialog: impl Into<NodeId>,
         title: impl Into<String>,
     ) -> canopy::error::Result<()>;
 
@@ -4429,7 +4437,7 @@ impl TabBar {
     /// Light the active label while focus is within `scope`, such as the
     /// region that shows the pages.
     #[must_use]
-    pub fn with_scope(self, scope: NodeId) -> Self;
+    pub fn with_scope(self, scope: impl Into<NodeId>) -> Self;
 }
 
 impl Widget for TabBar {}
@@ -5245,7 +5253,7 @@ pub fn is_svg_path(path: &Path) -> bool;
 /// its ancestor that is a child of a `Columns`. The node has the keys while
 /// those columns mark that pane. A node outside `Columns` has the keys while
 /// focus is within it.
-pub fn pane_has_keys(ctx: &dyn ViewContext, node: NodeId, keys: &PaneKeys) -> bool;
+pub fn pane_has_keys(ctx: &dyn ViewContext, node: impl Into<NodeId>, keys: &PaneKeys) -> bool;
 
 /// Decode the image at `path` as a preview that fits `bounds` pixels, under
 /// the limits of [`DecodedImage::read`] and 1024 pixels an edge, as
@@ -7164,7 +7172,7 @@ pub mod scrollbar {
     /// read, so an owner can call this while it renders or handles an event.
     pub fn scroll_target(
         ctx: &dyn ViewContext,
-        owner: NodeId,
+        owner: impl Into<NodeId>,
         axis: ScrollAxis,
     ) -> canopy::error::Result<Option<ScrollTarget>>;
 }

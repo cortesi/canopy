@@ -247,7 +247,7 @@ impl Palette {
             .add(context, overlay, body)?;
         // The frame takes the width that the view gives, up to its widest, so
         // it stands still under the typing. The list fixes the height.
-        let frame = Dialog::frame(context, dialog.into())?;
+        let frame = Dialog::frame(context, dialog)?;
         context.set_layout_override(
             frame,
             LayoutOverride::new()
