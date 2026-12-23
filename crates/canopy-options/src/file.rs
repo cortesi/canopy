@@ -130,6 +130,13 @@ impl<T: OptionGroup> Reader<'_, T> {
     fn table(&mut self, table: &dyn TableLike, prefix: &str) {
         for (key, item) in table.iter() {
             let path = join_path(prefix, key);
+            // A quoted name can hold a dot, which would read as the path of an
+            // option in a group. An edit looks for that option in its table,
+            // so it would never find this entry.
+            if key.contains('.') {
+                self.warn(&path, "a quoted name with a dot names no option");
+                continue;
+            }
             if let Some(child) = item.as_table_like() {
                 if self.schema.group(&path).is_some() {
                     self.table(child, &path);
@@ -595,6 +602,19 @@ mod tests {
         );
         let target = root.path().join("dotfiles").join("options.toml");
         assert_eq!(fs::read_to_string(target).unwrap(), "a = 1\n");
+    }
+
+    #[test]
+    fn regression_a_quoted_name_with_a_dot_is_no_path() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("options.toml");
+        fs::write(&file, "\"listing.hidden\" = true\n").unwrap();
+        // An edit looks for `hidden` in the table `listing`, so an entry that
+        // loaded from here could never be cleared.
+        let (layer, warnings) = load_layer::<Root>(&Schema::of::<Root>(), &file, Scope::Global);
+        assert_eq!(layer.values, BTreeMap::new());
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("listing.hidden"), "{warnings:?}");
     }
 
     #[test]
