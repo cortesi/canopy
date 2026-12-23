@@ -85,7 +85,9 @@ PNG images in [`docs/gallery`](./docs/gallery), beside a viewer.
 - [Scripting](./docs/scripting.md)
 - [Agent loop](./docs/agent-loop.md)
 - [Fixtures](./docs/fixtures.md)
+- [Options](./docs/options.md)
 - [Stock widget styles](./docs/styles.md)
+- [Vi mode](./docs/vi.md)
 - [Markdown and source readers](./docs/markdown.md)
 
 
