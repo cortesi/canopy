@@ -8,7 +8,6 @@ use canopy::{
     tree::FocusScope,
 };
 use canopy_widgets::{CanvasWidth, Columns, Container, List, Selectable, Text};
-use rand::RngExt;
 
 use crate::flex_row;
 
@@ -17,6 +16,12 @@ const TEXT: &str = "What a struggle must have gone on during long centuries betw
 
 /// Alternating color names for list items.
 const COLORS: &[&str] = &["red", "blue"];
+
+/// Wrap widths of the entries, in turn. They give the entries different
+/// heights, and even the tallest fits in a 24-row view: a taller focused entry
+/// would take the navigation keys to scroll itself, before they move the
+/// selection.
+const WRAP_WIDTHS: &[u32] = &[72, 34, 110, 48, 140, 30, 60];
 
 /// Default bindings for the list gym demo.
 const DEFAULT_BINDINGS: &str = r#"
@@ -81,8 +86,7 @@ impl Widget for ListEntry {
 
 /// Build a text item for the list.
 fn list_item(index: usize) -> ListEntry {
-    let mut rng = rand::rng();
-    let wrap_width = rng.random_range(10..150);
+    let wrap_width = WRAP_WIDTHS[index % WRAP_WIDTHS.len()];
     let color = COLORS[index % COLORS.len()];
 
     let text = Text::new(TEXT)
