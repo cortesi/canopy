@@ -11,6 +11,10 @@
     "hello": {
       "command": "cargo",
       "args": ["run", "-q", "-p", "canopyctl", "--", "-C", "examples/hello", "mcp"]
+    },
+    "reader": {
+      "command": "cargo",
+      "args": ["run", "-q", "-p", "canopyctl", "--", "-C", "examples/reader", "mcp"]
     }
   }
 }

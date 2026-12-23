@@ -22,10 +22,11 @@
   `crates/canopy-term` the host that runs an app in a real terminal for tests
   and tools; `crates/canopyctl` the automation CLI; `crates/canopy-geom` and
   `crates/canopy-derive` the geometry and command macros.
-- `examples/hello`, `examples/todo`, and `examples/gyms` are apps. Each
-  launches through `canopy_mcp::launch` and has a `.canopyctl.toml` and a Luau
-  smoke suite. The todo is the example of options; `docs/options.md`
-  describes them.
+- `examples/hello`, `examples/todo`, `examples/reader`, and `examples/gyms` are
+  apps. Each launches through `canopy_mcp::launch` and has a `.canopyctl.toml`
+  and a Luau smoke suite. The todo is the example of options; `docs/options.md`
+  describes them. The reader is the example of a Markdown host;
+  `docs/markdown.md` quotes it.
 - Sibling path dependencies: `../itty` (the terminal widget's emulator),
   `../../private/ruau` (the Luau runtime), `../tmcp` (MCP), and `../musq`
   (todo's store). A sibling mid-edit can break the build for a while.
