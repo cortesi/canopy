@@ -1114,7 +1114,7 @@ impl Core {
         out
     }
 
-    /// Set a node's hidden flag.
+    /// Set a node's hidden flag. Hiding a node closes the modals inside it.
     pub fn set_hidden(
         &mut self,
         node_id: impl Into<NodeId>,
@@ -1126,6 +1126,9 @@ impl Core {
         node.hidden = hidden;
         if changed {
             self.invalidate(crate::Invalidation::Layout);
+            if hidden {
+                self.close_hidden_modals(node_id)?;
+            }
             self.repair_focus_and_capture(None)?;
             Ok(ChangeOutcome::Changed)
         } else {

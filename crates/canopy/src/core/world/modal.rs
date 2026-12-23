@@ -618,6 +618,20 @@ impl Core {
         focused.and(woken)
     }
 
+    /// Close the oldest modal that hiding `node` hides, with the younger ones.
+    ///
+    /// A modal that nobody sees would still take every key. An overlay is not
+    /// inside its owner, so hiding the owner leaves it open.
+    pub(super) fn close_hidden_modals(&mut self, node: NodeId) -> Result<()> {
+        let hidden = self
+            .modals
+            .scopes
+            .iter()
+            .find(|scope| self.is_ancestor_or_self(node, scope.modal.node()))
+            .map(|scope| scope.token);
+        hidden.map_or(Ok(()), |token| self.close_modal_now(token))
+    }
+
     /// Retire scopes invalidated by a successful structural commit.
     pub(crate) fn retire_invalid_modals(&mut self) -> Result<()> {
         let invalid = self
@@ -807,6 +821,60 @@ mod tests {
             open_overlay_over_a(&mut canopy.core, &tree)?;
             canopy.with_root_context(|context| context.remove_subtree(tree.a))?;
             assert_eq!(canopy.core.modal_region(), None, "both scopes retire");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_modal_ends_when_it_shows_no_more() -> Result<()> {
+        // A switch from the page `a`, which holds the modal, to the page `b`.
+        let switch = |core: &mut Core, tree: &TestTree| -> Result<()> {
+            core.set_hidden(tree.a, true)?;
+            core.set_hidden(tree.b, false).map(drop)
+        };
+        for in_an_edit in [false, true] {
+            run_ttree(|canopy, _, tree| {
+                let core = &mut canopy.core;
+                core.set_hidden(tree.b, true)?;
+                core.set_focus(tree.a_a)?;
+                let token = core.open_modal(ModalOptions::new(tree.a, tree.a_b, tree.a_b))?;
+                let probe = wake_probe(core, tree.a)?;
+                core.wake_on_modal_close(token, probe)?;
+                if in_an_edit {
+                    core.with_tree_edit("switch", |core| switch(core, &tree))?;
+                } else {
+                    switch(core, &tree)?;
+                }
+                assert!(core.modal_retired(token));
+                assert_eq!(core.modal_region(), None);
+                assert!(woke(core, tree.a)?, "the owner learns of the end");
+                let focus = core.focus.expect("the page that shows has the focus");
+                assert!(is_shown(core, focus));
+                assert!(core.set_focus(tree.b_a)?.changed());
+
+                // The page comes back without the modal.
+                core.set_hidden(tree.a, false)?;
+                assert!(core.nodes[tree.a_b].hidden);
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_modal_that_still_shows_stays_open() -> Result<()> {
+        run_ttree(|canopy, _, tree| {
+            // An overlay shows over the page of its owner, not inside it.
+            let core = &mut canopy.core;
+            core.set_hidden(tree.b, true)?;
+            let token = core.open_modal(ModalOptions::new(tree.a, tree.b, tree.b_a))?;
+            core.set_hidden(tree.a, true)?;
+            assert!(core.modal_is_open(token));
+            assert_eq!(core.focus, Some(tree.b_a));
+
+            // A node beside the modal does not hold it.
+            core.set_hidden(tree.b_b, true)?;
+            assert!(core.modal_is_open(token));
             Ok(())
         })
     }

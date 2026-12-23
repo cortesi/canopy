@@ -398,8 +398,8 @@ impl dyn ViewContext + '_ {
         self.core().modal_is_open(token)
     }
 
-    /// Whether a modal's scope is gone: closed, retired with an older modal,
-    /// or retired with its owner. A modal whose close is queued is not
+    /// Whether a modal's scope is gone: closed, hidden, retired with an older
+    /// modal, or retired with its owner. A modal whose close is queued is not
     /// retired yet.
     pub fn modal_retired(&self, token: ModalToken) -> bool {
         self.core().modal_retired(token)
@@ -847,8 +847,8 @@ impl dyn Context + '_ {
     }
 
     /// Wake `handle` once when the scope of `token` ends for any reason: a
-    /// close, retirement with an older modal, or removal of its owner. A
-    /// scope that is already gone wakes it at once.
+    /// close, a hidden modal, retirement with an older modal, or removal of
+    /// its owner. A scope that is already gone wakes it at once.
     ///
     /// The wake follows the commit of the removal, after the dispatch that
     /// closes the modal, so a close that a failure discards wakes nothing.
@@ -1251,6 +1251,10 @@ impl dyn Context + '_ {
     }
 
     /// Set a node's visibility.
+    ///
+    /// Hiding a node closes an open modal inside it, because a modal that
+    /// nobody sees would still take every key. The modal does not open again
+    /// with the node.
     pub fn set_hidden(&mut self, node: impl Into<NodeId>, hidden: bool) -> Result<ChangeOutcome> {
         self.core_mut().set_hidden(node.into(), hidden)
     }

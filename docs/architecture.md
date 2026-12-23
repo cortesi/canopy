@@ -1260,7 +1260,10 @@ node that takes its call. Enter queues the close of the modal and then posts the
 call, so the command runs with the focus back, and can open a modal of its own.
 
 Removing or replacing a subtree retires modals whose owner or modal widget
-no longer belongs to the tree.
+no longer belongs to the tree. Hiding a modal, or a node around it, closes it at
+once, because a modal that nobody sees would still take every key. So a switch of
+tabs ends a dialog inside the page that it leaves. A modal in the overlay layer
+still shows when its owner is hidden, and stays open.
 
 A close takes effect when the dispatch that queued it ends, but the modal reads
 closed at once: `modal_is_open` is false while a close of it, or of an older
@@ -1271,8 +1274,8 @@ closing modal, because the close would end the new modal too. `modal_retired` is
 true once the scope is gone. A widget whose modal can end without its own
 close, such as one stacked on another modal, registers a wake handle with
 `Context::wake_on_modal_close`: the core wakes it once when the scope's removal
-commits, for a close, a retirement with an older modal, or the removal of its
-owner, and the widget reads `modal_retired` in its poll.
+commits, for a close, a retirement with an older modal, a hidden modal, or the
+removal of its owner, and the widget reads `modal_retired` in its poll.
 
 An owner records the one modal it opens in a `ModalSession`, with what the modal
 is for. The session keeps the token and reads the state from the runtime. A
