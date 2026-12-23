@@ -152,7 +152,9 @@ Subscribers of one change run in a round, and see the same store. A change
 that a subscriber makes, such as an update, a revert, a save, or a clear,
 waits until the round ends, and the changes then run in the order of their
 calls. A save or a clear that waits returns `"deferred"`, and posts its
-outcome or its error as a notice when it runs.
+outcome or its error as a notice when it runs. A toggle or a cycle that waits
+starts from the value that the option then has, and also posts its notice when
+it runs.
 
 ## Following options in a widget
 

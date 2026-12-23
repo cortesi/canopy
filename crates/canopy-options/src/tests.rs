@@ -1990,6 +1990,42 @@ fn regression_a_set_in_a_round_names_the_value_that_it_writes() {
 }
 
 #[test]
+fn regression_steps_in_a_round_follow_each_other() {
+    let store: Store<Root> = Store::default();
+    let mut harness = options_harness(&store);
+    let root = store.handle();
+    root.subscribe("diff.tab_width", |context, root, _| {
+        if root.diff.tab_width != 8 {
+            return Ok(());
+        }
+        let host = context.root_id();
+        context.with_widget_mut(host, |options: &mut Options<Root>, context| {
+            for _ in 0..2 {
+                options.toggle(context, leaf("listing.hidden"))?;
+                options.cycle(context, leaf("diff.context"), None)?;
+            }
+            Ok(())
+        })
+    });
+    harness
+        .canopy
+        .with_root_context(|context| root.update(context, |root| root.diff.tab_width = 8))
+        .unwrap();
+    let current = store.current();
+    assert!(!current.browser.listing.hidden, "two toggles cancel out");
+    assert_eq!(current.diff.context, 5, "two steps from 3");
+    assert_eq!(
+        notices(&harness),
+        [
+            "hidden files: on",
+            "context: 4",
+            "hidden files: off",
+            "context: 5"
+        ]
+    );
+}
+
+#[test]
 fn regression_two_subscribers_in_one_round_see_the_same_store() {
     let store: Store<Root> = Store::default();
     let root = store.handle();

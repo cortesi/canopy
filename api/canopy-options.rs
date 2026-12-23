@@ -618,7 +618,8 @@ impl<T: crate::OptionGroup> Options<T> {
     pub fn close(&self, context: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Move a choice to a later or earlier variant, wrapping at the ends, or
-    /// step an integer.
+    /// step an integer. A step that a subscriber of a change makes waits until
+    /// the change's subscribers have run.
     /// @param path The dotted path of the option.
     /// @param delta The number of variants or steps, 1 if not given.
     pub fn cycle(
@@ -705,7 +706,8 @@ impl<T: crate::OptionGroup> Options<T> {
     #[must_use]
     pub fn source(&self, path: LeafPath<T>) -> String;
 
-    /// Toggle a bool option.
+    /// Toggle a bool option. A toggle that a subscriber of a change makes
+    /// waits until the change's subscribers have run.
     /// @param path The dotted path of the option.
     pub fn toggle(
         &mut self,

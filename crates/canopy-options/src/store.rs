@@ -21,8 +21,9 @@ use canopy::{
 
 use crate::{
     file::{self, FileLayer, Scope, display_path},
-    model::{OptionGroup, Schema, SetError, Value, join_path},
+    model::{Leaf, OptionGroup, Schema, SetError, Value, join_path},
     option_files::OptionFiles,
+    widget::display_value,
 };
 
 /// The root value as the handles see it.
@@ -39,6 +40,9 @@ type RootCallback = Box<dyn FnMut(&mut dyn Context, &AnyRoot, &Changes) -> Canop
 
 /// A write to the root.
 type RootWrite = Box<dyn FnOnce(&mut dyn Any)>;
+
+/// Gives the new value of a leaf from the value that it has.
+pub type LeafStep = Box<dyn FnOnce(&Value) -> Value>;
 
 /// The paths of the leaves that one change touched.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -89,6 +93,13 @@ fn below(path: &str, prefix: &str) -> bool {
 enum Deferred {
     /// A write to the root.
     Write(RootWrite),
+    /// A step of the leaf at a path.
+    Step {
+        /// The leaf path.
+        path: String,
+        /// The step.
+        step: LeafStep,
+    },
     /// A default for the leaf at a path.
     SetDefault {
         /// The leaf path.
@@ -159,6 +170,11 @@ impl Cleared {
             Self::Deferred => None,
         }
     }
+}
+
+/// Return the notice of a live value that a command wrote to `leaf`.
+pub fn value_notice(leaf: &Leaf, value: &Value) -> String {
+    format!("{}: {}", leaf.label, display_value(leaf, value))
 }
 
 /// Return the notice of a clear of the leaf at `path`, which removed it from
@@ -599,6 +615,17 @@ pub trait Backend {
         value: Value,
     ) -> CanopyResult<StdResult<Value, StoreError>>;
 
+    /// Write the live value that `step` makes of the value of the leaf at
+    /// `path`, and return the value that the leaf then has. A step that waits
+    /// for a notification round takes the value that the leaf has as it runs.
+    /// It returns none, and posts its outcome as a notice.
+    fn step(
+        &self,
+        context: &mut dyn Context,
+        path: &str,
+        step: LeafStep,
+    ) -> CanopyResult<StdResult<Option<Value>, StoreError>>;
+
     /// Write a default to the leaf at `path`.
     fn set_default(
         &self,
@@ -727,6 +754,15 @@ impl<T: OptionGroup + Send + Sync> Shared<T> {
     fn apply(&self, change: Deferred) -> StdResult<(Changes, Option<String>), StoreError> {
         match change {
             Deferred::Write(write) => self.write_now(write).map(|changes| (changes, None)),
+            Deferred::Step { path, step } => {
+                let (value, changes) = self.step_now(&path, step)?;
+                let inner = self.inner.borrow();
+                let notice = inner
+                    .schema
+                    .leaf(&path)
+                    .map(|leaf| value_notice(leaf, &value));
+                Ok((changes, notice))
+            }
             Deferred::SetDefault { path, value } => Ok((self.set_default_now(path, value), None)),
             Deferred::Revert(path) => Ok((self.revert_now(path.as_deref()), None)),
             Deferred::Clear(path) => self
@@ -746,6 +782,19 @@ impl<T: OptionGroup + Send + Sync> Shared<T> {
         let mut next = (*self.inner.borrow().current).clone();
         write(&mut next);
         self.inner.borrow_mut().commit(next)
+    }
+
+    /// Write the live value that `step` makes of the value of the leaf at
+    /// `path`, and return the new value and the changes.
+    fn step_now(&self, path: &str, step: LeafStep) -> StdResult<(Value, Changes), StoreError> {
+        let mut next = (*self.inner.borrow().current).clone();
+        let value = step(&next.get(path).unwrap_or(Value::Unset));
+        next.set(path, &value).map_err(|error| StoreError::Set {
+            path: path.to_string(),
+            error,
+        })?;
+        let changes = self.inner.borrow_mut().commit(next)?;
+        Ok((value, changes))
     }
 
     /// Set the default of the leaf at `path`, and return the changes.
@@ -981,6 +1030,31 @@ impl<T: OptionGroup + Send + Sync> Backend for Shared<T> {
             self.get(&path)
         };
         Ok(Ok(written.unwrap_or(Value::Unset)))
+    }
+
+    fn step(
+        &self,
+        context: &mut dyn Context,
+        path: &str,
+        step: LeafStep,
+    ) -> CanopyResult<StdResult<Option<Value>, StoreError>> {
+        let path = match self.leaf_path(path) {
+            Ok(path) => path,
+            Err(error) => return Ok(Err(error)),
+        };
+        let Some((path, step)) =
+            self.defer((path, step), |(path, step)| Deferred::Step { path, step })
+        else {
+            return Ok(Ok(None));
+        };
+        match self.step_now(&path, step) {
+            Ok((value, changes)) => {
+                self.notify(context, &changes)?;
+                // A subscriber of the write can change the leaf again.
+                Ok(Ok(Some(self.get(&path).unwrap_or(value))))
+            }
+            Err(error) => Ok(Err(error)),
+        }
     }
 
     fn set_default(
