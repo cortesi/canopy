@@ -1482,9 +1482,9 @@ node.
 `Context::copy` puts text or an image on the clipboard, and `Context::open_url`
 opens a URL in the user's browser or mail program. Both act at once. Neither is
 part of the tree, so an edit that rolls back or a dispatch that fails later does
-not undo them, and a lifecycle hook can call them. Neither posts a notice: the
-caller names what it copied, and a failure is an ordinary error that a command
-returns.
+not undo them, and a lifecycle hook can call them. Neither posts a notice of a
+success: the caller names what it copied. A failure is an ordinary error that a
+command returns.
 
 Where a call goes depends on the run:
 
@@ -1519,6 +1519,15 @@ common terminals take, so it goes to the system clipboard alone, as an image
 does, and then a failure is an error. The run loop writes the text after the
 turn that copied it, before the frame and before an exit. One text waits at
 most, and each copy replaces or clears it, because a clipboard holds one value.
+
+The stock service hands a URL to `/usr/bin/open` on macOS, and to `xdg-open` on
+other systems, which finds the browser of the user, also from `$BROWSER`. It
+starts that program in a session of its own, without a terminal and with its
+standard streams on the null device. So the run loop never waits for a browser,
+no output of one draws over the application, the browser outlives the
+application, and a text browser cannot take the terminal. A program that is
+missing is an error of the call. One that ends with a failure within 10 seconds
+becomes an error notice, because the call has returned by then.
 
 The stock service and the log refuse a URL that does not start with `http://`,
 `https://`, or `mailto:`, and one that holds white space or a control character.

@@ -678,7 +678,8 @@ impl Canopy {
     /// Record that a person's terminal draws this instance, so copies and URLs
     /// go to the desktop of that person rather than to the log.
     pub(crate) fn attach_desktop(&mut self) {
-        self.core.desktop.attach();
+        let app = self.automation_handle();
+        self.core.desktop.attach(app);
     }
 
     /// Take the text of the last copy, if it is to go to the terminal and has

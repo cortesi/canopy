@@ -1151,10 +1151,16 @@ impl dyn Context + '_ {
     /// Like a copy, it is not undone and posts no notice, and where it goes
     /// depends on the run.
     ///
+    /// The stock service hands the URL to `open` on macOS and to `xdg-open` on
+    /// other systems, and does not wait for it. The browser gets no part of the
+    /// terminal, so a text browser cannot open there. When the program then
+    /// reports a failure, the runtime posts an error notice.
+    ///
     /// # Errors
     ///
-    /// Fails when the desktop does not open the URL. The stock service opens
-    /// `http`, `https`, and `mailto` URLs that hold no white space.
+    /// Fails when the desktop does not take the URL. The stock service takes
+    /// `http`, `https`, and `mailto` URLs that hold no white space, and fails
+    /// when it cannot start the program.
     pub fn open_url(&mut self, url: &str) -> Result<()> {
         self.core_mut().desktop.open_url(url)
     }

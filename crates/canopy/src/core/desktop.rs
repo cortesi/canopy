@@ -7,11 +7,22 @@
 //! and in every other run the calls go to the [`DesktopLog`]. So a test, a
 //! headless run, and a run in a hosted terminal never touch the desktop.
 
-use std::fmt;
+use std::{
+    ffi::OsString,
+    fmt,
+    os::unix::process::CommandExt,
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
 
 use arboard::{Clipboard, ImageData};
+use rustix::process::setsid;
 
-use crate::error::{Error, Result};
+use crate::{
+    core::{canopy::AutomationHandle, notice::NoticePost},
+    error::{Error, Result},
+};
 
 /// Longest text, in bytes, that goes to the terminal as an OSC 52 write. In
 /// base64 it takes 99,992 bytes, and common terminals take a string of 100,000.
@@ -20,6 +31,18 @@ const OSC52_LIMIT: usize = 74_994;
 /// Most copies, and most URLs, that the [`DesktopLog`] keeps. The oldest is
 /// dropped first.
 const DESKTOP_LOG_LIMIT: usize = 100;
+
+/// Program that opens a URL in the user's browser or mail program.
+const OPENER: &str = if cfg!(target_os = "macos") {
+    "/usr/bin/open"
+} else {
+    "xdg-open"
+};
+
+/// How long the end of [`OPENER`] says whether the URL opened. On Linux it can
+/// run for as long as the browser that it starts, whose status then says
+/// nothing of the URL.
+const OPENER_ANSWERS: Duration = Duration::from_secs(10);
 
 /// What starts a URL that opens.
 const URL_STARTS: [&str; 3] = ["http://", "https://", "mailto:"];
@@ -174,8 +197,10 @@ impl DesktopState {
 
     /// Let the stock service act on the desktop of the person at the
     /// terminal. The application's own service keeps its place.
-    pub(crate) fn attach(&mut self) {
-        self.attach_system(Box::<HostSystem>::default());
+    ///
+    /// A failure that the browser reports later goes to `app` as a notice.
+    pub(crate) fn attach(&mut self, app: AutomationHandle) {
+        self.attach_system(Box::new(HostSystem::new(OPENER, app)));
     }
 
     /// Let the stock service act on `system`.
@@ -239,7 +264,8 @@ trait System {
     /// Put `clip` on the system clipboard.
     fn set_clipboard(&mut self, clip: &Clip) -> Result<()>;
 
-    /// Open `url` in the user's browser or mail program.
+    /// Open `url` in the user's browser or mail program, without a wait for
+    /// that program, which gets no part of the terminal of the application.
     fn open_url(&self, url: &str) -> Result<()>;
 }
 
@@ -275,11 +301,25 @@ impl Stock {
 }
 
 /// The clipboard and the browser of the host that runs the application.
-#[derive(Default)]
 struct HostSystem {
     /// The clipboard, from the first copy on. On X11 its owner serves each
     /// paste, so it stays open.
     clipboard: Option<Clipboard>,
+    /// Program that opens the URL that is its one argument.
+    opener: OsString,
+    /// Application that hears of a program that fails.
+    app: AutomationHandle,
+}
+
+impl HostSystem {
+    /// Return the system of this host, whose `opener` opens URLs for `app`.
+    fn new(opener: impl Into<OsString>, app: AutomationHandle) -> Self {
+        Self {
+            clipboard: None,
+            opener: opener.into(),
+            app,
+        }
+    }
 }
 
 impl System for HostSystem {
@@ -307,13 +347,57 @@ impl System for HostSystem {
     }
 
     fn open_url(&self, url: &str) -> Result<()> {
-        webbrowser::open(url).map_err(Error::app)
+        let program = self.opener.display().to_string();
+        let mut command = Command::new(&self.opener);
+        command
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // SAFETY: the closure runs in the child between the fork and the exec,
+        // where only async-signal-safe work is sound. It makes one system call,
+        // allocates nothing, and takes no lock.
+        unsafe {
+            command.pre_exec(|| {
+                setsid()?;
+                Ok(())
+            });
+        }
+        let mut child = command
+            .spawn()
+            .map_err(|error| Error::app(format!("cannot start {program}: {error}")))?;
+        let app = self.app.clone();
+        let started = Instant::now();
+        let watcher = thread::Builder::new()
+            .name("canopy-open-url".into())
+            .spawn(move || {
+                let failure = match child.wait() {
+                    Ok(status) if status.success() => return,
+                    Ok(status) => format!("{program} did not open the link: {status}"),
+                    Err(error) => format!("{program} did not open the link: {error}"),
+                };
+                if started.elapsed() > OPENER_ANSWERS {
+                    return;
+                }
+                let post = NoticePost::error(failure);
+                if let Err(error) = app.submit(Box::new(|canopy| canopy.notify(post))) {
+                    tracing::debug!(%error, "no notice of a link that did not open");
+                }
+            });
+        // The link opens all the same, and only a failure stays unknown.
+        if let Err(error) = watcher {
+            tracing::debug!(%error, "nothing waits for the program that opens a link");
+        }
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, rc::Rc};
+    use std::{cell::RefCell, fs, os::unix::fs::PermissionsExt, path::Path, rc::Rc};
+
+    use rustix::process::{Pid, getsid, test_kill_process};
+    use tempfile::TempDir;
 
     use super::*;
     use crate::{
@@ -321,7 +405,8 @@ mod tests {
         commands::ArgValue,
         geom::Size,
         input::{Event, key},
-        runtime::TurnInput,
+        runtime::{NoticeLevel, TurnInput},
+        testing::harness::Harness,
         widget::Widget,
     };
 
@@ -369,6 +454,109 @@ mod tests {
         fn open_url(&self, url: &str) -> Result<()> {
             self.answer(|seen| seen.opened.push(url.to_owned()))
         }
+    }
+
+    /// Longest wait for the program that stands in for the browser.
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// A script that stands in for the program that opens a URL. It writes its
+    /// process, its argument, and each standard stream that is not the null
+    /// device. Then it runs until the test releases it, or gives up, and ends
+    /// with the status that the test gave.
+    const OPENER_SCRIPT: &str = r#"#!/bin/sh
+streams=""
+for fd in 0 1 2; do
+    [ /dev/fd/$fd -ef /dev/null ] || streams="$streams $fd"
+done
+printf '%s\n%s\n%s\n' "$$" "$1" "$streams" > "$0.new"
+mv "$0.new" "$0.seen"
+tries=0
+while [ ! -e "$0.status" ] && [ "$tries" -lt 300 ]; do
+    sleep 0.02
+    tries=$((tries + 1))
+done
+touch "$0.ended"
+read -r status < "$0.status"
+exit "$status"
+"#;
+
+    /// Poll `read` until it returns a value.
+    fn wait_for<T>(what: &str, mut read: impl FnMut() -> Option<T>) -> T {
+        let started = Instant::now();
+        loop {
+            if let Some(value) = read() {
+                return value;
+            }
+            assert!(started.elapsed() < PATIENCE, "no {what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Build an application whose links open with the script, and return the
+    /// directory that holds the script, and its path.
+    fn opening() -> Result<(Harness, TempDir, String)> {
+        let dir = tempfile::tempdir().map_err(Error::app)?;
+        let script = dir.path().join("opener");
+        fs::write(&script, OPENER_SCRIPT).map_err(Error::app)?;
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).map_err(Error::app)?;
+        let mut harness = Harness::from_canopy(CanopyBuilder::new().build()?, Size::new(40, 5))?;
+        let app = harness.canopy.automation_handle();
+        let system = HostSystem::new(&script, app);
+        harness.canopy.core.desktop.attach_system(Box::new(system));
+        let script = script.to_str().expect("a UTF-8 path").to_owned();
+        Ok((harness, dir, script))
+    }
+
+    /// Open `url` with the script, and return its process and its streams that
+    /// are not the null device, while it still runs.
+    fn open(harness: &mut Harness, script: &str, url: &str) -> Result<(Pid, String)> {
+        harness.canopy.with_root_context(|ctx| ctx.open_url(url))?;
+        let ended = format!("{script}.ended");
+        assert!(!Path::new(&ended).exists(), "the call waited for the end");
+        let seen = wait_for("start", || {
+            fs::read_to_string(format!("{script}.seen")).ok()
+        });
+        let lines: Vec<_> = seen.lines().collect();
+        assert_eq!(lines[1], url);
+        let pid = lines[0].parse().ok().and_then(Pid::from_raw);
+        Ok((pid.expect("a process"), lines[2].to_owned()))
+    }
+
+    #[test]
+    fn a_link_opens_apart_from_the_run_loop_and_its_terminal() -> Result<()> {
+        let (mut harness, _dir, script) = opening()?;
+        let (pid, streams) = open(&mut harness, &script, "https://example.com/a?b=c&d=$e#f")?;
+        assert_eq!(streams, "", "no stream is that of the application");
+        let session = getsid(Some(pid)).map_err(Error::app)?;
+        assert_eq!(session, pid, "it leads a session, which has no terminal");
+        assert_ne!(Ok(session), getsid(None));
+        // Once it ends, the application lets go of its process.
+        fs::write(format!("{script}.status"), "0\n").map_err(Error::app)?;
+        wait_for("end", || test_kill_process(pid).err());
+        harness.render()?;
+        assert_eq!(harness.canopy.notices(), []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_link_that_does_not_open_is_an_error_or_a_notice() -> Result<()> {
+        let (mut harness, _dir, script) = opening()?;
+        open(&mut harness, &script, "https://example.com")?;
+        fs::write(format!("{script}.status"), "3\n").map_err(Error::app)?;
+        harness.wait_for_notice(PATIENCE, "exit status: 3");
+        let [notice] = harness.canopy.notices() else {
+            panic!("one notice: {:?}", harness.canopy.notices());
+        };
+        assert_eq!(notice.level, NoticeLevel::Error);
+
+        let app = harness.canopy.automation_handle();
+        let system = HostSystem::new("canopy-no-such-program", app);
+        let error = system.open_url("https://example.com").unwrap_err();
+        assert!(
+            error.to_string().contains("canopy-no-such-program"),
+            "{error}"
+        );
+        Ok(())
     }
 
     /// Return an image of `width` by `height` pixels that holds `bytes` bytes.

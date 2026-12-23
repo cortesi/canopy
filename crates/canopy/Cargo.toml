@@ -28,7 +28,7 @@ schemars.workspace = true
 ruau.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "sync"] }
 futures.workspace = true
-webbrowser.workspace = true
+rustix.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
