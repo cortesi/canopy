@@ -6,7 +6,7 @@ mod tests {
     use std::{sync::Arc, time::Duration};
 
     use canopy::{
-        Canopy, CanopyBuilder, Context, EventOutcome, TypedId, ViewContext, Widget,
+        Canopy, CanopyBuilder, Context, EventOutcome, NodeId, TypedId, ViewContext, Widget,
         commands::ArgValue,
         error::{Error, Result},
         geom::{Line, PointI32, Size},
@@ -119,6 +119,41 @@ mod tests {
             })
         })?;
         assert!(canopy.turn(TurnInput::Prepare)?.frame.is_none());
+        Ok(())
+    }
+
+    /// A widget that collapses itself.
+    struct Folded;
+
+    impl Widget for Folded {
+        fn layout(&self) -> Layout {
+            Layout::fill().collapsed(true)
+        }
+    }
+
+    #[test]
+    fn a_snapshot_reports_a_collapsed_subtree_as_not_displayed() -> Result<()> {
+        let mut canopy = CanopyBuilder::new().build()?;
+        canopy.replace_root(TextWidget {
+            text: "root".into(),
+        })?;
+        let (folded, inner) = canopy.with_root_context(|ctx| {
+            let folded = ctx.add_child(ctx.node_id(), Folded)?;
+            let text = "inner".into();
+            Ok((
+                NodeId::from(folded),
+                NodeId::from(ctx.add_child(folded, TextWidget { text })?),
+            ))
+        })?;
+        canopy.set_screen_size(Size::new(8, 3))?;
+        canopy.turn(TurnInput::Prepare)?;
+        let snapshot = canopy.snapshot().expect("published cells");
+        for id in [folded, inner] {
+            let node = snapshot.nodes.iter().find(|node| node.id == id);
+            let node = node.expect("the snapshot holds the node");
+            assert!(node.attached);
+            assert!(!node.displayed && node.view.is_none());
+        }
         Ok(())
     }
 

@@ -1074,7 +1074,8 @@ pub(super) struct NodeSnapshot {
     identity: Option<NodeIdentity>,
     /// True when the root tree contains the node.
     attached: bool,
-    /// True when the node is attached and neither it nor an ancestor is hidden.
+    /// True when the node is attached, and neither it nor an ancestor is hidden
+    /// or collapsed.
     displayed: bool,
     /// True when a part of the node is in the viewport and in the content of
     /// each ancestor.

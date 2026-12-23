@@ -54,7 +54,7 @@ pub struct NodeSnapshot {
     pub identity: Option<NodeIdentity>,
     /// Whether the root tree contains this node.
     pub attached: bool,
-    /// Attached with no hidden ancestor.
+    /// Attached, and neither the node nor an ancestor is hidden or collapsed.
     pub displayed: bool,
     /// Intersection with the viewport and all ancestor content clips.
     pub intersects_viewport: bool,
@@ -108,7 +108,7 @@ pub(super) fn capture(
     stack.push((core.root, true, true, Some(screen)));
     while let Some((id, attached, parent_displayed, clip)) = stack.pop() {
         let node = &core.nodes[id];
-        let displayed = parent_displayed && !node.hidden;
+        let displayed = parent_displayed && node.takes_room();
         let intersects_viewport = displayed
             && clip
                 .and_then(|clip| node.view.outer.intersect_rect(clip))

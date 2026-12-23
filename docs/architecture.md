@@ -590,7 +590,9 @@ room, no share of the flex space, and no gap. A widget returns it while it has
 nothing to show, as a `KeyHint` does while no key reaches its action.
 `Context::set_hidden` is the switch of the host. Neither one changes the other,
 so a host can hide a node that also collapses itself. A collapsed node mounts as
-any other, and a hidden node mounts only once it shows.
+any other, and a hidden node mounts only once it shows. A snapshot reports
+neither as displayed. Commands still reach a collapsed node, so one can bring it
+back, and a modal inside it stays open.
 
 Measurement is an infallible widget hook. A widget returns a fixed content size
 or asks layout to wrap visible children. Layout may measure a widget several

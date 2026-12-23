@@ -387,8 +387,10 @@ layout_fields! {
         ///
         /// A widget sets this while it has nothing to show, as a key hint does
         /// while no key reaches its action. The node mounts and polls as any
-        /// other, and its subtree has an empty size. `Context::set_hidden` is
-        /// the switch of the host, and neither one changes the other.
+        /// other, and its subtree has an empty size. A command still reaches the
+        /// node, so one can bring it back. A modal inside it stays open, so do not
+        /// collapse a node that can hold one. `Context::set_hidden` is the switch
+        /// of the host, and neither one changes the other.
         collapsed: bool,
     }
     bounds {
