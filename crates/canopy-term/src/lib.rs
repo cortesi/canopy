@@ -353,6 +353,9 @@ impl TermHost {
     }
 
     /// Evaluate a Luau script on the app's live session and return its value.
+    ///
+    /// The app stops a script after a minute. The error of a script that fails
+    /// is the [`EvalReport::failure_text`] of its report.
     pub async fn eval(&self, source: &str) -> Result<JsonValue> {
         let limit = ACK_TIMEOUT * 2;
         let mut request = ScriptEvalRequest::new(source);
@@ -365,7 +368,7 @@ impl TermHost {
             .await?
             .extract_as::<EvalReport>(ToolResultMode::Structured)
             .context("decode structured script_eval outcome")?;
-        report.outcome.map_err(|error| anyhow!("{}", error.message))
+        value_of(report)
     }
 
     /// Wait until the app exits, for as long as it runs.
@@ -388,6 +391,15 @@ impl TermHost {
         hung_up.context("hang up the app")?;
         finished.context("stop the terminal")?;
         Ok(())
+    }
+}
+
+/// Return the value of the script that `report` describes, or say why the
+/// script failed.
+fn value_of(report: EvalReport) -> Result<JsonValue> {
+    match report.outcome {
+        Ok(value) => Ok(value),
+        Err(_) => bail!("{}", report.failure_text()),
     }
 }
 
@@ -526,7 +538,10 @@ fn terminal_request(command: &TermCommand, size: ScreenSize) -> HeadlessRequest 
 
 #[cfg(test)]
 mod tests {
-    use canopy_mcp::{ExecutionMetadata, READY_LINE, ScriptTiming};
+    use canopy_mcp::{
+        ExecutionMetadata, READY_LINE, ScriptErrorInfo, ScriptErrorType, ScriptTiming,
+    };
+    use serde_json::json;
     use tmcp::{Server, ToolError, ToolResult, mcp_server, schema::CallToolResult};
     use tokio::{
         io::{duplex, split},
@@ -655,6 +670,36 @@ mod tests {
         };
         let (value, ()) = tokio::try_join!(host.eval("return wait()"), app)?;
         assert_eq!(value, JsonValue::Bool(true));
+        Ok(())
+    }
+
+    #[test]
+    fn regression_a_script_that_fails_its_typecheck_says_where() -> Result<()> {
+        let report = EvalReport {
+            metadata: ExecutionMetadata::default(),
+            outcome: Err(ScriptErrorInfo {
+                error_type: ScriptErrorType::Typecheck,
+                kind: None,
+                command: None,
+                owner: None,
+                message: "script failed Luau type checking".into(),
+                screen: None,
+            }),
+            logs: Vec::new(),
+            assertions: Vec::new(),
+            shots: Vec::new(),
+            diagnostics: serde_json::from_value(json!([{
+                "source": "canopy",
+                "severity": "error",
+                "line": 2,
+                "column": 4,
+                "message": "unknown global 'canpoy'",
+            }]))?,
+            timing: ScriptTiming::default(),
+        };
+        let error = value_of(report).expect_err("the script failed");
+        let text = format!("{error:#}");
+        assert!(text.contains("unknown global 'canpoy'"), "{text}");
         Ok(())
     }
 

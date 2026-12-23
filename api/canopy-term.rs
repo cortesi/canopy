@@ -38,7 +38,7 @@ use std::{
 };
 
 use canopy_mcp::ScreenSize;
-use serde_json::value::Value;
+use serde_json::Value;
 use tmcp::Client;
 
 /// A socket that an app launched through `canopy_mcp::launch` connects to
@@ -107,9 +107,12 @@ impl TermHost {
     pub fn client(&self) -> Arc<Client<()>>;
 
     /// Evaluate a Luau script on the app's live session and return its value.
+    ///
+    /// The app stops a script after a minute. The error of a script that fails
+    /// is the [`EvalReport::failure_text`] of its report.
     pub async fn eval(&self, source: &str) -> anyhow::Result<Value>;
 
-    /// Wait until the app exits.
+    /// Wait until the app exits, for as long as it runs.
     pub async fn exited(&self);
 
     /// Press input in order, and wait until the app has taken every key.

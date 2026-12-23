@@ -11,7 +11,7 @@ use canopy::{
     render::NopBackend,
     script::{
         AutomationHandle, EvalOutcome, EvalRequest, FixtureInfo, ScriptAssertion,
-        ScriptCheckDiagnostic, ScriptShot,
+        ScriptCheckDiagnostic, ScriptCheckSeverity, ScriptShot,
     },
 };
 use ruau_script_api::{
@@ -218,6 +218,40 @@ impl EvalReport {
     /// Return the error, if the evaluation failed.
     pub fn error(&self) -> Option<&ScriptErrorInfo> {
         self.outcome.as_ref().err()
+    }
+
+    /// Say why the script failed: its error, its diagnostics, its failed
+    /// assertions, its logs, and the screen of a script that timed out, each
+    /// from a new line. A script that succeeds has no error, but can have the
+    /// rest.
+    pub fn failure_text(&self) -> String {
+        let error = self.error().map(|error| error.message.clone());
+        let diagnostics = self.diagnostics.iter().map(|diagnostic| {
+            let severity = match diagnostic.severity {
+                ScriptCheckSeverity::Error => "error",
+                ScriptCheckSeverity::Warning => "warning",
+            };
+            format!("{severity}: {diagnostic}")
+        });
+        let assertions = self
+            .assertions
+            .iter()
+            .filter(|assertion| !assertion.passed)
+            .map(|assertion| format!("assertion failed: {}", assertion.message));
+        let logs = self.logs.iter().map(|log| format!("log: {log}"));
+        let screen = self.error().and_then(|error| error.screen.as_deref());
+        let screen = screen.map(|screen| {
+            let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
+            format!("the screen:\n{}", rows.join("\n").trim_end())
+        });
+        error
+            .into_iter()
+            .chain(diagnostics)
+            .chain(assertions)
+            .chain(logs)
+            .chain(screen)
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 
@@ -914,6 +948,30 @@ mod tests {
         assert_eq!(stable_digest(""), "cbf29ce484222325");
         assert_eq!(stable_digest("a"), "af63dc4c8601ec8c");
         assert_eq!(stable_digest("foobar"), "85944171f73967e8");
+    }
+
+    #[test]
+    fn a_script_that_timed_out_shows_its_screen_below_the_rest() {
+        let report = EvalReport {
+            metadata: ExecutionMetadata::default(),
+            outcome: Err(ScriptErrorInfo {
+                error_type: ScriptErrorType::Timeout,
+                kind: Some(ScriptErrorKind::Timeout),
+                command: None,
+                owner: None,
+                message: "too slow".to_owned(),
+                screen: Some("  menu   \n        \n one     \n         ".to_owned()),
+            }),
+            logs: vec!["step 1".to_owned()],
+            assertions: Vec::new(),
+            shots: Vec::new(),
+            diagnostics: Vec::new(),
+            timing: ScriptTiming::default(),
+        };
+        assert_eq!(
+            report.failure_text(),
+            "too slow\nlog: step 1\nthe screen:\n  menu\n\n one"
+        );
     }
 
     struct ScriptTarget {

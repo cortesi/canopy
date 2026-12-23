@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     config::GallerySettings,
-    failure::{failure_text, write_indented},
+    failure::write_indented,
     parse_screen,
     screenshot::{Screenshot, ScreenshotOptions},
     session::Session,
@@ -136,7 +136,7 @@ impl Run {
     /// keeps the shots that it took, and one that takes none is a failure.
     fn file(&mut self, script: &str, size: &str, report: &EvalReport) -> Result<()> {
         if !report.success() {
-            self.fail(script, size, failure_text(report))?;
+            self.fail(script, size, report.failure_text())?;
         } else if report.shots.is_empty() {
             self.fail(script, size, "the script takes no `canopy.shot`".to_owned())?;
         }
