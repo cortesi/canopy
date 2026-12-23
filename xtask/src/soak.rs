@@ -26,7 +26,7 @@ struct Suite {
     cases: u32,
 }
 
-/// The soak suites, with the case counts of the testing plan.
+/// The soak suites, each with far more cases than a normal test run.
 const SUITES: [Suite; 3] = [
     Suite {
         name: "units",

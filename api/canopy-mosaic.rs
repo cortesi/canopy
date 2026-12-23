@@ -66,7 +66,8 @@ impl Family {
     /// Every family, in priority order: on an exact tie, an earlier family
     /// wins, because more terminals draw it well.
     pub const ALL: [Self; 8] = _;
-    /// The characters of the family, in code point order.
+    /// The characters of the family, in priority order: on an exact tie, an
+    /// earlier character wins.
     pub fn chars(self) -> Vec<char>;
 }
 

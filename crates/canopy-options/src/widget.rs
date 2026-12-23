@@ -429,7 +429,10 @@ pub fn from_arg(leaf: &Leaf, value: &ArgValue) -> StdResult<Value, String> {
                 .map_err(|_| mismatch()),
             ArgValue::Float(value) if value.fract() == 0.0 && value.abs() < 9.0e15 =>
             {
-                #[allow(clippy::cast_possible_truncation)]
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "the guard keeps the value whole and in the range of i64"
+                )]
                 Ok(Value::Int(*value as i64))
             }
             _ => Err(mismatch()),

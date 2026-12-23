@@ -405,7 +405,8 @@ fn discover_config_path(start: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Find the nearest repository root containing a `.git` directory.
+/// Find the nearest repository root. It holds a `.git` directory, or the
+/// `.git` file of a linked worktree.
 fn find_repo_root(start: &Path) -> Option<PathBuf> {
     start
         .ancestors()

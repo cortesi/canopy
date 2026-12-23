@@ -43,7 +43,8 @@ impl Family {
         Self::Diagonals,
     ];
 
-    /// The characters of the family, in code point order.
+    /// The characters of the family, in priority order: on an exact tie, an
+    /// earlier character wins.
     pub fn chars(self) -> Vec<char> {
         let range = |first: u32, last: u32| (first..=last).filter_map(char::from_u32);
         match self {
