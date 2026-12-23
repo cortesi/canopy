@@ -372,7 +372,7 @@ fn expand_group(input: &DeriveInput) -> Result<TokenStream> {
             continue;
         }
 
-        let name_str = name.to_string();
+        let name_str = name.unraw().to_string();
         let name_lit = LitStr::new(&name_str, name.span());
         let label = attrs.label.clone().unwrap_or_else(|| label_of(&name_str));
         let help = doc_text(&field.attrs);

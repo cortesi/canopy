@@ -30,7 +30,7 @@ use proptest::{
 
 use crate::{
     AnyPath, Changes, Follower, GroupPath, Kind, LeafPath, OptionEnum, OptionFiles, OptionGroup,
-    Options, Set, SetError, Store, Value,
+    Options, Schema, Set, SetError, Store, Value,
     file::{Scope, display_path},
     model,
     store::{Cleared, Saved, Source},
@@ -264,6 +264,23 @@ fn the_schema_follows_the_declaration() {
     assert_eq!(Order::Modified.label(), "modified");
     assert_eq!(Order::TYPE_NAME, "Order");
     assert_eq!(Column::TYPE_NAME, "ListingColumn");
+}
+
+/// Options with a field that a Rust keyword names.
+#[derive(OptionGroup, Clone, Debug, PartialEq)]
+struct Filter {
+    /// Show one type of entry.
+    r#type: bool,
+}
+
+#[test]
+fn regression_a_field_that_a_keyword_names_has_a_plain_path() {
+    let schema = Schema::of::<Filter>();
+    let leaf = schema.leaf("type").expect("the path has no r#");
+    assert_eq!((leaf.name, leaf.label), ("type", "type"));
+    let mut filter = Filter::default();
+    filter.set("type", &Value::Bool(true)).unwrap();
+    assert!(filter.r#type);
 }
 
 #[test]
