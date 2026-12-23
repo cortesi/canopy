@@ -17,12 +17,14 @@ clap = ["dep:clap"]
 canopy.workspace = true
 clap = { workspace = true, optional = true }
 ruau-script-api = { workspace = true, features = ["schema"] }
+rustix.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tmcp.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "sync"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+tracing.workspace = true
 
 [lints]
 workspace = true
@@ -31,3 +33,4 @@ workspace = true
 canopy = { workspace = true, features = ["testing"] }
 futures.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
