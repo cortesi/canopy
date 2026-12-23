@@ -1095,6 +1095,21 @@ fn a_reading_offset_finds_the_first_row_that_shows_past_it() {
 }
 
 #[test]
+fn the_source_of_a_card_starts_after_its_fence_line() {
+    let text = "```rust\nrust\n```\n";
+    let p = prepared(text, 30);
+    let unit = p.document.units[0].id;
+    let at = |offset| {
+        p.source_at_reading(ReadingPosition {
+            unit_id: unit,
+            offset,
+        })
+    };
+    assert_eq!(at(0), text.rfind("rust"));
+    assert_eq!(at(2), text.rfind("st"));
+}
+
+#[test]
 fn a_quote_bar_runs_unbroken_through_spacing_and_cards() {
     let p = PresentationSnapshot::prepare(
         document("> one\n>\n> ```\n> code\n> ```\n\n> two\n"),

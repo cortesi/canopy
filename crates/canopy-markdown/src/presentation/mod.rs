@@ -575,7 +575,7 @@ impl PresentationSnapshot {
             .map(|object| object.id)
             .collect();
         let objects: HashMap<_, _> = document.objects.iter().map(|o| (o.unit_id, o.id)).collect();
-        for block in &document.blocks {
+        for (index, block) in document.blocks.iter().enumerate() {
             let Some(unit) = document.unit(block.unit_id) else {
                 continue;
             };
@@ -629,12 +629,7 @@ impl PresentationSnapshot {
                 );
                 // Reused blocks keep this: within an epoch, source only grows,
                 // so an unchanged span and text verify identically.
-                layout.source_text_start = document
-                    .source
-                    .text()
-                    .get(block.source.clone())
-                    .and_then(|raw| raw.find(&unit.text))
-                    .map(|offset| block.source.start + offset);
+                layout.source_text_start = source_text_start(&document, index, unit);
                 layout
             };
             layout.signature = signature;
@@ -1463,6 +1458,26 @@ fn big_heading(text: &str, width: u32, mosaic: Tier) -> Option<Vec<String>> {
         .rows_in(Size::new(width, BIG_HEADING_ROWS));
     let fits = !rows.is_empty() && rows.iter().all(|row| text::width(row) <= width);
     fits.then_some(rows)
+}
+
+/// Find the whole readable text of `unit` in the source of the block at
+/// `index`: from the start of the block's own text on, as its marker, such as
+/// a fence with a language, can hold the same words.
+fn source_text_start(
+    document: &DocumentSnapshot,
+    index: usize,
+    unit: &ReadingUnit,
+) -> Option<usize> {
+    let source = document.source.text();
+    let block = &document.blocks[index].source;
+    let own = document
+        .syntax(index)
+        .and_then(|syntax| syntax.own.as_ref())
+        .map(|own| own.start)
+        .filter(|start| block.contains(start) && source.is_char_boundary(*start));
+    let start = own.unwrap_or(block.start);
+    let offset = source.get(start..block.end)?.find(&unit.text)?;
+    Some(start + offset)
 }
 
 /// Prepare bounded display rows and any shared table preview. A `leading`
