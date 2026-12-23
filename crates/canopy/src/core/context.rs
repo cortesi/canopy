@@ -747,7 +747,13 @@ impl dyn Context + '_ {
         self.core_mut().clear_identity(node.into())
     }
 
-    /// Focus an attached node.
+    /// Focus an attached node now.
+    ///
+    /// Fails and changes nothing while a modal refuses the node, as when a
+    /// script or a timer runs under an open dialog. A caller that cannot rule
+    /// that out calls [`Self::focus_when_admitted`]. This takes the node as it
+    /// is, and does not ask for its
+    /// [`Widget::focus_target`](crate::Widget::focus_target).
     pub fn set_focus(&mut self, node: impl Into<NodeId>) -> Result<ChangeOutcome> {
         self.core_mut().set_focus(node.into())
     }
