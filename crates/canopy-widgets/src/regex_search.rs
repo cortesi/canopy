@@ -81,36 +81,41 @@ impl SearchQuery {
 /// The longest query, in bytes.
 pub const QUERY_LIMIT: usize = 4096;
 
-/// Why a query cannot run, in one line, such as `unclosed group`.
+/// Why a query cannot run. It displays as the reason, in one line.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SearchError(
-    /// The reason.
-    pub String,
-);
+pub enum SearchError {
+    /// The text is no valid expression, for a reason such as `unclosed group`.
+    Syntax(String),
+    /// The text is no query that runs, whatever it says, such as one over
+    /// [`QUERY_LIMIT`].
+    Refused(String),
+}
 
 impl fmt::Display for SearchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        match self {
+            Self::Syntax(reason) | Self::Refused(reason) => f.write_str(reason),
+        }
     }
 }
 
 impl StdError for SearchError {}
 
-/// Return why an expression does not compile, on one line, from the `message`
-/// of `grep-regex`.
-///
-/// The message of a parse error spans lines: the expression as `grep-regex`
-/// wraps it, a caret under the fault, and a last line that reads
-/// `error: <reason>`. Only the reason helps beside the field that holds the
-/// expression. Any other message collapses onto one line.
-fn reason(message: &str) -> String {
-    match message
-        .lines()
-        .last()
-        .and_then(|line| line.strip_prefix("error: "))
-    {
-        Some(reason) => reason.to_owned(),
-        None => message.split_whitespace().collect::<Vec<_>>().join(" "),
+impl SearchError {
+    /// Read the `message` of `grep-regex` about an expression that does not
+    /// compile.
+    ///
+    /// The message of a parse error spans lines: the expression as
+    /// `grep-regex` wraps it, a caret under the fault, and a last line that
+    /// reads `error: <reason>`. Only the reason helps beside the field that
+    /// holds the expression. Any other message, such as the one about an
+    /// expression that is too large, collapses onto one line.
+    fn from_message(message: &str) -> Self {
+        let last = message.lines().last();
+        match last.and_then(|line| line.strip_prefix("error: ")) {
+            Some(reason) => Self::Syntax(reason.to_owned()),
+            None => Self::Refused(message.split_whitespace().collect::<Vec<_>>().join(" ")),
+        }
     }
 }
 
@@ -129,12 +134,12 @@ impl CompiledQuery {
     /// one line.
     pub fn new(query: &SearchQuery) -> Result<Self, SearchError> {
         if query.text.len() > QUERY_LIMIT {
-            return Err(SearchError(format!(
+            return Err(SearchError::Refused(format!(
                 "the query is longer than {QUERY_LIMIT} bytes"
             )));
         }
         if query.text.contains(['\n', '\r']) {
-            return Err(SearchError("the query has a line break".into()));
+            return Err(SearchError::Refused("the query has a line break".into()));
         }
         if query.text.is_empty() {
             return Ok(Self { matcher: None });
@@ -147,7 +152,7 @@ impl CompiledQuery {
             .map(|matcher| Self {
                 matcher: Some(matcher),
             })
-            .map_err(|error| SearchError(reason(&error.to_string())))
+            .map_err(|error| SearchError::from_message(&error.to_string()))
     }
 
     /// Return the matcher, which `grep-searcher` can run over files, or `None`
@@ -391,24 +396,30 @@ mod tests {
 
     #[test]
     fn a_query_that_cannot_run_says_why_in_one_line() {
-        let error = |query: SearchQuery| CompiledQuery::new(&query).unwrap_err().to_string();
+        let error = |query: SearchQuery| CompiledQuery::new(&query).unwrap_err();
         // The parser's report spans lines; the reason is its last.
-        assert_eq!(error(SearchQuery::regex("(")), "unclosed group");
-        assert_eq!(
-            error(SearchQuery::regex(r"\p{Nope}")),
-            "Unicode property not found"
-        );
+        for (text, reason) in [
+            ("(", "unclosed group"),
+            (r"\p{Nope}", "Unicode property not found"),
+        ] {
+            let syntax = SearchError::Syntax(reason.into());
+            assert_eq!(syntax.to_string(), reason);
+            assert_eq!(error(SearchQuery::regex(text)), syntax);
+        }
+        // An expression that is too large is valid all the same.
         let large = error(SearchQuery::regex("(((a{1000}){1000}){1000}){1000}"));
+        assert!(matches!(large, SearchError::Refused(_)), "{large:?}");
+        let large = large.to_string();
         assert!(!large.is_empty() && !large.contains('\n'), "{large:?}");
         for broken in ["a\nb", "a\r"] {
             assert_eq!(
                 error(SearchQuery::literal(broken)),
-                "the query has a line break"
+                SearchError::Refused("the query has a line break".into())
             );
         }
         assert_eq!(
             error(SearchQuery::literal("a".repeat(QUERY_LIMIT + 1))),
-            "the query is longer than 4096 bytes"
+            SearchError::Refused("the query is longer than 4096 bytes".into())
         );
         assert!(CompiledQuery::new(&SearchQuery::literal("a".repeat(QUERY_LIMIT))).is_ok());
         assert!(CompiledQuery::new(&SearchQuery::literal("(")).is_ok());

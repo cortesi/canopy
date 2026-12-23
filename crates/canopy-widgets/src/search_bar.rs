@@ -5,8 +5,8 @@ use canopy::{
     commands::Callback,
     derive_commands,
     error::Result,
-    geom::{Line, Size},
-    layout::{Layout, LayoutOverride, MeasureConstraints, Measurement},
+    geom::Line,
+    layout::{Layout, LayoutOverride},
     render::Render,
     style::WidgetState,
     text,
@@ -14,7 +14,7 @@ use canopy::{
 
 use crate::{
     input::{Input, ValueExposure},
-    regex_search::SearchQuery,
+    regex_search::{CompiledQuery, SearchError, SearchQuery},
     view_search::{Keep, SearchStatus, SearchTarget},
 };
 
@@ -22,6 +22,14 @@ use crate::{
 const PROMPT: &str = " / ";
 /// Label of the field of a search bar that names none.
 const LABEL: &str = "Search";
+/// Columns of the query that stay in sight beside a long status.
+const QUERY_COLUMNS: u32 = 2;
+/// The status of a query that is no valid expression, where the reason has no
+/// room.
+const INVALID: &str = "invalid regex";
+/// Share of the bar that the status takes beside the one share of the field,
+/// so that it gets all the columns up to its text, and the field the rest.
+const STATUS_SHARE: u32 = 65_535;
 
 /// A one-row bar that takes a search query: a prompt, the query field, and on
 /// the right what the search found, such as `3 of 12`.
@@ -29,7 +37,9 @@ const LABEL: &str = "Search";
 /// A bar with a [target](SearchBar::set_target) searches that view, such as an
 /// [`Editor`](crate::Editor). It runs the query as a
 /// [regular expression](SearchQuery::regex) after each edit, and shows what the
-/// target found. A bar without one runs no search. Its owner runs the query on
+/// target found, or why the query cannot run. Where that reason has no room,
+/// a query that is no valid expression reads `invalid regex`.
+/// A bar without a target runs no search. Its owner runs the query on
 /// what it searches, such as the rows of a list, and says what it found with
 /// [`SearchBar::set_status`].
 ///
@@ -199,7 +209,7 @@ impl SearchBar {
         }
         self.target = target;
         if self.parts.is_mounted() {
-            self.show_search(ctx, &SearchStatus::default(), false)?;
+            self.show_search(ctx, SearchStatus::default(), "")?;
         }
         Ok(())
     }
@@ -240,9 +250,9 @@ impl SearchBar {
         let Some(target) = self.live_target(ctx)? else {
             return Ok(());
         };
-        let searching = !self.query(ctx)?.is_empty();
+        let query = self.query(ctx)?;
         let status = target.search_status(ctx)?;
-        self.show_search(ctx, &status, searching)
+        self.show_search(ctx, status, &query)
     }
 
     /// Search for an edited query, and tell the owner.
@@ -268,27 +278,43 @@ impl SearchBar {
         Ok(self.target)
     }
 
-    /// Show `status` of a target, or nothing unless the bar holds a query, and
-    /// mark a query that cannot run.
-    fn show_search(
-        &mut self,
-        ctx: &mut dyn Context,
-        status: &SearchStatus,
-        searching: bool,
-    ) -> Result<()> {
-        let invalid = searching && status.error.is_some();
-        let (text, found) = match (status.count, status.position) {
-            _ if invalid => ("invalid regex".to_owned(), false),
-            _ if !searching || status.pending => (String::new(), true),
-            (0, _) => ("no matches".to_owned(), false),
-            (1, 0) => ("1 match".to_owned(), true),
-            (count, 0) => (format!("{count} matches"), true),
-            (count, position) => (format!("{position} of {count}"), true),
+    /// Show `status`, which a target gives of `query`, or nothing for an empty
+    /// query, and mark a query that cannot run.
+    fn show_search(&self, ctx: &mut dyn Context, status: SearchStatus, query: &str) -> Result<()> {
+        let searching = !query.is_empty();
+        let error = status.error.filter(|_| searching);
+        let invalid = error.is_some();
+        let report = match error {
+            Some(reason) => Report {
+                // The target gives the reason alone, and can fail for one of
+                // its own.
+                short: matches!(
+                    CompiledQuery::new(&SearchQuery::regex(query)),
+                    Err(SearchError::Syntax(_))
+                )
+                .then_some(INVALID),
+                ..Report::new(reason, false)
+            },
+            None => match (status.count, status.position) {
+                _ if !searching || status.pending => Report::new("", true),
+                (0, _) => Report::new("no matches", false),
+                (1, 0) => Report::new("1 match", true),
+                (count, 0) => Report::new(format!("{count} matches"), true),
+                (count, position) => Report::new(format!("{position} of {count}"), true),
+            },
         };
         ctx.update(self.field()?, |field: &mut Input| {
             field.set_invalid(invalid);
         })?;
-        self.set_status(ctx, text, found)
+        self.report(ctx, report)
+    }
+
+    /// Show `report` at the right of the bar.
+    fn report(&self, ctx: &mut dyn Context, report: Report) -> Result<()> {
+        let status = self.parts.mounted()?.status;
+        let width = padded_width(&report.text);
+        ctx.set_layout_override(status, LayoutOverride::new().max_width(width))?;
+        ctx.update(status, |status: &mut Status| status.0 = report)
     }
 
     /// Put `query` in the field without posting a change or searching, as an
@@ -337,12 +363,7 @@ impl SearchBar {
         text: impl Into<String>,
         found: bool,
     ) -> Result<()> {
-        let status = self.parts.mounted()?.status;
-        let text = text.into();
-        ctx.update(status, |status: &mut Status| {
-            status.text = text;
-            status.found = found;
-        })
+        self.report(ctx, Report::new(text, found))
     }
 }
 
@@ -384,12 +405,12 @@ impl Widget for SearchBar {
                 field.set_on_cancel(callback.clone());
             }
             let field = ctx.add_child(node, field)?;
-            // The status measures at its natural width. Reserve the prompt,
-            // two query cells, and the caret before the status takes the
-            // remainder.
-            let field_min_width = text::width(&spec.prompt).saturating_add(3);
-            ctx.set_layout_override(field, LayoutOverride::new().min_width(field_min_width))?;
-            let status = ctx.add_child(node, Status::default())?;
+            // Reserve the prompt, the first cells of the query, and the caret
+            // before the status takes the remainder.
+            let reserved = text::width(&spec.prompt).saturating_add(QUERY_COLUMNS + 1);
+            ctx.set_layout_override(field, LayoutOverride::new().min_width(reserved))?;
+            let status = ctx.add_child(node, Status(Report::new("", true)))?;
+            ctx.set_layout_override(status, LayoutOverride::new().max_width(0))?;
             ctx.set_hidden(node, true)?;
             Ok(Parts { field, status })
         })
@@ -401,35 +422,65 @@ impl Widget for SearchBar {
 }
 
 /// What a search found, at the right of a search bar.
-#[derive(Default)]
-pub struct Status {
+pub struct Status(Report);
+
+/// The text of a status.
+struct Report {
     /// The text.
     text: String,
     /// Whether the search found anything.
     found: bool,
+    /// The text to show where the full one has no room.
+    short: Option<&'static str>,
+}
+
+impl Report {
+    /// Construct a report with no short form.
+    fn new(text: impl Into<String>, found: bool) -> Self {
+        Self {
+            text: text.into(),
+            found,
+            short: None,
+        }
+    }
+}
+
+/// Return the columns that `text` takes in the status, with a blank on each
+/// side, or none for no text.
+fn padded_width(text: &str) -> u32 {
+    match text::width(text) {
+        0 => 0,
+        width => width.saturating_add(2),
+    }
 }
 
 impl Widget for Status {
     fn layout(&self) -> Layout {
         Layout::column()
-    }
-
-    fn measure(&self, c: MeasureConstraints) -> Measurement {
-        let width = if self.text.is_empty() {
-            0
-        } else {
-            text::width(&self.text).saturating_add(2)
-        };
-        c.clamp(Size::new(width, 1))
+            .flex_horizontal(STATUS_SHARE)
+            .fixed_height(1)
     }
 
     fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
         let area = ctx.view().outer_rect_local();
-        if area.w == 0 || self.text.is_empty() {
+        let Self(report) = self;
+        if area.w == 0 || report.text.is_empty() {
             return Ok(());
         }
-        let style = if self.found { "status" } else { "status/none" };
-        render.text(style, Line::new(0, 0, area.w), &format!(" {} ", self.text))
+        let shown = match report.short {
+            Some(short) if area.w < padded_width(&report.text) => short,
+            _ => &report.text,
+        };
+        let shown = text::truncate_end(shown, area.w.saturating_sub(2) as usize);
+        let style = if report.found {
+            "status"
+        } else {
+            "status/none"
+        };
+        // A short text keeps to the right.
+        let width = padded_width(&shown).min(area.w);
+        let line = Line::new(area.w - width, 0, width);
+        render.text(style, line, &format!(" {shown} "))
     }
 
     fn name(&self) -> NodeName {
@@ -439,12 +490,15 @@ impl Widget for Status {
 
 #[cfg(test)]
 mod tests {
-    use canopy::{error::Error, input::key::KeyCode, layout::Direction, testing::harness::Harness};
+    use canopy::{
+        error::Error, geom::Size, input::key::KeyCode, layout::Direction, testing::harness::Harness,
+    };
 
     use super::*;
     use crate::{
         Editor,
         editor::{EditorConfig, Interaction},
+        regex_search::QUERY_LIMIT,
         remount_test_support::attach_after_rollback,
         view_search::Searchable,
     };
@@ -841,7 +895,7 @@ mod tests {
             let parts = bar.parts.mounted()?;
             let invalid = ctx.with_widget(parts.field, |field: &Input| Ok(field.is_invalid()))?;
             ctx.with_widget(parts.status, |status: &Status| {
-                Ok((status.text.clone(), status.found, invalid))
+                Ok((status.0.text.clone(), status.0.found, invalid))
             })
         })
     }
@@ -881,12 +935,12 @@ mod tests {
         let mut harness = searching()?;
         for (query, keep, text, found, invalid) in [
             ("one", Keep::Nothing, "1 of 3", true, false),
-            ("(", Keep::Nothing, "invalid regex", false, true),
+            ("(", Keep::Nothing, "unclosed group", false, true),
             ("one", Keep::Place, "3 matches", true, false),
             ("three", Keep::Place, "1 match", true, false),
             ("three", Keep::Nothing, "1 of 1", true, false),
             ("four", Keep::Nothing, "no matches", false, false),
-            ("(", Keep::Nothing, "invalid regex", false, true),
+            ("(", Keep::Nothing, "unclosed group", false, true),
             ("", Keep::Nothing, "", true, false),
         ] {
             on_bar(&mut harness, |bar, ctx| bar.search(ctx, query, keep))?;
@@ -895,6 +949,46 @@ mod tests {
         }
         let events = harness.with_root_widget(|host: &mut Searcher| host.events.clone());
         assert_eq!(events, [], "a search that the owner runs posts nothing");
+        Ok(())
+    }
+
+    /// Runs `query` in a bar `width` columns wide, and returns its row.
+    fn row_of(width: u32, query: &str) -> Result<String> {
+        let mut harness = searching()?;
+        harness.canopy.set_screen_size(Size::new(width, 6))?;
+        on_bar(&mut harness, |bar, ctx| {
+            bar.search(ctx, query, Keep::Nothing)
+        })?;
+        let rows = harness.tbuf().lines();
+        let row = rows.iter().find(|row| row.starts_with(" / "));
+        Ok(row.expect("the bar shows").trim_end().to_owned())
+    }
+
+    #[test]
+    fn the_status_says_why_a_query_cannot_run() -> Result<()> {
+        // Regression: each query that could not run read `invalid regex`,
+        // also a valid one that is too long.
+        assert_eq!(row_of(40, "(")?, format!(" / ({:>35}", "unclosed group"));
+        let long = "a".repeat(QUERY_LIMIT + 1);
+        let reason = "the query is longer than 4096 bytes";
+        assert!(row_of(60, &long)?.ends_with(reason));
+        Ok(())
+    }
+
+    #[test]
+    fn a_reason_with_no_room_gives_way_to_the_query() -> Result<()> {
+        // The prompt, two columns of the query, the caret, and the reason with
+        // a blank on each side take 22 columns.
+        assert_eq!(row_of(22, "(")?, " / (   unclosed group");
+        assert_eq!(row_of(22, "abc(")?, " / c(  unclosed group");
+        assert_eq!(row_of(21, "(")?, " / (   invalid regex");
+        assert_eq!(row_of(20, "(")?, " / (   invalid re …");
+        // No expression is at fault here, so the reason shows as far as it
+        // fits.
+        let long = "a".repeat(QUERY_LIMIT + 1);
+        let row = row_of(40, &long)?;
+        assert!(row.contains(" the query is longer than"), "{row:?}");
+        assert!(row.ends_with('…'), "{row:?}");
         Ok(())
     }
 
@@ -922,7 +1016,7 @@ mod tests {
             Ok(())
         })?;
         on_bar(&mut harness, SearchBar::refresh)?;
-        assert_eq!(shown(&mut harness)?.0, "invalid regex");
+        assert_eq!(shown(&mut harness)?.0, "unclosed group");
         Ok(())
     }
 
@@ -997,7 +1091,7 @@ mod tests {
             bar.set_target(ctx, target)?;
             bar.refresh(ctx)
         })?;
-        assert_eq!(shown(&mut harness)?.0, "invalid regex");
+        assert_eq!(shown(&mut harness)?.0, "unclosed group");
         harness.with_root_widget_context(|host: &mut Searcher, ctx| {
             let (_, editor) = host.parts.expect("mounted");
             ctx.remove_subtree(editor)
