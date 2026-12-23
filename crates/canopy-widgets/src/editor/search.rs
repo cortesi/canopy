@@ -370,6 +370,8 @@ fn find_matches_in(
                 .as_ref()
                 .is_none_or(|bytes| bytes.binary_search(&byte).is_ok())
         };
+        // One cursor runs along the line, so its columns cost one pass.
+        let (mut byte, mut column) = (0, 0);
         while let Some(found) = line[offset..].find(query) {
             let byte_start = offset.saturating_add(found);
             let byte_end = byte_start.saturating_add(query.len());
@@ -378,11 +380,12 @@ fn find_matches_in(
                 offset = byte_start + line[byte_start..].chars().next().map_or(1, char::len_utf8);
                 continue;
             }
-            let start_col = line[..byte_start].chars().count();
-            let end_col = line[..byte_end].chars().count();
+            let first = column + line[byte..byte_start].chars().count();
+            let last = first + line[byte_start..byte_end].chars().count();
+            (byte, column) = (byte_end, last);
             out.push(TextRange::new(
-                TextPosition::new(line_idx, start_col),
-                TextPosition::new(line_idx, end_col),
+                TextPosition::new(line_idx, first),
+                TextPosition::new(line_idx, last),
             ));
             offset = byte_end;
         }
