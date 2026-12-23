@@ -384,11 +384,13 @@ impl Editor {
     /// Replace the editor configuration.
     ///
     /// A change of edit mode ends the entry of the old mode: an open prompt
-    /// closes, text mode commits its typing, and a vi editor leaves for
-    /// normal mode. A configuration that keeps the mode keeps the prompt.
+    /// closes, a pointer drag ends, text mode commits its typing, and a vi
+    /// editor leaves for normal mode. A configuration that keeps the mode keeps
+    /// the prompt.
     pub fn set_config(&mut self, config: EditorConfig) {
         if config.mode != self.config.mode {
             self.close_prompt();
+            self.mouse.end_drag();
             match self.config.mode {
                 EditMode::Text => self.buffer.commit_transaction(),
                 EditMode::Vi => self.set_vi_mode(ViMode::Normal),

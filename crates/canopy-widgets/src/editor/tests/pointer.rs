@@ -152,12 +152,18 @@ fn a_drag_ends_when_another_node_takes_the_pointer() {
 
 #[test]
 fn a_drag_that_the_editor_ends_gives_the_pointer_back() {
-    let changes: [fn(&mut Editor); 3] = [
+    let changes: [fn(&mut Editor); 4] = [
         |editor| editor.set_text("abcdefgh"),
         |editor| editor.start_search_prompt(SearchDirection::Forward),
         |editor| {
             let config = editor.config().clone();
             editor.set_config(config.with_interaction(Interaction::Display));
+        },
+        // Regression: the drag went on in the text editor, and put its hidden
+        // vi state in visual mode.
+        |editor| {
+            let config = editor.config().clone();
+            editor.set_config(config.with_mode(EditMode::Text));
         },
     ];
     for (index, change) in changes.into_iter().enumerate() {

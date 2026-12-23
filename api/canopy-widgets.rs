@@ -1887,8 +1887,9 @@ impl Editor {
     /// Replace the editor configuration.
     ///
     /// A change of edit mode ends the entry of the old mode: an open prompt
-    /// closes, text mode commits its typing, and a vi editor leaves for
-    /// normal mode. A configuration that keeps the mode keeps the prompt.
+    /// closes, a pointer drag ends, text mode commits its typing, and a vi
+    /// editor leaves for normal mode. A configuration that keeps the mode keeps
+    /// the prompt.
     pub fn set_config(&mut self, config: EditorConfig);
 
     /// Move the cursor to `position`, and scroll it into view. A position
