@@ -2002,6 +2002,20 @@ fn successful_jumps_queue_the_position_they_left() {
     assert!(take_jumps(&events).is_empty(), "each jump goes once");
 }
 
+#[test]
+fn a_footnote_reference_jumps_to_its_note_in_another_case() {
+    let text = format!(
+        "See[^Note].\n\n{}[^note]: The note.\n",
+        "Line.\n\n".repeat(40)
+    );
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
+    settle(&mut harness, &manual);
+    assert!(!harness.tbuf().contains_text("The note."));
+    reader(&mut harness, |reader, ctx| reader.activate(ctx));
+    service(&mut harness);
+    assert!(harness.tbuf().contains_text("The note."));
+}
+
 /// A 64 by 32 image, red on its left half and blue on its right.
 pub(super) fn two_tone() -> Arc<image::RgbaImage> {
     Arc::new(image::RgbaImage::from_fn(64, 32, |x, _| {

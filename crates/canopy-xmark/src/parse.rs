@@ -28,7 +28,7 @@ use core::{
     num::NonZeroUsize,
     ops::{Index, Range},
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use unicase::UniCase;
 
@@ -431,10 +431,7 @@ impl<'input, CB: ParserCallbacks<'input>> Parser<'input, CB> {
                 .or_insert_with(|| definition.clone());
         }
         for (_, label) in &resume.footnotes {
-            allocs.footdefs.0.insert(
-                UniCase::new(label.clone().into()),
-                FootnoteDef { use_count: 0 },
-            );
+            allocs.footdefs.0.insert(UniCase::new(label.clone().into()));
         }
         let (mut tree, allocs, exceeded) = run_first_pass(text, options, limits, from, allocs);
         tree.reset();
@@ -1013,17 +1010,9 @@ impl<'input> ParserInner<'input> {
 
                             // see if it's a footnote reference
                             if let Some((ReferenceLabel::Footnote(l), end)) = label {
-                                let footref = self.allocs.allocate_cow(l);
-                                if let Some(def) = self
-                                    .allocs
-                                    .footdefs
-                                    .get_mut(self.allocs.cows[footref.0].to_owned())
-                                {
-                                    def.use_count += 1;
-                                }
-                                if !self.options.has_gfm_footnotes()
-                                    || self.allocs.footdefs.contains(&self.allocs.cows[footref.0])
-                                {
+                                let defined = self.allocs.footdefs.get(&l);
+                                if !self.options.has_gfm_footnotes() || defined.is_some() {
+                                    let footref = self.allocs.allocate_cow(defined.unwrap_or(l));
                                     // If this came from a MaybeImage, then the
                                     // `!` prefix
                                     // isn't part of the footnote reference.
@@ -2207,13 +2196,6 @@ impl<'a> LinkDef<'a> {
     }
 }
 
-/// Contains the destination URL, title and source span of a reference
-/// definition.
-#[derive(Clone, Debug)]
-pub struct FootnoteDef {
-    pub use_count: usize,
-}
-
 /// Tracks tree indices of code span delimiters of each length. It should
 /// prevent quadratic scanning behaviours by providing (amortized) constant time
 /// lookups.
@@ -2371,9 +2353,10 @@ pub struct RefDefs<'input>(
     pub(crate) Vec<Range<usize>>,
 );
 
-/// Keeps track of the footnote definitions defined in the document.
+/// The labels of the footnotes defined in the document, each as its first
+/// definition spells it.
 #[derive(Clone, Default, Debug)]
-pub struct FootnoteDefs<'input>(pub(crate) HashMap<FootnoteLabel<'input>, FootnoteDef>);
+pub struct FootnoteDefs<'input>(pub(crate) HashSet<FootnoteLabel<'input>>);
 
 impl<'input, 'b, 's> RefDefs<'input>
 where
@@ -2399,18 +2382,13 @@ where
     }
 }
 
-impl<'input, 'b, 's> FootnoteDefs<'input>
-where
-    's: 'b,
-{
-    /// Performs a lookup on reference label using unicode case folding.
-    pub fn contains(&'s self, key: &'b str) -> bool {
+impl<'input> FootnoteDefs<'input> {
+    /// The label of the footnote that a reference of `label` names, as the
+    /// definition spells it. The lookup uses unicode case folding.
+    pub fn get(&self, label: &CowStr<'input>) -> Option<CowStr<'input>> {
         self.0
-            .contains_key(&UniCase::new(CowStr::from_replace_nuls(key)))
-    }
-    /// Performs a lookup on reference label using unicode case folding.
-    pub fn get_mut(&'s mut self, key: CowStr<'input>) -> Option<&'s mut FootnoteDef> {
-        self.0.get_mut(&UniCase::new(key))
+            .get(&UniCase::new(label.clone()))
+            .map(|label| label.clone().into_inner())
     }
 }
 
@@ -2833,10 +2811,7 @@ impl<'input> ParserInner<'input> {
             body: ItemBody::FootnoteDefinition(self.allocs.allocate_cow(label.clone())),
         });
         self.tree[footnote].child = Some(paragraph);
-        self.allocs
-            .footdefs
-            .0
-            .insert(UniCase::new(label), FootnoteDef { use_count: 1 });
+        self.allocs.footdefs.0.insert(UniCase::new(label));
         if let Some(root) = self.tree.last_root() {
             self.tree[root].next = Some(footnote);
         }

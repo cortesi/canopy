@@ -14,8 +14,8 @@ use crate::{
     },
     linklabel::{LinkLabel, scan_link_label_rest},
     parse::{
-        Allocations, FootnoteDef, HeadingAttributes, Item, ItemBody, LINK_MAX_NESTED_PARENS,
-        LinkDef, ListFlags, scan_containers,
+        Allocations, HeadingAttributes, Item, ItemBody, LINK_MAX_NESTED_PARENS, LinkDef, ListFlags,
+        scan_containers,
     },
     scanners::*,
     strings::CowStr,
@@ -2051,10 +2051,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         if self.options.has_gfm_footnotes() {
             i += scan_whitespace_no_nl(&bytes[i..]);
         }
-        self.allocs
-            .footdefs
-            .0
-            .insert(UniCase::new(label.clone()), FootnoteDef { use_count: 0 });
+        self.allocs.footdefs.0.insert(UniCase::new(label.clone()));
         self.allocs.footnote_starts.push((start, label.clone()));
         self.tree.append(Item {
             start,

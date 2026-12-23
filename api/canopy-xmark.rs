@@ -348,7 +348,9 @@ pub enum Event<'a> {
     /// Block, see [`Tag::HtmlBlock`] for details.
     InlineHtml(CowStr<'a>),
     /// A reference to a footnote with given label, defined
-    /// by an event with a [`Tag::FootnoteDefinition`] tag. Definitions and
+    /// by an event with a [`Tag::FootnoteDefinition`] tag. Labels match
+    /// without regard to letter case, and the reference takes the label as
+    /// its definition spells it. Definitions and
     /// references to them may occur in any order. Only parsed and emitted
     /// with [`Options::ENABLE_FOOTNOTES`] or [`Options::ENABLE_OLD_FOOTNOTES`].
     ///

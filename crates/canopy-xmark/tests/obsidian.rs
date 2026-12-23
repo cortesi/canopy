@@ -270,3 +270,12 @@ fn an_inline_footnote_is_a_reference_and_a_footnote_at_the_end() {
             .any(|event| matches!(event, Event::FootnoteReference(_)))
     );
 }
+
+#[test]
+fn a_footnote_reference_takes_the_label_of_its_definition() {
+    let events = plain("a[^Note]\n\n[^note]: b\n");
+    assert!(
+        events.contains(&Event::FootnoteReference("note".into())),
+        "{events:?}"
+    );
+}

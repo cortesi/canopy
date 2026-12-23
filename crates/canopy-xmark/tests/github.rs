@@ -76,3 +76,10 @@ fn front_matter_shows_as_a_table_of_its_properties() {
     );
     assert!(!render("---\nmap:\n  key: value\n---\n").contains("key"));
 }
+
+#[test]
+fn a_reference_finds_its_note_in_another_case() {
+    let html = render("a[^Note]\n\n[^note]: the note\n");
+    assert!(html.contains("href=\"#fn-1\""), "{html}");
+    assert!(html.contains("the note"), "{html}");
+}
