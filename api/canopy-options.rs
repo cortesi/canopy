@@ -670,13 +670,13 @@ impl<T: crate::OptionGroup> Options<T> {
     /// that a subscriber of a change makes waits until the change's
     /// subscribers have run, and posts its outcome as a notice.
     /// @param scope The file to save to.
-    /// @return The file that the save wrote, or "deferred" for a save that
-    /// waits.
+    /// @return The file that the save wrote, nil if there was nothing to
+    /// save, or "deferred" for a save that waits.
     pub fn save(
         &mut self,
         context: &mut dyn Context,
         scope: Scope,
-    ) -> canopy::error::Result<String>;
+    ) -> canopy::error::Result<Option<String>>;
 
     /// Set the live value of an option for this run.
     /// @param path The dotted path of the option.

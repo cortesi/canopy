@@ -255,7 +255,7 @@ group, and `open` takes a group:
 | `cycle(path, delta)` | Step a choice, wrapping, or an integer, and show it in a toast. |
 | `revert(path)` | Remove the live values at or below a path, or every one if not given. |
 | `clear(path)` | Remove the option from the nearest file that sets it. |
-| `save(scope)` | Save the live values to the `"global"` or `"local"` file. |
+| `save(scope)` | Save the live values to the `"global"` or `"local"` file. Return the file, or nil if there was nothing to save. |
 | `source(path)` | Return `"default"`, `"live"`, or the file that sets the value. |
 | `open(path, quick)` | Open the panel at a group, or at the root if not given. |
 | `close()` | Close the panel. |

@@ -27,7 +27,7 @@ use canopy_widgets::{
 use crate::{
     file::{Scope, display_path},
     model::{Item, Kind, Leaf, Value, assign_keys, join_path, panel_items},
-    store::{Backend, Cleared, Saved, Source, StoreError, cleared_notice, saved_notice},
+    store::{Backend, Cleared, Source, StoreError, cleared_notice},
     widget::{display_value, source_mark, step_value},
 };
 
@@ -1434,8 +1434,8 @@ impl PanelBody {
         let result = self.backend.save(context, scope)?;
         let saved = result.is_ok();
         // A deferred save posts its own notice when it runs.
-        if let Some(result) = result.map(Saved::written).transpose() {
-            report(context, result, |file| saved_notice(&file))?;
+        if let Some(result) = result.map(|saved| saved.notice()).transpose() {
+            report(context, result, |notice| notice)?;
         }
         if saved {
             self.changed(context)?;

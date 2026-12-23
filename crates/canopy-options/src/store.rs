@@ -121,16 +121,20 @@ enum Round {
 pub enum Saved {
     /// The save wrote this file.
     Written(PathBuf),
+    /// No live value goes to the file, so the save wrote nothing.
+    Nothing,
     /// The save waits for a notification round, and posts its outcome as a
     /// notice when it runs.
     Deferred,
 }
 
 impl Saved {
-    /// Return the file that the save wrote, or none for a save that waits.
-    pub fn written(self) -> Option<PathBuf> {
+    /// Return the notice of the save, or none for a save that waits, which
+    /// posts its own.
+    pub fn notice(&self) -> Option<String> {
         match self {
-            Self::Written(file) => Some(file),
+            Self::Written(file) => Some(format!("Saved to {}", display_path(file))),
+            Self::Nothing => Some("Nothing to save".into()),
             Self::Deferred => None,
         }
     }
@@ -155,11 +159,6 @@ impl Cleared {
             Self::Deferred => None,
         }
     }
-}
-
-/// Return the notice of a save that wrote `file`.
-pub fn saved_notice(file: &Path) -> String {
-    format!("Saved to {}", display_path(file))
 }
 
 /// Return the notice of a clear of the leaf at `path`, which removed it from
@@ -735,7 +734,7 @@ impl<T: OptionGroup + Send + Sync> Shared<T> {
                 .map(|(file, changes)| (changes, Some(cleared_notice(&path, file.as_deref())))),
             Deferred::Save(scope) => self
                 .save_now(scope)
-                .map(|(file, changes)| (changes, Some(saved_notice(&file)))),
+                .map(|(saved, changes)| (changes, saved.notice())),
         }
     }
 
@@ -794,9 +793,9 @@ impl<T: OptionGroup + Send + Sync> Shared<T> {
         Ok((Some(file), inner.rebuild()))
     }
 
-    /// Save the live values to the file for `scope`, and return the file and
-    /// the changes.
-    fn save_now(&self, scope: Scope) -> StdResult<(PathBuf, Changes), StoreError> {
+    /// Save the live values to the file for `scope`, and return what the
+    /// save did and the changes.
+    fn save_now(&self, scope: Scope) -> StdResult<(Saved, Changes), StoreError> {
         let (file, edits, index) = {
             let mut inner = self.inner.borrow_mut();
             let index = inner.target_index(scope)?;
@@ -820,7 +819,7 @@ impl<T: OptionGroup + Send + Sync> Shared<T> {
             (file, edits, index)
         };
         if edits.is_empty() {
-            return Ok((file, Changes::default()));
+            return Ok((Saved::Nothing, Changes::default()));
         }
         Self::edit_file(&file, &edits)?;
         let mut inner = self.inner.borrow_mut();
@@ -835,7 +834,7 @@ impl<T: OptionGroup + Send + Sync> Shared<T> {
                 }
             }
         }
-        Ok((file, inner.rebuild()))
+        Ok((Saved::Written(file), inner.rebuild()))
     }
 
     /// Return `path` if it names a leaf, or an error.
@@ -1046,9 +1045,9 @@ impl<T: OptionGroup + Send + Sync> Backend for Shared<T> {
             return Ok(Ok(Saved::Deferred));
         };
         match self.save_now(scope) {
-            Ok((file, changes)) => {
+            Ok((saved, changes)) => {
                 self.notify(context, &changes)?;
-                Ok(Ok(Saved::Written(file)))
+                Ok(Ok(saved))
             }
             Err(error) => Ok(Err(error)),
         }

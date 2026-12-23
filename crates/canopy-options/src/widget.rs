@@ -244,16 +244,16 @@ impl<T: OptionGroup> Options<T> {
     /// that a subscriber of a change makes waits until the change's
     /// subscribers have run, and posts its outcome as a notice.
     /// @param scope The file to save to.
-    /// @return The file that the save wrote, or "deferred" for a save that
-    /// waits.
+    /// @return The file that the save wrote, nil if there was nothing to
+    /// save, or "deferred" for a save that waits.
     #[command]
-    pub fn save(&mut self, context: &mut dyn Context, scope: Scope) -> Result<String> {
-        Ok(
-            match self.backend.save(context, scope)?.map_err(store_error)? {
-                Saved::Written(file) => file.display().to_string(),
-                Saved::Deferred => DEFERRED.to_string(),
-            },
-        )
+    pub fn save(&mut self, context: &mut dyn Context, scope: Scope) -> Result<Option<String>> {
+        let saved = self.backend.save(context, scope)?;
+        Ok(match saved.map_err(store_error)? {
+            Saved::Written(file) => Some(file.display().to_string()),
+            Saved::Nothing => None,
+            Saved::Deferred => Some(DEFERRED.to_string()),
+        })
     }
 
     /// Return the layer that sets the value of an option.
