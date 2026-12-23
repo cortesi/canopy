@@ -477,7 +477,6 @@ mod tests {
         let (mut log, now) = log();
         for refusal in [
             || Error::Invalid("no vault here".into()),
-            || Error::NotFound("no vault here".into()),
             || Error::app("no vault here"),
         ] {
             for error in [

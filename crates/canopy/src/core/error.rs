@@ -277,8 +277,9 @@ pub enum Error {
     /// a notice that shows the message alone; see [`Error::is_notice`].
     #[error("invalid: {0}")]
     Invalid(String),
-    /// Requested item was not found. From a command, a handler, or a poll it
-    /// is a notice that shows the message alone; see [`Error::is_notice`].
+    /// The thing that the text names was not found, such as "fixture `x`". From
+    /// a command, a handler, or a poll it is a notice; see
+    /// [`Error::is_notice`].
     #[error("not found: {0}")]
     NotFound(String),
     /// A live node stores a different widget type than requested.
@@ -491,17 +492,18 @@ impl Error {
     ///
     /// A refusal, a broken invariant, and an application's own failure read as
     /// they were written, without the label and without the command or the
-    /// widget access that they passed through. Any other failure keeps its
-    /// context, but for the label of a command's dispatch.
+    /// widget access that they passed through. [`Self::NotFound`] keeps its
+    /// label, because its text only names a thing. Any other failure keeps its
+    /// context, such as a failed layout or render, but for the label of a
+    /// command's dispatch.
     pub fn message(&self) -> String {
         let mut error = self;
         // The failure below the last dispatch, which names its own context.
         let mut reported: &dyn fmt::Display = self;
         loop {
             match error {
-                Self::Internal(message) | Self::Invalid(message) | Self::NotFound(message) => {
-                    return message.clone();
-                }
+                Self::Internal(message) | Self::Invalid(message) => return message.clone(),
+                Self::NotFound(_) => return error.to_string(),
                 Self::App(source) => return source.to_string(),
                 Self::Command(CommandError::Exec(source)) => {
                     reported = source;
@@ -510,7 +512,11 @@ impl Error {
                         None => return reported.to_string(),
                     }
                 }
-                Self::NodeOperation { source, .. } => error = source,
+                Self::NodeOperation {
+                    kind: NodeOperationKind::Access,
+                    source,
+                    ..
+                } => error = source,
                 _ => return reported.to_string(),
             }
         }
@@ -739,8 +745,10 @@ mod tests {
         let cases = [
             (Error::Internal("broken".into()), "broken"),
             (Error::Invalid("bad".into()), "bad"),
-            (Error::NotFound("no name".into()), "no name"),
             (Error::app("disk full"), "disk full"),
+            // The text of this one names a thing, and the label says what is
+            // wrong with it.
+            (Error::NotFound("a dialog".into()), "not found: a dialog"),
             // Any other failure has only its label to say what it is.
             (Error::Driver("closed".into()), "driver: closed"),
         ];
@@ -748,6 +756,16 @@ mod tests {
             assert_eq!(error.message(), message);
             let nested = operation(NodeOperationKind::Access, command(command(error)));
             assert_eq!(nested.message(), message, "{nested}");
+        }
+    }
+
+    #[test]
+    fn a_message_keeps_the_context_of_a_failed_layout_or_render() {
+        for kind in [NodeOperationKind::Layout, NodeOperationKind::Render] {
+            let failed = || operation(kind, Error::Invalid("bad".into()));
+            assert_eq!(failed().message(), failed().to_string());
+            let nested = command(failed());
+            assert_eq!(nested.message(), failed().to_string(), "{nested}");
         }
     }
 

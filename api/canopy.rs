@@ -1977,8 +1977,9 @@ pub mod error {
         /// a notice that shows the message alone; see [`Error::is_notice`].
         #[error("invalid: {0}")]
         Invalid(String),
-        /// Requested item was not found. From a command, a handler, or a poll it
-        /// is a notice that shows the message alone; see [`Error::is_notice`].
+        /// The thing that the text names was not found, such as "fixture `x`". From
+        /// a command, a handler, or a poll it is a notice; see
+        /// [`Error::is_notice`].
         #[error("not found: {0}")]
         NotFound(String),
         /// A live node stores a different widget type than requested.
@@ -2093,8 +2094,10 @@ pub mod error {
         ///
         /// A refusal, a broken invariant, and an application's own failure read as
         /// they were written, without the label and without the command or the
-        /// widget access that they passed through. Any other failure keeps its
-        /// context, but for the label of a command's dispatch.
+        /// widget access that they passed through. [`Self::NotFound`] keeps its
+        /// label, because its text only names a thing. Any other failure keeps its
+        /// context, such as a failed layout or render, but for the label of a
+        /// command's dispatch.
         pub fn message(&self) -> String;
 
         /// Return the stable script-visible category of this error.

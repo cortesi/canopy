@@ -1386,11 +1386,12 @@ call is not input, so it raises every failure as a script error; a key that a
 script sends is input, so a failure it causes is a notice.
 
 The notice shows `Error::message`: the text of `Error::Invalid`,
-`Error::NotFound`, `Error::Internal`, and `Error::App` alone, without the label
-of the error and without the command or the widget access that it passed through.
-So write that text for the user. Code that puts one error in the text of another
-calls `Error::message` too, because the `Display` of an error can start with a
-label, such as `invalid:`.
+`Error::Internal`, and `Error::App` alone, without the label of the error and
+without the command or the widget access that it passed through. So write that
+text for the user. `Error::NotFound` keeps its label, so its text only names the
+thing: `not found: a dialog`. Code that puts one error in the text of
+another calls `Error::message` too, because the `Display` of an error can start
+with a label, such as `invalid:`.
 
 The runtime records such a failure in the notice log as an error notice. The
 log is one ring buffer of the newest 100 notices of every level: info, warning,

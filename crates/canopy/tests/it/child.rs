@@ -148,7 +148,7 @@ mod tests {
     }
 
     #[test]
-    fn the_message_of_a_missing_child_stands_alone() -> Result<()> {
+    fn the_message_of_a_missing_child_says_what_is_missing() -> Result<()> {
         let mut harness = stage()?;
         let missing = harness.canopy.with_root_context(|ctx| {
             let slot = ctx.get_slot::<LeafSlot>(ctx.node_id()).err();
@@ -158,8 +158,8 @@ mod tests {
         assert_eq!(
             missing,
             [
-                format!("the slot `{}` has no child", LeafSlot::KEY),
-                format!("no widget of the type `{}` is here", type_name::<Leaf>()),
+                format!("not found: a child in the slot `{}`", LeafSlot::KEY),
+                format!("not found: a widget of the type `{}`", type_name::<Leaf>()),
             ]
         );
         Ok(())
