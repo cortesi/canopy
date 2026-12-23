@@ -596,8 +596,8 @@ pub(super) fn open(reader: &mut Markdown, ctx: &mut dyn Context, opening: Openin
             shared: reader.shared.clone(),
         },
     )?;
-    // The column covers the rendered surface, which keeps its place: a
-    // hidden view would lose its scroll.
+    // The column covers the rendered surface and does not hide it, so the
+    // surface stays laid out and keeps its place.
     reader.slot = Edit::Open(OpenSlot {
         column: column.into(),
         above: above.into(),
