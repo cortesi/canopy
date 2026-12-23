@@ -30,6 +30,13 @@ use serde_core::{de::Deserialize, ser::Serialize};
 use serde_json::Value;
 use tmcp::schema::CallToolResult;
 
+/// How long an evaluation may take beyond the timeout of its script, for the
+/// deadline of the client that calls it. A headless app is built, takes its
+/// fixture, and draws around the script, and a live app first ends its current
+/// turn. A client that waits less can miss the report of a script that timed
+/// out.
+pub const EVAL_MARGIN: Duration = _;
+
 /// Startup file a configuration home must hold to be mounted.
 pub const INIT_SCRIPT: &str = "init.luau";
 

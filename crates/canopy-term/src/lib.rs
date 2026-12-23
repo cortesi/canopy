@@ -37,7 +37,9 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail};
-use canopy_mcp::{EvalReport, LOG_DESKTOP_ENV, READY_SOCKET_ENV, ScreenSize, ScriptEvalRequest};
+use canopy_mcp::{
+    EVAL_MARGIN, EvalReport, LOG_DESKTOP_ENV, READY_SOCKET_ENV, ScreenSize, ScriptEvalRequest,
+};
 use itty_core::backend::input::MouseButton;
 use itty_headless::{
     DriverError, DriverHandle, EnvironmentPolicy, HeadlessRequest, HeadlessTerminal, Key, KeyCode,
@@ -359,7 +361,7 @@ impl TermHost {
         let report = self
             .client
             .call_tool("script_eval", request)
-            .with_timeout(limit)
+            .with_timeout(limit + EVAL_MARGIN)
             .await?
             .extract_as::<EvalReport>(ToolResultMode::Structured)
             .context("decode structured script_eval outcome")?;
@@ -626,6 +628,21 @@ mod tests {
         let app = async {
             let (_, reply) = evals.recv().await.context("the host runs a script")?;
             sleep(ACK_TIMEOUT + Duration::from_secs(1)).await;
+            drop(reply.send(true.into()));
+            anyhow::Ok(())
+        };
+        let (value, ()) = tokio::try_join!(host.eval("return wait()"), app)?;
+        assert_eq!(value, JsonValue::Bool(true));
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn regression_a_script_at_its_limit_can_still_report() -> Result<()> {
+        let (host, mut evals) = scripted_host().await?;
+        let app = async {
+            let (_, reply) = evals.recv().await.context("the host runs a script")?;
+            // The app stops the script at its limit, and then ends its turn.
+            sleep(ACK_TIMEOUT * 2 + Duration::from_secs(1)).await;
             drop(reply.send(true.into()));
             anyhow::Ok(())
         };

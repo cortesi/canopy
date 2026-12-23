@@ -79,6 +79,13 @@ impl ScriptEvalRequest {
     }
 }
 
+/// How long an evaluation may take beyond the timeout of its script, for the
+/// deadline of the client that calls it. A headless app is built, takes its
+/// fixture, and draws around the script, and a live app first ends its current
+/// turn. A client that waits less can miss the report of a script that timed
+/// out.
+pub const EVAL_MARGIN: Duration = Duration::from_secs(30);
+
 /// Optional dimensions for bootstrap replay preflight.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[tool_params]

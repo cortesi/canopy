@@ -9,8 +9,8 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use canopy_mcp::{
-    ApplyFixtureRequest, ApplyFixtureResponse, BootstrapRequest, BootstrapResponse, EvalReport,
-    ScreenSize, ScriptEvalRequest,
+    ApplyFixtureRequest, ApplyFixtureResponse, BootstrapRequest, BootstrapResponse, EVAL_MARGIN,
+    EvalReport, ScreenSize, ScriptEvalRequest,
 };
 use canopy_term::TermHost;
 use ruau_script_api::ScriptApiQuery;
@@ -35,12 +35,6 @@ use crate::{
 const CLIENT_NAME: &str = "canopyctl";
 /// MCP client version reported to spawned or connected servers.
 const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-
-/// How long an evaluation may take beyond the timeout of its script. A
-/// headless app is built, takes its fixture, and draws around the script, and
-/// a live app first ends its current turn. A `bootstrap` does the same work,
-/// so this is the default deadline of a request.
-const EVAL_MARGIN: Duration = Duration::from_secs(30);
 
 /// Active headless or live MCP client session.
 pub struct Session {
