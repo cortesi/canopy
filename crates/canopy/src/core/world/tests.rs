@@ -1286,6 +1286,16 @@ fn container_of_two() -> Result<(Core, NodeId, [NodeId; 2], SharedTarget)> {
 }
 
 #[test]
+fn a_node_that_declines_the_focus_holds_it_until_the_next_layout() -> Result<()> {
+    let (mut core, container, [first, _], _) = container_of_two()?;
+    assert_eq!(core.set_focus(container)?, ChangeOutcome::Changed);
+    assert_eq!(core.focus, Some(container));
+    core.update_layout(Size::new(10, 10))?;
+    assert_eq!(core.focus, Some(first));
+    Ok(())
+}
+
+#[test]
 fn focus_on_a_container_rests_on_the_node_it_names() -> Result<()> {
     // A container that names no target passes its focus to its first
     // focusable descendant.

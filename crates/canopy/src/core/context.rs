@@ -752,8 +752,11 @@ impl dyn Context + '_ {
     /// Fails and changes nothing while a modal refuses the node, as when a
     /// script or a timer runs under an open dialog. A caller that cannot rule
     /// that out calls [`Self::focus_when_admitted`]. This takes the node as it
-    /// is, and does not ask for its
-    /// [`Widget::focus_target`](crate::Widget::focus_target).
+    /// is, and asks neither whether it
+    /// [takes the focus](crate::Widget::accept_focus) nor for its
+    /// [`Widget::focus_target`](crate::Widget::focus_target). A node that
+    /// declines the focus holds it until the next layout, which passes it to
+    /// that target, or else to the next node that takes it.
     pub fn set_focus(&mut self, node: impl Into<NodeId>) -> Result<ChangeOutcome> {
         self.core_mut().set_focus(node.into())
     }

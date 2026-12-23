@@ -60,7 +60,8 @@ pub enum Interaction {
     /// Focusable and navigable, but read-only.
     View,
     /// Read-only and unfocusable: text embedded for display alone, which
-    /// focus traversal skips.
+    /// focus traversal skips. Such an editor leaves the pointer to its parent,
+    /// so a click neither focuses it nor selects.
     Display,
 }
 

@@ -40,6 +40,8 @@ use crate::{
 mod keys;
 /// Operator-pending commands, standalone edits, finds, and text objects.
 mod operators;
+/// The pointer: clicks, drags, and the capture that a drag holds.
+mod pointer;
 /// Insert sessions and text entry.
 mod session;
 /// Visual mode.

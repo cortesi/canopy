@@ -1080,12 +1080,16 @@ impl Editor {
 
     /// Handle mouse interactions for selection and cursor movement, and
     /// return whether the editor took the event. A drag or a release of a
-    /// press elsewhere is not the editor's.
+    /// press elsewhere is not the editor's, and an editor that declines the
+    /// focus takes no event.
     fn handle_mouse_event(
         &mut self,
         event: &mouse::MouseEvent,
         ctx: &mut dyn Context,
     ) -> Result<bool> {
+        if !self.config.interaction.focusable() {
+            return Ok(false);
+        }
         let view = ctx.view();
         let view_rect = view.view_rect();
         let gutter_width = self.gutter_width();

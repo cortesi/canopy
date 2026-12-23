@@ -43,7 +43,9 @@ impl Core {
         self.focus == Some(node)
     }
 
-    /// Focus an attached node.
+    /// Focus an attached node, whether or not it takes the focus. One that
+    /// declines it holds the focus until the next layout, as
+    /// [`Context::set_focus`](crate::Context::set_focus) describes.
     pub fn set_focus(&mut self, node: NodeId) -> Result<ChangeOutcome> {
         self.transition_focus(Some(node))
     }
