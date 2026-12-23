@@ -42,8 +42,8 @@ use canopy_mcp::{
 };
 use itty_core::backend::input::MouseButton;
 use itty_headless::{
-    DriverError, DriverHandle, EnvironmentPolicy, HeadlessRequest, HeadlessTerminal, Key, KeyCode,
-    MatchSpec, Modifiers, Signal, WaitOptions,
+    ChildExit, DriverError, DriverHandle, EnvironmentPolicy, HeadlessRequest, HeadlessTerminal,
+    Key, KeyCode, MatchSpec, Modifiers, Signal, WaitOptions,
 };
 pub use ready::ReadySignal;
 use serde_json::Value as JsonValue;
@@ -368,16 +368,10 @@ impl TermHost {
         report.outcome.map_err(|error| anyhow!("{}", error.message))
     }
 
-    /// Wait until the app exits.
+    /// Wait until the app exits, for as long as it runs.
     pub async fn exited(&self) {
-        let handle = self.handle();
-        // The terminal reports the exit; the long timeout only renews the
-        // wait.
-        while handle.wait_child_exit(EXIT_WATCH).await.is_err() {
-            if handle.child_info().await.is_err() {
-                return;
-            }
-        }
+        // A terminal that has ended has no app to wait for.
+        drop(wait_exit(&self.handle(), EXIT_WATCH).await);
     }
 
     /// Stop the app, forcing it after a grace period, and the terminal.
@@ -397,6 +391,19 @@ impl TermHost {
     }
 }
 
+/// Wait until the app exits, and return its exit code or its signal as text.
+/// The wait starts again each time that `watch` elapses, which the terminal
+/// reports as a kind of exit and not as an error.
+async fn wait_exit(handle: &DriverHandle, watch: Duration) -> StdResult<String, DriverError> {
+    loop {
+        match handle.wait_child_exit(watch).await? {
+            ChildExit::Timeout { .. } => {}
+            ChildExit::Exited { code, .. } => return Ok(format!("code {code}")),
+            ChildExit::Signaled { signal, .. } => return Ok(format!("signal {signal}")),
+        }
+    }
+}
+
 /// Connect an MCP client to the live automation socket.
 async fn connect(socket: &Path) -> Result<Client<()>> {
     let stream = UnixStream::connect(socket)
@@ -413,16 +420,17 @@ async fn connect(socket: &Path) -> Result<Client<()>> {
 async fn wait_ready(handle: &DriverHandle, signal: ReadySignal, limit: Duration) -> Result<()> {
     tokio::select! {
         ready = signal.wait(limit) => ready,
-        exited = handle.wait_child_exit(limit) => match exited {
-            Err(DriverError::Timeout(_)) => bail!("the app did not report ready within {limit:?}"),
-            _ => {
-                let rows = handle.visible_text().await.unwrap_or_default();
-                bail!(
-                    "the app exited before serving automation:\n{}",
-                    rows.join("\n").trim_end()
-                );
-            }
-        },
+        ended = wait_exit(handle, EXIT_WATCH) => {
+            let how = ended.context("wait for the app")?;
+            // The last output often says why, so the terminal reads all of it
+            // first.
+            drop(handle.wait_child_drained(STOP_GRACE).await);
+            let rows = handle.visible_text().await.unwrap_or_default();
+            bail!(
+                "the app exited before serving automation ({how}):\n{}",
+                rows.join("\n").trim_end()
+            );
+        }
     }
 }
 
@@ -523,7 +531,9 @@ mod tests {
     use tokio::{
         io::{duplex, split},
         net::UnixListener,
+        pin,
         sync::{mpsc, oneshot},
+        time::timeout,
     };
 
     use super::*;
@@ -645,6 +655,56 @@ mod tests {
         };
         let (value, ()) = tokio::try_join!(host.eval("return wait()"), app)?;
         assert_eq!(value, JsonValue::Bool(true));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn regression_an_elapsed_wait_is_no_exit() -> Result<()> {
+        let (host, _evals) = scripted_host().await?;
+        let handle = host.handle();
+        let exit = wait_exit(&handle, Duration::from_millis(10));
+        pin!(exit);
+        let ended = timeout(Duration::from_millis(200), &mut exit).await;
+        assert!(ended.is_err(), "the app still runs");
+        handle.kill_child(Signal::Kill).await?;
+        assert_eq!(exit.await?, "signal 9");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn regression_a_slow_app_has_not_exited() -> Result<()> {
+        let (host, _evals) = scripted_host().await?;
+        let directory = tempfile::tempdir()?;
+        // Two waits with one limit raced, so one try does not show the fault.
+        for _ in 0..20 {
+            let signal = ReadySignal::bind(directory.path().join("app.ready"))?;
+            let error = wait_ready(&host.handle(), signal, Duration::from_millis(20))
+                .await
+                .expect_err("nothing reports ready");
+            assert!(
+                error.to_string().contains("did not report ready"),
+                "{error}"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn regression_an_app_that_ends_early_says_how() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let socket = directory.path().join("app.sock");
+        let command = TermCommand::new("sh").args(["-c", "echo no such theme; exit 3"]);
+        let host = TermHost::launch(
+            command,
+            socket,
+            ScreenSize::default(),
+            START_TIMEOUT,
+            |_| {},
+        )
+        .await;
+        let text = format!("{:#}", host.err().context("the app served nothing")?);
+        assert!(text.contains("no such theme"), "{text}");
+        assert!(text.contains("code 3"), "{text}");
         Ok(())
     }
 
