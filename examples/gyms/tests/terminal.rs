@@ -1,6 +1,7 @@
 //! Gyms driven through a real terminal, as a person drives them.
-//! Input reaches the app as a terminal's bytes, so these tests cover what a
-//! headless run skips: the parsing of keys and mouse reports, and input timing.
+//! Input reaches the app as a terminal's bytes, and the app writes to a
+//! terminal, so these tests cover what a headless run skips: the parsing of
+//! keys and mouse reports, input timing, and the copies of the run loop.
 
 #[cfg(test)]
 mod tests {
@@ -119,6 +120,40 @@ mod tests {
         assert_eq!(selected_command(&app).await?, Value::Null, "it closes");
         assert_eq!(table_rows(&app).await?, json!([65, 65]));
         app.stop().await
+    }
+
+    /// The app runs with the stock desktop here, in a `Terminal` that takes
+    /// what it writes with OSC 52. The test needs a host where a program
+    /// without a display has no system clipboard. On macOS the app would write
+    /// the pasteboard of the person who runs the test.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_copy_without_a_system_clipboard_goes_to_the_terminal() -> Result<()> {
+        use std::time::Duration;
+
+        use canopy::{input::key, testing::harness::Harness};
+        use canopy_mcp::LOG_DESKTOP_ENV;
+        use canopy_widgets::{Terminal, terminal::TerminalConfig};
+
+        const LIMIT: Duration = Duration::from_secs(60);
+        let program = [
+            "env",
+            "--unset=DISPLAY",
+            "--unset=WAYLAND_DISPLAY",
+            &format!("--unset={LOG_DESKTOP_ENV}"),
+            env!("CARGO_BIN_EXE_gyms"),
+            "table",
+        ];
+        let terminal = Terminal::new(TerminalConfig::new().with_program(program));
+        let mut harness = Harness::builder(terminal).size(80, 24).build()?;
+        harness.wait_for_text(LIMIT, "Multiline");
+        harness.key(key::Shift + key::KeyCode::Down)?;
+        harness.key('y')?;
+        harness.wait_until(LIMIT, |harness| {
+            Ok(!harness.canopy.desktop_log().copied.is_empty())
+        })?;
+        assert_eq!(harness.canopy.desktop_log().copied, ["0\n1\n".into()]);
+        Ok(())
     }
 
     /// The terminal here belongs to the test, so a copy must not reach the
