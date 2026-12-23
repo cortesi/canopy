@@ -760,6 +760,9 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
 
 impl<W: Selectable> List<W, AutoKey> {
     /// Append a widget with a fresh automatic key.
+    ///
+    /// Each call passes over every row of the list. A host that adds many rows
+    /// at once gives them keys of its own and calls [`List::reconcile`].
     pub fn append(&mut self, ctx: &mut dyn Context, widget: W) -> Result<TypedId<W>> {
         self.insert(ctx, self.len(), widget)
     }
