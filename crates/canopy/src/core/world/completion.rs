@@ -188,6 +188,18 @@ impl Core {
         self.wake_registry.handle(stamp)
     }
 
+    /// Poll each widget whose last poll found motion off.
+    pub(crate) fn wake_motion_waiters(&self) {
+        for (node_id, _) in self.nodes.iter().filter(|(_, node)| node.awaits_motion) {
+            // Only a poisoned registry fails a wake, and the application that
+            // owns it has already panicked.
+            drop(
+                self.wake_handle(node_id, PollLifetime::Node)
+                    .and_then(|wake| wake.wake()),
+            );
+        }
+    }
+
     /// Queue removal of this widget incarnation after callbacks return.
     ///
     /// A node that no longer exists needs no removal.

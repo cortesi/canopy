@@ -1,10 +1,10 @@
 //! Motion at emission and soft cursors, driven by a manual clock.
 
-use std::{sync::Arc, time::Duration};
+use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 
 use super::{Canopy, CanopyBuilder, MotionSettings};
 use crate::{
-    NodeId, ViewContext, Widget,
+    Context, NodeId, ViewContext, Widget,
     commands::ArgValue,
     core::cursor::{self, CursorMotion, CursorRequest, CursorShape},
     error::Result,
@@ -561,5 +561,54 @@ fn a_drifting_gradient_moves_with_the_epoch() -> Result<()> {
     canopy.emit_frame(&mut backend)?;
     assert_ne!(emitted(&canopy, 0).fg, before);
     assert_eq!(emitted(&canopy, 0).fg, published(&canopy, 2).fg);
+    Ok(())
+}
+
+/// Counts its polls. It asks for the next one only while cells move, if it
+/// animates.
+struct Ticker {
+    /// Whether a poll asks whether cells move.
+    animates: bool,
+    /// How often it was polled.
+    polls: Rc<Cell<usize>>,
+}
+
+impl Widget for Ticker {
+    fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {
+        self.polls.set(self.polls.get() + 1);
+        Ok((self.animates && ctx.motion_active()).then_some(ms(10)))
+    }
+}
+
+#[test]
+fn motion_that_turns_on_polls_a_widget_that_waited_for_it() -> Result<()> {
+    for animates in [true, false] {
+        let polls = Rc::new(Cell::new(0));
+        let mut canopy = CanopyBuilder::new().build()?;
+        let clock = Arc::new(ManualClock::new());
+        canopy.set_clock_for_testing(Arc::clone(&clock))?;
+        canopy.replace_root(Ticker {
+            animates,
+            polls: Rc::clone(&polls),
+        })?;
+        canopy.set_screen_size(Size::new(1, 1))?;
+        canopy.turn(TurnInput::Prepare)?;
+        assert_eq!(polls.get(), 1, "the first poll finds motion off");
+        for on in 1..=2 {
+            canopy.set_motion_live(true);
+            canopy.turn(TurnInput::Wake)?;
+            let expected = if animates { 1 + 2 * on } else { 1 };
+            assert_eq!(
+                polls.get(),
+                expected - usize::from(animates),
+                "motion is on"
+            );
+            // The timer finds motion off, and stops.
+            canopy.set_motion_live(false);
+            clock.advance(ms(10))?;
+            canopy.turn(TurnInput::Wake)?;
+            assert_eq!(polls.get(), expected, "motion is off");
+        }
+    }
     Ok(())
 }

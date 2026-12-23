@@ -156,12 +156,16 @@ impl Canopy {
     }
 
     /// Give widgets the motion policy, and repaint when it changes, so a
-    /// widget that animates by itself can settle at rest.
+    /// widget that animates by itself can settle at rest. When motion turns on,
+    /// poll each widget whose last poll found it off.
     fn sync_motion_active(&mut self) {
         let active = self.motion.active();
         if self.core.motion_active != active {
             self.core.motion_active = active;
             self.core.invalidate(crate::Invalidation::Paint);
+            if active {
+                self.core.wake_motion_waiters();
+            }
         }
     }
 

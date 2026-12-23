@@ -4,7 +4,7 @@
 )]
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     num::NonZeroU64,
     rc::Rc,
@@ -129,6 +129,8 @@ pub struct Core {
     /// Whether cells move: the motion settings allow it, and the adapter
     /// shows it.
     pub(crate) motion_active: bool,
+    /// Whether a widget asked for `motion_active` since the last poll began.
+    pub(crate) motion_read: Cell<bool>,
     /// The block mosaic characters that the terminal draws well.
     pub(crate) glyphs: Glyphs,
 }
@@ -264,6 +266,7 @@ impl Core {
             desktop: DesktopState::default(),
             clock: Arc::new(SystemClock::default()),
             motion_active: false,
+            motion_read: Cell::new(false),
             glyphs: Glyphs::default(),
         }
     }

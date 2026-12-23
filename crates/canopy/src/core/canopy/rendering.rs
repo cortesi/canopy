@@ -61,6 +61,7 @@ impl Canopy {
         // An explicit wake can arrive before the existing timer. Consume that
         // timer too, so the callback's return value decides all future polling.
         self.poller.cancel_owner(stamp.widget);
+        self.core.motion_read.set(false);
         let result = self
             .enter_notice(NoticeSource::Poll)
             .with_dispatch_boundary(|canopy| {
@@ -68,6 +69,11 @@ impl Canopy {
                     .core
                     .with_widget_ctx(node_id, |widget, ctx| widget.poll(ctx))?
             });
+        let waits = self.core.motion_read.get() && !self.core.motion_active;
+        // The poll can remove its own node.
+        if let Some(node) = self.core.nodes.get_mut(node_id) {
+            node.awaits_motion = waits;
+        }
         let next = match result {
             Ok(next) => {
                 self.poller.set_interval(stamp, next);

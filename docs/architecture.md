@@ -860,6 +860,11 @@ deadline. After the blink pause, ten seconds by default, the primary cursor
 shows steady. Repeating motion also rests while the terminal lacks focus. A
 paint with `Pause::Never` ignores the idle pause and focus.
 
+A widget that animates by itself asks `ViewContext::motion_active` in its poll,
+and stops its polls while the answer is false. The runtime notes a poll that got
+that answer, and polls the widget again when motion turns on, so the widget needs
+no wake for it.
+
 ## Runtime Turns
 
 `Canopy::turn(TurnInput)` drives input, background wakes, evaluation start or cancellation,

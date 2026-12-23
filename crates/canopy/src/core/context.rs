@@ -161,8 +161,14 @@ impl dyn ViewContext + '_ {
     /// unless the test turns motion on with
     /// [`Canopy::set_motion_live`](crate::Canopy::set_motion_live). A widget
     /// that animates by itself shows its state at rest when this is false.
+    ///
+    /// A widget whose poll asks this and gets false is polled again when motion
+    /// turns on, so an animation that a poll drives needs no wake of its own to
+    /// start then.
     pub fn motion_active(&self) -> bool {
-        self.core().motion_active
+        let core = self.core();
+        core.motion_read.set(true);
+        core.motion_active
     }
 
     /// Return the block mosaic characters that the application set, which

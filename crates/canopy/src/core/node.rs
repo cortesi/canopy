@@ -92,6 +92,9 @@ pub struct Node {
     /// Scroll offset in content coordinates. Change it through
     /// [`Node::set_scroll`], so the node's scroll observers hear of it.
     pub(crate) scroll: Point,
+    /// Whether the last poll of the widget found motion off, so that it polls
+    /// again when motion turns on.
+    pub(crate) awaits_motion: bool,
     /// Wake handles of the widgets that observe this node's scroll.
     pub(crate) scroll_observers: Vec<NodeWakeHandle>,
     /// The widgets that observe this node's size.
@@ -195,6 +198,7 @@ impl Node {
             content_size: Size::default(),
             canvas: Size::default(),
             scroll: Point::ZERO,
+            awaits_motion: false,
             scroll_observers: Vec::new(),
             layout_observers: Vec::new(),
             reveal: None,
