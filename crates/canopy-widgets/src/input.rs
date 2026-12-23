@@ -1,5 +1,3 @@
-use std::iter::repeat_n;
-
 use canopy::{
     Context, EventOutcome, Register, Setup, ViewContext, Widget,
     commands::Callback,
@@ -224,16 +222,10 @@ pub fn register_clear_intent(setup: &mut Setup) -> Result<()> {
     )?)
 }
 
-/// Returns `text` with a dot in place of each character, as wide as the
-/// character, so the caret keeps its column.
+/// Returns `text` with a dot in place of each column, so the caret keeps its
+/// column.
 fn masked(text: &str) -> String {
-    let mut masked = String::with_capacity(text.len());
-    let mut buffer = [0; 4];
-    for character in text.chars() {
-        let width = text::width(character.encode_utf8(&mut buffer)) as usize;
-        masked.extend(repeat_n('•', width));
-    }
-    masked
+    "•".repeat(text::width(text) as usize)
 }
 
 /// Return the style path of `part` while the field is invalid.
@@ -782,6 +774,18 @@ mod tests {
         assert!(!screen.contains("sk-123"), "{screen:?}");
         assert_eq!(super::masked("a界"), "•••");
         Ok(())
+    }
+
+    #[test]
+    fn a_masked_emoji_sequence_takes_the_columns_of_the_sequence() {
+        // Regression: three people and two joiners showed as six dots, and
+        // the caret stood after the second.
+        let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+        assert_eq!(
+            text::width(&super::masked(family)),
+            text::width(family),
+            "the caret keeps its column"
+        );
     }
 
     #[test]
