@@ -286,6 +286,29 @@ fn an_escaped_caret_opens_nothing() {
 }
 
 #[test]
+fn an_escaped_bracket_in_an_inline_footnote_is_text() {
+    for (text, note) in [
+        ("a ^[b\\]] c\n", "b]"),
+        ("a ^[b \\[*d*] c\n", "b [d"),
+        ("a ^[b \\[\\] d] c\n", "b [] d"),
+    ] {
+        let events = plain(text);
+        let start = events
+            .iter()
+            .position(|event| matches!(event, Event::Start(Tag::FootnoteDefinition(_))))
+            .unwrap_or_else(|| panic!("{text:?} {events:?}"));
+        let read: String = events[start..]
+            .iter()
+            .filter_map(|event| match event {
+                Event::Text(text) => Some(&**text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(read, note, "{text:?} {events:?}");
+    }
+}
+
+#[test]
 fn a_backslash_escapes_one_character_before_an_inline_footnote() {
     for text in ["\\?^[note]\n", "\\$$^[note]\n", "a <!--\\-->^[note]\n"] {
         assert!(

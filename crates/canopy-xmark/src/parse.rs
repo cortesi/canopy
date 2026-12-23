@@ -2768,7 +2768,8 @@ impl<'input> ParserInner<'input> {
 
     /// Find the inline footnotes among the children of `parent`, at any
     /// depth, and return their place in `inline_notes`: a `^` of the text,
-    /// then brackets that hold something and that no link resolved.
+    /// then brackets that hold something and that no link resolved. A bracket
+    /// that a backslash escapes is text.
     fn find_inline_footnotes(&mut self, parent: TreeIndex) -> Range<usize> {
         let start = self.inline_notes.len();
         // The brackets still open, each with the text whose `^` it follows
@@ -2778,7 +2779,9 @@ impl<'input> ParserInner<'input> {
         let mut cur = self.tree[parent].child;
         while let Some(ix) = cur {
             let item = &self.tree[ix].item;
-            if let ItemBody::Text { .. } = item.body {
+            if let ItemBody::Text { .. } = item.body
+                && !self.starts_escaped(item)
+            {
                 match &self.text[item.start..item.end] {
                     "[" => {
                         let caret = previous.filter(|at| self.ends_with_caret(*at, item.start));
