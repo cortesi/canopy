@@ -921,6 +921,14 @@ where
         };
         self.items.remove(item);
         self.apply_filter();
+        // The key cannot find the item below, as an item with an equal key can
+        // stand anywhere in the list.
+        let shows = |row: &Shown, from| matches!(row, Shown::Item(item) if *item >= from);
+        let row = (self.shown.iter().position(|row| shows(row, item)))
+            .or_else(|| self.shown.iter().rposition(|row| shows(row, 0)));
+        if let Some(row) = row {
+            self.rows.select_row(row);
+        }
         self.refresh(context)
     }
 
@@ -2946,6 +2954,32 @@ mod tests {
             0,
             "removing from an empty list does nothing"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn removing_an_item_moves_to_the_one_below_past_an_equal_key() -> Result<()> {
+        let mut harness = picker(&["/a", "/b", "/a", "/c", "/a"], 40, 12)?;
+        on_list(&mut harness, |list, context| list.select_by(context, 2))?;
+        for (left, selected) in [
+            (&["/a", "/b", "/c", "/a"][..], 2),
+            (&["/a", "/b", "/a"], 2),
+            // No item is below the last one.
+            (&["/a", "/b"], 1),
+            (&["/a"], 0),
+        ] {
+            on_list(&mut harness, PickerList::remove_selected)?;
+            let state = from_list(&mut harness, |list| {
+                (list.items.clone(), list.selected_item())
+            });
+            assert_eq!(
+                state,
+                (
+                    left.iter().map(ToString::to_string).collect(),
+                    Some(selected)
+                )
+            );
+        }
         Ok(())
     }
 
