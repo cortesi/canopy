@@ -272,9 +272,9 @@ impl Diff {
         let mut blocks: Vec<Block> = Vec::new();
         for (index, hunk) in self.hunks.iter().enumerate() {
             let old = hunk.old.start.saturating_sub(context)
-                ..(hunk.old.end + context).min(self.old_len());
+                ..hunk.old.end.saturating_add(context).min(self.old_len());
             let new = hunk.new.start.saturating_sub(context)
-                ..(hunk.new.end + context).min(self.new_len());
+                ..hunk.new.end.saturating_add(context).min(self.new_len());
             match blocks.last_mut() {
                 Some(last) if old.start <= last.old.end => {
                     last.old.end = last.old.end.max(old.end);
@@ -556,6 +556,15 @@ mod tests {
                 DiffRow::Added { new: 1 },
             ],
             "a short block shows its header and every line"
+        );
+    }
+
+    #[test]
+    fn the_largest_context_shows_every_line() {
+        let diff = Diff::new("a\nb\nc\n", "a\nx\nc\n");
+        assert_eq!(
+            diff.rows(Scope::Context(usize::MAX)),
+            diff.rows(Scope::Context(3))
         );
     }
 }
