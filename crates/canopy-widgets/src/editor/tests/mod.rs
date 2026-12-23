@@ -1562,6 +1562,20 @@ fn replace_all_consumes_original_occurrences_once() {
 }
 
 #[test]
+fn replace_all_is_one_undo_step() {
+    // Regression: each replacement was a step of its own.
+    let text = "foo bar foo\nfoo";
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness(text, config, 20, 2);
+    prepare_replace(&mut harness, "foo", "q");
+    harness.key('a').unwrap();
+    assert_eq!(editor_text(&mut harness), "q bar q\nq");
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(1, 1));
+    harness.key('u').unwrap();
+    assert_eq!(editor_text(&mut harness), text);
+}
+
+#[test]
 fn replace_confirmation_preserves_skips_and_forward_order() {
     let config = EditorConfig::new().with_mode(EditMode::Vi);
     let mut harness = build_harness("a a a", config, 20, 2);

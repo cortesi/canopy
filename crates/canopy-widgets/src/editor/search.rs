@@ -620,16 +620,11 @@ impl Editor {
                 *index = index.saturating_add(1);
             }
             'a' => {
-                // Replace every remaining match, and close.
-                let query = query.clone();
-                let replacement = replacement.clone();
-                let mut matches = mem::take(matches);
-                let mut index = *index;
-                while let Some(range) = matches.get(index).copied() {
-                    matches = self.replace_match(&query, &replacement, range, ctx);
-                    index = 0;
-                }
+                let matches = mem::take(matches);
+                let replacement = mem::take(replacement);
+                let index = *index;
                 self.close_prompt();
+                self.replace_matches(matches.get(index..).unwrap_or_default(), &replacement, ctx);
                 return;
             }
             'q' => {
@@ -659,6 +654,25 @@ impl Editor {
         self.handle_insert_text(replacement);
         self.ensure_cursor_visible(ctx);
         find_matches_in(&self.buffer, query, self.buffer.cursor(), false)
+    }
+
+    /// Replace the text of every range of `matches`, which ascend without an
+    /// overlap, as one edit, and put the cursor after the last one.
+    fn replace_matches(&mut self, matches: &[TextRange], replacement: &str, ctx: &mut dyn Context) {
+        let (Some(first), Some(last)) = (matches.first(), matches.last()) else {
+            return;
+        };
+        let replacement = self.normalize_insert_text(replacement);
+        let mut text = String::new();
+        let mut at = first.start;
+        for range in matches {
+            text.push_str(&self.buffer.range_text(TextRange::new(at, range.start)));
+            text.push_str(&replacement);
+            at = range.end;
+        }
+        self.replace_range(TextRange::new(first.start, last.end), &text);
+        self.update_preferred_column();
+        self.ensure_cursor_visible(ctx);
     }
 
     /// Render the search/replace prompt overlay.
