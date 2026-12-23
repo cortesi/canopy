@@ -342,7 +342,7 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
         if keys.len() != desired.len() {
             return Err(Error::Invalid("duplicate list key".into()));
         }
-        let selected = self.selection_after_reconcile(&desired);
+        let selected = self.selection_after_reconcile(&desired, &keys);
         let selection_changed = selected != self.selected;
         let had_focus = ctx.is_on_focus_path(ctx.node_id());
         let previous_focus = ctx.focused_node();
@@ -384,14 +384,15 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
         Ok(ordered)
     }
 
-    /// Choose a surviving selection using the previous row order.
-    fn selection_after_reconcile(&self, desired: &[K]) -> Option<K> {
+    /// Choose a surviving selection using the previous row order. `keys` holds
+    /// the keys in `desired`.
+    fn selection_after_reconcile(&self, desired: &[K], keys: &HashSet<&K>) -> Option<K> {
         let kept = self.selected_index().and_then(|selected| {
             let (above, below) = self.items.keys().split_at(selected);
             below
                 .iter()
                 .chain(above.iter().rev())
-                .find(|key| desired.contains(key))
+                .find(|key| keys.contains(key))
         });
         kept.or_else(|| desired.first()).cloned()
     }
