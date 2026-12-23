@@ -228,11 +228,12 @@ The host serves a control socket beside it, at the socket path plus `.term`.
 
 `keys` presses its input in order, through the terminal. Each entry is a key,
 such as `j`, `enter`, `esc`, `up`, or `ctrl+c`, or `:` and text to type as it
-stands, such as `:/needle`. A lone `:` presses the colon key. `--screen`
-prints the screen once the app has drawn the keys, and `screen` prints it at
-any time. `--until TEXT` on either waits until the screen shows the text, for
-a result that arrives later, such as a worker's. `stop` hangs up the terminal,
-which ends the app.
+stands, such as `:/needle`. A lone `:` presses the colon key. An entry of
+`paste:` and text, such as `$'paste:one\ntwo'`, pastes the text at once, as the
+paste key of a terminal does. `--screen` prints the screen once the app has
+drawn the keys, and `screen` prints it at any time. `--until TEXT` on either
+waits until the screen shows the text, for a result that arrives later, such as
+a worker's. `stop` hangs up the terminal, which ends the app.
 
 `bootstrap`, `fixtures`, `api`, `eval`, `smoke`, and `replay` start a headless
 app, from the configured `[app].headless` command or the command after `--`.
@@ -244,22 +245,22 @@ The terminal belongs to the host and not to a person, so the host sets
 `CANOPY_LOG_DESKTOP` in the environment of the app. What the app copies, and the
 URLs that it opens, then stay in its desktop log, as in a headless run.
 
-The host never judges from elapsed or quiet time whether the app is done.
-It starts once the app reports ready: it listens on a socket that it names in
+The host never judges from elapsed or quiet time whether the app is done. It
+starts once the app reports ready: it listens on a socket that it names in
 `CANOPY_READY_SOCKET`, and `canopy_mcp::launch` connects to it once the live
-automation socket accepts connections. `canopyctl run` waits on the same
-signal before it applies a fixture. Ready means the app takes input, not that
-it has prepared its content: an app that loads a document in the background
-may still be loading it. Wait for content with `screen --until TEXT`, or a
-script that waits on the app's own readiness, before keys that depend on it.
-After it sends keys or a click, it waits on the live socket until
-`canopy.input_count()` has risen by the keys and the presses it sent. A bare
-escape goes alone, and the next key waits until the app has taken it, because a
-terminal reads an escape and the key after it in one read as that key with Alt.
-To read the screen, the host calls `canopy.terminal_apc` with a marker payload,
-which the app writes to the terminal after its frame, and waits until the
-terminal has read the marker. Terminal output is ordered, so the terminal has
-then read the frame. Its timeouts only turn a hang into an error.
+automation socket accepts connections. `canopyctl run` waits on the same signal
+before it applies a fixture. Ready means the app takes input, not that it has
+prepared its content: an app that loads a document in the background may still
+be loading it. Wait for content with `screen --until TEXT`, or a script that
+waits on the app's own readiness, before keys that depend on it. After it sends
+keys, a paste, or a click, it waits on the live socket until
+`canopy.input_count()` has risen by what it sent: each key, paste, and press
+counts one. A bare escape goes alone, and the next key waits until the app has
+taken it, because a terminal reads an escape and the key after it in one read as
+that key with Alt. To read the screen, the host calls `canopy.terminal_apc` with
+a marker payload, which the app writes to the terminal after its frame, and
+waits until the terminal has read the marker. Terminal output is ordered, so the
+terminal has then read the frame. Its timeouts only turn a hang into an error.
 
 Rust tests drive an app the same way through the `canopy-term` crate, which
 canopyctl uses. `TermHost::start` runs a command in a terminal, with
@@ -268,8 +269,8 @@ canopyctl uses. `TermHost::start` runs a command in a terminal, with
 sends the mouse report of a terminal for one cell of the screen. A package
 tests its own binary through `env!("CARGO_BIN_EXE_<name>")`; see
 `examples/gyms/tests/terminal.rs`. Use such a test for what headless input
-skips: the parsing of keys and mouse reports, input timing, and interactive
-services.
+skips: the parsing of keys, pastes, and mouse reports, input timing, and
+interactive services.
 
 `canopyctl mcp` has the same tools. `launch` hosts the app and connects the
 script tools to it; `keys` and `screen` drive and read its terminal; and

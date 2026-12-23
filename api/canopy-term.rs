@@ -18,10 +18,11 @@
 //! The host never judges from elapsed or quiet time whether the app is done.
 //! It starts once the app signals that its automation socket accepts
 //! connections. After it sends input, it waits on the live socket until the
-//! app's input count has risen by the keys and the presses it sent. To read the
-//! screen, it asks the app to write an APC marker after its latest frame, and
-//! waits for the terminal to read it: terminal output is ordered, so the
-//! terminal has then read that frame. Timeouts only turn a hang into an error.
+//! app's input count has risen by the keys, the pastes, and the presses it
+//! sent. To read the screen, it asks the app to write an APC marker after its
+//! latest frame, and waits for the terminal to read it: terminal output is
+//! ordered, so the terminal has then read that frame. Timeouts only turn a
+//! hang into an error.
 //!
 //! A test starts its package's binary with [`TermHost::start`], passing
 //! `{socket}` where the app takes its live automation socket, then drives it
@@ -115,12 +116,13 @@ impl TermHost {
     /// Wait until the app exits, for as long as it runs.
     pub async fn exited(&self);
 
-    /// Press input in order, and wait until the app has taken every key.
+    /// Send input in order, and wait until the app has taken all of it.
     ///
     /// Each entry is a key with optional modifiers, such as `i`, `enter`,
     /// `esc`, `shift+tab`, or `ctrl+c`, or `:` and text to type as it stands,
     /// such as `:/needle`, one key per character. A lone `:` presses the colon
-    /// key.
+    /// key. An entry of `paste:` and text pastes the text at once, line breaks
+    /// included, as the paste key of a terminal does.
     pub async fn keys(&mut self, input: &[impl AsRef<str>]) -> anyhow::Result<()>;
 
     /// Start `command`, which serves live automation at `socket`, in a

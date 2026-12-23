@@ -11,10 +11,11 @@
 //! The host never judges from elapsed or quiet time whether the app is done.
 //! It starts once the app signals that its automation socket accepts
 //! connections. After it sends input, it waits on the live socket until the
-//! app's input count has risen by the keys and the presses it sent. To read the
-//! screen, it asks the app to write an APC marker after its latest frame, and
-//! waits for the terminal to read it: terminal output is ordered, so the
-//! terminal has then read that frame. Timeouts only turn a hang into an error.
+//! app's input count has risen by the keys, the pastes, and the presses it
+//! sent. To read the screen, it asks the app to write an APC marker after its
+//! latest frame, and waits for the terminal to read it: terminal output is
+//! ordered, so the terminal has then read that frame. Timeouts only turn a
+//! hang into an error.
 //!
 //! A test starts its package's binary with [`TermHost::start`], passing
 //! `{socket}` where the app takes its live automation socket, then drives it
@@ -65,6 +66,8 @@ const START_TIMEOUT: Duration = Duration::from_secs(60);
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
 /// Longest wait for the app to exit, after which the host waits again.
 const EXIT_WATCH: Duration = Duration::from_secs(3600);
+/// Prefix of an input entry that pastes the rest of the entry.
+const PASTE_PREFIX: &str = "paste:";
 /// Prefix of the APC payload that itty records as a marker.
 const MARK_PREFIX: &str = "itty:mark:";
 /// The placeholder [`TermHost::start`] replaces with the automation socket.
@@ -226,20 +229,37 @@ impl TermHost {
         self.terminal.handle()
     }
 
-    /// Press input in order, and wait until the app has taken every key.
+    /// Send input in order, and wait until the app has taken all of it.
     ///
     /// Each entry is a key with optional modifiers, such as `i`, `enter`,
     /// `esc`, `shift+tab`, or `ctrl+c`, or `:` and text to type as it stands,
     /// such as `:/needle`, one key per character. A lone `:` presses the colon
-    /// key.
+    /// key. An entry of `paste:` and text pastes the text at once, line breaks
+    /// included, as the paste key of a terminal does.
     pub async fn keys(&mut self, input: &[impl AsRef<str>]) -> Result<()> {
-        // A terminal reads an escape and the key after it in one read as
-        // that key with Alt, so a bare escape goes alone, and the next key
-        // waits until the app has taken it.
-        for batch in split_after_escapes(parse_input(input)?) {
-            self.press(batch).await?;
+        for step in parse_input(input)? {
+            match step {
+                // A terminal reads an escape and the key after it in one read
+                // as that key with Alt, so a bare escape goes alone, and the
+                // next key waits until the app has taken it.
+                Step::Keys(keys) => {
+                    for batch in split_after_escapes(keys) {
+                        self.press(batch).await?;
+                    }
+                }
+                Step::Paste(text) => self.paste(&text).await?,
+            }
         }
         Ok(())
+    }
+
+    /// Paste `text`, and wait until the app has taken it.
+    async fn paste(&mut self, text: &str) -> Result<()> {
+        // The terminal has read that the app asks for a paste as one text once
+        // it has read a frame.
+        self.screen().await?;
+        let handle = self.handle();
+        self.send(1, handle.paste_text(text)).await
     }
 
     /// Press `keys`, and wait until the app has taken every one.
@@ -483,21 +503,39 @@ fn split_after_escapes(keys: Vec<Key>) -> Vec<Vec<Key>> {
     batches
 }
 
-/// Parse input entries into the keys they press.
-fn parse_input(input: &[impl AsRef<str>]) -> Result<Vec<Key>> {
-    let mut keys = Vec::new();
+/// One step of the input to an app.
+#[derive(Debug, PartialEq)]
+enum Step {
+    /// Keys to press.
+    Keys(Vec<Key>),
+    /// Text to paste.
+    Paste(String),
+}
+
+/// Parse input entries into steps, with adjacent keys in one step.
+fn parse_input(input: &[impl AsRef<str>]) -> Result<Vec<Step>> {
+    let mut steps = Vec::new();
     for entry in input {
         let entry = entry.as_ref();
-        match entry.strip_prefix(':').filter(|text| !text.is_empty()) {
-            Some(text) => keys.extend(text.chars().map(Key::from)),
-            None => keys.push(
+        let text_after = |prefix: &str| entry.strip_prefix(prefix).filter(|text| !text.is_empty());
+        if let Some(text) = text_after(PASTE_PREFIX) {
+            steps.push(Step::Paste(text.to_owned()));
+            continue;
+        }
+        let keys = match text_after(":") {
+            Some(text) => text.chars().map(Key::from).collect(),
+            None => vec![
                 entry
                     .parse::<Key>()
                     .map_err(|error| anyhow!("{entry}: {error}"))?,
-            ),
+            ],
+        };
+        match steps.last_mut() {
+            Some(Step::Keys(last)) => last.extend(keys),
+            _ => steps.push(Step::Keys(keys)),
         }
     }
-    Ok(keys)
+    Ok(steps)
 }
 
 /// Return whether `name` is a Cargo variable that names the launching
@@ -777,8 +815,25 @@ mod tests {
             "l", "/", "l", "i", "n", "k", "s", "enter", ":", ":", "x", "ctrl+c",
         ]
         .map(|key| key.parse::<Key>().expect("key"));
-        assert_eq!(parse_input(&input).expect("input"), expected);
+        assert_eq!(
+            parse_input(&input).expect("input"),
+            [Step::Keys(expected.to_vec())]
+        );
         assert!(parse_input(&["nokey"]).is_err());
+    }
+
+    #[test]
+    fn a_paste_is_a_step_of_its_own() {
+        let keys = |keys: &[char]| Step::Keys(keys.iter().copied().map(Key::from).collect());
+        assert_eq!(
+            parse_input(&["a", ":bc", "paste:one\ntwo: 3", ":paste:"]).expect("input"),
+            [
+                keys(&['a', 'b', 'c']),
+                Step::Paste("one\ntwo: 3".into()),
+                keys(&['p', 'a', 's', 't', 'e', ':']),
+            ]
+        );
+        assert!(parse_input(&["paste:"]).is_err(), "nothing to paste");
     }
 
     #[test]

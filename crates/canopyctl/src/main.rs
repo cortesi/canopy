@@ -177,8 +177,9 @@ struct KeysArgs {
     #[arg(long)]
     until: Option<String>,
     /// Input in order: a key, as a character or a name such as `enter`,
-    /// `esc`, `tab`, or `up`, with optional modifiers such as `ctrl+c`; or
-    /// `:` and text to type as it stands, such as `:/links`.
+    /// `esc`, `tab`, or `up`, with optional modifiers such as `ctrl+c`; `:`
+    /// and text to type as it stands, such as `:/links`; or `paste:` and text
+    /// to paste at once, line breaks included.
     keys: Vec<String>,
 }
 
@@ -325,7 +326,8 @@ struct LaunchRequest {
 struct KeysRequest {
     /// Input in order. Each entry is a key with optional modifiers, such as
     /// `i`, `enter`, `esc`, `up`, or `ctrl+c`, or `:` and text to type as it
-    /// stands, such as `:/links`. A lone `:` presses the colon key.
+    /// stands, such as `:/links`. A lone `:` presses the colon key. `paste:`
+    /// and text pastes the text at once, line breaks included.
     keys: Vec<String>,
     /// Wait until the screen shows this text, for a result that arrives
     /// after the keys, such as a worker's.
