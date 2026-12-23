@@ -19,6 +19,15 @@ fn run(text: &str, start: (usize, usize), keys: &str) -> Editor {
 }
 
 #[test]
+fn a_repeated_put_takes_the_present_register() {
+    // Regression: `.` put the text of the first `p`, and yanked it again.
+    let e = run("a\nb", (0, 0), "yypjyy.");
+    assert_eq!(e.text(), "a\na\nb\nb");
+    let e = run("a\nb", (0, 0), "yypjyy.p");
+    assert_eq!(e.text(), "a\na\nb\nb\nb");
+}
+
+#[test]
 fn delete_change_and_yank_compose_with_word_and_line_motions() {
     // dw deletes word and trailing blanks; cw preserves trailing space.
     let e = run("one two three", (0, 0), "dw");

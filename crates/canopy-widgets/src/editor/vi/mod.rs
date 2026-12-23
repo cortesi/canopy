@@ -77,12 +77,8 @@ pub(super) enum RepeatableEdit {
         /// The keys of the session, after its last relocation.
         keys: Vec<InsertKey>,
     },
-    /// Put the yank buffer contents.
+    /// Put the contents that the yank register has then, as in Vim.
     Put {
-        /// Yanked text.
-        text: String,
-        /// Whether the text is linewise.
-        linewise: bool,
         /// Whether to insert before the cursor.
         before: bool,
     },
@@ -915,16 +911,7 @@ impl Editor {
                 self.run_operator(Operator::Yank, OperatorTarget::Line, false, ctx);
             }
             PlainCommand::Put(before) => {
-                let text = self.yank.clone();
-                let linewise = self.yank_linewise;
-                self.record_and_apply(
-                    RepeatableEdit::Put {
-                        text,
-                        linewise,
-                        before,
-                    },
-                    ctx,
-                );
+                self.record_and_apply(RepeatableEdit::Put { before }, ctx);
                 self.ensure_cursor_visible(ctx);
             }
             PlainCommand::DeleteChar => {
@@ -1213,16 +1200,9 @@ impl Editor {
                 }
                 true
             }
-            RepeatableEdit::Put {
-                text,
-                linewise,
-                before,
-            } => {
-                let changed = !text.is_empty();
-                self.yank = text.clone();
-                self.yank_linewise = *linewise;
+            RepeatableEdit::Put { before } => {
                 self.put_yank(*before);
-                changed
+                !self.yank.is_empty()
             }
             RepeatableEdit::Operator { op, target } => self.run_operator(*op, *target, false, ctx),
             RepeatableEdit::DeleteChar => self.delete_char_forward(),
