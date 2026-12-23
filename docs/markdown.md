@@ -4,24 +4,57 @@
 views. Its table inspector, `canopy_widgets::TableView`, also works on its own,
 and `canopy_widgets::TableReader` shows a standalone table in the layout the
 reader gives an embedded one, with the same search.
-Run the examples with `cargo run -p gyms -- markdown` and
+Run the gyms with `cargo run -p gyms -- markdown` and
 `cargo run -p gyms -- table`.
 
 ## Embed a reader
 
-Register `Markdown` during setup, construct it with `Markdown::new(text, options)`,
-and mount it as a child. Preparation starts when layout gives the reader a width.
-A new width starts it again before that frame paints, and the frame keeps the
-layout it has until the new one is ready. A hidden reader keeps its layout too, so
-it prepares nothing when it shows again at the same width.
+[`examples/reader`](../examples/reader) is a small application around one reader.
+It shows a Markdown file, and follows a link to another file. Run it with
+`cargo run -p reader -- FILE`. This page quotes its widget.
+
+Register `Markdown` during setup:
+
+```rust
+impl Register for Reader {
+    fn register(setup: &mut Setup) -> Result<()> {
+        Markdown::register(setup)?;
+        setup.add_commands::<Self>()
+    }
+}
+```
+
+Construct it with `Markdown::new(text, options)`, and mount it as a child. A host
+that follows links also calls `serve`, which "Serve a reader" below describes:
+
+```rust
+fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
+    let options = MarkdownOptions {
+        follow_links: true,
+        ..MarkdownOptions::default()
+    };
+    let mut reader = Markdown::new(read(&self.file)?, options)?;
+    let wake = ctx.wake_handle(PollLifetime::Node)?;
+    self.events = Some(reader.serve(&[EventKind::Follow], wake));
+    ctx.add_slot::<Document>(ctx.node_id(), reader)?;
+    Ok(())
+}
+```
+
+Preparation starts when layout gives the reader a width. A new width starts it
+again before that frame paints, and the frame keeps the layout it has until the
+new one is ready. A hidden reader keeps its layout too, so it prepares nothing
+when it shows again at the same width.
 
 Registration binds no keys. The reader's keys are a Luau script, which a host's
 configuration runs with `markdown.default_bindings()`, or replaces with keymaps
-of its own. The script is `crates/canopy-markdown/src/widget/bindings.luau`, and
-it lists every key that this document names. It binds the navigation keys of the
-reader and of the table that an inspector shows, because an inspector does not
-admit the keys of `nav.default_bindings()`, which have no path. A TableView that
-a host mounts on its own takes them from `nav.default_bindings()`.
+of its own. The example runs it in `src/default_config.luau`, and binds one key
+more, which returns to the file before. The script is
+`crates/canopy-markdown/src/widget/bindings.luau`, and it lists every key that
+this document names. It binds the navigation keys of the reader and of the table
+that an inspector shows, because an inspector does not admit the keys of
+`nav.default_bindings()`, which have no path. A TableView that a host mounts on
+its own takes them from `nav.default_bindings()`.
 
 The script also runs `table_view.default_bindings()`, which binds the other keys
 of every TableView, in an inspector or on its own. A host that writes its own
@@ -298,6 +331,68 @@ that wait for it. A host that drops its `ReaderEvents` ends its kinds.
 A followed link and a resource request each have an id, which the host answers
 with `Markdown::reply`. Keep the id through asynchronous work. The reader
 ignores a second answer, and an answer for a replaced document.
+
+The example takes the events in the `poll` of its widget. The reader makes no
+request for a heading of another document. So the example holds the heading of a
+link until the new text shows, and then calls `reveal_anchor`:
+
+```rust
+fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {
+    let events = self.events.as_ref().map(ReaderEvents::take);
+    for event in events.into_iter().flatten() {
+        // The links after one that shows a file belong to the text before.
+        if let ReaderEvent::Follow(request) = event
+            && self.follow(ctx, request)?
+        {
+            break;
+        }
+    }
+    // The reader also wakes its host when a text shows.
+    let anchor = &mut self.anchor;
+    ctx.with_slot::<Document, _>(ctx.node_id(), |reader, ctx| {
+        if reader.ready()
+            && let Some(anchor) = anchor.take()
+        {
+            reader.reveal_anchor(ctx, &anchor)?;
+        }
+        Ok(())
+    })?;
+    Ok(None)
+}
+```
+
+To follow a link, the example reads the file that the link names, relative to the
+file that shows. The files are small and local, so it reads them in place. A host
+of large or remote documents reads them on a worker, and answers later.
+
+```rust
+/// Show the file that a link names, or say why it does not show. Return
+/// whether it does.
+fn follow(&mut self, ctx: &mut dyn Context, request: FollowRequest) -> Result<bool> {
+    let directory = self.file.parent().unwrap_or(Path::new(""));
+    let file = directory.join(request.link.path);
+    let reply = if file.is_file() {
+        match self.show(ctx, file, request.link.fragment) {
+            Ok(before) => {
+                self.left.push(before);
+                // The request went with the text that held the link.
+                return Ok(true);
+            }
+            Err(error) => Reply::Failed(error.to_string()),
+        }
+    } else {
+        Reply::Missing
+    };
+    ctx.with_slot::<Document, _>(ctx.node_id(), |reader, ctx| {
+        reader.reply(ctx, request.id, reply)
+    })?;
+    Ok(false)
+}
+```
+
+Here `show` reads the file and calls `replace`, which drops the open requests of
+the text before. So only a link that shows no file needs a reply. A user reads the
+reason in a notice, and the text stays.
 
 | Reply | To a followed link | To a link check | To an image or a note |
 | --- | --- | --- | --- |

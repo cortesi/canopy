@@ -32,7 +32,7 @@ Canopy: A terminal UI library.
 - Publish: crates.io
 - Declared features: testing
 - Workspace dependencies: canopy-derive, canopy-geom
-- Workspace dependents: canopy (dev), canopy-derive (dev), canopy-markdown, canopy-mcp, canopy-options, canopy-widgets, canopyctl, gyms, hello, mosaic-score, todo
+- Workspace dependents: canopy (dev), canopy-derive (dev), canopy-markdown, canopy-mcp, canopy-options, canopy-widgets, canopyctl, gyms, hello, mosaic-score, reader, todo
 - Unnameable: crate::core::commands::sealed::Inject, crate::core::context::sealed::Context, crate::core::context::sealed::ViewContext, crate::core::world::scope::CoreOwner
 - Items: 818
 - Exposes: canopy-geom, futures-channel, ruau, ruau-declaration, schemars, serde_core, serde_json
@@ -44,7 +44,7 @@ MCP and smoke-test helpers for canopy applications.
 - Publish: crates.io
 - Declared features: clap
 - Workspace dependencies: canopy
-- Workspace dependents: canopy-term, canopyctl, gyms, hello, todo
+- Workspace dependents: canopy-term, canopyctl, gyms, hello, reader, todo
 - Items: 64
 - Exposes: canopy, clap_builder, ruau-script-api, schemars, serde_core, serde_json, tmcp
 
@@ -96,7 +96,7 @@ Built-in widgets for canopy applications.
 - Publish: crates.io
 - Declared features: default, devtools, graphics, syntax, terminal-widget
 - Workspace dependencies: canopy, canopy-mosaic, canopy-xmark (optional)
-- Workspace dependents: canopy-markdown, canopy-options, gyms, hello, todo
+- Workspace dependents: canopy-markdown, canopy-options, gyms, hello, reader, todo
 - Items: 1353
 - Exposes: canopy, canopy-mosaic, grep-regex, image, syntect
 
@@ -107,7 +107,7 @@ Interactive Markdown reading and exact source viewing for Canopy.
 - Publish: crates.io
 - Declared features: default, syntax, testing
 - Workspace dependencies: canopy, canopy-widgets, canopy-xmark
-- Workspace dependents: gyms
+- Workspace dependents: gyms, reader
 - Items: 381
 - Exposes: canopy, canopy-widgets, canopy-xmark
 
@@ -130,6 +130,17 @@ Minimal Canopy application, and the reference for building one outside the Canop
 - Workspace dependencies: canopy, canopy-mcp, canopy-widgets
 - Workspace dependents: none
 - Items: 9
+- Exposes: canopy, canopy-mcp
+
+## reader
+
+A Markdown file in a reader, which follows its links to other files.
+
+- Publish: no
+- Binaries: reader
+- Workspace dependencies: canopy, canopy-markdown, canopy-mcp, canopy-widgets
+- Workspace dependents: none
+- Items: 11
 - Exposes: canopy, canopy-mcp
 
 ## todo

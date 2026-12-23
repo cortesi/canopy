@@ -1,0 +1,9 @@
+[app]
+headless = ["cargo", "run", "-p", "reader", "--", "mcp", "pages/index.md"]
+run = ["cargo", "run", "-p", "reader", "--", "pages/index.md"]
+mcp_args = ["--mcp={socket}"]
+
+[smoke]
+suite = "smoke"
+fail_fast = true
+timeout_ms = 5000

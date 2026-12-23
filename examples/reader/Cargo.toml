@@ -1,0 +1,26 @@
+[package]
+name = "reader"
+version = "0.1.0"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "A Markdown file in a reader, which follows its links to other files"
+
+[lib]
+doctest = false
+
+[dependencies]
+anyhow.workspace = true
+canopy.workspace = true
+canopy-markdown = { workspace = true, default-features = true }
+canopy-mcp = { workspace = true, features = ["clap"] }
+canopy-widgets.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+canopy = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

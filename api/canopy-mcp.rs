@@ -4,7 +4,7 @@
 // Publish: crates.io
 // Declared features: clap
 // Workspace dependencies: canopy
-// Workspace dependents: canopy-term, canopyctl, gyms, hello, todo
+// Workspace dependents: canopy-term, canopyctl, gyms, hello, reader, todo
 
 //! MCP and smoke-test helpers for canopy applications.
 

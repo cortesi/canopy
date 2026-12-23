@@ -97,10 +97,10 @@ The gyms exercise each widget family. Run one by name:
 cargo run -p gyms -- style
 ```
 
-Run `cargo run -p gyms -- --help` to list them. Like `examples/hello` and
-`examples/todo`, the gyms launch through `canopy_mcp::launch`, so
-`canopyctl` drives them: `--headless` serves MCP over stdio, and
-`examples/gyms/.canopyctl.toml` points the smoke suite at the list gym.
+Run `cargo run -p gyms -- --help` to list them. Like `examples/hello`,
+`examples/todo`, and `examples/reader`, the gyms launch through
+`canopy_mcp::launch`, so `canopyctl` drives them: `--headless` serves MCP over
+stdio, and `examples/gyms/.canopyctl.toml` points the smoke suite at the list gym.
 
 In every gym, `Ctrl+l` opens the view selector. Choose Full (terminal size),
 Narrow (up to 40 columns), or Short (up to 12 rows) with the arrows or `j`/`k`,
