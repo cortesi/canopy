@@ -125,10 +125,6 @@ pub(super) fn register_framework_declarations(
              no part shows. The place is read once, after pending changes are prepared.",
         ),
     );
-    registry.framework_alias(
-        declaration::Alias::new("NodeInfo", declaration::Type::table(node_info_fields()))
-            .doc("Summary information for a node in the widget tree."),
-    );
     let action_type = register_action_type(registry, intents);
     registry.framework_alias(
         declaration::Alias::new(
@@ -204,6 +200,7 @@ fn register_records(registry: &mut DeclRegistry<'_>) {
     records::Rect::luau_decls(registry);
     NodeIdentity::luau_decls(registry);
     FixtureInfo::luau_decls(registry);
+    records::NodeInfo::luau_decls(registry);
     RouteTraceEntry::luau_decls(registry);
     records::BindingInfo::luau_decls(registry);
     records::BindingSnapshot::luau_decls(registry);
@@ -415,39 +412,4 @@ pub(super) fn command_doc(spec: &CommandSpec) -> Option<String> {
         }
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
-/// Node record fields.
-fn node_info_fields() -> Vec<declaration::Field> {
-    vec![
-        declaration::Field::new("id", declaration::Type::named("NodeId"))
-            .doc("Stable node handle for use in other API calls."),
-        declaration::Field::new("name", declaration::Type::String)
-            .doc("Node name, which is its segment in paths."),
-        declaration::Field::new(
-            "identity",
-            declaration::Type::named("NodeIdentity").optional(),
-        )
-        .doc("Application key and explicit arena scope, if registered."),
-        declaration::Field::new("focused", declaration::Type::Boolean)
-            .doc("True when this node currently owns focus."),
-        declaration::Field::new("on_focus_path", declaration::Type::Boolean)
-            .doc("True when this node lies on the path to the focused node."),
-        declaration::Field::new("hidden", declaration::Type::Boolean)
-            .doc("True when the node's hidden flag is set."),
-        declaration::Field::new("parent", declaration::Type::named("NodeId").optional())
-            .doc("Parent node, or nil at the root and for detached nodes."),
-        declaration::Field::new("children", declaration::Type::named("NodeId").array())
-            .doc("Direct child nodes in tree order."),
-        declaration::Field::new("rect", declaration::Type::named("Rect").optional())
-            .doc("Outer rectangle on screen, or nil for zero-sized nodes."),
-        declaration::Field::new("content_rect", declaration::Type::named("Rect").optional())
-            .doc("Inner content rectangle after padding, or nil when zero-sized."),
-        declaration::Field::new("canvas", declaration::Type::named("Size"))
-            .doc("Total scrollable canvas size in content coordinates."),
-        declaration::Field::new("scroll", declaration::Type::named("Point"))
-            .doc("Current viewport origin within the canvas."),
-        declaration::Field::new("accept_focus", declaration::Type::Boolean)
-            .doc("True when the widget reports that it can accept focus."),
-    ]
 }

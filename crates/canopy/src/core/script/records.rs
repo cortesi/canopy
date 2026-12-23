@@ -5,14 +5,14 @@
 //! its Luau type, which is often the name of the runtime type that it shows.
 //! The runtime types carry their module here to tell the two apart.
 
-use std::{collections::BTreeMap, result::Result as StdResult, time::Duration};
+use std::{result::Result as StdResult, time::Duration};
 
 use ruau::vm::Scope;
 
 use super::{ArgValue, Canopy, CoreViewContext, NodeId, Result, commands, error, inputmap};
 use crate::{
     ScriptEnum, ScriptRecord,
-    commands::{CommandError, CommandParamKind, CommandRequirement, ToArgValue},
+    commands::{CommandError, CommandParamKind, CommandRequirement},
     desktop, geom,
     input::{self, BindingActionKind, BindingId, BindingPhase, InputSpec},
     render::{MotionSettings, ScreenCapture, cursor},
@@ -1180,40 +1180,57 @@ impl From<&runtime::FrameSnapshot> for FrameSnapshot {
     }
 }
 
-/// Return the `NodeInfo` record of a live node.
-pub(super) fn node_info(canopy: &Canopy, node_id: NodeId) -> Result<ArgValue> {
-    let Some(node) = canopy.core.nodes.get(node_id) else {
-        return Err(error::Error::NodeNotFound(node_id));
-    };
-    let root_ctx = CoreViewContext::new(&canopy.core, canopy.core.root);
+/// Summary information for a node in the widget tree.
+#[derive(ScriptRecord)]
+pub(super) struct NodeInfo {
+    /// Stable node handle for use in other API calls.
+    id: NodeId,
+    /// Node name, which is its segment in paths.
+    name: String,
+    /// Application key and explicit arena scope, if registered.
+    identity: Option<NodeIdentity>,
+    /// True when this node currently owns focus.
+    focused: bool,
+    /// True when this node lies on the path to the focused node.
+    on_focus_path: bool,
+    /// True when the node's hidden flag is set.
+    hidden: bool,
+    /// Parent node, or nil at the root and for detached nodes.
+    parent: Option<NodeId>,
+    /// Direct child nodes in tree order.
+    children: Vec<NodeId>,
+    /// Outer rectangle on screen, or nil for zero-sized nodes.
+    rect: Option<Rect>,
+    /// Inner content rectangle after padding, or nil when zero-sized.
+    content_rect: Option<Rect>,
+    /// Total scrollable canvas size in content coordinates.
+    canvas: Size,
+    /// Current viewport origin within the canvas.
+    scroll: Point,
+    /// True when the widget reports that it can accept focus.
+    accept_focus: bool,
+}
+
+/// Return the record of a live node.
+pub(super) fn node_info(canopy: &Canopy, id: NodeId) -> Result<NodeInfo> {
+    let core = &canopy.core;
+    let node = core.nodes.get(id).ok_or(error::Error::NodeNotFound(id))?;
     let visible = |rect: geom::RectI32| (rect.w > 0 && rect.h > 0).then(|| Rect::from(rect));
-    let fields = [
-        ("id", node_id.to_arg_value()),
-        ("parent", node.parent.to_arg_value()),
-        ("name", node.name.to_string().to_arg_value()),
-        ("identity", root_ctx.identity(node_id).to_arg_value()),
-        (
-            "focused",
-            (root_ctx.focused_node() == Some(node_id)).to_arg_value(),
-        ),
-        (
-            "on_focus_path",
-            root_ctx.is_on_focus_path(node_id).to_arg_value(),
-        ),
-        ("hidden", node.hidden.to_arg_value()),
-        ("children", node.children.clone().to_arg_value()),
-        ("rect", visible(node.view.outer).to_arg_value()),
-        ("content_rect", visible(node.view.content).to_arg_value()),
-        ("canvas", Size::from(node.canvas).to_arg_value()),
-        ("scroll", Point::from(node.scroll).to_arg_value()),
-        (
-            "accept_focus",
-            canopy.core.accepts_focus(node_id).to_arg_value(),
-        ),
-    ];
-    Ok(ArgValue::Map(BTreeMap::from(
-        fields.map(|(name, value)| (name.to_string(), value)),
-    )))
+    Ok(NodeInfo {
+        id,
+        name: node.name.to_string(),
+        identity: node.identity.clone(),
+        focused: core.focus == Some(id),
+        on_focus_path: CoreViewContext::new(core, core.root).is_on_focus_path(id),
+        hidden: node.hidden,
+        parent: node.parent,
+        children: node.children.clone(),
+        rect: visible(node.view.outer),
+        content_rect: visible(node.view.content),
+        canvas: node.canvas.into(),
+        scroll: node.scroll.into(),
+        accept_focus: core.accepts_focus(id),
+    })
 }
 
 /// Label for a script-declared callback: the caller's script line when the

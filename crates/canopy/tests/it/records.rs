@@ -408,7 +408,7 @@ export type Item = {
 
         /// A name that Canopy declares by hand.
         #[derive(Clone, Copy, ScriptRecord)]
-        pub struct NodeInfo {
+        pub struct KeymapEntry {
             /// Its degree.
             pub degree: u32,
         }
@@ -540,9 +540,9 @@ export type Item = {
             "are named `Rect`: canopy::core::script::records::Rect and {this}::other::Rect"
         );
         assert!(error.contains(&owners), "{error}");
-        let error = build_error(|setup| setup.add_commands::<Holder<other::NodeInfo>>());
+        let error = build_error(|setup| setup.add_commands::<Holder<other::KeymapEntry>>());
         let owners =
-            format!("are named `NodeInfo`: the `canopy` module and {this}::other::NodeInfo");
+            format!("are named `KeymapEntry`: the `canopy` module and {this}::other::KeymapEntry");
         assert!(error.contains(&owners), "{error}");
         let error = build_error(|setup| setup.add_commands::<Holder<other::Text>>());
         let owners = format!("are named `string`: a type of Luau and {this}::other::Text");
