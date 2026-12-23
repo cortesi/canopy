@@ -98,4 +98,4 @@ Text objects work in **Visual** mode (`viw`, `va"`, `vi(`, …) and after **oper
 - **Insert exit:** `Esc` leaves the cursor after typed text rather than stepping back one character.
 - **Undo cursor:** `u` restores the cursor saved by the undone edit step.
 - **`R` prompt:** `R` opens the editor's search-and-replace prompt rather than Vim's overwrite Replace mode.
-- **Read-only editors:** Edit commands and edit operators decline input so host bindings see their keys; motions, search, Visual selection, and `y` still work.
+- **Read-only editors:** Edit commands and edit operators decline input so host bindings see their keys; motions, search, Visual selection, and `y` still work. An editor that a host makes read-only in Insert mode stays in it: arrows and `Esc` work, and the host sees the other keys and a paste.

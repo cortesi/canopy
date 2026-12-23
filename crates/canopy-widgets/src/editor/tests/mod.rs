@@ -8,7 +8,7 @@ use std::{
 };
 
 use canopy::{
-    CanopyBuilder, Context, Register, Setup, Widget, buf, derive_commands,
+    CanopyBuilder, Context, EventOutcome, Register, Setup, Widget, buf, derive_commands,
     error::Result,
     geom::{Point, PointI32, Rect, Size},
     input::{Event, key, mouse},
@@ -2996,6 +2996,41 @@ canopy.keymap({
         assert_eq!(editor_text(&mut harness), "text");
         assert_eq!(host_binding_hits(&mut harness), 2, "{mode:?}");
     }
+}
+
+#[test]
+fn a_read_only_editor_declines_edits_in_insert_mode() {
+    // Regression: a host that locked an editor in insert mode, to write to it,
+    // lost its marks to the next key, which did nothing else.
+    let edits: [key::Key; 4] = [
+        'x'.into(),
+        key::KeyCode::Enter.into(),
+        key::KeyCode::Backspace.into(),
+        key::KeyCode::Delete.into(),
+    ];
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("text", config.clone(), 6, 1);
+    harness.key('i').unwrap();
+    edit_in_one_turn(&mut harness, |editor, ctx| {
+        editor.set_config(config.clone().with_interaction(Interaction::View));
+        editor.set_marks(vec![first_line(0, 4)]);
+        for key in edits {
+            assert!(!editor.accepts_key(key, ctx), "{key:?}");
+        }
+        assert!(editor.accepts_key(key::KeyCode::Left.into(), ctx));
+        assert!(editor.accepts_key(key::KeyCode::Esc.into(), ctx));
+        let paste = Event::Paste("x".into());
+        assert_eq!(editor.on_event(&paste, ctx).unwrap(), EventOutcome::Ignore);
+    });
+    for key in edits {
+        harness.key(key).unwrap();
+    }
+    with_editor(&mut harness, |editor| {
+        assert_eq!(editor.marks(), [first_line(0, 4)]);
+        editor.set_config(config);
+    });
+    harness.key('x').unwrap();
+    assert_eq!(editor_text(&mut harness), "xtext", "insert mode stays");
 }
 
 #[derive(Clone)]

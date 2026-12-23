@@ -272,6 +272,13 @@ pub(super) enum InsertCommand {
     Move(MoveCommand),
 }
 
+impl InsertCommand {
+    /// Return whether the command edits the text.
+    fn edits(self) -> bool {
+        !matches!(self, Self::EndInsert | Self::Move(_))
+    }
+}
+
 /// A caret movement of insert mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MoveCommand {
@@ -579,7 +586,10 @@ impl Editor {
         // prefix is the editor's even so, and edits nothing.
         let declines_edits = self.config.interaction.read_only() && pending.is_none();
         match self.vi.mode() {
-            ViMode::Insert => self.insert_command(key).map(ViCommand::Insert),
+            ViMode::Insert => self
+                .insert_command(key)
+                .filter(|command| !(declines_edits && command.edits()))
+                .map(ViCommand::Insert),
             ViMode::Visual(mode) => self
                 .visual_command(mode, key, pending)
                 .filter(|command| !(declines_edits && command.edits()))
@@ -826,8 +836,11 @@ impl Editor {
 
     /// Handle an event that is not a key in vi mode, and return whether the
     /// editor took it.
+    ///
+    /// A read-only editor ignores a paste, so the application sees it.
     pub(super) fn handle_vi_event(&mut self, event: &Event, ctx: &mut dyn Context) -> bool {
         if self.prompt.is_none()
+            && !self.config.interaction.read_only()
             && self.vi.mode() == ViMode::Insert
             && let Event::Paste(content) = event
         {
