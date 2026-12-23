@@ -1698,6 +1698,81 @@ fn replace_confirmation_preserves_skips_and_forward_order() {
     assert!(with_editor(&mut harness, |editor| editor.prompt.is_none()));
 }
 
+/// Return the current search match, its position, and its row in the view.
+fn asked(harness: &mut Harness) -> (Option<TextRange>, usize, Option<u32>) {
+    harness.render().unwrap();
+    let top = editor_view_scroll(harness).y;
+    with_editor(harness, |editor| {
+        let current = editor.search.current_match();
+        let line = current.map(|range| u32::try_from(range.start.line).expect("a short text"));
+        let row = line.and_then(|line| line.checked_sub(top));
+        (current, editor.search_position(), row)
+    })
+}
+
+#[test]
+fn a_replace_confirmation_shows_the_match_that_it_asks_about() {
+    // Regression: the question named no match, and the view stayed where it
+    // was.
+    let mut lines: Vec<String> = (0..40).map(|line| format!("line {line}")).collect();
+    for line in [5, 20, 30, 39] {
+        lines[line].push_str(" foo");
+    }
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness(&lines.join("\n"), config, 20, 6);
+    let match_at = |line, column| {
+        TextRange::new(
+            TextPosition::new(line, column),
+            TextPosition::new(line, column + 3),
+        )
+    };
+    harness.key('R').unwrap();
+    harness.type_text("foo").unwrap();
+    harness.key(key::KeyCode::Enter).unwrap();
+    harness.type_text("foofoo").unwrap();
+    harness.key(key::KeyCode::Enter).unwrap();
+    let (current, position, row) = asked(&mut harness);
+    assert_eq!((current, position), (Some(match_at(5, 7)), 1));
+    assert!(row.is_some_and(|row| row < 5), "above the prompt: {row:?}");
+
+    // A skipped match stays a match.
+    harness.key('n').unwrap();
+    let (current, position, row) = asked(&mut harness);
+    assert_eq!((current, position), (Some(match_at(20, 8)), 2));
+    assert!(row.is_some_and(|row| row < 5), "above the prompt: {row:?}");
+
+    // The replacement holds two matches, and the question goes to the next
+    // one after it.
+    harness.key('y').unwrap();
+    let (current, position, row) = asked(&mut harness);
+    assert_eq!((current, position), (Some(match_at(30, 8)), 4));
+    assert!(row.is_some_and(|row| row < 5), "above the prompt: {row:?}");
+
+    // The last line shows on the bottom row, so the question moves.
+    harness.key('n').unwrap();
+    let (current, _, row) = asked(&mut harness);
+    assert_eq!((current, row), (Some(match_at(39, 8)), Some(5)));
+    let rows = harness.tbuf().lines();
+    assert!(rows[0].starts_with("Replace? (y/n/a/q)"), "{rows:?}");
+    assert!(rows[5].starts_with("line 39 foo"), "{rows:?}");
+
+    // The cursor stays on the match, as in Vim.
+    harness.key('q').unwrap();
+    assert_eq!(editor_cursor(&mut harness), TextPosition::new(39, 8));
+    assert!(with_editor(&mut harness, |editor| editor.prompt.is_none()));
+}
+
+#[test]
+fn a_replace_confirmation_shows_a_match_that_overlaps_the_new_text() {
+    // The search of the whole text finds `aa` at the start again, but the
+    // question is about the text after the replacement.
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("aaaa", config, 20, 3);
+    prepare_replace(&mut harness, "aa", "a");
+    harness.key('y').unwrap();
+    assert_eq!(asked(&mut harness).0, Some(first_line(1, 3)));
+}
+
 #[test]
 fn a_replace_confirmation_leaves_chords_to_the_host() {
     // Regression: Ctrl-A replaced every match.

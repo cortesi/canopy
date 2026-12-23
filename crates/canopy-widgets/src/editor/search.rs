@@ -160,6 +160,28 @@ impl SearchState {
         };
     }
 
+    /// Make match `index` of `asked` the current match of a search for
+    /// `query`.
+    ///
+    /// `asked` holds the matches from the place where a replace goes on, which
+    /// a search from the start of the text can miss, because it can find
+    /// others that overlap them. The matches before that place stay.
+    fn ask(&mut self, buffer: &TextBuffer, query: &str, asked: &[TextRange], index: usize) {
+        let Some(first) = asked.first() else {
+            return;
+        };
+        let searched = matches!(
+            &self.source,
+            Source::Query { text, ignore_case: false, .. } if text == query
+        );
+        if !searched || self.revision != buffer.revision() || !self.matches.ends_with(asked) {
+            self.set_query(buffer, query, SearchDirection::Forward);
+            self.matches.retain(|range| range.end <= first.start);
+            self.matches.extend(asked);
+        }
+        self.set_current(Some(self.matches.len() - asked.len() + index));
+    }
+
     /// Set a forward query with smart case, and make the first match at or
     /// after `from` current.
     ///
@@ -558,18 +580,39 @@ impl Editor {
             }
             PromptState::ReplaceWith { query, replacement } => {
                 let matches = find_matches(&self.buffer, &query);
-                // With no match, there is nothing to ask about.
-                if !matches.is_empty() {
-                    self.prompt = Some(PromptState::ReplaceConfirm {
-                        query,
-                        replacement,
-                        matches,
-                        index: 0,
-                    });
-                }
+                self.prompt = Some(PromptState::ReplaceConfirm {
+                    query,
+                    replacement,
+                    matches,
+                    index: 0,
+                });
+                self.ask_replace(ctx);
             }
             prompt => self.prompt = Some(prompt),
         }
+    }
+
+    /// Make the match that the open replace confirmation asks about the
+    /// current search match, with the cursor on it, and scroll it into view.
+    /// With no match left to ask about, the prompt closes.
+    fn ask_replace(&mut self, ctx: &mut dyn Context) {
+        let Some(PromptState::ReplaceConfirm {
+            query,
+            matches,
+            index,
+            ..
+        }) = &self.prompt
+        else {
+            return;
+        };
+        let Some(range) = matches.get(*index).copied() else {
+            self.close_prompt();
+            return;
+        };
+        self.search.ask(&self.buffer, query, matches, *index);
+        self.place_cursor(range.start);
+        self.update_preferred_column();
+        ctx.reveal_anchor(view_search::REVEAL);
     }
 
     /// Handle y/n/a/q during replace confirmation.
@@ -619,14 +662,9 @@ impl Editor {
                 self.close_prompt();
                 return;
             }
-            _ => {}
+            _ => return,
         }
-
-        if let Some(PromptState::ReplaceConfirm { matches, index, .. }) = &self.prompt
-            && *index >= matches.len()
-        {
-            self.close_prompt();
-        }
+        self.ask_replace(ctx);
     }
 
     /// Replace a match range and return the remaining matches from the cursor.
@@ -673,7 +711,13 @@ impl Editor {
         let Some(prompt) = &self.prompt else {
             return Ok(());
         };
-        let y = origin.y.saturating_add(view_rect.h.saturating_sub(1));
+        let bottom = view_rect.h.saturating_sub(1);
+        // A question stays off the match that it asks about.
+        let covers = matches!(prompt, PromptState::ReplaceConfirm { .. })
+            && self
+                .cursor_view_point
+                .is_some_and(|point| point.y == bottom);
+        let y = origin.y.saturating_add(if covers { 0 } else { bottom });
         let line = Line::new(origin.x, y, view_rect.w);
         r.text(roles::PROMPT, line, &prompt_text(prompt))
     }

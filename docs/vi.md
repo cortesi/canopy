@@ -111,5 +111,5 @@ A paste of the terminal is text, and never runs a command.
 - **Wrapped movement:** `j`/`k` and `Down`/`Up` move by wrapped display rows in Normal, Insert, and character-wise Visual (`v`), while `gj`/`gk` jump logical lines. Line-wise Visual (`V`) and operator-pending motions (`dj`, `dk`, `cj`, `yj`) always operate on logical lines so edits do not depend on viewport width.
 - **Insert exit:** `Esc` leaves the cursor after typed text rather than stepping back one character.
 - **Undo cursor:** `u` restores the cursor saved by the undone edit step.
-- **`R` prompt:** `R` opens the editor's search-and-replace prompt rather than Vim's overwrite Replace mode.
+- **`R` prompt:** `R` opens the editor's search-and-replace prompt rather than Vim's overwrite Replace mode. The match that it asks about is the current search match, with the cursor on it. After the question, the cursor stays there.
 - **Read-only editors:** Edit commands and edit operators decline input so host bindings see their keys; motions, search, Visual selection, and `y` still work. An editor that a host makes read-only in Insert mode stays in it: arrows and `Esc` work, and the host sees the other keys and a paste.
