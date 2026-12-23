@@ -4369,7 +4369,8 @@ impl Spinner {
 /// `status_bar/text` and `status_bar/key` inherit the panel background.
 ///
 /// The bar holds no focus and takes no input. A host gives it one row, usually
-/// as a column's last or first child.
+/// as a column's last or first child. The bar mounts once: its first mount
+/// takes the widgets, so a mount after a tree edit that failed is an error.
 #[derive(Default)]
 pub struct StatusBar {/* private fields */}
 

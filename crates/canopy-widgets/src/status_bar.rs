@@ -1,11 +1,9 @@
 //! Single-line status bar container.
 
-use std::mem;
-
 use canopy::{
     Context, Register, Setup, ViewContext, Widget,
     commands::CommandCall,
-    error::Result,
+    error::{Error, Result},
     geom::Size,
     input::{BindingTarget, Intent},
     layout::{Edges, Layout, LayoutOverride, MeasureConstraints, Measurement, Sizing},
@@ -37,8 +35,16 @@ const ZONE_GAP: u32 = 1;
 /// `status_bar/text` and `status_bar/key` inherit the panel background.
 ///
 /// The bar holds no focus and takes no input. A host gives it one row, usually
-/// as a column's last or first child.
+/// as a column's last or first child. The bar mounts once: its first mount
+/// takes the widgets, so a mount after a tree edit that failed is an error.
 pub struct StatusBar {
+    /// The widgets of the bar, until it mounts.
+    zones: Option<Zones>,
+}
+
+/// The widgets of a bar that has not mounted.
+#[derive(Default)]
+struct Zones {
     /// Widgets pinned to the left edge, in reading order.
     left: Vec<Box<dyn Widget>>,
     /// Widgets pinned to the right edge, in reading order.
@@ -49,22 +55,21 @@ impl StatusBar {
     /// Construct an empty status bar.
     pub fn new() -> Self {
         Self {
-            left: Vec::new(),
-            right: Vec::new(),
+            zones: Some(Zones::default()),
         }
     }
 
     /// Add a widget at the left edge, after the widgets already added.
     #[must_use]
     pub fn with_left(mut self, widget: impl Into<Box<dyn Widget>>) -> Self {
-        self.left.push(widget.into());
+        self.zones.get_or_insert_default().left.push(widget.into());
         self
     }
 
     /// Add a widget at the right edge, after the widgets already added.
     #[must_use]
     pub fn with_right(mut self, widget: impl Into<Box<dyn Widget>>) -> Self {
-        self.right.push(widget.into());
+        self.zones.get_or_insert_default().right.push(widget.into());
         self
     }
 }
@@ -92,11 +97,14 @@ impl Widget for StatusBar {
     }
 
     fn on_mount(&mut self, context: &mut dyn Context) -> Result<()> {
+        let zones = self.zones.take().ok_or_else(|| {
+            Error::Invalid("the status bar mounted once already, so its widgets are gone".into())
+        })?;
         let root = context.node_id();
         // The left zone gives up columns first; the right zone keeps what its
         // widgets measure.
         let mut row = Layout::row();
-        if !self.right.is_empty() {
+        if !zones.right.is_empty() {
             row = row.padding(Edges::new(0, ZONE_GAP, 0, 0));
         }
         let left = context.add_child(root, Container::new(row).named("left"))?;
@@ -106,11 +114,11 @@ impl Widget for StatusBar {
             Container::new(Layout::row().gap(HINT_GAP)).named("right"),
         )?;
         context.set_layout_override(right, LayoutOverride::new().width(Sizing::Measure))?;
-        for widget in mem::take(&mut self.left) {
+        for widget in zones.left {
             let child = context.create_detached_boxed(widget)?;
             context.attach(left, child)?;
         }
-        for widget in mem::take(&mut self.right) {
+        for widget in zones.right {
             let child = context.create_detached_boxed(widget)?;
             context.attach(right, child)?;
         }
@@ -238,15 +246,29 @@ fn refresh_key_hints(ctx: &mut dyn Context) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use canopy::input::IntentName;
+    use canopy::{input::IntentName, testing::harness::Harness};
 
     use super::*;
+    use crate::{Text, remount_test_support::attach_after_rollback};
 
     /// A hint for a placeholder intent, with `key` resolved.
     fn hint(key: &str, label: &str) -> KeyHint {
         let mut hint = KeyHint::for_intent(IntentName::new("app.help"), label);
         hint.key = key.into();
         hint
+    }
+
+    #[test]
+    fn a_bar_that_mounts_again_reports_its_missing_widgets() -> Result<()> {
+        let mut harness = Harness::new(Container::new(Layout::fill()))?;
+        harness.with_root_widget_context(|_: &mut Container, ctx| {
+            let bar = ctx.create_detached(StatusBar::new().with_left(Text::new("demo")))?;
+            let error = attach_after_rollback(ctx, bar.into())
+                .expect_err("the first mount took the widgets")
+                .to_string();
+            assert!(error.contains("mounted once already"), "{error}");
+            Ok(())
+        })
     }
 
     #[test]
