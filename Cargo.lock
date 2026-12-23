@@ -2991,8 +2991,8 @@ dependencies = [
 name = "ruau-vm"
 version = "0.1.0"
 dependencies = [
- "foldhash 0.2.0",
  "libm",
+ "memchr",
  "ruau-bytecode",
  "ruau-declaration",
  "ruau-source",
