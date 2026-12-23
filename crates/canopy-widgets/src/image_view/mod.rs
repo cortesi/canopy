@@ -6,7 +6,7 @@ use canopy::{
     Context, Register, ScriptEnum, Setup, ViewContext, Widget, derive_commands,
     error::{Error, Result},
     geom::{Point, Rect, Size},
-    layout::{CanvasContext, Layout, ScrollDirection, ScrollOp},
+    layout::{CanvasContext, Layout, RevealAlign, ScrollDirection, ScrollOp, View},
     render::Render,
 };
 use canopy_mosaic::{
@@ -39,9 +39,9 @@ const MAX_ZOOM: f32 = 16.0;
 /// Zoom multiplier applied per step.
 const ZOOM_STEP: f32 = 1.25;
 /// Pan step in terminal columns.
-const PAN_STEP_COLUMNS: i32 = 1;
+const PAN_STEP_COLUMNS: i64 = 1;
 /// Pan step in terminal rows.
-const PAN_STEP_ROWS: i32 = 1;
+const PAN_STEP_ROWS: i64 = 1;
 /// Maximum source pixel count for thumbnail previews.
 const DECODE_MAX_PIXELS: u64 = 32 * 1024 * 1024;
 /// Decoder allocation budget for thumbnail previews, excluding conversion.
@@ -347,6 +347,9 @@ pub struct ImageView {
     image: Arc<RgbaImage>,
     /// Whether the view fits the image or holds a zoom.
     zoom: Zoom,
+    /// Where the last step moves the view, until layout applies the canvas
+    /// of its zoom.
+    target: Point,
     /// Whether the view takes focus, which its zoom and pan keys need.
     focusable: bool,
     /// The view's own mosaic tier, or none to follow the terminal's glyphs.
@@ -415,6 +418,44 @@ impl ImageView {
         let zoom = self.effective_zoom(view);
         self.zoom = Zoom::Manual(zoom);
         zoom
+    }
+
+    /// Return the canvas of the image in a view of `view` cells: the cells of
+    /// the image at its zoom, and at least the view.
+    fn canvas_size(&self, view: Size) -> Size {
+        let zoom = self.effective_zoom(view);
+        let width = (self.image_width_f32() * zoom).ceil() as u32;
+        let height = ((self.image_height_f32() * zoom) / 2.0).ceil() as u32;
+        Size::new(width.max(view.w), height.max(view.h))
+    }
+
+    /// Return where the view stands, or where an earlier step moves it while
+    /// layout has not applied the canvas of that step.
+    fn position(&self, view: &View) -> Point {
+        if view.canvas == self.canvas_size(view.content_size()) {
+            view.scroll
+        } else {
+            self.target
+        }
+    }
+
+    /// Move the view to `target`, or as near as the canvas of the zoom
+    /// allows. A scroll clamps to the canvas of the last layout, so the view
+    /// moves after layout when the zoom changed the canvas.
+    fn move_to(&mut self, ctx: &mut dyn Context, target: Point) {
+        let view = ctx.view();
+        let size = view.content_size();
+        let canvas = self.canvas_size(size);
+        self.target = Point {
+            x: target.x.min(canvas.w - size.w),
+            y: target.y.min(canvas.h - size.h),
+        };
+        if view.canvas == canvas {
+            ctx.scroll(ScrollOp::To(self.target));
+        } else {
+            let area = Rect::new(self.target.x, self.target.y, size.w, size.h);
+            ctx.reveal_area(area, RevealAlign::Nearest);
+        }
     }
 
     /// Zoom around the center of the current view.
@@ -562,6 +603,7 @@ impl ImageView {
         Self {
             image,
             zoom: Zoom::Fit,
+            target: Point::ZERO,
             focusable: true,
             tier: None,
             mosaic: None,
@@ -671,18 +713,23 @@ impl ImageView {
         Ok(())
     }
 
-    /// Zoom around the view center.
+    /// Zoom around the view center. A view with no cells, such as a hidden
+    /// one, keeps its zoom.
     /// @param dir The zoom direction.
     #[command]
     pub fn zoom(&mut self, ctx: &mut dyn Context, dir: ZoomDirection) -> Result<()> {
         let view = ctx.view();
-        let view_size = view.content_size();
+        let size = view.content_size();
+        if size.w == 0 || size.h == 0 {
+            return Ok(());
+        }
         let factor = match dir {
             ZoomDirection::In => ZOOM_STEP,
             ZoomDirection::Out => 1.0 / ZOOM_STEP,
         };
-        let scroll = self.zoom_by(view_size, view.scroll, factor);
-        ctx.scroll(ScrollOp::To(scroll));
+        let from = self.position(&view);
+        let target = self.zoom_by(size, from, factor);
+        self.move_to(ctx, target);
         Ok(())
     }
 
@@ -690,20 +737,30 @@ impl ImageView {
     #[command]
     pub fn fit(&mut self, ctx: &mut dyn Context) -> Result<()> {
         self.zoom = Zoom::Fit;
-        ctx.scroll(ScrollOp::To(Point::default()));
+        self.target = Point::ZERO;
+        ctx.scroll(ScrollOp::To(self.target));
         Ok(())
     }
 
-    /// Pan by one step in the specified direction.
+    /// Pan by one step in the specified direction. A view with no cells, such
+    /// as a hidden one, stays where it is.
     /// @param dir The pan direction.
     #[command]
     pub fn pan(&mut self, ctx: &mut dyn Context, dir: ScrollDirection) -> Result<()> {
-        self.take_manual(ctx.view().content_size());
-        let step = match dir {
-            ScrollDirection::Left | ScrollDirection::Right => PAN_STEP_COLUMNS,
-            ScrollDirection::Up | ScrollDirection::Down => PAN_STEP_ROWS,
+        let view = ctx.view();
+        let size = view.content_size();
+        if size.w == 0 || size.h == 0 {
+            return Ok(());
+        }
+        let from = self.position(&view);
+        self.take_manual(size);
+        let (x, y) = match dir {
+            ScrollDirection::Left => (-PAN_STEP_COLUMNS, 0),
+            ScrollDirection::Right => (PAN_STEP_COLUMNS, 0),
+            ScrollDirection::Up => (0, -PAN_STEP_ROWS),
+            ScrollDirection::Down => (0, PAN_STEP_ROWS),
         };
-        ctx.scroll(ScrollOp::Lines(dir, step.unsigned_abs()));
+        self.move_to(ctx, from.translate(x, y));
         Ok(())
     }
 
@@ -724,11 +781,7 @@ impl Widget for ImageView {
     }
 
     fn canvas(&self, view: Size, _ctx: &CanvasContext) -> Size {
-        let view_size = view;
-        let zoom = self.effective_zoom(view_size);
-        let width = (self.image_width_f32() * zoom).ceil() as u32;
-        let height = ((self.image_height_f32() * zoom) / 2.0).ceil() as u32;
-        Size::new(width.max(view.w), height.max(view.h))
+        self.canvas_size(view)
     }
 
     /// Render the current image view into the terminal buffer.
@@ -1333,6 +1386,78 @@ mod tests {
             Ok(())
         })?;
         Ok(())
+    }
+
+    /// A harness of a 40 by 40 image in a view of 20 by 10 cells, which it
+    /// fills at a zoom of one half.
+    fn square() -> Result<Harness> {
+        let image = ImageView::new(&RgbaImage::new(40, 40));
+        let mut harness =
+            Harness::from_canopy(app(image, Color::Black, vec![])?, Size::new(20, 10))?;
+        harness.render()?;
+        Ok(harness)
+    }
+
+    /// The scroll of the image view in `harness`.
+    fn scroll(harness: &mut Harness) -> Result<Point> {
+        harness.with_unique::<ImageView, _>(|_, ctx| Ok(ctx.view().scroll))
+    }
+
+    #[test]
+    fn a_zoom_in_keeps_the_center_of_the_view() -> Result<()> {
+        let mut harness = square()?;
+        harness.with_unique::<ImageView, _>(|view, ctx| view.zoom(ctx, ZoomDirection::In))?;
+        harness.render()?;
+        // The image is now 25 by 12.5 cells, so its center is 2.5 columns
+        // and 1.25 rows past the center of the view.
+        assert_eq!(scroll(&mut harness)?, Point { x: 3, y: 1 });
+        harness.with_unique::<ImageView, _>(|view, ctx| view.zoom(ctx, ZoomDirection::Out))?;
+        harness.render()?;
+        assert_eq!(scroll(&mut harness)?, Point::ZERO, "the image fits again");
+        Ok(())
+    }
+
+    #[test]
+    fn steps_before_a_frame_land_where_steps_with_frames_do() -> Result<()> {
+        type Step = fn(&mut ImageView, &mut dyn Context) -> Result<()>;
+        let zoom_in: Step = |view, ctx| view.zoom(ctx, ZoomDirection::In);
+        let right: Step = |view, ctx| view.pan(ctx, ScrollDirection::Right);
+        let down: Step = |view, ctx| view.pan(ctx, ScrollDirection::Down);
+        let fit: Step = |view, ctx| view.fit(ctx);
+        for (steps, end) in [
+            (
+                vec![zoom_in, zoom_in, right, down, down],
+                Point { x: 7, y: 5 },
+            ),
+            (vec![zoom_in, zoom_in, fit, zoom_in], Point { x: 3, y: 1 }),
+        ] {
+            for frames in [true, false] {
+                let mut harness = square()?;
+                for step in &steps {
+                    harness.with_unique::<ImageView, _>(step)?;
+                    if frames {
+                        harness.render()?;
+                    }
+                }
+                harness.render()?;
+                assert_eq!(scroll(&mut harness)?, end, "frames between: {frames}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_hidden_view_keeps_its_fit() -> Result<()> {
+        let mut harness = square()?;
+        harness
+            .with_unique::<ImageView, _>(|_, ctx| ctx.set_hidden(ctx.node_id(), true).map(drop))?;
+        harness.render()?;
+        harness.with_unique::<ImageView, _>(|view, ctx| {
+            view.zoom(ctx, ZoomDirection::In)?;
+            view.pan(ctx, ScrollDirection::Down)?;
+            assert_eq!(view.zoom, Zoom::Fit, "no view to zoom around or to pan");
+            Ok(())
+        })
     }
 
     #[test]

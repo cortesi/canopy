@@ -2146,7 +2146,8 @@ impl ImageView {
     /// Create a new image view widget.
     pub fn new(image: &RgbaImage) -> Self;
 
-    /// Pan by one step in the specified direction.
+    /// Pan by one step in the specified direction. A view with no cells, such
+    /// as a hidden one, stays where it is.
     /// @param dir The pan direction.
     pub fn pan(&mut self, ctx: &mut dyn Context, dir: ScrollDirection)
     -> canopy::error::Result<()>;
@@ -2184,7 +2185,8 @@ impl ImageView {
     #[must_use]
     pub fn with_tier(self, tier: Tier) -> Self;
 
-    /// Zoom around the view center.
+    /// Zoom around the view center. A view with no cells, such as a hidden
+    /// one, keeps its zoom.
     /// @param dir The zoom direction.
     pub fn zoom(&mut self, ctx: &mut dyn Context, dir: ZoomDirection) -> canopy::error::Result<()>;
 }
