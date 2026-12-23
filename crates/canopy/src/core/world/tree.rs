@@ -839,7 +839,8 @@ impl Core {
             .find(|child| !seen.contains(*child))
         {
             return Err(Error::Invalid(format!(
-                "set children omits child {omitted:?} of {parent:?}; detach or remove it first"
+                "set children omits the child {}; detach or remove it first",
+                self.node_path_label(*omitted)
             )));
         }
 

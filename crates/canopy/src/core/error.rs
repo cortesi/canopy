@@ -245,11 +245,11 @@ pub enum Error {
     #[error("internal: {0}")]
     Internal(String),
     /// Re-entrant widget borrow attempt.
-    #[error("re-entrant widget borrow: {0:?}")]
+    #[error("re-entrant widget borrow")]
     ReentrantWidgetBorrow(NodeId),
     /// A removal or replacement reached a widget whose callback is running.
     #[error(
-        "{0:?} is running a callback, so it cannot be removed or replaced now: \
+        "the widget is running a callback, so it cannot be removed or replaced now: \
          a handler ends its own subtree with Context::remove_after_dispatch, and \
          a widget notifies its host with Context::post"
     )]
@@ -259,7 +259,7 @@ pub enum Error {
     #[error("the modal is closing: open it again after the dispatch that closes it")]
     ModalClosing,
     /// Node-bound widget operation failure with its original source.
-    #[error("{kind} {operation} for node {node:?} at {path}: {source}")]
+    #[error("{kind} {operation} at {path}: {source}")]
     NodeOperation {
         /// Operation phase.
         kind: NodeOperationKind,
@@ -283,7 +283,7 @@ pub enum Error {
     #[error("not found: {0}")]
     NotFound(String),
     /// A live node stores a different widget type than requested.
-    #[error("node {node:?} does not store {expected}")]
+    #[error("node does not store {expected}")]
     NodeTypeMismatch {
         /// Node whose widget type was checked.
         node: NodeId,
@@ -297,7 +297,7 @@ pub enum Error {
     #[error("duplicate child key: {0}")]
     DuplicateSlot(String),
     /// Duplicate child under the same parent.
-    #[error("duplicate child {child:?} under parent {parent:?}")]
+    #[error("duplicate child under one parent")]
     DuplicateChild {
         /// Parent node.
         parent: NodeId,
@@ -305,10 +305,10 @@ pub enum Error {
         child: NodeId,
     },
     /// Child is already attached to a parent.
-    #[error("already attached: {0:?}")]
+    #[error("node is already attached")]
     AlreadyAttached(NodeId),
     /// Attaching would create a parent/child cycle.
-    #[error("would create cycle: parent {parent:?}, child {child:?}")]
+    #[error("attaching the node would create a cycle")]
     WouldCreateCycle {
         /// Parent node involved in the cycle.
         parent: NodeId,
@@ -339,7 +339,7 @@ pub enum Error {
     Parse(#[from] ParseError),
 
     /// Script execution failure with stable host category fields.
-    #[error("script run error: {message}")]
+    #[error("{message}")]
     ScriptStructured {
         /// Stable script-visible category.
         kind: ScriptErrorKind,
@@ -347,7 +347,9 @@ pub enum Error {
         command: Option<String>,
         /// Owner name when the error came from node-target resolution.
         owner: Option<String>,
-        /// Human-readable error message.
+        /// What failed. The failure of a script that ran starts with its
+        /// place, as `source:line: reason`, and the traceback follows on the
+        /// next lines.
         message: String,
     },
 
@@ -366,10 +368,10 @@ pub enum Error {
     },
 
     /// Node not found in the arena.
-    #[error("node not found: {0:?}")]
+    #[error("node not found")]
     NodeNotFound(NodeId),
     /// Node exists but is not attached to the root tree.
-    #[error("node is detached: {0:?}")]
+    #[error("node is detached")]
     NodeDetached(NodeId),
     /// An application's own failure, returned unwrapped from app code.
     ///
@@ -779,6 +781,31 @@ mod tests {
             assert_eq!(failed().message(), failed().to_string());
             let nested = command(failed());
             assert_eq!(nested.message(), failed().to_string(), "{nested}");
+        }
+    }
+
+    #[test]
+    fn a_text_names_no_node_by_its_id() {
+        let node = testing_node_id();
+        let commands = [
+            CommandError::InvalidNode { id: node },
+            CommandError::WrongOwner {
+                id: "list::select".into(),
+                node,
+                expected: "list".into(),
+            },
+            CommandError::UnregisteredType {
+                id: "list::select".into(),
+                node,
+                owner: "list".into(),
+            },
+        ];
+        let errors = classified().into_iter().map(|(error, _)| error);
+        for error in errors.chain(commands.map(Error::Command)) {
+            let error = operation(NodeOperationKind::Access, error);
+            assert!(!error.to_string().contains("NodeId"), "{error}");
+            // The typed error still has the node.
+            assert!(format!("{error:?}").contains("NodeId"), "{error:?}");
         }
     }
 

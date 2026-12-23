@@ -499,7 +499,7 @@ mod tests {
         );
         let notice = log.entries().last().expect("an entry");
         assert!(
-            notice.message.starts_with("widget access test for node"),
+            notice.message.starts_with("widget access test at /root: "),
             "{}",
             notice.message
         );

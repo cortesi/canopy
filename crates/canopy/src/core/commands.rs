@@ -1544,14 +1544,14 @@ pub enum CommandError {
     },
 
     /// A node handle no longer points at a live node.
-    #[error("node handle is no longer valid: {id:?}")]
+    #[error("the node handle is no longer valid")]
     InvalidNode {
         /// Stale node id.
         id: NodeId,
     },
 
     /// An exact target does not own the requested node command.
-    #[error("node {node:?} does not own command {id} (expected owner {expected})")]
+    #[error("the target node does not own command {id} (expected owner {expected})")]
     WrongOwner {
         /// Requested command identifier.
         id: String,
@@ -1564,7 +1564,7 @@ pub enum CommandError {
     /// A node has the name of the command's owner, but the application did not
     /// register the commands of its widget type.
     #[error(
-        "node {node:?} is called `{owner}`, but its widget type registered no commands, so it \
+        "the target node is called `{owner}`, but its widget type registered no commands, so it \
          does not take {id}; `Setup::add_commands` registers a type"
     )]
     UnregisteredType {

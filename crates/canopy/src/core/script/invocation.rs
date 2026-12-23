@@ -79,7 +79,7 @@ pub struct ScriptInvocation {
     origin: NodeId,
     /// Incarnation of the origin's widget when the script last ran.
     origin_incarnation: u64,
-    /// Error context retained across polls.
+    /// What an error calls the script when it has no place in it to name.
     label: String,
     /// Options retain their print-quota state across VM segments.
     options: CallOptions,
@@ -229,7 +229,7 @@ impl LuauHost {
     ) -> Result<ScriptInvocation> {
         let active = self.begin_active_eval()?;
         let root = self.loaded_root(script)?;
-        let label = format!("script {script} on node {origin:?}");
+        let label = self.state.borrow().scripts.label(script);
         let handle = self
             .runtime_mut("script VM re-entered without a live scope")?
             .create_root_invocation(&root)

@@ -1181,6 +1181,7 @@ fn set_children_rejects_omitted_children() -> Result<()> {
         .set_children(parent, vec![second])
         .expect_err("an omitted child is rejected");
     assert!(matches!(err, Error::Invalid(_)));
+    assert!(!err.to_string().contains("NodeId"), "{err}");
     assert_eq!(core.nodes[parent].children, vec![first, second]);
     assert_eq!(core.nodes[first].parent, Some(parent));
 

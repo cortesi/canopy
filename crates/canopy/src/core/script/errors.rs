@@ -150,6 +150,7 @@ impl From<&commands::CommandError> for CanopyErrorPayload {
             | commands::CommandError::UnregisteredType { id, owner, .. } => {
                 payload.with_command(id.clone()).with_owner(owner.clone())
             }
+            commands::CommandError::InvalidNode { id } => payload.with_owner(format!("{id:?}")),
             commands::CommandError::WrongOwner { id, expected, .. } => payload
                 .with_command(id.clone())
                 .with_owner(expected.clone()),
@@ -183,9 +184,9 @@ impl CanopyErrorPayload {
         self
     }
 
-    /// Convert this host payload into a core error while preserving traceback
-    /// context.
-    fn to_canopy_error(&self, label: &str, traceback: Option<&str>) -> error::Error {
+    /// Convert this host payload into a core error with `message`, which holds
+    /// the text of the payload.
+    fn to_canopy_error(&self, message: String) -> error::Error {
         if let Some(timeout_ms) = self.timeout_ms {
             return error::Error::ScriptTimeout {
                 timeout_ms,
@@ -196,23 +197,57 @@ impl CanopyErrorPayload {
             kind: self.kind,
             command: self.command.clone(),
             owner: self.owner.clone(),
-            message: labelled_failure(label, &self.message, traceback),
+            message,
         }
     }
 }
 
-/// Render one `{label} failed: {message}` line, appending a traceback when one
-/// was captured.
-fn labelled_failure(label: &str, message: &str, traceback: Option<&str>) -> String {
-    match traceback {
-        Some(traceback) => format!("{label} failed: {message}\n{traceback}"),
+/// Return the text of a failure: `source:line: message`, and below it the
+/// traceback.
+///
+/// The place is that of the innermost frame with a line. Luau puts one in front
+/// of a text itself, for a fault of the script and for `error("text")`, which
+/// can name the place of a caller, so a text that starts with a place in the
+/// source of a frame stays as it is. A failure without a frame says which
+/// `label` failed.
+fn failure_text(error: &impl VmErrorInfo, label: &str, message: &str) -> String {
+    let frames = error.frames();
+    let place = frames
+        .iter()
+        .find_map(|frame| Some((frame.chunk_name(), frame.line?)));
+    let mut text = match place {
+        Some(_)
+            if frames
+                .iter()
+                .any(|frame| starts_in(message, frame.chunk_name())) =>
+        {
+            message.to_string()
+        }
+        Some((source, line)) => format!("{source}:{line}: {message}"),
         None => format!("{label} failed: {message}"),
+    };
+    if let Some(traceback) = error.traceback() {
+        text.push('\n');
+        text.push_str(traceback);
     }
+    text
+}
+
+/// Return whether `text` starts with a place in `source`, such as
+/// `init.luau:6:`.
+fn starts_in(text: &str, source: &str) -> bool {
+    let after = text
+        .strip_prefix(source)
+        .and_then(|rest| rest.strip_prefix(':'));
+    after
+        .and_then(|rest| rest.split_once(':'))
+        .is_some_and(|(line, _)| line.parse::<u32>().is_ok())
 }
 
 /// Convert any VM error surface into a canopy error.
 ///
 /// Timeouts win, then a structured canopy payload, then the caller's message.
+/// `label` names what ran, for a failure that has no place in a script.
 fn vm_error_to_canopy<E: VmErrorInfo>(
     error: &E,
     label: &str,
@@ -223,9 +258,9 @@ fn vm_error_to_canopy<E: VmErrorInfo>(
         return timeout_error;
     }
     if let Some(payload) = error.payload_ref::<CanopyErrorPayload>() {
-        return payload.to_canopy_error(label, error.traceback());
+        return payload.to_canopy_error(failure_text(error, label, &payload.message));
     }
-    error::Error::script(labelled_failure(label, &message(), error.traceback()))
+    error::Error::script(failure_text(error, label, &message()))
 }
 
 /// Convert a caught script error into a canopy error.
@@ -350,10 +385,28 @@ mod tests {
     }
 
     #[test]
+    fn a_text_starts_in_a_source_only_with_a_line_of_it() {
+        for (text, starts) in [
+            ("a.luau:6: boom", true),
+            ("a.luau:6: b.luau:7: boom", true),
+            ("a.luau: boom", false),
+            ("a.luau:six: boom", false),
+            ("b.luau:6: boom", false),
+            ("a.luau:6", false),
+        ] {
+            assert_eq!(starts_in(text, "a.luau"), starts, "{text}");
+        }
+    }
+
+    #[test]
     fn payloads_keep_command_and_owner_context() {
         let node = testing_node_id();
         let detached = CanopyErrorPayload::from(&error::Error::NodeDetached(node));
         assert_eq!(detached.owner, Some(format!("{node:?}")));
+        let stale = CanopyErrorPayload::from(&error::Error::Command(CommandError::InvalidNode {
+            id: node,
+        }));
+        assert_eq!(stale.owner, detached.owner);
         let missing = CanopyErrorPayload::from(&error::Error::Command(CommandError::NoTarget {
             id: "list::select".into(),
             owner: "list".into(),

@@ -87,6 +87,9 @@ use value::*;
 /// One runtime bridge for synchronous script and headless driver entry points.
 static BLOCKING_RUNTIME: BlockingRuntime = BlockingRuntime::new("canopy-script");
 
+/// What an error calls a stored closure when it has no place in it to name.
+const FUNCTION_LABEL: &str = "a function of a script";
+
 /// Drive a borrowed future only where blocking is supported by the caller.
 pub(crate) fn block_on<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
     BLOCKING_RUNTIME.block_on(future).map_err(|error| match error {
@@ -329,6 +332,14 @@ impl ScriptCache {
     fn clear_roots(&mut self) {
         for script in self.scripts.values_mut() {
             script.load = ScriptLoad::Source;
+        }
+    }
+
+    /// Return what an error calls a script when it has no place in it to name.
+    fn label(&self, id: ScriptId) -> String {
+        match self.scripts.get(&id) {
+            Some(script) => format!("the script `{}`", script.runtime_source.id()),
+            None => "a script".to_string(),
         }
     }
 
@@ -1133,9 +1144,8 @@ impl LuauHost {
                 "script {sid} is not loaded for reentrant execution"
             ))
         })?;
-        let node_id = node_id.into();
-        let label = format!("script {sid} on node {node_id:?}");
-        self.run_target_in_scope(scope, node_id, &CallTarget::Root(root), &label)
+        let label = self.state.borrow().scripts.label(sid);
+        self.run_target_in_scope(scope, node_id.into(), &CallTarget::Root(root), &label)
     }
 
     /// Borrow the finalized retained runtime, reporting `busy` when a scope is
@@ -1235,8 +1245,7 @@ impl LuauHost {
         id: LuauFunctionId,
     ) -> Result<()> {
         let target = self.function_target(id)?;
-        let label = format!("Luau binding on node {node_id:?}");
-        self.run_target(canopy, node_id, target, &label)
+        self.run_target(canopy, node_id, target, FUNCTION_LABEL)
     }
 
     /// Execute a stored Luau closure inside an existing live scope.
@@ -1247,8 +1256,7 @@ impl LuauHost {
         id: LuauFunctionId,
     ) -> Result<()> {
         let target = self.function_target(id)?;
-        let label = format!("Luau binding on node {node_id:?}");
-        self.run_target_in_scope(scope, node_id, &CallTarget::Stored(target), &label)
+        self.run_target_in_scope(scope, node_id, &CallTarget::Stored(target), FUNCTION_LABEL)
     }
 }
 

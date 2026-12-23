@@ -1183,7 +1183,7 @@ impl From<&runtime::FrameSnapshot> for FrameSnapshot {
 /// Return the `NodeInfo` record of a live node.
 pub(super) fn node_info(canopy: &Canopy, node_id: NodeId) -> Result<ArgValue> {
     let Some(node) = canopy.core.nodes.get(node_id) else {
-        return Err(error::Error::NotFound(format!("node {node_id:?}")));
+        return Err(error::Error::NodeNotFound(node_id));
     };
     let root_ctx = CoreViewContext::new(&canopy.core, canopy.core.root);
     let visible = |rect: geom::RectI32| (rect.w > 0 && rect.h > 0).then(|| Rect::from(rect));

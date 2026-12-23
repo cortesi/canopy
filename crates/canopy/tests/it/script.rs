@@ -1450,6 +1450,53 @@ mod tests {
         Ok((canopy, prepared.map_err(Error::from)))
     }
 
+    #[test]
+    fn a_failure_of_a_users_script_starts_with_its_place_and_its_reason() -> Result<()> {
+        // Each body runs on line 4 of the configuration.
+        for (body, reason) in [
+            (r#"error("no such theme")"#, "no such theme"),
+            // The place of the caller counts, and an error can have none.
+            (r#"error("no such theme", 0)"#, "no such theme"),
+            (r#"helper()"#, "helped"),
+            (
+                "local none: any = nil; none.x = 1",
+                "attempt to index nil with 'x'",
+            ),
+            (
+                "(command.api_leaf.set :: any)(true)",
+                "type mismatch for parameter `value`: expected i32, got Bool",
+            ),
+            (
+                r#"canopy.apply_fixture("none")"#,
+                "not found: fixture `none`",
+            ),
+            (r#"canopy.on_start(function() error("late") end)"#, "late"),
+            (
+                r#"canopy.on_start(function() canopy.apply_fixture("none") end)"#,
+                "not found: fixture `none`",
+            ),
+        ] {
+            let init = format!(
+                "function helper()\n    error(\"helped\", 2)\nend\nfunction setup() {body} end"
+            );
+            let (mut canopy, prepared) = configured(DEFAULTS, &init)?;
+            // The functions of `on_start` wait for a screen.
+            canopy.set_screen_size(Size::new(20, 5))?;
+            let started = prepared.and_then(|()| Ok(canopy.turn(TurnInput::Prepare)?));
+            let Err(error) = started else {
+                panic!("{body}: the configuration fails");
+            };
+            let error = error.to_string();
+            let (place, text) = error
+                .split_once("init.luau:4: ")
+                .unwrap_or_else(|| panic!("{body}: {error}"));
+            assert!(Path::new(place).is_absolute(), "{body}: {error}");
+            assert!(text.starts_with(reason), "{body}: {error}");
+            assert!(!error.contains("NodeId("), "{body}: {error}");
+        }
+        Ok(())
+    }
+
     /// Return the input and the description of each binding, in one text.
     fn bound_keys(canopy: &mut Canopy) -> Result<ArgValue> {
         canopy.eval_script(
