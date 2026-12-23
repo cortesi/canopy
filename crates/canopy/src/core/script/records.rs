@@ -176,6 +176,11 @@ fn disabled_reason(status: &commands::CommandStatus) -> Option<String> {
 
 // The default is a command that no widget type registers.
 /// Whether a command has a node, may run on it, and has the input it needs.
+///
+/// The search for the node starts where the call would start it. For
+/// `canopy.commands` that is its target, or the script origin without one. For
+/// a binding it is the target that the bound call names, or else the node of
+/// the focus route at which the binding wins.
 #[derive(Default, ScriptRecord)]
 pub(super) struct CommandStatusInfo {
     /// True when a node takes the command.
