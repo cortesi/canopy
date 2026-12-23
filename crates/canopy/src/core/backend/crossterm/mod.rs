@@ -5,7 +5,7 @@ mod input;
 mod output;
 mod session;
 
-use std::io;
+use std::io::{self, Write};
 
 use crossterm::{event as cevent, terminal};
 use tokio::runtime::Builder;
@@ -107,26 +107,37 @@ fn translate_result<T>(e: io::Result<T>) -> Result<T> {
     e.map_err(error::Error::TerminalIo)
 }
 
-/// Restore the terminal, then print a heading and a node tree dump to stderr.
-fn stop_and_dump(session: &mut TerminalSession, core: &Core, heading: &str) {
+/// Restore the terminal, then write a heading and a node tree dump to `out`.
+///
+/// The order matters: what a program writes before the restore goes to the
+/// alternate screen, and is lost with it.
+fn stop_and_dump(
+    session: &mut TerminalSession,
+    core: &Core,
+    heading: &str,
+    out: &mut impl Write,
+) -> io::Result<()> {
     if let Err(error) = session.stop() {
-        eprintln!("terminal restore failed: {error}");
+        writeln!(out, "terminal restore failed: {error}")?;
     }
-    eprintln!("{heading}");
+    writeln!(out, "{heading}")?;
     match dump(core) {
-        Ok(dump_str) => eprintln!("{dump_str}"),
-        Err(dump_err) => eprintln!("Failed to dump node tree: {dump_err}"),
+        Ok(tree) => writeln!(out, "{tree}"),
+        Err(error) => writeln!(out, "Failed to dump node tree: {error}"),
     }
 }
 
-/// Handle a render error by restoring the terminal and dumping the node tree.
+/// Handle a render error by restoring the terminal, and writing the error and
+/// the node tree to `out`.
 fn handle_render_error(
     error: error::Error,
     core: &Core,
     session: &mut TerminalSession,
+    out: &mut impl Write,
 ) -> error::Error {
-    eprintln!("Render error: {error}");
-    stop_and_dump(session, core, "\nNode tree dump:");
+    let heading = format!("Render error: {error}\n\nNode tree dump:");
+    // The error of the frame counts more than a failure to report it.
+    drop(stop_and_dump(session, core, &heading, out));
     error
 }
 
@@ -169,11 +180,13 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
         work = rest;
         if let Some(code) = exit {
             if options.interrupt_dump {
-                stop_and_dump(
+                // The exit stands although the report of the tree fails.
+                drop(stop_and_dump(
                     &mut session,
                     &cnpy.core,
                     "\nTerminal interrupt - Node tree dump:",
-                );
+                    &mut io::stderr(),
+                ));
             }
             return Ok(code);
         }
@@ -187,8 +200,9 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
             return Ok(code);
         }
         if outcome.frame.is_some() || outcome.motion {
-            cnpy.emit_frame(&mut be)
-                .map_err(|error| handle_render_error(error, &cnpy.core, &mut session))?;
+            cnpy.emit_frame(&mut be).map_err(|error| {
+                handle_render_error(error, &cnpy.core, &mut session, &mut io::stderr())
+            })?;
         }
         // An APC string follows the frame of its turn, so a terminal that
         // reads it has read that frame.
@@ -203,7 +217,7 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use std::sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     };
 
@@ -298,6 +312,45 @@ mod tests {
             self.0.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
+    }
+
+    /// The bytes of a terminal, shared by the session and what writes to it.
+    #[derive(Clone, Debug, Default)]
+    struct Transcript(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Transcript {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl BackendControl for Transcript {
+        fn start(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn stop(&mut self) -> Result<()> {
+            translate_result(self.write_all(b"[restored]"))
+        }
+    }
+
+    #[test]
+    fn a_render_error_is_written_after_the_terminal_restores() -> Result<()> {
+        let mut out = Transcript::default();
+        let mut session = TerminalSession::new(Box::new(out.clone()))?;
+        let canopy = CanopyBuilder::new().build()?;
+        let failure = error::Error::Invalid("no frame".into());
+        let failure = handle_render_error(failure, &canopy.core, &mut session, &mut out);
+        assert_eq!(failure.to_string(), "invalid: no frame");
+        let written = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+        assert!(
+            written
+                .starts_with("[restored]Render error: invalid: no frame\n\nNode tree dump:\nroot "),
+            "{written}"
+        );
+        Ok(())
     }
 
     #[test]
