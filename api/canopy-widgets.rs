@@ -1888,7 +1888,9 @@ impl Editor {
     pub fn set_cursor(&mut self, ctx: &mut dyn Context, position: TextPosition);
 
     /// Install already prepared highlighting without a whole-source render
-    /// scan.
+    /// scan. Each entry holds the spans of one line of the present text. They
+    /// stay as they are through an edit, so a host that changes the text
+    /// installs the spans of the new one.
     pub fn set_highlight_spans(&mut self, lines: Vec<Vec<HighlightSpan>>);
 
     /// Install a syntax highlighter.
@@ -2346,9 +2348,9 @@ impl Input {
 
     /// Replace the input value.
     ///
-    /// The cursor goes to the end of the new value, where typing continues.
-    /// An error clears, also when the value stays the same. This is not an
-    /// edit, so the owner gets no change.
+    /// The cursor goes to the end of the new value, where typing continues,
+    /// and stays when the value is the same. An error clears either way. This
+    /// is not an edit, so the owner gets no change.
     pub fn set_value(&mut self, value: impl Into<String>);
 
     /// Return the raw input value without padding.

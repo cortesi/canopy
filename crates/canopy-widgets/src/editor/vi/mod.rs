@@ -1184,8 +1184,9 @@ impl Editor {
 
     /// Apply a repeatable edit using normal-mode key semantics.
     ///
-    /// Returns whether the edit changed the buffer and should therefore be
-    /// recorded as the last edit.
+    /// Returns whether the edit had something to act on, and so becomes the
+    /// last edit. A deletion to the end of the line and an edit of a selection
+    /// always do.
     fn apply_edit(&mut self, edit: &RepeatableEdit, ctx: &dyn Context) -> bool {
         match edit {
             RepeatableEdit::Insert { entry, keys } => {
@@ -1250,7 +1251,7 @@ impl Editor {
 
     /// Apply an edit and record it as the last repeatable edit.
     ///
-    /// Returns whether the edit changed the buffer.
+    /// Returns what [`Self::apply_edit`] returns.
     fn record_and_apply(&mut self, edit: RepeatableEdit, ctx: &dyn Context) -> bool {
         let applied = self.apply_edit(&edit, ctx);
         if applied {

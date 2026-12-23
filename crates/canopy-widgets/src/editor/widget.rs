@@ -173,8 +173,8 @@ struct RenderLineContext<'a, 'b> {
     origin: Point,
     /// Width of the line-number gutter.
     gutter_width: u32,
-    /// Cell styles for plain text, selection, the current search match, and
-    /// other matches. The effect stack is constant for one widget render,
+    /// Cell styles for plain text, the selection, the search matches, and the
+    /// marks of the host. The effect stack is constant for one widget render,
     /// so these resolve once per frame.
     styles: CellStyles,
     /// The logical line the last display row drew, which the line's other
@@ -220,7 +220,7 @@ impl LineText {
     }
 }
 
-/// The four effect-applied cell styles a display line draws with.
+/// The cell styles a display line draws with, with the effects applied.
 struct CellStyles {
     /// Style for unhighlighted text.
     text: Style,
@@ -544,7 +544,9 @@ impl Editor {
     }
 
     /// Install already prepared highlighting without a whole-source render
-    /// scan.
+    /// scan. Each entry holds the spans of one line of the present text. They
+    /// stay as they are through an edit, so a host that changes the text
+    /// installs the spans of the new one.
     pub fn set_highlight_spans(&mut self, lines: Vec<Vec<HighlightSpan>>) {
         self.highlighter = Some(Box::new(PreparedSpans(lines)));
         self.highlight_cache.clear();

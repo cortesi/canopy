@@ -1,5 +1,5 @@
 //! Operator-pending commands (`d`, `c`, `y`, `>`, `<`), WORD/paragraph/find
-//! motions, quote/block text objects, visual selection Parity, and standalone
+//! motions, quote/block text objects, visual selection parity, and standalone
 //! normal edits (`r`, `X`, `s`, `S`, `J`, `~`).
 
 use super::{

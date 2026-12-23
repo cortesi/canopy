@@ -452,9 +452,9 @@ impl Input {
 
     /// Replace the input value.
     ///
-    /// The cursor goes to the end of the new value, where typing continues.
-    /// An error clears, also when the value stays the same. This is not an
-    /// edit, so the owner gets no change.
+    /// The cursor goes to the end of the new value, where typing continues,
+    /// and stays when the value is the same. An error clears either way. This
+    /// is not an edit, so the owner gets no change.
     pub fn set_value(&mut self, value: impl Into<String>) {
         self.error = None;
         let value = value.into();
