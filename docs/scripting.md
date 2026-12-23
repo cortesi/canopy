@@ -379,7 +379,9 @@ the focus:
 
 - First come the commands that a key runs, also inside a menu and also with
   `show_in_help = false`. Such a row shows the chain of keys and the words of
-  help. A binding that runs a function is not listed.
+  help. Keys that run one command on one node with the same words share a row,
+  such as `n, space`, which runs the call of the first key. A binding that runs
+  a function is not listed.
 - Then come the other commands that have a `label`, need no argument, and return
   nothing, by `group` and `label`. A command without a label shows only while a
   key runs it.

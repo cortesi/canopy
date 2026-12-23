@@ -38,13 +38,15 @@ const TITLE: &str = "Commands";
 const MAX_WIDTH: u32 = 72;
 /// Most rows that show at once.
 const MAX_ROWS: u32 = 16;
+/// What separates the keys that share a row, as in help.
+const KEY_SEPARATOR: &str = ", ";
 /// What the list shows when no command matches the query.
 const NO_MATCH: &str = "no commands match";
 
 /// One command of the palette.
 #[derive(Clone, Debug)]
 pub struct PaletteCommand {
-    /// What the row shows: the key chain, the words, and the group.
+    /// What the row shows: the key chains, the words, and the group.
     row: MenuRow,
     /// What a query searches: the words and the group.
     haystack: String,
@@ -54,7 +56,7 @@ pub struct PaletteCommand {
 
 impl PaletteCommand {
     /// Return the command that `call` runs on `target`, under `words`. `keys`
-    /// is the key chain that runs it, or empty.
+    /// is the key chains of the row, or empty.
     fn new(
         spec: &CommandSpec,
         call: CommandCall,
@@ -76,11 +78,14 @@ impl PaletteCommand {
 /// one, except `palette`, the command that opens the palette.
 ///
 /// First are the commands that a key runs, also through a menu, in the order
-/// and the words of help. The same call on the same node is one row: that of
-/// the first binding that help lists, or else of the first. Then come the other
-/// commands with a label that need no argument and return nothing, by group and
-/// label. A command that no key runs and that has no label is for scripts, so
-/// that a widget offers nothing that its author did not name for a person.
+/// and the words of help. The bindings that run one command on one node with
+/// the same words are one row, as in help: it shows each of their keys, and
+/// runs the call of the first one. The same call with other words has no row
+/// of its own. A binding that help lists goes before one that it hides, and
+/// shows without the keys of a hidden one. Then come the other commands with a
+/// label that need no argument and return nothing, by group and label. A
+/// command that no key runs and that has no label is for scripts, so that a
+/// widget offers nothing that its author did not name for a person.
 ///
 /// Neither part has a hidden command, or one that needs the event that ran it,
 /// because the event in the palette is another one.
@@ -94,26 +99,36 @@ pub fn commands(context: &dyn Context, palette: CommandId) -> Result<Vec<Palette
     let tree = HelpTree::capture(context, context.focused_node())?;
     let entries = entries(&tree);
     let mut calls = Calls::default();
-    let mut bound = Vec::new();
+    let mut bound: Vec<Bound> = Vec::new();
     for listed in [true, false] {
         for (order, entry) in entries.iter().enumerate() {
-            if let Some(command) = &entry.command
-                && entry.listed == listed
-                && offered(command.spec)
-                && calls.add(&command.call, command.target)
-            {
-                let command = PaletteCommand::new(
-                    command.spec,
-                    command.call.clone(),
-                    command.target,
-                    entry.chain_label(),
-                    entry.haystack(),
-                );
-                bound.push((order, command));
+            let Some(command) = &entry.command else {
+                continue;
+            };
+            if entry.listed != listed || !offered(command.spec) {
+                continue;
+            }
+            let words = entry.haystack();
+            let shared = bound.iter_mut().find(|row| {
+                row.spec.id == command.spec.id && row.target == command.target && row.words == words
+            });
+            match shared {
+                Some(row) if row.listed == listed => row.keys.push(entry.chain_label()),
+                Some(_) => {}
+                None if calls.add(&command.call, command.target) => bound.push(Bound {
+                    order,
+                    listed,
+                    keys: vec![entry.chain_label()],
+                    words,
+                    spec: command.spec,
+                    call: command.call.clone(),
+                    target: command.target,
+                }),
+                None => {}
             }
         }
     }
-    bound.sort_by_key(|(order, _)| *order);
+    bound.sort_by_key(|row| row.order);
 
     let mut unbound = Vec::new();
     for command in context.command_availability(CommandTarget::From(tree.focus()))? {
@@ -136,7 +151,10 @@ pub fn commands(context: &dyn Context, palette: CommandId) -> Result<Vec<Palette
     }
     unbound.sort_by_key(|(spec, label, ..)| (spec.group, *label, spec.id.0));
 
-    let bound = bound.into_iter().map(|(_, command)| command);
+    let bound = bound.into_iter().map(|row| {
+        let keys = row.keys.join(KEY_SEPARATOR);
+        PaletteCommand::new(row.spec, row.call, row.target, keys, row.words)
+    });
     let unbound = unbound.into_iter().map(|(spec, label, call, target)| {
         PaletteCommand::new(spec, call, target, String::new(), label.into())
     });
@@ -166,6 +184,24 @@ fn rank(query: &str, commands: &[PaletteCommand]) -> Vec<usize> {
     }
     found.sort_unstable();
     found.into_iter().map(|(.., index)| index).collect()
+}
+
+/// A row of the palette for the bindings that share it.
+struct Bound {
+    /// Place of the first binding in the order of help.
+    order: usize,
+    /// Whether help lists the bindings.
+    listed: bool,
+    /// The key chain of each binding, in the order of help.
+    keys: Vec<String>,
+    /// The words of help.
+    words: String,
+    /// The command that the bindings run.
+    spec: &'static CommandSpec,
+    /// The call of the first binding.
+    call: CommandCall,
+    /// The node that takes the call.
+    target: NodeId,
 }
 
 /// The calls that have a row, by command and target.
@@ -1059,6 +1095,40 @@ mod tests {
         assert_eq!(keys("Sell"), ["s"], "{rows:?}");
         assert_eq!(keys("Sort by year"), ["y"], "{rows:?}");
         assert_eq!(keys("Hidden › Sort by cost"), ["h c"], "{rows:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn keys_that_run_one_command_with_the_same_words_share_a_row() -> Result<()> {
+        // Two keys can name the same action with other arguments, as Left and
+        // Up both go to the previous answer of a question.
+        let mut harness = shop()?;
+        harness.script(
+            r#"
+            canopy.bind({ key = "left", description = "Reorder", action = command.shop.sort("left") })
+            canopy.bind({ key = "up", description = "Reorder", action = command.shop.sort("up") })
+            canopy.bind({ key = "v", description = "Reorder", show_in_help = false, action = command.shop.sort("v") })
+            canopy.bind({ key = "t", description = "Sell one", action = command.shop.sell() })
+            canopy.bind({ key = "u", description = "Sell it", action = command.shop.sell() })
+            canopy.bind({ key = "d", description = "Reorder", action = command.shop.discard() })
+            "#,
+        )?;
+        let rows = offered(&mut harness)?;
+        let keys = |words: &str, group: &str| -> Vec<&str> {
+            rows.iter()
+                .filter(|row| row[1].contains(words) && row[2] == group)
+                .map(|row| row[0].as_str())
+                .collect()
+        };
+        assert_eq!(keys("Sell", "Trade"), ["s, t"], "{rows:?}");
+        // Another command keeps its own row, whatever its words.
+        assert_eq!(keys("Reorder", "Shelf"), ["d", "← , ↑ "], "{rows:?}");
+
+        f1(&mut harness)?;
+        harness.type_text("reorder")?;
+        harness.key(KeyCode::Down)?;
+        harness.key(KeyCode::Enter)?;
+        assert_eq!(ran(&mut harness)?, ["left"], "the row runs its first key");
         Ok(())
     }
 
