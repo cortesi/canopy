@@ -10,10 +10,9 @@ use canopy_widgets::Frame;
 /// Base characters used to generate the test pattern.
 const PATTERN: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
 
-/// Frame-gym bindings that wrap the shared scroll table.
-const FRAMEGYM_PREFIX: &str = r#"
-root.default_bindings()
-
+/// The gym's own binding, for the next node with the focus.
+/// `TEXT_SCROLL_BINDINGS` holds the rest.
+const FRAMEGYM_BINDINGS: &str = r#"
 canopy.bind({ key = "Tab", path = "frame_gym", description = "Next focus", action = command.root.focus("next") })
 "#;
 
@@ -135,6 +134,6 @@ impl Widget for FrameGym {
 #[must_use]
 pub fn binding_setup(builder: CanopyBuilder) -> CanopyBuilder {
     builder
-        .script("frame-prefix", FRAMEGYM_PREFIX)
+        .script("frame", FRAMEGYM_BINDINGS)
         .script("frame-scroll", crate::TEXT_SCROLL_BINDINGS)
 }
