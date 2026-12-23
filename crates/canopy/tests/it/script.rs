@@ -1457,6 +1457,7 @@ mod tests {
             (r#"error("no such theme")"#, "no such theme"),
             // The place of the caller counts, and an error can have none.
             (r#"error("no such theme", 0)"#, "no such theme"),
+            ("error({ code = 1 })", "{ code = 1 }"),
             (r#"helper()"#, "helped"),
             (
                 "local none: any = nil; none.x = 1",
@@ -1471,6 +1472,10 @@ mod tests {
                 "not found: fixture `none`",
             ),
             (r#"canopy.on_start(function() error("late") end)"#, "late"),
+            (
+                "canopy.on_start(function() error({ code = 1 }) end)",
+                "{ code = 1 }",
+            ),
             (
                 r#"canopy.on_start(function() canopy.apply_fixture("none") end)"#,
                 "not found: fixture `none`",

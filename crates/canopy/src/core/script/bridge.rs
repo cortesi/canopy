@@ -169,7 +169,7 @@ impl fmt::Display for ScriptCommandCall {
 }
 
 /// Render one command argument as Luau-like source text.
-fn arg_value_text(value: &commands::ArgValue) -> String {
+pub(super) fn arg_value_text(value: &commands::ArgValue) -> String {
     match value {
         commands::ArgValue::Null => "nil".to_string(),
         commands::ArgValue::Bool(value) => value.to_string(),

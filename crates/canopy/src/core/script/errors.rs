@@ -8,13 +8,18 @@ use ruau::{
     surface::PrepareGraphError,
     vm::{
         ExecError, MarshaledScriptError, RuntimeError, RuntimeErrorKind, Scope, ScriptError,
-        ScriptErrorField, VmErrorInfo,
+        ScriptErrorField, ValueSnapshot, VmErrorInfo,
     },
 };
 
 use super::{
-    ScriptCheckDiagnostic, ScriptCheckResult, commands, error, module_diagnostic_to_script,
+    ScriptCheckDiagnostic, ScriptCheckResult, arg_value_text, commands, error,
+    marshaled_to_arg_value, module_diagnostic_to_script,
 };
+use crate::core::text;
+
+/// The widest text of a table that a script throws, in columns.
+const MAX_THROWN_WIDTH: usize = 200;
 
 /// Convert a Ruau compile error to Canopy's parse error shape.
 pub(super) fn compile_error_to_canopy(err: &CompileError) -> error::Error {
@@ -263,13 +268,32 @@ fn vm_error_to_canopy<E: VmErrorInfo>(
     error::Error::script(failure_text(error, label, &message()))
 }
 
+/// Return the text of a value that a script threw.
+///
+/// A table shows its fields as script text, up to [`MAX_THROWN_WIDTH`]. A table
+/// that is empty, or that holds a value without such a text, such as a
+/// function, shows as `table`.
+fn thrown_text(value: &ValueSnapshot) -> String {
+    let has_fields = value.as_table().is_ok_and(|fields| !fields.is_empty());
+    let fields = has_fields.then(|| marshaled_to_arg_value(value).ok());
+    fields.flatten().map_or_else(
+        || value.display_lua(),
+        |fields| text::truncate_end(&arg_value_text(&fields), MAX_THROWN_WIDTH).into_owned(),
+    )
+}
+
 /// Convert a caught script error into a canopy error.
 pub(super) fn script_error_to_canopy<'s>(
     scope: &Scope<'s>,
     error: &ScriptError<'s>,
     label: &str,
 ) -> error::Error {
-    vm_error_to_canopy(error, label, None, || error.value().display(scope))
+    vm_error_to_canopy(error, label, None, || {
+        scope.marshal(error.value()).map_or_else(
+            |_| error.value().display(scope),
+            |value| thrown_text(&value),
+        )
+    })
 }
 
 /// Convert a fatal VM error into a canopy error.
@@ -321,7 +345,7 @@ fn marshaled_script_error_to_canopy(
     label: &str,
     timeout: Option<Duration>,
 ) -> error::Error {
-    vm_error_to_canopy(error, label, timeout, || error.value().display_lua())
+    vm_error_to_canopy(error, label, timeout, || thrown_text(error.value()))
 }
 
 /// Build the cooperative-timeout error for a run that stopped early.

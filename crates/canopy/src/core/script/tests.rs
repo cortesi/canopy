@@ -1027,6 +1027,39 @@ fn truntime_error_returns_script_error() -> Result<()> {
 }
 
 #[test]
+fn a_thrown_table_reports_its_fields() -> Result<()> {
+    run_ttree(|c, _, _| {
+        let long = "x".repeat(2_000);
+        for (thrown, text) in [
+            ("{ code = 1 }", "{ code = 1 }"),
+            (
+                "{ path = { \"a\", \"b\" }, lines = \"one\\ntwo\" }",
+                r#"{ lines = "one\ntwo", path = { "a", "b" } }"#,
+            ),
+            // A function has no text of its own.
+            ("{ run = print }", "table"),
+        ] {
+            let error = c
+                .eval_script(&format!("error({thrown})"))
+                .expect_err(thrown)
+                .to_string();
+            assert_eq!(
+                error.lines().next(),
+                Some(format!("canopy:1: {text}").as_str())
+            );
+        }
+        let error = c
+            .eval_script(&format!("error({{ text = \"{long}\" }})"))
+            .expect_err("a long table")
+            .to_string();
+        let line = error.lines().next().unwrap_or_default();
+        assert!(line.starts_with("canopy:1: { text = \"xxx"), "{line}");
+        assert!(line.ends_with('…') && line.len() < 400, "{line}");
+        Ok(())
+    })
+}
+
+#[test]
 fn script_context_stack_pops_after_runtime_error() -> Result<()> {
     run_ttree(|c, _, tree| {
         let scr = c.script.host.compile(r#"error("boom")"#)?;
