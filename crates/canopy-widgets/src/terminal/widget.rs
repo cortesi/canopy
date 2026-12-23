@@ -780,7 +780,8 @@ impl Widget for Terminal {
             && let Err(error) = ctx.copy(text)
         {
             // A failed poll would drop the exit call that this one posts.
-            ctx.notify(NoticePost::warning(format!("copy failed: {error}")))?;
+            let why = error.message();
+            ctx.notify(NoticePost::warning(format!("copy failed: {why}")))?;
         }
         // An exited terminal's last output wakes it rather than a timer, and
         // an unmounted terminal has none to drain.

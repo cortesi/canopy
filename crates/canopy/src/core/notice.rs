@@ -262,11 +262,7 @@ impl NoticeLog {
             source,
             node,
         };
-        self.post(
-            NoticePost::error(error.notice_message()),
-            Some(failure),
-            now,
-        )
+        self.post(NoticePost::error(error.message()), Some(failure), now)
     }
 
     /// End the oldest live toasts until at most [`TOAST_LIMIT`] show.

@@ -108,7 +108,10 @@ impl<G: Clone + PartialEq + 'static> Follower<G> {
                             *failure.borrow_mut() = Some(error);
                             Ok(())
                         }
-                        None => context.notify(NoticePost::error(format!("options: {error}"))),
+                        None => {
+                            let why = error.message();
+                            context.notify(NoticePost::error(format!("options: {why}")))
+                        }
                     }
                 })?;
                 failure.take().map_or(Ok(()), Err)
@@ -311,7 +314,7 @@ mod tests {
         harness.script("shower.hide_elsewhere()").unwrap();
         assert_eq!(
             notices(&harness, NoticeLevel::Error),
-            ["options: invalid: apply failed"]
+            ["options: apply failed"]
         );
         assert_eq!(notices(&harness, NoticeLevel::Info), ["after"]);
         assert!(shower(&mut harness, |shower| shower.hidden));

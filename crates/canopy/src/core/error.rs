@@ -485,19 +485,23 @@ impl Error {
         }
     }
 
-    /// Return the message that a user reads in a notice.
+    /// Return the message alone, as a notice shows it. A host that puts one
+    /// error in the text of another uses this in place of the error's
+    /// `Display`, which starts with a label such as `invalid:` or `internal:`.
     ///
-    /// A refusal and an application's own failure read as they were written,
-    /// without the label of the error and without the command or the widget
-    /// access that they passed through. Any other failure keeps its context,
-    /// but for the label of a command's dispatch.
-    pub(crate) fn notice_message(&self) -> String {
+    /// A refusal, a broken invariant, and an application's own failure read as
+    /// they were written, without the label and without the command or the
+    /// widget access that they passed through. Any other failure keeps its
+    /// context, but for the label of a command's dispatch.
+    pub fn message(&self) -> String {
         let mut error = self;
         // The failure below the last dispatch, which names its own context.
         let mut reported: &dyn fmt::Display = self;
         loop {
             match error {
-                Self::Invalid(message) | Self::NotFound(message) => return message.clone(),
+                Self::Internal(message) | Self::Invalid(message) | Self::NotFound(message) => {
+                    return message.clone();
+                }
                 Self::App(source) => return source.to_string(),
                 Self::Command(CommandError::Exec(source)) => {
                     reported = source;
@@ -728,6 +732,23 @@ mod tests {
         );
         assert_eq!(Error::app("disk full").script_kind(), ScriptErrorKind::App);
         assert_eq!(Error::app("disk full").to_string(), "disk full");
+    }
+
+    #[test]
+    fn a_message_has_no_label_and_no_way_that_it_came() {
+        let cases = [
+            (Error::Internal("broken".into()), "broken"),
+            (Error::Invalid("bad".into()), "bad"),
+            (Error::NotFound("no name".into()), "no name"),
+            (Error::app("disk full"), "disk full"),
+            // Any other failure has only its label to say what it is.
+            (Error::Driver("closed".into()), "driver: closed"),
+        ];
+        for (error, message) in cases {
+            assert_eq!(error.message(), message);
+            let nested = operation(NodeOperationKind::Access, command(command(error)));
+            assert_eq!(nested.message(), message, "{nested}");
+        }
     }
 
     #[test]

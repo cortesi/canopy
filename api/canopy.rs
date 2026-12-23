@@ -2085,6 +2085,16 @@ pub mod error {
         /// every failure as a script error.
         pub fn is_notice(&self) -> bool;
 
+        /// Return the message alone, as a notice shows it. A host that puts one
+        /// error in the text of another uses this in place of the error's
+        /// `Display`, which starts with a label such as `invalid:` or `internal:`.
+        ///
+        /// A refusal, a broken invariant, and an application's own failure read as
+        /// they were written, without the label and without the command or the
+        /// widget access that they passed through. Any other failure keeps its
+        /// context, but for the label of a command's dispatch.
+        pub fn message(&self) -> String;
+
         /// Return the stable script-visible category of this error.
         ///
         /// Luau error payloads and automation reports both classify through this
