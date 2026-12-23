@@ -36,7 +36,8 @@ const MAX_LINES: usize = 3;
 /// A full-size layer that stacks the live toasts at its bottom right.
 ///
 /// The layer lets the pointer through, so only the boxes take clicks. It owns
-/// the poll that ends each toast on time.
+/// the poll that ends each toast on time, and that chooses the cards again when
+/// the layer changes its size.
 pub struct ToastLayer {
     /// The boxes, top first, one for each toast that can show.
     boxes: Vec<TypedId<ToastBox>>,
@@ -130,6 +131,11 @@ impl Widget for ToastLayer {
 
     fn accept_pointer(&self, _context: &dyn ViewContext) -> bool {
         false
+    }
+
+    fn on_mount(&mut self, context: &mut dyn Context) -> Result<()> {
+        // The size decides which cards fit.
+        context.observe_layout(context.node_id())
     }
 
     fn poll(&mut self, context: &mut dyn Context) -> Result<Option<Duration>> {
@@ -421,6 +427,29 @@ mod tests {
             8,
             "clearing the floor restores the place"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_layer_that_changes_its_size_chooses_its_cards_again() -> Result<()> {
+        const NAMES: [&str; 4] = ["one", "two", "three", "four"];
+        let (mut harness, _clock) = app(Size::new(30, 8))?;
+        for name in NAMES {
+            notify(&mut harness, NoticePost::info(name))?;
+        }
+        // Each step gives the rows of the window, and the cards that fit.
+        for (height, shown) in [(8, 4), (5, 2), (3, 1), (6, 3), (8, 4)] {
+            harness.canopy.set_screen_size(Size::new(30, height))?;
+            harness.render()?;
+            let rows = rows(&harness);
+            let cards: Vec<_> = rows
+                .iter()
+                .map(|row| row.trim())
+                .filter(|row| !row.is_empty())
+                .collect();
+            assert_eq!(cards, NAMES[NAMES.len() - shown..], "in {height} rows");
+            assert_eq!(rows[height as usize - 2].trim(), "four", "{rows:?}");
+        }
         Ok(())
     }
 

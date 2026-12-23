@@ -1488,10 +1488,11 @@ hook stacks the live toasts at the bottom right, one row above the bottom row,
 newest lowest, with a blank row between them. Each toast is a card with an
 edge in the color of its level. Its message wraps at 48 columns on at most
 three lines, and the last line ends with a marker when the message does not
-fit. When the cards do not all fit, the newest show. An application that
-keeps a band at the bottom of the window, such as a text editor, names it with
-`Root::set_toast_floor`, and the stack rests just above the band while the
-band shows. The floor is a layout bound:
+fit. When the cards do not all fit, the newest show, and a change of the size of
+the layer chooses them again. An application that keeps a band at the bottom of
+the window, such as a text editor, names it with `Root::set_toast_floor`, and
+the stack rests just above the band while the band shows. The floor is a layout
+bound:
 `Context::set_layout_floor` raises the bottom padding of a node to clear the
 rows from the top of another node down. After each layout pass, a node with a
 floor reads the floor's published view, and a changed inset takes one more
