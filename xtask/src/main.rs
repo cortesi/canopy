@@ -3,7 +3,7 @@
 
 mod big_text;
 mod cargo_env;
-mod luau_grammar;
+mod grammars;
 mod soak;
 mod unicode_mosaics;
 mod xmark_specs;
@@ -41,6 +41,12 @@ enum Task {
     /// and check it against the upstream baselines.
     LuauGrammar {
         /// A checkout of JohnnyMorganz/Luau.tmLanguage.
+        checkout: PathBuf,
+    },
+    /// Convert the upstream Blood grammar into the one canopy-widgets bundles,
+    /// and check it against the Blood sources of the checkout.
+    BloodGrammar {
+        /// A checkout of anomalyco/blood.
         checkout: PathBuf,
     },
     /// Convert the bitmap faces of `BigText` from `assets/fonts` into the
@@ -121,7 +127,8 @@ fn main() -> ExitCode {
         Task::BenchCheck => run_bench_check(&root),
         Task::Smoke => run_smoke(&root),
         Task::Gallery => run_gallery(&root),
-        Task::LuauGrammar { checkout } => luau_grammar::run(&root, &checkout),
+        Task::LuauGrammar { checkout } => grammars::run(&root, &grammars::LUAU, &checkout),
+        Task::BloodGrammar { checkout } => grammars::run(&root, &grammars::BLOOD, &checkout),
         Task::BigText { check } => big_text::run(&root, check),
         Task::UnicodeMosaics { data, check } => unicode_mosaics::run(&root, &data, check),
         Task::XmarkSpecs { check } => xmark_specs::run(&root, check),

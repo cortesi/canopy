@@ -284,6 +284,9 @@ mod syntect_highlighter {
     /// Each entry is a dialect close enough to its host grammar to read well.
     const SYNTAX_ALIASES: &[(&str, &str)] = &[("jsonc", "JSON"), ("json5", "JSON")];
 
+    /// The Blood grammar, converted from the one Blood's repository holds.
+    const BLOOD_SYNTAX: &str = include_str!("../syntaxes/Blood.sublime-syntax");
+
     /// The Luau grammar, converted from the one GitHub and editors use.
     const LUAU_SYNTAX: &str = include_str!("../syntaxes/Luau.sublime-syntax");
 
@@ -324,7 +327,7 @@ mod syntect_highlighter {
     ///
     /// A syntax parses only against its own set, so the two travel together.
     /// Most syntaxes come from the extended set of about 220 languages, and
-    /// Luau from a set of its own.
+    /// Blood and Luau each from a set of its own.
     #[derive(Clone, Copy)]
     pub struct Grammar {
         /// The syntax.
@@ -371,6 +374,9 @@ mod syntect_highlighter {
         /// Return the grammar for a file extension, consulting the alias table
         /// when no grammar claims the extension itself.
         fn for_extension(extension: &str) -> Option<Self> {
+            if extension.eq_ignore_ascii_case("blood") {
+                return Some(Self::blood());
+            }
             if extension.eq_ignore_ascii_case("luau") {
                 return Some(Self::luau());
             }
@@ -392,17 +398,32 @@ mod syntect_highlighter {
             find(set).map(|syntax| Self { syntax, set })
         }
 
+        /// Return the Blood grammar, loaded on first use. The extended set
+        /// has none.
+        fn blood() -> Self {
+            static BLOOD: OnceLock<SyntaxSet> = OnceLock::new();
+            Self::bundled(&BLOOD, BLOOD_SYNTAX)
+        }
+
         /// Return the Luau grammar, loaded on first use.
         ///
         /// Luau adds types, interpolated strings, and more to Lua, which the
-        /// Lua grammar misreads. It stays out of the extended set because
-        /// adding a syntax there relinks every other one, which costs far more
-        /// than loading a set of one.
+        /// Lua grammar misreads.
         fn luau() -> Self {
             static LUAU: OnceLock<SyntaxSet> = OnceLock::new();
-            let set = LUAU.get_or_init(|| {
-                let definition = SyntaxDefinition::load_from_str(LUAU_SYNTAX, true, None)
-                    .expect("the bundled Luau grammar loads");
+            Self::bundled(&LUAU, LUAU_SYNTAX)
+        }
+
+        /// Return the grammar that the sublime-syntax `text` defines, loaded
+        /// into `set` on first use.
+        ///
+        /// A bundled grammar stays out of the extended set because adding a
+        /// syntax there relinks every other one, which costs far more than
+        /// loading a set of one.
+        fn bundled(set: &'static OnceLock<SyntaxSet>, text: &str) -> Self {
+            let set = set.get_or_init(|| {
+                let definition = SyntaxDefinition::load_from_str(text, true, None)
+                    .expect("the bundled grammar loads");
                 let mut builder = SyntaxSetBuilder::new();
                 builder.add(definition);
                 builder.build()
@@ -490,14 +511,15 @@ mod syntect_highlighter {
             // Code interpolated into a string reads as code, set off by
             // its delimiters.
             (
-                "meta.embedded, meta.template.expression, meta.interpolation",
+                "meta.embedded, meta.template.expression, meta.interpolation, \
+                 variable.interpolation",
                 Some(palette.fg),
                 None,
             ),
             (
                 "punctuation.definition.interpolated-string-expression, \
                  punctuation.definition.template-expression, \
-                 punctuation.section.interpolation",
+                 punctuation.section.interpolation, punctuation.section.embedded",
                 Some(code::PINK),
                 None,
             ),
@@ -520,7 +542,8 @@ mod syntect_highlighter {
                 None,
             ),
             (
-                "support.macro, entity.name.macro, meta.annotation, meta.attribute",
+                "support.macro, entity.name.macro, entity.name.attribute, meta.annotation, \
+                 meta.attribute, punctuation.definition.annotation",
                 Some(code::AQUA),
                 None,
             ),
@@ -1379,6 +1402,7 @@ mod syntect_highlighter {
                 ("Cargo.toml", "TOML"),
                 ("Cargo.lock", "TOML"),
                 ("init.luau", "Luau"),
+                ("package.blood", "Blood"),
                 ("conf.lua", "Lua"),
                 ("app.ts", "TypeScript"),
                 ("view.tsx", "TypeScriptReact"),
@@ -1417,6 +1441,7 @@ mod syntect_highlighter {
                 ("rust,ignore", "Rust"),
                 ("Python extra words", "Python"),
                 (" luau", "Luau"),
+                ("blood", "Blood"),
                 ("shell", "Bourne Again Shell (bash)"),
                 ("console", "Bourne Again Shell (bash)"),
                 ("c++", "C++"),
@@ -1552,6 +1577,30 @@ mod syntect_highlighter {
             let string = at(2, "items");
             assert_ne!(at(2, "count"), string, "interpolated code is not string");
             assert_ne!(at(3, "key"), at(3, "\"j\""), "a table key is not string");
+        }
+
+        #[test]
+        fn blood_highlights_its_own_syntax() {
+            let lines = [
+                "@derive(Copy)",
+                "pub struct Line { sku: str }",
+                "let s = \"$name has ${count + 1} items\"",
+            ];
+            let highlighter = SyntectHighlighter::for_path("shop.blood");
+            highlighter.prepare(&(lines.join("\n") + "\n"));
+            let at = |line: usize, needle: &str| {
+                let text = lines[line];
+                color_at(&highlighter, line, text, column(text, needle))
+            };
+            let plain = at(1, "sku");
+            assert_ne!(at(0, "derive"), plain, "an attribute shows");
+            assert_eq!(at(0, "@"), at(0, "derive"), "its mark is part of it");
+            assert_eq!(at(1, "struct"), at(1, "pub"), "both are keywords");
+            assert_eq!(at(1, "str }"), at(1, "Line"), "both are types");
+            let string = at(2, "items");
+            assert_eq!(at(2, "count"), plain, "interpolated code is not string");
+            assert_eq!(at(2, "$name"), plain, "nor is an interpolated name");
+            assert_ne!(at(2, "${"), string, "its delimiters set it off");
         }
 
         #[test]

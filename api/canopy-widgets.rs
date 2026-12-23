@@ -5488,7 +5488,7 @@ pub mod highlight {
     ///
     /// A syntax parses only against its own set, so the two travel together.
     /// Most syntaxes come from the extended set of about 220 languages, and
-    /// Luau from a set of its own.
+    /// Blood and Luau each from a set of its own.
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Grammar {/* private fields */}
 

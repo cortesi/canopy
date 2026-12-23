@@ -79,6 +79,10 @@ name = "logs_subscriber"
 required-features = ["devtools"]
 
 [[test]]
+name = "blood_grammar"
+required-features = ["syntax"]
+
+[[test]]
 name = "luau_grammar"
 required-features = ["syntax"]
 

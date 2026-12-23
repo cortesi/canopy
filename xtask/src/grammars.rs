@@ -1,6 +1,6 @@
-//! Convert the Luau TextMate grammar into the sublime-syntax file that
+//! Convert upstream TextMate grammars into the sublime-syntax files that
 //! `canopy-widgets` bundles, since syntect loads only sublime-syntax, then
-//! check the result against upstream's baselines.
+//! check each result against its upstream checkout.
 //!
 //! A match rule becomes a match. A begin/end rule becomes a match that pushes
 //! an anonymous context: the end pattern comes first, so it wins a tie as
@@ -19,12 +19,60 @@ use crate::cargo_env;
 /// The directory of the bundled grammar, relative to the workspace root.
 const SYNTAXES: &str = "crates/canopy-widgets/syntaxes";
 
-/// Convert the grammar in an upstream `checkout`, write it and its notice into
-/// the widgets crate, and run the conformance test against the checkout's
-/// baselines.
-pub fn run(workspace_root: &Path, checkout: &Path) -> bool {
-    match write(workspace_root, checkout) {
-        Ok(()) => check(workspace_root, checkout),
+/// A language whose upstream grammar `canopy-widgets` bundles.
+pub struct Language {
+    /// The language's name, which names the bundled files.
+    name: &'static str,
+    /// The upstream repository on GitHub, as `owner/name`.
+    repository: &'static str,
+    /// The grammar's path in the checkout.
+    grammar: &'static str,
+    /// The path of the grammar's license in the checkout.
+    license: &'static str,
+    /// The file extensions of a grammar that lists no file types of its own.
+    extensions: &'static [&'static str],
+    /// The `cargo xtask` task that converts the grammar.
+    task: &'static str,
+    /// The `canopy-widgets` test target that checks the bundled grammar. Its
+    /// ignored tests read the checkout.
+    test: &'static str,
+    /// The environment variable that names the checkout to the test.
+    variable: &'static str,
+    /// What in the checkout the test checks the grammar against.
+    evidence: &'static str,
+}
+
+/// Luau, whose grammar GitHub and editors use.
+pub const LUAU: Language = Language {
+    name: "Luau",
+    repository: "JohnnyMorganz/Luau.tmLanguage",
+    grammar: "Luau.tmLanguage.json",
+    license: "LICENSE.md",
+    extensions: &[],
+    task: "luau-grammar",
+    test: "luau_grammar",
+    variable: "LUAU_TMLANGUAGE",
+    evidence: "baselines",
+};
+
+/// Blood, whose own repository holds its grammar.
+pub const BLOOD: Language = Language {
+    name: "Blood",
+    repository: "anomalyco/blood",
+    grammar: "editors/textmate/blood.tmLanguage.json",
+    license: "editors/textmate/LICENSE",
+    extensions: &["blood"],
+    task: "blood-grammar",
+    test: "blood_grammar",
+    variable: "BLOOD_CHECKOUT",
+    evidence: "sources",
+};
+
+/// Convert the grammar of `language` in an upstream `checkout`, write it and
+/// its notice into the widgets crate, and check it against the checkout.
+pub fn run(workspace_root: &Path, language: &Language, checkout: &Path) -> bool {
+    match write(workspace_root, language, checkout) {
+        Ok(()) => check(workspace_root, language, checkout),
         Err(error) => {
             eprintln!("{error}");
             false
@@ -33,23 +81,24 @@ pub fn run(workspace_root: &Path, checkout: &Path) -> bool {
 }
 
 /// Convert the grammar, and write it with its source and license notice.
-fn write(workspace_root: &Path, checkout: &Path) -> Result<(), String> {
+fn write(workspace_root: &Path, language: &Language, checkout: &Path) -> Result<(), String> {
     let read = |name: &str| {
         let path = checkout.join(name);
         fs::read_to_string(&path)
             .map_err(|error| format!("cannot read {}: {error}", path.display()))
     };
-    let grammar = serde_json::from_str(&read("Luau.tmLanguage.json")?)
-        .map_err(|error| format!("Luau.tmLanguage.json is not JSON: {error}"))?;
-    let license = read("LICENSE.md")?;
+    let grammar = serde_json::from_str(&read(language.grammar)?)
+        .map_err(|error| format!("{} is not JSON: {error}", language.grammar))?;
+    let license = read(language.license)?;
     let commit = commit(checkout)?;
     let syntaxes = workspace_root.join(SYNTAXES);
-    let write = |name: &str, text: String| {
-        fs::write(syntaxes.join(name), text)
+    let write = |suffix: &str, text: String| {
+        let name = format!("{}.{suffix}", language.name);
+        fs::write(syntaxes.join(&name), text)
             .map_err(|error| format!("cannot write {SYNTAXES}/{name}: {error}"))
     };
-    write("Luau.sublime-syntax", convert(&grammar, &commit)?)?;
-    write("Luau.LICENSE.md", notice(&commit, &license))?;
+    write("sublime-syntax", convert(&grammar, language, &commit)?)?;
+    write("LICENSE.md", notice(language, &commit, &license))?;
     println!("wrote {SYNTAXES} from {commit}");
     Ok(())
 }
@@ -70,37 +119,57 @@ fn commit(checkout: &Path) -> Result<String, String> {
 
 /// Return the notice that records the grammar's source and carries its
 /// license.
-fn notice(commit: &str, license: &str) -> String {
+fn notice(language: &Language, commit: &str, license: &str) -> String {
+    let Language {
+        name,
+        repository,
+        task,
+        evidence,
+        ..
+    } = language;
+    let project = repository.rsplit('/').next().unwrap_or(repository);
     format!(
-        "# Luau grammar\n\n\
-         `Luau.sublime-syntax` is converted from\n\
-         [Luau.tmLanguage](https://github.com/JohnnyMorganz/Luau.tmLanguage) at commit\n\
+        "# {name} grammar\n\n\
+         `{name}.sublime-syntax` is converted from\n\
+         [{project}](https://github.com/{repository}) at commit\n\
          `{commit}`. To update it, check out that repository\nand run:\n\n\
-         ```sh\ncargo xtask luau-grammar path/to/Luau.tmLanguage\n```\n\n\
-         The command also checks the grammar against the checkout's baselines.\n\n\
+         ```sh\ncargo xtask {task} path/to/{project}\n```\n\n\
+         The command also checks the grammar against the checkout's {evidence}.\n\n\
          The grammar carries its upstream license:\n\n---\n\n{license}"
     )
 }
 
-/// Run the conformance test against the checkout's baselines.
-fn check(workspace_root: &Path, checkout: &Path) -> bool {
+/// Cargo configuration that optimizes the parser for a check. A checkout holds
+/// megabytes of source, which take minutes to parse without it.
+const OPTIMIZED: [&str; 3] = [
+    "profile.dev.package.syntect.opt-level=3",
+    "profile.dev.package.onig.opt-level=3",
+    "profile.dev.package.onig_sys.opt-level=3",
+];
+
+/// Run every test of the bundled grammar, with those that read the checkout.
+fn check(workspace_root: &Path, language: &Language, checkout: &Path) -> bool {
     let status = cargo_env::command("cargo")
         .current_dir(workspace_root)
+        .args(OPTIMIZED.iter().flat_map(|value| ["--config", value]))
         .args([
             "test",
             "-p",
             "canopy-widgets",
             "--test",
-            "luau_grammar",
+            language.test,
             "--",
-            "--ignored",
+            "--include-ignored",
         ])
-        .env("LUAU_TMLANGUAGE", checkout)
+        .env(language.variable, checkout)
         .status();
     match status {
         Ok(status) if status.success() => true,
         Ok(_) => {
-            eprintln!("the converted grammar does not match the upstream baselines");
+            eprintln!(
+                "the converted grammar fails its check against the upstream {}",
+                language.evidence
+            );
             false
         }
         Err(error) => {
@@ -110,8 +179,8 @@ fn check(workspace_root: &Path, checkout: &Path) -> bool {
     }
 }
 
-/// Return the sublime-syntax text for a TextMate `grammar`.
-fn convert(grammar: &Value, commit: &str) -> Result<String, String> {
+/// Return the sublime-syntax text for the TextMate `grammar` of `language`.
+fn convert(grammar: &Value, language: &Language, commit: &str) -> Result<String, String> {
     let own = grammar["scopeName"]
         .as_str()
         .ok_or("the grammar names no scope")?;
@@ -120,7 +189,7 @@ fn convert(grammar: &Value, commit: &str) -> Result<String, String> {
     let mut lines = vec![
         "%YAML 1.2".to_string(),
         "---".to_string(),
-        format!("# Converted from JohnnyMorganz/Luau.tmLanguage at {commit}."),
+        format!("# Converted from {} at {commit}.", language.repository),
         "# Regenerate rather than edit; see the notice beside this file.".to_string(),
         format!("name: {name}"),
         format!("scope: {own}"),
@@ -129,7 +198,11 @@ fn convert(grammar: &Value, commit: &str) -> Result<String, String> {
     let extensions = grammar["fileTypes"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
-    for extension in extensions.iter().filter_map(Value::as_str) {
+    for extension in extensions
+        .iter()
+        .filter_map(Value::as_str)
+        .chain(language.extensions.iter().copied())
+    {
         lines.push(format!("  - {}", extension.trim_start_matches('.')));
     }
     lines.push("contexts:".to_string());
@@ -321,7 +394,7 @@ mod tests {
                 },
             },
         });
-        let text = convert(&grammar, "abc").expect("the grammar converts");
+        let text = convert(&grammar, &LUAU, "abc").expect("the grammar converts");
         assert!(
             text.contains(
                 "  string:\n    - match: \"\\\"\"\n      push:\n        \
@@ -348,7 +421,7 @@ mod tests {
                 },
             },
         });
-        let text = convert(&grammar, "abc").expect("the grammar converts");
+        let text = convert(&grammar, &LUAU, "abc").expect("the grammar converts");
         assert!(
             text.contains(
                 "  block:\n    - match: \"(>)\"\n      scope: \"meta.block.demo\"\n      \
@@ -372,7 +445,7 @@ mod tests {
                 },
             },
         });
-        let text = convert(&grammar, "abc").expect("the grammar converts");
+        let text = convert(&grammar, &LUAU, "abc").expect("the grammar converts");
         assert!(
             text.contains("  main:\n    - include: main\n    - include: main\n    - include: scope:source.other\n"),
             "{text}"
