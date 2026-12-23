@@ -174,6 +174,13 @@ impl LayoutCache {
         }
     }
 
+    /// Follow a buffer whose revision became `revision` while its text stayed.
+    pub(super) fn follow_revision(&mut self, revision: u64) {
+        if let Some((_, built)) = &mut self.built {
+            *built = revision;
+        }
+    }
+
     /// Return the cached `(total_lines, max_line_width)` when the cache is
     /// current for the buffer and the wrap parameters. A stale cache returns
     /// `None` so the caller can fall back to a direct scan.

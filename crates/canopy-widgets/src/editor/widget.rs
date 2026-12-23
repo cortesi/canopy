@@ -389,8 +389,8 @@ impl Editor {
     }
 
     /// Return the revision of the text. It rises with each change, an undo,
-    /// a redo, or [`Self::set_text`], and never repeats, so a caller can
-    /// cache work on the text by its revision.
+    /// a redo, [`Self::set_text`], or [`Self::publish_view`], and never
+    /// repeats, so a caller can cache work on the text by its revision.
     pub fn revision(&self) -> u64 {
         self.buffer.revision()
     }
@@ -449,8 +449,11 @@ impl Editor {
         self.end_entry();
         self.search.update(&self.buffer);
         let selection = self.buffer.selection();
+        let revision = self.buffer.revision();
         self.buffer = prepared.buffer;
+        self.buffer.follow_revision(revision);
         self.layout = prepared.layout;
+        self.layout.follow_revision(self.buffer.revision());
         self.config = prepared.config;
         self.prepared_width = Some(prepared.width);
         if preserve {

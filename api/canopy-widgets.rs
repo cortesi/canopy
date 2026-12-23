@@ -1836,8 +1836,8 @@ impl Editor {
     pub fn replace(&mut self, ctx: &mut dyn Context, range: TextRange, text: &str);
 
     /// Return the revision of the text. It rises with each change, an undo,
-    /// a redo, or [`Self::set_text`], and never repeats, so a caller can
-    /// cache work on the text by its revision.
+    /// a redo, [`Self::set_text`], or [`Self::publish_view`], and never
+    /// repeats, so a caller can cache work on the text by its revision.
     pub fn revision(&self) -> u64;
 
     /// Search the text and highlight every match.

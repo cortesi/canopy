@@ -434,6 +434,30 @@ fn the_revision_rises_with_every_change_and_never_repeats() {
     );
 }
 
+#[test]
+fn a_published_text_has_a_new_revision_and_no_marks() {
+    // Regression: each prepared text had revision 0, so a revision repeated,
+    // and the marks of the old text showed on the new one.
+    let mut harness = build_harness("one", EditorConfig::new(), 20, 2);
+    for text in ["two", "six"] {
+        let prepared = Editor::prepare_view(text, EditorConfig::new(), 20);
+        with_editor(&mut harness, |editor| {
+            editor.set_marks(vec![first_line(0, 3)]);
+            let before = editor.revision();
+            editor.publish_view(prepared, true);
+            assert!(editor.revision() > before, "{text}");
+            assert_eq!(editor.marks(), [], "{text}");
+            assert!(
+                editor
+                    .layout
+                    .metrics_for(&editor.buffer, editor.wrap(20))
+                    .is_some(),
+                "the prepared layout serves the text"
+            );
+        });
+    }
+}
+
 /// Text that every read-only check must leave untouched.
 const READ_ONLY_TEXT: &str = "alpha\nbeta\ngamma";
 
