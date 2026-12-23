@@ -444,6 +444,7 @@ const segment = (container, values, current, onPick, titleOf) => {
 
 const pickSize = (size) => {
   state.size = size;
+  renderControls();
   renderSections();
   if (state.page !== null) renderDetail();
   remember();
