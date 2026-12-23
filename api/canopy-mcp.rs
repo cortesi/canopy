@@ -234,8 +234,9 @@ pub enum Error {
     /// An MCP transport or protocol error.
     #[error(transparent)]
     Tmcp(tmcp::Error),
-    /// The application factory failed to build an app instance.
-    #[error("app setup failed: {0}")]
+    /// The application factory failed to build an app instance, for the reason
+    /// in the source.
+    #[error("app setup failed")]
     App(Box<dyn Send + std::error::Error + Sync>),
     /// The UDS listener thread panicked while shutting down.
     #[error("UDS listener thread panicked")]

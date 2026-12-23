@@ -142,7 +142,8 @@ impl CanopyMcpServer {
         params: BootstrapRequest,
     ) -> ToolResult<CallToolResult> {
         self.run_headless(context, move |factory, _cancelled| {
-            to_tool_result(factory.bootstrap(&params).map_err(tool_error)?)
+            let bootstrap = factory.bootstrap(&params);
+            to_tool_result(bootstrap.map_err(|error| tool_error(error.report()))?)
         })
         .await
     }
@@ -170,7 +171,8 @@ impl CanopyMcpServer {
         params: ScriptApiQuery,
     ) -> ToolResult<CallToolResult> {
         self.run_headless(context, move |factory, _cancelled| {
-            let api = factory.script_api().map_err(tool_error)?;
+            let api = factory.script_api();
+            let api = api.map_err(|error| tool_error(error.report()))?;
             script_api_tool_result(query_script_api(api, &params))
         })
         .await
