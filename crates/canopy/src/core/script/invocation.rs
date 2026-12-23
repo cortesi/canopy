@@ -326,28 +326,9 @@ impl LuauHost {
         if step.poll.is_ready() {
             invocation.state.complete();
         }
-        let synchronized = self.synchronize_closures(
-            &mut runtime,
-            &invocation.label,
-            invocation.reporting_timeout,
-        );
+        self.synchronize_closures(&mut runtime);
         self.push_print_lines(&invocation.print_lines);
         drop(output);
-        if let Err(error) = synchronized {
-            if let Some(handle) = invocation.state.complete() {
-                runtime.abort_invocation(handle).map_err(|error| {
-                    retained_runtime_error_to_canopy(
-                        &error,
-                        &invocation.label,
-                        invocation.reporting_timeout,
-                    )
-                })?;
-            }
-            return Ok(ScriptPoll {
-                poll: Poll::Ready(Err(error)),
-                gas_spent: step.usage.gas_spent,
-            });
-        }
         let poll = step.poll.map(|result| match result {
             Ok(values) => marshaled_to_arg_value(values.first().unwrap_or(&ValueSnapshot::Nil))
                 .map_err(|message| {
@@ -385,7 +366,7 @@ impl LuauHost {
             runtime.abort_invocation(handle).map_err(|error| {
                 retained_runtime_error_to_canopy(&error, &invocation.label, None)
             })?;
-            self.synchronize_closures(&mut runtime, &invocation.label, None)?;
+            self.synchronize_closures(&mut runtime);
             #[cfg(test)]
             {
                 self.state.borrow_mut().aborts.released += 1;

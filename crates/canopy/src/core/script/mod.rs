@@ -18,9 +18,7 @@ use std::{
 
 use ruau::{
     bytecode::{BytecodeChunk, CompileOptions},
-    session::{
-        BlockingRuntime, BlockingRuntimeError, FunctionHandle, LifecycleError, RootHandle, Runtime,
-    },
+    session::{BlockingRuntime, BlockingRuntimeError, FunctionHandle, RootHandle, Runtime},
     source::{ModuleId, Source, SourceProvider},
     surface::{CheckOptions, PrepareGraphError, PrepareOptions, PreparedGraph, Surface, VmConfig},
     typecheck::{DiagnosticView, ModuleDiagnosticView, Severity},
@@ -398,19 +396,16 @@ impl ClosureRegistry {
 
     /// Promote pending stashes and release removed handles between VM
     /// invocations.
-    fn synchronize(&mut self, runtime: &mut Runtime) -> StdResult<(), LifecycleError> {
+    fn synchronize(&mut self, runtime: &mut Runtime) {
         for handle in self.released.drain(..) {
-            match runtime.release(&handle) {
-                Ok(()) | Err(LifecycleError::StaleHandle { .. }) => {}
-                Err(error) => return Err(error),
-            }
+            // A stale handle is the only failure: a source change released it.
+            let _stale = runtime.release(&handle);
         }
         for target in self.functions.values_mut() {
             if let StoredFunctionTarget::Pending(stash) = target {
                 *target = StoredFunctionTarget::Retained(runtime.retain(stash.clone()));
             }
         }
-        Ok(())
     }
 
     /// Forget every callback after a source generation change.
@@ -1172,15 +1167,12 @@ impl LuauHost {
             outcome = Some(self.run_target_in_scope(scope, node_id, &target, label));
             Ok(())
         });
-        let synchronized = self.synchronize_closures(&mut runtime, label, None);
+        self.synchronize_closures(&mut runtime);
         self.push_print_lines(&print_lines);
         match step {
-            Ok(()) => {
-                synchronized?;
-                outcome.unwrap_or_else(|| {
-                    Err(error::Error::script(format!("{label} produced no result")))
-                })
-            }
+            Ok(()) => outcome.unwrap_or_else(|| {
+                Err(error::Error::script(format!("{label} produced no result")))
+            }),
             Err(error) => Err(retained_runtime_error_to_canopy(&error, label, None)),
         }
     }
@@ -1202,17 +1194,8 @@ impl LuauHost {
 
     /// Promote and release callback handles between retained-runtime
     /// invocations.
-    fn synchronize_closures(
-        &self,
-        runtime: &mut Runtime,
-        label: &str,
-        timeout: Option<Duration>,
-    ) -> Result<()> {
-        self.state
-            .borrow_mut()
-            .closures
-            .synchronize(runtime)
-            .map_err(|error| retained_runtime_error_to_canopy(&error, label, timeout))
+    fn synchronize_closures(&self, runtime: &mut Runtime) {
+        self.state.borrow_mut().closures.synchronize(runtime);
     }
 
     /// Push lines captured from `print` into the diagnostics buffer.
