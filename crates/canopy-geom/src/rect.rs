@@ -95,6 +95,13 @@ impl Rect {
         )
     }
 
+    /// Return the point in the middle of this rectangle. An even extent has two
+    /// middle cells, and the point is the right or the lower of them. The
+    /// middle of an empty rectangle is outside it, as all its points are.
+    pub fn center(&self) -> Point {
+        self.centered(Size::ZERO).tl
+    }
+
     /// The horizontal extent of this rect.
     pub fn hextent(&self) -> LineSegment {
         LineSegment {
@@ -280,6 +287,14 @@ mod tests {
         assert_eq!(rect.centered(Size::new(3, 2)), Rect::new(6, 5, 3, 2));
         assert_eq!(rect.centered(Size::new(20, 1)), Rect::new(3, 6, 10, 1));
         assert_eq!(rect.centered(Size::new(4, 9)), Rect::new(6, 4, 4, 5));
+    }
+
+    #[test]
+    fn the_center_is_the_middle_cell() {
+        assert_eq!(Rect::new(3, 4, 5, 3).center(), Point { x: 5, y: 5 });
+        assert_eq!(Rect::new(3, 4, 4, 2).center(), Point { x: 5, y: 5 });
+        assert_eq!(Rect::new(3, 4, 1, 1).center(), Point { x: 3, y: 4 });
+        assert_eq!(Rect::new(3, 4, 0, 0).center(), Point { x: 3, y: 4 });
     }
 
     #[test]

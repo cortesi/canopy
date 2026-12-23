@@ -6469,6 +6469,9 @@ pub mod text {
 
     impl<'a> Extend<Span<'a>> for SpanLine<'a> {}
 
+    /// `None` is a line with no spans, for text that may be absent.
+    impl<'a> From<Option<Span<'a>>> for SpanLine<'a> {}
+
     impl<'a> From<Span<'a>> for SpanLine<'a> {}
 
     impl<'a> From<Vec<Span<'a>>> for SpanLine<'a> {}

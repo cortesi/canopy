@@ -192,6 +192,11 @@ impl Rect {
     /// The exclusive bottom edge, saturated at `u32::MAX`.
     pub fn bottom(&self) -> u32;
 
+    /// Return the point in the middle of this rectangle. An even extent has two
+    /// middle cells, and the point is the right or the lower of them. The
+    /// middle of an empty rectangle is outside it, as all its points are.
+    pub fn center(&self) -> Point;
+
     /// Return a rectangle of `size` in the middle of this one, cut to fit. An
     /// odd cell goes right and down.
     #[must_use]

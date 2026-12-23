@@ -19,6 +19,9 @@ use canopy::{
 /// names, and the fill in its own path, such as `rule`. The right spans give
 /// way when the line is too narrow for both sides, and the left spans clip at
 /// the right edge. The fill keeps one cell clear on each side.
+///
+/// The default is a blank line.
+#[derive(Default)]
 pub struct Spans {
     /// The spans from the left edge.
     left: SpanLine<'static>,
@@ -151,6 +154,13 @@ mod tests {
         assert_eq!(harness.tbuf().lines()[0], "abcd    xy");
         assert_eq!(fg(&harness, 0), Color::Blue);
         assert_ne!(fg(&harness, 2), Color::Blue);
+    }
+
+    #[test]
+    fn the_default_is_a_blank_line() {
+        assert_eq!(painted(Spans::default(), 4).tbuf().lines()[0], "    ");
+        let any = MeasureConstraints::new(Constraint::Unbounded, Constraint::Unbounded);
+        assert_eq!(Spans::default().measure(any), any.clamp(Size::new(0, 1)));
     }
 
     #[test]

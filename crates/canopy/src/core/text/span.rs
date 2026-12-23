@@ -157,6 +157,13 @@ impl<'a> From<Span<'a>> for SpanLine<'a> {
     }
 }
 
+/// `None` is a line with no spans, for text that may be absent.
+impl<'a> From<Option<Span<'a>>> for SpanLine<'a> {
+    fn from(span: Option<Span<'a>>) -> Self {
+        span.into_iter().collect()
+    }
+}
+
 impl<'a> From<Vec<Span<'a>>> for SpanLine<'a> {
     fn from(spans: Vec<Span<'a>>) -> Self {
         Self { spans }
@@ -241,6 +248,9 @@ mod tests {
         assert_eq!(pairs(&line), [("a", ""), ("b", "界"), ("text", "x")]);
         assert_eq!(line.clone().into_iter().collect::<SpanLine<'_>>(), line);
         assert_eq!(SpanLine::from(line.spans().to_vec()), line);
+        let one = Span::new("a", "x");
+        assert_eq!(SpanLine::from(Some(one.clone())), SpanLine::from(one));
+        assert_eq!(SpanLine::from(None::<Span<'_>>), SpanLine::new());
     }
 
     #[test]

@@ -22,7 +22,7 @@ Geometry primitives used across canopy.
 - Publish: crates.io
 - Workspace dependencies: none
 - Workspace dependents: canopy
-- Items: 54
+- Items: 55
 - Exposes: none
 
 ## canopy
