@@ -161,3 +161,33 @@ Metadata blocks may contain lists:
 ---
 .
 ````````````````````````````````
+
+A metadata block cannot be in a quote or a list item, as the line that ends it
+has no prefix:
+
+```````````````````````````````` example_metadata_blocks
+> ---
+> Quoted
+
+---
+.
+<blockquote>
+<hr />
+<p>Quoted</p>
+</blockquote>
+<hr />
+````````````````````````````````
+
+```````````````````````````````` example_metadata_blocks
+* ---
+  Item
+
+---
+.
+<ul>
+<li>
+<hr />
+Item</li>
+</ul>
+<hr />
+````````````````````````````````

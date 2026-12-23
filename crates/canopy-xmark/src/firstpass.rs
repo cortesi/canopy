@@ -455,7 +455,8 @@ impl<'a, 'b> FirstPass<'a, 'b> {
 
         let ix = start_ix + line_start.bytes_scanned();
 
-        // metadata blocks cannot be indented
+        // metadata blocks cannot be indented, nor lie in a container whose
+        // lines have a prefix, as the line that ends one has none
         if indent == 0
             && let Some((_n, metadata_block_ch)) = scan_metadata_block(
                 &bytes[ix..],
@@ -464,6 +465,8 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 self.options
                     .contains(Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS),
             )
+            && scan_containers(&self.tree, &mut LineStart::new(b"---"), self.options, false)
+                == self.tree.spine_len()
         {
             self.finish_list(start_ix);
             return self.parse_metadata_block(ix, metadata_block_ch);

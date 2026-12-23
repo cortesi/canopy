@@ -178,3 +178,38 @@ fn metadata_blocks_test_12() {
 
     test_markdown_html(original, expected, &["metadata_blocks"]);
 }
+
+#[test]
+fn metadata_blocks_test_13() {
+    let original = r##"> ---
+> Quoted
+
+---
+"##;
+    let expected = r##"<blockquote>
+<hr />
+<p>Quoted</p>
+</blockquote>
+<hr />
+"##;
+
+    test_markdown_html(original, expected, &["metadata_blocks"]);
+}
+
+#[test]
+fn metadata_blocks_test_14() {
+    let original = r##"* ---
+  Item
+
+---
+"##;
+    let expected = r##"<ul>
+<li>
+<hr />
+Item</li>
+</ul>
+<hr />
+"##;
+
+    test_markdown_html(original, expected, &["metadata_blocks"]);
+}

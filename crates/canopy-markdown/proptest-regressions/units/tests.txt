@@ -22,3 +22,4 @@ cc 4d1d45c4a8af77fda5f664f30921e019e1cad653a18e4954b4ec7fdf2a96a3e4 # shrinks to
 cc 599f090980ad2774d33443048b7843c1d8959c3808d50dd5d19f423f244d7b0d # shrinks to text = ">     code\n> [!note] ^[an inline note]", index = 0
 cc 9e0603e00f22226980f18f0d0a7a041151e326abe68a19770d1828af8a948f3e # shrinks to text = "# a\n\n> # a\n> [!note]\n> [ref]: https://example.test", index = 1
 cc 022f62e1398d068d80541abded51e200a905c927a86e2b2b14742fe8575820a3 # shrinks to text = "> > # a\n> >\n> > # a\n>\n> > [^1]: a\n> >\n> >     # not a heading\n> >     }", index = 3
+cc f0c0056490ef610dfe54b30059c624f692bf0d449f9cbe85215f151bf847feac # shrinks to text = "> - > ---\n\n---", index = 0

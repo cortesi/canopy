@@ -129,6 +129,13 @@ wikilinks each need the whole inline content of a block. With any of them
 on, the parser reads all of it when it enters the block. These passes then see all of it. Upstream starts
 at the first inline construct instead.
 
+### Metadata blocks stay out of quotes and lists
+
+The line that ends a metadata block has no prefix, so no block in a quote, a
+list item, or a footnote can end. Upstream finds the end past the container,
+and reads the rest of the container after a `---` as metadata. Here the `---` is
+a rule.
+
 ### Growing documents
 
 - `RefDefs::spans` gives the span of every reference definition. This
