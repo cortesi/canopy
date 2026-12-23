@@ -372,6 +372,30 @@ fn a_question_about_a_discard_ends_with_its_editor() {
 }
 
 #[test]
+fn a_unit_that_mixes_its_line_breaks_changes_only_with_its_text() {
+    let text = "one\r\ntwo\nthree\n\nafter\n";
+    let (mut harness, manual) = editing(text, EditMode::Text, 40, 20);
+    let events = serve(&mut harness, &[EventKind::Edit]);
+    settle(&mut harness, &manual);
+    press(&mut harness, "e");
+    assert_eq!(draft(&mut harness).unwrap(), "one\r\ntwo\nthree");
+    let end = "one\r\ntwo\nthr";
+    assert_eq!(
+        reader(&mut harness, |reader, ctx| Ok(
+            reader.block_source_offset(ctx, end.len())
+        )),
+        Some(end.len())
+    );
+    // With no change, a discard asks nothing, and a commit records nothing.
+    press(&mut harness, "ctrl-x");
+    assert!(!reader(&mut harness, |reader, _| Ok(reader.block_open())));
+    press(&mut harness, "e");
+    press(&mut harness, "Escape");
+    settle(&mut harness, &manual);
+    assert!(take_edits(&events).is_empty());
+}
+
+#[test]
 fn a_discard_without_changes_closes_at_once() {
     let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
     let events = serve(&mut harness, &[EventKind::Edit]);

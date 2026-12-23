@@ -147,12 +147,24 @@ pub(super) struct OpenSlot {
 }
 
 impl OpenSlot {
-    /// Return the text of the editor with its line breaks in the unit's
-    /// terminator.
+    /// Return the text of the editor as the edit writes it.
     fn draft(&self, ctx: &dyn ViewContext) -> Result<String> {
         ctx.with_widget(self.editor, |editor: &Editor| {
-            Ok(in_terminator(&editor.text(), self.terminator))
+            let text = editor.text();
+            Ok(self.written(&text, text.len()))
         })
+    }
+
+    /// Return the first `end` bytes of the editor's `text` as the edit writes
+    /// them: with the line breaks in the unit's terminator, or as they are in
+    /// a text with no change, as a unit can mix its line breaks.
+    fn written(&self, text: &str, end: usize) -> String {
+        let written = &text[..end];
+        if text == self.original {
+            written.to_owned()
+        } else {
+            in_terminator(written, self.terminator)
+        }
     }
 
     /// Return the edit that puts `text` in place of the range: the text
@@ -176,8 +188,8 @@ impl OpenSlot {
         while !text.is_char_boundary(offset) {
             offset -= 1;
         }
-        let draft = in_terminator(text, self.terminator);
-        let in_draft = in_terminator(&text[..offset], self.terminator).len();
+        let draft = self.written(text, text.len());
+        let in_draft = self.written(text, offset).len();
         self.range.start
             + self
                 .new_block
