@@ -5179,7 +5179,8 @@ impl TabsLook {
 /// Terminal widget backed by `itty`.
 ///
 /// A press takes the focus. While the program reports the mouse, it gets the
-/// events that its mouse mode asks for, and the terminal selects no text.
+/// events that its mouse mode asks for, and the terminal selects no text. Else
+/// a drag selects text until the button goes up, also outside the terminal.
 pub struct Terminal {/* private fields */}
 
 impl Terminal {

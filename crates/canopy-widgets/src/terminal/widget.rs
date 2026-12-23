@@ -285,7 +285,8 @@ impl Life {
 /// Terminal widget backed by `itty`.
 ///
 /// A press takes the focus. While the program reports the mouse, it gets the
-/// events that its mouse mode asks for, and the terminal selects no text.
+/// events that its mouse mode asks for, and the terminal selects no text. Else
+/// a drag selects text until the button goes up, also outside the terminal.
 pub struct Terminal {
     /// User-provided configuration.
     config: TerminalConfig,
@@ -694,7 +695,13 @@ impl Widget for Terminal {
                 if mouse_reporting && let Some(session) = self.life.running() {
                     Self::send_mouse_sequence(session, mouse_event, &state);
                     self.selection_drag = None;
+                    ctx.release_mouse()?;
                     return Ok(EventOutcome::Handle);
+                }
+                // A drag ends when the terminal loses the mouse, as to a modal
+                // that opens.
+                if !ctx.has_mouse_capture() {
+                    self.selection_drag = None;
                 }
 
                 match mouse_event.action {
@@ -711,12 +718,16 @@ impl Widget for Terminal {
                         true
                     }
                     mouse::Action::Down if mouse_event.button == mouse::Button::Left => {
+                        // The drag goes on outside the terminal, and a release
+                        // anywhere ends it.
+                        ctx.capture_mouse()?;
                         self.handle_selection_start(mouse_event.location.to_point(), ctx.now())
                     }
                     mouse::Action::Drag if mouse_event.button == mouse::Button::Left => {
                         self.handle_selection_update(mouse_event.location.to_point())
                     }
                     mouse::Action::Up if mouse_event.button == mouse::Button::Left => {
+                        ctx.release_mouse()?;
                         self.handle_selection_end()
                     }
                     _ => false,
@@ -2196,21 +2207,65 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_a_press_takes_the_focus() -> Result<()> {
-        let (terminal, _receiver) = stream_terminal();
+    /// Mount `terminal` in 20 columns and 5 rows, with a row below it that has
+    /// the focus. Return the harness, the terminal, and that row.
+    fn above_a_row(terminal: Terminal) -> Result<(Harness, NodeId, NodeId)> {
         let mut harness = Harness::builder(TerminalHost(Some(terminal)))
             .size(20, 6)
             .build()?;
-        let (terminal, beside) =
-            harness.with_root_widget_context(|_: &mut TerminalHost, ctx| {
-                let host = ctx.node_id();
-                let row = Container::new(Layout::row().flex_horizontal(1).fixed_height(1));
-                let beside = ctx.add_child(host, row.with_focusable(true))?;
-                ctx.set_focus(beside)?;
-                Ok((ctx.children_of(host)[0], NodeId::from(beside)))
-            })?;
+        let (terminal, below) = harness.with_root_widget_context(|_: &mut TerminalHost, ctx| {
+            let host = ctx.node_id();
+            let row = Container::new(Layout::row().flex_horizontal(1).fixed_height(1));
+            let below = ctx.add_child(host, row.with_focusable(true))?;
+            ctx.set_focus(below)?;
+            Ok((ctx.children_of(host)[0], NodeId::from(below)))
+        })?;
         harness.render()?;
+        Ok((harness, terminal, below))
+    }
+
+    #[test]
+    fn a_selection_drag_goes_on_outside_the_terminal() -> Result<()> {
+        // Regression: the terminal lost the pointer at its edge, and a release
+        // outside left the drag open, so a drag from elsewhere selected in it.
+        use mouse::Action::{Down, Drag, Up};
+
+        let (terminal, _receiver) = stream_terminal();
+        let (mut harness, terminal, _) = above_a_row(terminal)?;
+        harness.with_widget(terminal, |terminal: &mut Terminal| {
+            feed(terminal, b"one two\r\nthree four");
+        });
+        let mut send = |action, x, y| -> Result<(Option<String>, bool)> {
+            harness.mouse(mouse::MouseEvent {
+                action,
+                button: mouse::Button::Left,
+                modifiers: key::Empty,
+                location: geom::PointI32 { x, y },
+            })?;
+            let selected = harness.with_widget(terminal, |terminal: &mut Terminal| {
+                let selected = terminal.session().and_then(Session::copy_selection);
+                selected.map(|text| text.trim_end().to_string())
+            });
+            let holds = harness
+                .canopy
+                .with_context(terminal, |ctx| Ok(ctx.has_mouse_capture()))?;
+            Ok((selected, holds))
+        };
+        let selects = |text: &str, holds: bool| (Some(text.to_string()), holds);
+
+        assert_eq!(send(Down, 4, 0)?, (None, true));
+        assert_eq!(send(Drag, 6, 0)?, selects("two", true));
+        assert_eq!(send(Drag, 6, 5)?, selects("two\nthree four", true));
+        assert_eq!(send(Up, 6, 5)?, selects("two\nthree four", false));
+        assert_eq!(send(Down, 2, 5)?, selects("two\nthree four", false));
+        assert_eq!(send(Drag, 2, 0)?, selects("two\nthree four", false));
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_press_takes_the_focus() -> Result<()> {
+        let (terminal, _receiver) = stream_terminal();
+        let (mut harness, terminal, beside) = above_a_row(terminal)?;
         for (action, button, focus) in [
             (mouse::Action::Moved, mouse::Button::None, beside),
             (mouse::Action::ScrollUp, mouse::Button::None, beside),
