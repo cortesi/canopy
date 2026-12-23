@@ -900,6 +900,35 @@ fn wait_for_timeout_surfaces_as_script_timeout() -> Result<()> {
 }
 
 #[test]
+fn a_failing_predicate_of_wait_for_keeps_its_error() -> Result<()> {
+    run_ttree(|c, _, _| {
+        let error = c
+            .eval_script(
+                "canopy.wait_for(function()\n    \
+                 canopy.apply_fixture(\"none\")\n    \
+                 return true\nend)",
+            )
+            .expect_err("the predicate fails");
+        let error::Error::ScriptStructured { kind, message, .. } = &error else {
+            panic!("{error:?}");
+        };
+        assert_eq!(*kind, error::ScriptErrorKind::NotFound, "{message}");
+        assert!(
+            message.starts_with("canopy:2: not found: fixture `none`"),
+            "{message}"
+        );
+        // A script that catches the failure reads what the predicate threw.
+        let code = c.eval_script(
+            "local ok, thrown = pcall(function()\n    \
+             return canopy.wait_for(function() error({ code = 7 }) end)\nend)\n\
+             return if ok then nil else (thrown :: any).code",
+        )?;
+        assert_eq!(code, ArgValue::Int(7));
+        Ok(())
+    })
+}
+
+#[test]
 fn a_timeout_names_the_line_that_waited() -> Result<()> {
     let helper = "local function shown()\n    canopy.wait_for(function() return false end)\nend\n";
     run_ttree(|c, _, _| {

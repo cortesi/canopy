@@ -924,7 +924,8 @@ event loop or recursively service automation.
 A wait that times out, by its own limit or by that of the evaluation, is an
 error of the kind `timeout`. Its message names the line of the call after the
 name of the source, and the lines of up to seven calls that led to it. The
-source of an evaluation is `canopy`.
+source of an evaluation is `canopy`. An error that the predicate raises passes
+through the wait as it is, with its kind and the line that raised it.
 
 A host that drives the app through a terminal synchronizes with two calls.
 `canopy.input_count()` returns how many input events turns have dispatched

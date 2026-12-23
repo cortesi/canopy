@@ -749,7 +749,8 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         name: "wait_for",
         docs: Some(
             "Wait until a predicate returns a truthy value. A wait that times out, or that the \
-             time limit of the evaluation ends, is an error that names the line of the call.",
+             time limit of the evaluation ends, is an error that names the line of the call. An \
+             error that the predicate raises passes through the call as it is.",
         ),
         signature: || {
             FunctionSignature::new()
@@ -1206,7 +1207,8 @@ async fn wait_for_predicate(
     result
 }
 
-/// Poll app state and the predicate until it succeeds or times out.
+/// Poll app state and the predicate until it succeeds, fails, or times out. An
+/// error of the predicate keeps its value, its kind, and its traceback.
 async fn poll_predicate(
     ctx: &AsyncHostContext,
     args: &WaitForArgs,
@@ -1243,12 +1245,7 @@ async fn poll_predicate(
         let changes = watch.changes();
         let ready = match ctx.call_protected(&args.predicate, ()).await? {
             Ok(values) => owned_truthy(values.values.first()),
-            Err(error) => {
-                return Err(RuntimeError::runtime(format!(
-                    "wait predicate failed: {}",
-                    error.value().display_lua()
-                )));
-            }
+            Err(error) => return Err(RuntimeError::rethrow(error)),
         };
         if ready {
             return Ok(host_return(true));
