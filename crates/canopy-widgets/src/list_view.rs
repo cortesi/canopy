@@ -602,6 +602,10 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
 
     /// Handle a mouse click within the list.
     fn handle_click(&mut self, c: &mut dyn Context, event: mouse::MouseEvent) -> Result<bool> {
+        // A press ends when the list loses the mouse, as to a modal that opens.
+        if !c.has_mouse_capture() {
+            self.pending_activate = None;
+        }
         match event.action {
             mouse::Action::Down if event.button == mouse::Button::Left => {
                 let Some(index) = self.index_at_location(c, event.location) else {
@@ -1820,6 +1824,36 @@ mod tests {
             assert!(host.activated.is_empty());
             Ok(())
         })
+    }
+
+    #[test]
+    fn a_press_that_lost_the_mouse_activates_nothing() -> Result<()> {
+        let mut harness = keyed_harness(KeyedHost::default())?;
+        let modal = harness.canopy.with_root_context(|ctx| {
+            let modal: NodeId = ctx.add_child(ctx.node_id(), Row::new())?.into();
+            ctx.set_hidden(modal, true)?;
+            Ok(modal)
+        })?;
+        let mut event = mouse::MouseEvent {
+            action: mouse::Action::Down,
+            button: mouse::Button::Left,
+            modifiers: key::Empty,
+            location: PointI32 { x: 0, y: 0 },
+        };
+        harness.mouse(event)?;
+        // A modal takes the mouse while the button is down, and closes again.
+        let token = harness.canopy.with_root_context(|ctx| {
+            ctx.open_modal(ModalOptions::new(ctx.node_id(), modal, modal))
+        })?;
+        harness.render()?;
+        harness
+            .canopy
+            .with_root_context(|ctx| ctx.close_modal(token))?;
+        harness.render()?;
+        event.action = mouse::Action::Up;
+        harness.mouse(event)?;
+        assert_eq!(activated(&mut harness), [] as [i64; 0]);
+        Ok(())
     }
 
     fn row_selection(harness: &mut Harness) -> Vec<bool> {
