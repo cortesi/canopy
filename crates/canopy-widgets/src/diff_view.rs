@@ -1604,6 +1604,9 @@ impl Searchable for DiffView {
         self.drop_matches();
         let place = self.place.take();
         self.error = None;
+        if query.text.is_empty() {
+            return Ok(());
+        }
         let query = match CompiledQuery::new(&query) {
             Ok(query) => query,
             Err(error) => {
