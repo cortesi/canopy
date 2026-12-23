@@ -876,7 +876,7 @@ A script sends input by the route that a terminal's input takes, so bindings,
 modes, and widgets handle it alike. `canopy.send_key(key)` sends one key, and
 `canopy.send_text(text)` types a text: one key for each character, a line break
 as Enter, and a tab as Tab. An error stops the text, and the keys before it stay
-sent. `canopy.send_paste(text)` sends a text as one paste.
+sent. `canopy.send_paste(text)` sends a text as one paste, as a terminal does.
 
 ```luau
 canopy.send_key("a")

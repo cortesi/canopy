@@ -315,7 +315,7 @@ fn translate_event(e: cevent::Event) -> Event {
         cevent::Event::Resize(x, y) => Event::Resize(Size::new(x.into(), y.into())),
         cevent::Event::FocusGained => Event::FocusGained,
         cevent::Event::FocusLost => Event::FocusLost,
-        cevent::Event::Paste(s) => Event::Paste(s),
+        cevent::Event::Paste(s) => Event::paste(&s),
     }
 }
 
@@ -368,6 +368,16 @@ mod tests {
                 "{modifiers:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_line_break_of_a_paste_is_a_newline() {
+        // Many terminals send each line break of a paste as a carriage return.
+        let event = translate_event(cevent::Event::Paste("a\rb\r\nc\n\rd".into()));
+        assert!(
+            matches!(&event, Event::Paste(text) if text == "a\nb\nc\n\nd"),
+            "{event:?}"
+        );
     }
 
     #[test]

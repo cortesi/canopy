@@ -17,6 +17,14 @@ pub enum Event {
     FocusGained,
     /// Terminal has lost focus
     FocusLost,
-    /// Cut and paste
+    /// Text that the user pasted, with each line break as `\n`.
     Paste(String),
+}
+
+impl Event {
+    /// Build the paste of `text`. Many terminals send a line break of a paste
+    /// as a carriage return, so each `\r\n` and each `\r` becomes `\n`.
+    pub(crate) fn paste(text: &str) -> Self {
+        Self::Paste(text.replace("\r\n", "\n").replace('\r', "\n"))
+    }
 }

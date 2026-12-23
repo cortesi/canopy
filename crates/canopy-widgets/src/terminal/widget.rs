@@ -1101,7 +1101,7 @@ mod tests {
         input::{key, mouse},
         layout::{Layout, LayoutOverride},
         render::TermBuf,
-        runtime::NoticeLevel,
+        runtime::{NoticeLevel, TurnInput},
         style::{
             GradientSpec, GradientStop, Paint, effects,
             effects::{Effect, StyleEffect},
@@ -1792,6 +1792,27 @@ mod tests {
             assert!(terminal.accepts_key(copy, ctx));
             terminal.on_key(copy, ctx)
         })
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_paste_has_brackets_only_for_a_program_that_asks() -> Result<()> {
+        const LIMIT: Duration = Duration::from_secs(10);
+        for (ask, bytes, shown) in [("", 3, "a^Mb"), ("\\033[?2004h", 15, "^[[200~a")] {
+            let script = format!(
+                "stty raw -echo; printf '{ask}ready'; head -c {bytes} | cat -v; exec sleep 60"
+            );
+            let config = TerminalConfig::new().with_program(["sh", "-c", &script]);
+            let mut harness = Harness::builder(Terminal::new(config))
+                .size(40, 5)
+                .build()?;
+            harness.wait_for_text(LIMIT, "ready");
+            let paste = input::Event::Paste("a\nb".into());
+            harness.canopy.turn(TurnInput::Events(vec![paste]))?;
+            harness.wait_for_text(LIMIT, shown);
+            assert_eq!(harness.tbuf().contains_text("200~"), !ask.is_empty());
+        }
+        Ok(())
     }
 
     #[test]

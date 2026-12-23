@@ -122,6 +122,50 @@ mod tests {
         app.stop().await
     }
 
+    /// A terminal sends a paste as one text only to a program that asks for
+    /// it. Otherwise each line break arrives as Enter, which runs a row here.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_paste_of_two_lines_fills_a_field_and_submits_nothing() -> Result<()> {
+        let mut app = table_gym().await?;
+        app.keys(&["f1", "paste:append\nkeyed"]).await?;
+        assert_eq!(selected_command(&app).await?, json!("Append keyed row"));
+        let screen = app.screen().await?.join("\n");
+        assert!(screen.contains("append keyed"), "{screen}");
+        assert_eq!(table_rows(&app).await?, json!([64, 1]), "no row ran");
+        app.stop().await
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_paste_into_a_vi_editor_is_text_and_never_commands() -> Result<()> {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        let command =
+            TermCommand::new(env!("CARGO_BIN_EXE_gyms")).args(["--mcp={socket}", "cedit", file]);
+        let size = ScreenSize {
+            width: 80,
+            height: 24,
+        };
+        let mut app = TermHost::start(command, size).await?;
+        let before = app.screen().await?;
+        let first = before
+            .iter()
+            .position(|row| row.contains("[package]"))
+            .context("the editor shows the file")?;
+
+        // As commands, these keys would delete lines and enter insert mode.
+        app.keys(&["paste:dd\nddix"]).await?;
+        let screen = app.screen().await?;
+        assert_eq!(screen[first], before[first]);
+        assert!(screen.join("\n").contains("Not pasted"), "{screen:#?}");
+
+        // Many terminals send a line break of a paste as a carriage return.
+        app.keys(&["i", "paste:one\rtwo\n"]).await?;
+        let screen = app.screen().await?;
+        for (row, text) in ["one", "two", "[package]"].into_iter().enumerate() {
+            assert!(screen[first + row].contains(text), "{text}: {screen:#?}");
+        }
+        app.stop().await
+    }
+
     /// The app runs with the stock desktop here, in a `Terminal` that takes
     /// what it writes with OSC 52. The test needs a host where a program
     /// without a display has no system clipboard. On macOS the app would write

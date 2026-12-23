@@ -1200,6 +1200,24 @@ descendant declines. The route stops at the modal owner and never applies a
 default action outside the modal region. Paste and focus-change events take the
 same route from the focus to the modal owner, offered to widgets only.
 
+Canopy asks the terminal to mark each paste, so a paste arrives as one
+`Event::Paste` and not as keys. It holds the whole text, and each line break in
+it is `\n`. A paste runs no binding, no intent, and no accelerator of a row. It
+also gives no answer to a question. A terminal without this mode still sends a
+paste as keys. Each widget decides what it takes:
+
+- A field of one line, such as an `Input`, the filter of a picker, or a prompt,
+  takes the paste as one line, as `canopy_widgets::paste_line` gives it.
+- An `Editor` takes the text with its line breaks. In vi mode it does so only in
+  insert mode (see [the vi editor](vi.md)).
+- A `Terminal` sends the text to its program, and marks it as a paste when the
+  program asks for that.
+- A widget that takes no text ignores the paste, and the route goes on to its
+  parent. A paste that no widget takes does nothing.
+
+A widget that reads typed text in `on_key` must also handle `Event::Paste` in
+`on_event`. Otherwise its user cannot paste.
+
 Wheel input is the only input with a default action. It scrolls the node by
 the step that `event::mouse::Action::scroll_delta()` returns. The runtime
 computes the clamped destination first. A step that cannot move declines, so

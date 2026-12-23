@@ -33,6 +33,10 @@ trait TerminalOperations {
     fn enable_focus_change(&mut self) -> io::Result<()>;
     /// Disable terminal focus change reporting.
     fn disable_focus_change(&mut self) -> io::Result<()>;
+    /// Enable bracketed paste.
+    fn enable_bracketed_paste(&mut self) -> io::Result<()>;
+    /// Disable bracketed paste.
+    fn disable_bracketed_paste(&mut self) -> io::Result<()>;
 }
 
 impl TerminalOperations for Stderr {
@@ -93,6 +97,16 @@ impl TerminalOperations for Stderr {
     fn disable_focus_change(&mut self) -> io::Result<()> {
         self.execute(cevent::DisableFocusChange).map(|_| ())
     }
+
+    /// Ask the terminal to send a paste as one text. Without this, a paste
+    /// arrives as keys, and its line breaks act as Enter.
+    fn enable_bracketed_paste(&mut self) -> io::Result<()> {
+        self.execute(cevent::EnableBracketedPaste).map(|_| ())
+    }
+
+    fn disable_bracketed_paste(&mut self) -> io::Result<()> {
+        self.execute(cevent::DisableBracketedPaste).map(|_| ())
+    }
 }
 
 /// Terminal capabilities currently owned by one controller.
@@ -110,6 +124,8 @@ struct TerminalCapabilities {
     keyboard_enhancements_pushed: bool,
     /// Whether focus change reporting is enabled.
     focus_change_enabled: bool,
+    /// Whether bracketed paste is enabled.
+    bracketed_paste_enabled: bool,
 }
 
 impl TerminalCapabilities {
@@ -121,6 +137,7 @@ impl TerminalCapabilities {
             || self.cursor_hidden
             || self.keyboard_enhancements_pushed
             || self.focus_change_enabled
+            || self.bracketed_paste_enabled
     }
 }
 
@@ -141,6 +158,8 @@ fn acquire_terminal(
     capabilities.keyboard_enhancements_pushed = true;
     terminal.enable_focus_change()?;
     capabilities.focus_change_enabled = true;
+    terminal.enable_bracketed_paste()?;
+    capabilities.bracketed_paste_enabled = true;
     Ok(())
 }
 
@@ -159,6 +178,13 @@ fn release_terminal(
     capabilities: &mut TerminalCapabilities,
 ) -> io::Result<()> {
     let mut first_error = None;
+    if capabilities.bracketed_paste_enabled {
+        record_release(
+            terminal.disable_bracketed_paste(),
+            &mut capabilities.bracketed_paste_enabled,
+            &mut first_error,
+        );
+    }
     if capabilities.focus_change_enabled {
         record_release(
             terminal.disable_focus_change(),
@@ -336,6 +362,14 @@ mod tests {
         fn disable_focus_change(&mut self) -> io::Result<()> {
             self.release("focus-")
         }
+
+        fn enable_bracketed_paste(&mut self) -> io::Result<()> {
+            self.acquire("paste+")
+        }
+
+        fn disable_bracketed_paste(&mut self) -> io::Result<()> {
+            self.release("paste-")
+        }
     }
 
     #[test]
@@ -355,6 +389,8 @@ mod tests {
                 "cursor-",
                 "keyboard+",
                 "focus+",
+                "paste+",
+                "paste-",
                 "focus-",
                 "keyboard-",
                 "cursor+",
@@ -369,7 +405,7 @@ mod tests {
 
     #[test]
     fn every_partial_terminal_start_restores_acquired_capabilities() {
-        for fail_at in 1..=6 {
+        for fail_at in 1..=7 {
             let mut terminal = FakeTerminal {
                 fail_at: Some(fail_at),
                 ..FakeTerminal::default()

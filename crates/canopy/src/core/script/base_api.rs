@@ -1600,7 +1600,7 @@ fn host_send_paste<'s>(
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let mut args = HostArgCursor::new(scope, args);
     let text = args.required::<String>("text")?;
-    host_unit(scope, |canopy, _| canopy.event(&Event::Paste(text)))
+    host_unit(scope, |canopy, _| canopy.event(&Event::paste(&text)))
 }
 
 /// Prepare pending changes, then send mouse inputs, each at its place. Every

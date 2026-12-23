@@ -107,6 +107,9 @@ pub trait Widget: Any {
     ///
     /// This never gets [`Event::Key`]: a key goes to [`Widget::accepts_key`]
     /// and [`Widget::on_key`].
+    ///
+    /// A paste arrives here as one [`Event::Paste`]. A widget that types keys
+    /// into a text takes its pastes here too.
     fn on_event(&mut self, _event: &Event, _ctx: &mut dyn Context) -> Result<EventOutcome> {
         Ok(EventOutcome::Ignore)
     }

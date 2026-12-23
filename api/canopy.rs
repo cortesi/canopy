@@ -226,6 +226,9 @@ pub trait Widget: Any {
     ///
     /// This never gets [`Event::Key`]: a key goes to [`Widget::accepts_key`]
     /// and [`Widget::on_key`].
+    ///
+    /// A paste arrives here as one [`Event::Paste`]. A widget that types keys
+    /// into a text takes its pastes here too.
     fn on_event(
         &mut self,
         _event: &Event,
@@ -2544,7 +2547,7 @@ pub mod input {
         FocusGained,
         /// Terminal has lost focus
         FocusLost,
-        /// Cut and paste
+        /// Text that the user pasted, with each line break as `\n`.
         Paste(String),
     }
 
