@@ -239,7 +239,8 @@ impl SearchState {
         self.current = index.filter(|&index| index < self.matches.len());
     }
 
-    /// Update match cache if the buffer changed: search a query again, and
+    /// Update match cache if the buffer changed: search a query again, which
+    /// makes the first match at or after the current one's place current, and
     /// drop installed matches, or a place that waits, which the edit moved.
     pub fn update(&mut self, buffer: &TextBuffer) {
         if self.revision == buffer.revision() {
@@ -249,15 +250,9 @@ impl SearchState {
             Source::None => self.place = None,
             Source::Installed => *self = Self::new(),
             Source::Query { .. } => {
-                let current_range = self.current_match();
+                let current = self.current_match();
                 self.recompute(buffer);
-                if let Some(range) = current_range {
-                    self.current = self
-                        .matches
-                        .iter()
-                        .position(|candidate| *candidate == range)
-                        .or((!self.matches.is_empty()).then_some(0));
-                }
+                self.current = current.and_then(|range| self.first_at_or_after(range.start));
             }
         }
     }
@@ -774,6 +769,19 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn an_edit_before_the_current_match_keeps_the_place() {
+        // Regression: the first match of the text became current.
+        let mut buffer = TextBuffer::new("one one one");
+        let mut state = SearchState::new();
+        state.set_smart_query(&buffer, "one", TextPosition::new(0, 4));
+        assert_eq!(state.current_index(), Some(1));
+        buffer.set_cursor(TextPosition::new(0, 0));
+        buffer.insert_text("x ");
+        state.update(&buffer);
+        assert_eq!(state.current_index(), Some(1));
     }
 
     #[test]
