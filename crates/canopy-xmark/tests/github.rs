@@ -96,3 +96,12 @@ fn a_reference_finds_its_note_in_another_case() {
     assert!(html.contains("href=\"#fn-1\""), "{html}");
     assert!(html.contains("the note"), "{html}");
 }
+
+#[test]
+fn many_notes_and_task_lists_take_linear_time() {
+    let mut text = String::new();
+    for index in 0..60_000 {
+        text.push_str(&format!("a[^{index}]\n\n[^{index}]: b\n\n- [ ] c\n\n"));
+    }
+    assert!(render(&text).contains("id=\"fn-60000\""));
+}

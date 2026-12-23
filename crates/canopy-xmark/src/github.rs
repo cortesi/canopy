@@ -7,7 +7,7 @@
 //! are anchors. A hook writes fenced code, so a host can highlight it.
 
 use alloc::{borrow::ToOwned, format, string::String, vec::Vec};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use crate::{
     BlockQuoteKind, CodeBlockKind, CowStr, Event, Tag, TagEnd, escape::escape_html_body_text, html,
@@ -103,6 +103,8 @@ fn gather_footnotes(events: Vec<Event<'_>>) -> Vec<Event<'_>> {
 struct Footnotes<'a> {
     /// Note names by number, less one.
     order: Vec<CowStr<'a>>,
+    /// Note numbers by name.
+    numbers: HashMap<CowStr<'a>, usize>,
 }
 
 impl<'a> Footnotes<'a> {
@@ -116,13 +118,13 @@ impl<'a> Footnotes<'a> {
             .into_iter()
             .map(|event| match event {
                 Event::FootnoteReference(name) if notes.contains_key(&name) => {
-                    let (number, first) =
-                        if let Some(index) = self.order.iter().position(|n| *n == name) {
-                            (index + 1, false)
-                        } else {
-                            self.order.push(name);
-                            (self.order.len(), true)
-                        };
+                    let (number, first) = match self.numbers.entry(name) {
+                        Entry::Occupied(number) => (*number.get(), false),
+                        Entry::Vacant(entry) => {
+                            self.order.push(entry.key().clone());
+                            (*entry.insert(self.order.len()), true)
+                        }
+                    };
                     // Only the first reference carries the id the note's
                     // back link returns to.
                     let id = if first {
@@ -359,9 +361,9 @@ fn task_list_open(start: Option<u64>) -> String {
 #[derive(Default)]
 struct TaskLists {
     /// Lists with at least one task item.
-    lists: Vec<usize>,
+    lists: HashSet<usize>,
     /// Items that start with a task marker.
-    items: Vec<usize>,
+    items: HashSet<usize>,
 }
 
 /// Find the lists and items that hold tasks.
@@ -383,12 +385,8 @@ fn task_lists(events: &[Event<'_>]) -> TaskLists {
                     next => next,
                 };
                 if matches!(marker, Some(Event::TaskListMarker(_) | Event::TaskState(_))) {
-                    tasks.items.push(index);
-                    if let Some(&list) = open.last()
-                        && !tasks.lists.contains(&list)
-                    {
-                        tasks.lists.push(list);
-                    }
+                    tasks.items.insert(index);
+                    tasks.lists.extend(open.last());
                 }
             }
             _ => {}
