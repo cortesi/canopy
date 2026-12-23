@@ -245,7 +245,11 @@ Producers keep results in their own bounded channels. The runtime coalesces wake
 per owner and stores no producer-result queue.
 
 A widget can also poll when another node changes. `Context::observe_scroll(node)`
-polls it soon after the scroll offset of the node changes.
+polls it soon after the scroll offset of the node changes. A layout also limits
+the offset when the canvas gets smaller or the view gets larger. A widget tells
+that from a scroll by the offset that it saw last: if `View::clamp_scroll` of the
+new view turns the old offset into the new one, the layout accounts for the
+change.
 `Context::observe_layout(node)` polls it after a layout that changes the size of
 the node's outer rectangle or content, and before the frame paints, so the frame
 shows what the poll does with the size. Use it for work that depends on a width,

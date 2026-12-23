@@ -28,10 +28,10 @@ use std::{
 };
 
 use canopy::{
-    Context, Register, ViewContext, Widget,
+    Context, Register, ScriptEnum, ViewContext, Widget,
     commands::{
         ArgValue, Callback, CommandCall, CommandNode, CommandSpec, CommandType, FromArgValue,
-        ScriptEnum, ToArgValue, Variant,
+        ToArgValue, Variant,
     },
     render::Glyphs,
     runtime::NodeWakeHandle,
@@ -853,7 +853,7 @@ pub enum Scope {
 
 impl ScriptEnum for Scope {
     const ALL: &'static [Self] = _;
-    const TYPE_NAME: &'static str = Scope;
+    const TYPE_NAME: &'static str = "Scope";
     const VARIANTS: &'static [Variant] = _;
 }
 

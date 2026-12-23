@@ -1165,6 +1165,14 @@ impl dyn Context + '_ {
     /// for `Self::request_poll`, and the poll reads the new offset from
     /// `ViewContext::view_of`.
     ///
+    /// A layout limits the offset when the canvas gets smaller, as when text
+    /// wraps onto fewer lines in a wider view, or when the view gets larger.
+    /// The new offset does not say that this happened. A widget that must tell
+    /// it from a scroll keeps the last offset, and passes it to
+    /// [`View::clamp_scroll`] of the new view. If the result is the new offset,
+    /// the layout can account for the change. Otherwise a scroll moved the
+    /// node.
+    ///
     /// The observation ends when either node is removed, or when this
     /// node's widget is replaced. Observing the same node again has no
     /// effect. Fails when `node` does not exist.
@@ -1178,7 +1186,9 @@ impl dyn Context + '_ {
     ///
     /// The size is that of the node's outer rectangle and of its content, and
     /// the poll reads it from `ViewContext::view_of`. A move, a scroll, and a
-    /// change of the canvas do not count. The first layout after this call
+    /// change of the canvas do not count. The layout that changes the size can
+    /// also limit the scroll offset of `node` before the poll, which
+    /// `Self::observe_scroll` describes. The first layout after this call
     /// always counts. A hidden node has an empty size. A detached node has no
     /// layout, so nothing counts until it is attached.
     ///
