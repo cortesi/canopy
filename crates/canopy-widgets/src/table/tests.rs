@@ -526,3 +526,64 @@ fn a_wide_character_in_a_column_of_one_cell_paints_nothing() -> Result<()> {
     }
     Ok(())
 }
+
+/// Paints one grid over its whole view, with one cell in a ground of its own.
+struct GridPainter(Arc<PreparedTable>, TableOverlay);
+
+impl Widget for GridPainter {
+    fn layout(&self) -> Layout {
+        Layout::fill()
+    }
+
+    fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
+        self.0.paint(
+            render,
+            ctx.view().view_rect_local(),
+            TableWindow::default(),
+            None,
+            &TableSelection::default(),
+            &self.1,
+        )?;
+        Ok(())
+    }
+}
+
+#[test]
+fn a_cell_with_a_ground_of_its_own_takes_it_in_the_grid() -> Result<()> {
+    let data = TableData::builder("g", 1, ["Key", "Notes"])
+        .row("a", ["k1", "one"])
+        .row("b", ["k2", "two"])
+        .build()?;
+    let table = Arc::new(prepare(Arc::new(data), TableLayoutOptions::default())?);
+    for ground in [None, Some("whole")] {
+        for (row, y) in [(None, 0), (Some(1), 2)] {
+            let overlay = TableOverlay::new(ground, Vec::new()).with_cell(row, 1, "own");
+            let mut harness = Harness::builder(GridPainter(Arc::clone(&table), overlay))
+                .configure(|setup| {
+                    setup.widget_styles(|_, rules| {
+                        rules
+                            .bg("own", Color::Red)
+                            .bg("whole", Color::Green)
+                            .apply();
+                    });
+                    Ok(())
+                })
+                .size(12, 3)
+                .build()?;
+            harness.render()?;
+            let cell = table.cell_rect(0, 1).expect("the second column");
+            for x in 0..12 {
+                for line in 0..3 {
+                    let own = line == y && (cell.tl.x..cell.tl.x + cell.w).contains(&x);
+                    let found = harness.buf().get(Point { x, y: line }).expect("a cell");
+                    assert_eq!(
+                        found.style.bg == Color::Red,
+                        own,
+                        "cell {x},{line} for {row:?} over {ground:?}"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}

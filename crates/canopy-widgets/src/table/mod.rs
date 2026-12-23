@@ -1416,6 +1416,7 @@ impl PreparedTable {
             return Ok(());
         }
         let line = Rect::new(area.tl.x + (left - offset), y, right - left, 1);
+        let path = overlay.cell_role(row, column).unwrap_or(path);
         render.fill(path, line, ' ')?;
         let Some(fragment) = fragment else {
             return Ok(());
