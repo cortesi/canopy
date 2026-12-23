@@ -2507,6 +2507,12 @@ where
 /// and the first item that arrives takes it. A list that does not have the
 /// focus takes none when its items change.
 ///
+/// This holds also for items that refuse the focus. The empty list takes it,
+/// so a key on its path, such as one that adds an item, works. Once such an
+/// item arrives, neither it nor the list keeps the focus, which moves on to
+/// another node. A host whose items refuse the focus binds the keys of the list
+/// on a node around it that takes the focus.
+///
 /// A host that acts on a row sets [`List::with_on_activate`]. A click on a row
 /// activates it, and so does [`List::activate`], which Enter runs in a modal
 /// that admits [`List::BINDINGS`].

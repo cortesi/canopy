@@ -88,6 +88,12 @@ pub trait Selectable: Widget {
 /// and the first item that arrives takes it. A list that does not have the
 /// focus takes none when its items change.
 ///
+/// This holds also for items that refuse the focus. The empty list takes it,
+/// so a key on its path, such as one that adds an item, works. Once such an
+/// item arrives, neither it nor the list keeps the focus, which moves on to
+/// another node. A host whose items refuse the focus binds the keys of the list
+/// on a node around it that takes the focus.
+///
 /// A host that acts on a row sets [`List::with_on_activate`]. A click on a row
 /// activates it, and so does [`List::activate`], which Enter runs in a modal
 /// that admits [`List::BINDINGS`].
@@ -2029,6 +2035,34 @@ mod tests {
             })?;
             assert_eq!(focus, row, "the first new row takes the focus");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_empty_list_takes_the_focus_that_its_rows_refuse() -> Result<()> {
+        let mut harness = Harness::builder(Container::column())
+            .register::<List<Text>>()
+            .size(20, 10)
+            .build()?;
+        let (beside, list) = harness.canopy.with_root_context(|ctx| {
+            let beside: NodeId = ctx.add_child(ctx.node_id(), Row::new())?.into();
+            let list = ctx.add_child(ctx.node_id(), List::<Text>::new())?;
+            ctx.set_focus(list)?;
+            Ok((beside, list))
+        })?;
+        let edit = |harness: &mut Harness,
+                    edit: fn(&mut List<Text>, &mut dyn Context) -> Result<()>| {
+            harness.canopy.with_context(list, |ctx| {
+                ctx.with_widget_mut(list, |list, ctx| edit(list, ctx))
+            })?;
+            harness.render()?;
+            Ok::<_, Error>(focused_row(harness))
+        };
+        assert_eq!(edit(&mut harness, |_, _| Ok(()))?, Some(list.into()));
+        let focus = edit(&mut harness, |list, ctx| {
+            list.append(ctx, Text::new("row")).map(drop)
+        })?;
+        assert_eq!(focus, Some(beside), "neither the list nor its row takes it");
         Ok(())
     }
 
