@@ -1085,6 +1085,15 @@ pub struct CommandSpec {
     /// Name of the owner of the command. Dispatch routes the command to a
     /// node whose widget type registered it, whatever the node is called.
     pub owner: &'static str,
+    /// Name of the command for a person, never empty, which a list of commands
+    /// shows.
+    pub label: &'static str,
+    /// Heading that a list of commands puts the command under, never empty.
+    pub group: &'static str,
+    /// Whether only Rust calls the command: the handler of an event, the answer
+    /// to a question, or the command of a framework key. It runs as any other
+    /// command does, but scripts and lists of commands do not have it.
+    pub hidden: bool,
     /// Parameter specs.
     pub params: &'static [CommandParamSpec],
     /// Return spec.
@@ -1304,6 +1313,9 @@ impl CommandSpec {
         self.id == other.id
             && self.name == other.name
             && self.owner == other.owner
+            && self.label == other.label
+            && self.group == other.group
+            && self.hidden == other.hidden
             && self.params == other.params
             && self.ret == other.ret
             && self.doc == other.doc
@@ -1459,6 +1471,12 @@ fn validate_command_spec(spec: &CommandSpec) -> Result<(), CommandError> {
         return Err(CommandError::InvalidCommand {
             id: spec.id.0.to_string(),
             message: "command id and name must not be empty".to_string(),
+        });
+    }
+    if spec.label.trim().is_empty() || spec.group.trim().is_empty() {
+        return Err(CommandError::InvalidCommand {
+            id: spec.id.0.to_string(),
+            message: "command label and group must not be empty".to_string(),
         });
     }
     let mut names = HashSet::with_capacity(spec.params.len());
@@ -2077,6 +2095,9 @@ mod tests {
         id: CommandId("status_owner.action"),
         name: "action",
         owner: "status_owner",
+        label: "Label",
+        group: "Group",
+        hidden: false,
         params: &[],
         ret: CommandReturnSpec::Unit,
         doc: None,
@@ -2141,6 +2162,9 @@ mod tests {
         id: CommandId("registry.a"),
         name: "a",
         owner: "registry",
+        label: "Label",
+        group: "Group",
+        hidden: false,
         params: &[],
         ret: CommandReturnSpec::Unit,
         doc: Some("a"),
@@ -2152,6 +2176,9 @@ mod tests {
         id: CommandId("registry.a"),
         name: "a",
         owner: "registry",
+        label: "Label",
+        group: "Group",
+        hidden: false,
         params: &[],
         ret: CommandReturnSpec::Unit,
         doc: Some("conflict"),
@@ -2159,10 +2186,29 @@ mod tests {
         check: registry_check,
         status: None,
     };
+    static REGISTRY_A_RENAMED: CommandSpec = CommandSpec {
+        label: "Other label",
+        ..REGISTRY_A
+    };
+    static REGISTRY_A_MOVED: CommandSpec = CommandSpec {
+        group: "Other group",
+        ..REGISTRY_A
+    };
+    static REGISTRY_A_HIDDEN: CommandSpec = CommandSpec {
+        hidden: true,
+        ..REGISTRY_A
+    };
+    static UNNAMED: CommandSpec = CommandSpec {
+        label: "",
+        ..REGISTRY_A
+    };
     static REGISTRY_B: CommandSpec = CommandSpec {
         id: CommandId("registry.b"),
         name: "b",
         owner: "registry",
+        label: "Label",
+        group: "Group",
+        hidden: false,
         params: &[],
         ret: CommandReturnSpec::Unit,
         doc: None,
@@ -2195,6 +2241,10 @@ mod tests {
         REGISTRY_B,
         REGISTRY_A_CONFLICT
     );
+    command_type!(Renamed, "Has another label.", REGISTRY_A_RENAMED);
+    command_type!(Moved, "Has another group.", REGISTRY_A_MOVED);
+    command_type!(Hidden, "Hides a command.", REGISTRY_A_HIDDEN);
+    command_type!(Unnamed, "Has no label.", UNNAMED);
     command_type!(Twice, "Names one command twice.", REGISTRY_B, REGISTRY_B);
     command_type!(TwoOwners, "Names two owners.", REGISTRY_A, FAILING_STATUS);
 
@@ -2205,9 +2255,16 @@ mod tests {
         for error in [
             commands.add::<Conflict>().unwrap_err(),
             commands.add::<Twice>().unwrap_err(),
+            commands.add::<Renamed>().unwrap_err(),
+            commands.add::<Moved>().unwrap_err(),
+            commands.add::<Hidden>().unwrap_err(),
         ] {
             assert!(matches!(error, CommandError::ConflictingCommand { .. }));
         }
+        assert!(matches!(
+            commands.add::<Unnamed>(),
+            Err(CommandError::InvalidCommand { .. })
+        ));
         assert!(commands.get("registry.b").is_none());
         assert_eq!(commands.owner_of(TypeId::of::<Conflict>()), None);
 

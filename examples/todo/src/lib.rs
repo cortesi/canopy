@@ -334,7 +334,7 @@ impl Todo {
         })
     }
 
-    #[command]
+    #[command(hidden)]
     /// Take the text of the prompt: store it as a new todo, unless it is empty,
     /// select the todo, and close the prompt. Without an open prompt, this does
     /// nothing.
@@ -556,6 +556,25 @@ mod tests {
                 "an entry that does not wrap takes one row"
             );
         }
+    }
+
+    #[test]
+    fn regression_two_answers_in_one_dispatch_add_one_todo() -> AnyResult<()> {
+        let store = store::Store::open(":memory:")?;
+        let canopy = create_app(store.clone(), None)?;
+        let mut harness = Harness::from_canopy(canopy, Size::new(40, 12))?;
+        harness.render()?;
+        harness.key('a')?;
+        harness.canopy.with_root_context(|ctx| {
+            for text in ["one", "two"] {
+                ctx.dispatch(&Todo::call_add_item(text.to_owned()))?;
+            }
+            Ok(())
+        })?;
+        let todos = store.todos()?;
+        assert_eq!(todos.len(), 1);
+        assert_eq!(todos[0].item, "one");
+        Ok(())
     }
 
     #[test]

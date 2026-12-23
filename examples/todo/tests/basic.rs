@@ -74,12 +74,6 @@ mod tests {
         h.keys([KeyCode::Enter, KeyCode::Enter])?;
         assert_eq!(store.todos()?.len(), 1);
         assert_eq!(list_len(&mut h), 1);
-
-        // Two answers in one dispatch store one todo as well.
-        h.key('a')?;
-        h.script(r#"todo.add_item("one"); todo.add_item("two")"#)?;
-        assert_eq!(store.todos()?.len(), 2);
-        assert_eq!(list_len(&mut h), 2);
         Ok(())
     }
 

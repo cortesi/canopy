@@ -4,7 +4,7 @@ use convert_case::{Case, Casing};
 use quote::ToTokens;
 use syn::{
     Attribute, GenericArgument, ImplItemFn, ItemImpl, Meta, Pat, PathArguments, Result, ReturnType,
-    Type, TypeParamBound, punctuated::Punctuated,
+    Type, TypeParamBound, meta::ParseNestedMeta, punctuated::Punctuated,
 };
 
 use crate::model::{CommandMeta, MacroArgs, ParamKind, ParamMeta, ReturnKind, ReturnMeta};
@@ -223,6 +223,18 @@ fn parse_command_macro_args(attrs: &[Attribute]) -> Result<Option<MacroArgs>> {
                         }
                         let name: syn::LitStr = meta.value()?.parse()?;
                         args.enabled = Some(name.parse()?);
+                    } else if meta.path.is_ident("label") {
+                        if args.label.is_some() {
+                            return Err(meta.error("duplicate label argument"));
+                        }
+                        args.label = Some(parse_words(&meta)?);
+                    } else if meta.path.is_ident("group") {
+                        if args.group.is_some() {
+                            return Err(meta.error("duplicate group argument"));
+                        }
+                        args.group = Some(parse_words(&meta)?);
+                    } else if meta.path.is_ident("hidden") {
+                        args.hidden = true;
                     } else {
                         return Err(syn::Error::new_spanned(
                             meta.path,
@@ -240,6 +252,22 @@ fn parse_command_macro_args(attrs: &[Attribute]) -> Result<Option<MacroArgs>> {
     }
 
     Ok(macro_args)
+}
+
+/// Parse the text of a `label` or `group` argument, which a person reads.
+fn parse_words(meta: &ParseNestedMeta<'_>) -> Result<String> {
+    let text: syn::LitStr = meta.value()?.parse()?;
+    let words = text.value();
+    if words.trim().is_empty() {
+        return Err(syn::Error::new_spanned(text, "the text must not be empty"));
+    }
+    Ok(words)
+}
+
+/// Return a Rust name in words, with a capital at the start: `toggle_help` is
+/// "Toggle help".
+fn in_words(name: &str) -> String {
+    name.to_case(Case::Sentence)
 }
 
 /// Ensure a command receiver is borrowed.
@@ -351,10 +379,14 @@ pub fn parse_command_method(owner: &str, method: &ImplItemFn) -> Result<Option<C
     }
 
     let ret = parse_return_type(&method.sig.output, return_doc);
+    let name = method.sig.ident.to_string();
 
     Ok(Some(CommandMeta {
         cfg_attrs: cfg_attributes(&method.attrs)?,
-        name: method.sig.ident.to_string(),
+        label: macro_args.label.unwrap_or_else(|| in_words(&name)),
+        group: macro_args.group.unwrap_or_else(|| in_words(owner)),
+        hidden: macro_args.hidden,
+        name,
         vis: method.vis.clone(),
         owner: owner.to_string(),
         params,
@@ -476,6 +508,37 @@ mod tests {
         let cmd = parse_command_method("foo", &method).unwrap().unwrap();
         assert_eq!(cmd.enabled.unwrap(), "can_update");
         assert!(cmd.ignore_result);
+    }
+
+    #[test]
+    fn a_command_names_itself_in_words_unless_it_says_otherwise() {
+        let parse = |method: syn::ImplItemFn| {
+            let cmd = parse_command_method("table_view", &method)?.expect("a command");
+            syn::Result::Ok((cmd.label, cmd.group, cmd.hidden))
+        };
+        let words = |label: &str, group: &str, hidden| (label.into(), group.into(), hidden);
+        assert_eq!(
+            parse(parse_quote! { #[command] fn copy_all_rows(&self) {} }).unwrap(),
+            words("Copy all rows", "Table view", false)
+        );
+        assert_eq!(
+            parse(parse_quote! {
+                #[command(label = "Copy the table", group = "Clipboard", hidden)]
+                fn copy_all(&self) {}
+            })
+            .unwrap(),
+            words("Copy the table", "Clipboard", true)
+        );
+        for method in [
+            parse_quote! { #[command(label = "")] fn copy(&self) {} },
+            parse_quote! { #[command(group = " ")] fn copy(&self) {} },
+            parse_quote! { #[command(label = "a", label = "b")] fn copy(&self) {} },
+            parse_quote! { #[command(group = "a", group = "b")] fn copy(&self) {} },
+            parse_quote! { #[command(label)] fn copy(&self) {} },
+            parse_quote! { #[command(hidden = true)] fn copy(&self) {} },
+        ] {
+            assert!(parse(method).is_err());
+        }
     }
 
     #[test]

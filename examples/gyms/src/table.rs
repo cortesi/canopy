@@ -234,7 +234,7 @@ impl TableGym {
     /// Record the full value of an activated cell. The table calls this.
     ///
     /// It does nothing for a cell that the published data does not have.
-    #[command]
+    #[command(hidden)]
     #[allow(
         clippy::needless_pass_by_value,
         reason = "command arguments are owned values"

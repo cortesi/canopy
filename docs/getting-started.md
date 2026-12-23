@@ -95,7 +95,8 @@ impl Hello {
 ```
 
 The doc comment becomes the generated Luau documentation, and each `@param`
-line documents one argument.
+line documents one argument. A command that only Rust calls, such as the handler
+of an event, is marked `#[command(hidden)]`, and scripts do not see it.
 
 The `Widget` impl draws the widget, adds a status bar, and joins the focus
 chain. `Hello` handles no keys, so it keeps the default `accepts_key`, which

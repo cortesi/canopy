@@ -245,7 +245,7 @@ impl FontGym {
     }
 
     /// Draw `text` in every banner.
-    #[command]
+    #[command(hidden)]
     pub fn set_text(&mut self, c: &mut dyn Context, text: String) -> Result<()> {
         self.text = text;
         self.each_block(c, |block, ctx, gym| block.set_text(ctx, gym.text.clone()))

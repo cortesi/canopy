@@ -44,7 +44,7 @@ mod tests {
                 .iter()
                 .any(|command| command.name.contains("inspector"))
         );
-        app.eval_script("root.show_help(); root.hide_help()")?;
+        app.eval_script("root.toggle_help(); root.toggle_help()")?;
         Ok(())
     }
 }

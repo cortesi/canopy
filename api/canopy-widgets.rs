@@ -3601,25 +3601,10 @@ impl Root {
     pub fn call_help_escape() -> CommandCall;
 
     /// Build a positional call with typed user arguments.
-    pub fn call_hide_help() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_hide_inspector() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
     pub fn call_hide_notices() -> CommandCall;
 
     /// Build a positional call with typed user arguments.
     pub fn call_quit() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_show_help() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_show_inspector() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_show_notices() -> CommandCall;
 
     /// Build a positional call with typed user arguments.
     pub fn call_toggle_help() -> CommandCall;
@@ -3640,25 +3625,10 @@ impl Root {
     pub fn callback_help_escape(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_hide_help(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_hide_inspector(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_hide_notices(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_quit(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_show_help(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_show_inspector(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_show_notices(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_toggle_help(ctx: &dyn ViewContext) -> Callback<()>;
@@ -3679,25 +3649,10 @@ impl Root {
     pub fn spec_help_escape() -> &'static CommandSpec;
 
     /// Return the command spec for this command.
-    pub fn spec_hide_help() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_hide_inspector() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
     pub fn spec_hide_notices() -> &'static CommandSpec;
 
     /// Return the command spec for this command.
     pub fn spec_quit() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_show_help() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_show_inspector() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_show_notices() -> &'static CommandSpec;
 
     /// Return the command spec for this command.
     pub fn spec_toggle_help() -> &'static CommandSpec;
@@ -3725,12 +3680,6 @@ impl Root {
     /// Clear the help search, or close help when no search is open.
     pub fn help_escape(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
 
-    /// Hide the help modal.
-    pub fn hide_help(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
-
-    /// Hide the inspector.
-    pub fn hide_inspector(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
-
     /// Hide the notice log.
     pub fn hide_notices(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
 
@@ -3757,15 +3706,6 @@ impl Root {
         context: &mut dyn Context,
         floor: Option<NodeId>,
     ) -> canopy::error::Result<()>;
-
-    /// Show the help modal with contextual bindings and commands.
-    pub fn show_help(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
-
-    /// Show the inspector.
-    pub fn show_inspector(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
-
-    /// Show the notice log: every notice the log keeps, newest first.
-    pub fn show_notices(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Toggle help modal visibility.
     pub fn toggle_help(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;

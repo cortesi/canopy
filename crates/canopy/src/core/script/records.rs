@@ -245,6 +245,10 @@ pub(super) struct CommandInfo {
     name: String,
     /// Widget owner name.
     owner: String,
+    /// Name of the command for a person, as a list of commands shows it.
+    label: String,
+    /// Heading that a list of commands puts the command under.
+    group: String,
     /// Documentation of the command.
     doc: Option<String>,
     /// Parameter metadata in declaration order.
@@ -267,6 +271,8 @@ impl From<&commands::CommandAvailability> for CommandInfo {
         Self {
             name: spec.name.to_string(),
             owner: spec.owner.to_string(),
+            label: spec.label.to_string(),
+            group: spec.group.to_string(),
             doc: spec.doc.map(str::to_string),
             params: list(spec.params),
             ret,

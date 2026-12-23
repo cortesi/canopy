@@ -342,7 +342,7 @@ mod tests {
     fn the_panel_opens_over_an_application_modal_and_closes_with_it() -> Result<()> {
         let (mut harness, _clock) = app(Size::new(40, 12))?;
         harness.script("app.cover()")?;
-        harness.script("root.show_notices()")?;
+        harness.script("root.toggle_notices()")?;
         harness.render()?;
         assert!(open(&harness), "the panel opens over the app's modal");
         assert!(rows(&harness).join("\n").contains("no notices"));

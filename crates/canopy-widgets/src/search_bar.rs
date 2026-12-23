@@ -247,7 +247,7 @@ impl SearchBar {
 
     /// Search for an edited query, and tell the owner.
     /// @param query The query after the edit.
-    #[command]
+    #[command(hidden)]
     pub fn edited(&mut self, ctx: &mut dyn Context, query: String) -> Result<()> {
         // The bar may have closed since the edit, or its owner may have put
         // another query in the field, which this one must not replace.

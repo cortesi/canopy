@@ -38,6 +38,16 @@ use syn::{ItemImpl, parse_macro_input};
 /// `#[command(ignore_result)]` declares that a non-unit return value is
 /// intentionally discarded instead of published in command metadata.
 ///
+/// `#[command(label = "..", group = "..")]` gives the words that a list of
+/// commands shows for the command and the heading that it puts the command
+/// under. The defaults are the name of the method and the owner in words, so
+/// `toggle_help` is "Toggle help". Neither can be empty.
+///
+/// `#[command(hidden)]` marks a command that only Rust calls, through its
+/// `call_*` or `callback_*` builder: the handler of an event, the answer to a
+/// question, or the command of a framework key. Scripts and lists of commands
+/// do not have it.
+///
 /// Method documentation may use `@param name text` lines to document user
 /// parameters and `@return text` to document the returned value. A tag goes
 /// on in the lines after it, up to a blank line or another tag, so a wrapped

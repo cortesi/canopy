@@ -7,7 +7,7 @@ mod tests {
     use canopy::{
         Canopy, CanopyBuilder, Context, EventOutcome, NodeId, Register, ScriptRecord, Setup,
         ViewContext, Widget,
-        commands::ArgValue,
+        commands::{ArgValue, CommandTarget},
         derive_commands,
         error::{Error, Result, ScriptErrorKind},
         geom::{Line, Size},
@@ -2047,6 +2047,125 @@ mod tests {
         );
 
         Ok(())
+    }
+
+    /// Payload that only a hidden command takes.
+    #[derive(Clone, Copy, ScriptRecord)]
+    struct HiddenPayload {
+        count: i32,
+    }
+
+    /// Host of an event, with a command that nobody else calls.
+    #[derive(Default)]
+    struct Listener {
+        heard: i32,
+    }
+
+    #[derive_commands]
+    impl Listener {
+        /// Take the value of an event.
+        #[command(hidden)]
+        fn heard(&mut self, payload: HiddenPayload) {
+            self.heard += payload.count;
+        }
+
+        /// Forget what the host heard.
+        #[command(label = "Start again", group = "Tests")]
+        fn reset(&mut self) {
+            self.heard = 0;
+        }
+
+        /// Return what the host heard.
+        #[command]
+        fn heard_so_far(&self) -> i32 {
+            self.heard
+        }
+    }
+
+    impl Widget for Listener {}
+
+    impl Register for Listener {
+        fn register(setup: &mut Setup) -> Result<()> {
+            setup.add_commands::<Self>()?;
+            setup.add_commands::<AllHidden>()
+        }
+    }
+
+    /// Owner whose only command is hidden.
+    struct AllHidden;
+
+    #[derive_commands]
+    impl AllHidden {
+        /// Do nothing.
+        #[command(hidden)]
+        fn quiet(&self) {}
+    }
+
+    impl Widget for AllHidden {}
+
+    #[test]
+    fn a_hidden_command_runs_for_rust_and_has_no_place_in_the_script_api() -> Result<()> {
+        let mut harness = Harness::builder(Listener::default())
+            .register::<Listener>()
+            .size(10, 1)
+            .build()?;
+
+        let api = harness.canopy.script_api()?.to_string();
+        assert!(api.contains("heard_so_far"), "{api}");
+        for absent in ["heard:", "HiddenPayload", "all_hidden", "quiet"] {
+            assert!(!api.contains(absent), "`{absent}` is in the API:\n{api}");
+        }
+        harness.script(
+            r#"
+            local listener_table: any = listener
+            canopy.assert(listener_table.heard == nil, "the owner has no function")
+            local constructors: any = command
+            canopy.assert(constructors.listener.reset ~= nil)
+            canopy.assert(constructors.listener.heard == nil, "there is no constructor")
+            canopy.assert(constructors.all_hidden == nil, "an owner of hidden commands has none")
+            for _, info in canopy.commands() do
+                canopy.assert(info.name ~= "heard" and info.name ~= "quiet", info.name)
+            end
+            "#,
+        )?;
+
+        harness.canopy.with_root_context(|ctx| {
+            let callback = Listener::callback_heard(ctx);
+            ctx.post(&callback.call(HiddenPayload { count: 2 }))?;
+            ctx.dispatch(&Listener::call_heard(HiddenPayload { count: 3 }))?;
+            Ok(())
+        })?;
+        harness.with_root_widget::<Listener, _>(|listener| assert_eq!(listener.heard, 5));
+
+        let known = harness
+            .canopy
+            .command_availability(CommandTarget::From(harness.canopy.root_id()))?;
+        let heard = known
+            .iter()
+            .find(|command| command.spec.id == Listener::spec_heard().id)
+            .expect("the application sees a hidden command");
+        assert!(heard.spec.hidden && heard.resolution.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn a_command_carries_the_words_that_name_it() -> Result<()> {
+        let mut harness = Harness::builder(Listener::default())
+            .register::<Listener>()
+            .size(10, 1)
+            .build()?;
+        harness.script(
+            r#"
+            local found: { [string]: CommandInfo } = {}
+            for _, info in canopy.commands() do
+                found[info.name] = info
+            end
+            local reset = assert(found.reset)
+            canopy.assert(reset.label == "Start again" and reset.group == "Tests")
+            local read = assert(found.heard_so_far)
+            canopy.assert(read.label == "Heard so far" and read.group == "Listener")
+            "#,
+        )
     }
 
     #[test]

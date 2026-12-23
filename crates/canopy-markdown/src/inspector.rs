@@ -924,7 +924,7 @@ impl MarkdownInspector {
     ///
     /// It does nothing for a cell that the table does not have, or while a
     /// detail shows in place of the table.
-    #[command]
+    #[command(hidden)]
     #[allow(
         clippy::needless_pass_by_value,
         reason = "command arguments are owned values"

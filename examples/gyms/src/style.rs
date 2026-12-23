@@ -878,7 +878,7 @@ impl Stylegym {
 
     /// Apply a theme by its name, as the theme dropdown does.
     /// @param theme Name of the theme, such as `dracula`.
-    #[command]
+    #[command(hidden)]
     pub(crate) fn apply_theme(&self, c: &mut dyn Context, theme: String) -> Result<()> {
         match Theme::from_name(&theme) {
             Some(chosen) => self.install_theme(c, chosen),
@@ -887,7 +887,7 @@ impl Stylegym {
     }
 
     /// Apply the chosen effect from the selector to the style pages.
-    #[command]
+    #[command(hidden)]
     pub(crate) fn apply_effects(&self, c: &mut dyn Context) -> Result<()> {
         let chosen = match c.unique_descendant::<Selector<EffectOption>>(c.node_id())? {
             Some(selector) => c.with_widget(selector, |selector: &Selector<EffectOption>| {

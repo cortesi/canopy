@@ -101,7 +101,7 @@ impl DemoShell {
     }
 
     /// Apply the selected preset and restore the gym's previous focus.
-    #[command]
+    #[command(hidden)]
     pub fn accept_view(&mut self, c: &mut dyn Context) -> Result<()> {
         let Some((_, selector)) = self.mount.mounted()?.selector else {
             return Ok(());
@@ -125,7 +125,7 @@ impl DemoShell {
     }
 
     /// Dismiss the selector without changing the view.
-    #[command]
+    #[command(hidden)]
     pub fn close_view(&self, c: &mut dyn Context) -> Result<()> {
         self.modal.close(c)?;
         Ok(())

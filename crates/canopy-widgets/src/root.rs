@@ -186,7 +186,7 @@ impl Root {
         Ok(c.get_slot::<HelpSlot>(c.node_id())?.into())
     }
 
-    #[command]
+    #[command(group = "Application")]
     /// Exit from the program, restoring terminal state. If help or inspector is
     /// open, close them first.
     pub fn quit(&mut self, c: &mut dyn Context) -> Result<()> {
@@ -209,14 +209,6 @@ impl Root {
         Ok(())
     }
 
-    #[command]
-    /// Hide the inspector.
-    #[cfg(feature = "devtools")]
-    pub fn hide_inspector(&mut self, c: &mut dyn Context) -> Result<()> {
-        self.close_inspector(c)?;
-        self.focus_app_first(c)
-    }
-
     /// Hide the inspector, and return whether it showed.
     #[cfg(feature = "devtools")]
     fn close_inspector(&self, c: &mut dyn Context) -> Result<bool> {
@@ -234,17 +226,16 @@ impl Root {
         Ok(())
     }
 
-    #[command]
-    /// Show the inspector.
+    /// Show the inspector, and focus its first node.
     #[cfg(feature = "devtools")]
-    pub fn show_inspector(&mut self, c: &mut dyn Context) -> Result<()> {
+    fn show_inspector(&self, c: &mut dyn Context) -> Result<()> {
         let inspector = self.inspector_id(c)?;
         c.set_hidden(inspector, false)?;
         c.focus_first(FocusScope::Node(inspector))?;
         Ok(())
     }
 
-    #[command]
+    #[command(group = "Developer tools")]
     /// Toggle inspector visibility.
     #[cfg(feature = "devtools")]
     pub fn toggle_inspector(&mut self, c: &mut dyn Context) -> Result<()> {
@@ -254,7 +245,7 @@ impl Root {
         self.show_inspector(c)
     }
 
-    #[command]
+    #[command(group = "Developer tools")]
     /// If we're currently focused in the inspector, shift focus into the app
     /// pane instead.
     #[cfg(feature = "devtools")]
@@ -267,9 +258,8 @@ impl Root {
         Ok(())
     }
 
-    #[command]
     /// Show the help modal with contextual bindings and commands.
-    pub fn show_help(&mut self, c: &mut dyn Context) -> Result<()> {
+    fn show_help(&mut self, c: &mut dyn Context) -> Result<()> {
         let help = self.help_id(c)?;
         let list = Help::binding_list_id(c, help)?;
         // The tree is read before the modal opens: the help modal suspends
@@ -290,14 +280,13 @@ impl Root {
         })
     }
 
-    #[command]
     /// Hide the help modal.
-    pub fn hide_help(&mut self, c: &mut dyn Context) -> Result<()> {
+    fn hide_help(&self, c: &mut dyn Context) -> Result<()> {
         self.help.close(c)?;
         Ok(())
     }
 
-    #[command]
+    #[command(hidden)]
     /// Clear the help search, or close help when no search is open.
     pub fn help_escape(&mut self, c: &mut dyn Context) -> Result<()> {
         let help = self.help_id(c)?;
@@ -307,7 +296,7 @@ impl Root {
         Ok(())
     }
 
-    #[command]
+    #[command(label = "Show key bindings", group = "Help")]
     /// Toggle help modal visibility.
     pub fn toggle_help(&mut self, c: &mut dyn Context) -> Result<()> {
         if self.help.is_open(c) {
@@ -317,9 +306,8 @@ impl Root {
         }
     }
 
-    #[command]
     /// Show the notice log: every notice the log keeps, newest first.
-    pub fn show_notices(&mut self, c: &mut dyn Context) -> Result<()> {
+    fn show_notices(&mut self, c: &mut dyn Context) -> Result<()> {
         let panel: NodeId = c.get_slot::<NoticeLogSlot>(c.node_id())?.into();
         let list = NoticeLog::list_id(c, panel)?;
         let options = self.panel_options(c, panel, list, NOTICE_BINDINGS)?;
@@ -336,14 +324,14 @@ impl Root {
         })
     }
 
-    #[command]
+    #[command(hidden)]
     /// Hide the notice log.
     pub fn hide_notices(&mut self, c: &mut dyn Context) -> Result<()> {
         self.notices.close(c)?;
         Ok(())
     }
 
-    #[command]
+    #[command(label = "Show notices", group = "Help")]
     /// Toggle the notice log.
     pub fn toggle_notices(&mut self, c: &mut dyn Context) -> Result<()> {
         if self.notices.is_open(c) {
@@ -922,7 +910,7 @@ mod tests {
             "the help trigger stays available to diagnostics"
         );
 
-        canopy.eval_script("root.show_help()")?;
+        canopy.eval_script("root.toggle_help()")?;
 
         let list = binding_list_id(&canopy);
         assert_eq!(
@@ -984,7 +972,11 @@ mod tests {
         let scroll = canopy
             .with_root_view(|context| context.view_of(list).expect("binding-list view").scroll);
 
-        canopy.eval_script("root.show_help()")?;
+        canopy.with_root_context(|context| {
+            context.with_widget_mut(context.node_id(), |root: &mut Root, context| {
+                root.show_help(context)
+            })
+        })?;
 
         let after = modal_snapshot(&mut canopy)?;
         assert_eq!(
@@ -1064,10 +1056,10 @@ mod tests {
     #[test]
     fn failed_outer_dispatch_keeps_help_close_retryable() -> Result<()> {
         let (mut canopy, _backend, left, _right) = setup_root_tree()?;
-        canopy.eval_script("root.show_help()")?;
+        canopy.eval_script("root.toggle_help()")?;
         let before = modal_snapshot(&mut canopy)?;
         let result = canopy.with_root_context(|context| {
-            context.dispatch_exact(context.node_id(), &Root::call_hide_help())?;
+            context.dispatch_exact(context.node_id(), &Root::call_toggle_help())?;
             Err::<(), _>(Error::Invalid("outer dispatch failed".into()))
         });
         assert!(result.is_err());
@@ -1079,7 +1071,7 @@ mod tests {
             modal_snapshot(&mut canopy)?.bindings.len(),
             before.bindings.len()
         );
-        canopy.eval_script("root.hide_help()")?;
+        canopy.eval_script("root.toggle_help()")?;
         assert_eq!(canopy.available_bindings(None)?.framework_group, None);
         assert_eq!(
             canopy.with_root_view(|context| context.focused_node()),
@@ -1118,7 +1110,7 @@ mod tests {
         })?;
         canopy.with_root_context(|context| context.remove_subtree(help))?;
 
-        assert!(canopy.eval_script("root.show_help()").is_err());
+        assert!(canopy.eval_script("root.toggle_help()").is_err());
 
         assert_eq!(
             canopy.with_root_view(|context| context.focused_within(context.root_id())),
@@ -1173,7 +1165,7 @@ mod tests {
         let before = corner(&mut canopy)?;
         assert_eq!(before.ch, 'B');
 
-        canopy.eval_script("root.show_help()")?;
+        canopy.eval_script("root.toggle_help()")?;
         let during = corner(&mut canopy)?;
         assert_eq!(during.ch, 'B', "help leaves the application visible");
         assert_ne!(
@@ -1182,7 +1174,7 @@ mod tests {
             "help dims the application"
         );
 
-        canopy.eval_script("root.hide_help()")?;
+        canopy.eval_script("root.toggle_help()")?;
         let after = corner(&mut canopy)?;
         assert_eq!(
             (after.style.fg, after.style.bg),
@@ -1491,7 +1483,7 @@ mod tests {
             &mut canopy,
             r#"
             canopy.assert(canopy.key_for(command.root.toggle_help()) == "ctrl+g")
-            canopy.assert(canopy.key_for(command.root.show_help()) == nil)
+            canopy.assert(canopy.key_for(command.root.toggle_notices()) == nil)
             "#,
         )
     }
@@ -1544,8 +1536,8 @@ mod tests {
     #[test]
     fn a_panel_over_a_modal_outlives_its_focus_and_closes_with_it() -> Result<()> {
         for (command, group) in [
-            ("root.show_help()", HELP_BINDINGS),
-            ("root.show_notices()", NOTICE_BINDINGS),
+            ("root.toggle_help()", HELP_BINDINGS),
+            ("root.toggle_notices()", NOTICE_BINDINGS),
         ] {
             let (mut canopy, _backend, left, _right) = setup_root_tree()?;
             let (dialog, focused) = open_dialog(&mut canopy)?;

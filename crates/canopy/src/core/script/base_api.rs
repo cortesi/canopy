@@ -1626,8 +1626,8 @@ fn host_bindings<'s>(
     })
 }
 
-/// `canopy.commands`: return metadata for all registered commands, with what
-/// `canopy.run` would find for each.
+/// `canopy.commands`: return metadata for the registered commands that are not
+/// hidden, with what `canopy.run` would find for each.
 fn host_commands<'s>(
     scope: &Scope<'s>,
     args: MultiValue<'s>,
@@ -1636,6 +1636,7 @@ fn host_commands<'s>(
     let target = read_call_target(scope, &mut args)?;
     host_value(scope, |canopy, _| {
         let mut availability = canopy.command_availability(target)?;
+        availability.retain(|item| !item.spec.hidden);
         availability.sort_by_key(|item| item.spec.id.0);
         Ok(availability
             .iter()

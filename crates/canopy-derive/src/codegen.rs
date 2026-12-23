@@ -604,6 +604,9 @@ impl CommandMeta {
         let id = self.command_id();
         let name = &self.name;
         let owner = &self.owner;
+        let label = &self.label;
+        let group = &self.group;
+        let hidden = self.hidden;
         let ret = self.ret.spec_tokens(self.ignore_result);
         let doc = opt_str_tokens(self.doc.as_deref());
         let status = if self.enabled.is_some() {
@@ -618,6 +621,9 @@ impl CommandMeta {
                 id: ::canopy::commands::CommandId(#id),
                 name: #name,
                 owner: #owner,
+                label: #label,
+                group: #group,
+                hidden: #hidden,
                 params: Self::#params_const_ident,
                 ret: #ret,
                 doc: #doc,

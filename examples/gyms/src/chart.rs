@@ -444,7 +444,7 @@ impl ChartGym {
 
     /// Describe the attempt under the cursor or the hover of the column
     /// chart, which posts each move to this.
-    #[command]
+    #[command(hidden)]
     pub fn timeline_moved(&self, c: &mut dyn Context) -> Result<()> {
         self.inspect(c)
     }

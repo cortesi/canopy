@@ -593,7 +593,7 @@ pub fn query_script_api(
     script_api_catalog(api)?.query_ready(query)
 }
 
-/// Return command availability records.
+/// Return the availability of each command that a script can call.
 fn bootstrap_commands(
     canopy: &Canopy,
     target: CommandTarget,
@@ -601,6 +601,7 @@ fn bootstrap_commands(
     Ok(canopy
         .command_availability(target)?
         .into_iter()
+        .filter(|availability| !availability.spec.hidden)
         .map(|availability| {
             let (status, disabled_reason) = match &availability.status {
                 Some(status) => {
@@ -933,6 +934,12 @@ mod tests {
             self.value = direction_value + count.unwrap_or_default();
             self.value
         }
+
+        /// Only Rust calls this.
+        #[command(hidden)]
+        fn answered(&mut self) {
+            self.value = 0;
+        }
     }
 
     impl Widget for ScriptTarget {}
@@ -1142,6 +1149,14 @@ mod tests {
                 .iter()
                 .any(|command| command.name == "get" && command.available)
         );
+        let names: Vec<_> = bootstrap
+            .default_commands
+            .iter()
+            .chain(&bootstrap.focus_commands)
+            .map(|command| command.name.as_str())
+            .collect();
+        assert!(names.contains(&"choose") && !names.contains(&"answered"));
+
         let json = serde_json::to_value(&bootstrap).unwrap();
         let decoded: BootstrapResponse = serde_json::from_value(json).unwrap();
         assert_eq!(decoded, bootstrap);

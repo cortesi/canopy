@@ -384,7 +384,7 @@ impl TermGym {
         }
     }
 
-    #[command]
+    #[command(hidden)]
     /// Show the terminal of the selected sidebar row and keep focus on the
     /// sidebar.
     pub(crate) fn activate_terminal(&mut self, c: &mut dyn Context) -> Result<()> {

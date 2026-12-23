@@ -623,7 +623,7 @@ impl BigGym {
 
     /// Replaces the text. The text field posts this after every edit.
     /// @param value The text, with `\n` for a new line.
-    #[command]
+    #[command(hidden)]
     pub fn set_text(&mut self, c: &mut dyn Context, value: String) -> Result<()> {
         self.state.text = value;
         self.apply(c)

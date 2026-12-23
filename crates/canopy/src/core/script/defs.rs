@@ -48,14 +48,15 @@ pub(super) fn render_definitions(
     output
 }
 
-/// Group node-dispatched command specs by owner, including default-binding
-/// owners.
+/// Group the node commands that scripts call by owner, including the owners of
+/// default bindings. An owner whose commands are all hidden is not there
+/// without such bindings.
 pub(super) fn owner_command_specs(
     commands: &CommandSet,
     default_binding_owners: &BTreeSet<String>,
 ) -> BTreeMap<String, Vec<&'static CommandSpec>> {
     let mut owners: BTreeMap<String, Vec<&'static CommandSpec>> = BTreeMap::new();
-    for (_, spec) in commands.iter() {
+    for (_, spec) in commands.iter().filter(|(_, spec)| !spec.hidden) {
         owners.entry(spec.owner.to_string()).or_default().push(spec);
     }
     for owner in default_binding_owners {
@@ -366,8 +367,8 @@ pub(super) fn register_extern_dependencies(
     register_dependencies(DeclRegistry::extern_module(builder, names), specs);
 }
 
-/// Claim the name of every type that a command takes or returns, and fail when
-/// two types have one name.
+/// Claim the name of every type that a command of scripts takes or returns, and
+/// fail when two types have one name. A hidden command declares no type.
 ///
 /// The definitions of one command agree on the names of its types, but each
 /// widget type can mean another Rust type by a name, so this reads them all.
@@ -375,6 +376,7 @@ pub(super) fn claim_type_names(names: &mut TypeNames, commands: &CommandSet) -> 
     let mut discarded = module::Builder::new("types");
     let mut specs: Vec<_> = commands.iter().map(|(_, spec)| spec).collect();
     specs.extend(commands.definitions());
+    specs.retain(|spec| !spec.hidden);
     register_extern_dependencies(&mut discarded, names, &specs);
     names.check()
 }

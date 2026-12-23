@@ -126,7 +126,7 @@ impl Help {
     }
 
     /// Rank the bindings against `query`, as the bar posts after each edit.
-    #[command]
+    #[command(hidden)]
     pub fn search_changed(&mut self, context: &mut dyn Context, query: String) -> Result<()> {
         let Parts { list, bar } = self.parts()?;
         let found = context.with_widget_mut(list, |list: &mut BindingList, context| {
@@ -149,7 +149,7 @@ impl Help {
 
     /// Keep the query and give the keyboard back to the list. A blank query
     /// closes the bar.
-    #[command]
+    #[command(hidden)]
     pub fn search_submitted(&mut self, context: &mut dyn Context) -> Result<()> {
         if self.query.trim().is_empty() {
             return self.search_cancelled(context);
@@ -160,7 +160,7 @@ impl Help {
     }
 
     /// Clear the query, close the bar, and give the keyboard to the list.
-    #[command]
+    #[command(hidden)]
     pub fn search_cancelled(&mut self, context: &mut dyn Context) -> Result<()> {
         self.close_search(context)?;
         let list = self.parts()?.list;
@@ -170,7 +170,7 @@ impl Help {
 
     /// Scroll the list by `lines`, so the results move while the bar has the
     /// keyboard.
-    #[command]
+    #[command(hidden)]
     pub fn scroll_results(&self, context: &mut dyn Context, lines: i64) -> Result<()> {
         let list = self.parts()?.list;
         let lines = i32::try_from(lines).unwrap_or(if lines < 0 { i32::MIN } else { i32::MAX });
@@ -181,7 +181,7 @@ impl Help {
     }
 
     /// Scroll the list by `pages`.
-    #[command]
+    #[command(hidden)]
     pub fn page_results(&self, context: &mut dyn Context, pages: i64) -> Result<()> {
         let list = self.parts()?.list;
         let pages = i32::try_from(pages).unwrap_or(if pages < 0 { i32::MIN } else { i32::MAX });

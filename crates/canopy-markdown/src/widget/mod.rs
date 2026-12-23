@@ -1348,7 +1348,7 @@ impl Markdown {
         Ok(())
     }
     /// Edit the built-in search field using literal matching.
-    #[command]
+    #[command(hidden)]
     pub fn search_changed(&mut self, ctx: &mut dyn Context, query: String) -> Result<()> {
         self.set_search(ctx, SearchQuery::literal(query), Keep::Nothing)
     }
@@ -1369,7 +1369,7 @@ impl Markdown {
         Ok(())
     }
     /// Finish typing while retaining the query and its highlights.
-    #[command]
+    #[command(hidden)]
     pub fn submit_search(&mut self, ctx: &mut dyn Context) -> Result<()> {
         if let Some(node) = self.navigation_node() {
             ctx.set_focus(node)?;

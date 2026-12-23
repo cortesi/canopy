@@ -227,7 +227,7 @@ where
 
     /// Choose the item that is selected in the open popup. The popup posts
     /// this.
-    #[command]
+    #[command(hidden)]
     fn take(&mut self, ctx: &mut dyn Context) -> Result<()> {
         if !self.session.is_open(ctx) {
             return Ok(());
@@ -364,13 +364,13 @@ struct DropdownPopup {
 #[derive_commands]
 impl DropdownPopup {
     /// Choose the selected item.
-    #[command]
+    #[command(hidden)]
     fn accept(&self, ctx: &mut dyn Context) -> Result<()> {
         ctx.post(&self.take.call(()))
     }
 
     /// Close the popup and keep the choice.
-    #[command]
+    #[command(hidden)]
     fn dismiss(&self, ctx: &mut dyn Context) -> Result<()> {
         ctx.post(&self.cancel.call(()))
     }
