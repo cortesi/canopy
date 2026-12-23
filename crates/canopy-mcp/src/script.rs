@@ -93,7 +93,7 @@ pub struct BootstrapRequest {
 pub struct ScriptTiming {
     /// Time spent constructing and rendering the headless app.
     pub build_ms: u64,
-    /// Time spent executing the script and final render.
+    /// Time spent executing the script and drawing its frames.
     pub exec_ms: u64,
     /// Total wall-clock time for the request.
     pub total_ms: u64,
@@ -484,7 +484,9 @@ impl AppFactory {
         })
     }
 
-    /// Share setup, reporting, and rendering across drivers.
+    /// Share setup and reporting across drivers. The turn that ends the
+    /// evaluation publishes the state that the script left, and a frame that
+    /// fails there is the error of the report.
     fn evaluate_with(
         &self,
         request: &ScriptEvalRequest,
@@ -514,12 +516,7 @@ impl AppFactory {
                 };
             let build_ms = elapsed_ms(total_start);
             let exec_start = Instant::now();
-            let completion = eval(&mut canopy, eval_request(request)).and_then(|completion| {
-                // Nothing else drives a headless screen, so render the
-                // state the script left.
-                canopy.render(&mut NopBackend::new())?;
-                Ok(completion)
-            });
+            let completion = eval(&mut canopy, eval_request(request));
             let timing = ScriptTiming {
                 build_ms,
                 exec_ms: elapsed_ms(exec_start),
@@ -959,6 +956,9 @@ mod tests {
         }
 
         fn render(&mut self, rndr: &mut Render, _ctx: &dyn ViewContext) -> CanopyResult<()> {
+            if self.value < 0 {
+                return Err(CanopyError::Invalid("no drawing below zero".into()));
+            }
             rndr.text("", Line::new(0, 0, 9), "on target")?;
             Ok(())
         }
@@ -1031,6 +1031,15 @@ mod tests {
             isolated.evaluate(&request).metadata.reset,
             ResetPolicy::Isolated
         );
+    }
+
+    #[test]
+    fn regression_a_script_that_breaks_the_frame_keeps_its_report() {
+        let request = ScriptEvalRequest::new(r#"canopy.log("before") script_target.set(-1)"#);
+        let report = test_factory().evaluate(&request);
+        let error = report.error().expect("the frame fails");
+        assert!(error.message.contains("no drawing below zero"), "{error:?}");
+        assert_eq!(report.logs, ["before"]);
     }
 
     #[test]

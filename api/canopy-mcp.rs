@@ -573,7 +573,7 @@ impl JsonSchema for ScriptTaskState {}
 pub struct ScriptTiming {
     /// Time spent constructing and rendering the headless app.
     pub build_ms: u64,
-    /// Time spent executing the script and final render.
+    /// Time spent executing the script and drawing its frames.
     pub exec_ms: u64,
     /// Total wall-clock time for the request.
     pub total_ms: u64,
