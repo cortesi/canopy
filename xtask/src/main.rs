@@ -170,18 +170,19 @@ const GALLERY: [(&str, &[&str]); 12] = [
 fn run_gallery(workspace_root: &Path) -> bool {
     let gyms = workspace_root.join("examples/gyms");
     let out = workspace_root.join("docs/gallery");
-    if out.exists()
-        && let Err(error) = fs::remove_dir_all(&out)
-    {
-        eprintln!("Failed to remove {}: {error}", out.display());
-        return false;
-    }
     // Canopyctl starts each gym with `cargo run`, and its first request times
-    // out while Cargo compiles, so the build comes first.
+    // out while Cargo compiles, so the build comes first. A build that fails
+    // leaves the old gallery.
     if !run_cargo_command(
         workspace_root,
         &["build", "--quiet", "-p", "gyms", "-p", "canopyctl"],
     ) {
+        return false;
+    }
+    if out.exists()
+        && let Err(error) = fs::remove_dir_all(&out)
+    {
+        eprintln!("Failed to remove {}: {error}", out.display());
         return false;
     }
     let mut ok = true;
