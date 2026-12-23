@@ -478,7 +478,8 @@ pub fn step_value(leaf: &Leaf, current: &Value, delta: i64) -> Option<Value> {
         (Kind::Choice(variants), Value::Choice(name)) => {
             let count = i64::try_from(variants.len()).ok()?;
             let index = variants.iter().position(|variant| variant.name == name)?;
-            let next = (i64::try_from(index).ok()? + delta).rem_euclid(count);
+            // The remainder of the delta keeps the sum in range.
+            let next = (i64::try_from(index).ok()? + delta.rem_euclid(count)) % count;
             Some(Value::Choice(
                 variants[usize::try_from(next).ok()?].name.to_string(),
             ))
@@ -548,7 +549,26 @@ mod tests {
     };
 
     use super::*;
-    use crate::tests::Root;
+    use crate::{model::Schema, tests::Root};
+
+    #[test]
+    fn regression_a_choice_steps_by_any_delta() {
+        let schema = Schema::of::<Root>();
+        let order = schema.leaf("listing.order").expect("the root has an order");
+        for (from, delta, to) in [
+            ("natural", 1, "size"),
+            ("natural", -1, "modified"),
+            ("natural", 7, "size"),
+            ("modified", i64::MAX, "natural"),
+            ("modified", i64::MIN, "natural"),
+        ] {
+            assert_eq!(
+                step_value(order, &Value::Choice(from.into()), delta),
+                Some(Value::Choice(to.into())),
+                "{from} by {delta}"
+            );
+        }
+    }
 
     /// A modal pane that takes the focus.
     struct Pane;
