@@ -241,6 +241,10 @@ pub(super) fn wrap(value: &str, m: &Measure, width: u32, lines: u32) -> Vec<Frag
                 }
                 if let Some(line) = current.take() {
                     out.push(line);
+                    if out.len() >= lines {
+                        cut = true;
+                        break;
+                    }
                 }
                 if *w <= width {
                     current = Some(Fragment {
@@ -878,6 +882,23 @@ mod tests {
         assert_eq!(
             text(&flow),
             vec!["Value", "=", "abcdefghij", "klmnopqrst", "uvwxyz012…"]
+        );
+    }
+
+    #[test]
+    fn a_word_that_must_break_stays_within_the_line_budget() {
+        let value = "ab cdefghijkl";
+        let wrapped = |lines| {
+            wrap(value, &measure(value), 5, lines)
+                .into_iter()
+                .map(|line| (&value[line.bytes], line.cut))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(wrapped(1), [("ab", true)]);
+        assert_eq!(wrapped(2), [("ab", false), ("cdef", true)]);
+        assert_eq!(
+            wrapped(3),
+            [("ab", false), ("cdefg", false), ("hijkl", false)]
         );
     }
 }
