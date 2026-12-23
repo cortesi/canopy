@@ -1014,8 +1014,9 @@ every theme, for example `{ color = "#98c379", motion = "steady" }`, and
 `canopy.cursor_look(role)` returns the look that the role has in the current
 theme. `canopy.set_motion(options)` replaces the given motion settings:
 `enabled`, `max_fps`, `idle_ms`, and `blink_ms`, and `canopy.motion()` returns
-them. Both reads set every field, so a script can restore what it read before a
-change.
+them. Both reads set every field. `canopy.set_motion` restores the settings that
+`canopy.motion` returned. A cursor look has no such restore: a look that a script
+sets back holds in every later theme too, and its motion has the default times.
 `canopy.glyphs()` returns the block mosaic characters that the terminal draws
 well, `full` by default or `blocks`, and `canopy.set_glyphs(glyphs)` sets them. Image
 views, font banners, and big text choose their symbols from the setting, and a
