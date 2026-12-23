@@ -3112,7 +3112,7 @@ pub mod input {
             /// - If shift is present:
             ///     - If the key is ascii lowercase, convert it to uppercase and remove
             ///       shift
-            ///     - If the key is space, leave shift intact
+            ///     - If the key is space, or types no character, leave shift intact
             ///     - in all other cases, just remove shift
             ///
             /// | input             | normalization    |
@@ -3121,6 +3121,7 @@ pub mod input {
             /// | shift + a         | A                |
             /// | shift + )         | )                |
             /// | shift + enter     | shift + enter    |
+            /// | shift + space     | shift + space    |
             /// | shift + ctrl + A  | ctrl + A         |
             ///
             /// `normalize` must be called explicitly when needed. Comparison is literal

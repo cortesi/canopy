@@ -195,7 +195,7 @@ impl Key {
     /// - If shift is present:
     ///     - If the key is ascii lowercase, convert it to uppercase and remove
     ///       shift
-    ///     - If the key is space, leave shift intact
+    ///     - If the key is space, or types no character, leave shift intact
     ///     - in all other cases, just remove shift
     ///
     /// | input             | normalization    |
@@ -204,6 +204,7 @@ impl Key {
     /// | shift + a         | A                |
     /// | shift + )         | )                |
     /// | shift + enter     | shift + enter    |
+    /// | shift + space     | shift + space    |
     /// | shift + ctrl + A  | ctrl + A         |
     ///
     /// `normalize` must be called explicitly when needed. Comparison is literal
@@ -311,19 +312,26 @@ pub(crate) fn typed_keys(text: &str) -> impl Iterator<Item = Key> + '_ {
 }
 
 /// Split an input specification into its modifier set and its trailing body.
-/// Modifiers separate with `-` or `+`.
+/// Modifiers separate with `-` or `+`. A `-` or `+` after such a separator is
+/// the body, as in `ctrl+-`.
 pub(crate) fn parse_spec_parts(spec: &str) -> Result<(Mods, &str), String> {
-    let parts = spec
-        .trim()
-        .split(['-', '+'])
+    const SEPARATORS: [char; 2] = ['-', '+'];
+    let spec = spec.trim();
+    let separator_body = spec.strip_suffix(SEPARATORS).filter(|modifiers| {
+        modifiers.ends_with(SEPARATORS) && !modifiers.trim_matches(SEPARATORS).is_empty()
+    });
+    let mut parts = separator_body
+        .unwrap_or(spec)
+        .split(SEPARATORS)
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>();
-    let Some((body, modifier_parts)) = parts.split_last() else {
-        return Err("input specification cannot be empty".into());
+    let body = match separator_body {
+        Some(modifiers) => &spec[modifiers.len()..],
+        None => parts.pop().ok_or("input specification cannot be empty")?,
     };
 
     let mut mods = Empty;
-    for part in modifier_parts {
+    for part in parts {
         if part.eq_ignore_ascii_case("ctrl") || part.eq_ignore_ascii_case("control") {
             mods.ctrl = true;
         } else if part.eq_ignore_ascii_case("alt") {
@@ -579,6 +587,29 @@ mod tests {
         assert_eq!(Key::parse_spec("-"), Ok('-'.into()));
         assert!(Key::parse_spec("ctrl-what").is_err());
         Ok(())
+    }
+
+    /// A separator is also a key, so it can end a spec after the separator of
+    /// the modifiers.
+    #[test]
+    fn a_separator_is_a_key_after_its_modifiers() {
+        assert_eq!(Key::parse_spec("ctrl+-"), Ok(Ctrl + '-'));
+        assert_eq!(Key::parse_spec("ctrl--"), Ok(Ctrl + '-'));
+        assert_eq!(Key::parse_spec("ctrl-+"), Ok(Ctrl + '+'));
+        assert_eq!(Key::parse_spec("Ctrl+Alt++"), Ok(Ctrl + Alt + '+'));
+        for incomplete in ["ctrl-", "ctrl+", "--", "+-", "what+-"] {
+            assert!(Key::parse_spec(incomplete).is_err(), "{incomplete}");
+        }
+    }
+
+    #[test]
+    fn every_ascii_key_prints_a_spec_that_parses_back() {
+        for character in ' '..='~' {
+            for mods in [Empty, Shift, Ctrl, Alt, Ctrl + Alt] {
+                let key = (mods + character).normalize();
+                assert_eq!(Key::parse_spec(&key.to_string()), Ok(key), "{key}");
+            }
+        }
     }
 
     /// A key spec in the shape a keymap writes: modifiers, separators, and a
