@@ -535,6 +535,8 @@ pub struct DiffView {
     revision: u64,
     /// Matches in display order, indexed by source line for painting.
     matches: Vec<SearchMatch>,
+    /// The view width that the order of the matches is for.
+    match_width: u32,
     /// Match indices for each source line of each section, including both
     /// halves of context rows.
     match_lines: BTreeMap<(usize, Side, usize), Vec<usize>>,
@@ -564,6 +566,7 @@ impl DiffView {
             change: None,
             revision: 0,
             matches: Vec::new(),
+            match_width: 0,
             match_lines: BTreeMap::new(),
             current_match: None,
             place: None,
@@ -761,8 +764,7 @@ impl DiffView {
     }
 
     /// Hold the matches that lie at `ranges` of [`Self::search_text`], in the
-    /// order of their rows in a view `width` columns wide. Side-by-side layout
-    /// pairs a row of each side, so the matches of the two alternate.
+    /// order of their rows in a view `width` columns wide.
     fn place_matches(&mut self, ranges: Vec<TextRange>, width: u32) {
         // The paired row of each source line, for each section with a match.
         let mut paired: HashMap<usize, BTreeMap<(Side, usize), usize>> = HashMap::new();
@@ -795,15 +797,31 @@ impl DiffView {
                 row,
             });
         }
-        let mut matches = mem::take(&mut self.matches);
-        matches.sort_by_cached_key(|found| {
+        self.order_matches(width);
+    }
+
+    /// Put the matches in the order of their rows in a view `width` columns
+    /// wide, and keep the current one. Side-by-side layout pairs a row of each
+    /// side, so the matches of the two alternate, and the width decides which
+    /// of a pair wraps onto the higher row.
+    fn order_matches(&mut self, width: u32) {
+        let current = self.current_match.take();
+        let mut matches = mem::take(&mut self.matches)
+            .into_iter()
+            .enumerate()
+            .collect::<Vec<_>>();
+        matches.sort_by_cached_key(|(_, found)| {
             (
                 self.match_area(found, width).tl.y,
                 found.side,
                 found.columns.start,
             )
         });
-        self.matches = matches;
+        self.current_match =
+            current.and_then(|current| matches.iter().position(|(index, _)| *index == current));
+        self.matches = matches.into_iter().map(|(_, found)| found).collect();
+        self.match_width = width;
+        self.match_lines.clear();
         for (index, found) in self.matches.iter().enumerate() {
             self.match_lines
                 .entry((found.section, found.side, found.line))
@@ -1712,7 +1730,8 @@ impl Widget for DiffView {
         if axis != ScrollAxis::Vertical {
             return Vec::new();
         }
-        // Matches sort by the row they wrap onto, so their rows ascend.
+        // Matches sort by the row they wrap onto, and the poll after a layout
+        // sorts them again for a new width, so their rows ascend.
         view_search::marks(
             self.matches
                 .iter()
@@ -1721,6 +1740,11 @@ impl Widget for DiffView {
     }
 
     fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {
+        // A hidden view has no width, and keeps the order that it had.
+        let width = ctx.view().view_rect().w;
+        if self.layout == DiffLayout::SideBySide && width != self.match_width && width > 0 {
+            self.order_matches(width);
+        }
         // A waiting view repaints to turn its spinner, while motion shows it.
         if !ctx.motion_active() || !self.loading.turn(ctx.now()) {
             return Ok(None);
@@ -1730,7 +1754,7 @@ impl Widget for DiffView {
 
     fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
         self.wake = Some(ctx.wake_handle(PollLifetime::Node)?);
-        Ok(())
+        ctx.observe_layout(ctx.node_id())
     }
 
     fn measure(&self, c: MeasureConstraints) -> Measurement {
@@ -1886,12 +1910,12 @@ mod tests {
         Widget,
         error::Result,
         geom::{Point, Size},
-        layout::LayoutOverride,
+        layout::{LayoutOverride, ScrollAxis},
         testing::{ManualClock, harness::Harness},
     };
 
     use super::{
-        DiffLayout, DiffModel, DiffRow, DiffSection, DiffView, LOADING_DELAY, Scope, SideRow,
+        DiffLayout, DiffModel, DiffRow, DiffSection, DiffView, LOADING_DELAY, Scope, Side, SideRow,
         header_text, side_rows,
     };
     use crate::{
@@ -2055,6 +2079,59 @@ mod tests {
             assert_eq!(ctx.view().scroll.y, 9);
             Ok(())
         })?;
+        Ok(())
+    }
+
+    #[test]
+    fn matches_keep_the_order_of_their_rows_when_the_width_changes() -> Result<()> {
+        // In a narrow view the old line shows its match below that of the new
+        // line, and in a wide view beside it.
+        let old = format!("{}needle\n", "a".repeat(48));
+        let view = DiffView::new(DiffModel::from_texts(old, "needle\n"))
+            .with_layout(DiffLayout::SideBySide);
+        let mut harness = Harness::builder(view).size(33, 8).build()?;
+        harness.render()?;
+        let sides = |view: &DiffView| -> Vec<Side> {
+            view.matches.iter().map(|found| found.side).collect()
+        };
+        harness.with_root_widget_context(|view: &mut DiffView, ctx| {
+            view.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)?;
+            view.search_next(ctx, 1)?;
+            assert_eq!(sides(view), [Side::New, Side::Old]);
+            assert_eq!(view.search_position(), 2);
+            Ok(())
+        })?;
+        for (width, order, position) in [
+            (160, [Side::Old, Side::New], 1),
+            (33, [Side::New, Side::Old], 2),
+        ] {
+            harness.canopy.set_screen_size(Size::new(width, 8))?;
+            harness.render()?;
+            let area = harness.with_root_widget_context(|view: &mut DiffView, ctx| {
+                assert_eq!(sides(view), order, "at {width}");
+                assert_eq!(
+                    view.search_position(),
+                    position,
+                    "the same match is current"
+                );
+                let current = &view.matches[position - 1];
+                assert_eq!(current.side, Side::Old);
+                let rows = view.scroll_marks(ScrollAxis::Vertical, Size::new(width, 8));
+                assert!(rows.is_sorted_by_key(|mark| mark.start));
+                Ok(view.match_area(current, ctx.view().view_rect().w))
+            })?;
+            let style = harness.canopy.style().resolve(view_search::CURRENT);
+            let cell = harness.buf().get(area.tl).expect("the current match");
+            assert_eq!(cell.style.bg, style.bg.solid_color().expect("a colour"));
+        }
+        // A step goes to the match beside it, and not back up.
+        harness.canopy.set_screen_size(Size::new(160, 8))?;
+        harness.render()?;
+        harness.with_root_widget_context(|view: &mut DiffView, ctx| view.search_next(ctx, 1))?;
+        harness.with_root_widget(|view: &mut DiffView| {
+            assert_eq!(view.search_position(), 2);
+            assert_eq!(view.matches[1].side, Side::New);
+        });
         Ok(())
     }
 
