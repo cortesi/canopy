@@ -738,3 +738,17 @@ fn a_page_error_carries_into_a_canopy_error() {
     let error = Error::app(PageError::DuplicateKey);
     assert_eq!(error.to_string(), "a page repeated a key");
 }
+
+#[test]
+fn a_reset_forgets_movement_that_waits_for_a_page() {
+    let mut provider = Provider::new(40);
+    let mut model = model(8, 4);
+    initial(&mut model, &mut provider);
+    model.navigate(12);
+    assert_eq!(model.pending_steps(), 9);
+    model.reset();
+    assert_eq!(model.pending_steps(), 0);
+    model.navigate(1);
+    publish(&mut model, &mut provider);
+    assert_eq!(selected(&model), Some(1), "only the new movement counts");
+}

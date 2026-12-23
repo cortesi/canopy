@@ -447,6 +447,7 @@ impl<T: Clone, K: Clone + Eq, C: Clone> Paged<T, K, C> {
         self.selected_key = None;
         self.viewport = None;
         self.viewport_index = 0;
+        self.pending_steps = 0;
     }
 
     /// Request and select the first item, superseding previous work.
