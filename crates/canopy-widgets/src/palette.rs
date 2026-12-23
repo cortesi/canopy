@@ -386,9 +386,9 @@ impl PaletteList {
     /// Show the commands that match `query`, and select the best one.
     fn search(&mut self, context: &mut dyn Context, query: &str) {
         self.shown = rank(query, &self.commands);
-        // New rows start on the first, which is the best match.
-        self.rows = Rows::new();
         self.rows.set(self.shown.iter().copied().map(Row::new));
+        // The best match is the first row.
+        self.rows.select_row(0);
         context.scroll(ScrollOp::To(Point::ZERO));
     }
 
@@ -426,12 +426,11 @@ impl Widget for PaletteList {
     }
 
     fn on_mount(&mut self, context: &mut dyn Context) -> Result<()> {
-        // The poll shows the selection in a view of a new size.
         context.observe_layout(context.node_id())
     }
 
     fn poll(&mut self, context: &mut dyn Context) -> Result<Option<Duration>> {
-        self.rows.reveal(context);
+        self.rows.keep_in_view(context);
         Ok(None)
     }
 

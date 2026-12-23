@@ -1219,9 +1219,9 @@ the owner retires it, as for a nested modal.
 `ViewContext::overlay_owner` returns the owner for an overlay modal that the
 current node opens now: the node itself, or the open modal that refuses it. Help,
 the command palette, the notice log, and the options panel use it, so each opens
-over any modal and closes with that modal. A modal whose close is queued does not count. An overlay
-that must wait for that close fails with `Error::ModalClosing`, and can open in
-a later dispatch.
+over any modal and closes with that modal. A modal whose close is queued does not
+count. An overlay that must wait for that close fails with `Error::ModalClosing`,
+and can open in a later dispatch.
 
 Root captures a help snapshot, and then opens a modal that admits
 `HELP_BINDINGS`. The modal dims the main pane, and
