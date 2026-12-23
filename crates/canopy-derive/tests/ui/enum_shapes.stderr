@@ -27,3 +27,27 @@ error: `ScriptEnum` can only be derived for an enum
    |
 23 | struct Record {
    |        ^^^^^^
+
+error: a script enum takes only `#[script(name = "..")]`
+  --> tests/ui/enum_shapes.rs:28:10
+   |
+28 | #[script(rename = "Other")]
+   |          ^^^^^^
+
+error: `name` is given twice
+  --> tests/ui/enum_shapes.rs:34:26
+   |
+34 | #[script(name = "First", name = "Second")]
+   |                          ^^^^
+
+error: unexpected token
+  --> tests/ui/enum_shapes.rs:40:17
+   |
+40 | #[script(name = "two words")]
+   |                 ^^^^^^^^^^^
+
+error: a `script` attribute goes on the enum, not on a variant
+  --> tests/ui/enum_shapes.rs:47:5
+   |
+47 |     #[script(name = "One")]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^

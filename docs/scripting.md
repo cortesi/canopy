@@ -39,7 +39,8 @@ map to `number`, booleans to `boolean`, strings to `string`, `Option<T>` to
 derives `ScriptRecord` is a table type with the name, the fields, and the
 documentation of the struct. An enum that derives `ScriptEnum`, or `OptionEnum`
 of `canopy-options`, is a union of the names of its variants, under the name of
-the enum.
+the enum. `#[script(name = "Mode")]` on the enum, or `#[option(name = "Mode")]`
+for `OptionEnum`, gives the Luau type another name.
 
 All commands share one set of type names. Two Rust types of one name fail API
 finalization, and so does a type with a name that the `canopy` module declares.

@@ -41,6 +41,8 @@ pub mod layout;
 pub(crate) mod widget;
 
 pub(crate) use core::backend;
+// The trait has the name of its derive, so one `use` brings both.
+pub use core::commands::ScriptEnum;
 #[cfg(any(test, feature = "testing"))]
 pub use core::testing;
 // The app-author root: the application, widgets, contexts, and node handles.

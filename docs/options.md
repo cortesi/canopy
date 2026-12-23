@@ -57,7 +57,8 @@ The leaf kinds are:
 - A text: `String`.
 - A choice: an enum that derives `OptionEnum`. Canopy's own `Glyphs` and
   `LineNumbers` are choices too. A command can take and return such an enum, so
-  it does not derive `ScriptEnum` as well.
+  it does not derive `ScriptEnum` as well. `#[option(name = "Mode")]` on the
+  enum gives its Luau type another name than that of the enum.
 - A set of choices: `Set<E>`.
 - An order of choices: `Order<E>`, which ranks every variant.
 - A list of texts: `Vec<String>`.

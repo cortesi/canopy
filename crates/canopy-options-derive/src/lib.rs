@@ -57,10 +57,11 @@ pub fn derive_option_group(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///
 /// Each variant crosses files, scripts, and the panel as its `snake_case`
 /// name. Variant attributes, inside `#[option(...)]`, are `key = 'c'` and
-/// `label = "text"`. The derive implements `canopy::commands::ScriptEnum`, so a
-/// command can take and return the enum too, `canopy_options::LeafValue`, and
-/// `canopy_options::OptionField`. It takes the place of the `ScriptEnum`
-/// derive.
+/// `label = "text"`. The Luau type has the name of the enum, or `Name` with
+/// `#[option(name = "Name")]` on the enum. The derive implements
+/// `canopy::commands::ScriptEnum`, so a command can take and return the enum
+/// too, `canopy_options::LeafValue`, and `canopy_options::OptionField`. It
+/// takes the place of the `ScriptEnum` derive.
 #[proc_macro_derive(OptionEnum, attributes(option))]
 pub fn derive_option_enum(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -615,7 +616,7 @@ fn expand_enum(input: &DeriveInput) -> Result<TokenStream> {
         names.push(name);
         idents.push(&variant.ident);
     }
-    let type_name = ident.unraw().to_string();
+    let type_name = type_name(input)?.unraw().to_string();
 
     Ok(quote! {
         impl ::canopy::commands::ScriptEnum for #ident {
@@ -626,6 +627,28 @@ fn expand_enum(input: &DeriveInput) -> Result<TokenStream> {
 
         ::canopy_options::choice_leaf!(#ident);
     })
+}
+
+/// Return the name of the Luau type: the one in `#[option(name = "...")]`, or
+/// else that of the enum.
+fn type_name(input: &DeriveInput) -> Result<Ident> {
+    let mut name = None;
+    for attr in &input.attrs {
+        if !attr.path().is_ident("option") {
+            continue;
+        }
+        attr.parse_nested_meta(|meta| {
+            if !meta.path.is_ident("name") {
+                return Err(meta.error("an enum takes only `name`"));
+            }
+            if name.is_some() {
+                return Err(meta.error("`name` is given twice"));
+            }
+            name = Some(meta.value()?.parse::<LitStr>()?.parse()?);
+            Ok(())
+        })?;
+    }
+    Ok(name.unwrap_or_else(|| input.ident.clone()))
 }
 
 #[cfg(test)]
@@ -745,6 +768,24 @@ mod tests {
             enum_error(&quit),
             "the key 'q' is reserved by the options panel"
         );
+    }
+
+    #[test]
+    fn an_enum_takes_one_name_for_its_luau_type() {
+        let keyed: DeriveInput = parse_quote! {
+            #[option(key = 'o')]
+            enum Order {
+                Natural,
+            }
+        };
+        assert_eq!(enum_error(&keyed), "an enum takes only `name`");
+        let twice: DeriveInput = parse_quote! {
+            #[option(name = "First", name = "Second")]
+            enum Order {
+                Natural,
+            }
+        };
+        assert_eq!(enum_error(&twice), "`name` is given twice");
     }
 
     #[test]

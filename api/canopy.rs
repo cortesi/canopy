@@ -86,6 +86,32 @@ pub trait Register {
     fn register(setup: &mut Setup) -> crate::error::Result<()>;
 }
 
+/// The variants of a fieldless enum that scripts name.
+///
+/// Derive it with [`ScriptEnum`](macro@crate::ScriptEnum). An enum that is an
+/// option takes the `OptionEnum` derive of `canopy-options`, which implements
+/// it too. The trait gives the enum its command conversions and its Luau type.
+// Not dyn-compatible.
+pub trait ScriptEnum: 'static + Copy + PartialEq {
+    /// Every variant, in declaration order.
+    const ALL: &'static [Self];
+    /// The name of the Luau type, a union of the names of the variants.
+    const TYPE_NAME: &'static str;
+    /// The metadata of each of [`ALL`](Self::ALL), in the same order.
+    const VARIANTS: &'static [Variant];
+    /// Return the variant named `name`, in any ASCII case.
+    fn from_name(name: &str) -> Option<Self> {}
+
+    /// Return the declaration index of the variant.
+    fn index(self) -> usize {}
+
+    /// Return the label of the variant.
+    fn label(self) -> &'static str {}
+
+    /// Return the `snake_case` name of the variant.
+    fn name(self) -> &'static str {}
+}
+
 /// Read-only context that Canopy gives a widget, such as during render, a
 /// read-only command, or a poll.
 ///
@@ -1044,6 +1070,8 @@ pub mod commands {
     //! Command definition and dispatch.
 
     pub use ruau::declaration;
+
+    pub use crate::ScriptEnum;
     /// The CommandNode trait is implemented by widgets to expose commands.
     pub trait CommandNode {
         /// Return a list of commands for this node, which all name one owner and
@@ -1095,7 +1123,7 @@ pub mod commands {
 
     impl CommandType for usize {}
 
-    impl<E: crate::commands::ScriptEnum> CommandType for E {}
+    impl<E: crate::ScriptEnum> CommandType for E {}
 
     impl<T: CommandType> CommandType for BTreeMap<String, T> {}
 
@@ -1108,7 +1136,7 @@ pub mod commands {
     /// Convert an ArgValue into a typed value.
     ///
     /// Derive [`ScriptRecord`](crate::ScriptRecord) for a struct, and
-    /// [`ScriptEnum`](crate::ScriptEnum) for an enum with no fields.
+    /// [`ScriptEnum`](macro@crate::ScriptEnum) for an enum with no fields.
     // Not dyn-compatible.
     pub trait FromArgValue: Sized {
         /// Decode the value from an ArgValue. An error of a value within another
@@ -1146,7 +1174,7 @@ pub mod commands {
 
     impl FromArgValue for usize {}
 
-    impl<E: crate::commands::ScriptEnum> FromArgValue for E {}
+    impl<E: crate::ScriptEnum> FromArgValue for E {}
 
     impl<T: FromArgValue> FromArgValue for BTreeMap<String, T> {}
 
@@ -1173,36 +1201,10 @@ pub mod commands {
 
     impl<T> Inject for Option<T> where T: Inject {}
 
-    /// The variants of a fieldless enum that scripts name.
-    ///
-    /// Derive it with [`ScriptEnum`](macro@crate::ScriptEnum). An enum that is an
-    /// option takes the `OptionEnum` derive of `canopy-options`, which implements
-    /// it too. The trait gives the enum its command conversions and its Luau type.
-    // Not dyn-compatible.
-    pub trait ScriptEnum: 'static + Copy + PartialEq {
-        /// Every variant, in declaration order.
-        const ALL: &'static [Self];
-        /// The name of the Luau type, a union of the names of the variants.
-        const TYPE_NAME: &'static str;
-        /// The metadata of each of [`ALL`](Self::ALL), in the same order.
-        const VARIANTS: &'static [Variant];
-        /// Return the variant named `name`, in any ASCII case.
-        fn from_name(name: &str) -> Option<Self> {}
-
-        /// Return the declaration index of the variant.
-        fn index(self) -> usize {}
-
-        /// Return the label of the variant.
-        fn label(self) -> &'static str {}
-
-        /// Return the `snake_case` name of the variant.
-        fn name(self) -> &'static str {}
-    }
-
     /// Convert a typed value into an ArgValue.
     ///
     /// Derive [`ScriptRecord`](crate::ScriptRecord) for a struct, and
-    /// [`ScriptEnum`](crate::ScriptEnum) for an enum with no fields.
+    /// [`ScriptEnum`](macro@crate::ScriptEnum) for an enum with no fields.
     pub trait ToArgValue {
         /// Encode the value as an ArgValue.
         fn to_arg_value(self) -> ArgValue;
@@ -1240,7 +1242,7 @@ pub mod commands {
 
     impl ToArgValue for usize {}
 
-    impl<E: crate::commands::ScriptEnum> ToArgValue for E {}
+    impl<E: crate::ScriptEnum> ToArgValue for E {}
 
     impl<T: ToArgValue> ToArgValue for BTreeMap<String, T> {}
 
@@ -1543,15 +1545,15 @@ pub mod commands {
         User,
     }
 
-    impl<E> CommandType for CommandParamKind where E: crate::commands::ScriptEnum {}
+    impl<E> CommandType for CommandParamKind where E: crate::ScriptEnum {}
 
-    impl<E> FromArgValue for CommandParamKind where E: crate::commands::ScriptEnum {}
+    impl<E> FromArgValue for CommandParamKind where E: crate::ScriptEnum {}
 
-    impl<E> ToArgValue for CommandParamKind where E: crate::commands::ScriptEnum {}
+    impl<E> ToArgValue for CommandParamKind where E: crate::ScriptEnum {}
 
-    impl crate::commands::ScriptEnum for CommandParamKind {
+    impl crate::ScriptEnum for CommandParamKind {
         const ALL: &'static [Self] = _;
-        const TYPE_NAME: &'static str = CommandParamKind;
+        const TYPE_NAME: &'static str = "CommandParamKind";
         const VARIANTS: &'static [Variant] = _;
     }
 
@@ -1579,15 +1581,15 @@ pub mod commands {
         Mouse,
     }
 
-    impl<E> CommandType for CommandRequirement where E: crate::commands::ScriptEnum {}
+    impl<E> CommandType for CommandRequirement where E: crate::ScriptEnum {}
 
-    impl<E> FromArgValue for CommandRequirement where E: crate::commands::ScriptEnum {}
+    impl<E> FromArgValue for CommandRequirement where E: crate::ScriptEnum {}
 
-    impl<E> ToArgValue for CommandRequirement where E: crate::commands::ScriptEnum {}
+    impl<E> ToArgValue for CommandRequirement where E: crate::ScriptEnum {}
 
-    impl crate::commands::ScriptEnum for CommandRequirement {
+    impl crate::ScriptEnum for CommandRequirement {
         const ALL: &'static [Self] = _;
-        const TYPE_NAME: &'static str = CommandRequirement;
+        const TYPE_NAME: &'static str = "CommandRequirement";
         const VARIANTS: &'static [Variant] = _;
     }
 
@@ -2325,15 +2327,15 @@ pub mod input {
         Menu,
     }
 
-    impl<E> CommandType for BindingActionKind where E: crate::commands::ScriptEnum {}
+    impl<E> CommandType for BindingActionKind where E: crate::ScriptEnum {}
 
-    impl<E> FromArgValue for BindingActionKind where E: crate::commands::ScriptEnum {}
+    impl<E> FromArgValue for BindingActionKind where E: crate::ScriptEnum {}
 
-    impl<E> ToArgValue for BindingActionKind where E: crate::commands::ScriptEnum {}
+    impl<E> ToArgValue for BindingActionKind where E: crate::ScriptEnum {}
 
-    impl crate::commands::ScriptEnum for BindingActionKind {
+    impl crate::ScriptEnum for BindingActionKind {
         const ALL: &'static [Self] = _;
-        const TYPE_NAME: &'static str = BindingActionKind;
+        const TYPE_NAME: &'static str = "BindingActionKind";
         const VARIANTS: &'static [Variant] = _;
     }
 
@@ -2411,15 +2413,15 @@ pub mod input {
         AfterWidget,
     }
 
-    impl<E> CommandType for BindingPhase where E: crate::commands::ScriptEnum {}
+    impl<E> CommandType for BindingPhase where E: crate::ScriptEnum {}
 
-    impl<E> FromArgValue for BindingPhase where E: crate::commands::ScriptEnum {}
+    impl<E> FromArgValue for BindingPhase where E: crate::ScriptEnum {}
 
-    impl<E> ToArgValue for BindingPhase where E: crate::commands::ScriptEnum {}
+    impl<E> ToArgValue for BindingPhase where E: crate::ScriptEnum {}
 
-    impl crate::commands::ScriptEnum for BindingPhase {
+    impl crate::ScriptEnum for BindingPhase {
         const ALL: &'static [Self] = _;
-        const TYPE_NAME: &'static str = BindingPhase;
+        const TYPE_NAME: &'static str = "BindingPhase";
         const VARIANTS: &'static [Variant] = _;
     }
 
@@ -2977,15 +2979,15 @@ pub mod input {
         Notice,
     }
 
-    impl<E> CommandType for RouteTraceKind where E: crate::commands::ScriptEnum {}
+    impl<E> CommandType for RouteTraceKind where E: crate::ScriptEnum {}
 
-    impl<E> FromArgValue for RouteTraceKind where E: crate::commands::ScriptEnum {}
+    impl<E> FromArgValue for RouteTraceKind where E: crate::ScriptEnum {}
 
-    impl<E> ToArgValue for RouteTraceKind where E: crate::commands::ScriptEnum {}
+    impl<E> ToArgValue for RouteTraceKind where E: crate::ScriptEnum {}
 
-    impl crate::commands::ScriptEnum for RouteTraceKind {
+    impl crate::ScriptEnum for RouteTraceKind {
         const ALL: &'static [Self] = _;
-        const TYPE_NAME: &'static str = RouteTraceKind;
+        const TYPE_NAME: &'static str = "RouteTraceKind";
         const VARIANTS: &'static [Variant] = _;
     }
 
@@ -3861,15 +3863,15 @@ pub mod layout {
         Right,
     }
 
-    impl<E> CommandType for ScrollDirection where E: crate::commands::ScriptEnum {}
+    impl<E> CommandType for ScrollDirection where E: crate::ScriptEnum {}
 
-    impl<E> FromArgValue for ScrollDirection where E: crate::commands::ScriptEnum {}
+    impl<E> FromArgValue for ScrollDirection where E: crate::ScriptEnum {}
 
-    impl<E> ToArgValue for ScrollDirection where E: crate::commands::ScriptEnum {}
+    impl<E> ToArgValue for ScrollDirection where E: crate::ScriptEnum {}
 
-    impl crate::commands::ScriptEnum for ScrollDirection {
+    impl crate::ScriptEnum for ScrollDirection {
         const ALL: &'static [Self] = _;
-        const TYPE_NAME: &'static str = ScrollDirection;
+        const TYPE_NAME: &'static str = "ScrollDirection";
         const VARIANTS: &'static [Variant] = _;
     }
 
@@ -4190,15 +4192,15 @@ pub mod render {
         Blocks,
     }
 
-    impl<E> CommandType for Glyphs where E: crate::commands::ScriptEnum {}
+    impl<E> CommandType for Glyphs where E: crate::ScriptEnum {}
 
-    impl<E> FromArgValue for Glyphs where E: crate::commands::ScriptEnum {}
+    impl<E> FromArgValue for Glyphs where E: crate::ScriptEnum {}
 
-    impl<E> ToArgValue for Glyphs where E: crate::commands::ScriptEnum {}
+    impl<E> ToArgValue for Glyphs where E: crate::ScriptEnum {}
 
-    impl crate::commands::ScriptEnum for Glyphs {
+    impl crate::ScriptEnum for Glyphs {
         const ALL: &'static [Self] = _;
-        const TYPE_NAME: &'static str = Glyphs;
+        const TYPE_NAME: &'static str = "Glyphs";
         const VARIANTS: &'static [Variant] = _;
     }
 
@@ -4624,15 +4626,15 @@ pub mod render {
             Underline,
         }
 
-        impl<E> CommandType for CursorShape where E: crate::commands::ScriptEnum {}
+        impl<E> CommandType for CursorShape where E: crate::ScriptEnum {}
 
-        impl<E> FromArgValue for CursorShape where E: crate::commands::ScriptEnum {}
+        impl<E> FromArgValue for CursorShape where E: crate::ScriptEnum {}
 
-        impl<E> ToArgValue for CursorShape where E: crate::commands::ScriptEnum {}
+        impl<E> ToArgValue for CursorShape where E: crate::ScriptEnum {}
 
-        impl crate::commands::ScriptEnum for CursorShape {
+        impl crate::ScriptEnum for CursorShape {
             const ALL: &'static [Self] = _;
-            const TYPE_NAME: &'static str = CursorShape;
+            const TYPE_NAME: &'static str = "CursorShape";
             const VARIANTS: &'static [Variant] = _;
         }
 
@@ -4826,15 +4828,15 @@ pub mod runtime {
         pub const fn default_duration(self) -> Duration;
     }
 
-    impl<E> CommandType for NoticeLevel where E: crate::commands::ScriptEnum {}
+    impl<E> CommandType for NoticeLevel where E: crate::ScriptEnum {}
 
-    impl<E> FromArgValue for NoticeLevel where E: crate::commands::ScriptEnum {}
+    impl<E> FromArgValue for NoticeLevel where E: crate::ScriptEnum {}
 
-    impl<E> ToArgValue for NoticeLevel where E: crate::commands::ScriptEnum {}
+    impl<E> ToArgValue for NoticeLevel where E: crate::ScriptEnum {}
 
-    impl crate::commands::ScriptEnum for NoticeLevel {
+    impl crate::ScriptEnum for NoticeLevel {
         const ALL: &'static [Self] = _;
-        const TYPE_NAME: &'static str = NoticeLevel;
+        const TYPE_NAME: &'static str = "NoticeLevel";
         const VARIANTS: &'static [Variant] = _;
     }
 
@@ -4900,15 +4902,15 @@ pub mod runtime {
         Poll,
     }
 
-    impl<E> CommandType for NoticeSource where E: crate::commands::ScriptEnum {}
+    impl<E> CommandType for NoticeSource where E: crate::ScriptEnum {}
 
-    impl<E> FromArgValue for NoticeSource where E: crate::commands::ScriptEnum {}
+    impl<E> FromArgValue for NoticeSource where E: crate::ScriptEnum {}
 
-    impl<E> ToArgValue for NoticeSource where E: crate::commands::ScriptEnum {}
+    impl<E> ToArgValue for NoticeSource where E: crate::ScriptEnum {}
 
-    impl crate::commands::ScriptEnum for NoticeSource {
+    impl crate::ScriptEnum for NoticeSource {
         const ALL: &'static [Self] = _;
-        const TYPE_NAME: &'static str = NoticeSource;
+        const TYPE_NAME: &'static str = "NoticeSource";
         const VARIANTS: &'static [Variant] = _;
     }
 
@@ -6313,15 +6315,15 @@ pub mod style {
             pub fn palette(self) -> Palette;
         }
 
-        impl<E> CommandType for Theme where E: crate::commands::ScriptEnum {}
+        impl<E> CommandType for Theme where E: crate::ScriptEnum {}
 
-        impl<E> FromArgValue for Theme where E: crate::commands::ScriptEnum {}
+        impl<E> FromArgValue for Theme where E: crate::ScriptEnum {}
 
-        impl<E> ToArgValue for Theme where E: crate::commands::ScriptEnum {}
+        impl<E> ToArgValue for Theme where E: crate::ScriptEnum {}
 
-        impl crate::commands::ScriptEnum for Theme {
+        impl crate::ScriptEnum for Theme {
             const ALL: &'static [Self] = _;
-            const TYPE_NAME: &'static str = Theme;
+            const TYPE_NAME: &'static str = "Theme";
             const VARIANTS: &'static [Variant] = _;
         }
 
@@ -6649,15 +6651,15 @@ pub mod tree {
         Right,
     }
 
-    impl<E> CommandType for FocusDirection where E: crate::commands::ScriptEnum {}
+    impl<E> CommandType for FocusDirection where E: crate::ScriptEnum {}
 
-    impl<E> FromArgValue for FocusDirection where E: crate::commands::ScriptEnum {}
+    impl<E> FromArgValue for FocusDirection where E: crate::ScriptEnum {}
 
-    impl<E> ToArgValue for FocusDirection where E: crate::commands::ScriptEnum {}
+    impl<E> ToArgValue for FocusDirection where E: crate::ScriptEnum {}
 
-    impl crate::commands::ScriptEnum for FocusDirection {
+    impl crate::ScriptEnum for FocusDirection {
         const ALL: &'static [Self] = _;
-        const TYPE_NAME: &'static str = FocusDirection;
+        const TYPE_NAME: &'static str = "FocusDirection";
         const VARIANTS: &'static [Variant] = _;
     }
 

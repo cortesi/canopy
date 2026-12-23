@@ -10,10 +10,7 @@
 
 use std::{fmt::Debug, path::Path};
 
-use canopy::{
-    Canopy, Widget,
-    commands::{ScriptEnum, Variant},
-};
+use canopy::{Canopy, ScriptEnum, Widget, commands::Variant};
 use canopy_mcp::{AppFactory, ConfigHome};
 use canopy_options::{LeafValue, OptionField, OptionGroup};
 use canopy_widgets::Selectable;

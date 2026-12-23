@@ -141,7 +141,7 @@ fn takes_default(field: &Field) -> Result<bool> {
 }
 
 /// Return the `#[script(..)]` attributes among `attrs`.
-fn script_attrs(attrs: &[Attribute]) -> impl Iterator<Item = &Attribute> {
+pub fn script_attrs(attrs: &[Attribute]) -> impl Iterator<Item = &Attribute> {
     attrs.iter().filter(|attr| attr.path().is_ident("script"))
 }
 

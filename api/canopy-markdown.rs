@@ -24,10 +24,10 @@ use std::{
 };
 
 use canopy::{
-    Context, NodeId, Point, Rect, Register, Setup, TypedId, ViewContext, Widget,
+    Context, NodeId, Point, Rect, Register, ScriptEnum, Setup, TypedId, ViewContext, Widget,
     commands::{
-        Callback, CommandCall, CommandNode, CommandSpec, CommandType, FromArgValue, ScriptEnum,
-        ToArgValue, Variant,
+        Callback, CommandCall, CommandNode, CommandSpec, CommandType, FromArgValue, ToArgValue,
+        Variant,
     },
     input::NavIntent,
     layout::ScrollOp,
@@ -87,7 +87,7 @@ pub enum Follow {
 
 impl ScriptEnum for Follow {
     const ALL: &'static [Self] = _;
-    const TYPE_NAME: &'static str = Follow;
+    const TYPE_NAME: &'static str = "Follow";
     const VARIANTS: &'static [Variant] = _;
 }
 
@@ -1062,7 +1062,7 @@ pub enum Mode {
 
 impl ScriptEnum for Mode {
     const ALL: &'static [Self] = _;
-    const TYPE_NAME: &'static str = MarkdownMode;
+    const TYPE_NAME: &'static str = "MarkdownMode";
     const VARIANTS: &'static [Variant] = _;
 }
 
@@ -1116,7 +1116,7 @@ pub enum ViewType {
 
 impl ScriptEnum for ViewType {
     const ALL: &'static [Self] = _;
-    const TYPE_NAME: &'static str = ViewType;
+    const TYPE_NAME: &'static str = "ViewType";
     const VARIANTS: &'static [Variant] = _;
 }
 
@@ -2071,7 +2071,7 @@ pub mod records {
 
     impl ScriptEnum for LifecycleState {
         const ALL: &'static [Self] = _;
-        const TYPE_NAME: &'static str = LifecycleState;
+        const TYPE_NAME: &'static str = "LifecycleState";
         const VARIANTS: &'static [Variant] = _;
     }
 
@@ -2153,7 +2153,7 @@ pub mod records {
 
     impl ScriptEnum for MarkdownObjectKind {
         const ALL: &'static [Self] = _;
-        const TYPE_NAME: &'static str = MarkdownObjectKind;
+        const TYPE_NAME: &'static str = "MarkdownObjectKind";
         const VARIANTS: &'static [Variant] = _;
     }
 
@@ -2376,7 +2376,7 @@ pub mod records {
 
     impl ScriptEnum for SearchAddressKind {
         const ALL: &'static [Self] = _;
-        const TYPE_NAME: &'static str = SearchAddressKind;
+        const TYPE_NAME: &'static str = "SearchAddressKind";
         const VARIANTS: &'static [Variant] = _;
     }
 
@@ -2659,7 +2659,7 @@ pub mod units {
 
     impl ScriptEnum for EditKind {
         const ALL: &'static [Self] = _;
-        const TYPE_NAME: &'static str = EditKind;
+        const TYPE_NAME: &'static str = "EditKind";
         const VARIANTS: &'static [Variant] = _;
     }
 

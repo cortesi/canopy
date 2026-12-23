@@ -1,7 +1,9 @@
 use convert_case::{Case, Casing};
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Data, DeriveInput, Error, LitStr, Result, ext::IdentExt};
+use syn::{Data, DeriveInput, Error, Ident, LitStr, Result, ext::IdentExt};
+
+use crate::record::script_attrs;
 
 /// Expand `#[derive(ScriptEnum)]` for one input.
 pub fn expand(input: &DeriveInput) -> Result<TokenStream> {
@@ -29,6 +31,12 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream> {
     let mut names = Vec::new();
     let mut labels = Vec::new();
     for variant in &data.variants {
+        if let Some(attr) = script_attrs(&variant.attrs).next() {
+            return Err(Error::new_spanned(
+                attr,
+                "a `script` attribute goes on the enum, not on a variant",
+            ));
+        }
         if !variant.fields.is_empty() {
             return Err(Error::new_spanned(
                 &variant.ident,
@@ -46,7 +54,9 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream> {
         names.push(name);
         labels.push(words.to_case(Case::Lower));
     }
-    let type_name = LitStr::new(&ident.unraw().to_string(), ident.span());
+    // A literal of its own span, because the API captures print the source text
+    // of the span.
+    let type_name = type_name(input)?.unraw().to_string();
     let variants = data.variants.iter().map(|variant| &variant.ident);
 
     Ok(quote! {
@@ -58,4 +68,23 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream> {
             ];
         }
     })
+}
+
+/// Return the name of the Luau type: the one in `#[script(name = "...")]`, or
+/// else that of the enum.
+fn type_name(input: &DeriveInput) -> Result<Ident> {
+    let mut name = None;
+    for attr in script_attrs(&input.attrs) {
+        attr.parse_nested_meta(|meta| {
+            if !meta.path.is_ident("name") {
+                return Err(meta.error("a script enum takes only `#[script(name = \"..\")]`"));
+            }
+            if name.is_some() {
+                return Err(meta.error("`name` is given twice"));
+            }
+            name = Some(meta.value()?.parse::<LitStr>()?.parse()?);
+            Ok(())
+        })?;
+    }
+    Ok(name.unwrap_or_else(|| input.ident.clone()))
 }

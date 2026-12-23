@@ -7,9 +7,7 @@ mod tests {
 
     use canopy::{
         Canopy, CanopyBuilder, NodeId, Register, ScriptEnum, ScriptRecord, Setup, Widget,
-        commands::{
-            ArgValue, CommandError, CommandType, FromArgValue, ScriptEnum as _, ToArgValue, Variant,
-        },
+        commands::{ArgValue, CommandError, CommandType, FromArgValue, ToArgValue, Variant},
         derive_commands,
         error::{Result, ScriptErrorKind},
         testing::harness::Harness,
@@ -310,6 +308,17 @@ export type Item = {
         }
         assert_eq!(Route::from_name("Land_And_SEA"), Some(Route::LandAndSea));
         assert_eq!(Route::from_name("land and sea"), None);
+    }
+
+    #[test]
+    fn an_attribute_names_the_luau_type_of_an_enum() {
+        #[derive(Clone, Copy, PartialEq, ScriptEnum)]
+        #[script(name = "Mode")]
+        enum StartMode {
+            Tree,
+        }
+        assert_eq!(StartMode::TYPE_NAME, "Mode");
+        assert_eq!(StartMode::Tree.name(), "tree");
     }
 
     #[test]

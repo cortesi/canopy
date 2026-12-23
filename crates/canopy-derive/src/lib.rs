@@ -119,12 +119,13 @@ pub fn derive_script_record(input: proc_macro::TokenStream) -> proc_macro::Token
 /// The derive implements `canopy::commands::ScriptEnum`, which gives the enum
 /// its command conversions and its Luau type. Each variant crosses to scripts
 /// as its snake_case name, and its label is the name in words. The Luau type is
-/// the union of the names, under the name of the enum.
+/// the union of the names, under the name of the enum, or under `Name` with
+/// `#[script(name = "Name")]` on the enum.
 ///
 /// The enum needs a variant, takes no generic parameter, and is `Copy` and
 /// `PartialEq`. For an enum that is an option, derive
 /// `canopy_options::OptionEnum` in place of this.
-#[proc_macro_derive(ScriptEnum)]
+#[proc_macro_derive(ScriptEnum, attributes(script))]
 pub fn derive_script_enum(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = parse_macro_input!(input as syn::DeriveInput);
     match script_enum::expand(&input) {

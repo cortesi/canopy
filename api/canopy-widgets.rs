@@ -24,10 +24,10 @@ use std::{
 
 use canopy::{
     Canopy, ChangeOutcome, Child, Context, EventOutcome, Line, NodeId, Point, Rect, Register,
-    Setup, Size, TypedId, ViewContext, Widget,
+    ScriptEnum, Setup, Size, TypedId, ViewContext, Widget,
     commands::{
-        Callback, CommandCall, CommandNode, CommandSpec, CommandType, FromArgValue, ScriptEnum,
-        ToArgValue, Variant,
+        Callback, CommandCall, CommandNode, CommandSpec, CommandType, FromArgValue, ToArgValue,
+        Variant,
     },
     input::{FrameworkBindingGroup, Intent, ModalToken, NavIntent, mouse::MouseEvent},
     layout::{
@@ -5120,7 +5120,7 @@ pub enum ZoomDirection {
 
 impl ScriptEnum for ZoomDirection {
     const ALL: &'static [Self] = _;
-    const TYPE_NAME: &'static str = ZoomDirection;
+    const TYPE_NAME: &'static str = "ZoomDirection";
     const VARIANTS: &'static [Variant] = _;
 }
 
@@ -5713,7 +5713,7 @@ pub mod editor {
 
     impl ScriptEnum for LineNumbers {
         const ALL: &'static [Self] = _;
-        const TYPE_NAME: &'static str = LineNumbers;
+        const TYPE_NAME: &'static str = "LineNumbers";
         const VARIANTS: &'static [Variant] = _;
     }
 
@@ -6667,7 +6667,7 @@ pub mod regex_search {
 
     impl ScriptEnum for SearchCase {
         const ALL: &'static [Self] = _;
-        const TYPE_NAME: &'static str = SearchCase;
+        const TYPE_NAME: &'static str = "SearchCase";
         const VARIANTS: &'static [Variant] = _;
     }
 
@@ -6688,7 +6688,7 @@ pub mod regex_search {
 
     impl ScriptEnum for SearchMode {
         const ALL: &'static [Self] = _;
-        const TYPE_NAME: &'static str = SearchMode;
+        const TYPE_NAME: &'static str = "SearchMode";
         const VARIANTS: &'static [Variant] = _;
     }
 

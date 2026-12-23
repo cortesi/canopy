@@ -100,7 +100,7 @@ impl ArgValue {
 /// Convert a typed value into an ArgValue.
 ///
 /// Derive [`ScriptRecord`](crate::ScriptRecord) for a struct, and
-/// [`ScriptEnum`](crate::ScriptEnum) for an enum with no fields.
+/// [`ScriptEnum`](macro@crate::ScriptEnum) for an enum with no fields.
 pub trait ToArgValue {
     /// Encode the value as an ArgValue.
     fn to_arg_value(self) -> ArgValue;
@@ -109,7 +109,7 @@ pub trait ToArgValue {
 /// Convert an ArgValue into a typed value.
 ///
 /// Derive [`ScriptRecord`](crate::ScriptRecord) for a struct, and
-/// [`ScriptEnum`](crate::ScriptEnum) for an enum with no fields.
+/// [`ScriptEnum`](macro@crate::ScriptEnum) for an enum with no fields.
 pub trait FromArgValue: Sized {
     /// Decode the value from an ArgValue. An error of a value within another
     /// names its place, which [`CommandError::at`] adds.

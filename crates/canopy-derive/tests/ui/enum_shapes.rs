@@ -24,4 +24,28 @@ struct Record {
     value: u32,
 }
 
+#[derive(Clone, Copy, PartialEq, ScriptEnum)]
+#[script(rename = "Other")]
+enum Renamed {
+    One,
+}
+
+#[derive(Clone, Copy, PartialEq, ScriptEnum)]
+#[script(name = "First", name = "Second")]
+enum NamedTwice {
+    One,
+}
+
+#[derive(Clone, Copy, PartialEq, ScriptEnum)]
+#[script(name = "two words")]
+enum Unnamable {
+    One,
+}
+
+#[derive(Clone, Copy, PartialEq, ScriptEnum)]
+enum Placed {
+    #[script(name = "One")]
+    One,
+}
+
 fn main() {}

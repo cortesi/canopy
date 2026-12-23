@@ -52,6 +52,7 @@ enum Order {
 
 /// A metadata column.
 #[derive(OptionEnum, Clone, Copy, Debug, PartialEq, Eq)]
+#[option(name = "ListingColumn")]
 enum Column {
     /// The Git status.
     #[option(key = 'g')]
@@ -261,6 +262,8 @@ fn the_schema_follows_the_declaration() {
     assert_eq!(Order::Size.name(), "size");
     assert_eq!(Order::from_name("MODIFIED"), Some(Order::Modified));
     assert_eq!(Order::Modified.label(), "modified");
+    assert_eq!(Order::TYPE_NAME, "Order");
+    assert_eq!(Column::TYPE_NAME, "ListingColumn");
 }
 
 #[test]
