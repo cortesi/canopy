@@ -1,7 +1,7 @@
 //! Incarnation-aware, coalesced notifications for background widget producers.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     result::Result as StdResult,
     sync::{
         Arc, Mutex, Weak,
@@ -54,6 +54,7 @@ impl PollOwner {
     }
 
     /// Capture the same widget with node lifetime.
+    #[cfg(test)]
     fn node_lifetime(self) -> Self {
         Self {
             attachment: None,
@@ -208,7 +209,7 @@ pub fn wake_channel<T>(handle: NodeWakeHandle, capacity: usize) -> (WakeSender<T
 /// Driver notification registry, bounded by registered owner lifetimes.
 ///
 /// A pending flag and one registered task waker replace an event queue. During
-/// a structural transaction old and provisional registrations coexist; `sync`
+/// a structural transaction old and provisional registrations coexist; `retain`
 /// expires whichever registrations the settled tree no longer owns.
 #[derive(Clone, Default, Debug)]
 pub struct WakeRegistry {
@@ -234,23 +235,18 @@ impl WakeRegistry {
         })
     }
 
-    /// Reconcile registrations with a committed or restored node arena.
+    /// Expire each registration that `is_live` refuses, once the node arena is
+    /// committed or restored.
     ///
-    /// Each supplied stamp represents the node's current incarnation and
-    /// optional attachment. Node-lifetime work remains valid when
-    /// attachment is absent.
-    pub(crate) fn sync(&self, owners: impl IntoIterator<Item = PollOwner>) -> Result<()> {
-        let active: HashSet<_> = owners
-            .into_iter()
-            .flat_map(|stamp| [stamp.node_lifetime(), stamp])
-            .collect();
-        let mut state = self.shared.state.lock().map_err(|_| poisoned_registry())?;
-        state
+    /// [`Self::handle`] registers a lifetime when it first gives out a handle
+    /// for it, so a node without handles costs nothing here.
+    pub(crate) fn retain(&self, is_live: impl Fn(PollOwner) -> bool) -> Result<()> {
+        self.shared
+            .state
+            .lock()
+            .map_err(|_| poisoned_registry())?
             .registrations
-            .retain(|stamp, _| active.contains(stamp));
-        for stamp in active {
-            state.registrations.entry(stamp).or_insert(false);
-        }
+            .retain(|stamp, _| is_live(*stamp));
         Ok(())
     }
 
@@ -333,7 +329,7 @@ mod tests {
         for _ in 0..10_000 {
             assert_eq!(node.wake()?, WakeOutcome::Coalesced);
         }
-        registry.sync([owner.node_lifetime()])?;
+        registry.retain(|stamp| stamp == owner.node_lifetime())?;
         assert_eq!(attachment.wake()?, WakeOutcome::Expired);
         assert_eq!(registry.drain()?, [owner.node_lifetime()]);
         assert!(registry.drain()?.is_empty());
@@ -350,11 +346,11 @@ mod tests {
         assert!(!node.is_expired());
         assert!(registry.drain()?.is_empty(), "a query queues nothing");
         // A detach ends the attachment's lifetime and keeps the node's.
-        registry.sync([owner.node_lifetime()])?;
+        registry.retain(|stamp| stamp == owner.node_lifetime())?;
         assert!(attachment.is_expired());
         assert!(!node.is_expired());
         // Removal ends the node's, and a dropped registry ends every one.
-        registry.sync([])?;
+        registry.retain(|_| false)?;
         assert!(node.is_expired());
         let other = WakeRegistry::default();
         let held = other.handle(owner)?;
@@ -374,7 +370,7 @@ mod tests {
         })?;
         assert_eq!(replacement.wake()?, WakeOutcome::Queued);
         assert_eq!(original.wake()?, WakeOutcome::Queued);
-        registry.sync([old])?;
+        registry.retain(|stamp| stamp == old)?;
         assert_eq!(replacement.wake()?, WakeOutcome::Expired);
         assert_eq!(registry.drain()?, [old]);
         Ok(())
@@ -392,7 +388,7 @@ mod tests {
         let replacement = registry.handle(new)?;
         original.wake()?;
         replacement.wake()?;
-        registry.sync([new])?;
+        registry.retain(|stamp| stamp == new)?;
         assert_eq!(original.wake()?, WakeOutcome::Expired);
         assert_eq!(registry.drain()?, [new]);
         drop(registry);
@@ -407,7 +403,7 @@ mod tests {
         let (sender, receiver) = sync_channel(1);
         sender.try_send("result").unwrap();
         assert!(sender.try_send("extra").is_err());
-        registry.sync([])?;
+        registry.retain(|_| false)?;
         assert_eq!(handle.wake()?, WakeOutcome::Expired);
         assert!(registry.drain()?.is_empty());
         assert_eq!(receiver.try_recv().unwrap(), "result");
@@ -428,7 +424,7 @@ mod tests {
                 .expect("bounded result receiver");
             handle.wake().expect("worker wake result")
         });
-        registry.sync([owner.node_lifetime()])?;
+        registry.retain(|stamp| stamp == owner.node_lifetime())?;
         start.send(()).unwrap();
         assert_eq!(worker.join().unwrap(), WakeOutcome::Expired);
         assert_eq!(receiver.try_recv().unwrap(), "worker result");

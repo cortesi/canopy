@@ -15,10 +15,8 @@ use super::{
 use crate::{
     core::{
         context::CoreContext,
-        id::WidgetStamp,
         node::Node,
         view::View,
-        wake::PollOwner,
         widget_access::{WidgetCellPolicy, validate_slot},
     },
     layout::{Edges, LayoutOverride},
@@ -119,13 +117,10 @@ impl Core {
         }
     }
 
-    /// Commit live work identities and expire provisional or retired handles.
-    fn sync_work_stamps(&self) -> Result<()> {
+    /// Expire the provisional and retired wake handles once an edit settles.
+    fn expire_wake_handles(&self) -> Result<()> {
         self.wake_registry
-            .sync(self.nodes.iter().map(|(node, entry)| PollOwner {
-                widget: WidgetStamp::new(node, entry.incarnation),
-                attachment: entry.attachment_id(),
-            }))
+            .retain(|stamp| self.work_stamp_valid(stamp))
     }
 
     /// Replace all persistent parent constraints for a node.
@@ -272,7 +267,7 @@ impl Core {
         match result {
             Ok(value) => {
                 self.prune_semantic_keys();
-                self.sync_work_stamps()?;
+                self.expire_wake_handles()?;
                 self.retire_invalid_modals()?;
                 self.wake_ended_modals()?;
                 // The holds of the nodes that the edit removed go now that
@@ -295,7 +290,7 @@ impl Core {
             unmounted,
         } = journal;
         self.unwind_mounted_widgets(before, &mounted, &unmounted);
-        self.sync_work_stamps()?;
+        self.expire_wake_handles()?;
         self.debug_assert_tree_invariants();
         Ok(())
     }
@@ -630,9 +625,6 @@ impl Core {
         node.layer = layer;
         let id = self.nodes.insert(node);
         self.invalidate(crate::Invalidation::Semantics);
-        if self.tree_edit.is_none() {
-            self.sync_work_stamps()?;
-        }
         Ok(id)
     }
 

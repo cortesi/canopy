@@ -195,7 +195,7 @@ mod tests {
         watch.watch(registry.handle(owner(1))?);
         assert_eq!(watch.lock().watchers.len(), 1);
         watch.watch(registry.handle(owner(2))?);
-        registry.sync([owner(2)])?;
+        registry.retain(|stamp| stamp == owner(2))?;
         watch.update(|value| *value += 1);
         assert_eq!(watch.lock().watchers.len(), 1);
         assert_eq!(registry.drain()?, [owner(2)]);
