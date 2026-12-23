@@ -117,10 +117,10 @@ impl<T: OptionGroup> Options<T> {
         value: Value,
     ) -> Result<()> {
         let path = path.as_str();
-        self.backend
+        let shown = self
+            .backend
             .set(context, path, value)?
             .map_err(store_error)?;
-        let shown = self.backend.get(path).unwrap_or(Value::Unset);
         context.notify(NoticePost::info(format!(
             "{}: {}",
             leaf.label,

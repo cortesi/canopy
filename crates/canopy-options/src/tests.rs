@@ -1932,6 +1932,28 @@ fn the_save_and_clear_commands_in_a_round_defer_and_post_their_notices() {
 }
 
 #[test]
+fn regression_a_set_in_a_round_names_the_value_that_it_writes() {
+    let store: Store<Root> = Store::default();
+    let mut harness = options_harness(&store);
+    let root = store.handle();
+    root.subscribe("diff.tab_width", |context, root, _| {
+        if root.diff.tab_width != 8 {
+            return Ok(());
+        }
+        let host = context.root_id();
+        context.with_widget_mut(host, |options: &mut Options<Root>, context| {
+            options.set(context, leaf("diff.context"), ArgValue::Int(9))
+        })
+    });
+    harness
+        .canopy
+        .with_root_context(|context| root.update(context, |root| root.diff.tab_width = 8))
+        .unwrap();
+    assert_eq!(store.current().diff.context, 9);
+    assert_eq!(notices(&harness), ["context: 9"]);
+}
+
+#[test]
 fn regression_two_subscribers_in_one_round_see_the_same_store() {
     let store: Store<Root> = Store::default();
     let root = store.handle();

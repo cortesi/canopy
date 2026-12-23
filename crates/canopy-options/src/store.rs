@@ -590,13 +590,15 @@ pub trait Backend {
     #[cfg(test)]
     fn saved(&self, path: &str) -> Option<Value>;
 
-    /// Write a live value to the leaf at `path`.
+    /// Write a live value to the leaf at `path`, and return the value that the
+    /// leaf then has. A write that waits for a notification round returns the
+    /// value that it will write.
     fn set(
         &self,
         context: &mut dyn Context,
         path: &str,
         value: Value,
-    ) -> CanopyResult<StdResult<(), StoreError>>;
+    ) -> CanopyResult<StdResult<Value, StoreError>>;
 
     /// Write a default to the leaf at `path`.
     fn set_default(
@@ -956,7 +958,7 @@ impl<T: OptionGroup + Send + Sync> Backend for Shared<T> {
         context: &mut dyn Context,
         path: &str,
         value: Value,
-    ) -> CanopyResult<StdResult<(), StoreError>> {
+    ) -> CanopyResult<StdResult<Value, StoreError>> {
         let path = match self.leaf_path(path) {
             Ok(path) => path,
             Err(error) => return Ok(Err(error)),
@@ -965,10 +967,21 @@ impl<T: OptionGroup + Send + Sync> Backend for Shared<T> {
         if let Err(error) = probe.set(&path, &value) {
             return Ok(Err(StoreError::Set { path, error }));
         }
-        let write: RootWrite = Box::new(move |root| {
-            root_view_mut::<T>(root).set(&path, &value).ok();
+        let waits = matches!(self.inner.borrow().round, Round::Notifying { .. });
+        let write: RootWrite = Box::new({
+            let path = path.clone();
+            move |root| {
+                root_view_mut::<T>(root).set(&path, &value).ok();
+            }
         });
-        self.update_root(context, write).map(Ok)
+        self.update_root(context, write)?;
+        // A subscriber of the write can change the leaf again.
+        let written = if waits {
+            probe.get(&path)
+        } else {
+            self.get(&path)
+        };
+        Ok(Ok(written.unwrap_or(Value::Unset)))
     }
 
     fn set_default(

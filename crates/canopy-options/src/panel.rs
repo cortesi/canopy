@@ -1066,7 +1066,7 @@ impl PanelBody {
     /// Write a live value, and report its error as a toast.
     fn write(&self, context: &mut dyn Context, path: &str, value: Value) -> Result<bool> {
         match self.backend.set(context, path, value)? {
-            Ok(()) => Ok(true),
+            Ok(_) => Ok(true),
             Err(error) => {
                 context.notify(NoticePost::error(error.to_string()))?;
                 Ok(false)
