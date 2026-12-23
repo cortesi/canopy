@@ -1816,7 +1816,7 @@ fn append_inline(
     for node in nodes {
         let start = out.len();
         if let Some(tag) = &node.tag {
-            let child_spans = spans.len();
+            let (child_spans, child_links) = (spans.len(), links.len());
             append_inline(&node.children, out, spans, links, soft_breaks);
             let image = match tag {
                 Tag::Image { dest_url, .. } => Some(dest_url.as_ref()),
@@ -1827,6 +1827,7 @@ fn append_inline(
                 let label = out[start..].to_owned();
                 out.truncate(start);
                 spans.truncate(child_spans);
+                links.truncate(child_links);
                 out.push_str(&image_text(&label, destination));
             }
             let role = match tag {
@@ -2724,6 +2725,27 @@ mod tests {
                 ResolvedLink::Unavailable("Link is not a valid URL: invalid port number".into())
             );
         }
+    }
+    #[test]
+    fn a_link_in_the_label_of_an_image_is_text() {
+        let doc = complete("a ![b [c](one.md) d](image.png) and *e* [f](two.md)\n");
+        let links: Vec<_> = doc
+            .objects
+            .iter()
+            .filter_map(|object| match &object.kind {
+                ObjectKind::Link(link) => Some((link.label.as_str(), link.destination.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(links, [("f", "two.md")]);
+        let unit = &doc.units[0];
+        let linked: Vec<_> = unit
+            .spans
+            .iter()
+            .filter(|span| span.object.is_some())
+            .map(|span| (&unit.text[span.range.clone()], span.role))
+            .collect();
+        assert_eq!(linked, [("f", InlineRole::Link)]);
     }
     #[test]
     fn wikilinks_and_relative_paths_resolve_to_host_documents() {
