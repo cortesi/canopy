@@ -1107,9 +1107,11 @@ impl Widget for TableView {
             return Ok(EventOutcome::Handle);
         }
         if self.gesture == Gesture::Cells && mouse.action == mouse::Action::Drag {
-            let point = view.viewport_to_outer(mouse.location).to_point();
-            let x = point.x.saturating_add(view.scroll.x);
-            let y = point.y.saturating_add(view.scroll.y);
+            // The point is signed: a drag past any edge of the body reaches
+            // the cells that are scrolled out there.
+            let point = view.viewport_to_outer(mouse.location);
+            let x = view.scroll.x.saturating_add_signed(point.x);
+            let y = view.scroll.y.saturating_add_signed(point.y);
             let row = row_or_above(&geometry, y).unwrap_or(usize::MAX);
             let column = geometry
                 .column_at(x)

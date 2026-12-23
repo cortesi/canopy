@@ -1396,3 +1396,26 @@ fn a_row_column_or_whole_selection_ends_the_rectangle_before_it() -> Result<()> 
     }
     Ok(())
 }
+#[test]
+fn a_cell_drag_above_and_left_of_the_body_scrolls_to_the_cells_there() -> Result<()> {
+    let mut h = harness(40, 14, 7)?;
+    h.render()?;
+    with(&mut h, |v, c| v.goto(c, 21, 3))?;
+    h.render()?;
+    let scroll = |h: &mut Harness| with(h, |v, c| Ok(c.view_of(v.body.unwrap()).unwrap().scroll));
+    // Five body rows end at the cursor, and the last column ends the view.
+    assert_eq!(scroll(&mut h)?, Point::new(7, 16));
+    h.mouse(mouse(mouse::Action::Down, 8, 3))?;
+    for row in [15, 14, 13] {
+        // The corner of the header and the row numbers.
+        h.mouse(mouse(mouse::Action::Drag, 0, 0))?;
+        h.render()?;
+        assert_eq!(scroll(&mut h)?, Point::new(0, row));
+        assert_eq!(
+            state(&mut h)?,
+            ((row as usize, 0), (19 - row as usize, 3)),
+            "the selection reaches from the pressed cell"
+        );
+    }
+    Ok(())
+}
