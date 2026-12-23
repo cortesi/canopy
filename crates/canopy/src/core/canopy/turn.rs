@@ -658,7 +658,9 @@ impl Canopy {
     ///
     /// An evaluation that ends in this turn settles at its end on every path:
     /// a runtime failure replaces its result, and the turn returns that
-    /// failure after the evaluation is journaled and its ticket answered.
+    /// failure after the evaluation is journaled and its ticket answered. Of
+    /// two failures the turn returns the one that came first, that of its
+    /// input.
     fn turn_inner(&mut self, work: TurnInput) -> Result<TurnOutcome> {
         let mut outcome = TurnOutcome::default();
         let before = self.driver.publication.generation();
@@ -687,14 +689,12 @@ impl Canopy {
             Some(_) => Ok(()),
             None => self.prepare_frame(false),
         };
-        self.settle_eval(failure, prepared, &mut outcome)?;
+        let settled = self.settle_eval(failure, prepared, &mut outcome);
+        dispatch_error.map_or(settled, Err)?;
         if self.driver.publication.generation() != before {
             outcome.frame = Some(FrameId(self.driver.publication.generation()));
         } else {
             outcome.motion = self.motion_due();
-        }
-        if let Some(error) = dispatch_error {
-            return Err(error);
         }
         Ok(outcome)
     }
@@ -801,8 +801,10 @@ impl Canopy {
     /// result.
     ///
     /// A runtime `failure` replaces the evaluation's own result, and the turn
-    /// still returns it. Otherwise a frame failure in `prepared` joins the
-    /// evaluation's result, and the turn succeeds. With no evaluation to
+    /// still returns it. Otherwise a frame failure in `prepared` replaces the
+    /// value of an evaluation that succeeded, and the turn succeeds. An
+    /// evaluation that failed keeps its own error: the frame is still due, so
+    /// the next turn reports a failure that lasts. With no evaluation to
     /// settle, the turn returns the failure, or the frame result.
     fn settle_eval(
         &mut self,
@@ -830,7 +832,7 @@ impl Canopy {
         // turn returns the error itself.
         let (result, turn) = match failure {
             Some(error) => (Err(Error::Driver(error.to_string())), Err(error)),
-            None => (prepared.and(result), Ok(())),
+            None => (result.and_then(|value| prepared.map(|()| value)), Ok(())),
         };
         let output = self.finish_eval(&mut active, &result);
         let screen = matches!(result, Err(Error::ScriptTimeout { .. }))

@@ -247,6 +247,84 @@ mod tests {
         Ok(())
     }
 
+    /// A pane whose frames fail once a key has reached it. `f` also fails the
+    /// key itself.
+    #[derive(Default)]
+    struct Fragile {
+        broken: bool,
+    }
+
+    impl Widget for Fragile {
+        fn layout(&self) -> Layout {
+            Layout::fill()
+        }
+
+        fn render(&mut self, _render: &mut Render, _ctx: &dyn ViewContext) -> Result<()> {
+            if self.broken {
+                return Err(Error::Invalid("the frame broke".into()));
+            }
+            Ok(())
+        }
+
+        fn accepts_key(&self, _key: key::Key, _ctx: &dyn ViewContext) -> bool {
+            true
+        }
+
+        fn on_key(&mut self, key: key::Key, _ctx: &mut dyn Context) -> Result<()> {
+            self.broken = true;
+            if key == 'f' {
+                return Err(Error::Internal("the key broke".into()));
+            }
+            Ok(())
+        }
+    }
+
+    fn fragile_app() -> Result<Canopy> {
+        let mut canopy = CanopyBuilder::new().build()?;
+        canopy.replace_root(Fragile::default())?;
+        canopy.set_screen_size(Size::new(8, 3))?;
+        canopy.turn(TurnInput::Prepare)?;
+        Ok(canopy)
+    }
+
+    #[test]
+    fn a_script_reports_its_own_error_before_that_of_its_last_frame() -> Result<()> {
+        for (ending, reported, hidden) in [
+            (
+                "error('the script broke')",
+                "the script broke",
+                "the frame broke",
+            ),
+            ("return 1", "the frame broke", "the script broke"),
+        ] {
+            let mut canopy = fragile_app()?;
+            let source = format!("canopy.send_key('b')\n{ending}");
+            let mut outcome = canopy.turn(TurnInput::StartEval(EvalRequest::new(source)))?;
+            assert_eq!(outcome.completed.len(), 1, "{ending}");
+            let error = outcome.completed.remove(0).result.unwrap_err().to_string();
+            assert!(error.contains(reported), "{ending}: {error}");
+            assert!(!error.contains(hidden), "{ending}: {error}");
+            // The frame is still due, so the next turn reports its failure.
+            let Err(next) = canopy.turn(TurnInput::Prepare) else {
+                panic!("the frame that failed is prepared again");
+            };
+            assert!(next.to_string().contains("the frame broke"), "{next}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_turn_reports_the_error_of_its_input_before_that_of_its_frame() -> Result<()> {
+        for (key, reported) in [('f', "the key broke"), ('b', "the frame broke")] {
+            let Err(error) = fragile_app()?.turn(TurnInput::Events(vec![Event::Key(key.into())]))
+            else {
+                panic!("the turn of `{key}` fails");
+            };
+            assert!(error.to_string().contains(reported), "{key}: {error}");
+        }
+        Ok(())
+    }
+
     /// A pane that counts the presses it receives.
     struct Clicks {
         clicks: usize,
