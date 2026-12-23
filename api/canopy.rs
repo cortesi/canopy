@@ -2552,8 +2552,15 @@ pub mod input {
         FocusGained,
         /// Terminal has lost focus
         FocusLost,
-        /// Text that the user pasted, with each line break as `\n`.
+        /// Text that the user pasted, with each line break as `\n`. A host that
+        /// builds the event itself uses [`Event::paste`].
         Paste(String),
+    }
+
+    impl Event {
+        /// Build the paste of `text`. Many terminals send a line break of a paste
+        /// as a carriage return, so each `\r\n` and each `\r` becomes `\n`.
+        pub fn paste(text: &str) -> Self;
     }
 
     impl Inject for Event {}
@@ -3528,8 +3535,10 @@ pub mod layout {
         ///
         /// A widget sets this while it has nothing to show, as a key hint does
         /// while no key reaches its action. The node mounts and polls as any
-        /// other, and its subtree has an empty size. `Context::set_hidden` is
-        /// the switch of the host, and neither one changes the other.
+        /// other, and its subtree has an empty size. A command still reaches the
+        /// node, so one can bring it back. A modal inside it stays open, so do not
+        /// collapse a node that can hold one. `Context::set_hidden` is the switch
+        /// of the host, and neither one changes the other.
         pub collapsed: bool,
         /// Minimum outer width constraint (cells).
         pub min_width: Option<u32>,
@@ -4793,7 +4802,7 @@ pub mod runtime {
         pub identity: Option<NodeIdentity>,
         /// Whether the root tree contains this node.
         pub attached: bool,
-        /// Attached with no hidden ancestor.
+        /// Attached, and neither the node nor an ancestor is hidden or collapsed.
         pub displayed: bool,
         /// Intersection with the viewport and all ancestor content clips.
         pub intersects_viewport: bool,
