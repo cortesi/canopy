@@ -808,6 +808,7 @@ impl DiffView {
     /// side, so the matches of the two alternate, and the width decides which
     /// of a pair wraps onto the higher row.
     fn order_matches(&mut self, width: u32) {
+        let geometry = self.geometry(width);
         let current = self.current_match.take();
         let mut matches = mem::take(&mut self.matches)
             .into_iter()
@@ -815,7 +816,7 @@ impl DiffView {
             .collect::<Vec<_>>();
         matches.sort_by_cached_key(|(_, found)| {
             (
-                self.match_area(found, width).tl.y,
+                self.match_area(found, &geometry).tl.y,
                 found.side,
                 found.columns.start,
             )
@@ -901,11 +902,13 @@ impl DiffView {
         }
     }
 
-    /// Map a source match through the current wrapping, including after resize.
-    fn match_area(&self, found: &SearchMatch, width: u32) -> Rect {
-        let geometry = self.geometry(width);
+    /// Map a source match through the wrapping that `geometry` gives.
+    ///
+    /// The geometry of a view reads every section, so a caller that maps many
+    /// matches makes it once.
+    fn match_area(&self, found: &SearchMatch, geometry: &Geometry) -> Rect {
         let section = &self.sections[found.section];
-        let body = self.body_start(found.section, width);
+        let body = self.body_start(found.section, geometry.view);
         let model = section.model();
         let source = found.side.line(&model.diff, found.line);
         let prefix = source.chars().take(found.columns.start).collect::<String>();
@@ -1651,10 +1654,11 @@ impl Searchable for DiffView {
         self.place_matches(match_ranges(&query, &self.search_text()), view.w);
         match keep {
             Keep::Nothing => {
+                let geometry = self.geometry(view.w);
                 self.current_match = view_search::first_at_or_below(
                     self.matches
                         .iter()
-                        .map(|found| self.match_area(found, view.w).tl.y),
+                        .map(|found| self.match_area(found, &geometry).tl.y),
                     view.tl.y,
                 );
                 self.reveal_match(ctx);
@@ -1738,19 +1742,20 @@ impl Widget for DiffView {
 
     fn reveal_anchor(&self, content: Size) -> Option<Rect> {
         let found = self.matches.get(self.current_match?)?;
-        Some(self.match_area(found, content.w))
+        Some(self.match_area(found, &self.geometry(content.w)))
     }
 
     fn scroll_marks(&self, axis: ScrollAxis, content: Size) -> Vec<ScrollMark> {
         if axis != ScrollAxis::Vertical {
             return Vec::new();
         }
+        let geometry = self.geometry(content.w);
         // Matches sort by the row they wrap onto, and the poll after a layout
         // sorts them again for a new width, so their rows ascend.
         view_search::marks(
             self.matches
                 .iter()
-                .map(|found| self.match_area(found, content.w).tl.y),
+                .map(|found| self.match_area(found, &geometry).tl.y),
         )
     }
 
@@ -2091,7 +2096,8 @@ mod tests {
         assert!(harness.tbuf().contains_text("needle"));
         let current = harness.canopy.style().resolve(view_search::CURRENT);
         let point = harness.with_root_widget_context(|view: &mut DiffView, ctx| {
-            let area = view.match_area(&view.matches[1], ctx.view().view_rect().w);
+            let geometry = view.geometry(ctx.view().view_rect().w);
+            let area = view.match_area(&view.matches[1], &geometry);
             Ok(Point::new(area.tl.x, area.tl.y - ctx.view().scroll.y))
         })?;
         assert_eq!(
@@ -2162,7 +2168,7 @@ mod tests {
                 assert_eq!(current.side, Side::Old);
                 let rows = view.scroll_marks(ScrollAxis::Vertical, Size::new(width, 8));
                 assert!(rows.is_sorted_by_key(|mark| mark.start));
-                Ok(view.match_area(current, ctx.view().view_rect().w))
+                Ok(view.match_area(current, &view.geometry(ctx.view().view_rect().w)))
             })?;
             let style = harness.canopy.style().resolve(view_search::CURRENT);
             let cell = harness.buf().get(area.tl).expect("the current match");
