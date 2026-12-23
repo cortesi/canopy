@@ -1211,7 +1211,8 @@ also gives no answer to a question. A terminal without this mode still sends a
 paste as keys. Each widget decides what it takes:
 
 - A field of one line, such as an `Input`, the filter of a picker, or a prompt,
-  takes the paste as one line, as `canopy_widgets::paste_line` gives it.
+  takes the paste as one line, as `canopy_widgets::paste_line` gives it. The
+  line breaks at the end of the paste drop out, and each other one is a space.
 - An `Editor` takes the text with its line breaks. In vi mode it does so only in
   insert mode (see [the vi editor](vi.md)).
 - A `Terminal` sends the text to its program, and marks it as a paste when the

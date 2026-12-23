@@ -200,14 +200,15 @@ impl InputBuffer {
     }
 }
 
-/// Return `text` as a field of one line takes it from a paste: each line break
-/// is one space, a tab stays, and other control characters drop out.
+/// Return `text` as a field of one line takes it from a paste: the line breaks
+/// at its end drop out, each other line break is one space, a tab stays, and
+/// other control characters drop out.
 ///
 /// A widget that reads the keys of a field of its own gives the text of an
 /// [`Event::Paste`] this form, so that it takes a paste as [`Input`] does.
 #[must_use]
 pub fn paste_line(text: &str) -> String {
-    let mut line = single_line(text);
+    let mut line = single_line(text.trim_end_matches(['\n', '\r']));
     line.retain(|c| !c.is_control() || c == '\t');
     line
 }
@@ -1029,6 +1030,19 @@ mod tests {
             buf.insert(text);
             assert_eq!(buf.value(), "a b", "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_pasted_line_leaves_its_line_break_out() {
+        // A copy of a whole line ends in the break of the line.
+        for text in ["a\n", "a\r", "a\r\n", "a\n\n"] {
+            let mut buf = InputBuffer::new("");
+            buf.insert(text);
+            assert_eq!(buf.value(), "a", "{text:?}");
+        }
+        let mut buf = InputBuffer::new("");
+        buf.insert("a \n");
+        assert_eq!(buf.value(), "a ", "a space of the line stays");
     }
 
     #[test]
