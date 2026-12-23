@@ -975,6 +975,41 @@ fn an_alert_rail_and_label_take_its_tone() {
 }
 
 #[test]
+fn a_reading_offset_finds_the_first_row_that_shows_past_it() {
+    for text in [
+        "# A big heading that wraps\n",
+        "## A small heading that wraps over lines\n",
+        "some words that wrap over a number of rows\nand on\\\nafter a break\n",
+        "```rust\nlet a = 1;\n\n\tlet b = 2;\n```\n",
+        "```\n```\n",
+        "***\n",
+        "> [!note]\n> a b c\n",
+        "<div>\n<p>\n\n",
+    ] {
+        let p = prepared(text, 20);
+        let block = &p.blocks[0];
+        let unit = &p.document.units[0];
+        let ends = |row: &PreparedRow| {
+            let reading = row.runs.iter().filter_map(|run| run.reading.clone());
+            reading.map(|range| range.end).max()
+        };
+        for offset in 0..=unit.text.len() + 1 {
+            let row = block
+                .rows
+                .iter()
+                .position(|row| ends(row).is_some_and(|end| end > offset))
+                .or_else(|| block.rows.iter().rposition(|row| ends(row).is_some()))
+                .unwrap_or(0);
+            assert_eq!(
+                p.row_for_unit(unit.id, offset),
+                block.start + row as u32,
+                "{text:?} at {offset}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_quote_bar_runs_unbroken_through_spacing_and_cards() {
     let p = PresentationSnapshot::prepare(
         document("> one\n>\n> ```\n> code\n> ```\n\n> two\n"),

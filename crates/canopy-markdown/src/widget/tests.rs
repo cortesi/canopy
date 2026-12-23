@@ -4045,3 +4045,36 @@ fn regression_a_scrollbar_drag_that_a_modal_ends_holds_back_nothing() {
         })
         .unwrap();
 }
+
+/// A frame looks only at the matches that it shows. A look at every match for
+/// each grapheme takes this test past its time limit.
+#[test]
+fn a_frame_does_not_grow_with_the_matches_of_a_block() {
+    let text = format!(
+        "```\n{}```\n\n{}\n",
+        "zz\n".repeat(5_000),
+        "zz ".repeat(5_000)
+    );
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
+    harness.canopy.set_screen_size(Size::new(100, 40)).unwrap();
+    reader(&mut harness, |reader, ctx| {
+        reader.set_search(ctx, SearchQuery::literal("zz"), Keep::Nothing)
+    });
+    settle(&mut harness, &manual);
+    let found = harness.with_root_widget(|reader: &mut Markdown| reader.search_matches());
+    assert_eq!(found, 10_000);
+    for frame in 0..60 {
+        let intent = match frame {
+            0..30 => NavIntent::Down,
+            30 => NavIntent::Last,
+            _ => NavIntent::Up,
+        };
+        reader(&mut harness, |reader, ctx| {
+            let node = reader.nodes.as_ref().unwrap().rendered;
+            ctx.with_widget_mut(node, |surface: &mut RenderedSurface, ctx| {
+                surface.navigate(ctx, intent)
+            })
+        });
+        harness.render().unwrap();
+    }
+}

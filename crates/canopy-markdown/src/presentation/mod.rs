@@ -291,6 +291,9 @@ struct BlockLayout {
     start: u32,
     /// Immutable display rows shared across compatible publications.
     rows: Arc<[PreparedRow]>,
+    /// For each row, the end of the readable bytes that the rows up to it
+    /// show, which finds the row of a byte by bisection.
+    reading_ends: Arc<[usize]>,
     /// What the block paints over its rows: a table preview or an image.
     extra: Extra,
     /// Left document margin in terminal cells.
@@ -643,6 +646,7 @@ impl PresentationSnapshot {
                     object,
                     geometry.glyphs,
                 );
+                layout.reading_ends = layout.reading_ends[..remaining].into();
                 layout.rows = rows.into();
                 // The table preview must not paint over the status row, nor
                 // may an image: it shrinks into the rows above it.
@@ -705,7 +709,9 @@ impl PresentationSnapshot {
             if row_allocations.insert(row_key) {
                 bytes = bytes
                     .saturating_add(2 * size_of::<usize>())
-                    .saturating_add(block.rows.len().saturating_mul(size_of::<PreparedRow>()));
+                    .saturating_add(block.rows.len().saturating_mul(size_of::<PreparedRow>()))
+                    .saturating_add(2 * size_of::<usize>())
+                    .saturating_add(size_of_val(&*block.reading_ends));
                 for row in block.rows.iter() {
                     bytes = bytes.saturating_add(
                         row.runs.capacity().saturating_mul(size_of::<PreparedRun>()),
@@ -892,20 +898,14 @@ impl PresentationSnapshot {
         if let Some((preview, line)) = b.extra.table().zip(table_line(b, offset)) {
             return b.start + preview.start + line;
         }
-        let row = b
-            .rows
-            .iter()
-            .position(|r| {
-                r.runs
-                    .iter()
-                    .any(|run| run.reading.as_ref().is_some_and(|range| range.end > offset))
-            })
-            .or_else(|| {
-                b.rows
-                    .iter()
-                    .rposition(|r| r.runs.iter().any(|run| run.reading.is_some()))
-            })
-            .unwrap_or(0);
+        let mut row = b.reading_ends.partition_point(|end| *end <= offset);
+        if row == b.rows.len() {
+            row = b
+                .rows
+                .iter()
+                .rposition(|r| r.runs.iter().any(|run| run.reading.is_some()))
+                .unwrap_or(0);
+        }
         b.start.saturating_add(row as u32)
     }
     /// Map a canvas cell to a whole readable grapheme or atomic card. The
@@ -996,8 +996,9 @@ impl PresentationSnapshot {
         overlays: &PaintOverlays,
     ) -> Result<PaintStats> {
         let mut stats = PaintStats::default();
-        // Normalize overlays once, then narrow them per row, so grapheme work
-        // does not scale with the document-wide match count.
+        // Normalize overlays once, then narrow them per row and grapheme by
+        // bisection, so the work of a cell does not grow with the matches of
+        // the document or of its unit.
         let selection = overlays
             .selection
             .as_ref()
@@ -1011,7 +1012,6 @@ impl PresentationSnapshot {
             .search_current
             .and_then(|i| overlays.search.get(i))
             .and_then(|s| self.reading_span(s));
-        let mut row_search = Vec::new();
         let end = visible.bottom().min(self.height);
         let text_bg = render.resolve_style("markdown/text").bg;
         for y in visible.tl.y..end {
@@ -1025,8 +1025,7 @@ impl PresentationSnapshot {
             };
             let row_selection = selection.as_ref().filter(|s| marks(s, &WHOLE_UNIT));
             let row_current = current.as_ref().filter(|s| marks(s, &WHOLE_UNIT));
-            row_search.clear();
-            row_search.extend(search.iter().filter(|s| marks(s, &WHOLE_UNIT)));
+            let row_search = index.map_or(&[][..], |i| matches_over(&search, i, &WHOLE_UNIT));
             // Selection takes an atomic card whole. A match marks it whole
             // only where it covers the whole unit, such as a table cell's;
             // a match in a code line marks just its own text.
@@ -1036,7 +1035,7 @@ impl PresentationSnapshot {
             };
             let whole_selected = row.atomic && row_selection.is_some();
             let whole_current = row.atomic && row_current.is_some_and(covers);
-            let whole_search = row.atomic && row_search.iter().any(|s| covers(s));
+            let whole_search = row.atomic && row_search.iter().any(covers);
             let active = |object: Option<u64>| object.is_some() && object == overlays.active_object;
             // An active card takes the object ground across its full width,
             // blank code lines and table preview rows included.
@@ -1095,7 +1094,11 @@ impl PresentationSnapshot {
                         |s: &Range<ReadingKey>| bytes.as_ref().is_some_and(|r| marks(s, r));
                     let selected = whole_selected || row_selection.is_some_and(covered);
                     let current = whole_current || row_current.is_some_and(covered);
-                    let search = current || whole_search || row_search.iter().any(|s| covered(s));
+                    let found = || {
+                        let (i, bytes) = index.zip(bytes.as_ref())?;
+                        matches_over(row_search, i, bytes).first()
+                    };
+                    let search = current || whole_search || found().is_some();
                     let object = active(run.object);
                     let role = if selected {
                         "markdown/selection"
@@ -1291,12 +1294,8 @@ fn cell_marks(
     search: &[Range<ReadingKey>],
     current: Option<&Range<ReadingKey>>,
 ) -> Vec<CellMark> {
-    let first = search.partition_point(|span| span.end <= (index, 0));
     let mut marks = Vec::new();
-    for span in search[first..]
-        .iter()
-        .take_while(|span| span.start < (index, usize::MAX))
-    {
+    for span in matches_over(search, index, &WHOLE_UNIT) {
         let role = if current == Some(span) {
             view_search::CURRENT
         } else {
@@ -1368,6 +1367,19 @@ struct Marks<'a> {
 /// Whether a reading-key span covers any of `bytes` in the unit at `index`.
 fn overlaps(span: &Range<ReadingKey>, index: usize, bytes: &Range<usize>) -> bool {
     (index, bytes.end) > span.start && (index, bytes.start) < span.end
+}
+
+/// The spans of `search` that cover any of `bytes` in the unit at `index`.
+/// Search matches run in reading order and lie apart, so a bisection finds
+/// them.
+fn matches_over<'a>(
+    search: &'a [Range<ReadingKey>],
+    index: usize,
+    bytes: &Range<usize>,
+) -> &'a [Range<ReadingKey>] {
+    let first = search.partition_point(|span| span.end <= (index, bytes.start));
+    let after = search[first..].partition_point(|span| span.start < (index, bytes.end));
+    &search[first..first + after]
 }
 
 /// Hash semantic inputs used to decide immutable block reuse.
@@ -1806,11 +1818,20 @@ fn prepare_block(
     }
     let spacing = frame(&mut rows, make_row, block, unit, (inset, body), geometry);
     let content = lead..(rows.len() - spacing) as u32;
+    let reading_ends = rows
+        .iter()
+        .scan(0, |end, row| {
+            let ends = row.runs.iter().filter_map(|run| run.reading.as_ref());
+            *end = ends.map(|range| range.end).fold(*end, usize::max);
+            Some(*end)
+        })
+        .collect();
     BlockLayout {
         id: block.id,
         signature: 0,
         start: 0,
         rows: rows.into(),
+        reading_ends,
         extra,
         inset: card_inset,
         object,
