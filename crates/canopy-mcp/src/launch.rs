@@ -10,7 +10,7 @@ use canopy::terminal::{RunOptions, runloop};
 
 use crate::{
     AppFactory, Result,
-    server::{serve_stdio, serve_uds},
+    server::{UdsServerHandle, serve_stdio, serve_uds},
 };
 
 /// Environment variable naming a Unix-domain socket that a host listens on.
@@ -83,10 +83,12 @@ fn run_interactive(
         ..options
     };
     let run_result = runloop(canopy, options);
-    if let Some(server) = live_server {
-        server.stop()?;
-    }
-    Ok(run_result?)
+    let stopped = live_server.map_or(Ok(()), UdsServerHandle::stop);
+    // The failure of the run explains the exit, so it goes before that of the
+    // server.
+    let code = run_result?;
+    stopped?;
+    Ok(code)
 }
 
 /// Tell a host that waits on [`READY_SOCKET_ENV`] that the live automation
