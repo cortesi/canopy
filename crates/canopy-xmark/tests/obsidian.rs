@@ -347,6 +347,17 @@ fn a_footnote_reference_takes_the_label_of_its_definition() {
 }
 
 #[test]
+fn a_label_holds_at_most_999_characters() {
+    for (character, count, links) in [("a", 999, true), ("a", 1000, false), ("\u{e9}", 999, true)] {
+        let label = character.repeat(count);
+        let text = format!("[{label}]\n\n[{label}]: /url\n");
+        let linked =
+            Parser::new(&text).any(|event| matches!(event, Event::Start(Tag::Link { .. })));
+        assert_eq!(linked, links, "{count} of {character}");
+    }
+}
+
+#[test]
 fn a_table_past_the_limit_of_filled_cells_ends_before_what_follows() {
     let row = |cell: &str| format!("{}|\n", format!("|{cell}").repeat(1000));
     let text = format!(

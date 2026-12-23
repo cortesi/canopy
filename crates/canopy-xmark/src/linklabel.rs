@@ -135,7 +135,8 @@ pub fn scan_link_label_rest<'t>(
             b => {
                 only_white_space = false;
                 ix += 1;
-                if b & 0b1000_0000 != 0 {
+                // count each character at its first byte
+                if b & 0b1100_0000 != 0b1000_0000 {
                     codepoints += 1;
                 }
             }
