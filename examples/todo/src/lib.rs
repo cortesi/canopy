@@ -283,7 +283,7 @@ impl Todo {
         Ok(())
     }
 
-    #[command]
+    #[command(label = "Add item")]
     /// Ask for a new item.
     pub fn enter_item(&mut self, c: &mut dyn Context) -> Result<()> {
         self.ensure_tree(c)?;
@@ -321,7 +321,7 @@ impl Todo {
         })
     }
 
-    #[command(enabled = "can_delete")]
+    #[command(label = "Delete item", enabled = "can_delete")]
     /// Delete the selected todo entry.
     pub fn delete_item(&self, c: &mut dyn Context) -> Result<()> {
         self.with_list(c, |list, ctx| {

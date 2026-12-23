@@ -78,7 +78,9 @@ impl PaletteCommand {
 /// First are the commands that a key runs, also through a menu, in the order
 /// and the words of help. The same call on the same node is one row: that of
 /// the first binding that help lists, or else of the first. Then come the other
-/// commands that need no argument and return nothing, by group and label.
+/// commands with a label that need no argument and return nothing, by group and
+/// label. A command that no key runs and that has no label is for scripts, so
+/// that a widget offers nothing that its author did not name for a person.
 ///
 /// Neither part has a hidden command, or one that needs the event that ran it,
 /// because the event in the palette is another one.
@@ -121,22 +123,22 @@ pub fn commands(context: &dyn Context, palette: CommandId) -> Result<Vec<Palette
             args: CommandArgs::default(),
             target: None,
         };
-        if let (Some(resolution), Some(CommandStatus::Enabled)) =
-            (command.resolution, &command.status)
+        if let (Some(label), Some(resolution), Some(CommandStatus::Enabled)) =
+            (spec.label, command.resolution, &command.status)
             && offered(spec)
             && spec.ret == CommandReturnSpec::Unit
             && spec.params.iter().all(|param| param.optional)
             && context.modal_admits(resolution.target())
             && calls.add(&call, resolution.target())
         {
-            unbound.push((spec, call, resolution.target()));
+            unbound.push((spec, label, call, resolution.target()));
         }
     }
-    unbound.sort_by_key(|(spec, ..)| (spec.group, spec.label, spec.id.0));
+    unbound.sort_by_key(|(spec, label, ..)| (spec.group, *label, spec.id.0));
 
     let bound = bound.into_iter().map(|(_, command)| command);
-    let unbound = unbound.into_iter().map(|(spec, call, target)| {
-        PaletteCommand::new(spec, call, target, String::new(), spec.label.into())
+    let unbound = unbound.into_iter().map(|(spec, label, call, target)| {
+        PaletteCommand::new(spec, call, target, String::new(), label.into())
     });
     Ok(bound.chain(unbound).collect())
 }
@@ -531,21 +533,27 @@ mod tests {
             self.ran.push(format!("count {twice:?}"));
         }
 
+        /// Throw the stock away. It has no label, so nobody offers it.
+        #[command(group = "Shelf")]
+        fn discard(&mut self) {
+            self.ran.push("discard".into());
+        }
+
         /// Fail.
-        #[command(group = "Trade")]
+        #[command(label = "Refund", group = "Trade")]
         fn refund(&self) -> Result<()> {
             Err(Error::app("no money"))
         }
 
         /// Open the palette from within the widget.
-        #[command(group = "Trade")]
+        #[command(label = "Advise", group = "Trade")]
         fn advise(&self, ctx: &mut dyn Context) -> Result<()> {
             ctx.dispatch(&Root::call_toggle_palette())?;
             Ok(())
         }
 
         /// Never runs.
-        #[command(enabled = "never")]
+        #[command(label = "Burn", enabled = "never")]
         fn burn(&self) {}
 
         /// Only Rust calls this.
@@ -553,13 +561,13 @@ mod tests {
         fn sold(&self) {}
 
         /// Return the stock.
-        #[command]
+        #[command(label = "Stock")]
         fn stock(&self) -> usize {
             0
         }
 
         /// Needs the event that ran it.
-        #[command]
+        #[command(label = "Pointed")]
         fn pointed(&self, _event: Event) {}
     }
 
@@ -592,7 +600,7 @@ mod tests {
     #[derive_commands]
     impl Clerk {
         /// Greet the customer.
-        #[command(group = "Trade")]
+        #[command(label = "Greet", group = "Trade")]
         fn greet(&self) {}
     }
 
@@ -615,11 +623,18 @@ mod tests {
         })
     "#;
 
-    /// Build a shop under a root, with `BINDINGS`, rendered once.
-    fn shop() -> Result<Harness> {
+    /// Build a shop under a root, without a key, rendered once.
+    fn shop_without_keys() -> Result<Harness> {
         let mut canopy = CanopyBuilder::new().configure(Shop::register).build()?;
         Root::new().install(&mut canopy, Shop::default())?;
         let mut harness = Harness::from_canopy(canopy, Size::new(80, 24))?;
+        harness.render()?;
+        Ok(harness)
+    }
+
+    /// Build a shop under a root, with `BINDINGS`, rendered once.
+    fn shop() -> Result<Harness> {
+        let mut harness = shop_without_keys()?;
         harness.script(BINDINGS)?;
         harness.render()?;
         Ok(harness)
@@ -658,18 +673,27 @@ mod tests {
         on_shop(harness, |shop| shop.ran.clone())
     }
 
+    /// Group of the commands that depend on the features of the build.
+    const TOOLS: &str = "Developer tools";
+
     /// Return the key, the words, and the group of each command that the
-    /// palette would offer now, without the developer tools, which depend on
-    /// the features of the build.
-    fn offered(harness: &mut Harness) -> Result<Vec<[String; 3]>> {
+    /// palette would offer now, first the others and then the developer tools.
+    fn offered_with_tools(harness: &mut Harness) -> Result<[Vec<[String; 3]>; 2]> {
         harness.canopy.with_root_context(|context| {
             let commands = commands(context, Root::spec_toggle_palette().id)?;
-            Ok(commands
+            let (tools, others) = commands
                 .into_iter()
                 .map(|command| [command.row.key, command.row.label, command.row.value])
-                .filter(|[.., group]| group != "Developer tools")
-                .collect())
+                .partition(|[.., group]| group == TOOLS);
+            Ok([others, tools])
         })
+    }
+
+    /// Return the key, the words, and the group of each command that the
+    /// palette would offer now, without the developer tools.
+    fn offered(harness: &mut Harness) -> Result<Vec<[String; 3]>> {
+        let [others, _] = offered_with_tools(harness)?;
+        Ok(others)
     }
 
     /// Press F1.
@@ -724,6 +748,40 @@ mod tests {
             .map(|row| row[1].clone())
             .collect();
         assert!(!words.iter().any(|words| words == "Sell one"), "{words:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_command_without_a_key_shows_only_with_a_label() -> Result<()> {
+        let mut harness = shop_without_keys()?;
+        let [others, tools] = offered_with_tools(&mut harness)?;
+        assert_eq!(
+            others,
+            rows(&[
+                ["", "Quit", "Application"],
+                ["", "Show key bindings", "Help"],
+                ["", "Show notices", "Help"],
+                ["", "Take stock", "Shelf"],
+                ["", "Advise", "Trade"],
+                ["", "Refund", "Trade"],
+            ])
+        );
+        // `focus_app` has no label: it does nothing outside the inspector.
+        let toggle = rows(&[["", "Toggle inspector", TOOLS]]);
+        assert_eq!(
+            tools,
+            if cfg!(feature = "devtools") {
+                toggle
+            } else {
+                rows(&[])
+            }
+        );
+
+        harness.script(
+            r#"canopy.bind({ key = "w", description = "Throw it away", action = command.shop.discard() })"#,
+        )?;
+        let discard = ["w", "Throw it away", "Shelf"].map(String::from);
+        assert!(offered(&mut harness)?.contains(&discard));
         Ok(())
     }
 

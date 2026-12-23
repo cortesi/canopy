@@ -7,8 +7,7 @@ pub struct MacroArgs {
     pub(crate) ignore_result: bool,
     /// Read-only command eligibility method.
     pub(crate) enabled: Option<syn::Ident>,
-    /// Name of the command for a person, or `None` for the method name in
-    /// words.
+    /// Name that the author gave the command for a person.
     pub(crate) label: Option<String>,
     /// Heading that a list of commands puts the command under, or `None` for
     /// the owner in words.
@@ -89,8 +88,8 @@ pub struct CommandMeta {
     pub(crate) vis: syn::Visibility,
     /// Owner type name.
     pub(crate) owner: String,
-    /// Name of the command for a person.
-    pub(crate) label: String,
+    /// Name that the author gave the command for a person.
+    pub(crate) label: Option<String>,
     /// Heading that a list of commands puts the command under.
     pub(crate) group: String,
     /// Whether only Rust calls the command.

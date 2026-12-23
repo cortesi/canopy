@@ -2,13 +2,15 @@
 
 #[cfg(test)]
 mod tests {
-    use std::any::TypeId;
+    use std::{any::TypeId, iter};
 
-    use anyhow::{Context as _, Result as AnyResult};
+    use anyhow::{Context as _, Result as AnyResult, anyhow};
     use canopy::{
+        commands::ArgValue,
         error::{Error, Result, ScriptErrorKind},
         geom::Size,
         input::key::KeyCode,
+        script::EvalRequest,
         testing::harness::Harness,
     };
     use canopy_widgets::{Input, List};
@@ -269,6 +271,73 @@ mod tests {
             ctx.focused_node()
                 .is_some_and(|node| ctx.type_id_of(node) == Some(TypeId::of::<Input>()))
         })
+    }
+
+    /// Build an app with some items.
+    fn app_with_items() -> AnyResult<(Harness, Store)> {
+        let (mut h, store) = app()?;
+        h.canopy.apply_fixture("with_items")?;
+        h.render()?;
+        Ok((h, store))
+    }
+
+    /// Open the command palette, and return its rows, with one space between
+    /// their words.
+    fn open_palette(h: &mut Harness) -> AnyResult<Vec<String>> {
+        h.script("root.toggle_palette()")?;
+        let request = r#"return canopy.screen_text(canopy.find_node("**/palette_list"))"#;
+        let text = h.canopy.eval(EvalRequest::new(request))?.into_result()?;
+        let ArgValue::String(text) = text else {
+            return Err(anyhow!("the palette shows no text: {text:?}"));
+        };
+        let words = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
+        Ok(text.lines().map(words).collect())
+    }
+
+    #[test]
+    fn the_palette_offers_what_the_todo_named_when_no_key_is_bound() -> AnyResult<()> {
+        let (mut h, _store) = app_with_items()?;
+        h.script("canopy.clear_bindings()")?;
+        let mut rows = open_palette(&mut h)?;
+        // These depend on the features of the build.
+        rows.retain(|row| !row.ends_with("Developer tools"));
+        assert_eq!(
+            rows,
+            [
+                "Quit Application",
+                "Show key bindings Help",
+                "Show notices Help",
+                "Open options Options",
+                "Add item Todo",
+                "Delete item Todo",
+            ]
+        );
+
+        // The options panel is open already, so nothing offers to open it.
+        h.script("root.toggle_palette()")?;
+        h.script("options.open()")?;
+        let rows = open_palette(&mut h)?;
+        assert!(!rows.iter().any(|row| row.contains("options")), "{rows:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn no_command_of_the_palette_parts_the_list_from_the_store() -> AnyResult<()> {
+        let (mut h, _store) = app_with_items()?;
+        let rows = open_palette(&mut h)?;
+        assert!(
+            rows.iter().any(|row| row.contains("Delete item")),
+            "{rows:?}"
+        );
+        for (index, row) in rows.iter().enumerate() {
+            let (mut h, store) = app_with_items()?;
+            assert_eq!(open_palette(&mut h)?, rows);
+            h.keys(iter::repeat_n(KeyCode::Down, index))?;
+            h.key(KeyCode::Enter)?;
+            h.render()?;
+            assert_eq!(list_len(&mut h), store.todos()?.len(), "after {row}");
+        }
+        Ok(())
     }
 
     #[test]

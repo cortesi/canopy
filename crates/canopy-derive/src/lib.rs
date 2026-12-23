@@ -38,10 +38,12 @@ use syn::{ItemImpl, parse_macro_input};
 /// `#[command(ignore_result)]` declares that a non-unit return value is
 /// intentionally discarded instead of published in command metadata.
 ///
-/// `#[command(label = "..", group = "..")]` gives the words that a list of
-/// commands shows for the command and the heading that it puts the command
-/// under. The defaults are the name of the method and the owner in words, so
-/// `toggle_help` is "Toggle help". Neither can be empty.
+/// `#[command(label = "Show key bindings")]` names the command for a person.
+/// The command palette offers a command that no key runs only with a label, so
+/// give one to each command that a person should find there. A command without
+/// a label is for scripts and keys. `#[command(group = "Help")]` sets the
+/// heading that a list of commands puts the command under, which is otherwise
+/// the owner in words. Neither can be empty.
 ///
 /// `#[command(hidden)]` marks a command that only Rust calls, through its
 /// `call_*` or `callback_*` builder: the handler of an event, the answer to a

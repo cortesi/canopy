@@ -205,7 +205,7 @@ impl Root {
         Ok(c.get_slot::<HelpSlot>(c.node_id())?.into())
     }
 
-    #[command(group = "Application")]
+    #[command(label = "Quit", group = "Application")]
     /// Exit from the program, restoring terminal state. If help or inspector is
     /// open, close them first.
     pub fn quit(&mut self, c: &mut dyn Context) -> Result<()> {
@@ -254,7 +254,7 @@ impl Root {
         Ok(())
     }
 
-    #[command(group = "Developer tools")]
+    #[command(label = "Toggle inspector", group = "Developer tools")]
     /// Toggle inspector visibility.
     #[cfg(feature = "devtools")]
     pub fn toggle_inspector(&mut self, c: &mut dyn Context) -> Result<()> {

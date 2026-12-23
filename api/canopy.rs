@@ -1641,9 +1641,9 @@ pub mod commands {
         /// Name of the owner of the command. Dispatch routes the command to a
         /// node whose widget type registered it, whatever the node is called.
         pub owner: &'static str,
-        /// Name of the command for a person, never empty, which a list of commands
-        /// shows.
-        pub label: &'static str,
+        /// Name that the author gave the command for a person, never empty. The
+        /// command palette offers a command that no key runs only with a label.
+        pub label: Option<&'static str>,
         /// Heading that a list of commands puts the command under, never empty.
         pub group: &'static str,
         /// Whether only Rust calls the command: the handler of an event, the answer

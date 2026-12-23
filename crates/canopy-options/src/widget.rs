@@ -269,7 +269,7 @@ impl<T: OptionGroup> Options<T> {
     /// @param path A group to open at, the root if not given.
     /// @param quick Whether a change closes the panel. A set, an order, or a
     /// list closes it as the user leaves its level.
-    #[command]
+    #[command(label = "Open options")]
     pub fn open(
         &mut self,
         context: &mut dyn Context,

@@ -1100,9 +1100,9 @@ pub struct CommandSpec {
     /// Name of the owner of the command. Dispatch routes the command to a
     /// node whose widget type registered it, whatever the node is called.
     pub owner: &'static str,
-    /// Name of the command for a person, never empty, which a list of commands
-    /// shows.
-    pub label: &'static str,
+    /// Name that the author gave the command for a person, never empty. The
+    /// command palette offers a command that no key runs only with a label.
+    pub label: Option<&'static str>,
     /// Heading that a list of commands puts the command under, never empty.
     pub group: &'static str,
     /// Whether only Rust calls the command: the handler of an event, the answer
@@ -1488,7 +1488,8 @@ fn validate_command_spec(spec: &CommandSpec) -> Result<(), CommandError> {
             message: "command id and name must not be empty".to_string(),
         });
     }
-    if spec.label.trim().is_empty() || spec.group.trim().is_empty() {
+    let mut words = spec.label.into_iter().chain([spec.group]);
+    if words.any(|words| words.trim().is_empty()) {
         return Err(CommandError::InvalidCommand {
             id: spec.id.0.to_string(),
             message: "command label and group must not be empty".to_string(),
@@ -2110,7 +2111,7 @@ mod tests {
         id: CommandId("status_owner.action"),
         name: "action",
         owner: "status_owner",
-        label: "Label",
+        label: Some("Label"),
         group: "Group",
         hidden: false,
         params: &[],
@@ -2177,7 +2178,7 @@ mod tests {
         id: CommandId("registry.a"),
         name: "a",
         owner: "registry",
-        label: "Label",
+        label: Some("Label"),
         group: "Group",
         hidden: false,
         params: &[],
@@ -2191,7 +2192,7 @@ mod tests {
         id: CommandId("registry.a"),
         name: "a",
         owner: "registry",
-        label: "Label",
+        label: Some("Label"),
         group: "Group",
         hidden: false,
         params: &[],
@@ -2202,7 +2203,7 @@ mod tests {
         status: None,
     };
     static REGISTRY_A_RENAMED: CommandSpec = CommandSpec {
-        label: "Other label",
+        label: Some("Other label"),
         ..REGISTRY_A
     };
     static REGISTRY_A_MOVED: CommandSpec = CommandSpec {
@@ -2213,15 +2214,19 @@ mod tests {
         hidden: true,
         ..REGISTRY_A
     };
+    static REGISTRY_A_UNLABELED: CommandSpec = CommandSpec {
+        label: None,
+        ..REGISTRY_A
+    };
     static UNNAMED: CommandSpec = CommandSpec {
-        label: "",
+        label: Some(""),
         ..REGISTRY_A
     };
     static REGISTRY_B: CommandSpec = CommandSpec {
         id: CommandId("registry.b"),
         name: "b",
         owner: "registry",
-        label: "Label",
+        label: Some("Label"),
         group: "Group",
         hidden: false,
         params: &[],
@@ -2259,7 +2264,8 @@ mod tests {
     command_type!(Renamed, "Has another label.", REGISTRY_A_RENAMED);
     command_type!(Moved, "Has another group.", REGISTRY_A_MOVED);
     command_type!(Hidden, "Hides a command.", REGISTRY_A_HIDDEN);
-    command_type!(Unnamed, "Has no label.", UNNAMED);
+    command_type!(Unlabeled, "Has no label.", REGISTRY_A_UNLABELED);
+    command_type!(Unnamed, "Has an empty label.", UNNAMED);
     command_type!(Twice, "Names one command twice.", REGISTRY_B, REGISTRY_B);
     command_type!(TwoOwners, "Names two owners.", REGISTRY_A, FAILING_STATUS);
 
@@ -2271,6 +2277,7 @@ mod tests {
             commands.add::<Conflict>().unwrap_err(),
             commands.add::<Twice>().unwrap_err(),
             commands.add::<Renamed>().unwrap_err(),
+            commands.add::<Unlabeled>().unwrap_err(),
             commands.add::<Moved>().unwrap_err(),
             commands.add::<Hidden>().unwrap_err(),
         ] {

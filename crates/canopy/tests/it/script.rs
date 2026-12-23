@@ -2163,7 +2163,7 @@ mod tests {
             local reset = assert(found.reset)
             canopy.assert(reset.label == "Start again" and reset.group == "Tests")
             local read = assert(found.heard_so_far)
-            canopy.assert(read.label == "Heard so far" and read.group == "Listener")
+            canopy.assert(read.label == nil and read.group == "Listener")
             "#,
         )
     }

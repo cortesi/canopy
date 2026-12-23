@@ -1232,11 +1232,12 @@ the original focus when that node remains live.
 
 The command palette opens the same way, with `PALETTE_BINDINGS` and with the
 keyboard in its field. Root reads the commands before the modal opens: the
-bindings of the help tree that run a command, and then the enabled commands that
-`ViewContext::command_availability` returns for the focus. Each row holds the
-exact node that takes its call. Enter queues the close of the modal and then
-posts the call, so the command runs with the focus back, and can open a modal of
-its own.
+bindings of the help tree that run a command, and then the enabled commands with
+a label that `ViewContext::command_availability` returns for the focus.
+`CommandSpec::label` is absent when the author gave none. A stock widget gives
+one only to a command that makes sense in every host. Each row holds the exact
+node that takes its call. Enter queues the close of the modal and then posts the
+call, so the command runs with the focus back, and can open a modal of its own.
 
 Removing or replacing a subtree retires modals whose owner or modal widget
 no longer belongs to the tree.

@@ -604,7 +604,7 @@ impl CommandMeta {
         let id = self.command_id();
         let name = &self.name;
         let owner = &self.owner;
-        let label = &self.label;
+        let label = opt_str_tokens(self.label.as_deref());
         let group = &self.group;
         let hidden = self.hidden;
         let ret = self.ret.spec_tokens(self.ignore_result);

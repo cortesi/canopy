@@ -177,9 +177,11 @@ its index. `canopy.commands()` names no call, so it judges such a command with
 no arguments, and reports it disabled. Disabled state is not authorization and
 cannot guarantee that an external operation will succeed.
 
-Each record of `canopy.commands()` also has a `label` and a `group`, the words
-that a list of commands shows. The defaults are the name of the command and its
-owner in words. `#[command(label = "..", group = "..")]` sets others.
+Each record of `canopy.commands()` also has a `group`, the heading that a list of
+commands puts the command under. A record has a `label` only when the author of
+the command named it for a person, with `#[command(label = "..")]`. The command
+palette offers a command without a key only with a label. The group is the owner
+in words, unless `#[command(group = "..")]` sets another.
 
 `#[command(hidden)]` marks a command that only Rust calls: the handler of an
 event, the answer to a question, or the command of a framework key. It has no
@@ -372,8 +374,9 @@ the focus:
 - First come the commands that a key runs, also inside a menu and also with
   `show_in_help = false`. Such a row shows the chain of keys and the words of
   help. A binding that runs a function is not listed.
-- Then come the other commands that need no argument and return nothing, by
-  `group` and `label`.
+- Then come the other commands that have a `label`, need no argument, and return
+  nothing, by `group` and `label`. A command without a label shows only while a
+  key runs it.
 
 A disabled command, a command marked `hidden`, and a command that needs the event
 that ran it are not listed. Typed text searches the words and the groups, and

@@ -245,8 +245,9 @@ pub(super) struct CommandInfo {
     name: String,
     /// Widget owner name.
     owner: String,
-    /// Name of the command for a person, as a list of commands shows it.
-    label: String,
+    /// Name that its author gave the command for a person, if any. The command
+    /// palette offers a command that no key runs only with a label.
+    label: Option<String>,
     /// Heading that a list of commands puts the command under.
     group: String,
     /// Documentation of the command.
@@ -271,7 +272,7 @@ impl From<&commands::CommandAvailability> for CommandInfo {
         Self {
             name: spec.name.to_string(),
             owner: spec.owner.to_string(),
-            label: spec.label.to_string(),
+            label: spec.label.map(str::to_string),
             group: spec.group.to_string(),
             doc: spec.doc.map(str::to_string),
             params: list(spec.params),

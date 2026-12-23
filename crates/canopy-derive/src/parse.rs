@@ -383,7 +383,7 @@ pub fn parse_command_method(owner: &str, method: &ImplItemFn) -> Result<Option<C
 
     Ok(Some(CommandMeta {
         cfg_attrs: cfg_attributes(&method.attrs)?,
-        label: macro_args.label.unwrap_or_else(|| in_words(&name)),
+        label: macro_args.label,
         group: macro_args.group.unwrap_or_else(|| in_words(owner)),
         hidden: macro_args.hidden,
         name,
@@ -511,15 +511,17 @@ mod tests {
     }
 
     #[test]
-    fn a_command_names_itself_in_words_unless_it_says_otherwise() {
+    fn only_an_author_gives_a_label_and_the_group_defaults_to_the_owner() {
         let parse = |method: syn::ImplItemFn| {
             let cmd = parse_command_method("table_view", &method)?.expect("a command");
             syn::Result::Ok((cmd.label, cmd.group, cmd.hidden))
         };
-        let words = |label: &str, group: &str, hidden| (label.into(), group.into(), hidden);
+        let words = |label: Option<&str>, group: &str, hidden| {
+            (label.map(String::from), group.into(), hidden)
+        };
         assert_eq!(
             parse(parse_quote! { #[command] fn copy_all_rows(&self) {} }).unwrap(),
-            words("Copy all rows", "Table view", false)
+            words(None, "Table view", false)
         );
         assert_eq!(
             parse(parse_quote! {
@@ -527,7 +529,7 @@ mod tests {
                 fn copy_all(&self) {}
             })
             .unwrap(),
-            words("Copy the table", "Clipboard", true)
+            words(Some("Copy the table"), "Clipboard", true)
         );
         for method in [
             parse_quote! { #[command(label = "")] fn copy(&self) {} },

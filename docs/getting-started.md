@@ -95,8 +95,18 @@ impl Hello {
 ```
 
 The doc comment becomes the generated Luau documentation, and each `@param`
-line documents one argument. A command that only Rust calls, such as the handler
-of an event, is marked `#[command(hidden)]`, and scripts do not see it.
+line documents one argument.
+
+The attribute also says who can use the command:
+
+- `#[command(hidden)]` is for Rust alone, such as the handler of an event.
+  Scripts do not see it.
+- `#[command]` is for scripts and for keys. The command palette shows it only
+  while a key runs it.
+- `#[command(label = "Start again", group = "Counter")]` is for a person as
+  well. The palette then offers it without a key too, as "Start again" under
+  "Counter", if it needs no argument and returns nothing. The group defaults to
+  the name of the widget in words.
 
 The `Widget` impl draws the widget, adds a status bar, and joins the focus
 chain. `Hello` handles no keys, so it keeps the default `accepts_key`, which
