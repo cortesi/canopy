@@ -40,6 +40,9 @@ the frame of the dialog keeps the `dialog` rules.
 `background`, and then the name that its host gave it, so its content resolves
 under that name.
 
+`logs` is the log panel of the inspector. It paints `error` for an update that
+failed.
+
 The built-in themes are captured in `crates/canopy/src/core/style/themes.golden`.
 Set `UPDATE_GOLDEN` when running the style tests to rewrite that capture from
 the themes rather than editing it.

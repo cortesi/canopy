@@ -179,6 +179,7 @@ impl Palette {
             .fg("/diff_view/separator", p.frame)
             .fg("/diff_view/message", p.faint_fg)
             .fg("/diff_view/loading", p.faint_fg)
+            .fg("/logs/error", p.red)
             .fg("/blue", p.blue)
             .fg("/red", p.red)
             .fg("/magenta", p.magenta)

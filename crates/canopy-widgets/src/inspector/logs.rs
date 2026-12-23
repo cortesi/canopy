@@ -14,8 +14,9 @@ use canopy::{
     Context, Register, Setup, ViewContext, Widget, derive_commands,
     error::{Error, Result},
     geom::Size,
-    layout::{CanvasContext, Layout, MeasureConstraints, Measurement},
+    layout::{CanvasContext, Edges, Layout, MeasureConstraints, Measurement},
     render::Render,
+    runtime::{NodeWakeHandle, PollLifetime},
 };
 use tracing_subscriber::fmt;
 
@@ -29,10 +30,22 @@ const MAX_LOG_ENTRIES: usize = 1_000;
 const MAX_LOG_ENTRY_BYTES: usize = 4_096;
 /// Visible suffix for entries that exceed the byte limit.
 const TRUNCATED: &str = " …";
+/// Time between two updates of the panel. A frame that writes a record of its
+/// own then wakes the panel no more often than this.
+const UPDATE_INTERVAL: Duration = Duration::from_millis(100);
+
+/// The records that wait for the panel to show them.
+#[derive(Default)]
+struct Queue {
+    /// The formatted records, oldest first.
+    lines: VecDeque<String>,
+    /// Wakes the panel at the next record, while the panel waits for one.
+    waiting: Option<NodeWakeHandle>,
+}
 
 /// Append a bounded formatted record, dropping the oldest queued entry when
-/// full.
-fn enqueue_record(buffer: &Mutex<VecDeque<String>>, bytes: &[u8]) {
+/// full, and wake the panel when it waits for one.
+fn enqueue_record(queue: &Mutex<Queue>, bytes: &[u8]) {
     let mut prefix = &bytes[..bytes.len().min(MAX_LOG_ENTRY_BYTES)];
     if bytes.len() > prefix.len()
         && let Err(error) = str::from_utf8(prefix)
@@ -50,22 +63,30 @@ fn enqueue_record(buffer: &Mutex<VecDeque<String>>, bytes: &[u8]) {
         line.push_str(TRUNCATED);
         line.shrink_to_fit();
     }
-    let mut queue = buffer.lock().unwrap();
-    if queue.len() == MAX_LOG_ENTRIES {
-        queue.pop_front();
+    let waiting = {
+        let mut queue = queue.lock().unwrap();
+        if queue.lines.len() == MAX_LOG_ENTRIES {
+            queue.lines.pop_front();
+        }
+        queue.lines.push_back(line);
+        queue.waiting.take()
+    };
+    if let Some(panel) = waiting {
+        // A record has no one to tell of a wake that fails: its application is
+        // gone.
+        drop(panel.wake());
     }
-    queue.push_back(line);
 }
 
-/// Log writer that appends to a shared buffer.
+/// Log writer that appends to a shared queue.
 struct LogWriter {
-    /// Shared log buffer.
-    buf: Arc<Mutex<VecDeque<String>>>,
+    /// The queue of the panel.
+    queue: Arc<Mutex<Queue>>,
 }
 
 impl Write for LogWriter {
     fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
-        enqueue_record(&self.buf, buf);
+        enqueue_record(&self.queue, buf);
         Ok(buf.len())
     }
 
@@ -94,22 +115,35 @@ fn after_install(result: StdResult<(), String>) -> InstallState {
 }
 
 /// Inspector log panel.
+///
+/// The panel polls only while it shows: a record wakes it, and it then takes
+/// the records of [`UPDATE_INTERVAL`] at a time. The records that come while it
+/// is hidden wait in the queue, which keeps the newest ones.
 pub struct Logs {
     /// Whether this panel owns the tracing subscriber.
     install: InstallState,
-    /// Shared log buffer.
-    buf: Arc<Mutex<VecDeque<String>>>,
+    /// The records that the panel does not show yet.
+    queue: Arc<Mutex<Queue>>,
+    /// Wakes this panel, after it mounts.
+    wake: Option<NodeWakeHandle>,
     /// Next stable identity for a displayed log entry.
     next_key: u64,
+    /// Why the last update failed, until one succeeds. The top row shows it.
+    failure: Option<String>,
 }
 
 impl Widget for Logs {
     fn layout(&self) -> Layout {
-        Layout::fill()
+        let top = u32::from(self.failure.is_some());
+        Layout::fill().padding(Edges::new(top, 0, 0, 0))
     }
 
-    fn render(&mut self, rndr: &mut Render, _ctx: &dyn ViewContext) -> Result<()> {
+    fn render(&mut self, rndr: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
         rndr.push_layer("logs");
+        if let Some(failure) = &self.failure {
+            let row = ctx.view().outer_rect_local().line(0);
+            rndr.text("error", row, &format!("log update failed: {failure}"))?;
+        }
         Ok(())
     }
 
@@ -127,7 +161,9 @@ impl Widget for Logs {
             c.node_id(),
             List::<Text, u64>::new().with_selection_indicator("list/selected", "█ ", true),
         )?;
-        Ok(())
+        self.wake = Some(c.wake_handle(PollLifetime::Node)?);
+        // The panel has a size only while it shows.
+        c.observe_layout(c.node_id())
     }
 
     fn poll(&mut self, c: &mut dyn Context) -> Result<Option<Duration>> {
@@ -139,23 +175,35 @@ impl Widget for Logs {
                 .without_time()
                 .compact();
 
-            let buf = self.buf.clone();
+            let queue = self.queue.clone();
             let result = tracing_subscriber::fmt()
-                .with_writer(move || -> LogWriter { LogWriter { buf: buf.clone() } })
+                .with_writer(move || -> LogWriter {
+                    LogWriter {
+                        queue: queue.clone(),
+                    }
+                })
                 .event_format(format)
                 .try_init()
                 .map_err(|error| error.to_string());
             self.install = after_install(result);
             if let InstallState::Unavailable(message) = &self.install {
                 enqueue_record(
-                    &self.buf,
+                    &self.queue,
                     format!("inspector logs unavailable: {message}").as_bytes(),
                 );
             }
         }
 
-        self.flush_buffer(c).ok();
-        Ok(Some(Duration::from_millis(100)))
+        if c.view().is_empty() {
+            self.queue.lock().unwrap().waiting = None;
+            return Ok(None);
+        }
+        // The panel reports its own failure. An error of the poll would end
+        // the application that the panel serves.
+        let flushed = self.flush_queue(c);
+        let waits = matches!(flushed, Ok(false)) && self.wait_for_record();
+        self.failure = flushed.err().map(|error| error.to_string());
+        Ok((!waits).then_some(UPDATE_INTERVAL))
     }
 
     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
@@ -169,8 +217,10 @@ impl Logs {
     pub(crate) fn new() -> Self {
         Self {
             install: InstallState::Unattempted,
-            buf: Arc::new(Mutex::new(VecDeque::new())),
+            queue: Arc::default(),
+            wake: None,
             next_key: 0,
+            failure: None,
         }
     }
 
@@ -182,11 +232,22 @@ impl Logs {
         c.with_slot::<ListSlot, _>(c.node_id(), f)
     }
 
-    /// Drain buffered log lines into the list.
-    fn flush_buffer(&mut self, c: &mut dyn Context) -> Result<()> {
-        let mut lines = mem::take(&mut *self.buf.lock().unwrap());
+    /// Let the next record wake the panel, and return whether it will. A
+    /// record that already waits wakes nothing.
+    fn wait_for_record(&self) -> bool {
+        let mut queue = self.queue.lock().unwrap();
+        if queue.lines.is_empty() {
+            queue.waiting.clone_from(&self.wake);
+        }
+        queue.waiting.is_some()
+    }
+
+    /// Move the queued records into the list, and return whether there were
+    /// any. A failure leaves them in the queue.
+    fn flush_queue(&mut self, c: &mut dyn Context) -> Result<bool> {
+        let mut lines = mem::take(&mut self.queue.lock().unwrap().lines);
         if lines.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
 
         let start = self.next_key;
@@ -223,16 +284,16 @@ impl Logs {
                 Ok(())
             })?;
             self.next_key = end;
-            Ok(())
+            Ok(true)
         })();
         if result.is_err() {
             // Keep the newest records if writes arrived while reconciliation
             // failed.
-            let mut pending = self.buf.lock().unwrap();
-            lines.append(&mut pending);
+            let mut queue = self.queue.lock().unwrap();
+            lines.append(&mut queue.lines);
             let excess = lines.len().saturating_sub(MAX_LOG_ENTRIES);
             lines.drain(..excess);
-            *pending = lines;
+            queue.lines = lines;
         }
         result
     }
@@ -288,21 +349,32 @@ mod tests {
         sync::{Arc, Mutex},
     };
 
-    use canopy::{error::Result, testing::harness::Harness};
+    use canopy::{
+        Widget,
+        error::Result,
+        layout::Layout,
+        runtime::TurnInput,
+        testing::{ManualClock, harness::Harness},
+    };
 
-    use super::{InstallState, ListSlot, LogWriter, Logs, after_install};
-    use crate::List;
+    use super::{
+        InstallState, ListSlot, LogWriter, Logs, Queue, UPDATE_INTERVAL, after_install,
+        enqueue_record,
+    };
+    use crate::{Container, List};
 
     #[test]
     fn queued_logs_retain_only_the_latest_entries() {
-        let buf = Arc::new(Mutex::new(Default::default()));
-        let mut writer = LogWriter { buf: buf.clone() };
+        let queue = Arc::<Mutex<Queue>>::default();
+        let mut writer = LogWriter {
+            queue: queue.clone(),
+        };
         for index in 0..1_005 {
             writer
                 .write_all(format!("entry {index}\n").as_bytes())
                 .unwrap();
         }
-        let lines = buf.lock().unwrap();
+        let lines = &queue.lock().unwrap().lines;
         assert_eq!(lines.len(), 1_000);
         assert_eq!(lines.front().unwrap(), "entry 5");
         assert_eq!(lines.back().unwrap(), "entry 1004");
@@ -311,10 +383,12 @@ mod tests {
     #[test]
     fn queued_logs_bound_large_unicode_and_invalid_utf8_entries() {
         for bytes in ["界".repeat(10_000).into_bytes(), vec![0xff; 10_000]] {
-            let buf = Arc::new(Mutex::new(Default::default()));
-            let mut writer = LogWriter { buf: buf.clone() };
+            let queue = Arc::<Mutex<Queue>>::default();
+            let mut writer = LogWriter {
+                queue: queue.clone(),
+            };
             assert_eq!(writer.write(&bytes).unwrap(), bytes.len());
-            let lines = buf.lock().unwrap();
+            let lines = &queue.lock().unwrap().lines;
             let line = lines.front().unwrap();
             assert!(line.len() <= 4_096);
             assert!(line.ends_with(" …"));
@@ -323,11 +397,13 @@ mod tests {
 
     #[test]
     fn truncation_does_not_turn_a_partial_character_into_a_replacement() {
-        let buf = Arc::new(Mutex::new(Default::default()));
-        let mut writer = LogWriter { buf: buf.clone() };
+        let queue = Arc::<Mutex<Queue>>::default();
+        let mut writer = LogWriter {
+            queue: queue.clone(),
+        };
         let line = format!("{}界more", " ".repeat(4_095));
         writer.write_all(line.as_bytes()).unwrap();
-        assert_eq!(buf.lock().unwrap().front().unwrap(), " …");
+        assert_eq!(queue.lock().unwrap().lines.front().unwrap(), " …");
     }
 
     #[test]
@@ -342,14 +418,14 @@ mod tests {
             .build()?;
         harness.with_root_widget_context(|logs: &mut Logs, ctx| {
             let mut writer = LogWriter {
-                buf: logs.buf.clone(),
+                queue: logs.queue.clone(),
             };
             for index in 0..1_005 {
                 writer
                     .write_all(format!("entry {index}").as_bytes())
                     .unwrap();
             }
-            logs.flush_buffer(ctx)?;
+            logs.flush_queue(ctx)?;
             let selected = logs.with_list(ctx, |list, ctx| {
                 assert_eq!(list.len(), 1_000);
                 list.select_key(ctx, &500)?;
@@ -360,7 +436,7 @@ mod tests {
                     .write_all(format!("entry {index}").as_bytes())
                     .unwrap();
             }
-            logs.flush_buffer(ctx)?;
+            logs.flush_queue(ctx)?;
             logs.with_list(ctx, |list, _| {
                 assert_eq!(list.len(), 1_000);
                 assert_eq!(list.keys().first(), Some(&10));
@@ -391,25 +467,113 @@ mod tests {
             let list = ctx.get_slot::<ListSlot>(ctx.node_id())?;
             ctx.remove_subtree(list)?;
             LogWriter {
-                buf: logs.buf.clone(),
+                queue: logs.queue.clone(),
             }
             .write_all(b"keep this entry")
             .unwrap();
-            assert!(logs.flush_buffer(ctx).is_err());
+            assert!(logs.flush_queue(ctx).is_err());
             assert_eq!(logs.next_key, 0);
             assert_eq!(
-                logs.buf.lock().unwrap().front().map(String::as_str),
+                logs.queue.lock().unwrap().lines.front().map(String::as_str),
                 Some("keep this entry")
             );
             ctx.add_slot::<ListSlot>(ctx.node_id(), List::new())?;
-            logs.flush_buffer(ctx)?;
+            logs.flush_queue(ctx)?;
             assert_eq!(logs.next_key, 1);
-            assert!(logs.buf.lock().unwrap().is_empty());
+            assert!(logs.queue.lock().unwrap().lines.is_empty());
             logs.with_list(ctx, |list, _| {
                 assert_eq!(list.keys(), [0]);
                 Ok(())
             })
         })
+    }
+
+    #[test]
+    fn a_failed_update_shows_its_error_until_one_succeeds() -> Result<()> {
+        let mut harness = Harness::builder(Logs {
+            install: InstallState::Active,
+            ..Logs::new()
+        })
+        .register::<Logs>()
+        .size(80, 4)
+        .build()?;
+        harness.render()?;
+        let next = harness.with_root_widget_context(|logs: &mut Logs, ctx| {
+            ctx.remove_subtree(ctx.get_slot::<ListSlot>(ctx.node_id())?)?;
+            enqueue_record(&logs.queue, b"keep this entry");
+            logs.poll(ctx)
+        })?;
+        assert_eq!(next, Some(UPDATE_INTERVAL), "the panel tries again");
+        harness.render()?;
+        let lines = harness.tbuf().lines();
+        assert!(lines[0].starts_with("log update failed: "), "{lines:?}");
+
+        harness.with_root_widget_context(|logs: &mut Logs, ctx| {
+            ctx.add_slot::<ListSlot>(ctx.node_id(), List::new())?;
+            logs.poll(ctx)
+        })?;
+        harness.render()?;
+        let lines = harness.tbuf().lines();
+        assert_eq!(lines[0].trim(), "keep this entry", "{lines:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_hidden_panel_rests_and_a_record_wakes_one_that_shows() -> Result<()> {
+        let clock = Arc::new(ManualClock::new());
+        let mut harness = Harness::builder(Container::new(Layout::fill()))
+            .register::<Logs>()
+            .clock(Arc::clone(&clock))
+            .size(40, 4)
+            .build()?;
+        let panel = harness.with_root_widget_context(|_: &mut Container, ctx| {
+            ctx.add_child(
+                ctx.node_id(),
+                Logs {
+                    install: InstallState::Active,
+                    ..Logs::new()
+                },
+            )
+        })?;
+        harness.render()?;
+        let queue = harness.with_unique(|logs: &mut Logs, _| Ok(Arc::clone(&logs.queue)))?;
+        // Polls the panel until it asks for no more time.
+        let settle = |harness: &mut Harness| -> Result<()> {
+            clock.advance(UPDATE_INTERVAL)?;
+            harness.canopy.turn(TurnInput::Wake)?;
+            harness.render()?;
+            let next = harness.with_unique(|logs: &mut Logs, ctx| logs.poll(ctx))?;
+            assert_eq!(next, None, "a panel with no record waits for one");
+            Ok(())
+        };
+        settle(&mut harness)?;
+        enqueue_record(&queue, b"first");
+        harness.canopy.turn(TurnInput::Wake)?;
+        harness.render()?;
+        assert!(harness.tbuf().contains_text("first"), "the record wakes it");
+
+        let hide = |harness: &mut Harness, hidden| {
+            harness
+                .canopy
+                .with_root_context(|ctx| ctx.set_hidden(panel, hidden).map(drop))
+        };
+        hide(&mut harness, true)?;
+        harness.render()?;
+        enqueue_record(&queue, b"second");
+        let next = harness.with_unique(|logs: &mut Logs, ctx| logs.poll(ctx))?;
+        assert_eq!(next, None, "a hidden panel asks for no poll");
+        let waits = |queue: &Mutex<Queue>| {
+            let queue = queue.lock().unwrap();
+            (queue.lines.len(), queue.waiting.is_some())
+        };
+        assert_eq!(waits(&queue), (1, false), "the record waits for the panel");
+
+        hide(&mut harness, false)?;
+        harness.render()?;
+        assert!(harness.tbuf().contains_text("second"));
+        settle(&mut harness)?;
+        assert_eq!(waits(&queue), (0, true));
+        Ok(())
     }
 
     #[test]
@@ -435,8 +599,8 @@ mod tests {
         .size(80, 4)
         .build()?;
         harness.with_root_widget_context(|logs: &mut Logs, ctx| {
-            logs.buf.lock().unwrap().push_back("a".repeat(80));
-            logs.flush_buffer(ctx)
+            enqueue_record(&logs.queue, "a".repeat(80).as_bytes());
+            logs.flush_queue(ctx)
         })?;
         harness.render()?;
         harness.render()?;

@@ -103,6 +103,7 @@
 /input/invalid/text fg=Some(Solid(Rgb { r: 224, g: 108, b: 117 })) bg=None attrs=None
 /input/prompt fg=Some(Solid(Rgb { r: 180, g: 180, b: 180 })) bg=Some(Solid(Rgb { r: 40, g: 40, b: 40 })) attrs=None
 /input/text fg=Some(Solid(Rgb { r: 180, g: 180, b: 180 })) bg=Some(Solid(Rgb { r: 40, g: 40, b: 40 })) attrs=None
+/logs/error fg=Some(Solid(Rgb { r: 224, g: 108, b: 117 })) bg=None attrs=None
 /magenta fg=Some(Solid(Rgb { r: 229, g: 143, b: 214 })) bg=None attrs=None
 /meter/fill fg=Some(Solid(Rgb { r: 138, g: 173, b: 244 })) bg=None attrs=None
 /meter/label fg=Some(Solid(Rgb { r: 180, g: 180, b: 180 })) bg=None attrs=None
@@ -278,6 +279,7 @@
 /input/invalid/text fg=Some(Solid(Rgb { r: 220, g: 50, b: 47 })) bg=None attrs=None
 /input/prompt fg=Some(Solid(Rgb { r: 147, g: 161, b: 161 })) bg=Some(Solid(Rgb { r: 0, g: 43, b: 54 })) attrs=None
 /input/text fg=Some(Solid(Rgb { r: 147, g: 161, b: 161 })) bg=Some(Solid(Rgb { r: 0, g: 43, b: 54 })) attrs=None
+/logs/error fg=Some(Solid(Rgb { r: 220, g: 50, b: 47 })) bg=None attrs=None
 /magenta fg=Some(Solid(Rgb { r: 211, g: 54, b: 130 })) bg=None attrs=None
 /meter/fill fg=Some(Solid(Rgb { r: 38, g: 139, b: 210 })) bg=None attrs=None
 /meter/label fg=Some(Solid(Rgb { r: 147, g: 161, b: 161 })) bg=None attrs=None
@@ -453,6 +455,7 @@
 /input/invalid/text fg=Some(Solid(Rgb { r: 220, g: 50, b: 47 })) bg=None attrs=None
 /input/prompt fg=Some(Solid(Rgb { r: 88, g: 110, b: 117 })) bg=Some(Solid(Rgb { r: 253, g: 246, b: 227 })) attrs=None
 /input/text fg=Some(Solid(Rgb { r: 88, g: 110, b: 117 })) bg=Some(Solid(Rgb { r: 253, g: 246, b: 227 })) attrs=None
+/logs/error fg=Some(Solid(Rgb { r: 220, g: 50, b: 47 })) bg=None attrs=None
 /magenta fg=Some(Solid(Rgb { r: 211, g: 54, b: 130 })) bg=None attrs=None
 /meter/fill fg=Some(Solid(Rgb { r: 38, g: 139, b: 210 })) bg=None attrs=None
 /meter/label fg=Some(Solid(Rgb { r: 88, g: 110, b: 117 })) bg=None attrs=None
@@ -628,6 +631,7 @@
 /input/invalid/text fg=Some(Solid(Rgb { r: 255, g: 85, b: 85 })) bg=None attrs=None
 /input/prompt fg=Some(Solid(Rgb { r: 248, g: 248, b: 242 })) bg=Some(Solid(Rgb { r: 40, g: 42, b: 54 })) attrs=None
 /input/text fg=Some(Solid(Rgb { r: 248, g: 248, b: 242 })) bg=Some(Solid(Rgb { r: 40, g: 42, b: 54 })) attrs=None
+/logs/error fg=Some(Solid(Rgb { r: 255, g: 85, b: 85 })) bg=None attrs=None
 /magenta fg=Some(Solid(Rgb { r: 255, g: 121, b: 198 })) bg=None attrs=None
 /meter/fill fg=Some(Solid(Rgb { r: 189, g: 147, b: 249 })) bg=None attrs=None
 /meter/label fg=Some(Solid(Rgb { r: 248, g: 248, b: 242 })) bg=None attrs=None
@@ -803,6 +807,7 @@
 /input/invalid/text fg=Some(Solid(Rgb { r: 251, g: 73, b: 52 })) bg=None attrs=None
 /input/prompt fg=Some(Solid(Rgb { r: 189, g: 174, b: 147 })) bg=Some(Solid(Rgb { r: 40, g: 40, b: 40 })) attrs=None
 /input/text fg=Some(Solid(Rgb { r: 189, g: 174, b: 147 })) bg=Some(Solid(Rgb { r: 40, g: 40, b: 40 })) attrs=None
+/logs/error fg=Some(Solid(Rgb { r: 251, g: 73, b: 52 })) bg=None attrs=None
 /magenta fg=Some(Solid(Rgb { r: 211, g: 134, b: 155 })) bg=None attrs=None
 /meter/fill fg=Some(Solid(Rgb { r: 131, g: 165, b: 152 })) bg=None attrs=None
 /meter/label fg=Some(Solid(Rgb { r: 189, g: 174, b: 147 })) bg=None attrs=None
