@@ -1239,7 +1239,11 @@ where
             }
             Event::Paste(pasted) if self.filter.editing() => {
                 let mut text = self.filter.text().to_string();
-                text.extend(pasted.chars().filter(|character| !character.is_control()));
+                // Line breaks and tabs stay between the words, as spaces.
+                text.extend(pasted.chars().filter_map(|character| match character {
+                    '\n' | '\r' | '\t' => Some(' '),
+                    character => (!character.is_control()).then_some(character),
+                }));
                 self.set_filter(context, text)?;
                 Ok(EventOutcome::Handle)
             }
@@ -1269,7 +1273,9 @@ where
                 return Ok(());
             }
             FilterCommand::Backspace => {
-                text.pop();
+                let last = text::grapheme_indices(&text).last();
+                let start = last.map_or(0, |(start, _)| start);
+                text.truncate(start);
             }
             FilterCommand::Push(character) => text.push(character),
         }
@@ -1305,7 +1311,8 @@ where
 #[cfg(test)]
 mod tests {
     use canopy::{
-        geom::Size, input::Opened, render::cursor, testing::harness::Harness, text::Span,
+        geom::Size, input::Opened, render::cursor, runtime::TurnInput, testing::harness::Harness,
+        text::Span,
     };
 
     use super::*;
@@ -2385,6 +2392,31 @@ mod tests {
         );
         assert_eq!(from_list(&mut harness, PickerList::filter), "");
         assert_eq!(from_list(&mut harness, PickerList::shown_count), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_pasted_filter_keeps_its_words_apart() -> Result<()> {
+        let mut harness = picker(&["/tmp/alpha", "/tmp/beta"], 40, 12)?;
+        on_list(&mut harness, PickerList::start_filter)?;
+        let paste = Event::Paste("tmp\nbe\tta\u{7}".into());
+        harness.canopy.turn(TurnInput::Events(vec![paste]))?;
+        harness.render()?;
+        assert_eq!(from_list(&mut harness, PickerList::filter), "tmp be ta");
+        assert_eq!(from_list(&mut harness, PickerList::shown_count), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn backspace_in_the_filter_takes_a_whole_character() -> Result<()> {
+        let mut harness = picker(&["/tmp/alpha", "/tmp/beta"], 40, 12)?;
+        on_list(&mut harness, PickerList::start_filter)?;
+        let paste = Event::Paste("cafe\u{301}\u{1f469}\u{200d}\u{1f33e}".into());
+        harness.canopy.turn(TurnInput::Events(vec![paste]))?;
+        for left in ["cafe\u{301}", "caf", "ca"] {
+            harness.key(KeyCode::Backspace)?;
+            assert_eq!(from_list(&mut harness, PickerList::filter), left);
+        }
         Ok(())
     }
 
