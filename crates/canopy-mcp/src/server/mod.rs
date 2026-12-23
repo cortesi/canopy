@@ -316,8 +316,11 @@ pub fn serve_uds(
 ) -> Result<UdsServerHandle> {
     let context = LiveContext::new(metadata);
     let socket_path = socket_path.as_ref().to_path_buf();
+    let failed = |error: io::Error| Error::file(&socket_path, &error);
     match fs::symlink_metadata(&socket_path) {
-        Ok(metadata) if metadata.file_type().is_socket() => fs::remove_file(&socket_path)?,
+        Ok(metadata) if metadata.file_type().is_socket() => {
+            fs::remove_file(&socket_path).map_err(failed)?;
+        }
         Ok(_) => {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -326,7 +329,7 @@ pub fn serve_uds(
             .into());
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(failed(error)),
     }
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
@@ -347,7 +350,7 @@ pub fn serve_uds(
                     listener
                 }
                 Err(error) => {
-                    let error = Error::from(error);
+                    let error = Error::file(&listener_path, &error);
                     let _ignored = ready_tx.send(Err(error));
                     return Ok(());
                 }
@@ -445,6 +448,24 @@ mod tests {
         assert_eq!(fs::read_to_string(&file)?, "preserve me");
         assert_eq!(fs::read_link(&link)?, file);
         assert_eq!(fs::read_link(&dangling)?, directory.path().join("absent"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_socket_that_cannot_bind_is_named() -> crate::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("absent").join("app.sock");
+        let error = serve_uds(
+            &path,
+            CanopyBuilder::new().build()?.automation_handle(),
+            AppMetadata::test(),
+        )
+        .err()
+        .expect("its directory is not there");
+        assert!(
+            error.to_string().starts_with(&path.display().to_string()),
+            "{error}"
+        );
         Ok(())
     }
 

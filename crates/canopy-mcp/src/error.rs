@@ -1,4 +1,9 @@
-use std::{error::Error as StdError, io, path::PathBuf, result::Result as StdResult};
+use std::{
+    error::Error as StdError,
+    io,
+    path::{Path, PathBuf},
+    result::Result as StdResult,
+};
 
 use canopy::{error::Error as CanopyError, runtime::TurnError};
 use thiserror::Error;
@@ -39,6 +44,15 @@ impl Error {
     /// Wrap an application-specific setup error.
     pub fn app(error: impl Into<Box<dyn StdError + Send + Sync>>) -> Self {
         Self::App(error.into())
+    }
+
+    /// Wrap an I/O error of the file at `path`, which the error of the system
+    /// does not name.
+    pub(crate) fn file(path: &Path, error: &io::Error) -> Self {
+        Self::Io(io::Error::new(
+            error.kind(),
+            format!("{}: {error}", path.display()),
+        ))
     }
 }
 

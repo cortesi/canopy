@@ -1,5 +1,5 @@
 use std::{
-    fs,
+    fs, io,
     path::{Component, Path, PathBuf},
 };
 
@@ -79,7 +79,7 @@ pub fn plan_suite(config: &SuiteConfig) -> Result<Vec<SuiteScript>> {
         .into_iter()
         .map(|path| {
             let fixture = fixture_for_script(&config.suite_dir, &path);
-            let source = fs::read_to_string(&path)?;
+            let source = fs::read_to_string(&path).map_err(|error| Error::file(&path, &error))?;
             Ok(SuiteScript {
                 path,
                 request: ScriptEvalRequest {
@@ -157,10 +157,11 @@ pub fn discover_scripts(config: &SuiteConfig) -> Result<Vec<PathBuf>> {
 
 /// Recursively collect `.luau` scripts under a directory.
 fn collect_luau_scripts(root: &Path, output: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in fs::read_dir(root)? {
-        let entry = entry?;
+    let failed = |error: io::Error| Error::file(root, &error);
+    for entry in fs::read_dir(root).map_err(failed)? {
+        let entry = entry.map_err(failed)?;
         let path = entry.path();
-        if entry.file_type()?.is_dir() {
+        if entry.file_type().map_err(failed)?.is_dir() {
             collect_luau_scripts(&path, output)?;
         } else if path
             .extension()
@@ -210,6 +211,29 @@ mod tests {
             vec!["b.luau".to_string(), "a.luau".to_string()]
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_suite_or_a_script_that_is_not_there_is_named() {
+        let dir = unique_dir();
+        let suite = dir.path().join("absent");
+        let script = dir.path().join("absent.luau");
+        for (config, path) in [
+            (SuiteConfig::new(&suite), &suite),
+            (
+                SuiteConfig {
+                    scripts: vec![script.clone()],
+                    ..SuiteConfig::new(dir.path())
+                },
+                &script,
+            ),
+        ] {
+            let error = plan_suite(&config).expect_err("there is nothing to read");
+            assert!(
+                error.to_string().starts_with(&path.display().to_string()),
+                "{error}"
+            );
+        }
     }
 
     #[test]
