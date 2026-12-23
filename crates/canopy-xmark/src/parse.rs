@@ -267,6 +267,13 @@ struct ParserInner<'input> {
     headings: Vec<(usize, HeadingKey)>,
     /// Inline footnotes read so far, which number their labels.
     inline_footnotes: usize,
+    /// The last inline footnote read, which ends the document.
+    last_root: Option<TreeIndex>,
+    /// The inline footnotes found, each after the ones in its content.
+    inline_notes: Vec<InlineFootnote>,
+    /// For the paragraph of each inline footnote that the parse has yet to
+    /// reach, the notes in its content, by their place in `inline_notes`.
+    nested_notes: HashMap<TreeIndex, Range<usize>>,
 }
 
 /// How a heading took its id.
@@ -462,6 +469,9 @@ impl<'input, CB: ParserCallbacks<'input>> Parser<'input, CB> {
                 depth: 0,
                 headings: Vec::new(),
                 inline_footnotes: 0,
+                last_root: None,
+                inline_notes: Vec::new(),
+                nested_notes: HashMap::new(),
             },
         }
         .with_heading_ids(&resume.headings)
@@ -2533,6 +2543,22 @@ pub struct HtmlScanGuard {
     pub comment: usize,
 }
 
+/// The nodes of an inline footnote, `^[note]`.
+#[derive(Clone, Copy)]
+struct InlineFootnote {
+    /// The text that the footnote's `^` ends.
+    caret: TreeIndex,
+    /// The opening bracket.
+    open: TreeIndex,
+    /// The last node of the content.
+    last: TreeIndex,
+    /// The closing bracket.
+    close: TreeIndex,
+    /// The count of the notes in the content, which stand just before this
+    /// one in the list of them.
+    nested: usize,
+}
+
 /// Trait to customize [`Parser`] behavior with callbacks. See
 /// [`Parser::new_with_callbacks`].
 ///
@@ -2702,9 +2728,15 @@ impl<'input> ParserInner<'input> {
         if !holds_inline {
             return;
         }
-        self.parse_inline_children(ix, callbacks);
-        if self.options.contains(Options::ENABLE_INLINE_FOOTNOTES) {
-            self.take_inline_footnotes(ix);
+        if let Some(nested) = self.nested_notes.remove(&ix) {
+            // The block that held this note parsed its content.
+            self.take_inline_footnotes(nested);
+        } else {
+            self.parse_inline_children(ix, callbacks);
+            if self.options.contains(Options::ENABLE_INLINE_FOOTNOTES) {
+                let notes = self.find_inline_footnotes(ix);
+                self.take_inline_footnotes(notes);
+            }
         }
         if self.options.contains(Options::ENABLE_OBSIDIAN_WIKILINKS) {
             self.read_wikilinks(ix);
@@ -2717,55 +2749,95 @@ impl<'input> ParserInner<'input> {
         }
     }
 
-    /// Turn the inline footnotes among the children of `parent`, `^[note]`,
-    /// into references to footnotes of their own, which go at the end of
-    /// the document.
-    fn take_inline_footnotes(&mut self, parent: TreeIndex) {
+    /// Turn the outermost of the inline footnotes in `notes` into references
+    /// to footnotes of their own, which go at the end of the document. The
+    /// notes inside them wait until the parse reaches their content.
+    fn take_inline_footnotes(&mut self, notes: Range<usize>) {
+        let mut outermost = Vec::new();
+        let mut end = notes.end;
+        while end > notes.start {
+            let note = self.inline_notes[end - 1];
+            let nested = end - 1 - note.nested..end - 1;
+            end = nested.start;
+            outermost.push((note, nested));
+        }
+        for (note, nested) in outermost.into_iter().rev() {
+            self.inline_footnote(note, nested);
+        }
+    }
+
+    /// Find the inline footnotes among the children of `parent`, at any
+    /// depth, and return their place in `inline_notes`: a `^` of the text,
+    /// then brackets that hold something and that no link resolved.
+    fn find_inline_footnotes(&mut self, parent: TreeIndex) -> Range<usize> {
+        let start = self.inline_notes.len();
+        // The brackets still open, each with the text whose `^` it follows
+        // and the count of the notes before it.
+        let mut open: Vec<(TreeIndex, Option<TreeIndex>, usize)> = Vec::new();
+        let mut previous = None;
         let mut cur = self.tree[parent].child;
         while let Some(ix) = cur {
-            if let Some((open, close)) = self.inline_footnote_at(ix) {
-                cur = Some(self.inline_footnote(ix, open, close));
-            }
-            cur = cur.and_then(|at| self.tree[at].next);
-        }
-    }
-
-    /// The unresolved brackets of an inline footnote whose `^` ends the
-    /// text at `ix`, if one does and holds anything.
-    fn inline_footnote_at(&self, ix: TreeIndex) -> Option<(TreeIndex, TreeIndex)> {
-        let is_text = |at: TreeIndex, text: Option<&str>| {
-            let item = &self.tree[at].item;
-            matches!(item.body, ItemBody::Text { .. })
-                && text.is_none_or(|text| &self.text[item.start..item.end] == text)
-        };
-        let item = &self.tree[ix].item;
-        if !is_text(ix, None) || !self.text[item.start..item.end].ends_with('^') {
-            return None;
-        }
-        let open = self.tree[ix].next?;
-        if !is_text(open, Some("[")) || self.tree[open].item.start != item.end {
-            return None;
-        }
-        let first = self.tree[open].next?;
-        let mut depth = 0usize;
-        let mut at = first;
-        loop {
-            if is_text(at, Some("[")) {
-                depth += 1;
-            } else if is_text(at, Some("]")) {
-                if depth == 0 {
-                    return (at != first).then_some((open, at));
+            let item = &self.tree[ix].item;
+            if let ItemBody::Text { .. } = item.body {
+                match &self.text[item.start..item.end] {
+                    "[" => {
+                        let caret = previous.filter(|at| self.ends_with_caret(*at, item.start));
+                        open.push((ix, caret, self.inline_notes.len()));
+                    }
+                    "]" => {
+                        if let Some((open, Some(caret), before)) = open.pop()
+                            && let Some(last) = previous
+                            && last != open
+                        {
+                            self.inline_notes.push(InlineFootnote {
+                                caret,
+                                open,
+                                last,
+                                close: ix,
+                                nested: self.inline_notes.len() - before,
+                            });
+                        }
+                    }
+                    _ => {}
                 }
-                depth -= 1;
             }
-            at = self.tree[at].next?;
+            previous = Some(ix);
+            cur = self.tree[ix].next;
         }
+        start..self.inline_notes.len()
     }
 
-    /// Replace the inline footnote whose `^` ends the text at `ix`, with
-    /// brackets `open` and `close`, by a reference, and move its content to
-    /// a footnote at the end of the document. Return the reference's node.
-    fn inline_footnote(&mut self, ix: TreeIndex, open: TreeIndex, close: TreeIndex) -> TreeIndex {
+    /// Whether `ix` is text that ends at `end` with a `^` that no backslash
+    /// escapes.
+    fn ends_with_caret(&self, ix: TreeIndex, end: usize) -> bool {
+        let item = &self.tree[ix].item;
+        let text = &self.text[item.start..item.end];
+        matches!(item.body, ItemBody::Text { .. })
+            && item.end == end
+            && text.ends_with('^')
+            && !(text.len() == 1 && self.starts_escaped(item))
+    }
+
+    /// Whether `item` is text whose first character a backslash escapes. A
+    /// text can lose its start to the item before it, so its flag alone does
+    /// not tell.
+    fn starts_escaped(&self, item: &Item) -> bool {
+        let flag = ItemBody::Text {
+            backslash_escaped: true,
+        };
+        item.body == flag && self.text[..item.start].ends_with('\\')
+    }
+
+    /// Replace `note` by a reference, and move its content, with the notes
+    /// `nested` in it, to a footnote at the end of the document.
+    fn inline_footnote(&mut self, note: InlineFootnote, nested: Range<usize>) {
+        let InlineFootnote {
+            caret: ix,
+            open,
+            last,
+            close,
+            ..
+        } = note;
         self.inline_footnotes += 1;
         let label: CowStr<'input> = format!("inline-{}", self.inline_footnotes).into();
         let caret = self.tree[ix].item.end - 1;
@@ -2773,12 +2845,6 @@ impl<'input> ParserInner<'input> {
         let first = self.tree[open]
             .next
             .expect("an inline footnote holds content");
-        let mut last = first;
-        while self.tree[last].next != Some(close) {
-            last = self.tree[last]
-                .next
-                .expect("the content ends at its bracket");
-        }
         let content = self.tree[first].item.start..self.tree[last].item.end;
         let after = self.tree[close].next;
         self.tree[last].next = None;
@@ -2805,6 +2871,7 @@ impl<'input> ParserInner<'input> {
             body: ItemBody::Paragraph,
         });
         self.tree[paragraph].child = Some(first);
+        self.nested_notes.insert(paragraph, nested);
         let footnote = self.tree.create_node(Item {
             start: caret,
             end,
@@ -2812,10 +2879,11 @@ impl<'input> ParserInner<'input> {
         });
         self.tree[footnote].child = Some(paragraph);
         self.allocs.footdefs.0.insert(UniCase::new(label));
-        if let Some(root) = self.tree.last_root() {
+        if let Some(root) = self.last_root.or_else(|| self.tree.first_root()) {
+            let root = self.tree.last_sibling(root);
             self.tree[root].next = Some(footnote);
+            self.last_root = Some(footnote);
         }
-        reference
     }
 
     /// Read the wikilinks below `parent` as Obsidian does: an unlabelled

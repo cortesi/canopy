@@ -14,7 +14,7 @@ use core::{
 
 use crate::parse::{Item, ItemBody};
 
-#[derive(Debug, Eq, PartialEq, Copy, Clone, PartialOrd)]
+#[derive(Debug, Eq, PartialEq, Copy, Clone, PartialOrd, Hash)]
 pub struct TreeIndex(NonZeroUsize);
 
 impl TreeIndex {
@@ -163,22 +163,22 @@ impl<T: Default> Tree<T> {
         self.spine.len()
     }
 
-    /// The last top-level node, if the tree holds any.
-    pub(crate) fn last_root(&self) -> Option<TreeIndex> {
-        let mut root = (!self.is_empty()).then(|| TreeIndex::new(1))?;
-        while let Some(next) = self[root].next {
-            root = next;
+    /// The first top-level node, if the tree holds any.
+    pub(crate) fn first_root(&self) -> Option<TreeIndex> {
+        (!self.is_empty()).then(|| TreeIndex::new(1))
+    }
+
+    /// The last of the siblings from `ix` on.
+    pub(crate) fn last_sibling(&self, mut ix: TreeIndex) -> TreeIndex {
+        while let Some(next) = self[ix].next {
+            ix = next;
         }
-        Some(root)
+        ix
     }
 
     /// Resets the focus to the first node added to the tree, if it exists.
     pub(crate) fn reset(&mut self) {
-        self.cur = if self.is_empty() {
-            None
-        } else {
-            Some(TreeIndex::new(1))
-        };
+        self.cur = self.first_root();
         self.spine.clear();
     }
 

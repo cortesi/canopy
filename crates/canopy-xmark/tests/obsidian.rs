@@ -272,6 +272,17 @@ fn an_inline_footnote_is_a_reference_and_a_footnote_at_the_end() {
 }
 
 #[test]
+fn a_backslash_escapes_one_character_before_an_inline_footnote() {
+    for text in ["\\?^[note]\n", "\\$$^[note]\n", "a <!--\\-->^[note]\n"] {
+        assert!(
+            plain(text).contains(&Event::FootnoteReference("inline-1".into())),
+            "{text:?} {:?}",
+            plain(text)
+        );
+    }
+}
+
+#[test]
 fn inline_footnotes_and_wikilink_labels_need_no_other_extension() {
     let footnotes = Options::ENABLE_FOOTNOTES | Options::ENABLE_INLINE_FOOTNOTES;
     assert!(
@@ -282,6 +293,33 @@ fn inline_footnotes_and_wikilink_labels_need_no_other_extension() {
     assert!(
         Parser::new_ext("[[Note#Heading]]\n", wikilinks)
             .any(|event| event == Event::Text("Note \u{203a} Heading".into()))
+    );
+}
+
+#[test]
+fn nested_inline_footnotes_are_numbered_after_the_ones_around_them() {
+    let labels: Vec<_> = plain("a ^[b ^[c] d] e ^[f] ^[] ^[g\n")
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Start(Tag::FootnoteDefinition(label)) => Some((true, label.to_string())),
+            Event::FootnoteReference(label) => Some((false, label.to_string())),
+            _ => None,
+        })
+        .collect();
+    let labels: Vec<_> = labels
+        .iter()
+        .map(|(definition, label)| (*definition, label.as_str()))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            (false, "inline-1"),
+            (false, "inline-2"),
+            (true, "inline-1"),
+            (false, "inline-3"),
+            (true, "inline-2"),
+            (true, "inline-3"),
+        ]
     );
 }
 

@@ -36,3 +36,18 @@ fn a_heading_id_of_deep_emphasis_needs_no_deep_stack() {
 fn a_long_run_of_hidden_paragraphs_needs_no_deep_stack() {
     assert_eq!(read(&"%%a%% %%b%%\n\n".repeat(100_000)), 0);
 }
+
+#[test]
+fn unclosed_inline_footnotes_take_linear_time() {
+    read(&"^[a ".repeat(80_000));
+}
+
+#[test]
+fn nested_inline_footnotes_take_linear_time() {
+    read(&format!("{}{}", "^[a ".repeat(80_000), "]".repeat(80_000)));
+}
+
+#[test]
+fn inline_footnotes_of_many_blocks_take_linear_time() {
+    read(&"a^[b]\n\n".repeat(160_000));
+}
