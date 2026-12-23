@@ -256,7 +256,7 @@ pub async fn run(
         }
     }
 
-    let failed = run.failures.len();
+    let mut failed = run.failures.len();
     let mut manifest = Manifest {
         title: settings.title.clone(),
         generated: SystemTime::now()
@@ -271,7 +271,7 @@ pub async fn run(
         missing_glyphs: Vec::new(),
     };
     if partial {
-        keep_others(&settings.out, &staging, &ran, &mut manifest)?;
+        failed += keep_others(&settings.out, &staging, &ran, &mut manifest)?;
     }
     finish(&mut manifest, &settings.suite);
     let json = serde_json::to_string_pretty(&manifest)?;
@@ -317,20 +317,22 @@ fn sizes(texts: &[String]) -> Result<Vec<(String, ScreenSize)>> {
 /// Keep the pages and the failures of the published gallery whose scripts
 /// did not run, with their images. A gallery that is unreadable, or drawn
 /// with another font size or scale, keeps nothing. A page whose images are
-/// gone is dropped.
+/// gone is dropped, and so is one whose shot ID this run took. That is a
+/// failure of this run. Return the number of those failures.
 fn keep_others(
     out: &Path,
     staging: &Path,
     ran: &BTreeSet<String>,
     manifest: &mut Manifest,
-) -> Result<()> {
+) -> Result<usize> {
     let Some(old) = fs::read_to_string(out.join(MANIFEST))
         .ok()
         .and_then(|text| serde_json::from_str::<Manifest>(&text).ok())
         .filter(|old| old.font_size == manifest.font_size && old.scale == manifest.scale)
     else {
-        return Ok(());
+        return Ok(0);
     };
+    let mut repeats = 0;
     let owners: BTreeMap<String, String> = manifest
         .pages
         .iter()
@@ -341,11 +343,14 @@ fn keep_others(
             continue;
         }
         if let Some(owner) = owners.get(&page.id) {
+            let message = format!("shot ID `{}` repeats in {}", page.id, page.script);
+            write_indented(&mut io::stdout(), &message)?;
             manifest.failures.push(Failure {
                 script: owner.clone(),
                 size: None,
-                message: format!("shot ID `{}` repeats in {}", page.id, page.script),
+                message,
             });
+            repeats += 1;
             continue;
         }
         if !page
@@ -368,7 +373,7 @@ fn keep_others(
             .into_iter()
             .filter(|failure| !ran.contains(&failure.script)),
     );
-    Ok(())
+    Ok(repeats)
 }
 
 /// Derive the summaries of a manifest from its pages: the sizes that only
@@ -636,6 +641,41 @@ mod tests {
         let report = report(&["a"], false);
         assert!(run.add("a.luau", "80x24", &report.shots[0]).is_err());
         assert!(run.pages.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_shot_id_of_a_kept_page_is_a_failure_of_the_run() -> Result<()> {
+        let root = tempdir()?;
+        let out = root.path().join("gallery");
+        fs::create_dir(&out)?;
+        let page = |script: &str| Page {
+            id: "home".to_owned(),
+            title: "home".to_owned(),
+            caption: None,
+            script: script.to_owned(),
+            shots: Vec::new(),
+        };
+        let manifest = |script: &str| Manifest {
+            title: "Gallery".to_owned(),
+            generated: 0,
+            font_size: 16.0,
+            scale: 1.0,
+            sizes: Vec::new(),
+            pages: vec![page(script)],
+            sections: Vec::new(),
+            failures: Vec::new(),
+            missing_glyphs: Vec::new(),
+        };
+        let published = serde_json::to_string(&manifest("old.luau"))?;
+        fs::write(out.join(MANIFEST), published)?;
+        let mut drawn = manifest("new.luau");
+        let ran = BTreeSet::from(["new.luau".to_owned()]);
+        let repeats = keep_others(&out, root.path(), &ran, &mut drawn)?;
+        assert_eq!(repeats, 1, "the run counts it, and fails");
+        assert_eq!(drawn.pages.len(), 1);
+        assert_eq!(drawn.failures[0].script, "new.luau");
+        assert!(drawn.failures[0].message.contains("repeats in old.luau"));
         Ok(())
     }
 
