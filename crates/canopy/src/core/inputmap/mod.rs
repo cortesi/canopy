@@ -1002,6 +1002,18 @@ impl InputMap {
         self.candidate_inputs(|record| self.admits_record(record), key_of)
     }
 
+    /// Return the keys of [`Self::candidate_keys`] with a binding whose action
+    /// `accepts` takes, in the same order.
+    ///
+    /// No other key can reach such an action, so a search for one probes these
+    /// alone.
+    pub(crate) fn candidate_keys_for(&self, accepts: impl Fn(&BindingAction) -> bool) -> Vec<Key> {
+        self.candidate_inputs(
+            |record| self.admits_record(record) && accepts(&record.action),
+            key_of,
+        )
+    }
+
     /// Return the mode stack that opening `menu` now would make, or `None`
     /// when the menu could not open.
     ///

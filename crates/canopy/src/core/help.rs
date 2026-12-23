@@ -142,7 +142,10 @@ impl Core {
     ) -> Result<Option<Key>> {
         let focus = self.probe_focus(start)?;
         let focus_path = self.path_of(self.root, focus);
-        for key in self.input_map.candidate_keys() {
+        let candidates = self
+            .input_map
+            .candidate_keys_for(|action| target.matches(action));
+        for key in candidates {
             let explanation = self.explain_key_from(focus, &focus_path, key);
             let Some(winner) = explanation.outcome.winner() else {
                 continue;
