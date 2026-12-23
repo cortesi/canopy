@@ -6,7 +6,6 @@ use super::{super::test_support::*, *};
 use crate::{
     ViewContext,
     core::{context::CoreContext, error::Error},
-    geom::Size,
     input::ModalOptions,
     layout::{CanvasContext, Direction, Edges, Layout, Measurement},
     widget::Widget,
@@ -653,6 +652,81 @@ fn reveal_obeys_request_and_explicit_scroll_order() -> Result<()> {
     );
     core.update_layout(Size::new(10, 4))?;
     assert_eq!(core.nodes[child].view.scroll, Point { x: 2, y: 3 });
+    Ok(())
+}
+
+/// Attach a fill-sized surface whose canvas is the size that the returned cell
+/// holds.
+fn resizable_surface(core: &mut Core, canvas: Size) -> Result<(NodeId, Arc<Mutex<Size>>)> {
+    let canvas = Arc::new(Mutex::new(canvas));
+    let shared = Arc::clone(&canvas);
+    let (widget, _) = TestWidget::with_canvas(
+        |_| Measurement::Wrap,
+        move |_, _| *shared.lock().expect("the canvas"),
+    );
+    let child = core.create_detached(widget)?;
+    attach_root_child(core, child)?;
+    core.set_layout_of(child, Layout::fill())?;
+    Ok((child, canvas))
+}
+
+#[test]
+fn a_node_that_hides_and_shows_keeps_its_scroll() -> Result<()> {
+    let mut core = Core::new();
+    let (child, canvas) = resizable_surface(&mut core, Size::new(100, 100))?;
+    let place = Point { x: 3, y: 20 };
+    core.update_layout(SCREEN)?;
+    core.scroll(child, ScrollOp::To(place));
+    core.set_hidden(child, true)?;
+    // The second layout finds the node hidden already.
+    for _ in 0..2 {
+        core.update_layout(SCREEN)?;
+        assert!(core.nodes[child].view.is_empty());
+        assert_eq!(core.nodes[child].view.scroll, place, "it tells its place");
+    }
+    core.set_hidden(child, false)?;
+    core.update_layout(SCREEN)?;
+    assert_eq!(core.nodes[child].view.scroll, place);
+
+    // Content that shrank while nobody saw it still ends in range.
+    core.set_hidden(child, true)?;
+    core.update_layout(SCREEN)?;
+    *canvas.lock().expect("the canvas") = Size::new(10, 12);
+    core.set_hidden(child, false)?;
+    core.update_layout(SCREEN)?;
+    assert_eq!(core.nodes[child].view.scroll, Point { x: 0, y: 8 });
+    Ok(())
+}
+
+#[test]
+fn a_scroll_of_a_hidden_node_only_moves_it_toward_the_start() -> Result<()> {
+    // Nothing says how far the content of a hidden node goes.
+    let place = Point { x: 3, y: 20 };
+    for (op, expected) in [
+        (ScrollOp::By(0, 0), place),
+        (ScrollOp::By(0, 4), place),
+        (ScrollOp::Bottom, place),
+        (ScrollOp::To(Point { x: 9, y: 30 }), place),
+        (ScrollOp::By(-1, -4), Point { x: 2, y: 16 }),
+        (ScrollOp::To(Point { x: 9, y: 5 }), Point { x: 3, y: 5 }),
+        (ScrollOp::To(Point::ZERO), Point::ZERO),
+    ] {
+        let mut core = Core::new();
+        let child = scroll_surface(&mut core)?;
+        core.update_layout(SCREEN)?;
+        core.scroll(child, ScrollOp::To(place));
+        core.set_hidden(child, true)?;
+        core.update_layout(SCREEN)?;
+        for nav in [NavIntent::Up, NavIntent::Down, NavIntent::First] {
+            assert_eq!(core.nav_scroll(child, nav), None, "{nav:?} moves no view");
+        }
+        let moved = outcome(expected != place);
+        assert_eq!(core.scroll_outcome(child, op), Some(moved), "{op:?}");
+        assert_eq!(core.scroll(child, op), moved, "{op:?}");
+        core.set_hidden(child, false)?;
+        core.update_layout(SCREEN)?;
+        assert_eq!(core.nodes[child].view.scroll, expected, "{op:?}");
+    }
     Ok(())
 }
 

@@ -7,9 +7,9 @@ use canopy::{
     commands::{CommandCall, CommandStatus, CommandTarget},
     derive_commands,
     error::{Error, Result},
-    geom::Size,
+    geom::{Point, Size},
     input::{FrameworkBindingGroup, ModalOptions, ModalSession, ModalToken},
-    layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement},
+    layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement, ScrollOp},
     render::Render,
     runtime::WidgetSemantics,
     text::{self, WrapOptions},
@@ -432,6 +432,8 @@ impl Confirm {
             text.set_text(message);
             text.set_wrap_width(width);
         })?;
+        // The last message may stand scrolled, in a view too short for it.
+        ctx.scroll_node(text, ScrollOp::To(Point::ZERO))?;
         ctx.update(body, |body: &mut ConfirmBody| {
             body.show(message, width, row_width)
         })
@@ -1100,6 +1102,29 @@ mod tests {
             harness.key(key::KeyCode::Enter)?;
             assert_eq!(answered(&mut harness), ["yes"]);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_question_opens_at_the_first_line_of_its_message() -> Result<()> {
+        let message = |name: &str| -> String {
+            let lines: Vec<_> = (0..20).map(|line| format!("{name} {line}")).collect();
+            lines.join("\n")
+        };
+        let mut harness = dialog(&message("old"), 30, 9)?;
+        assert!(harness.tbuf().contains_text("old 0"));
+        let node = dialog_node(&mut harness)?;
+        let text = on_dialog(&mut harness, |confirm, _| {
+            confirm.parts.mounted().map(|parts| parts.message)
+        })??;
+        harness
+            .canopy
+            .with_root_context(|ctx| ctx.scroll_node(text, ScrollOp::To(Point { x: 0, y: 5 })))?;
+        harness.render()?;
+        assert!(!harness.tbuf().contains_text("old 0"));
+        ask(&mut harness, &message("new"))?;
+        assert_eq!(dialog_node(&mut harness)?, node, "the dialog asks again");
+        assert!(harness.tbuf().contains_text("new 0"), "from the first line");
         Ok(())
     }
 

@@ -551,6 +551,16 @@ impl Core {
             )));
         }
 
+        if view_has_cached_state(node.view) {
+            self.validate_view_cache(node_id, node)?;
+        }
+
+        Ok(())
+    }
+
+    /// Validate a computed view cache against node layout caches. Without one,
+    /// as on a hidden node, a scroll waits for the layout that clamps it.
+    fn validate_view_cache(&self, node_id: NodeId, node: &Node) -> Result<()> {
         let max_scroll_x = node.canvas.w.saturating_sub(node.content_size.w);
         let max_scroll_y = node.canvas.h.saturating_sub(node.content_size.h);
         if node.scroll.x > max_scroll_x || node.scroll.y > max_scroll_y {
@@ -559,16 +569,6 @@ impl Core {
                 node.scroll, node.canvas, node.content_size
             )));
         }
-
-        if view_has_cached_state(node.view) {
-            self.validate_view_cache(node_id, node)?;
-        }
-
-        Ok(())
-    }
-
-    /// Validate a computed view cache against node layout caches.
-    fn validate_view_cache(&self, node_id: NodeId, node: &Node) -> Result<()> {
         if node.view.canvas != node.canvas {
             return Err(invariant_violation(format!(
                 "node {node_id:?} view canvas {:?} does not match node canvas {:?}",
@@ -1184,9 +1184,14 @@ fn invariant_violation(message: impl Into<String>) -> Error {
     Error::Internal(message.into())
 }
 
-/// Return true when a view contains computed cache data.
+/// Return true when a view contains computed cache data, rather than only the
+/// scroll that a hidden node keeps.
 fn view_has_cached_state(view: View) -> bool {
-    view != View::default()
+    let kept = View {
+        scroll: view.scroll,
+        ..View::default()
+    };
+    view != kept
 }
 
 /// Name the remedies when a removal meets a widget whose callback runs.

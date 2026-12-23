@@ -6953,7 +6953,8 @@ pub mod rows {
         /// Return whether no row can be selected. Headings alone are empty.
         pub const fn is_empty(&self) -> bool;
 
-        /// Keep the selection in view when the size of the view changed.
+        /// Keep the selection in view when the size of the view changed, or when a
+        /// hidden view shows again.
         ///
         /// A widget calls `Context::observe_layout` with its own node when it
         /// mounts, and this from each poll. If the selection was in view when
@@ -6962,8 +6963,8 @@ pub mod rows {
         /// selection that the user scrolled away from stays away.
         ///
         /// Rows that are not drawn yet show their selection, and so do the rows of
-        /// a view that was hidden or had no cells, because such a view keeps no
-        /// scroll.
+        /// a view that lost its scroll while nobody saw it: one that had no cells,
+        /// or that the host scrolled.
         pub fn keep_in_view(&self, ctx: &mut dyn Context);
 
         /// Return the number of rows, headings included.

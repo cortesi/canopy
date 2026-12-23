@@ -832,14 +832,18 @@ impl<'a> LayoutPass<'a> {
         Ok(measured)
     }
 
-    /// Reset layout data for a hidden subtree.
+    /// Reset layout data for a hidden subtree. The scroll stays, because it is
+    /// the place of the user and not a result of layout, and the layout that
+    /// shows the node again clamps it.
     fn clear_layout(&mut self, node_id: NodeId) -> Result<()> {
         let node = self.core.nodes.require_mut(node_id)?;
         node.rect = Rect::ZERO;
         node.content_size = Size::default();
         node.canvas = Size::default();
-        node.set_scroll(Point::ZERO);
-        node.view = View::default();
+        node.view = View {
+            scroll: node.scroll,
+            ..View::default()
+        };
         let children = node.children.clone();
         for child in children {
             self.clear_layout(child)?;

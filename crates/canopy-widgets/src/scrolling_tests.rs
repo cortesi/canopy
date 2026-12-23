@@ -3,6 +3,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    sync::Arc,
 };
 
 use canopy::{
@@ -20,8 +21,10 @@ use canopy::{
 };
 
 use crate::{
-    BoxGlyphs, Columns, Container, Frame, List, Scroll, Selectable, Tabs,
+    BoxGlyphs, Columns, Container, Editor, Frame, List, Scroll, Selectable, TableView, Tabs, Text,
+    editor::EditorConfig,
     scrollbar::{ScrollTarget, ScrollbarGlyphs, scroll_target},
+    table::{TableColumn, TableData, TableLayoutOptions, TableRow, prepare},
 };
 
 /// Builds a subtree under the scene root and returns the nodes a test uses.
@@ -595,6 +598,8 @@ fn rendering_a_stale_drag_keeps_capture_until_the_next_event() -> Result<()> {
     let (mut harness, nodes) = scene(20, 10, |c| framed_surface(c, Size::new(1, 64)))?;
     let (frame, body) = (nodes[0], nodes[1]);
     harness.mouse(pointer(mouse::Action::Down, 19, 8))?;
+    let dragged = scroll(&harness, body);
+    assert_ne!(dragged, Point::ZERO, "the press on the track scrolls");
 
     harness
         .canopy
@@ -606,13 +611,16 @@ fn rendering_a_stale_drag_keeps_capture_until_the_next_event() -> Result<()> {
         "rendering cannot release capture"
     );
 
-    // Hiding a node clears its scroll offset, so the thumb returns at the top.
+    // A hidden node keeps its scroll, so the thumb returns where it was.
     harness
         .canopy
         .with_root_context(|c| c.set_hidden(body, false).map(|_| ()))?;
     harness.render()?;
+    let place = scroll(&harness, body);
+    assert_eq!(place, dragged);
+    let thumb = rows_with(&harness, 19, 10, '█');
     assert_eq!(
-        color_at(&harness, 19, 1),
+        color_at(&harness, 19, thumb[0]),
         Some(Color::Red),
         "a cancelled drag never returns to its thumb"
     );
@@ -620,7 +628,7 @@ fn rendering_a_stale_drag_keeps_capture_until_the_next_event() -> Result<()> {
     assert!(!captured(&mut harness, frame)?);
     assert_eq!(
         scroll(&harness, body),
-        Point::ZERO,
+        place,
         "the event that ends a drag does not scroll"
     );
     Ok(())
@@ -665,6 +673,98 @@ fn select_last(harness: &mut Harness, list: NodeId) -> Result<()> {
     harness.canopy.with_root_context(|c| {
         c.with_widget_mut(list, |list: &mut List<Tall>, c| list.select_last(c))
     })
+}
+
+/// Return a table of 40 rows and one column.
+fn long_table() -> TableView {
+    let rows = (0..40)
+        .map(|row| TableRow::new(format!("r{row}"), vec![format!("cell {row}").into()]))
+        .collect();
+    let data = TableData::new("table", 1, vec![TableColumn::new("a", "Alpha")], rows)
+        .expect("the rows fit the column");
+    let options = TableLayoutOptions {
+        widths: vec![8],
+        ..Default::default()
+    };
+    let table = prepare(Arc::new(data), options).expect("a table that fits");
+    TableView::new(Arc::new(table), Default::default())
+}
+
+/// Return the first node, at or below `page`, that has more lines than its view
+/// shows.
+fn overflowing(ctx: &dyn ViewContext, page: NodeId) -> Option<NodeId> {
+    let view = ctx.view_of(page)?;
+    if view.canvas.h > view.content.h {
+        return Some(page);
+    }
+    ctx.children_of(page)
+        .into_iter()
+        .find_map(|child| overflowing(ctx, child))
+}
+
+#[test]
+fn a_page_of_tabs_comes_back_where_it_was_left() -> Result<()> {
+    // Regression: hiding a page put its view back at the top.
+    let lines: Vec<_> = (0..40).map(|line| format!("line {line}")).collect();
+    let text = lines.join("\n");
+    let (mut harness, nodes) = scene(20, 6, move |c| {
+        let root = c.node_id();
+        let tabs = c.add_child(root, Tabs::new())?;
+        c.set_layout_override(tabs, LayoutOverride::fill())?;
+        c.with_widget_mut(tabs, |tabs: &mut Tabs, c| {
+            let list = tabs.add_tab(c, "list", Boxed(Layout::fill()))?;
+            let rows = tall_list(c, list.into(), 40, &Rc::new(Cell::new(1)))?;
+            // The focus comes back to a row that is in view, and a focus that
+            // moves reveals its node.
+            let row = c.with_widget_mut(rows, |list: &mut List<Tall>, c| {
+                list.select(c, 9)?;
+                Ok(list.selected_item())
+            })?;
+            c.set_focus(row.expect("the selected row"))?;
+            let editor = tabs.add_tab(c, "editor", Editor::new(&*text, EditorConfig::new()))?;
+            let table = tabs.add_tab(c, "table", long_table())?;
+            let page = tabs.add_tab(c, "text", Scroll::vertical())?;
+            c.add_child(page, Text::new(&*text))?;
+            let other = tabs.add_tab(c, "other", Boxed(Layout::fill()))?;
+            Ok(vec![
+                c.node_id(),
+                list.into(),
+                editor.into(),
+                table.into(),
+                page.into(),
+                other.into(),
+            ])
+        })
+    })?;
+    let (tabs, pages) = (nodes[0], &nodes[1..5]);
+    let select = |harness: &mut Harness, index| -> Result<()> {
+        harness.canopy.with_root_context(|c| {
+            c.with_widget_mut(tabs, |tabs: &mut Tabs, c| tabs.select(c, index))
+        })?;
+        harness.render()
+    };
+    let focused = |harness: &Harness| harness.canopy.with_root_view(|c| c.focused_node());
+    let place = Point { x: 0, y: 8 };
+    for (index, page) in pages.iter().enumerate() {
+        select(&mut harness, index)?;
+        let view = harness
+            .canopy
+            .with_root_view(|c| overflowing(c, *page))
+            .expect("the page overflows");
+        harness
+            .canopy
+            .with_root_context(|c| c.scroll_node(view, ScrollOp::To(place)))?;
+        harness.render()?;
+        let (left, focus) = (harness.screen(), focused(&harness));
+        assert_eq!(scroll(&harness, view), place, "page {index}");
+        // Nothing on the page between can take the focus.
+        select(&mut harness, pages.len())?;
+        select(&mut harness, index)?;
+        assert_eq!(focused(&harness), focus, "page {index}");
+        assert_eq!(scroll(&harness, view), place, "page {index}");
+        assert_eq!(harness.screen(), left, "page {index}");
+    }
+    Ok(())
 }
 
 #[test]

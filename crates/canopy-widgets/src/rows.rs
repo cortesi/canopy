@@ -106,8 +106,10 @@ pub struct VisibleRow {
 /// What the user last saw of the rows.
 #[derive(Clone, Copy, Debug)]
 struct Drawn {
-    /// Size of the view.
+    /// Size of the view, or zero once the view was hidden.
     size: Size,
+    /// The line at the top of the view.
+    top: u32,
     /// Whether some line of the selection was in view.
     selection: bool,
 }
@@ -389,7 +391,8 @@ impl<K> Rows<K> {
         ctx.reveal_anchor(RevealAlign::Nearest);
     }
 
-    /// Keep the selection in view when the size of the view changed.
+    /// Keep the selection in view when the size of the view changed, or when a
+    /// hidden view shows again.
     ///
     /// A widget calls `Context::observe_layout` with its own node when it
     /// mounts, and this from each poll. If the selection was in view when
@@ -398,12 +401,17 @@ impl<K> Rows<K> {
     /// selection that the user scrolled away from stays away.
     ///
     /// Rows that are not drawn yet show their selection, and so do the rows of
-    /// a view that was hidden or had no cells, because such a view keeps no
-    /// scroll.
+    /// a view that lost its scroll while nobody saw it: one that had no cells,
+    /// or that the host scrolled.
     pub fn keep_in_view(&self, ctx: &mut dyn Context) {
-        let area = ctx.view().view_rect_local();
+        let view = ctx.view();
+        let area = view.view_rect_local();
         if area.is_empty() {
-            self.drawn.set(None);
+            let kept = self.drawn.get().filter(|drawn| drawn.top == view.scroll.y);
+            self.drawn.set(kept.map(|drawn| Drawn {
+                size: Size::ZERO,
+                ..drawn
+            }));
             return;
         }
         let lost = |drawn: Drawn| drawn.selection && drawn.size != area.size();
@@ -450,6 +458,7 @@ impl<K> Rows<K> {
         self.drawn.set((!area.is_empty()).then(|| {
             Drawn {
                 size: area.size(),
+                top,
                 selection: self
                     .selected
                     .and_then(|row| self.lines(row))
@@ -534,6 +543,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::Container;
 
     /// A list connected as the module docs say. It draws the key of each row,
     /// and `=` for a heading, on the first line of the row.
@@ -1163,6 +1173,54 @@ mod tests {
         resize(&mut harness, 0)?;
         resize(&mut harness, 3)?;
         assert_eq!(first_column(&harness), "bcd");
+        Ok(())
+    }
+
+    #[test]
+    fn a_view_that_hides_and_shows_keeps_its_place() -> Result<()> {
+        // Regression: the rows came back at their selection, also when the user
+        // had scrolled away from it.
+        let names = Names {
+            rows: list(0, named(&["a", "b", "c", "d", "e", "f"])),
+            presses: Vec::new(),
+        };
+        let mut harness = Harness::builder(Container::new(Layout::fill()))
+            .size(6, 4)
+            .build()?;
+        let node = harness
+            .canopy
+            .with_root_context(|ctx| ctx.add_child(ctx.node_id(), names))?;
+        harness.render()?;
+        let hide = |harness: &mut Harness, hidden| -> Result<()> {
+            harness
+                .canopy
+                .with_root_context(|ctx| ctx.set_hidden(node, hidden))?;
+            harness.render()
+        };
+        // The user scrolls away from the selection, which stays away.
+        harness
+            .canopy
+            .with_root_context(|ctx| ctx.scroll_node(node, ScrollOp::Bottom))?;
+        harness.render()?;
+        assert_eq!(first_column(&harness), "def");
+        hide(&mut harness, true)?;
+        hide(&mut harness, false)?;
+        assert_eq!(first_column(&harness), "def");
+
+        // A selection that showed shows again, also one that moved meanwhile.
+        harness.canopy.with_root_context(|ctx| {
+            ctx.with_widget_mut(node, |names: &mut Names, ctx| {
+                names.rows.select_last(ctx);
+                Ok(())
+            })
+        })?;
+        harness.render()?;
+        hide(&mut harness, true)?;
+        harness.canopy.with_root_context(|ctx| {
+            ctx.update(node, |names: &mut Names| names.rows.select("a"))
+        })?;
+        hide(&mut harness, false)?;
+        assert_eq!(first_column(&harness), "abc");
         Ok(())
     }
 }

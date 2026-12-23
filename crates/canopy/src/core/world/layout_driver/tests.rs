@@ -13,7 +13,6 @@ use crate::{
     NodeId,
     core::{
         id::testing_node_id,
-        view::View,
         world::{
             Core,
             test_support::{
@@ -1059,14 +1058,18 @@ fn excluded_subtrees_clear_previously_computed_layout() -> Result<()> {
         assert_eq!(node.rect, Rect::ZERO);
         assert_eq!(node.content_size, Size::ZERO);
         assert_eq!(node.canvas, Size::ZERO);
-        assert_eq!(node.scroll, Point::ZERO);
-        assert_eq!(node.view, View::default());
+        assert!(node.view.is_empty());
+        assert_eq!(node.view.canvas, Size::ZERO);
+        assert_eq!(node.view.scroll, node.scroll);
     }
+    // The scroll is the place of the user, and not a result of layout.
+    assert_eq!(core.nodes[child].scroll, Point { x: 4, y: 5 });
     core.set_hidden(parent, false)?;
     core.set_layout_of(parent, Layout::fill())?;
     core.update_layout(Size::new(10, 10))?;
     assert!(!core.nodes[grandchild].view.is_empty());
     assert_eq!(core.nodes[child].canvas, Size::new(50, 50));
+    assert_eq!(core.nodes[child].scroll, Point { x: 4, y: 5 });
     Ok(())
 }
 

@@ -633,8 +633,12 @@ scrolls. Those axes measure children without a bound, and the other axis stays
 bounded. Content that must grow uses measured or fixed sizing on a scrolling
 axis; flex children share only the space that remains.
 
-Hidden nodes do not participate in visible layout.
-Layout clears their subtree caches.
+Hidden nodes do not participate in visible layout. Layout clears their subtree
+caches, but each node keeps its scroll, which is the place of the user. The
+layout that shows the node again clamps the scroll to the canvas of that time.
+Until then nothing says how far the content goes, so a `ScrollOp` moves a hidden
+view only toward the start, and a navigation intent does not move it. A host
+that wants a view to open at its top scrolls it to `Point::ZERO`.
 
 Layout errors must surface. Re-entrant widget access and missing nodes must not
 become zero measurements or fallback canvases.
@@ -655,7 +659,8 @@ or else above it. A widget whose rows change their height with the width calls
 The widget returns `Rows::anchor` from `reveal_anchor()` and `Rows::height` from
 `canvas()`, and draws the rows that `visible` gives, which are those in view. It
 observes its own layout, and calls `Rows::keep_in_view` from its poll, so that a
-view that gets shorter or narrower keeps the selection that it showed. It passes
+view that gets shorter or narrower keeps the selection that it showed. A view
+that hides and shows again keeps its place in the same way. It passes
 a navigation intent to `navigate`, which moves the cursor and reveals the
 selection. `press` selects the row under a click, and says whether the row was
 selected already. In a `PickerList`, a `Menu`, and the options panel, a click on

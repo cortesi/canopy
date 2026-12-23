@@ -10,7 +10,7 @@ use crate::{
     ChangeOutcome, NodeId,
     core::{node::Node, view::clamp_scroll},
     error::Result,
-    geom::{Point, PointI32, Rect},
+    geom::{Point, PointI32, Rect, Size},
     input::NavIntent,
     layout::{RevealAlign, ScrollOp},
     runtime::PollLifetime,
@@ -90,7 +90,7 @@ impl Core {
     pub(crate) fn nav_scroll(&self, node_id: NodeId, nav: NavIntent) -> Option<ScrollOp> {
         let node = self.nodes.get(node_id)?;
         let op = nav.scroll_op();
-        (clamped_target(node, op) != node.scroll).then_some(op)
+        (!node.view.is_empty() && clamped_target(node, op) != node.scroll).then_some(op)
     }
 
     /// Return what applying `op` to `node_id` would change, without mutating
@@ -123,7 +123,7 @@ impl Core {
         let before = node.scroll;
         let cancelled_reveal = node.reveal.take().is_some();
         node.scroll_order = order;
-        node.set_scroll(clamp_scroll(f(before), node.content_size, node.canvas));
+        node.set_scroll(clamped(node, f(before)));
         node.view.scroll = node.scroll;
         if before == node.scroll && !cancelled_reveal {
             return ChangeOutcome::Unchanged;
@@ -365,7 +365,20 @@ impl Core {
 
 /// Return where `op` moves the viewport of `node`, clamped to its canvas.
 fn clamped_target(node: &Node, op: ScrollOp) -> Point {
-    let target = op.target(node.scroll, node.content_size);
+    clamped(node, op.target(node.scroll, node.content_size))
+}
+
+/// Return `target` clamped to the canvas of `node`.
+///
+/// A hidden node keeps its scroll and has no canvas, so nothing says how far it
+/// can go. A scroll then moves it only toward the start.
+fn clamped(node: &Node, target: Point) -> Point {
+    if node.canvas == Size::ZERO {
+        return Point {
+            x: target.x.min(node.scroll.x),
+            y: target.y.min(node.scroll.y),
+        };
+    }
     clamp_scroll(target, node.content_size, node.canvas)
 }
 

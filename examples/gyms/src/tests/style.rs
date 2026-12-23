@@ -167,15 +167,16 @@ fn scroll_keys_follow_the_active_page() -> Result<()> {
     press(&mut harness, 'j', 2)?;
     assert_off_screen(&harness, "Rules in the active theme");
 
-    // Back through the palette and around to the text page, then forward.
+    // Back through the palette and around to the text page, then forward. A
+    // page comes back where it was left.
     press(&mut harness, 'h', 2)?;
     assert_on_screen(&harness, "Color Palette");
     press(&mut harness, 'j', 3)?;
     assert_off_screen(&harness, "Color Palette");
     press(&mut harness, 'l', 1)?;
-    assert_on_screen(&harness, "Surfaces");
-    press(&mut harness, 'j', 4)?;
     assert_off_screen(&harness, "Surfaces");
+    press(&mut harness, 'k', 4)?;
+    assert_on_screen(&harness, "Surfaces");
     Ok(())
 }
 
