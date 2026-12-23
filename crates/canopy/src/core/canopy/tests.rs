@@ -32,7 +32,7 @@ use crate::{
     layout::{CanvasContext, Edges, Layout},
     path::Path,
     render::{NopBackend, Render},
-    runtime::{NoticePost, NoticeSource},
+    runtime::{NoticePost, NoticeSource, WidgetSemantics},
     script::LuauFunctionId,
     style::{Color, Paint},
     testing::{
@@ -338,6 +338,29 @@ fn render_errors_include_operation_node_and_path() -> Result<()> {
         )
     );
     assert_error_context(&error, "render", node_id, &path);
+    Ok(())
+}
+
+/// A widget that cannot describe itself.
+struct FailSemantics;
+
+impl Widget for FailSemantics {
+    fn semantics(&self, _ctx: &dyn ViewContext) -> Result<WidgetSemantics> {
+        Err(Error::Invalid("no value".into()))
+    }
+}
+
+#[test]
+fn a_failure_of_semantics_names_its_node() -> Result<()> {
+    let mut canopy = app();
+    canopy.replace_root(FailSemantics)?;
+    canopy.set_screen_size(Size::new(10, 2))?;
+    let root = canopy.core.root;
+    let path = canopy.core.path_of(root, root).to_string();
+    let error = canopy
+        .render(&mut NopBackend::new())
+        .expect_err("the frame needs the semantics");
+    assert_error_context(&error, "semantics", root, &path);
     Ok(())
 }
 

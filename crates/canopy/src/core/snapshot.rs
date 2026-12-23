@@ -114,10 +114,12 @@ pub(super) fn capture(
                 .and_then(|clip| node.view.outer.intersect_rect(clip))
                 .is_some();
         let child_clip = clip.and_then(|clip| node.view.content.intersect_rect(clip));
-        let semantics =
-            core.with_widget(id, WidgetOperation::access("semantics"), |widget, core| {
+        let operation = WidgetOperation::access("semantics");
+        let semantics = core
+            .with_widget(id, operation, |widget, core| {
                 widget.semantics(&CoreViewContext::new(core, id))
-            })??;
+            })?
+            .map_err(|error| core.widget_operation_error(operation, id, error))?;
         nodes.push(NodeSnapshot {
             id,
             parent: node.parent,
