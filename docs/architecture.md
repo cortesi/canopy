@@ -1057,7 +1057,10 @@ host then gets. The script of TableView binds Escape to `CLEAR_INTENT`, which a
 table with nothing to clear declines. Its Enter runs `activate` and stays with
 the table, also when no callback is set. The keys of the answers of an `Answers`
 row depend on their labels, so the row accepts them itself rather than as
-bindings, and help does not list them.
+bindings, and help does not list them. The keys of `Answers::BINDINGS` and
+`Confirm::BINDINGS` bind on the row and on the dialog, and not on the buttons,
+which are first on the route. The row thus gets the key of an answer first, also
+when the user moved another key onto it.
 
 `Confirm`, `Menu`, `Picker`, and `Prompt` open their own modal. Each has an `open`
 function that takes the widget, the owner of the modal, and a request, and

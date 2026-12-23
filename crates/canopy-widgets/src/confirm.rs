@@ -442,8 +442,10 @@ impl Register for Confirm {
     fn register(setup: &mut Setup) -> Result<()> {
         Answers::register(setup)?;
         setup.add_commands::<Self>()?;
+        // The keys bind on the dialog and not inside it, so the row of answers
+        // gets the key of an answer first.
         setup
-            .keys(Self::BINDINGS, "**/confirm/**/")
+            .keys(Self::BINDINGS, "**/confirm/")
             .key("Esc", "Decline", Self::call_decline())
             .key("Tab", "Next answer", Self::call_focus(FocusDirection::Next))
             .key(
@@ -980,6 +982,34 @@ mod tests {
             third + 2,
             "one blank line separates the message from the answers:\n{screen}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn regression_an_answer_keeps_its_key_when_a_key_of_the_dialog_moves_onto_it() -> Result<()> {
+        for (group, from) in [
+            ("answers", "Enter"),
+            ("answers", "Left"),
+            ("confirm", "Tab"),
+        ] {
+            let mut harness = dialog("/tmp/a", 50, 14)?;
+            harness.script(&format!(
+                r#"canopy.rebind("{from}", {{ "y", "F8" }}, {{ group = "{group}" }})"#
+            ))?;
+            // The keyboard is on `no`.
+            harness.key('y')?;
+            assert_eq!(answered(&mut harness), ["yes"], "{from} moved onto y");
+
+            // The other key of the binding acts.
+            ask(&mut harness, "/tmp/b")?;
+            harness.key(key::KeyCode::F(8))?;
+            if from == "Enter" {
+                assert_eq!(answered(&mut harness), ["yes", "no"]);
+            } else {
+                let yes = answer_node(&mut harness, 0)?;
+                assert_eq!(focus(&harness), Some(yes), "{from}");
+            }
+        }
         Ok(())
     }
 

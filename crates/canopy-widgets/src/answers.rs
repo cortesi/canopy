@@ -278,6 +278,15 @@ impl Answers {
         ctx.post(&call)
     }
 
+    /// Give the focused answer, as [`Answers::give`] does.
+    #[command(hidden, enabled = "give_focused_status")]
+    fn give_focused(&mut self, ctx: &mut dyn Context) -> Result<()> {
+        match self.focused(ctx) {
+            Some(index) => self.give(ctx, index),
+            None => Ok(()),
+        }
+    }
+
     /// Move focus among the answers.
     ///
     /// The scope is the row, so focus never leaves it.
@@ -300,6 +309,21 @@ impl Answers {
             Some(answer) => ctx.command_status(&answer.call),
             None => Ok(CommandStatus::Disabled(format!("no answer {index}"))),
         }
+    }
+
+    /// Report whether the focused answer can be given.
+    fn give_focused_status(&self, ctx: &dyn ViewContext) -> Result<CommandStatus> {
+        match self.focused(ctx) {
+            Some(index) => self.give_status(ctx, index),
+            None => Ok(CommandStatus::Disabled("no answer has the focus".into())),
+        }
+    }
+
+    /// Return the index of the answer that has the focus.
+    fn focused(&self, ctx: &dyn ViewContext) -> Option<usize> {
+        self.buttons
+            .iter()
+            .position(|button| ctx.is_on_focus_path(*button))
     }
 
     /// Return whether the answers act at `now`.
@@ -354,20 +378,30 @@ impl Register for Answers {
     fn register(setup: &mut Setup) -> Result<()> {
         Button::register(setup)?;
         setup.add_commands::<Self>()?;
-        // Activation reaches a button, so it binds on the buttons alone, and a
-        // click beside them gives nothing.
+        // A click binds on the buttons alone, so one beside them gives nothing.
         setup
             .keys(Self::BINDINGS, "**/answers/**/button/**/")
-            .key("Enter", "Give the focused answer", Button::call_activate())
-            .key("Space", "Give the focused answer", Button::call_activate())
             .mouse(
                 "LeftDown",
                 "Give the answer clicked",
                 Button::call_activate(),
             )
             .bind()?;
+        // The keys bind on the row and not on its buttons. A button is first on
+        // the route, so a key moved onto the key of an answer would run there,
+        // before the row could give that answer.
         setup
-            .keys(Self::BINDINGS, "**/answers/**/")
+            .keys(Self::BINDINGS, "**/answers/")
+            .key(
+                "Enter",
+                "Give the focused answer",
+                Self::call_give_focused(),
+            )
+            .key(
+                "Space",
+                "Give the focused answer",
+                Self::call_give_focused(),
+            )
             .key(
                 "Left",
                 "Previous answer",
