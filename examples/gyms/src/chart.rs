@@ -25,7 +25,7 @@ use std::{collections::VecDeque, f64::consts::TAU, time::Duration};
 
 use canopy::{
     CanopyBuilder, Context, NodeId, Register, Setup, TypedId, ViewContext, Widget,
-    commands::Callback,
+    commands::{Callback, ScriptEnum},
     derive_commands,
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
@@ -33,7 +33,7 @@ use canopy::{
     render::Render,
     style::{
         Attr, Color, GradientSpec, GradientStop, Mix, Paint, StyleRules,
-        themes::{self, Palette},
+        themes::{Palette, Theme},
     },
     text::Span,
 };
@@ -45,20 +45,9 @@ use canopy_widgets::{
 
 use crate::{fixed_row, flex_row};
 
-/// A theme: its name and the function that builds its palette.
-type Theme = (&'static str, fn() -> Palette);
-
 /// Sample of each face of the ladder on the text page: digits, letters with
 /// ascenders and descenders, and symbols.
 pub const LADDER_SAMPLE: &str = "12.5K Agy ≥%↑▲";
-/// Themes that `t` moves through, in order.
-const THEMES: [Theme; 5] = [
-    ("default dark", themes::default_dark),
-    ("solarized dark", themes::solarized_dark),
-    ("solarized light", themes::solarized_light),
-    ("gruvbox dark", themes::gruvbox_dark),
-    ("dracula", themes::dracula),
-];
 
 /// Time between two steps of the live data.
 const STEP: Duration = Duration::from_millis(100);
@@ -354,8 +343,8 @@ struct Nodes {
 
 /// The chart gym: the pages and the live data that drives them.
 pub struct ChartGym {
-    /// Index of the theme on screen, in [`THEMES`].
-    theme: usize,
+    /// The theme on screen.
+    theme: Theme,
     /// Whether every other attempt of the column chart is muted.
     muted: bool,
     /// Whether the live data stands still.
@@ -379,7 +368,7 @@ impl ChartGym {
     /// Construct the chart gym in the default theme.
     pub fn new() -> Self {
         Self {
-            theme: 0,
+            theme: Theme::DefaultDark,
             muted: false,
             paused: false,
             live: Live::new(),
@@ -391,8 +380,8 @@ impl ChartGym {
     /// Show the next theme.
     #[command]
     pub fn next_theme(&mut self, c: &mut dyn Context) -> Result<()> {
-        self.theme = (self.theme + 1) % THEMES.len();
-        c.set_theme((THEMES[self.theme].1)());
+        self.theme = Theme::ALL[(self.theme.index() + 1) % Theme::ALL.len()];
+        c.set_theme(self.theme.palette());
         self.show(c)
     }
 
@@ -641,7 +630,7 @@ impl ChartGym {
     fn show(&self, c: &mut dyn Context) -> Result<()> {
         let nodes = self.nodes()?;
         let state = if self.paused { "paused" } else { "live" };
-        let title = format!("chart gym · {} · {state}", THEMES[self.theme].0);
+        let title = format!("chart gym · {} · {state}", self.theme.label());
         c.update(nodes.title, |text: &mut Text| text.set_text(title))?;
         let live = &self.live;
         let tokens = live.tokens();

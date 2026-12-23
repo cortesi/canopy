@@ -125,7 +125,7 @@ Observation helpers are script-visible:
 - `canopy.shows(text, within?)` for text assertions, and
   `canopy.find_text(text, within?)` for the cells of a text. Both can search
   only a node or a `Rect`.
-- `canopy.screen_text(target?)` for the text of the frame, cropped to a node or
+- `canopy.screen_text(within?)` for the text of the frame, cropped to a node or
   a `Rect` when given one.
 - `canopy.snapshot().cells` for styled cell assertions.
 - `canopy.route_trace()` for the most recent key or mouse route. Each entry
@@ -138,8 +138,7 @@ Observation helpers are script-visible:
   assert on the newest notice instead.
 - `canopy.desktop_log()` for the texts copied and the URLs opened. A headless or
   hosted app keeps them there, and never touches the clipboard or the browser.
-- `canopy.mode()` for the newest active mode, or the empty string for the
-  default mode.
+- `canopy.mode()` for the newest active mode, or nil when no mode is active.
 - `canopy.bindings()` for the complete application and framework binding
   registry.
 - `canopy.available_bindings(node?)` for effective keys, active modes, and the
@@ -337,7 +336,8 @@ failures and compares the result with their expectation.
 Each fresh-app step is a
 separate eval; put a stateful sequence into one eval source when its steps must
 share a fresh app. Live replay applies its fixture through `apply_fixture`, then
-runs against the same live session.
+runs against the same live session. A script applies a fixture itself with
+`canopy.apply_fixture(name)`, in a fresh app and in a live one.
 
 Live fixture callbacks must use native mutation or typed dispatch. They execute
 inside a runtime turn, so a nested synchronous eval returns `ScriptBusy`.

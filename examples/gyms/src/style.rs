@@ -7,7 +7,7 @@
 
 use canopy::{
     CanopyBuilder, Context, NodeId, Register, Setup, TypedId, ViewContext, Widget,
-    commands::{CommandStatus, CommandTarget},
+    commands::{CommandStatus, CommandTarget, ScriptEnum},
     derive_commands,
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
@@ -16,7 +16,7 @@ use canopy::{
     style::{
         AttrSet, Color, PartialStyle, ResolvedStyle, StyleMap, StyleRules, effects,
         effects::Effect,
-        themes::{self, Palette},
+        themes::{Palette, Theme},
     },
     text,
     tree::ChildSlot,
@@ -165,18 +165,18 @@ function setup()
 end
 "#;
 
-/// Theme option for the dropdown.
-#[derive(Clone)]
-pub struct ThemeOption {
-    /// Theme display name.
-    pub name: &'static str,
-    /// Function returning the theme's palette.
-    pub builder: fn() -> Palette,
-}
+/// A stock theme in the theme dropdown, which has the name of the theme as its
+/// key.
+#[derive(Clone, Copy)]
+pub struct ThemeOption(pub Theme);
 
 impl ItemLabel for ThemeOption {
     fn label(&self) -> &str {
-        self.name
+        self.0.label()
+    }
+
+    fn key(&self) -> String {
+        self.0.name().to_owned()
     }
 }
 
@@ -193,32 +193,6 @@ impl ItemLabel for EffectOption {
     fn label(&self) -> &str {
         self.name
     }
-}
-
-/// Available themes.
-pub fn available_themes() -> Vec<ThemeOption> {
-    vec![
-        ThemeOption {
-            name: "Default Dark",
-            builder: themes::default_dark,
-        },
-        ThemeOption {
-            name: "Solarized Dark",
-            builder: themes::solarized_dark,
-        },
-        ThemeOption {
-            name: "Solarized Light",
-            builder: themes::solarized_light,
-        },
-        ThemeOption {
-            name: "Gruvbox Dark",
-            builder: themes::gruvbox_dark,
-        },
-        ThemeOption {
-            name: "Dracula",
-            builder: themes::dracula,
-        },
-    ]
 }
 
 /// Available effects.
@@ -829,8 +803,8 @@ impl Stylegym {
     }
 
     /// Install a theme and list its rules.
-    fn install_theme(&self, c: &mut dyn Context, builder: fn() -> Palette) -> Result<()> {
-        let palette = builder();
+    fn install_theme(&self, c: &mut dyn Context, theme: Theme) -> Result<()> {
+        let palette = theme.palette();
         let map = palette.style_map();
         if let Some(rules) = self.rules {
             c.update(rules, |sheet: &mut StyleSheet| sheet.set_rules(&map))?;
@@ -903,12 +877,11 @@ impl Stylegym {
     }
 
     /// Apply a theme by its name, as the theme dropdown does.
-    /// @param theme Display name of the theme.
+    /// @param theme Name of the theme, such as `dracula`.
     #[command]
     pub(crate) fn apply_theme(&self, c: &mut dyn Context, theme: String) -> Result<()> {
-        let mut themes = available_themes().into_iter();
-        match themes.find(|option| option.name == theme) {
-            Some(chosen) => self.install_theme(c, chosen.builder),
+        match Theme::from_name(&theme) {
+            Some(chosen) => self.install_theme(c, chosen),
             None => Err(Error::NotFound(theme)),
         }
     }
@@ -952,8 +925,7 @@ impl Widget for Stylegym {
         )?;
 
         // Create theme dropdown with its own frame
-        let themes = available_themes();
-        let first_theme = themes[0].builder;
+        let themes = Theme::ALL.iter().copied().map(ThemeOption).collect();
         let theme_frame_id =
             c.add_slot::<ThemeFrameSlot>(left_frame_id, Frame::new().with_title("Theme"))?;
         let apply = Self::callback_apply_theme(c);
@@ -997,7 +969,7 @@ impl Widget for Stylegym {
         self.rules = Some(rules);
         // Start in the main pane so the scroll keys reach the palette.
         c.set_focus(palette)?;
-        self.install_theme(c, first_theme)
+        self.install_theme(c, Theme::ALL[0])
     }
 }
 

@@ -373,7 +373,7 @@ so the path keys of its region still see them.
 already active moves to the top, so one name appears in the stack only once.
 `canopy.leave_mode(mode)` removes a mode wherever it is in the stack, and
 leaving a mode that is not active changes nothing. `canopy.mode()` returns the
-newest active mode, or the empty string for the default mode, and
+newest active mode, or nil when no mode is active, and
 `canopy.active_modes()` returns every active mode, newest first. A key that the
 newest mode does not bind falls through to the older modes and then to the
 default tier. No call clears every mode, so a script changes only the modes it
@@ -740,6 +740,12 @@ Headless MCP evaluation supports `fixture`. A live app refuses it, so a caller
 that connects to its socket must use the fixture tool before evaluating a
 script. `canopyctl` does this for a live eval that names a fixture.
 
+`canopy.apply_fixture(name)` applies a fixture to the running app from a script,
+as the fixture tool does. The script goes on after it, also when the fixture
+replaces the root. Node handles from before the call may be stale after it. An
+unknown name is an error that lists the names. A fixture that evaluates a script
+fails there with `script_busy`, and what it did stays.
+
 ## Diagnostics
 
 `canopy.log(value)` appends a log line to the evaluation result.
@@ -960,11 +966,11 @@ for _, node in assert(canopy.snapshot()).nodes do
 end
 ```
 
-`canopy.screen_text(target?)` prepares pending changes, then returns the
-published frame's text, one line per row. A node target crops to the part of
-the node's content rectangle that shows, and a `Rect` target crops to that
-screen rectangle. `canopy.snapshot().cells` holds the styled cells. Use a
-snapshot for attachment, ancestor visibility, and clipping decisions.
+`canopy.screen_text(within?)` prepares pending changes, then returns the
+published frame's text, one line per row. `within` crops it to a `Rect` of the
+screen, or to the part of a node's content rectangle that shows.
+`canopy.snapshot().cells` holds the styled cells. Use a snapshot for
+attachment, ancestor visibility, and clipping decisions.
 
 `canopy.find_text(text, within?)` prepares pending changes, then returns the
 cells of the first match by rows from the top left as a `Rect`, or nil.
@@ -989,10 +995,16 @@ Assert cursor roles and locations directly; do not infer them from cell colors.
 Snapshots show every cell at rest, so moving colors never change what a script
 reads.
 
+`canopy.set_theme(theme)` switches to a stock theme by its name, such as
+`dracula`. There is no read of the theme, because an application can set a
+palette of its own, which has no name.
 `canopy.set_cursor_look(role, look)` replaces parts of a cursor role's look in
-every theme, for example `{ color = "#98c379", motion = "steady" }`.
-`canopy.set_motion(options)` replaces the given motion settings: `enabled`,
-`max_fps`, `idle_ms`, and `blink_ms`.
+every theme, for example `{ color = "#98c379", motion = "steady" }`, and
+`canopy.cursor_look(role)` returns the look that the role has in the current
+theme. `canopy.set_motion(options)` replaces the given motion settings:
+`enabled`, `max_fps`, `idle_ms`, and `blink_ms`, and `canopy.motion()` returns
+them. Both reads set every field, so a script can restore what it read before a
+change.
 `canopy.glyphs()` returns the block mosaic characters that the terminal draws
 well, `full` by default or `blocks`, and `canopy.set_glyphs(glyphs)` sets them. Image
 views, font banners, and big text choose their symbols from the setting, and a

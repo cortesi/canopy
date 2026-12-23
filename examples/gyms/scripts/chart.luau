@@ -40,7 +40,7 @@ local row = alpha.y + 1
 local first = frame()
 canopy.send_key("t")
 local second = frame()
-canopy.assert(canopy.shows("solarized dark"), "t shows the next theme")
+canopy.assert(canopy.shows("dracula"), "t shows the next theme")
 local changed = false
 for x, cell in first.cells[row] do
     if cell.fg ~= second.cells[row][x].fg then

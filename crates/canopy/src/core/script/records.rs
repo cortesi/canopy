@@ -691,7 +691,8 @@ impl CursorMotion {
     }
 }
 
-/// The parts of the look of a cursor role to replace.
+/// The look of a cursor role. `set_cursor_look` replaces the parts that are
+/// set, and `cursor_look` returns a look with every part set.
 #[derive(ScriptRecord)]
 pub(super) struct CursorLook {
     /// Shape of the cursor.
@@ -700,6 +701,16 @@ pub(super) struct CursorLook {
     color: Option<String>,
     /// How the cursor changes over time.
     motion: Option<CursorMotion>,
+}
+
+impl From<cursor::CursorLook> for CursorLook {
+    fn from(look: cursor::CursorLook) -> Self {
+        Self {
+            shape: Some(look.shape),
+            color: Some(look.color.to_hex()),
+            motion: Some(look.motion.into()),
+        }
+    }
 }
 
 impl CursorLook {
@@ -754,7 +765,8 @@ impl From<&cursor::CursorSnapshot> for CursorInfo {
     }
 }
 
-/// The motion settings to replace.
+/// The motion settings. `set_motion` replaces the settings that are set, and
+/// `motion` returns every setting.
 #[derive(ScriptRecord)]
 pub(super) struct MotionOptions {
     /// Whether cells move. False keeps every cell at rest.
@@ -765,6 +777,18 @@ pub(super) struct MotionOptions {
     idle_ms: Option<f64>,
     /// Milliseconds without input after which the cursor stops blinking.
     blink_ms: Option<f64>,
+}
+
+impl From<MotionSettings> for MotionOptions {
+    fn from(settings: MotionSettings) -> Self {
+        let ms = |time: Duration| time.as_nanos() as f64 / 1e6;
+        Self {
+            enabled: Some(settings.enabled),
+            max_fps: Some(settings.max_fps.into()),
+            idle_ms: Some(ms(settings.idle_pause)),
+            blink_ms: Some(ms(settings.blink_pause)),
+        }
+    }
 }
 
 impl MotionOptions {

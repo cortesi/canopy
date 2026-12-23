@@ -144,6 +144,8 @@ pub struct ScriptState {
     default_config_running: bool,
     /// Registered named fixtures keyed by fixture name.
     fixtures: HashMap<String, Fixture>,
+    /// Name of the fixture that was applied last, if any.
+    applied_fixture: Option<String>,
 }
 
 impl Default for ScriptState {
@@ -162,6 +164,7 @@ impl Default for ScriptState {
             default_config: None,
             default_config_running: false,
             fixtures: HashMap::new(),
+            applied_fixture: None,
         }
     }
 }
@@ -524,16 +527,39 @@ impl Canopy {
     }
 
     /// Apply a named fixture to the current app instance.
+    ///
+    /// An unknown name is an error that lists the registered names. When the
+    /// fixture fails, what it did stays.
     pub fn apply_fixture(&mut self, name: &str) -> Result<()> {
-        let setup = self
-            .script
-            .fixtures
-            .get(name)
-            .map(|fixture| Arc::clone(&fixture.setup))
-            .ok_or_else(|| error::Error::NotFound(format!("fixture {name}")))?;
+        let Some(fixture) = self.script.fixtures.get(name) else {
+            return Err(self.unknown_fixture(name));
+        };
+        let setup = Arc::clone(&fixture.setup);
         setup(self)?;
+        self.script.applied_fixture = Some(name.to_owned());
         self.core.invalidate(crate::Invalidation::Paint);
         Ok(())
+    }
+
+    /// Return the name of the fixture that was applied last, by the
+    /// application, a tool, or a script. A fixture that failed does not count.
+    pub fn applied_fixture(&self) -> Option<&str> {
+        self.script.applied_fixture.as_deref()
+    }
+
+    /// Return the error for a fixture name that is not registered.
+    fn unknown_fixture(&self, name: &str) -> error::Error {
+        let names: Vec<String> = self
+            .fixture_infos()
+            .into_iter()
+            .map(|fixture| fixture.name)
+            .collect();
+        let known = if names.is_empty() {
+            "the application registers none".to_owned()
+        } else {
+            format!("the fixtures are {}", names.join(", "))
+        };
+        error::Error::NotFound(format!("fixture `{name}`; {known}"))
     }
 
     /// Type-check a named Luau source against the finalized app API.

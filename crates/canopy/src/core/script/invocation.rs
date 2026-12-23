@@ -77,7 +77,7 @@ pub struct ScriptInvocation {
     state: InvocationState,
     /// Original dispatch origin restored for each VM segment.
     origin: NodeId,
-    /// Incarnation of the origin's widget at admission.
+    /// Incarnation of the origin's widget when the script last ran.
     origin_incarnation: u64,
     /// Error context retained across polls.
     label: String,
@@ -218,8 +218,9 @@ impl LuauHost {
 
     /// Begin a compiled root without borrowing Canopy or retaining a VM borrow.
     ///
-    /// The task binds to the origin widget's `incarnation` at admission, so a
-    /// replaced origin ends it.
+    /// The task binds to the origin widget's `incarnation` at admission, so an
+    /// origin that is replaced while the task is parked ends it. The script
+    /// itself can replace the origin, such as with a fixture, and go on.
     pub(crate) fn start_invocation(
         &self,
         origin: NodeId,
@@ -319,6 +320,9 @@ impl LuauHost {
             |scope, values| scope.marshal_values(values),
         );
         drop(origin);
+        if let Some(entry) = canopy.core.nodes.get(invocation.origin) {
+            invocation.origin_incarnation = entry.incarnation;
+        }
         if step.poll.is_ready() {
             invocation.state.complete();
         }

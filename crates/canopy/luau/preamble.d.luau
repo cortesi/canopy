@@ -13,8 +13,8 @@
 ---   the same calls, and `canopy.run` runs one on a chosen node or on the focus.
 --- - `default_bindings()` is rendered on widget globals that registered built-in bindings.
 ---   `nav.default_bindings()` binds the shared navigation keys, which move every widget.
---- - `canopy.fixtures()` lists named reproducible app states that can be applied by automation
----   tooling before evaluation.
+--- - `canopy.fixtures()` lists named reproducible app states. Automation tooling applies one
+---   before evaluation, and `canopy.apply_fixture(name)` applies one from a script.
 --- - `canopy.log()` and `canopy.assert()` support script-driven diagnostics and testing.
 ---
 --- Command declarations are stable for the life of the process. Widget mount state only

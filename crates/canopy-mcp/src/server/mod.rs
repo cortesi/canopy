@@ -127,7 +127,7 @@ pub struct ApplyFixtureResponse {
 struct LiveCanopyMcpServer {
     /// Handle used to marshal work onto the runloop thread.
     automation: AutomationHandle,
-    /// One identity and explicit fixture state shared across reconnects.
+    /// One identity shared across reconnects.
     context: LiveContext,
 }
 
@@ -227,15 +227,8 @@ impl LiveCanopyMcpServer {
         let name = params.name;
         let applied_name = name.clone();
         let automation = self.automation.clone();
-        let context = self.context.clone();
-        block_in_place(move || {
-            automation.request(move |canopy| {
-                canopy.apply_fixture(&name)?;
-                context.fixture_applied(&name);
-                Ok(())
-            })
-        })
-        .map_err(tool_error)?;
+        block_in_place(move || automation.request(move |canopy| canopy.apply_fixture(&name)))
+            .map_err(tool_error)?;
         to_tool_result(ApplyFixtureResponse {
             applied: applied_name,
         })
@@ -645,6 +638,29 @@ mod tests {
         Ok(client)
     }
 
+    /// Apply a fixture from a script. Its own report names the fixture `before`
+    /// it, and the next request names the one that the script applied.
+    async fn script_fixture_trace(
+        client: &tmcp::Client<()>,
+        before: &crate::ExecutionMetadata,
+    ) -> crate::Result<()> {
+        let scripted: crate::EvalReport = client
+            .call_tool(
+                "script_eval",
+                ScriptEvalRequest::new("canopy.apply_fixture(\"cleared\")\nreturn echo_node.get()"),
+            )
+            .structured()
+            .await?;
+        assert_eq!(scripted.value(), Some(&serde_json::Value::from(-1)));
+        assert_eq!(scripted.metadata, *before, "none was applied before");
+        let cleared: crate::BootstrapResponse = client
+            .call_tool("bootstrap", BootstrapRequest::default())
+            .structured()
+            .await?;
+        assert_eq!(cleared.metadata.fixture.as_deref(), Some("cleared"));
+        Ok(())
+    }
+
     /// Exercise successful and failed fixtures, then reconnect to the same
     /// listener.
     async fn reconnect_metadata_trace(path: &Path) -> crate::Result<()> {
@@ -688,6 +704,7 @@ mod tests {
             .structured()
             .await?;
         assert_eq!(still_external.metadata, before.metadata);
+        script_fixture_trace(&client, &before.metadata).await?;
         let applied = client
             .call_tool(
                 "apply_fixture",
@@ -735,16 +752,18 @@ mod tests {
         let mut canopy = CanopyBuilder::new()
             .configure(|setup| {
                 EchoNode::register(setup)?;
-                setup.register_fixture(Fixture::new(
-                    "seeded",
-                    "Set persistent live state",
-                    |canopy| {
-                        canopy.with_root_context(|ctx| {
-                            ctx.dispatch_exact(ctx.node_id(), &EchoNode::call_set(7))?;
-                            Ok(())
-                        })
-                    },
-                ))?;
+                for (name, value) in [("seeded", 7), ("cleared", -1)] {
+                    setup.register_fixture(Fixture::new(
+                        name,
+                        "Set persistent live state",
+                        move |canopy| {
+                            canopy.with_root_context(|ctx| {
+                                ctx.dispatch_exact(ctx.node_id(), &EchoNode::call_set(value))?;
+                                Ok(())
+                            })
+                        },
+                    ))?;
+                }
                 setup.register_fixture(Fixture::new(
                     "scripted",
                     "Attempt recursive top-level evaluation",

@@ -1,15 +1,19 @@
 use canopy::{
     Context, Register, TypedId, Widget,
+    commands::ScriptEnum,
     error::Result,
     geom::{Point, PointI32, Size},
     input::{key, key::KeyCode, mouse},
-    style::{Attr, AttrSet, PartialStyle, ResolvedStyle, themes},
+    style::{
+        Attr, AttrSet, PartialStyle, ResolvedStyle,
+        themes::{self, Theme},
+    },
     testing::harness::Harness,
 };
 use canopy_widgets::{Dropdown, Selector, Tabs};
 
 use super::{Mount, root_harness};
-use crate::style::{EffectOption, Stylegym, ThemeOption, available_themes, binding_setup};
+use crate::style::{EffectOption, Stylegym, ThemeOption, binding_setup};
 
 /// Index of the rules tab.
 const RULES: usize = 1;
@@ -184,7 +188,9 @@ fn palette_and_rules_follow_the_selected_theme() -> Result<()> {
     assert_on_screen(&harness, &accent);
     assert_off_screen(&harness, blue);
 
-    harness.with_unique(|dropdown: &mut Dropdown<ThemeOption>, ctx| dropdown.choose(ctx, 1))?;
+    harness.with_unique(|dropdown: &mut Dropdown<ThemeOption>, ctx| {
+        dropdown.choose(ctx, Theme::SolarizedDark.index())
+    })?;
     harness.render()?;
     assert_on_screen(&harness, blue);
     assert_off_screen(&harness, &accent);
@@ -216,19 +222,19 @@ fn the_theme_dropdown_applies_the_theme_that_the_user_chooses() -> Result<()> {
     let blue = "#268bd2";
     assert_off_screen(&harness, blue);
 
-    harness.click_text("Default Dark ▼")?;
-    assert_on_screen(&harness, "✓ Default Dark");
-    harness.key('j')?;
+    harness.click_text("default dark ▼")?;
+    assert_on_screen(&harness, "✓ default dark");
+    press(&mut harness, 'j', Theme::SolarizedDark.index())?;
     harness.key(key::KeyCode::Enter)?;
-    assert_on_screen(&harness, "Solarized Dark ▼");
+    assert_on_screen(&harness, "solarized dark ▼");
     assert_off_screen(&harness, "✓");
     assert_on_screen(&harness, blue);
     assert_eq!(harness.locate("Effects"), Some(effects), "nothing moves");
 
     // The press gave the dropdown the keys.
     harness.key(' ')?;
-    harness.click_text("Dracula")?;
-    assert_on_screen(&harness, "Dracula ▼");
+    harness.click_text("dracula")?;
+    assert_on_screen(&harness, "dracula ▼");
     assert_off_screen(&harness, blue);
     assert_eq!(harness.canopy.notices(), []);
     Ok(())
@@ -264,8 +270,8 @@ fn enter_chooses_in_the_sample_selector_and_the_effects_selector() -> Result<()>
 fn the_badge_sample_reads_in_every_theme() -> Result<()> {
     let mut harness = setup_harness(Size::new(80, 24))?;
     show_tab(&mut harness, TEXT)?;
-    for theme in available_themes() {
-        let palette = (theme.builder)();
+    for theme in Theme::ALL {
+        let palette = theme.palette();
         harness.with_root_widget_context(|_: &mut Stylegym, ctx| {
             ctx.set_theme(palette);
             Ok(())
@@ -273,11 +279,11 @@ fn the_badge_sample_reads_in_every_theme() -> Result<()> {
         harness.render()?;
         let badge = harness.tbuf().style_of("Badge text sample");
         let badge = badge.expect("the text page shows the badge");
-        assert_eq!(badge.fg, palette.fg, "{}", theme.name);
-        assert_ne!(badge.bg, palette.bg, "{}", theme.name);
+        assert_eq!(badge.fg, palette.fg, "{theme:?}");
+        assert_ne!(badge.bg, palette.bg, "{theme:?}");
         let target = palette.fg.contrast_ratio(palette.bg).min(4.5);
         let ratio = badge.fg.contrast_ratio(badge.bg);
-        assert!(ratio >= target, "{}: {ratio}, not {target}", theme.name);
+        assert!(ratio >= target, "{theme:?}: {ratio}, not {target}");
     }
     Ok(())
 }

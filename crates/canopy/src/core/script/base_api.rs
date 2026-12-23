@@ -29,10 +29,13 @@ use super::{
     values_to_args, with_current_canopy,
 };
 use crate::{
-    commands::{CommandError, DeclRegistry, FromArgValue, ScriptEnum, ToArgValue, TypeNames},
+    commands::{
+        CommandError, CommandType, DeclRegistry, FromArgValue, ScriptEnum, ToArgValue, TypeNames,
+    },
     core::{context::matching_nodes, inputmap::IntentCatalog},
     input::{BindingId, BindingTarget, Event, KeyExpectation},
     render::Glyphs,
+    style::themes::Theme,
     tree::FocusDirection,
 };
 
@@ -75,7 +78,7 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         docs: None,
         signature: || {
             FunctionSignature::new()
-                .param(("id", Type::named("NodeId")))
+                .param(("node", Type::named("NodeId")))
                 .ret(Type::named("NodeInfo"))
         },
         handler: Handler::Sync(host_node_info),
@@ -116,7 +119,7 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         docs: Some("Attempt to move focus directly to a node."),
         signature: || {
             FunctionSignature::new()
-                .param(("id", Type::named("NodeId")))
+                .param(("node", Type::named("NodeId")))
                 .ret(Type::Boolean)
         },
         handler: Handler::Sync(host_set_focus),
@@ -283,8 +286,8 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
     },
     BaseFunction {
         name: "mode",
-        docs: Some("Return the newest active mode. The default mode is the empty string."),
-        signature: || FunctionSignature::new().ret(Type::String),
+        docs: Some("Return the newest active mode, or nil when no mode is active."),
+        signature: || FunctionSignature::new().ret(Type::String.optional()),
         handler: Handler::Sync(host_mode),
     },
     BaseFunction {
@@ -322,6 +325,29 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         handler: Handler::Sync(host_menu),
     },
     BaseFunction {
+        name: "set_theme",
+        docs: Some(
+            "Switch to a stock theme. The styles and cursor looks of the application and its \
+             widgets apply over it.",
+        ),
+        signature: || FunctionSignature::new().param(("theme", Theme::luau_ty())),
+        handler: Handler::Sync(host_set_theme),
+    },
+    BaseFunction {
+        name: "cursor_look",
+        docs: Some(
+            "Return the look of a cursor role in the current theme, as `set_cursor_look` takes \
+             it, with every field set. A role without a look of its own has that of its parent \
+             role.",
+        ),
+        signature: || {
+            FunctionSignature::new()
+                .param(("role", Type::String))
+                .ret(Type::named("CursorLook"))
+        },
+        handler: Handler::Sync(host_cursor_look),
+    },
+    BaseFunction {
         name: "set_cursor_look",
         docs: Some(
             "Replace parts of the look of a cursor role, such as cursor/vi/insert, in this theme and every later one.",
@@ -332,6 +358,12 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
                 .param(("look", Type::named("CursorLook")))
         },
         handler: Handler::Sync(host_set_cursor_look),
+    },
+    BaseFunction {
+        name: "motion",
+        docs: Some("Return the motion settings, as `set_motion` takes them, with every field set."),
+        signature: || FunctionSignature::new().ret(Type::named("MotionOptions")),
+        handler: Handler::Sync(host_motion),
     },
     BaseFunction {
         name: "set_motion",
@@ -377,12 +409,12 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         name: "screen_text",
         docs: Some(
             "Prepare pending changes, then return the published frame's text, one line per \
-             row. A node target crops to the part of its content rectangle that shows, and a \
-             rect target crops to that screen rectangle.",
+             row. `within` crops it to a rectangle, or to the part of a node's content \
+             rectangle that shows.",
         ),
         signature: || {
             FunctionSignature::new()
-                .param(("target", screen_area_type().optional()))
+                .param(("within", screen_area_type().optional()))
                 .ret(Type::String)
         },
         handler: Handler::Sync(host_screen_text),
@@ -473,7 +505,7 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         docs: Some("Return a diagnostic dump for a node, or the current script origin."),
         signature: || {
             FunctionSignature::new()
-                .param(("id", Type::named("NodeId").optional()))
+                .param(("node", Type::named("NodeId").optional()))
                 .ret(Type::String)
         },
         handler: Handler::Sync(host_diagnostic_dump),
@@ -486,7 +518,7 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         ),
         signature: || {
             FunctionSignature::new()
-                .param(("id", Type::named("NodeId").optional()))
+                .param(("node", Type::named("NodeId").optional()))
                 .ret(Type::named("BindingSnapshot"))
         },
         handler: Handler::Sync(host_available_bindings),
@@ -500,7 +532,7 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         signature: || {
             FunctionSignature::new()
                 .param(("menu", Type::String))
-                .param(("id", Type::named("NodeId").optional()))
+                .param(("node", Type::named("NodeId").optional()))
                 .ret(Type::named("AvailableBinding").array())
         },
         handler: Handler::Sync(host_menu_bindings),
@@ -514,7 +546,7 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         signature: || {
             FunctionSignature::new()
                 .param(("key", Type::String))
-                .param(("id", Type::named("NodeId").optional()))
+                .param(("node", Type::named("NodeId").optional()))
                 .ret(Type::named("KeyRouteExplanation"))
         },
         handler: Handler::Sync(host_explain_key),
@@ -685,6 +717,16 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         docs: Some("List the registered fixtures."),
         signature: || FunctionSignature::new().ret(Type::named("FixtureInfo").array()),
         handler: Handler::Sync(host_fixtures),
+    },
+    BaseFunction {
+        name: "apply_fixture",
+        docs: Some(
+            "Apply a registered fixture to the running app. A node handle from before it may be \
+             stale after it. A fixture that evaluates a script fails here with `script_busy`, \
+             and what it did stays. An unknown name is an error that lists the names.",
+        ),
+        signature: || FunctionSignature::new().param(("name", Type::String)),
+        handler: Handler::Sync(host_apply_fixture),
     },
     BaseFunction {
         name: "advance",
@@ -949,6 +991,31 @@ fn arg_error(name: &str, error: CommandError) -> RuntimeError {
     error::Error::from(error.at(name)).into()
 }
 
+/// `canopy.set_theme`: switch to a stock theme.
+fn host_set_theme<'s>(
+    scope: &Scope<'s>,
+    args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    let mut args = HostArgCursor::new(scope, args);
+    let theme = decode_arg::<Theme>(scope, &mut args, "theme")?;
+    host_unit(scope, |canopy, _| {
+        canopy.set_theme(theme.palette());
+        Ok(())
+    })
+}
+
+/// `canopy.cursor_look`: return the resolved look of a cursor role.
+fn host_cursor_look<'s>(
+    scope: &Scope<'s>,
+    args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    let role = HostArgCursor::new(scope, args).required::<String>("role")?;
+    host_value(scope, |canopy, _| {
+        let look = canopy.cursor_looks().resolve(&role);
+        Ok(records::CursorLook::from(look))
+    })
+}
+
 /// `canopy.set_cursor_look`: replace parts of a cursor role's look.
 fn host_set_cursor_look<'s>(
     scope: &Scope<'s>,
@@ -987,6 +1054,16 @@ fn host_set_glyphs<'s>(
     host_unit(scope, |canopy, _| {
         canopy.set_glyphs(glyphs);
         Ok(())
+    })
+}
+
+/// `canopy.motion`: return the motion settings.
+fn host_motion<'s>(
+    scope: &Scope<'s>,
+    _args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    host_value(scope, |canopy, _| {
+        Ok(records::MotionOptions::from(canopy.motion()))
     })
 }
 
@@ -1304,7 +1381,7 @@ fn host_node_info<'s>(
     args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let mut args = HostArgCursor::new(scope, args);
-    let node_id = read_node_id(scope, &mut args, "id")?;
+    let node_id = read_node_id(scope, &mut args, "node")?;
     host_value(scope, |canopy, _| records::node_info(canopy, node_id))
 }
 
@@ -1361,7 +1438,7 @@ fn host_set_focus<'s>(
     args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let mut args = HostArgCursor::new(scope, args);
-    let node_id = read_node_id(scope, &mut args, "id")?;
+    let node_id = read_node_id(scope, &mut args, "node")?;
     let focused = with_current_canopy(scope, |canopy, _| {
         let root_id = canopy.core.root;
         let mut ctx = CoreContext::new(&mut canopy.core, root_id);
@@ -1591,10 +1668,7 @@ fn host_mode<'s>(
     scope: &Scope<'s>,
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
-    let mode = with_current_canopy(scope, |canopy, _| Ok(canopy.mode().to_string()))?;
-    Ok(MultiValue::one(ScopedValue::String(
-        scope.create_string(&mode)?,
-    )))
+    host_value(scope, |canopy, _| Ok(canopy.mode().map(str::to_string)))
 }
 
 /// `canopy.input_count`: return how many input events turns have dispatched.
@@ -2160,9 +2234,9 @@ fn host_screen_text<'s>(
     scope: &Scope<'s>,
     args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
-    let target = HostArgCursor::new(scope, args).optional::<ScreenArea>("target")?;
+    let within = HostArgCursor::new(scope, args).optional::<ScreenArea>("within")?;
     host_value(scope, |canopy, _| {
-        screen_text(canopy, target).map(ArgValue::String)
+        screen_text(canopy, within).map(ArgValue::String)
     })
 }
 
@@ -2387,6 +2461,15 @@ fn host_fixtures<'s>(
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     host_value(scope, |canopy, _| Ok(canopy.fixture_infos()))
+}
+
+/// `canopy.apply_fixture`: apply a fixture to the running app.
+fn host_apply_fixture<'s>(
+    scope: &Scope<'s>,
+    args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    let name = HostArgCursor::new(scope, args).required::<String>("name")?;
+    host_unit(scope, |canopy, _| canopy.apply_fixture(&name))
 }
 
 /// Build the declaration-coupled base Canopy module, and keep the names of its

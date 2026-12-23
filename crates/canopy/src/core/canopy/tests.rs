@@ -1092,7 +1092,11 @@ fn a_widget_handler_failure_is_a_notice_unless_it_is_a_runtime_failure() -> Resu
         r#"canopy.bind({ key = "x", description = "Bound", action = function() canopy.enter_mode("ran") end })"#,
     )?;
     canopy.key(None, 'x')?;
-    assert_eq!(canopy.mode(), "", "a failed handler still consumes the key");
+    assert_eq!(
+        canopy.mode(),
+        None,
+        "a failed handler still consumes the key"
+    );
     let notice = canopy
         .notices()
         .last()
@@ -1458,7 +1462,7 @@ fn mode_binding_target_switches_modes() -> Result<()> {
 
     canopy.key(None, 'i')?;
 
-    assert_eq!(canopy.mode(), "insert");
+    assert_eq!(canopy.mode(), Some("insert"));
     assert!(
         canopy
             .route_trace()
@@ -1491,7 +1495,7 @@ fn a_widget_enters_and_leaves_a_mode_through_its_context() -> Result<()> {
     assert!(!ran(&canopy));
 
     canopy.with_root_context(|context| context.enter_mode("voice"))?;
-    assert_eq!(canopy.mode(), "voice");
+    assert_eq!(canopy.mode(), Some("voice"));
     canopy.key(None, 'r')?;
     assert!(ran(&canopy));
     assert_eq!(canopy.core.input_map.active_modes(), ["replaced", "voice"]);
@@ -1502,7 +1506,7 @@ fn a_widget_enters_and_leaves_a_mode_through_its_context() -> Result<()> {
         // Leaving a mode that is not active changes nothing.
         context.leave_mode("voice")
     })?;
-    assert_eq!(canopy.mode(), "");
+    assert_eq!(canopy.mode(), None);
     canopy.key(None, 'r')?;
     assert!(!ran(&canopy));
 
@@ -1552,7 +1556,7 @@ fn a_menu_takes_the_next_key_before_widgets() -> Result<()> {
     clear_modes(&mut canopy)?;
     open_menu(&mut canopy, "prefix")?;
     canopy.key(None, 'z')?;
-    assert_eq!(canopy.mode(), "");
+    assert_eq!(canopy.mode(), None);
     assert!(!phases(&canopy).contains(&RouteTraceKind::RunBinding));
     assert!(!phases(&canopy).contains(&RouteTraceKind::Widget));
     Ok(())
@@ -2447,7 +2451,7 @@ fn send_key_checked_delivers_a_matching_binding_from_a_script() -> Result<()> {
         canopy.send_key_checked("x", { kind = "binding", binding = active.bindings[1].id })
         "#,
     )?;
-    assert_eq!(canopy.mode(), "ran");
+    assert_eq!(canopy.mode(), Some("ran"));
     Ok(())
 }
 
@@ -2716,7 +2720,7 @@ fn explain_key_matches_the_actual_route() -> Result<()> {
     );
 
     canopy.key(None, 'q')?;
-    assert_eq!(canopy.mode(), "ran");
+    assert_eq!(canopy.mode(), Some("ran"));
     assert!(
         canopy
             .route_trace()
@@ -2803,7 +2807,7 @@ fn send_key_checked_rechecks_between_calls() -> Result<()> {
         .expect("binding")
         .id;
     canopy.send_key_checked('x', KeyExpectation::Binding(id))?;
-    assert_eq!(canopy.mode(), "ran");
+    assert_eq!(canopy.mode(), Some("ran"));
 
     // A later evaluation that removes the winner makes the next check fail.
     canopy.eval_script(&format!("canopy.unbind({})", id.as_u64()))?;
@@ -2848,7 +2852,7 @@ fn send_key_checked_rejects_a_mismatched_expectation_without_delivery() -> Resul
         .send_key_checked('x', KeyExpectation::Unhandled)
         .expect_err("expectation must be rejected");
     assert!(matches!(error, Error::KeyDispatchDivergence(_)));
-    assert_eq!(canopy.mode(), "");
+    assert_eq!(canopy.mode(), None);
     assert!(
         !canopy
             .route_trace()
@@ -2999,7 +3003,7 @@ fn a_dormant_action_does_not_shadow_the_next_candidate() -> Result<()> {
     )?;
     let key = key::Key::parse_spec("ctrl-x")?;
     canopy.key(None, key)?;
-    assert_eq!(canopy.mode(), "fallback", "the fallback runs");
+    assert_eq!(canopy.mode(), Some("fallback"), "the fallback runs");
     assert_eq!(
         raw.load(Ordering::Relaxed),
         1,
@@ -3217,7 +3221,7 @@ fn a_dormant_global_action_falls_through_to_the_default_tier() -> Result<()> {
     canopy.key(None, key::Key::parse_spec("ctrl-x")?)?;
     assert_eq!(
         canopy.mode(),
-        "default_won",
+        Some("default_won"),
         "the dormant global action gives way to the default tier"
     );
     Ok(())
@@ -3262,7 +3266,7 @@ fn a_menu_offers_its_action_before_the_raw_key() -> Result<()> {
     canopy.key(None, key)?;
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     assert_eq!(raw.load(Ordering::Relaxed), 0, "no raw key is delivered");
-    assert_eq!(canopy.mode(), "", "the menu closes");
+    assert_eq!(canopy.mode(), None, "the menu closes");
     Ok(())
 }
 
@@ -3292,7 +3296,7 @@ fn a_menu_closes_on_a_dormant_action() -> Result<()> {
     )?;
     open_menu(&mut canopy, "prefix")?;
     canopy.key(None, key::Key::parse_spec("ctrl-x")?)?;
-    assert_eq!(canopy.mode(), "", "the menu closes");
+    assert_eq!(canopy.mode(), None, "the menu closes");
     assert_eq!(
         raw.load(Ordering::Relaxed),
         0,
@@ -3574,21 +3578,25 @@ fn a_mode_follows_the_focus_of_its_holders() -> Result<()> {
     canopy.core.leave_mode("voice", b)?;
     assert_eq!(
         canopy.mode(),
-        "voice",
+        Some("voice"),
         "another holder's leave keeps the hold"
     );
 
     canopy.core.set_focus(b)?;
     assert_eq!(
         canopy.mode(),
-        "",
+        None,
         "a holder off the focus path holds nothing"
     );
     canopy.core.set_focus(a)?;
-    assert_eq!(canopy.mode(), "voice", "the mode comes back with the focus");
+    assert_eq!(
+        canopy.mode(),
+        Some("voice"),
+        "the mode comes back with the focus"
+    );
 
     canopy.with_root_context(|context| context.remove_subtree(a))?;
-    assert_eq!(canopy.mode(), "", "a removed holder holds nothing");
+    assert_eq!(canopy.mode(), None, "a removed holder holds nothing");
     assert!(
         canopy.core.input_map.menu_stack("voice").is_some(),
         "the removed holder's hold is gone, so the name is free"

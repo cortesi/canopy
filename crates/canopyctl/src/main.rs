@@ -1598,7 +1598,7 @@ mod tests {
             replay_file(&session, envelope, &ReplayArgs::default()).await
         })?;
         assert_eq!(applications.load(Ordering::Relaxed), 1);
-        assert_eq!(canopy.mode(), "second");
+        assert_eq!(canopy.mode(), Some("second"));
         Ok(())
     }
 
@@ -1691,7 +1691,7 @@ mod tests {
             "local first = ...\nif first == nil then canopy.send_key(\"x\") end",
             // Not every path returns, and the two values differ in type.
             "canopy.send_key(\"x\")\n\
-             if canopy.mode() == \"\" then return 1 end\n\
+             if canopy.mode() == nil then return 1 end\n\
              if canopy.mode() == \"other\" then return \"two\" end\n\
              canopy.send_key(\"x\")",
         ] {

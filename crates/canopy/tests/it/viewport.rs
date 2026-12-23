@@ -241,7 +241,7 @@ canopy.keymap({
 "#,
         )?;
         wheel(&mut harness, mouse::Action::ScrollDown, 1, 1)?;
-        assert_eq!(harness.canopy.mode(), "inner");
+        assert_eq!(harness.canopy.mode(), Some("inner"));
         assert_eq!(scroll(&harness, inner), Point::ZERO);
 
         // The outer binding waits until the inner pane declines.
@@ -250,13 +250,13 @@ canopy.keymap({
             context.scroll_node(inner, ScrollOp::To(Point { x: 0, y: 9 }))
         })?;
         wheel(&mut harness, mouse::Action::ScrollUp, 1, 1)?;
-        assert_eq!(harness.canopy.mode(), "");
+        assert_eq!(harness.canopy.mode(), None);
         assert_eq!(scroll(&harness, inner), Point { x: 0, y: 6 });
         harness.canopy.with_root_context(|context| {
             context.scroll_node(inner, ScrollOp::To(Point { x: 0, y: 0 }))
         })?;
         wheel(&mut harness, mouse::Action::ScrollUp, 1, 1)?;
-        assert_eq!(harness.canopy.mode(), "outer");
+        assert_eq!(harness.canopy.mode(), Some("outer"));
         assert_eq!(scroll(&harness, outer), Point::ZERO);
         Ok(())
     }

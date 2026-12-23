@@ -707,7 +707,7 @@ fn retained_node_handle_is_rejected_after_removal() -> Result<()> {
                 let handle = scope.create_userdata(tree.a)?;
                 let values = MultiValue::one(ScopedValue::Userdata(handle));
                 let mut args = HostArgCursor::new(scope, values);
-                let error = read_node_id(scope, &mut args, "id")
+                let error = read_node_id(scope, &mut args, "node")
                     .expect_err("removed node handle should be rejected");
                 assert!(error.script_fields().iter().any(|field| {
                     field.name == "kind"

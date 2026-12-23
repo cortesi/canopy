@@ -429,7 +429,7 @@ fn a_menu_hides_older_modes_and_the_default_tier() -> Result<()> {
     map.open_menu("prefix")?;
     assert_ne!(map.mode_generation(), generation);
     assert_eq!(map.menu(), Some("prefix"));
-    assert_eq!(map.mode(), "prefix");
+    assert_eq!(map.mode(), Some("prefix"));
     assert_eq!(
         target(&map, "/root/editor", 'c'),
         Some(BindingAction::Script(script(3)))
@@ -1349,7 +1349,7 @@ fn a_mode_enters_under_a_menu_that_a_framework_modal_suspends() -> Result<()> {
     assert!(map.active_modes().is_empty());
     map.restore(snapshot);
     assert_eq!(map.active_modes(), vec!["go", "insert"]);
-    assert_eq!(map.mode(), "go", "a restore keeps the menu newest");
+    assert_eq!(map.mode(), Some("go"), "a restore keeps the menu newest");
     Ok(())
 }
 
@@ -1385,7 +1385,7 @@ fn a_waiting_menu_stays_the_newest_mode() -> Result<()> {
         "a mode enters under the waiting menu"
     );
     assert_eq!(map.menu(), Some("go"));
-    assert_eq!(map.mode(), "go");
+    assert_eq!(map.mode(), Some("go"));
     map.leave_mode("normal", ModeHolder::Root)?;
     assert_eq!(
         map.active_modes(),
@@ -1396,7 +1396,7 @@ fn a_waiting_menu_stays_the_newest_mode() -> Result<()> {
     assert_eq!(map.active_modes(), vec!["insert"]);
     assert_eq!(
         map.mode(),
-        "insert",
+        Some("insert"),
         "the mode is active once the menu closes"
     );
     map.leave_mode("insert", ModeHolder::Root)?;
@@ -1539,7 +1539,7 @@ proptest! {
             prop_assert_eq!(ok, model.apply(op, &mut saved_model), "{:?}", op);
             prop_assert_eq!(map.active_modes(), model.reported());
             prop_assert_eq!(map.menu(), model.menu());
-            let newest = model.reported().first().copied().unwrap_or("");
+            let newest = model.reported().first().copied();
             prop_assert_eq!(map.mode(), newest);
         }
     }

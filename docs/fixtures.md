@@ -1,12 +1,14 @@
 # Fixture Inventory
 
 Canopy fixtures are named, reproducible application states. Automation uses them
-in two ways:
+in three ways:
 
 1. Headless MCP evaluation may pass `fixture` with `script_eval`.
 2. Live MCP sessions apply a fixture first, then evaluate scripts against the
    running app. `canopyctl` makes both calls for a live eval that names a
    fixture.
+3. A script applies a fixture to the app that it runs in with
+   `canopy.apply_fixture(name)`.
 
 ## Execution and reset contracts
 
@@ -27,14 +29,15 @@ headless evaluation reports the declared policy. A live session reports
 `external`, whatever the declaration, because the domain state of a running
 application outlives any one evaluation. An explicitly applied fixture is
 reported separately, in `metadata.fixture`: a headless request names the fixture
-it applied, and a live session names the last fixture a successful
-`apply_fixture` call applied. Reconnecting never resets domain state. Failed
-fixture calls do not change the reported fixture.
+it applied, and a live session names the last fixture that the `apply_fixture`
+tool or a script applied before the evaluation. Reconnecting never resets domain
+state. Failed fixture calls do not change the reported fixture.
 
 Live fixture callbacks execute inside a runtime turn. They must use native
 mutation APIs or typed command dispatch. Starting a synchronous top-level eval
 from that callback returns `ScriptBusy`; execute subsequent scripts through
-`script_eval` after the fixture completes. Headless fixture setup runs before
+`script_eval` after the fixture completes. The same holds for a fixture that a
+script applies, in a headless app too. Headless fixture setup runs before
 the eval turn and can use synchronous evaluation. Fixtures intended for both
 adapters should use native setup code.
 

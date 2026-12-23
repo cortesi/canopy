@@ -32,6 +32,36 @@ const BEVEL_LIGHT: f32 = 0.3;
 /// How far the bottom edge of a bevel darkens its face.
 const BEVEL_SHADE: f32 = 0.5;
 
+/// The stock themes, by name.
+///
+/// An application can also set a palette of its own, which has no name here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, crate::ScriptEnum)]
+pub enum Theme {
+    /// The palette of [`default_dark`].
+    DefaultDark,
+    /// The palette of [`dracula`].
+    Dracula,
+    /// The palette of [`gruvbox_dark`].
+    GruvboxDark,
+    /// The palette of [`solarized_dark`].
+    SolarizedDark,
+    /// The palette of [`solarized_light`].
+    SolarizedLight,
+}
+
+impl Theme {
+    /// Return the palette of the theme.
+    pub fn palette(self) -> Palette {
+        match self {
+            Self::DefaultDark => default_dark(),
+            Self::Dracula => dracula(),
+            Self::GruvboxDark => gruvbox_dark(),
+            Self::SolarizedDark => solarized_dark(),
+            Self::SolarizedLight => solarized_light(),
+        }
+    }
+}
+
 /// The role colours a theme assigns.
 ///
 /// Each field names the role a colour plays, not the colour itself, so the same

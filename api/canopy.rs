@@ -327,31 +327,6 @@ impl Canopy {
 }
 
 impl Canopy {
-    /// Apply a named fixture to the current app instance.
-    pub fn apply_fixture(&mut self, name: &str) -> crate::error::Result<()>;
-
-    /// Type-check a named Luau source against the finalized app API.
-    pub fn check_script(
-        &mut self,
-        source_name: &str,
-        source: &str,
-    ) -> crate::error::Result<ScriptCheckResult>;
-
-    /// Return registered fixture metadata in stable name order.
-    pub fn fixture_infos(&self) -> Vec<FixtureInfo>;
-
-    /// Return the rendered Luau definition file for a ready app.
-    pub fn script_api(&self) -> crate::error::Result<&str>;
-
-    /// Return the in-memory script evaluation journal.
-    ///
-    /// The journal retains the most recent entries up to the configured limit.
-    /// Entry ids are monotonic and never reused, so a first id greater than
-    /// one indicates that older entries were evicted or cleared.
-    pub fn script_journal(&self) -> &[ScriptJournalEntry];
-}
-
-impl Canopy {
     /// Drive the shared runtime until one synchronous headless evaluation
     /// completes.
     ///
@@ -470,9 +445,8 @@ impl Canopy {
         menu: &str,
     ) -> crate::error::Result<Vec<AvailableBinding<Key>>>;
 
-    /// Return the newest active mode, or the empty string for the default
-    /// mode.
-    pub fn mode(&self) -> &str;
+    /// Return the newest active mode, or `None` when no mode is active.
+    pub fn mode(&self) -> Option<&str>;
 
     /// Return the notice log, which also answers which notices show.
     pub fn notice_log(&self) -> &NoticeLog;
@@ -563,6 +537,38 @@ impl Canopy {
     /// Emit motion. The terminal adapter enables it. Headless runs and tests
     /// keep every cell at rest unless they enable it.
     pub fn set_motion_live(&mut self, live: bool);
+}
+
+impl Canopy {
+    /// Return the name of the fixture that was applied last, by the
+    /// application, a tool, or a script. A fixture that failed does not count.
+    pub fn applied_fixture(&self) -> Option<&str>;
+
+    /// Apply a named fixture to the current app instance.
+    ///
+    /// An unknown name is an error that lists the registered names. When the
+    /// fixture fails, what it did stays.
+    pub fn apply_fixture(&mut self, name: &str) -> crate::error::Result<()>;
+
+    /// Type-check a named Luau source against the finalized app API.
+    pub fn check_script(
+        &mut self,
+        source_name: &str,
+        source: &str,
+    ) -> crate::error::Result<ScriptCheckResult>;
+
+    /// Return registered fixture metadata in stable name order.
+    pub fn fixture_infos(&self) -> Vec<FixtureInfo>;
+
+    /// Return the rendered Luau definition file for a ready app.
+    pub fn script_api(&self) -> crate::error::Result<&str>;
+
+    /// Return the in-memory script evaluation journal.
+    ///
+    /// The journal retains the most recent entries up to the configured limit.
+    /// Entry ids are monotonic and never reused, so a first id greater than
+    /// one indicates that older entries were evicted or cleared.
+    pub fn script_journal(&self) -> &[ScriptJournalEntry];
 }
 
 impl Canopy {
@@ -6260,6 +6266,40 @@ pub mod style {
 
             /// Build the shared rule set for this palette.
             pub fn style_map(&self) -> StyleMap;
+        }
+
+        /// The stock themes, by name.
+        ///
+        /// An application can also set a palette of its own, which has no name here.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum Theme {
+            /// The palette of [`default_dark`].
+            DefaultDark,
+            /// The palette of [`dracula`].
+            Dracula,
+            /// The palette of [`gruvbox_dark`].
+            GruvboxDark,
+            /// The palette of [`solarized_dark`].
+            SolarizedDark,
+            /// The palette of [`solarized_light`].
+            SolarizedLight,
+        }
+
+        impl Theme {
+            /// Return the palette of the theme.
+            pub fn palette(self) -> Palette;
+        }
+
+        impl<E> CommandType for Theme where E: crate::commands::ScriptEnum {}
+
+        impl<E> FromArgValue for Theme where E: crate::commands::ScriptEnum {}
+
+        impl<E> ToArgValue for Theme where E: crate::commands::ScriptEnum {}
+
+        impl crate::commands::ScriptEnum for Theme {
+            const ALL: &'static [Self] = _;
+            const TYPE_NAME: &'static str = Theme;
+            const VARIANTS: &'static [Variant] = _;
         }
 
         /// The default theme: a neutral near-black ground, grey chrome, and a single

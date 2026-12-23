@@ -3,7 +3,7 @@
 use std::{
     process,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc,
         atomic::{AtomicU64, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
@@ -166,8 +166,9 @@ pub struct ExecutionMetadata {
     pub screen: Option<ScreenSize>,
     /// The application's declared domain reset contract.
     pub reset: ResetPolicy,
-    /// Fixture applied before this evaluation, if any. A fixture resets the
-    /// domain state it covers, whatever the reset policy.
+    /// Fixture applied before this evaluation, if any, by a request or by a
+    /// script. A fixture resets the domain state it covers, whatever the reset
+    /// policy. Absent also when live metadata could not be observed.
     pub fixture: Option<String>,
     /// Generated API identity, absent only when preparation could not obtain
     /// it.
@@ -205,15 +206,13 @@ impl ExecutionMetadata {
     }
 }
 
-/// Shared identity and fixture state for one live listener or direct session.
+/// Shared identity of one live listener or direct session.
 #[derive(Clone, Debug)]
 pub struct LiveContext {
     /// Application declaration, shared across requests.
     app: AppMetadata,
     /// Session identity retained across client reconnects.
     instance_id: String,
-    /// The fixture this live session applied last, if any.
-    fixture: Arc<Mutex<Option<String>>>,
 }
 
 impl LiveContext {
@@ -222,13 +221,7 @@ impl LiveContext {
         Self {
             app,
             instance_id: instance_id(),
-            fixture: Arc::default(),
         }
-    }
-
-    /// Record a successful explicit domain fixture application.
-    pub(crate) fn fixture_applied(&self, name: &str) {
-        *self.fixture.lock().unwrap_or_else(PoisonError::into_inner) = Some(name.to_owned());
     }
 
     /// Metadata available even if the live application cannot be reached.
@@ -240,19 +233,16 @@ impl LiveContext {
             screen: None,
             // A live application's domain state outlives any one evaluation.
             reset: ResetPolicy::External,
-            fixture: self
-                .fixture
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone(),
+            fixture: None,
             api_digest: None,
         }
     }
 
-    /// Observe live identity and screen without preparing or mutating a
-    /// frame.
+    /// Observe live identity, screen, and fixture without preparing or
+    /// mutating a frame.
     pub(crate) fn metadata(&self, canopy: &Canopy) -> CanopyResult<ExecutionMetadata> {
         let mut metadata = self.unavailable_metadata();
+        metadata.fixture = canopy.applied_fixture().map(str::to_owned);
         if let Some(snapshot) = canopy.snapshot() {
             metadata.screen = Some(snapshot.size().into());
         }

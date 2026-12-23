@@ -33,6 +33,8 @@ mod run_script;
 mod script;
 /// Screens that scripts record for a gallery.
 mod shot_script;
+/// State of the application that scripts set, read, and seed.
+mod state_script;
 /// Callback completion and deferred teardown integration tests.
 mod teardown;
 /// Tree traversal and hit-testing integration tests.

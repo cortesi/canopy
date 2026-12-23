@@ -325,8 +325,9 @@ pub struct ExecutionMetadata {
     pub screen: Option<ScreenSize>,
     /// The application's declared domain reset contract.
     pub reset: ResetPolicy,
-    /// Fixture applied before this evaluation, if any. A fixture resets the
-    /// domain state it covers, whatever the reset policy.
+    /// Fixture applied before this evaluation, if any, by a request or by a
+    /// script. A fixture resets the domain state it covers, whatever the reset
+    /// policy. Absent also when live metadata could not be observed.
     pub fixture: Option<String>,
     /// Generated API identity, absent only when preparation could not obtain
     /// it.

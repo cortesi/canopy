@@ -23,9 +23,6 @@ mod table;
 pub use intent::{Intent, IntentCatalog, IntentName, IntentSpec, NavIntent};
 pub use table::KeyTable;
 
-/// Default mode name.
-const DEFAULT_MODE: &str = "";
-
 /// Path of a global binding that names none. It is anchored at both ends and
 /// matches every route, whatever the root widget is called.
 const GLOBAL_PATH: &str = "/**/";
@@ -1279,9 +1276,9 @@ impl InputMap {
         }
     }
 
-    /// Return the newest active mode.
-    pub fn mode(&self) -> &str {
-        self.mode_stack.newest().unwrap_or(DEFAULT_MODE)
+    /// Return the newest active mode, or `None` when no mode is active.
+    pub fn mode(&self) -> Option<&str> {
+        self.mode_stack.newest()
     }
 
     /// Return the menu that waits for its key.

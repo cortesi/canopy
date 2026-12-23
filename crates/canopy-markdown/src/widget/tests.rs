@@ -1203,7 +1203,7 @@ fn y_opens_a_copy_menu_of_what_the_reader_can_copy() {
 
     // With nothing selected, the menu offers the whole source alone.
     harness.key('y').unwrap();
-    assert_eq!(harness.canopy.mode(), "copy");
+    assert_eq!(harness.canopy.mode(), Some("copy"));
     assert_eq!(copy_menu(&harness), ["s"]);
     harness.key('s').unwrap();
     settle(&mut harness, &manual);
@@ -1221,7 +1221,7 @@ fn y_opens_a_copy_menu_of_what_the_reader_can_copy() {
         block.starts_with("first") && !block.contains("second"),
         "{copied:?}"
     );
-    assert_eq!(harness.canopy.mode(), "", "a key closes the menu");
+    assert_eq!(harness.canopy.mode(), None, "a key closes the menu");
 }
 
 #[test]
@@ -1238,7 +1238,7 @@ fn y_over_an_inspector_opens_its_copy_menu() {
     // The menu adds all to the reader's keys, which the inspector's modal
     // admits. With no selection, this and all both take the whole content.
     harness.key('y').unwrap();
-    assert_eq!(harness.canopy.mode(), "copy");
+    assert_eq!(harness.canopy.mode(), Some("copy"));
     assert_eq!(copy_menu(&harness), ["a", "s", "t"]);
     harness.key('a').unwrap();
     service(&mut harness);

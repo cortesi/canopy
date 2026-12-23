@@ -87,7 +87,8 @@ becomes an underline.
 Add looks for a theme with `Setup::cursor_looks`. The rules apply over the
 built-in looks now and after every theme switch. `Canopy::set_cursor_look`
 and Luau `canopy.set_cursor_look(role, look)` replace parts of a look in every
-theme.
+theme. Luau `canopy.cursor_look(role)` returns the look of a role in the current
+theme. A role without a look of its own has that of its parent role.
 
 ## Motion
 
@@ -158,7 +159,9 @@ uses `effects::modal_dim`, a transition to `effects::MODAL_DIM`.
 `gruvbox_dark`, `solarized_dark`, and `solarized_light`. Each returns a
 `Palette` of role colours, such as `fg`, `accent`, `panel_bg`, and the named
 `green` and `red`. `Palette::style_map` builds the rule set every built-in
-theme shares.
+theme shares. The `Theme` enum names the same themes: `Theme::ALL` lists them for
+a choice of themes, `Theme::palette` returns the palette of one, and Luau
+`canopy.set_theme("dracula")` switches to one.
 
 Style application and widget-crate paths from the palette rather than from
 colour constants. An application passes a function of the palette to

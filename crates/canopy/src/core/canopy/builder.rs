@@ -198,7 +198,7 @@ mod tests {
         let mut canopy = CanopyBuilder::new()
             .assemble(move |canopy| {
                 assert!(canopy.script.host.is_finalized());
-                assert_eq!(canopy.mode(), "last");
+                assert_eq!(canopy.mode(), Some("last"));
                 assert!(canopy.snapshot().is_none());
                 assemble_first.borrow_mut().push("assemble first");
                 Ok(())
@@ -242,7 +242,7 @@ mod tests {
         assert_eq!(journal[2].origin.to_string(), "build:last");
         canopy.set_screen_size(Size::new(10, 3))?;
         canopy.turn(TurnInput::Prepare)?;
-        assert_eq!(canopy.mode(), "startup");
+        assert_eq!(canopy.mode(), Some("startup"));
         Ok(())
     }
 
@@ -351,11 +351,11 @@ mod tests {
         let mut canopy = CanopyBuilder::new()
             .project_script_root(directory.path().to_owned(), ScriptTrust::TrustedLocal)
             .build()?;
-        assert_eq!(canopy.mode(), "");
+        assert_eq!(canopy.mode(), None);
         assert!(canopy.snapshot().is_none());
         canopy.set_screen_size(Size::new(10, 3))?;
         canopy.turn(TurnInput::Prepare)?;
-        assert_eq!(canopy.mode(), "trusted");
+        assert_eq!(canopy.mode(), Some("trusted"));
         Ok(())
     }
 }

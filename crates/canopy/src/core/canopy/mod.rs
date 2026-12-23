@@ -579,9 +579,8 @@ impl Canopy {
         self.release_removed_bindings(removed)
     }
 
-    /// Return the newest active mode, or the empty string for the default
-    /// mode.
-    pub fn mode(&self) -> &str {
+    /// Return the newest active mode, or `None` when no mode is active.
+    pub fn mode(&self) -> Option<&str> {
         self.core.input_map.mode()
     }
 
@@ -756,7 +755,7 @@ impl Canopy {
     /// Build a diagnostic dump with tree, focus, and binding details.
     pub(crate) fn diagnostic_dump(&self, target: NodeId) -> String {
         let mut out = String::new();
-        let mode = self.core.input_map.mode();
+        let mode = self.core.input_map.mode().unwrap_or("(none)");
         let target = if self.core.nodes.contains_key(target) {
             target
         } else {

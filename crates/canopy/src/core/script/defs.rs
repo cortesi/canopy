@@ -15,6 +15,7 @@ use crate::{
     error::Result,
     input::{BindingPhase, RouteTraceEntry},
     script::FixtureInfo,
+    style::themes::Theme,
     tree::NodeIdentity,
 };
 
@@ -216,6 +217,7 @@ fn register_records(registry: &mut DeclRegistry<'_>) {
     records::NotifyOptions::luau_decls(registry);
     records::ScriptJournalEntry::luau_decls(registry);
     records::ShotOptions::luau_decls(registry);
+    Theme::luau_decls(registry);
 }
 
 /// Return the fields that select application bindings.

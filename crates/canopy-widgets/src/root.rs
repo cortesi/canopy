@@ -1050,12 +1050,12 @@ mod tests {
         ))?;
         canopy.eval_script("canopy.send_click({ x = 1, y = 1 })")?;
         canopy.render(&mut backend)?;
-        assert_eq!(canopy.mode(), "");
+        assert_eq!(canopy.mode(), None);
         assert_eq!(APP_EVENTS.with(LocalCell::get), 0);
 
         send_key(&mut canopy, "ctrl-g")?;
         send_key(&mut canopy, "x")?;
-        assert_eq!(canopy.mode(), "leaked");
+        assert_eq!(canopy.mode(), Some("leaked"));
         send_key(&mut canopy, "Q")?;
         assert_eq!(APP_EVENTS.with(LocalCell::get), 1);
         Ok(())
@@ -1286,7 +1286,7 @@ mod tests {
 
             canopy.send_key("x")
             canopy.prepare()
-            canopy.assert(canopy.mode() == "", "any key should end the mode")
+            canopy.assert(canopy.mode() == nil, "any key should end the mode")
             canopy.assert(
                 not canopy.shows("Equal widths"),
                 "the panel should hide when the mode ends"
@@ -1336,7 +1336,7 @@ mod tests {
 
             canopy.send_key("x")
             canopy.prepare()
-            canopy.assert(canopy.mode() == "", "any other key ends the mode")
+            canopy.assert(canopy.mode() == nil, "any other key ends the mode")
             canopy.send_key("p")
             canopy.prepare()
             canopy.assert(canopy.shows("Action a"), "the panel opens again at its top")
@@ -1461,7 +1461,7 @@ mod tests {
             canopy.send_key("o")
             canopy.assert(canopy.mode() == "order", "a menu inside a menu should open its mode")
             canopy.send_key("n")
-            canopy.assert(canopy.mode() == "", "the last key should end the menus")
+            canopy.assert(canopy.mode() == nil, "the last key should end the menus")
 
             local menu = nil
             for _, binding in canopy.bindings() do

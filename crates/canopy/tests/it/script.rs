@@ -1220,11 +1220,11 @@ mod tests {
             canopy.leave_mode("palette")
             canopy.assert(canopy.mode() == "insert", "leaving works from any position, and twice")
             canopy.leave_mode("insert")
-            canopy.assert(canopy.mode() == "", "leaving the last mode returns to the default")
+            canopy.assert(canopy.mode() == nil, "leaving the last mode returns to the default")
         "#,
         )?;
 
-        assert_eq!(harness.canopy.mode(), "");
+        assert_eq!(harness.canopy.mode(), None);
         Ok(())
     }
 
