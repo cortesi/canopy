@@ -58,6 +58,7 @@ fn every_demo_has_the_same_view_selector_and_restores_focus() -> Result<()> {
             file: root.join("README.md"),
         },
         Demo::Big,
+        Demo::Blocks,
         Demo::Char,
         Demo::Chart,
         Demo::Cursor,
