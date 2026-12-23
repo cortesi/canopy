@@ -15,7 +15,7 @@ use canopy::{
     tree::FocusScope,
 };
 
-use crate::{border::BoxGlyphs, rows::is_primary_click, text::columns_from};
+use crate::{border::BoxGlyphs, rows::is_primary_click};
 
 /// Columns left blank between tab labels.
 const TAB_GAP: u32 = 1;
@@ -239,11 +239,8 @@ impl Bar {
             return Ok(());
         }
         let line = Line::new(bar.tl.x + x, bar.tl.y + row, width.min(bar.w - x));
-        rndr.text(
-            style,
-            line,
-            &columns_from(text, cut as usize, line.w as usize),
-        )
+        let (shown, _) = text::slice_by_columns(text, cut as usize, line.w as usize);
+        rndr.text(style, line, &shown)
     }
 
     /// Return the tab that a left press on the bar of `labels` lands on, if

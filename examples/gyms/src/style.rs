@@ -557,7 +557,7 @@ fn put_styled(
         return Ok(());
     };
     let (shown, _) = text::slice_by_columns(content, hidden, line.w as usize);
-    rndr.text(style, line, shown)
+    rndr.text(style, line, &shown)
 }
 
 /// Paint a value in the default style when its rule sets it, muted otherwise.
@@ -999,4 +999,34 @@ pub fn binding_setup(builder: CanopyBuilder) -> CanopyBuilder {
             Ok(())
         })
         .script("style", DEFAULT_BINDINGS)
+}
+
+#[cfg(test)]
+mod tests {
+    use canopy::testing::harness::Harness;
+
+    use super::*;
+
+    /// Paints a text in a view that starts one column into it.
+    struct Scrolled;
+
+    impl Widget for Scrolled {
+        fn render(&mut self, rndr: &mut Render, _ctx: &dyn ViewContext) -> Result<()> {
+            let place = Placement {
+                visible: Rect::new(1, 0, 6, 1),
+                origin: Point { x: 0, y: 0 },
+                path_width: 0,
+            };
+            put_styled(rndr, place, "", 0, 0, "界ab")
+        }
+    }
+
+    #[test]
+    fn a_wide_character_cut_by_the_view_leaves_the_text_in_its_column() -> Result<()> {
+        // Regression: the text after the character moved one column left.
+        let mut harness = Harness::builder(Scrolled).size(6, 1).build()?;
+        harness.render()?;
+        assert_eq!(harness.tbuf().lines(), [" ab   "]);
+        Ok(())
+    }
 }

@@ -695,7 +695,7 @@ impl Widget for FontLabel {
             return Ok(());
         }
         let line = Line::new(origin.x.saturating_add(offset), origin.y, out_width as u32);
-        rndr.text("font/label", line, out)?;
+        rndr.text("font/label", line, &out)?;
         Ok(())
     }
 

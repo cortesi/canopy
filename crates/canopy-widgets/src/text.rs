@@ -1,4 +1,4 @@
-use std::{borrow::Cow, cell::RefCell};
+use std::cell::RefCell;
 
 use canopy::{
     ViewContext, Widget,
@@ -198,25 +198,6 @@ impl Text {
     }
 }
 
-/// Return what a view of `width` columns that starts at column `start` shows
-/// of `line`.
-///
-/// A wide character that the start cuts leaves its visible column blank, so
-/// the text after it keeps its column.
-pub fn columns_from(line: &str, start: usize, width: usize) -> Cow<'_, str> {
-    let (shown, _) = text::slice_by_columns(line, start, width);
-    if shown.is_empty() {
-        return Cow::Borrowed(shown);
-    }
-    let before = shown.as_ptr() as usize - line.as_ptr() as usize;
-    let cut = (text::width(&line[..before]) as usize).saturating_sub(start);
-    if cut == 0 {
-        return Cow::Borrowed(shown);
-    }
-    let (shown, _) = text::slice_by_columns(shown, 0, width.saturating_sub(cut));
-    Cow::Owned(format!("{}{shown}", " ".repeat(cut)))
-}
-
 /// Cached wrapped lines for a specific width.
 struct WrapCache {
     /// Width used for wrapping.
@@ -246,7 +227,7 @@ impl Widget for Text {
             let lines = cache.lines.iter().skip(view_rect.tl.y as usize);
             for (row, line) in view.view_rect_local().rows().zip(lines) {
                 let start_col = view_rect.tl.x as usize;
-                let shown = columns_from(line, start_col, view_rect.w as usize);
+                let (shown, _) = text::slice_by_columns(line, start_col, view_rect.w as usize);
                 rndr.text(style, row, &shown)?;
             }
             Ok(())

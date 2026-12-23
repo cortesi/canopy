@@ -1,4 +1,4 @@
-use std::borrow::{Borrow, Cow};
+use std::borrow::Borrow;
 
 use super::termbuf::{MotionStyle, TermBuf};
 use crate::{
@@ -411,19 +411,6 @@ impl<'a> Render<'a> {
 
         let skip_amount = intersection.tl.x.saturating_sub(l.tl.x) as usize;
         let (out, _) = text::slice_by_columns(txt, skip_amount, intersection.w as usize);
-        // A wide character that the clip's left edge cuts is dropped, and its
-        // visible cell stays blank, so the text after it keeps its column.
-        let lead = if out.is_empty() {
-            0
-        } else {
-            let start = out.as_ptr() as usize - txt.as_ptr() as usize;
-            text::width(&txt[..start]) as usize - skip_amount
-        };
-        let out: Cow<'_, str> = if lead == 0 {
-            Cow::Borrowed(out)
-        } else {
-            Cow::Owned(format!("{}{out}", " ".repeat(lead)))
-        };
         let adjusted_line = geom::Line {
             tl: intersection.tl.translate(self.origin.x, self.origin.y),
             w: intersection.w,

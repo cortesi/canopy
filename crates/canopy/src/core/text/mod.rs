@@ -77,55 +77,56 @@ pub fn grapheme_indices(s: &str) -> impl Iterator<Item = (usize, &str)> {
     graphemes(s).map(move |grapheme| (grapheme.as_ptr() as usize - s.as_ptr() as usize, grapheme))
 }
 
-/// Slice a string by display columns, returning the substring and its width.
-pub fn slice_by_columns(s: &str, start: usize, max: usize) -> (&str, usize) {
-    if max == 0 || s.is_empty() {
-        return ("", 0);
+/// Return what a window of `max` display columns shows of `s`, from column
+/// `start` on, and the columns that it takes.
+///
+/// A wide character that the start of the window cuts leaves its visible
+/// column blank, so the text after it keeps its column. One that the end of
+/// the window cuts is left out, so the result can be a column narrower than
+/// the window.
+pub fn slice_by_columns(s: &str, start: usize, max: usize) -> (Cow<'_, str>, usize) {
+    let (blank, shown, width) = window(s, start, max);
+    if blank == 0 {
+        return (Cow::Borrowed(shown), width);
     }
+    let shown = format!("{:blank$}{shown}", "");
+    (Cow::Owned(shown), blank + width)
+}
+
+/// Return the characters that lie whole in a window of `max` display columns
+/// of `s` from column `start` on, and their width. Before them comes the
+/// number of blank columns that a wide character cut by the start leaves in
+/// the window.
+fn window(s: &str, start: usize, max: usize) -> (usize, &str, usize) {
     if printable_ascii(s) {
         let start = start.min(s.len());
         let end = start.saturating_add(max).min(s.len());
-        return (&s[start..end], end - start);
+        return (0, &s[start..end], end - start);
     }
 
-    let mut col = 0usize;
-    let mut out_cols = 0usize;
-    let mut started = false;
-    let mut start_byte = 0usize;
-    let mut end_byte = 0usize;
-
-    for (idx, grapheme) in grapheme_indices(s) {
-        let g_width = grapheme_width(grapheme);
-
-        if !started {
-            // A grapheme that ends at or before the start column, or straddles
-            // it, is skipped.
-            if col < start || col + g_width <= start {
-                col += g_width;
-                continue;
-            }
-            started = true;
-            start_byte = idx;
-            end_byte = idx;
-        }
-
-        if out_cols + g_width > max {
+    let mut graphemes = grapheme_indices(s).peekable();
+    let mut column = 0;
+    // A grapheme that ends at or before the start column is out of the
+    // window, and so is one that straddles it.
+    while let Some((_, grapheme)) = graphemes.peek() {
+        let end = column + grapheme_width(grapheme);
+        if column >= start && end > start {
             break;
         }
-        out_cols += g_width;
-        end_byte = idx + grapheme.len();
-
-        col += g_width;
-        if out_cols >= max {
+        column = end;
+        graphemes.next();
+    }
+    let blank = column.saturating_sub(start).min(max);
+    let first = graphemes.peek().map_or(s.len(), |(at, _)| *at);
+    let (mut last, mut width) = (first, 0);
+    for (at, grapheme) in graphemes {
+        let next = width + grapheme_width(grapheme);
+        if blank + width == max || blank + next > max {
             break;
         }
+        (last, width) = (at + grapheme.len(), next);
     }
-
-    if !started {
-        return ("", 0);
-    }
-
-    (&s[start_byte..end_byte], out_cols)
+    (blank, &s[first..last], width)
 }
 
 /// Return the display width of a grapheme cluster, capped at terminal cell
@@ -258,7 +259,7 @@ pub fn split_start(s: &str, budget: usize) -> (&'static str, &str) {
     // A tail that would start inside a wide grapheme drops it, so the result
     // can be one column narrower than the budget, never wider.
     let tail = budget - cells(marker);
-    (marker, slice_by_columns(s, width - tail, tail).0)
+    (marker, window(s, width - tail, tail).1)
 }
 
 /// Shorten `s` to `budget` display columns, marking a dropped head.
@@ -292,7 +293,7 @@ pub fn split_end(s: &str, budget: usize) -> (&str, &'static str) {
         _ => END_MARKER,
     };
     let head = budget - cells(marker);
-    (slice_by_columns(s, 0, head).0, marker)
+    (window(s, 0, head).1, marker)
 }
 
 /// Shorten `s` to `budget` display columns, marking a dropped tail.
@@ -467,7 +468,7 @@ fn mark_cut(line: &str, width: usize) -> String {
     if width < mark {
         return ELLIPSIS.to_owned();
     }
-    let (head, _) = slice_by_columns(line, 0, width - mark);
+    let (_, head, _) = window(line, 0, width - mark);
     format!("{head}{END_MARKER}")
 }
 
@@ -531,35 +532,40 @@ mod tests {
     }
 
     #[test]
-    fn slice_by_columns_handles_wide_chars() {
-        let s = "a界b";
-        let (out, width) = slice_by_columns(s, 0, 3);
-        assert_eq!(out, "a界");
-        assert_eq!(width, cells(out));
-
-        let (out, width) = slice_by_columns(s, 1, 2);
-        assert_eq!(out, "界");
-        assert_eq!(width, cells(out));
-
-        let (out, width) = slice_by_columns(s, 3, 2);
-        assert_eq!(out, "b");
-        assert_eq!(width, cells(out));
-    }
-
-    #[test]
-    fn slice_by_columns_handles_zwj_sequences() {
-        let s = "A👩‍💻B";
-        let (out, width) = slice_by_columns(s, 0, 3);
-        assert_eq!(out, "A👩‍💻");
-        assert_eq!(width, 3);
-
-        let (out, width) = slice_by_columns(s, 1, 2);
-        assert_eq!(out, "👩‍💻");
-        assert_eq!(width, 2);
-
-        let (out, width) = slice_by_columns(s, 2, 2);
-        assert_eq!(out, "B");
-        assert_eq!(width, 1);
+    fn a_slice_shows_the_columns_of_its_window() {
+        for (text, start, max, shown) in [
+            ("abcdef", 2, 3, "cde"),
+            ("abc", 5, 3, ""),
+            ("abc", 1, 0, ""),
+            ("", 0, 3, ""),
+            ("a界b", 0, 3, "a界"),
+            ("a界b", 1, 2, "界"),
+            ("a界b", 3, 2, "b"),
+            // The end cuts the wide character, which goes.
+            ("a界b", 0, 2, "a"),
+            // The start cuts it, and its visible column is blank.
+            ("a界b", 2, 1, " "),
+            ("a界b", 2, 2, " b"),
+            ("a界", 2, 4, " "),
+            ("界界x", 1, 2, " "),
+            ("界界x", 1, 3, " 界"),
+            ("界", 1, 0, ""),
+            ("界", 2, 4, ""),
+            // One grapheme of several characters is one unit.
+            ("A👩\u{200d}💻B", 0, 3, "A👩\u{200d}💻"),
+            ("A👩\u{200d}💻B", 1, 2, "👩\u{200d}💻"),
+            ("A👩\u{200d}💻B", 2, 2, " B"),
+            // A combining mark stays with its character.
+            ("e\u{301}xy", 0, 1, "e\u{301}"),
+            ("e\u{301}xy", 1, 1, "x"),
+        ] {
+            let expected = (Cow::Borrowed(shown), cells(shown));
+            assert_eq!(
+                slice_by_columns(text, start, max),
+                expected,
+                "{text:?} {start} {max}"
+            );
+        }
     }
 
     #[test]

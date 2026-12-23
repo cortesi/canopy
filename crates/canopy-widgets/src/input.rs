@@ -15,10 +15,7 @@ use canopy::{
     text,
 };
 
-use crate::{
-    text::columns_from,
-    text_buffer::{TextBuffer, TextPosition, single_line},
-};
+use crate::text_buffer::{TextBuffer, TextPosition, single_line};
 
 /// What one key does in a field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +95,8 @@ impl InputBuffer {
             return String::new();
         }
         let expanded = text::expand_tabs(&self.value, TAB_STOP);
-        columns_from(&expanded, self.scroll, self.view_width).into_owned()
+        let (shown, _) = text::slice_by_columns(&expanded, self.scroll, self.view_width);
+        shown.into_owned()
     }
 
     /// Insert text at the cursor position, as [`paste_line`] gives it.

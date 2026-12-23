@@ -461,7 +461,7 @@ impl TermBuf {
         let mut col = 0usize;
         let mut x = isec.tl.x;
 
-        for grapheme in text::graphemes(out) {
+        for grapheme in text::graphemes(&out) {
             let width = text::grapheme_width(grapheme);
             if width == 0 {
                 continue;
