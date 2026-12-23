@@ -23,12 +23,10 @@ pub struct Image<'a> {
 impl<'a> Image<'a> {
     /// View `data` as an image of `width` by `height` RGBA8 pixels.
     pub fn new(data: &'a [u8], width: usize, height: usize) -> Result<Self, RasterError> {
-        let needed = width * height * 4;
-        if data.len() < needed {
-            return Err(RasterError::Length {
-                needed,
-                actual: data.len(),
-            });
+        let needed = width * height;
+        let actual = data.len() / 4;
+        if actual < needed {
+            return Err(RasterError::Length { needed, actual });
         }
         Ok(Self {
             data,
@@ -300,6 +298,18 @@ mod tests {
                 value
             );
         }
+    }
+
+    #[test]
+    fn regression_a_short_image_counts_its_pixels() {
+        let error = Image::new(&[0; 15], 2, 2).expect_err("a byte is missing");
+        assert_eq!(
+            error,
+            RasterError::Length {
+                needed: 4,
+                actual: 3,
+            }
+        );
     }
 
     #[test]
