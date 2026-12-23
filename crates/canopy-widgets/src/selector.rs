@@ -1,6 +1,6 @@
 //! Selector widget for choosing one value from a visible list.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use canopy::{
     Context, EventOutcome, Register, Setup, ViewContext, Widget,
@@ -44,9 +44,10 @@ canopy.keymap({
 /// left button on it, so no mouse binding acts on the click again. A host that
 /// acts on a choice sets [`Selector::with_on_choose`].
 ///
-/// Navigation scrolls the selected row into view after layout. A label too wide
-/// for the view is cut. A host that changes its item set calls
-/// [`Selector::set_items`], which reinstalls both the items and the choice.
+/// Navigation scrolls the selected row into view after layout, and the row
+/// stays in view when the view gets shorter. A label too wide for the view is
+/// cut. A host that changes its item set calls [`Selector::set_items`], which
+/// reinstalls both the items and the choice.
 ///
 /// `selector.default_bindings()` binds Enter and Space to the choice, and
 /// `nav.default_bindings()` binds the keys that move the selection.
@@ -321,6 +322,15 @@ where
         self.rows.anchor(content)
     }
 
+    fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
+        ctx.observe_layout(ctx.node_id())
+    }
+
+    fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {
+        self.rows.keep_in_view(ctx);
+        Ok(None)
+    }
+
     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
         true
     }
@@ -515,6 +525,23 @@ mod tests {
             assert_eq!(host.chosen.len(), 2, "a new callback replaces the old one");
             assert_eq!(host.replaced, ["Option 3"], "no items, no event");
         });
+        Ok(())
+    }
+
+    #[test]
+    fn a_selector_that_gets_shorter_shows_its_selection() -> Result<()> {
+        let items = (0..9).map(|item| format!("item {item}")).collect();
+        let mut harness = Harness::builder(Selector::<String>::new(items))
+            .size(12, 6)
+            .build()?;
+        harness.render()?;
+        harness.with_root_widget_context(|selector: &mut Selector<String>, ctx| {
+            selector.select_by(ctx, 5)
+        })?;
+        harness.render()?;
+        harness.canopy.set_screen_size(Size::new(12, 3))?;
+        harness.render()?;
+        assert!(harness.tbuf().contains_text("item 5"));
         Ok(())
     }
 

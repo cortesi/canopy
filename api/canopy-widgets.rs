@@ -3209,7 +3209,8 @@ impl PickerFilter {
     pub fn words(&self) -> &[String];
 }
 
-/// A list of items, scrolled by its own view.
+/// A list of items, scrolled by its own view. The selected item stays in view
+/// when the view gets shorter.
 ///
 /// The list shows the items its filter passes, one per row, trimmed to the
 /// width it is given. An item in a group shows indented under its group's
@@ -3974,9 +3975,10 @@ impl Widget for SearchProgress {}
 /// left button on it, so no mouse binding acts on the click again. A host that
 /// acts on a choice sets [`Selector::with_on_choose`].
 ///
-/// Navigation scrolls the selected row into view after layout. A label too wide
-/// for the view is cut. A host that changes its item set calls
-/// [`Selector::set_items`], which reinstalls both the items and the choice.
+/// Navigation scrolls the selected row into view after layout, and the row
+/// stays in view when the view gets shorter. A label too wide for the view is
+/// cut. A host that changes its item set calls [`Selector::set_items`], which
+/// reinstalls both the items and the choice.
 ///
 /// `selector.default_bindings()` binds Enter and Space to the choice, and
 /// `nav.default_bindings()` binds the keys that move the selection.
@@ -6746,17 +6748,23 @@ pub mod rows {
     //! the selection on the same row. A row without a key is a heading, and the
     //! cursor passes over it.
     //!
-    //! A widget that holds rows must do two things:
+    //! A widget that holds rows must do three things:
     //!
     //! - return [`Rows::anchor`] from [`Widget::reveal_anchor`]. Without it, a move
     //!   of the cursor does not scroll the view.
     //! - return [`Rows::height`] from [`Widget::canvas`]. Without it, the view does
     //!   not scroll at all.
+    //! - observe its own layout, and call [`Rows::keep_in_view`] from
+    //!   [`Widget::poll`]. Without it, a view that gets shorter can lose the
+    //!   selection.
     //!
     //! [`Widget::reveal_anchor`]: canopy::Widget::reveal_anchor
     //! [`Widget::canvas`]: canopy::Widget::canvas
+    //! [`Widget::poll`]: canopy::Widget::poll
     //!
     //! ```
+    //! use std::time::Duration;
+    //!
     //! use canopy::{
     //!     Context, EventOutcome, ViewContext, Widget,
     //!     error::Result,
@@ -6796,6 +6804,15 @@ pub mod rows {
     //!
     //!     fn reveal_anchor(&self, content: Size) -> Option<Rect> {
     //!         self.rows.anchor(content)
+    //!     }
+    //!
+    //!     fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
+    //!         ctx.observe_layout(ctx.node_id())
+    //!     }
+    //!
+    //!     fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {
+    //!         self.rows.keep_in_view(ctx);
+    //!         Ok(None)
     //!     }
     //!
     //!     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
@@ -6902,6 +6919,16 @@ pub mod rows {
 
         /// Return whether no row can be selected. Headings alone are empty.
         pub const fn is_empty(&self) -> bool;
+
+        /// Keep the selection in view when the height of the view changed.
+        ///
+        /// A widget calls `Context::observe_layout` with its own node when it
+        /// mounts, and this from each poll. A selection that showed at the old
+        /// height shows at the new one, by the least scroll. A selection that the
+        /// user scrolled away from stays away. The first height shows the
+        /// selection, and so does one after a view that was hidden or had no
+        /// lines, because such a view keeps no scroll.
+        pub fn keep_in_view(&mut self, ctx: &mut dyn Context);
 
         /// Return the number of rows, headings included.
         pub const fn len(&self) -> usize;

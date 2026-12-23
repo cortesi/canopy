@@ -648,11 +648,12 @@ or else above it. A widget whose rows change their height with the width calls
 
 The widget returns `Rows::anchor` from `reveal_anchor()` and `Rows::height` from
 `canvas()`, and draws the rows that `visible` gives, which are those in view. It
-passes a navigation intent to `navigate`, which moves the cursor and reveals the
-selection. `press` selects the row under a click, and says whether the row was
-selected already. In a `PickerList`, a `Menu`, and the options panel, a click on
-the selected row does what Enter does. In a `Selector`, each click on a row
-chooses it.
+observes its own layout, and calls `Rows::keep_in_view` from its poll, so that a
+view that gets shorter keeps the selection that it showed. It passes a navigation
+intent to `navigate`, which moves the cursor and reveals the selection. `press`
+selects the row under a click, and says whether the row was selected already. In
+a `PickerList`, a `Menu`, and the options panel, a click on the selected row does
+what Enter does. In a `Selector`, each click on a row chooses it.
 
 ## Scrollbars
 

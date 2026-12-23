@@ -897,6 +897,19 @@ mod tests {
     }
 
     #[test]
+    fn a_popup_that_gets_shorter_shows_its_selection() -> Result<()> {
+        let items = ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"];
+        let mut harness = hosting(0, &items)?;
+        harness.key(KeyCode::Enter)?;
+        harness.key('G')?;
+        assert!(harness.screen().contains("a9"));
+        harness.canopy.set_screen_size(Size::new(16, 6))?;
+        harness.render()?;
+        assert!(harness.screen().contains("a9"), "{}", harness.screen());
+        Ok(())
+    }
+
+    #[test]
     fn a_long_list_opens_with_its_choice_in_view() -> Result<()> {
         let items = ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"];
         let mut harness = hosting(2, &items)?;

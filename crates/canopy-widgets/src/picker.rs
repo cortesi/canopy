@@ -13,7 +13,7 @@
 //! owner: the list keeps its filter and selection under it, and takes the
 //! keyboard back when the overlay closes.
 
-use std::{borrow::Cow, mem};
+use std::{borrow::Cow, mem, time::Duration};
 
 use canopy::{
     Context, EventOutcome, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
@@ -664,7 +664,8 @@ impl PickerFilter {
     }
 }
 
-/// A list of items, scrolled by its own view.
+/// A list of items, scrolled by its own view. The selected item stays in view
+/// when the view gets shorter.
 ///
 /// The list shows the items its filter passes, one per row, trimmed to the
 /// width it is given. An item in a group shows indented under its group's
@@ -1144,6 +1145,15 @@ where
 
     fn reveal_anchor(&self, content: Size) -> Option<Rect> {
         self.rows.anchor(content)
+    }
+
+    fn on_mount(&mut self, context: &mut dyn Context) -> Result<()> {
+        context.observe_layout(context.node_id())
+    }
+
+    fn poll(&mut self, context: &mut dyn Context) -> Result<Option<Duration>> {
+        self.rows.keep_in_view(context);
+        Ok(None)
     }
 
     fn semantics(&self, _context: &dyn ViewContext) -> Result<WidgetSemantics> {
@@ -3081,6 +3091,19 @@ mod tests {
             "a trimmed tail drops the end"
         );
         assert!(tail.tbuf().contains_text("…"), "a trimmed row is marked");
+        Ok(())
+    }
+
+    #[test]
+    fn a_list_that_gets_shorter_shows_its_selection() -> Result<()> {
+        let items: Vec<String> = (0..40).map(|row| format!("entry-{row:02}")).collect();
+        let borrowed: Vec<&str> = items.iter().map(String::as_str).collect();
+        let mut harness = picker(&borrowed, 40, 20)?;
+        on_list(&mut harness, |list, context| list.select_by(context, 12))?;
+        assert!(harness.tbuf().contains_text("entry-12"));
+        harness.canopy.set_screen_size(Size::new(40, 10))?;
+        harness.render()?;
+        assert!(harness.tbuf().contains_text("entry-12"));
         Ok(())
     }
 

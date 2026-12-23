@@ -11,17 +11,23 @@
 //! the selection on the same row. A row without a key is a heading, and the
 //! cursor passes over it.
 //!
-//! A widget that holds rows must do two things:
+//! A widget that holds rows must do three things:
 //!
 //! - return [`Rows::anchor`] from [`Widget::reveal_anchor`]. Without it, a move
 //!   of the cursor does not scroll the view.
 //! - return [`Rows::height`] from [`Widget::canvas`]. Without it, the view does
 //!   not scroll at all.
+//! - observe its own layout, and call [`Rows::keep_in_view`] from
+//!   [`Widget::poll`]. Without it, a view that gets shorter can lose the
+//!   selection.
 //!
 //! [`Widget::reveal_anchor`]: canopy::Widget::reveal_anchor
 //! [`Widget::canvas`]: canopy::Widget::canvas
+//! [`Widget::poll`]: canopy::Widget::poll
 //!
 //! ```
+//! use std::time::Duration;
+//!
 //! use canopy::{
 //!     Context, EventOutcome, ViewContext, Widget,
 //!     error::Result,
@@ -61,6 +67,15 @@
 //!
 //!     fn reveal_anchor(&self, content: Size) -> Option<Rect> {
 //!         self.rows.anchor(content)
+//!     }
+//!
+//!     fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
+//!         ctx.observe_layout(ctx.node_id())
+//!     }
+//!
+//!     fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {
+//!         self.rows.keep_in_view(ctx);
+//!         Ok(None)
 //!     }
 //!
 //!     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
@@ -195,6 +210,9 @@ pub struct Rows<K> {
     gap: u32,
     /// The selected row, which has a key.
     selected: Option<usize>,
+    /// Lines of the view when [`Rows::keep_in_view`] last saw it, or `None`
+    /// before that and while the view has none.
+    view_height: Option<u32>,
 }
 
 impl<K> Default for Rows<K> {
@@ -212,6 +230,7 @@ impl<K> Rows<K> {
             lines: Vec::new(),
             gap: 0,
             selected: None,
+            view_height: None,
         }
     }
 
@@ -443,6 +462,34 @@ impl<K> Rows<K> {
         ctx.reveal_anchor(RevealAlign::Nearest);
     }
 
+    /// Keep the selection in view when the height of the view changed.
+    ///
+    /// A widget calls `Context::observe_layout` with its own node when it
+    /// mounts, and this from each poll. A selection that showed at the old
+    /// height shows at the new one, by the least scroll. A selection that the
+    /// user scrolled away from stays away. The first height shows the
+    /// selection, and so does one after a view that was hidden or had no
+    /// lines, because such a view keeps no scroll.
+    pub fn keep_in_view(&mut self, ctx: &mut dyn Context) {
+        let view = ctx.view();
+        let height = Some(view.content_size().h).filter(|&height| height > 0);
+        let before = mem::replace(&mut self.view_height, height);
+        if height.is_none() || height == before {
+            return;
+        }
+        // A view that gets shorter keeps its top line. One that gets taller
+        // moves up at most as far as it grows, so it loses no row.
+        let showed = before.is_none_or(|before| {
+            let top = view.scroll.y;
+            self.selected
+                .and_then(|row| self.lines(row))
+                .is_some_and(|lines| lines.end > top && lines.start < top.saturating_add(before))
+        });
+        if showed {
+            self.reveal(ctx);
+        }
+    }
+
     /// Return the area for `Widget::reveal_anchor`, which passes `content`: the
     /// selected row, and the heading directly above it when `content` has room
     /// for both.
@@ -539,6 +586,8 @@ pub(crate) fn is_primary_click(event: mouse::MouseEvent) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use canopy::{
         CanopyBuilder, EventOutcome, ViewContext, Widget,
         error::Result,
@@ -574,6 +623,15 @@ mod tests {
 
         fn reveal_anchor(&self, content: Size) -> Option<Rect> {
             self.rows.anchor(content)
+        }
+
+        fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
+            ctx.observe_layout(ctx.node_id())
+        }
+
+        fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {
+            self.rows.keep_in_view(ctx);
+            Ok(None)
         }
 
         fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
@@ -1023,6 +1081,48 @@ mod tests {
         assert_eq!(first_column(&harness), "cd");
         assert!(!with_rows(&mut harness, |rows, ctx| rows.select_by(ctx, -1))?);
         assert_eq!(first_column(&harness), "ab");
+        Ok(())
+    }
+
+    /// Give the view of `harness` `height` lines, and render.
+    fn resize(harness: &mut Harness, height: u32) -> Result<()> {
+        harness.canopy.set_screen_size(Size::new(6, height + 1))?;
+        harness.render()
+    }
+
+    #[test]
+    fn a_view_of_a_new_height_keeps_the_selection_that_it_showed() -> Result<()> {
+        let mut harness = show(list(0, named(&["a", "b", "c", "d", "e", "f"])), 4)?;
+        with_rows(&mut harness, |rows, ctx| rows.select_by(ctx, 3))?;
+        assert_eq!(first_column(&harness), "abcd");
+        for (height, expected) in [(2, "cd"), (1, "d"), (3, "def"), (5, "bcdef")] {
+            resize(&mut harness, height)?;
+            assert_eq!(first_column(&harness), expected, "{height} lines");
+        }
+
+        // The user scrolls away from the selection, which stays away.
+        with_rows(&mut harness, |rows, ctx| rows.select_first(ctx))?;
+        resize(&mut harness, 3)?;
+        harness.with_root_widget_context(|_: &mut Names, ctx| {
+            ctx.scroll(ScrollOp::Bottom);
+            Ok(())
+        })?;
+        harness.render()?;
+        assert_eq!(first_column(&harness), "def");
+        resize(&mut harness, 2)?;
+        assert_eq!(first_column(&harness), "de");
+        Ok(())
+    }
+
+    #[test]
+    fn a_view_that_had_no_lines_shows_the_selection() -> Result<()> {
+        let mut rows = list(0, named(&["a", "b", "c", "d"]));
+        assert!(rows.select("d"));
+        let mut harness = show(rows, 2)?;
+        assert_eq!(first_column(&harness), "cd", "the first height");
+        resize(&mut harness, 0)?;
+        resize(&mut harness, 3)?;
+        assert_eq!(first_column(&harness), "bcd");
         Ok(())
     }
 }

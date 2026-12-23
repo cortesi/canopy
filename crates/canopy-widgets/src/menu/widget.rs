@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, time::Duration};
 
 use canopy::{
     Context, EventOutcome, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
@@ -636,6 +636,18 @@ impl Widget for MenuList {
         self.rows.anchor(content)
     }
 
+    fn on_mount(&mut self, context: &mut dyn Context) -> Result<()> {
+        context.observe_layout(context.node_id())
+    }
+
+    fn poll(&mut self, context: &mut dyn Context) -> Result<Option<Duration>> {
+        // A list without selection stays where the user scrolled it.
+        if self.selectable {
+            self.rows.keep_in_view(context);
+        }
+        Ok(None)
+    }
+
     fn accept_focus(&self, _context: &dyn ViewContext) -> bool {
         self.selectable
     }
@@ -702,6 +714,7 @@ mod tests {
         Context, NodeId, TypedId, ViewContext, Widget,
         commands::{CommandTarget, ToArgValue},
         error::{Error, Result},
+        geom::Size,
         input::{ModalSession, Opened, key::Key},
         runtime::WidgetSemantics,
         testing::harness::Harness,
@@ -1110,6 +1123,19 @@ mod tests {
         harness.key(Key::parse_spec("Home")?)?;
         assert_eq!(shown_rows(&harness, list).0, 0, "the list scrolls back");
         assert!(!harness.tbuf().contains_text("a note"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_menu_that_gets_shorter_shows_its_selection() -> Result<()> {
+        let keys: Vec<char> = ('a'..='z').collect();
+        let (mut harness, list) = hosting_keys(&keys)?;
+        press(&mut harness, &["End"])?;
+        harness.canopy.set_screen_size(Size::new(40, 8))?;
+        harness.render()?;
+        assert!(harness.tbuf().contains_text("a note"));
+        let (top, height) = shown_rows(&harness, list);
+        assert_eq!(top + height, 27, "the view ends at the last row");
         Ok(())
     }
 

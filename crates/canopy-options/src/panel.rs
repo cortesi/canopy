@@ -693,7 +693,7 @@ impl PanelBody {
     }
 
     /// Take the rows as they are now, and show the selected one, after an
-    /// action of the user or a change of the size of the view.
+    /// action of the user.
     fn settle(&mut self, context: &mut dyn Context) {
         self.sync();
         self.level().rows.reveal(context);
@@ -1552,12 +1552,12 @@ impl Widget for PanelBody {
     }
 
     fn on_mount(&mut self, context: &mut dyn Context) -> Result<()> {
-        // The poll shows the selection in a view of a new size.
         context.observe_layout(context.node_id())
     }
 
     fn poll(&mut self, context: &mut dyn Context) -> Result<Option<Duration>> {
-        self.settle(context);
+        self.sync();
+        self.level_mut().rows.keep_in_view(context);
         Ok(None)
     }
 
