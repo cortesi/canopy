@@ -121,7 +121,9 @@ command, or nil when the command returns nothing:
 - With `"focus"`, the search starts at the node that has the focus when the call
   runs, or at the root when nothing has the focus.
 - Without a target, the search starts at the script origin, as that of an owner
-  function does.
+  function does. A nil target is no target. `canopy.find_node` returns nil when
+  it finds no node, so assert its result before you pass it. Otherwise the search
+  can run the command on another node.
 
 A search takes the first owner in the subtree of its start, then the nearest
 ancestor that is one. It skips a hidden node and everything under it. A search
@@ -148,6 +150,10 @@ canopy.wait_for(function() return on_reader(command.markdown.ready()) end, 5000)
 The result of a command that declares `any`, such as `options.get`, is `unknown`
 to the typechecker. Give it a type before you read from it, as in
 `local state: any = canopy.run(command.markdown.state(), reader)`.
+
+A `boolean` result on the left of `and` makes the whole expression a
+`boolean | nil` to the typechecker, which `canopy.wait_for` does not take. Put the
+call last in the condition, or compare its result with `true`.
 
 `canopy.commands(target?)` takes the same targets, and reports what
 `canopy.run` would find for each command. Each record has an `availability`. It

@@ -42,6 +42,12 @@ mod tests {
             (self.lit > 0).then(|| format!("lit {}", self.lit))
         }
 
+        /// Return whether the lamp was lit.
+        #[command]
+        fn is_lit(&self) -> bool {
+            self.lit > 0
+        }
+
         /// Forget how often the lamp was lit.
         #[command]
         fn reset(&mut self) {
@@ -66,6 +72,13 @@ mod tests {
         #[command]
         fn leave(&self, ctx: &mut dyn Context) -> Result<i64> {
             ctx.detach(ctx.node_id())?;
+            Ok(self.lit)
+        }
+
+        /// Remove the lamp after the dispatch, and return how often it was lit.
+        #[command]
+        fn discard(&self, ctx: &mut dyn Context) -> Result<i64> {
+            ctx.remove_after_dispatch(ctx.node_id())?;
             Ok(self.lit)
         }
 
@@ -206,6 +219,8 @@ mod tests {
             "local lit: number = canopy.run(command.lamp.light(1), \"focus\")",
             "local lit: number = canopy.run(command.lamp.light(1))",
             "local lit: number = on(command.lamp.light(1))",
+            "local on: boolean = lamp ~= nil and canopy.run(command.lamp.is_lit())",
+            "local on: boolean = canopy.run(command.lamp.is_lit()) == true and lamp ~= nil",
             "local title: string? = canopy.run(command.lamp.title())",
             "local node: NodeId = on(command.lamp.node())",
             "local nothing: nil = canopy.run(command.lamp.reset())",
@@ -412,6 +427,22 @@ mod tests {
             "#,
         )?;
         assert_eq!(result, ArgValue::Int(3));
+        Ok(())
+    }
+
+    #[test]
+    fn a_node_that_its_command_removes_still_returns() -> Result<()> {
+        let mut harness = room(true)?;
+        let result = eval(
+            &mut harness,
+            r#"
+            canopy.run(command.lamp.light(3), first)
+            return canopy.run(command.lamp.discard(), first)
+            "#,
+        )?;
+        assert_eq!(result, ArgValue::Int(3));
+        let left = eval(&mut harness, "return #lamps")?;
+        assert_eq!(left, ArgValue::Int(1), "the lamp is gone");
         Ok(())
     }
 
