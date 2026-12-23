@@ -471,7 +471,7 @@ impl Markdown {
     pub fn set_view_type(&mut self, ctx: &mut dyn Context, view: ViewType) -> Result<()> {
         if !self.can_switch(ctx)? {
             return Err(invalid(
-                "Close the inspector or finish the drag before switching",
+                "Close the inspector or block editor, or finish the drag, before switching",
             ));
         }
         if view == ViewType::Rendered && self.options.source_only {
@@ -613,12 +613,14 @@ impl Markdown {
             CommandStatus::Enabled
         } else {
             CommandStatus::Disabled(
-                "View switching is unavailable during an inspector, drag, or partial preview"
+                "View switching is unavailable during an inspector, block edit, drag, or partial \
+                 preview"
                     .into(),
             )
         })
     }
-    /// Reject switches while a modal or any reader drag owns interaction.
+    /// Reject switches while an inspector, the block editor, or any reader
+    /// drag owns interaction.
     fn can_switch(&self, ctx: &dyn ViewContext) -> Result<bool> {
         Ok(self.inspector.is_none() && !self.slot.shows() && !self.drag_active(ctx)?)
     }
@@ -813,7 +815,7 @@ impl Markdown {
     /// cursor then marks the unit after it, or else the one before it. It
     /// does nothing where `edit_block` does nothing, or outside the block
     /// cursor, and shows the lock's notice as it does.
-    #[command(enabled = "block_status")]
+    #[command(enabled = "delete_status")]
     pub fn delete_block(&mut self, ctx: &mut dyn Context) -> Result<()> {
         slot::delete(self, ctx)
     }
@@ -821,7 +823,7 @@ impl Markdown {
     /// from the text before the edit, and close it once the edit's layout
     /// shows. A commit with no change records nothing. While the host locks
     /// blocks, it shows the lock's notice.
-    #[command]
+    #[command(enabled = "slot_status")]
     pub fn commit_block(&mut self, ctx: &mut dyn Context) -> Result<()> {
         slot::commit(self, ctx)
     }
@@ -829,14 +831,14 @@ impl Markdown {
     /// checkpoint. With such changes, ask first unless `confirmed`. While
     /// the host locks blocks, it shows the lock's notice.
     /// @param confirmed Whether to drop the changes without asking.
-    #[command]
+    #[command(enabled = "slot_status")]
     pub fn discard_block(&mut self, ctx: &mut dyn Context, confirmed: bool) -> Result<()> {
         slot::discard(self, ctx, confirmed)
     }
     /// Mark the block editor's text as kept: a later discard returns to it,
     /// and commits it when it differs from the text before the edit.
     /// Neither copy of the text changes until the editor closes.
-    #[command]
+    #[command(enabled = "slot_status")]
     pub fn checkpoint_block(&mut self, ctx: &mut dyn Context) -> Result<()> {
         slot::checkpoint(self, ctx)
     }
@@ -868,7 +870,7 @@ impl Markdown {
         self.slot.is_open()
     }
     /// Move focus to the open block editor.
-    #[command]
+    #[command(enabled = "slot_status")]
     pub fn focus_block(&mut self, ctx: &mut dyn Context) -> Result<()> {
         if let Some(slot) = self.slot.open() {
             ctx.set_focus(slot.editor)?;
@@ -1364,10 +1366,10 @@ impl Markdown {
         self.set_search(ctx, SearchQuery::literal(query), Keep::Nothing)
     }
     /// Show the built-in search field, retaining the current query.
-    #[command]
+    #[command(enabled = "start_search_status")]
     pub fn start_search(&mut self, ctx: &mut dyn Context) -> Result<()> {
-        // The block editor has a search of its own.
-        if self.slot.is_open() {
+        // The block editor and the inspector have searches of their own.
+        if self.slot.is_open() || self.inspector.is_some() {
             return Ok(());
         }
         self.shared.borrow_mut().follow = Follow::Paused;
@@ -1615,7 +1617,7 @@ impl Markdown {
         Ok(())
     }
     /// Inspect a pinned snapshot of the displayed source.
-    #[command]
+    #[command(enabled = "inspect_source_status")]
     pub fn inspect_source(&mut self, ctx: &mut dyn Context) -> Result<()> {
         if self.inspector.is_some() || self.slot.is_open() {
             return Ok(());
@@ -1856,7 +1858,7 @@ impl Markdown {
         self.doc.resources.link_missing(destination)
     }
     /// Return once from a fragment or footnote jump.
-    #[command]
+    #[command(enabled = "return_status")]
     pub fn return_from_jump(&mut self, ctx: &mut dyn Context) -> Result<()> {
         if self.slot.is_open() {
             return Ok(());
@@ -1991,10 +1993,13 @@ impl Markdown {
             CommandStatus::Enabled
         })
     }
-    /// Admit `interact` in the rendered view, outside the block cursor.
+    /// Admit `interact` in the rendered view, outside the block cursor, with
+    /// nothing over the view.
     fn interact_status(&self, _: &dyn ViewContext) -> Result<CommandStatus> {
         Ok(if self.active == ViewType::Source {
             CommandStatus::Disabled("The block cursor belongs to Rendered".into())
+        } else if self.inspector.is_some() || self.slot.is_open() {
+            CommandStatus::Disabled("Close the inspector or block editor first".into())
         } else if self.shared.borrow().mode() == Mode::Interact {
             CommandStatus::Disabled("The block cursor is on".into())
         } else {
@@ -2002,12 +2007,63 @@ impl Markdown {
         })
     }
     /// Admit the commands that change blocks when the options hold a block
-    /// editor. Without one they do nothing.
+    /// editor, and the rendered view shows with nothing over it. A locked
+    /// reader admits them everywhere, to show the notice of its lock.
     fn block_status(&self, _: &dyn ViewContext) -> Result<CommandStatus> {
-        Ok(if self.options.block_editor.is_some() {
+        Ok(if self.options.block_editor.is_none() {
+            CommandStatus::Disabled("Blocks need a block editor".into())
+        } else if self.lock.is_some() || (self.rendered_actions_available() && !self.slot.shows()) {
             CommandStatus::Enabled
         } else {
-            CommandStatus::Disabled("Blocks need a block editor".into())
+            CommandStatus::Disabled(
+                "Blocks change in a prepared Rendered view with nothing over it".into(),
+            )
+        })
+    }
+    /// Admit `delete_block` as the other block commands, in the block cursor.
+    fn delete_status(&self, ctx: &dyn ViewContext) -> Result<CommandStatus> {
+        if self.lock.is_none() && self.shared.borrow().mode() != Mode::Interact {
+            return Ok(CommandStatus::Disabled(
+                "The block cursor marks no block".into(),
+            ));
+        }
+        self.block_status(ctx)
+    }
+    /// Admit the commands of the block editor while it is open.
+    fn slot_status(&self, _: &dyn ViewContext) -> Result<CommandStatus> {
+        Ok(if self.slot.is_open() {
+            CommandStatus::Enabled
+        } else {
+            CommandStatus::Disabled("No block editor is open".into())
+        })
+    }
+    /// Admit `start_search` with nothing that has a search of its own over
+    /// the view.
+    fn start_search_status(&self, _: &dyn ViewContext) -> Result<CommandStatus> {
+        Ok(if self.inspector.is_some() || self.slot.is_open() {
+            CommandStatus::Disabled("The inspector or block editor has a search of its own".into())
+        } else {
+            CommandStatus::Enabled
+        })
+    }
+    /// Admit `inspect_source` while a revision shows with nothing over it.
+    fn inspect_source_status(&self, _: &dyn ViewContext) -> Result<CommandStatus> {
+        Ok(if self.inspector.is_some() || self.slot.is_open() {
+            CommandStatus::Disabled("Close the inspector or block editor first".into())
+        } else if self.doc.displayed.is_none() {
+            CommandStatus::Disabled("No document revision has been displayed".into())
+        } else {
+            CommandStatus::Enabled
+        })
+    }
+    /// Admit `return_from_jump` after a jump.
+    fn return_status(&self, _: &dyn ViewContext) -> Result<CommandStatus> {
+        Ok(if self.slot.is_open() {
+            CommandStatus::Disabled("Close the block editor first".into())
+        } else if self.doc.return_position.is_none() {
+            CommandStatus::Disabled("No jump to return from".into())
+        } else {
+            CommandStatus::Enabled
         })
     }
     /// Admit `follow` while the reader can follow and does not.
@@ -2036,10 +2092,12 @@ impl Markdown {
             CommandStatus::Disabled("Rendered actions require a prepared Rendered view".into())
         })
     }
-    /// Admit Rendered actions only while prepared Rendered content is active.
+    /// Admit Rendered actions only while prepared Rendered content is active,
+    /// with no inspector or block editor over it.
     fn rendered_actions_available(&self) -> bool {
         self.active == ViewType::Rendered
             && self.doc.displayed.is_some()
+            && self.inspector.is_none()
             && !self.slot.is_open()
             && self.shared.borrow().presentation.is_some()
     }

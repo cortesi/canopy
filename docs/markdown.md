@@ -110,9 +110,10 @@ keeps the keys itself for that time, and then the view takes them.
 
 Rendered is the default. `set_view_type` and `toggle_view_type` request a switch;
 `view_type` reports the displayed view and `requested_view_type` reports its target.
-Inspectors and active pointer drags temporarily disable switching. A paused round
-trip restores the original position unless navigation supersedes it. Following
-reveals the new view's tail. A parse failure still permits an explicit Source view.
+An inspector, the block editor, and a pointer drag disable switching while they
+last. A paused round trip restores the original position unless navigation
+supersedes it. Following reveals the new view's tail. A parse failure still
+permits an explicit Source view.
 
 A status row below the document holds the Rendered / Source control, the
 navigation mode, the lifecycle, and an action in progress. A host that

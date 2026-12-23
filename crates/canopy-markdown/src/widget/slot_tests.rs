@@ -2,6 +2,7 @@
 //! commands, as a host with no bindings of its own drives it.
 
 use canopy::{
+    commands::CommandCall,
     input::ModalOptions,
     render::TermBuf,
     runtime::{NoticeLevel, TurnInput},
@@ -243,6 +244,87 @@ fn a_discard_asks_first_and_drops_changes_since_the_checkpoint() {
     assert!(
         reader(&mut harness, |reader, _| Ok(reader.accepted_source())).starts_with("## One kept\n")
     );
+}
+
+/// Which of `calls` the reader offers now, by name.
+fn offered<'a>(harness: &mut Harness, calls: &[(&'a str, CommandCall)]) -> Vec<&'a str> {
+    let node = harness.find_nodes("**/markdown").unwrap()[0];
+    harness
+        .canopy
+        .with_context(node, |ctx| {
+            let mut offered = Vec::new();
+            for (name, call) in calls {
+                let call = call.clone().with_target(CommandTarget::Exact(node));
+                if ctx.command_status(&call)? == CommandStatus::Enabled {
+                    offered.push(*name);
+                }
+            }
+            Ok(offered)
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_command_is_offered_only_while_it_can_act() {
+    let calls = [
+        ("interact", Markdown::call_interact()),
+        ("select", Markdown::call_select_text()),
+        ("activate", Markdown::call_activate()),
+        ("edit", Markdown::call_edit_block()),
+        ("append", Markdown::call_append_block()),
+        ("delete", Markdown::call_delete_block()),
+        ("commit", Markdown::call_commit_block()),
+        ("discard", Markdown::call_discard_block(false)),
+        ("checkpoint", Markdown::call_checkpoint_block()),
+        ("focus", Markdown::call_focus_block()),
+        ("search", Markdown::call_start_search()),
+        ("inspect", Markdown::call_inspect_source()),
+        ("return", Markdown::call_return_from_jump()),
+    ];
+    let slot = ["commit", "discard", "checkpoint", "focus"];
+    let text = "a[^1] [none](#gone)\n\n[^1]: note\n";
+    let (mut harness, manual) = editing_with(text, EditMode::Vi, 40, 20, |options| {
+        options.resting_mode = Mode::Scroll;
+    });
+    // Nothing shows yet, so only a search can wait for the text.
+    assert_eq!(offered(&mut harness, &calls), ["interact", "search"]);
+    settle(&mut harness, &manual);
+    assert_eq!(
+        offered(&mut harness, &calls),
+        [
+            "interact", "select", "activate", "edit", "append", "search", "inspect"
+        ]
+    );
+    let cursor = [
+        "select", "activate", "edit", "append", "delete", "search", "inspect",
+    ];
+    press(&mut harness, "i");
+    assert_eq!(offered(&mut harness, &calls), cursor);
+    press(&mut harness, "e");
+    assert_eq!(offered(&mut harness, &calls), slot);
+    press(&mut harness, "ctrl-x");
+    assert_eq!(offered(&mut harness, &calls), cursor);
+    reader(&mut harness, |reader, ctx| reader.inspect_source(ctx));
+    settle(&mut harness, &manual);
+    assert!(offered(&mut harness, &calls).is_empty());
+    // A locked reader shows its notice for each change of a block.
+    reader(&mut harness, |reader, _| {
+        reader.lock_blocks(Some(LOCKED.to_owned()));
+        Ok(())
+    });
+    assert_eq!(offered(&mut harness, &calls), ["edit", "append", "delete"]);
+    reader(&mut harness, |reader, ctx| {
+        reader.lock_blocks(None);
+        reader.dismiss_inspector(ctx)
+    });
+    // A jump gives a place to return to, once.
+    reader(&mut harness, |reader, ctx| {
+        reader.next_object(ctx, 1)?;
+        reader.activate(ctx)
+    });
+    assert!(offered(&mut harness, &calls).contains(&"return"));
+    press(&mut harness, "ctrl-o");
+    assert!(!offered(&mut harness, &calls).contains(&"return"));
 }
 
 #[test]

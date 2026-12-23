@@ -458,7 +458,7 @@ fn editable(reader: &Markdown, ctx: &mut dyn Context) -> Result<bool> {
         return Ok(false);
     }
     // A change works on the rendered view alone, once at a time.
-    if reader.inspector.is_some() || reader.slot.shows() || !reader.rendered_actions_available() {
+    if reader.slot.shows() || !reader.rendered_actions_available() {
         return Ok(false);
     }
     let snapshot = reader.store.snapshot();

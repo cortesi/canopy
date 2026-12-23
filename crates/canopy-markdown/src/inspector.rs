@@ -830,7 +830,24 @@ impl MarkdownInspector {
             CommandStatus::Disabled("no searchable reader is ready".into())
         })
     }
-    /// Describe whether a source reader can accept line or match navigation.
+    /// Describe whether a source reader has a match to go to.
+    fn match_status(&self, ctx: &dyn ViewContext) -> Result<CommandStatus> {
+        let matches = match self.source_reader() {
+            Some(source) => {
+                ctx.with_widget(
+                    source,
+                    |source: &MarkdownSource| Ok(source.search_matches()),
+                )?
+            }
+            None => 0,
+        };
+        Ok(if matches > 0 {
+            CommandStatus::Enabled
+        } else {
+            CommandStatus::Disabled("no search matches".into())
+        })
+    }
+    /// Describe whether a source reader can go to a line.
     fn line_status(&self, _ctx: &dyn ViewContext) -> Result<CommandStatus> {
         Ok(if self.source_reader().is_some() {
             CommandStatus::Enabled
@@ -916,7 +933,7 @@ impl MarkdownInspector {
         self.show_status(ctx, "Line: ")
     }
     /// Reveal the next or previous prepared source match.
-    #[command(enabled = "line_status")]
+    #[command(enabled = "match_status")]
     pub fn next_match(&mut self, ctx: &mut dyn Context, delta: i32) -> Result<()> {
         let source = self.source_reader();
         if let Some(source) = source {
@@ -1896,13 +1913,21 @@ mod interaction_tests {
             .unwrap()
             .snapshot();
         let (mut harness, _, handle, manual) = fixture(InspectorContent::Source { snapshot })?;
+        let steps = |harness: &mut Harness| {
+            harness.canopy.with_context(handle.node, |ctx| {
+                let node = CommandTarget::Exact(handle.node.into());
+                ctx.command_status(&Inspector::call_next_match(1).with_target(node))
+            })
+        };
         assert!(manual.run_next());
         harness.canopy.turn(TurnInput::Prepare)?;
+        assert_ne!(steps(&mut harness)?, CommandStatus::Enabled);
         harness.key(key::Key::parse_spec("ctrl-f")?)?;
         harness.type_text("needle")?;
         harness.key(key::KeyCode::Enter)?;
         assert!(manual.run_next());
         harness.canopy.turn(TurnInput::Prepare)?;
+        assert_eq!(steps(&mut harness)?, CommandStatus::Enabled);
         harness.with_unique(|source: &mut MarkdownSource, _| {
             assert_eq!(source.search_matches(), 2);
             assert_eq!(source.selection_bytes().1, 0);

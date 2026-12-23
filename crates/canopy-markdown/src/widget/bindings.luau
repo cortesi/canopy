@@ -2,9 +2,9 @@
 
 -- The reader's own keys bind on the reader, which a host may focus, on its
 -- search field, and on its rendered and source views. An open inspector lies
--- beside these, so the reader's keys never reach into it, and its commands do
--- nothing while an inspector covers it. The block editor lies outside these
--- paths too, so the reader's keys never reach the editor.
+-- beside these, so the reader's keys never reach into it, and its commands
+-- are disabled while an inspector covers it. The block editor lies outside
+-- these paths too, so the reader's keys never reach the editor.
 local reader_paths = {
     "**/markdown/",
     "**/markdown_reader/search_bar/**/",
