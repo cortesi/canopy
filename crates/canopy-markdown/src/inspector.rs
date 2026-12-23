@@ -747,8 +747,12 @@ impl MarkdownInspector {
     /// detail before dismissing the modal.
     #[command]
     pub fn dismiss(&mut self, ctx: &mut dyn Context) -> Result<()> {
-        if self.prompt.take().is_some() {
-            self.report(ctx, NoticePost::info("Search canceled"))?;
+        if let Some(prompt) = self.prompt.take() {
+            let canceled = match prompt.kind {
+                PromptKind::Search => "Search canceled",
+                PromptKind::Line => "Line jump canceled",
+            };
+            self.report(ctx, NoticePost::info(canceled))?;
             return self.restore_focus(ctx);
         }
         // The inspector's Escape outranks the table's, so it clears the table's
@@ -790,6 +794,8 @@ impl MarkdownInspector {
                     self.search = Search::Idle;
                     ctx.remove_after_dispatch(reader)?;
                     ctx.set_hidden(table, false)?;
+                    // The status row told of the detail.
+                    self.show_status(ctx, "")?;
                     return self.restore_focus(ctx);
                 }
                 Detail::None => {}
@@ -1470,7 +1476,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn a_canceled_search_reports_as_a_notice_and_clears_the_status() -> Result<()> {
+    fn a_canceled_prompt_reports_as_a_notice_and_clears_the_status() -> Result<()> {
         let mut store = SourceStore::receiving();
         store.append("one\ntwo\n").unwrap();
         let (mut harness, _, handle, manual) = fixture(InspectorContent::Source {
@@ -1486,22 +1492,28 @@ mod tests {
                 Ok(ctx.view_of(status).is_some_and(|view| view.outer.h > 0))
             })
         };
-        harness.canopy.with_context(handle.node, |ctx| {
-            ctx.with_widget_mut(handle.node, |inspector: &mut Inspector, ctx| {
-                inspector.search(ctx)
-            })
-        })?;
-        harness.render()?;
-        assert!(status(&mut harness)?, "the prompt shows in the status row");
-        harness.canopy.with_context(handle.node, |ctx| {
-            ctx.with_widget_mut(handle.node, |inspector: &mut Inspector, ctx| {
-                inspector.dismiss(ctx)
-            })
-        })?;
-        harness.render()?;
-        assert!(!status(&mut harness)?, "the status row clears");
-        let notice = harness.canopy.notices().last().cloned().expect("a notice");
-        assert_eq!(notice.message, "Search canceled");
+        for (line, canceled) in [(false, "Search canceled"), (true, "Line jump canceled")] {
+            harness.canopy.with_context(handle.node, |ctx| {
+                ctx.with_widget_mut(handle.node, |inspector: &mut Inspector, ctx| {
+                    if line {
+                        inspector.line(ctx)
+                    } else {
+                        inspector.search(ctx)
+                    }
+                })
+            })?;
+            harness.render()?;
+            assert!(status(&mut harness)?, "the prompt shows in the status row");
+            harness.canopy.with_context(handle.node, |ctx| {
+                ctx.with_widget_mut(handle.node, |inspector: &mut Inspector, ctx| {
+                    inspector.dismiss(ctx)
+                })
+            })?;
+            harness.render()?;
+            assert!(!status(&mut harness)?, "the status row clears");
+            let notice = harness.canopy.notices().last().cloned().expect("a notice");
+            assert_eq!(notice.message, canceled);
+        }
         Ok(())
     }
     #[test]
@@ -2264,6 +2276,28 @@ mod table_tests {
         assert!(harness.find_nodes("**/markdown_source/")?.is_empty());
         harness.key(KeyCode::Esc)?;
         assert_eq!(handle.take_events(4), vec![InspectorEvent::Close]);
+        Ok(())
+    }
+    #[test]
+    fn the_status_of_a_cell_detail_goes_with_it() -> Result<()> {
+        let (mut harness, _, _, manual) = fixture(InspectorContent::Table {
+            table: prepared("table", 1, "cell"),
+        })?;
+        harness.key(KeyCode::Enter)?;
+        harness.canopy.turn(TurnInput::Prepare)?;
+        assert!(manual.run_next());
+        harness.canopy.turn(TurnInput::Prepare)?;
+        harness.with_unique(|inspector: &mut Inspector, ctx| {
+            inspector.line(ctx)?;
+            inspector.prompt.as_mut().expect("a prompt").value = "1".into();
+            inspector.submit_prompt(ctx)
+        })?;
+        harness.render()?;
+        assert!(harness.tbuf().contains_text("Line 1"));
+        harness.key(KeyCode::Esc)?;
+        harness.render()?;
+        assert!(harness.find_nodes("**/markdown_source/")?.is_empty());
+        assert!(!harness.tbuf().contains_text("Line 1"));
         Ok(())
     }
     #[test]
