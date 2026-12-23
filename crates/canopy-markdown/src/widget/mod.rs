@@ -437,7 +437,12 @@ impl Markdown {
         if let Some(nodes) = &self.nodes {
             ctx.set_hidden(nodes.rendered, self.active != ViewType::Rendered)?;
             if let Some(source) = nodes.source {
+                // The reader keeps the keys until the view shows the new text.
+                let focused = ctx.is_on_focus_path(source);
                 ctx.set_hidden(source, true)?;
+                if focused {
+                    ctx.set_focus(ctx.node_id())?;
+                }
             }
         }
         self.schedule(ctx, true)?;
@@ -2983,15 +2988,17 @@ impl Widget for Markdown {
         c.wrap()
     }
     /// The part that takes the keys takes the focus, and the reader itself only
-    /// until there is one.
+    /// while there is none.
     fn accept_focus(&self, ctx: &dyn ViewContext) -> bool {
         self.focus_target(ctx).is_none()
     }
-    /// The open block editor, or else the view that shows.
+    /// The open block editor, or else the view that shows. In Source, none
+    /// shows until the text does.
     fn focus_target(&self, _: &dyn ViewContext) -> Option<NodeId> {
-        self.block_editor()
-            .map(Into::into)
-            .or_else(|| self.navigation_node())
+        self.block_editor().map(Into::into).or_else(|| {
+            self.navigation_node()
+                .filter(|_| self.active == ViewType::Rendered || self.doc.displayed.is_some())
+        })
     }
     fn owns_scrollbars(&self) -> bool {
         true

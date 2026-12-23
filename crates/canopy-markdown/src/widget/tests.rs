@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc, slice};
 use canopy::{
     desktop::{Clip, Desktop},
     geom::PointI32,
-    input::{BindingAction, BindingOptions, BindingTier, IntentName, key},
+    input::{BindingAction, BindingOptions, BindingTier, IntentName, ModalOptions, key},
     layout::ScrollAxis,
     render::Glyphs,
     runtime::{NoticeLevel, TurnInput},
@@ -2875,6 +2875,82 @@ fn service_child(harness: &mut Harness, manual: &ManualExecutor) {
         }
     }
     panic!("child reader did not settle");
+}
+
+#[test]
+fn a_new_text_in_source_keeps_the_focus_in_the_reader() {
+    for (modal, sibling) in [(false, false), (false, true), (true, false), (true, true)] {
+        let name = format!("under a modal: {modal}, with a sibling: {sibling}");
+        let (executor, manual) = MarkdownExecutor::manual(ExecutorOptions::default());
+        let options = MarkdownOptions {
+            executor,
+            initial_view: ViewType::Source,
+            coalesce: Duration::ZERO,
+            ..MarkdownOptions::default()
+        };
+        let mut harness = builder(Readers {
+            readers: vec![Markdown::new("one\n".to_owned(), options).unwrap()],
+        })
+        .register::<Readers>()
+        .size(40, 20)
+        .build()
+        .unwrap();
+        service_child(&mut harness, &manual);
+        let node = harness.find_nodes("**/markdown").unwrap()[0];
+        let other = harness
+            .canopy
+            .with_root_context(|ctx| {
+                let other: NodeId = ctx
+                    .add_child(
+                        ctx.node_id(),
+                        Container::new(Layout::row().flex_horizontal(1).fixed_height(1))
+                            .with_focusable(sibling || modal),
+                    )?
+                    .into();
+                ctx.set_focus(node)?;
+                Ok(other)
+            })
+            .unwrap();
+        service_child(&mut harness, &manual);
+        let view = |harness: &mut Harness| {
+            harness
+                .with_unique(|reader: &mut Markdown, _| Ok(reader.navigation_node()))
+                .unwrap()
+        };
+        let focus = |harness: &Harness| harness.canopy.with_root_view(|view| view.focused_node());
+        let source = view(&mut harness);
+        assert_eq!(focus(&harness), source, "{name}");
+        let token = modal.then(|| {
+            harness
+                .canopy
+                .with_root_context(|ctx| {
+                    ctx.open_modal(ModalOptions::new(ctx.node_id(), other, other))
+                })
+                .unwrap()
+        });
+        // The view of the text before is hidden until the new text shows.
+        harness
+            .with_unique(|reader: &mut Markdown, ctx| {
+                reader.replace(
+                    ctx,
+                    DocumentInput::Complete("two\n".to_owned()),
+                    Keep::Nothing,
+                )
+            })
+            .unwrap();
+        harness.render().unwrap();
+        if let Some(token) = token {
+            harness
+                .canopy
+                .with_root_context(|ctx| ctx.close_modal(token))
+                .unwrap();
+            harness.render().unwrap();
+        }
+        assert_eq!(focus(&harness), Some(node), "{name}");
+        service_child(&mut harness, &manual);
+        let source = view(&mut harness);
+        assert_eq!(focus(&harness), source, "{name}");
+    }
 }
 
 #[test]
