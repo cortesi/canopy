@@ -297,6 +297,50 @@ fn wrap_gap_counts_only_visible_children() -> Result<()> {
 }
 
 #[test]
+fn a_collapsed_child_takes_no_room_no_gap_and_no_share() -> Result<()> {
+    let mut core = Core::new();
+    let row = wrap_node(&mut core)?;
+    let first = fixed_leaf(&mut core, 3, 1)?;
+    let middle = wrap_node(&mut core)?;
+    let inner = fixed_leaf(&mut core, 5, 4)?;
+    let last = fixed_leaf(&mut core, 1, 1)?;
+    core.set_children(middle, vec![inner])?;
+    core.set_children(row, vec![first, middle, last])?;
+    attach_root_child(&mut core, row)?;
+    let screen = Size::new(20, 5);
+
+    // A measured row wraps the children that take room.
+    core.set_layout_of(row, Layout::row().gap(2))?;
+    core.set_layout_of(middle, Layout::column().collapsed(true))?;
+    core.update_layout(screen)?;
+    assert_eq!(core.nodes[row].content_size, Size::new(6, 1));
+    assert_eq!(core.nodes[last].rect.tl.x, 5);
+    for node in [middle, inner] {
+        assert!(core.nodes[node].view.is_empty(), "{node:?}");
+        assert_eq!(core.nodes[node].content_size, Size::ZERO);
+    }
+
+    // A flex child gets the share of a collapsed one.
+    let flex = Layout::column().flex_horizontal(1);
+    core.set_layout_of(row, Layout::row().gap(2).flex_horizontal(1))?;
+    core.set_layout_of(first, flex)?;
+    core.set_layout_of(middle, flex.collapsed(true))?;
+    core.update_layout(screen)?;
+    assert_eq!(core.nodes[first].rect.w, 17);
+
+    // The switch of the host is another one, in both directions.
+    core.set_hidden(middle, true)?;
+    core.set_layout_of(middle, Layout::column())?;
+    core.update_layout(screen)?;
+    assert_eq!(core.nodes[first].rect.w, 17, "the host hides the node");
+    core.set_hidden(middle, false)?;
+    core.update_layout(screen)?;
+    assert_eq!(core.nodes[middle].rect.w, 5);
+    assert_eq!(core.nodes[first].rect.w, 10);
+    Ok(())
+}
+
+#[test]
 fn flex_shares_sum_equals_remaining() {
     let shares = weighted_shares(17, &[1, 2, 3, 4]);
     let sum: u32 = shares.iter().sum();

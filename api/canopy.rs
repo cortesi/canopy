@@ -3522,6 +3522,14 @@ pub mod layout {
         /// child at least as wide as the content area fill it. This replaces
         /// `align_horizontal` in columns and stacks, and a row rejects it.
         pub center_natural: bool,
+        /// Take no part in the parent's layout: no room, no share of the flex
+        /// space, and no gap.
+        ///
+        /// A widget sets this while it has nothing to show, as a key hint does
+        /// while no key reaches its action. The node mounts and polls as any
+        /// other, and its subtree has an empty size. `Context::set_hidden` is
+        /// the switch of the host, and neither one changes the other.
+        pub collapsed: bool,
         /// Minimum outer width constraint (cells).
         pub min_width: Option<u32>,
         /// Maximum outer width constraint (cells).
@@ -3598,6 +3606,10 @@ pub mod layout {
         /// Set the field `center_natural`.
         #[must_use]
         pub fn center_natural(self, value: bool) -> Self;
+
+        /// Set the field `collapsed`.
+        #[must_use]
+        pub fn collapsed(self, value: bool) -> Self;
 
         /// Set the field `direction`.
         #[must_use]
@@ -3717,6 +3729,10 @@ pub mod layout {
         /// Set the field `center_natural`.
         #[must_use]
         pub fn center_natural(self, value: bool) -> Self;
+
+        /// Set the field `collapsed`.
+        #[must_use]
+        pub fn collapsed(self, value: bool) -> Self;
 
         /// Set the field `direction`.
         #[must_use]

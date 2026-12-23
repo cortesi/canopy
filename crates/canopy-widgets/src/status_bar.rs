@@ -131,10 +131,13 @@ impl Widget for StatusBar {
 /// The hint names an action, not a key: [`KeyHint::for_command`] and
 /// [`KeyHint::for_intent`] resolve the key through binding discovery when the
 /// hint mounts and whenever a binding or the mode stack changes, so the hint
-/// follows the bindings. [`KeyHint::register`] installs that resync. It paints
-/// the bare `key` and `text` parts of whatever layer holds it, so inside a
-/// status bar they resolve `status_bar/key` and `status_bar/text`. A hint whose
-/// action no key reaches measures nothing and draws nothing.
+/// follows the bindings. [`KeyHint::register`] installs that resync.
+///
+/// It paints the bare `key` and `text` parts of whatever layer holds it, so
+/// inside a status bar they resolve `status_bar/key` and `status_bar/text`. A
+/// hint whose action no key reaches is collapsed: it takes no room in its row,
+/// and no gap. A host that hides a hint with `Context::set_hidden` hides it
+/// with a key and without one.
 pub struct KeyHint {
     /// Action whose key the hint names.
     target: BindingTarget,
@@ -182,11 +185,8 @@ impl KeyHint {
             .unwrap_or_default();
     }
 
-    /// Return the columns the hint takes, or 0 when it draws nothing.
+    /// Return the columns of the key and the label.
     fn width(&self) -> u32 {
-        if self.key.is_empty() {
-            return 0;
-        }
         let mut width = text::width(&self.key);
         if !self.label.is_empty() {
             width = width
@@ -199,7 +199,9 @@ impl KeyHint {
 
 impl Widget for KeyHint {
     fn layout(&self) -> Layout {
-        Layout::column().fixed_height(1)
+        Layout::column()
+            .fixed_height(1)
+            .collapsed(self.key.is_empty())
     }
 
     fn measure(&self, c: MeasureConstraints) -> Measurement {
@@ -213,7 +215,7 @@ impl Widget for KeyHint {
 
     fn render(&mut self, rndr: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
         let area = ctx.view().view_rect_local();
-        if area.w == 0 || area.h == 0 || self.key.is_empty() {
+        if area.w == 0 || area.h == 0 {
             return Ok(());
         }
         let mut hint = SpanLine::from(Span::new(roles::KEY, &*self.key));
@@ -246,10 +248,10 @@ fn refresh_key_hints(ctx: &mut dyn Context) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use canopy::{input::IntentName, testing::harness::Harness};
+    use canopy::{CanopyBuilder, NodeId, input::IntentName, testing::harness::Harness};
 
     use super::*;
-    use crate::{Text, remount_test_support::attach_after_rollback};
+    use crate::{Root, Text, remount_test_support::attach_after_rollback};
 
     /// A hint for a placeholder intent, with `key` resolved.
     fn hint(key: &str, label: &str) -> KeyHint {
@@ -282,7 +284,101 @@ mod tests {
     }
 
     #[test]
-    fn a_hint_with_no_key_takes_no_columns() {
-        assert_eq!(hint("", "help").width(), 0);
+    fn a_hint_with_no_key_is_collapsed() {
+        assert!(hint("", "help").layout().collapsed);
+        assert!(!hint("x", "help").layout().collapsed);
+    }
+
+    /// An application that takes the focus, over a bar of three hints.
+    struct Desk;
+
+    impl Widget for Desk {
+        fn layout(&self) -> Layout {
+            Layout::fill()
+        }
+
+        fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {
+            true
+        }
+
+        fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
+            // The body puts the bar on the last row.
+            ctx.add_child(ctx.node_id(), Container::new(Layout::fill()))?;
+            let bar = StatusBar::new()
+                .with_right(KeyHint::for_command(
+                    Root::call_toggle_palette(),
+                    "commands",
+                ))
+                .with_right(KeyHint::for_command(Root::call_toggle_help(), "help"))
+                .with_right(KeyHint::for_command(Root::call_toggle_notices(), "notices"));
+            ctx.add_child(ctx.node_id(), bar)?;
+            Ok(())
+        }
+    }
+
+    /// Return a desk under a root, and its hints. The keys `p` and `n` open the
+    /// commands and the notices, and no key opens the help.
+    fn desk() -> Result<(Harness, Vec<NodeId>)> {
+        let mut canopy = CanopyBuilder::new().configure(Root::register).build()?;
+        Root::new().install(&mut canopy, Desk)?;
+        let mut harness = Harness::from_canopy(canopy, Size::new(40, 3))?;
+        harness.render()?;
+        // A change of the bindings resolves the hints, with the focus in place.
+        harness.script(
+            r#"canopy.keymap({
+                { key = "p", description = "Commands", action = command.root.toggle_palette() },
+                { key = "n", description = "Notices", action = command.root.toggle_notices() },
+            })"#,
+        )?;
+        let hints = harness.canopy.with_root_view(|ctx| {
+            ctx.descendants::<KeyHint>(ctx.root_id())
+                .map(NodeId::from)
+                .collect()
+        });
+        Ok((harness, hints))
+    }
+
+    /// Render, and return the row of the bar without its blank start.
+    fn bar_row(harness: &mut Harness) -> Result<String> {
+        harness.render()?;
+        let row = harness.tbuf().lines().pop().expect("the bar has a row");
+        Ok(row.trim_start().to_owned())
+    }
+
+    #[test]
+    fn a_hint_whose_command_has_no_key_takes_no_gap() -> Result<()> {
+        let (mut harness, _) = desk()?;
+        assert_eq!(bar_row(&mut harness)?, "p: commands  n: notices");
+        harness.script(
+            r#"canopy.bind({ key = "h", description = "Help", action = command.root.toggle_help() })
+            canopy.unbind_key("n")"#,
+        )?;
+        assert_eq!(bar_row(&mut harness)?, "p: commands  h: help");
+        harness.script(r#"canopy.unbind_key("h")"#)?;
+        assert_eq!(bar_row(&mut harness)?, "p: commands");
+        Ok(())
+    }
+
+    #[test]
+    fn a_hint_that_its_host_hides_stays_hidden_with_a_key() -> Result<()> {
+        let (mut harness, hints) = desk()?;
+        let help = hints[1];
+        let hide = |harness: &mut Harness, hidden| {
+            harness
+                .canopy
+                .with_root_context(|ctx| ctx.set_hidden(help, hidden).map(drop))
+        };
+        hide(&mut harness, true)?;
+        harness.script(
+            r#"canopy.bind({ key = "h", description = "Help", action = command.root.toggle_help() })"#,
+        )?;
+        let without = "p: commands  n: notices";
+        assert_eq!(bar_row(&mut harness)?, without, "the host hides the hint");
+        hide(&mut harness, false)?;
+        assert_eq!(bar_row(&mut harness)?, "p: commands  h: help  n: notices");
+        harness.script(r#"canopy.unbind_key("h")"#)?;
+        hide(&mut harness, false)?;
+        assert_eq!(bar_row(&mut harness)?, without, "the hint has no key");
+        Ok(())
     }
 }

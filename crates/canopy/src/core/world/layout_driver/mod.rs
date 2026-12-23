@@ -313,11 +313,12 @@ impl<'a> LayoutPass<'a> {
         parent_overflow: Overflow,
         width_budget: Option<u32>,
     ) -> Result<Size> {
-        let (layout, hidden) = self.node_layout_snapshot(node_id)?;
-        if hidden {
+        let node = self.core.nodes.require(node_id)?;
+        if !node.takes_room() {
             self.clear_layout(node_id)?;
             return Ok(Size::ZERO);
         }
+        let layout = node.layout;
 
         let mut effective_layout = bound_width(layout, width_budget);
         effective_layout.inherit_overflow(parent_overflow.x, parent_overflow.y);
@@ -346,7 +347,7 @@ impl<'a> LayoutPass<'a> {
     fn update_views(&mut self, node_id: NodeId, parent_view: View) -> Result<()> {
         let node = self.core.nodes.require_mut(node_id)?;
 
-        if node.hidden {
+        if !node.takes_room() {
             return self.clear_layout(node_id);
         }
 
@@ -523,7 +524,7 @@ impl<'a> LayoutPass<'a> {
         let mut child_sizes = vec![Size::ZERO; children.len()];
 
         for (i, child) in children.iter().enumerate() {
-            let child_layout = self.node_layout_snapshot(*child)?.0;
+            let child_layout = self.layout_of(*child)?;
             let effective = measured_child_layout(child_layout, layout, constraints, budget);
 
             if let Some(item) = FlexItem::of(effective, layout.direction) {
@@ -582,7 +583,7 @@ impl<'a> LayoutPass<'a> {
         let mut max_h = 0u32;
 
         for child in children {
-            let child_layout = self.node_layout_snapshot(*child)?.0;
+            let child_layout = self.layout_of(*child)?;
             let effective = measured_child_layout(child_layout, layout, constraints, budget);
 
             let size = self.resolve_outer_size_with_layout(*child, effective, avail)?;
@@ -657,7 +658,7 @@ impl<'a> LayoutPass<'a> {
         let mut measured_main = vec![None; children.len()];
 
         for (i, child) in children.iter().enumerate() {
-            let child_layout = self.node_layout_snapshot(*child)?.0;
+            let child_layout = self.layout_of(*child)?;
             let mut effective = bound_width(child_layout, budget);
             if let Some(item) = FlexItem::of(effective, layout.direction) {
                 flex_items.push(item);
@@ -737,7 +738,7 @@ impl<'a> LayoutPass<'a> {
     /// no natural width. A child that measures zero, or whose natural width is
     /// at least the available width, takes no offset.
     fn natural_offset(&mut self, child: NodeId, available: Size) -> Result<u32> {
-        let layout = bound_width(self.node_layout_snapshot(child)?.0, Some(available.w));
+        let layout = bound_width(self.layout_of(child)?, Some(available.w));
         let constraints = MeasureConstraints {
             width: Constraint::Unbounded,
             height: Constraint::Exact(available.h.saturating_sub(layout.padding.vertical())),
@@ -795,19 +796,18 @@ impl<'a> LayoutPass<'a> {
         }
     }
 
-    /// Snapshot a node's layout and hidden state.
-    fn node_layout_snapshot(&self, node_id: NodeId) -> Result<(Layout, bool)> {
-        let node = self.core.nodes.require(node_id)?;
-        Ok((node.layout, node.hidden))
+    /// Return the layout of a node, with its override applied.
+    fn layout_of(&self, node_id: NodeId) -> Result<Layout> {
+        Ok(self.core.nodes.require(node_id)?.layout)
     }
 
-    /// Collect visible child nodes in tree order.
+    /// Collect the children that take room in the layout, in tree order.
     fn visible_children(&self, node_id: NodeId) -> Result<Vec<NodeId>> {
         let node = self.core.nodes.require(node_id)?;
         let mut visible = Vec::new();
         for child in &node.children {
             let child_node = self.core.nodes.require(*child)?;
-            if !child_node.hidden {
+            if child_node.takes_room() {
                 visible.push(*child);
             }
         }
@@ -836,9 +836,9 @@ impl<'a> LayoutPass<'a> {
         Ok(measured)
     }
 
-    /// Reset layout data for a hidden subtree. The scroll stays, because it is
-    /// the place of the user and not a result of layout, and the layout that
-    /// shows the node again clamps it.
+    /// Reset layout data for a subtree that takes no room. The scroll stays,
+    /// because it is the place of the user and not a result of layout, and the
+    /// layout that shows the node again clamps it.
     fn clear_layout(&mut self, node_id: NodeId) -> Result<()> {
         let node = self.core.nodes.require_mut(node_id)?;
         node.rect = Rect::ZERO;

@@ -585,6 +585,13 @@ allow. Content at its left edge then reads centered, and its scrollbar stays at
 the parent's right edge. A child that measures zero has no natural width and fills.
 A row rejects the setting.
 
+`Layout::collapsed()` takes a node out of the layout of its parent: it gets no
+room, no share of the flex space, and no gap. A widget returns it while it has
+nothing to show, as a `KeyHint` does while no key reaches its action.
+`Context::set_hidden` is the switch of the host. Neither one changes the other,
+so a host can hide a node that also collapses itself. A collapsed node mounts as
+any other, and a hidden node mounts only once it shows.
+
 Measurement is an infallible widget hook. A widget returns a fixed content size
 or asks layout to wrap visible children. Layout may measure a widget several
 times in one pass.

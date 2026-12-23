@@ -381,6 +381,15 @@ layout_fields! {
         /// child at least as wide as the content area fill it. This replaces
         /// `align_horizontal` in columns and stacks, and a row rejects it.
         center_natural: bool,
+
+        /// Take no part in the parent's layout: no room, no share of the flex
+        /// space, and no gap.
+        ///
+        /// A widget sets this while it has nothing to show, as a key hint does
+        /// while no key reaches its action. The node mounts and polls as any
+        /// other, and its subtree has an empty size. `Context::set_hidden` is
+        /// the switch of the host, and neither one changes the other.
+        collapsed: bool,
     }
     bounds {
         /// Minimum outer width constraint (cells).
@@ -503,6 +512,7 @@ impl Layout {
             align_horizontal: Align::Start,
             align_vertical: Align::Start,
             center_natural: false,
+            collapsed: false,
         }
     }
 

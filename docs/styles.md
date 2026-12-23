@@ -356,8 +356,9 @@ A `KeyHint` names an action, not a key. `KeyHint::for_command(call, label)` and
 `KeyHint::for_intent(intent, label)` resolve the key through binding discovery
 when the hint mounts and whenever a binding or the mode stack changes, so a
 rebind updates the hint. `Root::register` installs that resync; an app without
-`Root` calls `KeyHint::register`. A hint whose action no key reaches draws
-nothing.
+`Root` calls `KeyHint::register`. A hint whose action no key reaches takes no
+room, and its gap goes too. `Context::set_hidden` hides a hint with a key or
+without one.
 
 A widget exposes status through `Widget::status`, which returns
 `canopy::status::StatusItem`s. An item is a line of spans that gathers at the

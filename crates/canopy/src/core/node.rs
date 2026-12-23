@@ -215,6 +215,12 @@ impl Node {
         }
     }
 
+    /// Return whether layout gives the node a place: the host does not hide
+    /// it, and its own layout does not collapse it.
+    pub(crate) fn takes_room(&self) -> bool {
+        !self.hidden && !self.layout.collapsed
+    }
+
     /// Return whether the mount hook has run.
     pub(crate) fn is_mounted(&self) -> bool {
         matches!(self.lifecycle, Lifecycle::Mounted { .. })
