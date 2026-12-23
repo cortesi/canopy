@@ -1858,6 +1858,32 @@ fn the_status_line_shows_where_the_selected_link_leads() {
 }
 
 #[test]
+fn a_link_that_cannot_open_says_which_links_do_not() {
+    let (mut harness, manual) = configured(
+        "[a file](ftp://example.com/a)\n",
+        ViewType::Rendered,
+        false,
+        |_| {},
+    );
+    harness.canopy.set_screen_size(Size::new(80, 12)).unwrap();
+    settle(&mut harness, &manual);
+    reader(&mut harness, |reader, ctx| reader.next_object(ctx, 1));
+    service(&mut harness);
+    let reason = "ftp: links do not open";
+    assert!(
+        harness.tbuf().contains_text(&format!("→ {reason}")),
+        "{}",
+        harness.screen()
+    );
+    reader(&mut harness, |reader, ctx| reader.activate(ctx));
+    let notice = harness.canopy.notices().last().cloned().expect("a notice");
+    assert_eq!(
+        (notice.level, notice.message.as_str()),
+        (NoticeLevel::Warning, reason)
+    );
+}
+
+#[test]
 fn local_links_without_host_support_open_the_inspector() {
     let (mut harness, manual) = configured("[[Note]]\n", ViewType::Rendered, false, |options| {
         options.follow_links = true;

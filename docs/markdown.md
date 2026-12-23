@@ -276,8 +276,9 @@ does.
 
 Only a local link needs a host: a wikilink, a `file:` URL, or a relative path
 when the reader has no `base_url`. "Serve a reader" below says how a host takes
-it. Parsing, painting, switching, and link inspection never copy or follow
-anything.
+it. A link of any other scheme, such as `ftp:` or `javascript:`, opens nowhere,
+and a warning notice says so. Parsing, painting, switching, and link inspection
+never copy or follow anything.
 
 The built-in search field matches case-sensitive literal text. A host with its
 own search field, such as fh, sets `external_search` and drives the reader as

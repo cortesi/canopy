@@ -2078,7 +2078,7 @@ pub(crate) enum ResolvedLink {
     External(url::Url),
     /// A document of the host's own, which only the host can find.
     Local(LocalLink),
-    /// A destination that requires a base URL or explicit host handler.
+    /// A destination that nothing opens, and why.
     Unavailable(String),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2121,7 +2121,7 @@ pub(crate) fn resolve_link(destination: &str, base: Option<&url::Url>) -> Resolv
         }
         Ok(url) if url.scheme() == "mailto" => ResolvedLink::External(url),
         Ok(url) if url.scheme() == "file" => local_link(&url[url::Position::BeforePath..]),
-        Ok(_) => ResolvedLink::Unavailable("URL scheme needs a host handler".into()),
+        Ok(url) => ResolvedLink::Unavailable(format!("{}: links do not open", url.scheme())),
         Err(_) => ResolvedLink::Unavailable("Relative URL needs a valid host base URL".into()),
     }
 }
