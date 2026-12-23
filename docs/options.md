@@ -130,8 +130,8 @@ option or a value of the wrong kind. Each becomes a warning notice as the
 that is not TOML loads nothing, and becomes one warning.
 
 A save writes the live values to the global or the local file, and keeps
-the rest of that file as it was. A value that equals the layers below it
-leaves the file.
+the rest of that file as it was, with its comments. A value that equals the
+layers below it leaves the file.
 
 ## Handles
 

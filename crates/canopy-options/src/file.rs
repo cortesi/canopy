@@ -238,11 +238,26 @@ pub fn apply_edits(document: &mut DocumentMut, edits: &[(String, Option<Value>)]
             continue;
         };
         match value.as_ref().and_then(to_toml) {
-            Some(value) => {
-                let table = table_at(document.as_table_mut(), groups);
-                table.insert(name, TomlItem::Value(value));
-            }
+            Some(value) => set_in(table_at(document.as_table_mut(), groups), name, value),
             None => remove_at(document.as_table_mut(), groups, name),
+        }
+    }
+}
+
+/// Set the entry `name` of `table`. An entry that is there keeps the comments
+/// above it and beside it.
+fn set_in(table: &mut Table, name: &str, mut value: toml_edit::Value) {
+    // An insert formats the key of an entry again, which drops its comments,
+    // so a value takes the place of the old one.
+    match table.get_mut(name) {
+        Some(item) => {
+            if let Some(old) = item.as_value() {
+                value.decor_mut().clone_from(old.decor());
+            }
+            *item = TomlItem::Value(value);
+        }
+        None => {
+            table.insert(name, TomlItem::Value(value));
         }
     }
 }
@@ -476,6 +491,17 @@ mod tests {
         assert!(text.contains("[listing]\nhidden = true"), "{text}");
         assert!(!text.contains("[view]"), "{text}");
         assert!(text.contains("# a note\n[diff]"), "{text}");
+    }
+
+    #[test]
+    fn regression_an_edit_of_an_entry_keeps_its_comments() {
+        let text = "[view]\n# Long lines.\nwrap = true # on this screen\n";
+        let mut document: DocumentMut = text.parse().unwrap();
+        apply_edits(
+            &mut document,
+            &[("view.wrap".into(), Some(Value::Bool(false)))],
+        );
+        assert_eq!(document.to_string(), text.replace("true", "false"));
     }
 
     #[test]
