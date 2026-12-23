@@ -1,6 +1,7 @@
 use std::{
     any::Any,
     cell::{Cell, RefCell},
+    mem,
     rc::Rc,
     sync::{
         Arc,
@@ -29,7 +30,7 @@ use crate::{
         Intent, IntentName, KeyExpectation, ModalOptions, ModalSession, ModalToken, NavIntent,
         Opened, RouteOutcome, RouteWinner, key, mouse,
     },
-    layout::{CanvasContext, Edges, Layout},
+    layout::{CanvasContext, Edges, Layout, LayoutOverride},
     path::Path,
     render::{NopBackend, Render},
     runtime::{NoticePost, NoticeSource, WidgetSemantics},
@@ -1673,6 +1674,56 @@ fn mode_hooks_run_once_for_each_mode_change() -> Result<()> {
     canopy.render(&mut backend)?;
     assert_eq!(RUNS.load(Ordering::Relaxed), 2);
     Ok(())
+}
+
+#[test]
+fn binding_hooks_follow_the_focus_and_the_open_modal() -> Result<()> {
+    thread_local! {
+        /// The focus that each run of the hook saw.
+        static SEEN: RefCell<Vec<Option<NodeId>>> = const { RefCell::new(Vec::new()) };
+    }
+    fn record(context: &mut dyn Context) -> Result<()> {
+        let focus = context.focused_node();
+        SEEN.with_borrow_mut(|seen| seen.push(focus));
+        Ok(())
+    }
+    let seen = || SEEN.with_borrow_mut(mem::take);
+
+    run_ttree(|c, mut render, tree| {
+        c.binding_hooks.insert("test.record", record);
+        c.core.set_focus(tree.a_a)?;
+        c.render(&mut render)?;
+        assert_eq!(seen().last(), Some(&Some(tree.a_a)));
+        c.render(&mut render)?;
+        assert_eq!(seen(), [], "no change runs no hook");
+
+        c.core.set_focus(tree.b_a)?;
+        c.render(&mut render)?;
+        assert_eq!(seen(), [Some(tree.b_a)]);
+
+        // A modal around the focus ends the routes of its keys.
+        let root = c.root_id();
+        let token =
+            c.with_root_context(|ctx| ctx.open_modal(ModalOptions::new(root, tree.b, tree.b_a)))?;
+        c.render(&mut render)?;
+        assert_eq!(seen(), [Some(tree.b_a)]);
+        c.with_root_context(|ctx| ctx.close_modal(token))?;
+        c.render(&mut render)?;
+        assert!(!seen().is_empty(), "the close runs the hook again");
+
+        // The layout moves the focus off a node that takes no room, and the
+        // hook sees the new focus in the same frame.
+        c.with_root_context(|ctx| ctx.set_hidden(tree.b, false))?;
+        c.core.set_focus(tree.b_a)?;
+        c.render(&mut render)?;
+        seen();
+        c.core
+            .set_layout_override(tree.b_a, LayoutOverride::new().collapsed(true))?;
+        c.render(&mut render)?;
+        assert_ne!(c.core.focus, Some(tree.b_a));
+        assert_eq!(seen(), [c.core.focus]);
+        Ok(())
+    })
 }
 
 #[test]

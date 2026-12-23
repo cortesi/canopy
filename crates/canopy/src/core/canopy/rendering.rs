@@ -409,7 +409,9 @@ impl Canopy {
         if mounted || self.core.changes.layout_pending() {
             self.core.update_layout(screen_size)?;
         }
-        if self.run_on_start_hooks()? {
+        // A layout moves the focus off a node that no longer shows, and the
+        // hooks follow the focus in this frame.
+        if self.run_on_start_hooks()? || self.state_hooks_pending() {
             self.sync_tree()?;
             self.core.update_layout(screen_size)?;
         }

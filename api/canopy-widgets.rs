@@ -2430,11 +2430,15 @@ pub enum ItemVisibility {
 ///
 /// The hint names an action, not a key: [`KeyHint::for_command`] and
 /// [`KeyHint::for_intent`] resolve the key through binding discovery when the
-/// hint mounts and whenever a binding or the mode stack changes, so the hint
-/// follows the bindings. [`KeyHint::register`] installs that resync. It paints
-/// the bare `key` and `text` parts of whatever layer holds it, so inside a
-/// status bar they resolve `status_bar/key` and `status_bar/text`. A hint whose
-/// action no key reaches measures nothing and draws nothing.
+/// hint mounts and whenever a binding, the mode stack, or the focus changes, so
+/// the hint follows the bindings. [`KeyHint::register`] installs that resync. A
+/// hint outside the open modal keeps its key until the modal closes.
+///
+/// It paints the bare `key` and `text` parts of whatever layer holds it, so
+/// inside a status bar they resolve `status_bar/key` and `status_bar/text`. A
+/// hint whose action no key reaches is collapsed: it takes no room in its row,
+/// and no gap. A host that hides a hint with `Context::set_hidden` hides it
+/// with a key and without one.
 pub struct KeyHint {/* private fields */}
 
 impl KeyHint {

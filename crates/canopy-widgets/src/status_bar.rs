@@ -130,8 +130,9 @@ impl Widget for StatusBar {
 ///
 /// The hint names an action, not a key: [`KeyHint::for_command`] and
 /// [`KeyHint::for_intent`] resolve the key through binding discovery when the
-/// hint mounts and whenever a binding or the mode stack changes, so the hint
-/// follows the bindings. [`KeyHint::register`] installs that resync.
+/// hint mounts and whenever a binding, the mode stack, or the focus changes, so
+/// the hint follows the bindings. [`KeyHint::register`] installs that resync. A
+/// hint outside the open modal keeps its key until the modal closes.
 ///
 /// It paints the bare `key` and `text` parts of whatever layer holds it, so
 /// inside a status bar they resolve `status_bar/key` and `status_bar/text`. A
@@ -177,12 +178,12 @@ impl KeyHint {
         &self.label
     }
 
-    /// Resolve the key label from the current bindings and focus.
-    fn resolve(&mut self, ctx: &dyn ViewContext) {
-        self.key = ctx
-            .key_for(&self.target)
+    /// Return the label of the key that reaches the action now, empty when no
+    /// key does.
+    fn resolve(&self, ctx: &dyn ViewContext) -> String {
+        ctx.key_for(&self.target)
             .map(|key| key.label())
-            .unwrap_or_default();
+            .unwrap_or_default()
     }
 
     /// Return the columns of the key and the label.
@@ -209,7 +210,7 @@ impl Widget for KeyHint {
     }
 
     fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
-        self.resolve(ctx);
+        self.key = self.resolve(ctx);
         Ok(())
     }
 
@@ -234,21 +235,36 @@ impl Register for KeyHint {
     }
 }
 
-/// Resolve every mounted hint's key again after the bindings changed.
+/// Resolve the key of every hint again, after a change of what the keys reach.
+///
+/// The keys of an open modal say nothing of the hints outside it, so those keep
+/// the keys that they had, and resolve again as the modal closes.
 fn refresh_key_hints(ctx: &mut dyn Context) -> Result<()> {
     let hints: Vec<_> = ctx.descendants::<KeyHint>(ctx.root_id()).collect();
     for hint in hints {
-        ctx.with_widget_mut(hint, |hint: &mut KeyHint, ctx| {
-            hint.resolve(ctx);
-            Ok(())
+        if !ctx.modal_admits(hint) {
+            continue;
+        }
+        let (key, changed) = ctx.with_widget(hint, |hint: &KeyHint| {
+            let key = hint.resolve(&*ctx);
+            let changed = key != hint.key;
+            Ok((key, changed))
         })?;
+        // An update lays the tree out again, so a key that stays makes none.
+        if changed {
+            ctx.update(hint, |hint: &mut KeyHint| hint.key = key)?;
+        }
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use canopy::{CanopyBuilder, NodeId, input::IntentName, testing::harness::Harness};
+    use canopy::{
+        CanopyBuilder, NodeId, NodeName,
+        input::{IntentName, ModalOptions},
+        testing::harness::Harness,
+    };
 
     use super::*;
     use crate::{Root, Text, remount_test_support::attach_after_rollback};
@@ -289,10 +305,10 @@ mod tests {
         assert!(!hint("x", "help").layout().collapsed);
     }
 
-    /// An application that takes the focus, over a bar of three hints.
-    struct Desk;
+    /// A part of a [`Desk`] that takes the focus under its own name.
+    struct Part(&'static str);
 
-    impl Widget for Desk {
+    impl Widget for Part {
         fn layout(&self) -> Layout {
             Layout::fill()
         }
@@ -301,9 +317,27 @@ mod tests {
             true
         }
 
+        fn name(&self) -> NodeName {
+            NodeName::new(self.0)
+        }
+    }
+
+    /// An application of two parts and a dialog over a bar of three hints.
+    #[derive(Default)]
+    struct Desk {
+        /// The two parts and the dialog.
+        parts: Vec<NodeId>,
+    }
+
+    impl Widget for Desk {
+        fn layout(&self) -> Layout {
+            Layout::fill()
+        }
+
         fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
-            // The body puts the bar on the last row.
-            ctx.add_child(ctx.node_id(), Container::new(Layout::fill()))?;
+            let desk = ctx.node_id();
+            let one = ctx.add_child(desk, Part("one"))?;
+            let two = ctx.add_child(desk, Part("two"))?;
             let bar = StatusBar::new()
                 .with_right(KeyHint::for_command(
                     Root::call_toggle_palette(),
@@ -311,31 +345,36 @@ mod tests {
                 ))
                 .with_right(KeyHint::for_command(Root::call_toggle_help(), "help"))
                 .with_right(KeyHint::for_command(Root::call_toggle_notices(), "notices"));
-            ctx.add_child(ctx.node_id(), bar)?;
+            ctx.add_child(desk, bar)?;
+            let dialog = ctx.add_modal(Part("dialog"))?;
+            self.parts = vec![one.into(), two.into(), dialog.into()];
             Ok(())
         }
     }
 
-    /// Return a desk under a root, and its hints. The keys `p` and `n` open the
-    /// commands and the notices, and no key opens the help.
-    fn desk() -> Result<(Harness, Vec<NodeId>)> {
-        let mut canopy = CanopyBuilder::new().configure(Root::register).build()?;
-        Root::new().install(&mut canopy, Desk)?;
+    /// Return a desk under a root, its parts, and its hints. The keys `p` and
+    /// `n` open the commands and the notices, and no key opens the help.
+    fn desk() -> Result<(Harness, Vec<NodeId>, Vec<NodeId>)> {
+        let mut canopy = CanopyBuilder::new()
+            .configure(Root::register)
+            .script(
+                "keys",
+                r#"canopy.keymap({
+                    { key = "p", description = "Commands", action = command.root.toggle_palette() },
+                    { key = "n", description = "Notices", action = command.root.toggle_notices() },
+                })"#,
+            )
+            .build()?;
+        Root::new().install(&mut canopy, Desk::default())?;
         let mut harness = Harness::from_canopy(canopy, Size::new(40, 3))?;
         harness.render()?;
-        // A change of the bindings resolves the hints, with the focus in place.
-        harness.script(
-            r#"canopy.keymap({
-                { key = "p", description = "Commands", action = command.root.toggle_palette() },
-                { key = "n", description = "Notices", action = command.root.toggle_notices() },
-            })"#,
-        )?;
+        let parts = harness.with_unique(|desk: &mut Desk, _| Ok(desk.parts.clone()))?;
         let hints = harness.canopy.with_root_view(|ctx| {
             ctx.descendants::<KeyHint>(ctx.root_id())
                 .map(NodeId::from)
                 .collect()
         });
-        Ok((harness, hints))
+        Ok((harness, parts, hints))
     }
 
     /// Render, and return the row of the bar without its blank start.
@@ -347,7 +386,7 @@ mod tests {
 
     #[test]
     fn a_hint_whose_command_has_no_key_takes_no_gap() -> Result<()> {
-        let (mut harness, _) = desk()?;
+        let (mut harness, ..) = desk()?;
         assert_eq!(bar_row(&mut harness)?, "p: commands  n: notices");
         harness.script(
             r#"canopy.bind({ key = "h", description = "Help", action = command.root.toggle_help() })
@@ -361,7 +400,7 @@ mod tests {
 
     #[test]
     fn a_hint_that_its_host_hides_stays_hidden_with_a_key() -> Result<()> {
-        let (mut harness, hints) = desk()?;
+        let (mut harness, _, hints) = desk()?;
         let help = hints[1];
         let hide = |harness: &mut Harness, hidden| {
             harness
@@ -379,6 +418,54 @@ mod tests {
         harness.script(r#"canopy.unbind_key("h")"#)?;
         hide(&mut harness, false)?;
         assert_eq!(bar_row(&mut harness)?, without, "the hint has no key");
+        Ok(())
+    }
+
+    #[test]
+    fn a_hint_follows_the_focus_and_keeps_its_key_under_a_modal() -> Result<()> {
+        let (mut harness, parts, hints) = desk()?;
+        harness.script(
+            r#"canopy.unbind_key("n")
+            canopy.bind({
+                key = "h",
+                path = "two",
+                description = "Help",
+                action = command.root.toggle_help(),
+            })"#,
+        )?;
+        let focus = |harness: &mut Harness, part: NodeId| {
+            harness
+                .canopy
+                .with_root_context(|ctx| ctx.set_focus(part).map(drop))
+        };
+        for (part, row) in [
+            (parts[0], "p: commands"),
+            (parts[1], "p: commands  h: help"),
+            (parts[0], "p: commands"),
+            (parts[1], "p: commands  h: help"),
+        ] {
+            focus(&mut harness, part)?;
+            assert_eq!(bar_row(&mut harness)?, row);
+        }
+
+        // The dialog takes the keys, and the bar beneath it stays as it was.
+        let dialog = parts[2];
+        let token = harness.with_unique(|_: &mut Desk, ctx| {
+            ctx.open_modal(ModalOptions::new(ctx.node_id(), dialog, dialog))
+        })?;
+        harness.render()?;
+        harness.canopy.with_root_view(|ctx| {
+            assert_eq!(ctx.focused_node(), Some(dialog));
+            let key = |hint| ctx.with_widget(hint, |hint: &KeyHint| Ok(hint.key().to_owned()));
+            assert_eq!(key(hints[0])?, "p");
+            assert_eq!(key(hints[1])?, "h");
+            Ok::<_, Error>(())
+        })?;
+        harness
+            .canopy
+            .with_root_context(|ctx| ctx.close_modal(token))?;
+        focus(&mut harness, parts[0])?;
+        assert_eq!(bar_row(&mut harness)?, "p: commands");
         Ok(())
     }
 }

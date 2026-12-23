@@ -143,7 +143,8 @@ impl Setup {
     }
 
     /// Register a hook that runs against the root context before the next
-    /// frame whenever a binding or the mode stack has changed.
+    /// frame whenever the key that reaches an action can have changed: after a
+    /// change of a binding, the mode stack, the focus, or the open modal.
     ///
     /// Widgets that name keys, such as status-bar hints, resync here.
     /// Registering a name again replaces its hook. Hooks run in name order.

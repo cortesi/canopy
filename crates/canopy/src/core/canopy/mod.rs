@@ -99,33 +99,45 @@ type Hook = fn(&mut dyn crate::Context) -> Result<()>;
 /// against the root context and returns whether it took the interrupt.
 pub type InterruptHook = fn(&mut dyn crate::Context) -> Result<bool>;
 
-/// Named hooks that follow one piece of runtime state through its change
-/// counter.
-#[derive(Default)]
-struct Hooks {
-    /// Hooks keyed by name. They run in name order.
-    hooks: BTreeMap<&'static str, Hook>,
-    /// State generation the hooks last saw.
-    synced: u64,
+/// What the key that reaches an action depends on. The hooks of the bindings
+/// run when it changes.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct BindingState {
+    /// Change counter of the bindings and the mode stack.
+    generation: u64,
+    /// The focused node, where a key starts its route.
+    focus: Option<NodeId>,
+    /// The open modal, which ends the route.
+    modal: Option<NodeId>,
 }
 
-impl Hooks {
+/// Named hooks that follow one piece of runtime state, which `S` stamps: a
+/// change counter, or the state itself.
+#[derive(Default)]
+struct Hooks<S = u64> {
+    /// Hooks keyed by name. They run in name order.
+    hooks: BTreeMap<&'static str, Hook>,
+    /// Stamp of the state that the hooks last saw.
+    synced: S,
+}
+
+impl<S: Copy + PartialEq> Hooks<S> {
     /// Register a hook, replacing any hook with the same name.
     fn insert(&mut self, name: &'static str, hook: Hook) {
         self.hooks.insert(name, hook);
     }
 
     /// Return whether the state changed since the hooks last ran.
-    fn pending(&self, generation: u64) -> bool {
-        !self.hooks.is_empty() && self.synced != generation
+    fn pending(&self, state: S) -> bool {
+        !self.hooks.is_empty() && self.synced != state
     }
 
-    /// Mark `generation` seen and return the hooks to run for it.
-    fn take_due(&mut self, generation: u64) -> Vec<Hook> {
-        if !self.pending(generation) {
+    /// Mark `state` seen and return the hooks to run for it.
+    fn take_due(&mut self, state: S) -> Vec<Hook> {
+        if !self.pending(state) {
             return Vec::new();
         }
-        self.synced = generation;
+        self.synced = state;
         self.hooks.values().copied().collect()
     }
 }
@@ -145,8 +157,9 @@ pub struct Canopy {
     journal: ScriptJournal,
     /// Hooks run before a frame after the mode stack changes.
     mode_hooks: Hooks,
-    /// Hooks run when a binding or the mode stack changes.
-    binding_hooks: Hooks,
+    /// Hooks run when a binding, the mode stack, the focus, or the open modal
+    /// changes.
+    binding_hooks: Hooks<BindingState>,
     /// Hooks run after the notice log changes.
     notice_hooks: Hooks,
     /// Trace for the most recent key or mouse routing pass.
@@ -616,14 +629,21 @@ impl Canopy {
         self.core.input_map.active_modes()
     }
 
-    /// Return whether the mode stack, the bindings, or the notice log
+    /// Return the state that the hooks of the bindings follow.
+    fn binding_state(&self) -> BindingState {
+        BindingState {
+            generation: self.core.input_map.input_generation(),
+            focus: self.core.focus,
+            modal: self.core.modal_region(),
+        }
+    }
+
+    /// Return whether the mode stack, what the keys reach, or the notice log
     /// changed since their hooks last ran.
     pub(super) fn state_hooks_pending(&self) -> bool {
         self.mode_hooks
             .pending(self.core.input_map.mode_generation())
-            || self
-                .binding_hooks
-                .pending(self.core.input_map.input_generation())
+            || self.binding_hooks.pending(self.binding_state())
             || self.notice_hooks.pending(self.core.notices.generation())
     }
 
@@ -634,10 +654,7 @@ impl Canopy {
         let mut hooks = self
             .mode_hooks
             .take_due(self.core.input_map.mode_generation());
-        hooks.extend(
-            self.binding_hooks
-                .take_due(self.core.input_map.input_generation()),
-        );
+        hooks.extend(self.binding_hooks.take_due(self.binding_state()));
         hooks.extend(self.notice_hooks.take_due(self.core.notices.generation()));
         // Each due hook runs once for its generation, even after another
         // fails; the first failure is the result, and none runs again until

@@ -1349,6 +1349,9 @@ list the keys of a menu in a panel that overlays the main pane, leaving out a
 key whose command is disabled. The help modal covers that panel, and hides it
 while help is open. A framework modal suspends menus; a scoped modal keeps a
 menu opened inside it.
+`Setup::register_binding_hook` does the same for the key that reaches an action,
+which depends on the bindings, the mode stack, the focus, and the open modal. The
+key hints use one.
 `Setup::register_notice_hook` does the same for the notice log. Root uses one
 to stack the live notices as toasts at the bottom right.
 
