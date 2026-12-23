@@ -1678,3 +1678,54 @@ fn a_script_cannot_change_the_lock_of_the_host() {
     }
 }
 
+#[test]
+fn a_host_refuses_an_edit_with_its_own_text_at_the_same_place() {
+    let text = format!("{DOCUMENT}\n{}", "more words\n\n".repeat(30));
+    // The host answers before or after the layout of the edit shows.
+    for shown in [false, true] {
+        let (mut harness, manual) = editing(&text, EditMode::Vi, 40, 8);
+        let events = serve(&mut harness, &[EventKind::Edit]);
+        settle(&mut harness, &manual);
+        for _ in 0..8 {
+            press(&mut harness, "j");
+        }
+        let (unit, _) = marked(&mut harness).unwrap();
+        let before = screen(&harness);
+        press(&mut harness, "e");
+        type_text(&mut harness, "A hard");
+        press(&mut harness, "Escape");
+        press(&mut harness, "Escape");
+        if shown {
+            settle(&mut harness, &manual);
+            assert_ne!(screen(&harness), before);
+        }
+        let [refused] = &take_edits(&events)[..] else {
+            panic!("one edit")
+        };
+        // Another edit of the block arrives before the answer of the host.
+        let at = refused.range.start;
+        reader(&mut harness, |reader, ctx| {
+            let epoch = reader.epoch();
+            reader.apply_edit(ctx, epoch, at, at, "Late ".into())
+        });
+        let epoch = reader(&mut harness, |reader, ctx| {
+            reader.replace(ctx, DocumentInput::Complete(text.clone()), Keep::Place)
+        });
+        settle(&mut harness, &manual);
+        assert_eq!(screen(&harness), before, "after the layout: {shown}");
+        assert_eq!(marked(&mut harness).unwrap().0, unit);
+        reader(&mut harness, |reader, _| {
+            assert_eq!(&*reader.accepted_source(), text.as_str());
+            Ok(())
+        });
+        // The epoch tells the edits of the refused text from the later ones.
+        let late = take_edits(&events);
+        assert_eq!(late.len(), 1);
+        assert!(refused.epoch < epoch && late[0].epoch < epoch);
+        press(&mut harness, "d");
+        let next = take_edits(&events);
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].epoch, epoch);
+        assert_eq!(&text[next[0].range.clone()], "more words\n\n");
+    }
+}

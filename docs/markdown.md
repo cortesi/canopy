@@ -555,6 +555,15 @@ applies each edit to its own copy of the text, in order. An edit waits for its
 host even when the dispatch that made it fails. `accepted_source` returns the
 reader's text, with every edit in it.
 
+A host that cannot take an edit puts its own text back:
+`replace(ctx, DocumentInput::Complete(text), Keep::Place)`. The view and the
+block cursor stay where they are, on the text without the edit. `replace` keeps
+the edits that still wait, and returns the new epoch. An edit of an earlier
+epoch is for the text that went, so the host drops it. The words that the user
+wrote are in the refused `BlockEdit`, and only there, so the host says why it
+refused them. When a host knows beforehand that it can take no edit, it locks
+the reader instead, so the user writes nothing in vain.
+
 An edit does not go through `replace`. The reader takes the new text as a
 new epoch, but keeps the frame on screen: the editor, or the rendered rows
 of a direct edit. When the new layout shows, the block cursor marks the unit
