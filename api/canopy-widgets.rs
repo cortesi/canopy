@@ -3798,6 +3798,10 @@ impl Root {
 
     /// Exit from the program, restoring terminal state. If help or inspector is
     /// open, close them first.
+    ///
+    /// This asks nothing. It has no label, so the command palette offers it
+    /// only with a key that an application gave it, and an application with a
+    /// quit of its own shows only that one.
     pub fn quit(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Close the command palette, and run its selected command after that, with

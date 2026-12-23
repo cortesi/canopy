@@ -205,9 +205,13 @@ impl Root {
         Ok(c.get_slot::<HelpSlot>(c.node_id())?.into())
     }
 
-    #[command(label = "Quit", group = "Application")]
+    #[command(group = "Application")]
     /// Exit from the program, restoring terminal state. If help or inspector is
     /// open, close them first.
+    ///
+    /// This asks nothing. It has no label, so the command palette offers it
+    /// only with a key that an application gave it, and an application with a
+    /// quit of its own shows only that one.
     pub fn quit(&mut self, c: &mut dyn Context) -> Result<()> {
         if self.help.close(c)?.is_some() {
             return Ok(());

@@ -304,7 +304,6 @@ mod tests {
         assert_eq!(
             rows,
             [
-                "Quit Application",
                 "Show key bindings Help",
                 "Show notices Help",
                 "Open options Options",

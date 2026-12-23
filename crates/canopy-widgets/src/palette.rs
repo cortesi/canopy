@@ -758,7 +758,6 @@ mod tests {
         assert_eq!(
             others,
             rows(&[
-                ["", "Quit", "Application"],
                 ["", "Show key bindings", "Help"],
                 ["", "Show notices", "Help"],
                 ["", "Take stock", "Shelf"],
