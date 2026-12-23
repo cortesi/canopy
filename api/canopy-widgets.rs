@@ -2679,7 +2679,8 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
     /// Duplicate keys fail before callbacks run. Updates have the same
     /// structural rollback boundary as [`KeyedChildren::reconcile`]. If
     /// selection is removed, the next surviving old neighbor wins, then the
-    /// previous neighbor.
+    /// previous neighbor, and then the first row. So a list with rows always
+    /// has a selected row.
     pub fn reconcile<I, C, U>(
         &mut self,
         ctx: &mut dyn Context,

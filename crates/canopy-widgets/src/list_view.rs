@@ -319,7 +319,8 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
     /// Duplicate keys fail before callbacks run. Updates have the same
     /// structural rollback boundary as [`KeyedChildren::reconcile`]. If
     /// selection is removed, the next surviving old neighbor wins, then the
-    /// previous neighbor.
+    /// previous neighbor, and then the first row. So a list with rows always
+    /// has a selected row.
     pub fn reconcile<I, C, U>(
         &mut self,
         ctx: &mut dyn Context,
@@ -381,18 +382,14 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
 
     /// Choose a surviving selection using the previous row order.
     fn selection_after_reconcile(&self, desired: &[K]) -> Option<K> {
-        let Some(selected) = self.selected.as_ref() else {
-            return desired.first().cloned();
-        };
-        if desired.contains(selected) {
-            return Some(selected.clone());
-        }
-        let old_index = self.selected_index()?;
-        self.items.keys()[old_index + 1..]
-            .iter()
-            .chain(self.items.keys()[..old_index].iter().rev())
-            .find(|key| desired.contains(key))
-            .cloned()
+        let kept = self.selected_index().and_then(|selected| {
+            let (above, below) = self.items.keys().split_at(selected);
+            below
+                .iter()
+                .chain(above.iter().rev())
+                .find(|key| desired.contains(key))
+        });
+        kept.or_else(|| desired.first()).cloned()
     }
 
     /// Remove the item at the specified index.
@@ -1313,13 +1310,27 @@ mod tests {
             assert_eq!(list.selected_key(), Some(&30));
             reconcile_rows(list, ctx, &[40, 10])?;
             assert_eq!(list.selected_key(), Some(&10));
-            reconcile_rows(list, ctx, &[99])?;
-            assert_eq!(list.selected_key(), None);
             assert!(list.select_key(ctx, &100).is_err());
-            list.select_key(ctx, &99)?;
-            assert_eq!(list.selected_index(), Some(0));
             Ok(())
         })
+    }
+
+    #[test]
+    fn a_list_whose_rows_all_go_selects_the_first_new_row() -> Result<()> {
+        let mut harness = Harness::builder(List::<Row, i64>::new())
+            .register::<List<Row, i64>>()
+            .size(20, 10)
+            .build()?;
+        let first = harness.with_root_widget_context(|list: &mut List<Row, i64>, ctx| {
+            reconcile_rows(list, ctx, &[10, 20, 30])?;
+            list.select_key(ctx, &20)?;
+            reconcile_rows(list, ctx, &[98, 99])?;
+            assert_eq!(list.selected_key(), Some(&98));
+            Ok(list.item_for_key(&98).expect("the first row"))
+        })?;
+        assert_eq!(focused_row(&harness), Some(first.into()));
+        assert!(harness.with_widget(first, |row: &mut Row| row.selected));
+        Ok(())
     }
 
     #[test]

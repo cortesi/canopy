@@ -1319,11 +1319,13 @@ Recovery prefers the next focusable node after the subtree, then the previous
 node, then a focusable ancestor, then the first focusable node.
 
 The items of a `List` take the focus, and the selected item holds it while the
-list has it. When the last item goes, the list holds the focus itself, so the
-keys bound on its path still work, and the first item that arrives takes it. A
-list that does not have the focus takes none when its items change. An empty list
-takes the focus also when its items would refuse it. The first such item that
-arrives moves the focus on to another node.
+list has it. When the selected item goes, the next one that stays takes the
+selection, or else the one before it, or else the first item, so a list with
+items always has a selected one. When the last item goes, the list holds the
+focus itself, so the keys bound on its path still work, and the first item that
+arrives takes it. A list that does not have the focus takes none when its items
+change. An empty list takes the focus also when its items would refuse it. The
+first such item that arrives moves the focus on to another node.
 
 Structural changes check focus without views, because a node added or shown
 since the last layout has none. A widget can focus such a node, for example in
