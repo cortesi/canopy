@@ -732,10 +732,12 @@ impl<'a> LayoutPass<'a> {
     /// Return the offset that centers `child`'s natural width in `available`.
     ///
     /// The natural width is the child's outer width under an unbounded width
-    /// and the available height. A child that measures zero, or at least the
-    /// available width, takes no offset.
+    /// and the available height, kept within the child's width bounds. The
+    /// available width is also the parent's width budget, because a row centers
+    /// no natural width. A child that measures zero, or whose natural width is
+    /// at least the available width, takes no offset.
     fn natural_offset(&mut self, child: NodeId, available: Size) -> Result<u32> {
-        let layout = self.node_layout_snapshot(child)?.0;
+        let layout = bound_width(self.node_layout_snapshot(child)?.0, Some(available.w));
         let constraints = MeasureConstraints {
             width: Constraint::Unbounded,
             height: Constraint::Exact(available.h.saturating_sub(layout.padding.vertical())),
@@ -745,7 +747,8 @@ impl<'a> LayoutPass<'a> {
         if content.w == 0 {
             return Ok(0);
         }
-        let natural = content.w.saturating_add(layout.padding.horizontal());
+        let measured = content.w.saturating_add(layout.padding.horizontal());
+        let natural = clamp_axis(measured, layout.min_width, layout.max_width);
         Ok(Align::Center.offset(natural, available.w))
     }
 

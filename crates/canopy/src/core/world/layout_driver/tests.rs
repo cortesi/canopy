@@ -24,7 +24,7 @@ use crate::{
     error::{Error, NodeOperationKind, Result},
     geom::{Point, Rect, Size},
     layout::{
-        Align, Constraint, Direction, Edges, Layout, LayoutOverride, MeasureConstraints,
+        Align, Constraint, Direction, Edges, Fraction, Layout, LayoutOverride, MeasureConstraints,
         MeasureOverflow, Measurement, Sizing,
     },
     render::Glyphs,
@@ -1202,12 +1202,14 @@ fn natural_leaf(core: &mut Core, natural: u32) -> Result<NodeId> {
     Ok(node)
 }
 
-/// Lay out a leaf of `natural` width in a 40-cell parent of `direction` that
-/// centers natural widths, and return the leaf's horizontal span.
-fn centered_span(direction: Direction, natural: u32) -> Result<(u32, u32)> {
+/// Lay out a leaf of `natural` width and of `bounds` in a 40-cell parent of
+/// `direction` that centers natural widths, and return the leaf's horizontal
+/// span.
+fn centered_span(direction: Direction, natural: u32, bounds: LayoutOverride) -> Result<(u32, u32)> {
     let mut core = Core::new();
     let parent = wrap_node(&mut core)?;
     let child = natural_leaf(&mut core, natural)?;
+    core.set_layout_override(child, bounds.flex_horizontal(1).flex_vertical(1))?;
     core.set_children(parent, vec![child])?;
     attach_root_child(&mut core, parent)?;
     core.set_layout_of(
@@ -1221,22 +1223,44 @@ fn centered_span(direction: Direction, natural: u32) -> Result<(u32, u32)> {
 
 #[test]
 fn center_natural_starts_a_child_where_its_natural_width_centers() -> Result<()> {
+    let free = LayoutOverride::new();
     for direction in [Direction::Column, Direction::Stack] {
         assert_eq!(
-            centered_span(direction, 10)?,
+            centered_span(direction, 10, free)?,
             (15, 25),
             "{direction:?}: the child starts centered and reaches the end"
         );
         assert_eq!(
-            centered_span(direction, 0)?,
+            centered_span(direction, 0, free)?,
             (0, 40),
             "{direction:?}: a child without a natural width fills"
         );
         assert_eq!(
-            centered_span(direction, 50)?,
+            centered_span(direction, 50, free)?,
             (0, 40),
             "{direction:?}: a child wider than the parent fills"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn center_natural_keeps_a_natural_width_within_the_bounds_of_its_child() -> Result<()> {
+    let free = LayoutOverride::new();
+    for direction in [Direction::Column, Direction::Stack] {
+        for (natural, bounds, span) in [
+            (10, free.min_width(20), (10, 30)),
+            (50, free.max_width(20), (10, 20)),
+            (50, free.max_width_fraction(Fraction::new(1, 2)), (10, 20)),
+            // A child without a natural width takes no offset for its bounds.
+            (0, free.min_width(20), (0, 40)),
+        ] {
+            assert_eq!(
+                centered_span(direction, natural, bounds)?,
+                span,
+                "{direction:?}: {natural} cells in {bounds:?}"
+            );
+        }
     }
     Ok(())
 }

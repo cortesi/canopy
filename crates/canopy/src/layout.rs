@@ -374,11 +374,12 @@ layout_fields! {
         /// extend it to the end of the content area.
         ///
         /// A child's natural width is its measured width under an unbounded
-        /// width. Content at the child's left edge then reads centered, while the
-        /// child still reaches the right edge of the content area, where its
-        /// scrollbar sits. A child that measures zero, which has no natural
-        /// width, and a child at least as wide as the content area fill it. This
-        /// replaces `align_horizontal` in columns and stacks, and a row rejects it.
+        /// width, kept within its width bounds. Content at the child's left edge
+        /// then reads centered, while the child still reaches the right edge of
+        /// the content area, where its scrollbar sits, unless a bound ends it
+        /// earlier. A child that measures zero, which has no natural width, and a
+        /// child at least as wide as the content area fill it. This replaces
+        /// `align_horizontal` in columns and stacks, and a row rejects it.
         center_natural: bool,
     }
     bounds {
