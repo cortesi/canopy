@@ -13,7 +13,6 @@ use std::{
 
 use canopy::{
     Context, ViewContext, Widget,
-    commands::ArgValue,
     error::Result,
     geom::{Point, Size},
     layout::{CanvasContext, Layout, MeasureConstraints, Measurement, ScrollOp},
@@ -26,6 +25,7 @@ use canopy_markdown::{
     document::{BlockKind, ParseLimits, parse_document},
     executor::{ExecutorOptions, MarkdownExecutor},
     presentation::{GeometryKey, PaintOverlays, PaintStats, PresentationSnapshot, Supplied},
+    records::MarkdownState,
     source_store::{SourceSnapshot, SourceStore},
     testing::lane::{
         self, MarkdownSource, PreparedSource, PreparedView, SourceOptions, WorkHandle, WorkRequest,
@@ -783,21 +783,10 @@ fn control(
         .unwrap();
 }
 /// Read public, bounded controller state without scanning document content.
-fn state(harness: &mut Harness) -> BTreeMap<String, ArgValue> {
-    let value = harness
+fn state(harness: &mut Harness) -> MarkdownState {
+    harness
         .with_root_widget_context::<Markdown, _>(|reader, ctx| reader.state(ctx))
-        .unwrap();
-    let ArgValue::Map(fields) = value else {
-        panic!("state map");
-    };
-    fields
-}
-/// Read one integer field from the documented automation state.
-fn integer(fields: &BTreeMap<String, ArgValue>, name: &str) -> usize {
-    match fields.get(name) {
-        Some(ArgValue::UInt(value)) => *value as usize,
-        other => panic!("missing integer {name}: {other:?}"),
-    }
+        .unwrap()
 }
 /// Service the same background-wake turn used by the production driver.
 fn drive(harness: &mut Harness) {
@@ -810,10 +799,7 @@ fn settle(harness: &mut Harness, inspector: bool) {
     loop {
         drive(harness);
         let ready = if inspector {
-            matches!(
-                state(harness).get("inspector_ready"),
-                Some(ArgValue::Bool(true))
-            )
+            state(harness).inspector_ready
         } else {
             harness.with_root_widget::<Markdown, _>(|reader| reader.ready())
         };
@@ -822,7 +808,7 @@ fn settle(harness: &mut Harness, inspector: bool) {
         }
         let observed = state(harness);
         assert!(
-            matches!(observed.get("failure"), None | Some(ArgValue::Null)),
+            observed.failure.is_none(),
             "preparation failed: {observed:?}"
         );
         assert!(
@@ -861,29 +847,20 @@ fn controller_mount(executor: MarkdownExecutor, text: String, receiving: bool) -
 }
 /// Capture constant-time ownership estimates outside timed input samples.
 fn resources(report: &mut Report, prefix: &str, harness: &mut Harness) {
-    let fields = state(harness);
-    for name in [
-        "accepted_bytes",
-        "accepted_chunks",
-        "flattened_bytes",
-        "model_bytes",
-        "rendered_layout_bytes",
-        "source_derived_bytes",
-        "cached_bytes",
-        "inspector_count",
+    let state = state(harness);
+    for (name, value) in [
+        ("accepted_bytes", state.accepted_bytes),
+        ("accepted_chunks", state.accepted_chunks),
+        ("flattened_bytes", state.flattened_bytes),
+        ("model_bytes", state.model_bytes),
+        ("rendered_layout_bytes", state.rendered_layout_bytes),
+        ("source_derived_bytes", state.source_derived_bytes),
+        ("cached_bytes", state.cached_bytes),
+        ("inspector_count", state.inspector_count),
+        ("inspector_bytes", state.inspector_bytes),
+        ("process_rss_bytes", process_rss_bytes()),
     ] {
-        report
-            .counters
-            .insert(format!("{prefix}.{name}"), integer(&fields, name));
-    }
-    report
-        .counters
-        .insert(format!("{prefix}.process_rss_bytes"), process_rss_bytes());
-    if fields.contains_key("inspector_bytes") {
-        report.counters.insert(
-            format!("{prefix}.inspector_bytes"),
-            integer(&fields, "inspector_bytes"),
-        );
+        report.counters.insert(format!("{prefix}.{name}"), value);
     }
 }
 /// Time opening and the first ready paint; dismiss outside the sample.
@@ -1081,12 +1058,9 @@ fn settle_pair(readers: &mut [Harness; 2], executor: &MarkdownExecutor, inspecto
         for harness in &mut *readers {
             drive(harness);
             let observed = state(harness);
-            assert!(matches!(
-                observed.get("failure"),
-                None | Some(ArgValue::Null)
-            ));
+            assert_eq!(observed.failure, None);
             ready &= if inspector {
-                matches!(observed.get("inspector_ready"), Some(ArgValue::Bool(true)))
+                observed.inspector_ready
             } else {
                 harness.with_root_widget::<Markdown, _>(|reader| reader.ready())
             };
@@ -1195,8 +1169,8 @@ fn competing_readers(report: &mut Report, config: &Config) {
     for (index, harness) in readers.iter_mut().enumerate() {
         let observed = state(harness);
         let expected = initial_revisions[index] + config.events as u64 + 1;
-        assert_eq!(integer(&observed, "accepted_revision") as u64, expected);
-        assert_eq!(integer(&observed, "displayed_revision") as u64, expected);
+        assert_eq!(observed.accepted_revision, expected);
+        assert_eq!(observed.displayed_revision, Some(expected));
         report
             .counters
             .insert(format!("reader_{index}.final_revision"), expected as usize);
@@ -1337,22 +1311,16 @@ fn soak(report: &mut Report, config: &Config, seconds: u64) {
         control(&mut harness, |reader, ctx| reader.dismiss_inspector(ctx));
         settle(&mut harness, false);
         let fields = state(&mut harness);
-        assert_eq!(integer(&fields, "inspector_count"), 0);
-        let cached = integer(&fields, "cached_bytes");
+        assert_eq!(fields.inspector_count, 0);
+        let cached = fields.cached_bytes;
         assert!(cached <= 32 * MIB);
         max_cached = max_cached.max(cached);
         drive(&mut harness);
         let nodes = harness.canopy.snapshot().unwrap().nodes.len();
         let expected = *baseline.get_or_insert(nodes);
         assert_eq!(nodes, expected, "closed inspectors must reclaim every node");
-        let retained = [
-            "model_bytes",
-            "rendered_layout_bytes",
-            "source_derived_bytes",
-        ]
-        .into_iter()
-        .map(|field| integer(&fields, field))
-        .sum::<usize>();
+        let retained =
+            fields.model_bytes + fields.rendered_layout_bytes + fields.source_derived_bytes;
         let initial = *baseline_derived.get_or_insert(retained);
         assert!(
             retained <= initial.saturating_add(32 * MIB),
@@ -1362,11 +1330,11 @@ fn soak(report: &mut Report, config: &Config, seconds: u64) {
             "{cycles},{},{},{},{},{},{},{},{},{nodes}\n",
             started.elapsed().as_millis(),
             process_rss_bytes(),
-            integer(&fields, "accepted_bytes"),
-            integer(&fields, "flattened_bytes"),
-            integer(&fields, "model_bytes"),
-            integer(&fields, "rendered_layout_bytes"),
-            integer(&fields, "source_derived_bytes"),
+            fields.accepted_bytes,
+            fields.flattened_bytes,
+            fields.model_bytes,
+            fields.rendered_layout_bytes,
+            fields.source_derived_bytes,
             cached
         ));
         samples.push(cycle.elapsed());

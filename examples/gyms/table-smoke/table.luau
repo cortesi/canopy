@@ -3,7 +3,7 @@ local function gym<T>(call: CommandCall & { read result: T }): T
     if not node then error("the table gym is not mounted") end
     return canopy.run(call, node)
 end
-local function state(): any
+local function state(): TableGymState
     return gym(command.table_gym.state())
 end
 -- Return the last text that the table copied. This headless run keeps it from
@@ -24,7 +24,7 @@ canopy.assert(first.row_key == "row-000" and first.column_key == "id", "the firs
 canopy.bind({ key = "n", path = "table_gym", description = "Down", action = "canopy.nav.down" })
 for _, key in { "j", "j", "j", "n", "n" } do canopy.send_key(key) end
 canopy.prepare()
-canopy.assert(state().row == 6, "j and an intent move one cursor: row " .. state().row)
+canopy.assert(state().row == 6, "j and an intent move one cursor: row " .. tostring(state().row))
 canopy.send_key("Ctrl+Home")
 
 -- The table's keys are bindings, so help lists them and a script rebinds them.
@@ -81,7 +81,7 @@ canopy.assert(geometry.row_key == copied.row_key, "geometry changes retain the k
 gym(command.table_gym.cursor(40, 6))
 canopy.prepare()
 local scrolled = state()
-canopy.assert(scrolled.scroll_x > 0 and scrolled.scroll_y > 0, "two-axis navigation reveals the cell")
+canopy.assert(assert(scrolled.scroll_x) > 0 and assert(scrolled.scroll_y) > 0, "two-axis navigation reveals the cell")
 canopy.send_key("Home")
 canopy.send_key("Ctrl+Home")
 canopy.prepare()

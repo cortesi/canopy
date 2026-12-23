@@ -1,6 +1,10 @@
 use canopy::{
-    Register, commands::ArgValue, desktop::Clip, error::Result, geom::Size, input::key::Key,
-    testing::harness::Harness,
+    Register,
+    desktop::Clip,
+    error::Result,
+    geom::Size,
+    input::key::Key,
+    testing::{harness::Harness, luau::assert_typechecks},
 };
 use canopy_widgets::TableView;
 
@@ -85,15 +89,10 @@ fn activation_records_full_value_without_a_copy() -> Result<()> {
     let mut harness = gym()?;
     harness.script("local gym = canopy.find_node('**/table_gym')\nif not gym then error('table gym missing') end\ncanopy.run(command.table_gym.cursor(1, 6), gym)\ncanopy.send_key('Enter')\ncanopy.prepare()")?;
     harness.with_unique(|gym: &mut TableGym, ctx| {
-        let ArgValue::Map(state) = gym.state(ctx)? else {
-            panic!("state record")
-        };
-        assert_eq!(state["activations"], ArgValue::UInt(1));
-        let ArgValue::String(detail) = &state["detail"] else {
-            panic!("full value")
-        };
-        assert!(detail.len() > 2000);
-        assert!(detail.contains("tabs\tand newlines\n"));
+        let state = gym.state(ctx)?;
+        assert_eq!(state.activations, 1);
+        assert!(state.detail.len() > 2000);
+        assert!(state.detail.contains("tabs\tand newlines\n"));
         Ok(())
     })?;
     assert!(harness.canopy.desktop_log().copied.is_empty());
@@ -101,5 +100,24 @@ fn activation_records_full_value_without_a_copy() -> Result<()> {
     let copied = harness.canopy.desktop_log().copied.last();
     let copied = copied.and_then(Clip::text).expect("a copied text");
     assert!(copied.contains("tabs\tand newlines\n"), "{copied}");
+    Ok(())
+}
+#[test]
+fn the_declared_state_is_the_record_that_a_script_reads() -> Result<()> {
+    let mut harness = gym()?;
+    let source = |field: &str| {
+        format!(
+            "local gym = assert(canopy.find_node('**/table_gym'))
+            local value: number? = canopy.run(command.table_gym.state(), gym).{field}
+            canopy.assert(value == 1)"
+        )
+    };
+    let script = source("row");
+    assert_typechecks(&mut harness.canopy, "state.luau", &script)?;
+    harness.script(&script)?;
+    for wrong in ["row_key", "roww"] {
+        let checked = harness.canopy.check_script("wrong.luau", &source(wrong))?;
+        assert!(checked.has_errors(), "{wrong} has no error");
+    }
     Ok(())
 }

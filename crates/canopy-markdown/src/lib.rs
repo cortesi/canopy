@@ -44,7 +44,7 @@ use canopy_widgets::{highlight, table};
 pub use options::{Follow, MarkdownOptions, Mode, ViewType};
 pub use prepared::PreparedDocument;
 pub use text::MarkdownText;
-pub use widget::{BlockEdit, Markdown, ReaderPosition};
+pub use widget::{BlockEdit, Markdown, ReaderPosition, records};
 
 /// Source replacement with an explicit initial lifecycle.
 #[derive(Clone, Debug, PartialEq, Eq)]

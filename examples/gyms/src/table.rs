@@ -1,10 +1,9 @@
 //! A deterministic standalone table host. It needs no worker or timer.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use canopy::{
-    CanopyBuilder, Context, Register, Setup, TypedId, ViewContext, Widget,
-    commands::ArgValue,
+    CanopyBuilder, Context, Register, ScriptRecord, Setup, TypedId, ViewContext, Widget,
     derive_commands,
     error::{Error, Result},
     geom::Line,
@@ -46,6 +45,44 @@ canopy.keymap({
     { key = "t", description = "Light / dark theme", action = command.table_gym.theme() },
 })
 "#;
+
+/// What the table shows, and what its host recorded.
+#[derive(Clone, Debug, PartialEq, Eq, ScriptRecord)]
+pub struct TableGymState {
+    /// The revision of the data.
+    pub revision: u64,
+    /// How many rows the data has.
+    pub rows: usize,
+    // A Luau number would round the 64-bit key.
+    /// The key of the geometry, as hexadecimal digits. It changes with the
+    /// widths of the columns and with the glyphs.
+    pub geometry: String,
+    /// The key of the row at the cursor. Absent without a cursor.
+    pub row_key: Option<String>,
+    /// The key of the column at the cursor. Absent without a cursor.
+    pub column_key: Option<String>,
+    /// The place of the cursor's row, from 1.
+    pub row: Option<usize>,
+    /// The place of the cursor's column, from 1.
+    pub column: Option<usize>,
+    /// How many rows the selection covers.
+    pub selected_rows: usize,
+    /// How many columns the selection covers.
+    pub selected_columns: usize,
+    /// Cells that the body is scrolled to the right. Absent while the table has
+    /// no body.
+    pub scroll_x: Option<u32>,
+    /// Rows that the body is scrolled down. Absent while the table has no body.
+    pub scroll_y: Option<u32>,
+    /// Whether the geometry uses ASCII glyphs.
+    pub ascii: bool,
+    /// Whether the columns have their compact widths.
+    pub compact: bool,
+    /// How many cells the table activated.
+    pub activations: usize,
+    /// The whole text of the last activated cell, or an empty string.
+    pub detail: String,
+}
 
 /// The host records the cells that the table activates, so a script can read
 /// them. The table copies through the runtime, without the host.
@@ -164,73 +201,35 @@ impl TableGym {
         let table = self.table_id()?;
         c.with_widget_mut(table, |table: &mut TableView, c| table.goto(c, row, column))
     }
-    /// Read bounded revision-addressed state and the last activated value.
+    /// Read what the table shows, and the last activated value.
     #[command]
-    pub fn state(&self, c: &dyn ViewContext) -> Result<ArgValue> {
-        let table = self.table_id()?;
-        let mut map = c.with_widget(table, |table: &TableView| {
-            let mut map = BTreeMap::new();
+    pub fn state(&self, c: &dyn ViewContext) -> Result<TableGymState> {
+        c.with_widget(self.table_id()?, |table: &TableView| {
+            let data = table.table().data();
             let cursor = table.cursor();
             let index = table.cursor_index();
-            map.insert(
-                "revision".into(),
-                ArgValue::UInt(table.table().data().revision()),
-            );
-            map.insert(
-                "rows".into(),
-                ArgValue::UInt(table.table().data().rows().len() as u64),
-            );
-            map.insert(
-                // A script compares the 64-bit key, and a Luau number would
-                // round it.
-                "geometry".into(),
-                ArgValue::String(format!("{:016x}", table.table().geometry_key())),
-            );
-            map.insert(
-                "row_key".into(),
-                cursor
-                    .as_ref()
-                    .map_or(ArgValue::Null, |key| ArgValue::String(key.row.to_string())),
-            );
-            map.insert(
-                "column_key".into(),
-                cursor.as_ref().map_or(ArgValue::Null, |key| {
-                    ArgValue::String(key.column.to_string())
-                }),
-            );
-            map.insert(
-                "row".into(),
-                index.map_or(ArgValue::Null, |(r, _)| ArgValue::UInt((r + 1) as u64)),
-            );
-            map.insert(
-                "column".into(),
-                index.map_or(ArgValue::Null, |(_, col)| ArgValue::UInt((col + 1) as u64)),
-            );
-            map.insert(
-                "selected_rows".into(),
-                ArgValue::UInt(table.selection().rows().len() as u64),
-            );
-            map.insert(
-                "selected_columns".into(),
-                ArgValue::UInt(table.selection().columns().len() as u64),
-            );
-            if let Some(view) = table.body().and_then(|body| c.view_of(body)) {
-                map.insert("scroll_x".into(), ArgValue::UInt(u64::from(view.scroll.x)));
-                map.insert("scroll_y".into(), ArgValue::UInt(u64::from(view.scroll.y)));
-            }
-            Ok(map)
-        })?;
-        map.insert("ascii".into(), ArgValue::Bool(self.ascii));
-        map.insert("compact".into(), ArgValue::Bool(self.compact));
-        map.insert(
-            "activations".into(),
-            ArgValue::UInt(self.activations as u64),
-        );
-        map.insert(
-            "detail".into(),
-            ArgValue::String(self.last_detail.to_string()),
-        );
-        Ok(ArgValue::Map(map))
+            let scroll = table
+                .body()
+                .and_then(|body| c.view_of(body))
+                .map(|view| view.scroll);
+            Ok(TableGymState {
+                revision: data.revision(),
+                rows: data.rows().len(),
+                geometry: format!("{:016x}", table.table().geometry_key()),
+                row_key: cursor.as_ref().map(|key| key.row.to_string()),
+                column_key: cursor.as_ref().map(|key| key.column.to_string()),
+                row: index.map(|(row, _)| row + 1),
+                column: index.map(|(_, column)| column + 1),
+                selected_rows: table.selection().rows().len(),
+                selected_columns: table.selection().columns().len(),
+                scroll_x: scroll.map(|scroll| scroll.x),
+                scroll_y: scroll.map(|scroll| scroll.y),
+                ascii: self.ascii,
+                compact: self.compact,
+                activations: self.activations,
+                detail: self.last_detail.to_string(),
+            })
+        })
     }
     /// Record the full value of an activated cell. The table calls this.
     ///

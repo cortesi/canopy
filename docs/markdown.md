@@ -472,14 +472,19 @@ identity and view positions are retained. The cache budget is separate from acti
 source, semantic models, Editor buffers, in-flight jobs, inspectors, and host
 payloads.
 
-`state`, `object_window`, and `search_window` expose bounded,
-revision-addressed automation data. Collection windows cap their item count and
-text length. State includes publication, follow, the marked unit, inspector
-readiness, search coverage, and conservative resource categories. The marked
-unit gives its range, own text, kind, and rows. State also gives the range of
-an open block editor, the number of edits that wait, and whether the host
-locks blocks. It never returns the full source; `accepted_source` does, in
-Rust. The `select_block_at` command marks a unit from a script.
+The commands `state`, `object_window`, and `search_window` return bounded,
+revision-addressed records: a `MarkdownState`, an `ObjectWindow`, and a
+`SearchWindow`. The records are Rust structs in `canopy_markdown::records`, and
+Luau types of the same names. A window holds at most 128 items, and a text in a
+record at most 256 bytes. A field is nil when the reader has nothing for it.
+
+State includes publication, follow, the marked unit, inspector readiness, search
+coverage, and conservative resource categories. The marked unit gives its range,
+own text, kind, and rows. State also gives the range of an open block editor, the
+number of edits that wait, and whether the host locks blocks. It never returns
+the full source; `accepted_source` does, in Rust. Each match has an address of
+one shape in both views, whose `kind` is `source_bytes`, `unit`, `line`, or
+`table_cell`. The `select_block_at` command marks a unit from a script.
 
 The default crate feature enables syntax highlighting. With default features
 removed, both views retain reading, search, selection, and copy. The crate

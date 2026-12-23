@@ -14,7 +14,7 @@ use std::{
 
 use canopy::{
     Context, EventOutcome, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
-    commands::{ArgValue, CommandStatus, CommandTarget},
+    commands::{CommandStatus, CommandTarget},
     derive_commands,
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
@@ -42,6 +42,7 @@ use self::{
     events::Hosts,
     matches::Matches,
     place::{MatchPlace, Place},
+    records::{MarkdownState, ObjectWindow, SearchWindow},
     resources::Change,
     submission::Submission,
 };
@@ -2099,17 +2100,17 @@ impl Markdown {
     }
     /// Read bounded reader state without exposing the document payload.
     #[command]
-    pub fn state(&self, ctx: &dyn ViewContext) -> Result<ArgValue> {
+    pub fn state(&self, ctx: &dyn ViewContext) -> Result<MarkdownState> {
         queries::state(self, ctx)
     }
     /// Read a bounded page of rendered objects with its snapshot revision.
     #[command]
-    pub fn object_window(&self, offset: usize, limit: usize) -> ArgValue {
+    pub fn object_window(&self, offset: usize, limit: usize) -> ObjectWindow {
         queries::objects(self, offset, limit)
     }
     /// Read a bounded page of matches in the active search projection.
     #[command]
-    pub fn search_window(&self, offset: usize, limit: usize) -> ArgValue {
+    pub fn search_window(&self, offset: usize, limit: usize) -> SearchWindow {
         queries::search(self, offset, limit)
     }
     /// Retry the accepted source after a worker failure.
@@ -3504,6 +3505,7 @@ mod document_state;
 mod events;
 mod matches;
 mod place;
+pub mod records;
 mod resources;
 mod slot;
 mod submission;

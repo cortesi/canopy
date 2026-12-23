@@ -192,5 +192,5 @@ canopy.assert(gym(command.markdown_gym.block()) ~= "", "Escape keeps the block c
 reader(command.markdown.select_block_at(0))
 canopy.prepare()
 canopy.assert(gym(command.markdown_gym.block()) == first, "select_block_at marks the unit that holds the byte")
-local state: any = reader(command.markdown.state())
+local state = reader(command.markdown.state())
 canopy.assert(state.rendered_mode == "interact" and state.block ~= nil, "state reports the marked unit")

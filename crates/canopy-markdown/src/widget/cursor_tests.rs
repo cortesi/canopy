@@ -743,18 +743,9 @@ fn state_reports_the_marked_unit() {
     let state = harness
         .with_root_widget_context(|reader: &mut Markdown, ctx| reader.state(ctx))
         .unwrap();
-    let ArgValue::Map(fields) = state else {
-        panic!("state is a map");
-    };
-    let ArgValue::Map(block) = &fields["block"] else {
-        panic!("a unit is marked: {:?}", fields["block"]);
-    };
-    assert_eq!(block["kind"], ArgValue::String("Paragraph".into()));
-    let start = DOCUMENT.find("alpha").unwrap() as u64;
-    let ArgValue::Map(range) = &block["range"] else {
-        panic!("the unit has a range");
-    };
-    assert_eq!(range["start"], ArgValue::UInt(start));
+    let block = state.block.expect("a unit is marked");
+    assert_eq!(block.kind, EditKind::Paragraph);
+    assert_eq!(block.range.start, DOCUMENT.find("alpha").unwrap());
 }
 
 /// The model of the block cursor: a plain statement of its rules, apart

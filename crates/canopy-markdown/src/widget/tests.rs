@@ -240,10 +240,7 @@ fn the_source_view_disables_the_block_cursor_and_text_selection() {
                 CommandStatus::Disabled(_)
             ));
             assert!(reader.shared.borrow().selection().is_none());
-            let ArgValue::Map(state) = reader.state(ctx)? else {
-                panic!("state is a map");
-            };
-            assert_eq!(state["rendered_mode"], ArgValue::String("scroll".into()));
+            assert_eq!(reader.state(ctx)?.rendered_mode, Mode::Scroll);
             Ok(())
         })
         .unwrap();

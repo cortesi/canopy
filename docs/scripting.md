@@ -147,9 +147,19 @@ end
 canopy.wait_for(function() return on_reader(command.markdown.ready()) end, 5000)
 ```
 
+A record result has the type of its struct, such as `ObjectWindow`, and a wrong
+field name fails the check. To order two fields of a record, as in
+`window.offset < window.total`, declare the variable with the type. Without it,
+the typechecker refuses the comparison:
+
+```luau
+local window: ObjectWindow = canopy.run(command.markdown.object_window(0, 20), reader)
+canopy.assert(window.offset < window.total)
+```
+
 The result of a command that declares `any`, such as `options.get`, is `unknown`
 to the typechecker. Give it a type before you read from it, as in
-`local state: any = canopy.run(command.markdown.state(), reader)`.
+`local value: any = canopy.run(command.options.get("display.line_numbers"))`.
 
 A `boolean` result on the left of `and` makes the whole expression a
 `boolean | nil` to the typechecker, which `canopy.wait_for` does not take. Put the

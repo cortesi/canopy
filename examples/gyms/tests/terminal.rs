@@ -35,8 +35,7 @@ mod tests {
     async fn active_object(app: &TermHost) -> Result<Value> {
         app.eval(
             r#"local reader = assert(canopy.find_node("**/markdown"))
-            local state: any = canopy.run(command.markdown.state(), reader)
-            return state.active_object"#,
+            return canopy.run(command.markdown.state(), reader).active_object"#,
         )
         .await
     }

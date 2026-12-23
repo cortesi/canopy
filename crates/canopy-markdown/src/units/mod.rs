@@ -23,6 +23,7 @@ mod shift;
 use std::ops::Range;
 
 pub use blocks::{Block, block_at, paragraph, range_of, replace_block};
+use canopy::ScriptEnum;
 pub(crate) use shift::shift_byte;
 
 use crate::{
@@ -31,7 +32,7 @@ use crate::{
 };
 
 /// The kind of block that an edit unit holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, ScriptEnum)]
 pub enum EditKind {
     /// A paragraph. Its own text follows the markers of its first line.
     Paragraph,

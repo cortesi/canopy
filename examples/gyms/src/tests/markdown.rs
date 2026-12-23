@@ -1,6 +1,11 @@
 use std::time::Duration;
 
-use canopy::{Register, error::Result, geom::Size, testing::harness::Harness};
+use canopy::{
+    Register,
+    error::Result,
+    geom::Size,
+    testing::{harness::Harness, luau::assert_typechecks},
+};
 use canopy_markdown::{Markdown, ViewType};
 
 use super::{Mount, root_harness};
@@ -206,4 +211,67 @@ fn help_opens_from_the_table_inspector() -> Result<()> {
         h.screen()
     );
     Ok(())
+}
+
+/// The declared records and the encoded values come from the same structs. So
+/// the typechecker takes each path that a script reads, and refuses a wrong
+/// one.
+#[test]
+fn a_script_reads_the_declared_fields_of_each_window() -> Result<()> {
+    let mut h = gym()?;
+    h.with_unique(|gym: &mut MarkdownGym, ctx| gym.search(ctx, "reader".into()))?;
+    ready(&mut h)?;
+    let script = r#"
+        local reader = assert(canopy.find_node("**/markdown"))
+        local state: MarkdownState = canopy.run(command.markdown.state(), reader)
+        local lifecycle: "receiving" | "finishing" | "complete" | "aborted" = state.lifecycle.state
+        canopy.assert(lifecycle == "complete" and state.follow == "paused")
+        local bytes = assert(state.displayed_source_range)
+        canopy.assert(bytes.start == 0 and bytes["end"] == state.accepted_bytes)
+        canopy.assert(assert(state.coverage.search).complete)
+        canopy.assert(state.block == nil and state.inspector == nil)
+
+        local objects: ObjectWindow = canopy.run(command.markdown.object_window(0, 1), reader)
+        local link = objects.items[1]
+        canopy.assert(objects.next == 1 and link.kind == "link")
+        canopy.assert(link.source.start < link.source["end"] and link.destination ~= nil)
+
+        local matches: SearchWindow = canopy.run(command.markdown.search_window(0, 1), reader)
+        local found = matches.items[1]
+        canopy.assert(matches.mode == "literal" and matches.case == "sensitive")
+        canopy.assert(found.address.kind == "unit" and found.address.unit_id ~= nil)
+        canopy.assert(assert(found.char_range).start >= 0)
+    "#;
+    assert_typechecks(&mut h.canopy, "windows.luau", script)?;
+    h.script(script)?;
+    for wrong in [
+        "command.markdown.state(), reader).anchor.byte",
+        "command.markdown.object_window(0, 1), reader).items[1].source.first",
+        "command.markdown.search_window(0, 1), reader).coverage.done",
+    ] {
+        let source = format!(
+            r#"local reader = assert(canopy.find_node("**/markdown"))
+            return canopy.run({wrong}"#
+        );
+        let checked = h.canopy.check_script("wrong.luau", &source)?;
+        assert!(checked.has_errors(), "{wrong} has no error");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_match_in_the_source_view_has_an_address_of_the_same_shape() -> Result<()> {
+    let mut h = gym()?;
+    h.with_unique(|gym: &mut MarkdownGym, ctx| gym.search(ctx, "reader".into()))?;
+    reader(&mut h, |md, ctx| md.set_view_type(ctx, ViewType::Source))?;
+    ready(&mut h)?;
+    h.script(
+        r#"
+        local reader = assert(canopy.find_node("**/markdown"))
+        local matches = canopy.run(command.markdown.search_window(0, 1), reader)
+        local found = matches.items[1]
+        canopy.assert(matches.view == "source" and found.address.kind == "source_bytes")
+        canopy.assert(found.address.unit_id == nil and found.char_range == nil)
+        "#,
+    )
 }
