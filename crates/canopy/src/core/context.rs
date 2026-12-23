@@ -1069,6 +1069,11 @@ impl dyn Context + '_ {
     }
 
     /// Remove a node and all descendants from the arena.
+    ///
+    /// Fails while a callback of a widget in the subtree runs, as when a
+    /// command removes its own node or an ancestor. Such a command asks for the
+    /// removal with `Self::remove_after_dispatch`, or posts a call with
+    /// `Self::post` to a host outside the subtree, which then removes it.
     pub fn remove_subtree(&mut self, node: impl Into<NodeId>) -> Result<()> {
         self.core_mut().remove_subtree(node.into())
     }
