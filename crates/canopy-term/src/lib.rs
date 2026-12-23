@@ -385,18 +385,14 @@ impl TermHost {
         let Self {
             terminal, socket, ..
         } = self;
-        // Closing the terminal hangs up the app, as closing a window does.
-        terminal
-            .handle()
-            .kill_child(Signal::Hup)
-            .await
-            .map_err(|error| anyhow!("{error}"))?;
-        terminal
-            .finish(STOP_GRACE)
-            .await
-            .map_err(|error| anyhow!("{error}"))?;
+        // Closing the terminal hangs up the app, as closing a window does. An
+        // app that has ended takes no signal, which is no failure.
+        let hung_up = terminal.handle().kill_child(Signal::Hup).await;
+        let finished = terminal.finish(STOP_GRACE).await;
         // An app stopped by a signal leaves its socket behind.
         drop(fs::remove_file(&socket));
+        hung_up.context("hang up the app")?;
+        finished.context("stop the terminal")?;
         Ok(())
     }
 }
@@ -526,6 +522,7 @@ mod tests {
     use tmcp::{Server, ToolError, ToolResult, mcp_server, schema::CallToolResult};
     use tokio::{
         io::{duplex, split},
+        net::UnixListener,
         sync::{mpsc, oneshot},
     };
 
@@ -648,6 +645,23 @@ mod tests {
         };
         let (value, ()) = tokio::try_join!(host.eval("return wait()"), app)?;
         assert_eq!(value, JsonValue::Bool(true));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_stop_after_the_app_ended_removes_its_socket() -> Result<()> {
+        let (mut host, _evals) = scripted_host().await?;
+        let directory = tempfile::tempdir()?;
+        host.socket = directory.path().join("app.sock");
+        drop(UnixListener::bind(&host.socket)?);
+        host.handle().kill_child(Signal::Kill).await?;
+        host.exited().await;
+        let socket = host.socket.clone();
+        host.stop().await?;
+        assert!(
+            !socket.exists(),
+            "a killed app leaves its socket to the host"
+        );
         Ok(())
     }
 
