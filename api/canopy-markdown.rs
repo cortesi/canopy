@@ -1310,7 +1310,7 @@ pub mod document {
         Emphasis,
         /// Strong inline emphasis.
         Strong,
-        /// Parser-normalized code, selectable as one card.
+        /// Inline code or math, without its delimiters.
         Code,
         /// Struck-through inline text.
         Strike,
@@ -2562,7 +2562,7 @@ pub mod source_store {
     /// An append or replacement rejected without accepted-state mutation.
     #[derive(Clone, Debug, Display, Eq, Error, PartialEq)]
     pub enum StoreError {
-        /// A complete static document or closed source epoch.
+        /// The source epoch is complete and takes no more text.
         Complete,
         /// The operation would exceed the accepted source byte limit.
         Limit {

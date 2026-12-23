@@ -1,10 +1,12 @@
 # Markdown semantic fixtures
 
 The focused fixtures live beside the implementation in Rust unit-test modules.
-Their expected strings, byte ranges, identities, and structural assertions were authored
-for this crate. No imported CommonMark or GFM example corpus is included.
-CommonMark and GFM syntax inform the cases, but these tests do not claim upstream-suite
-conformance. The enabled parser extensions are explicit in source.
+Their expected strings, byte ranges, identities, and structural assertions
+were authored for this crate. The edit unit tests also read the examples of
+the specs in `canopy-xmark`, CommonMark and GFM among them, and check that
+each one keeps the invariants of the units. These tests do not check
+conformance to a spec, which the suites of `canopy-xmark` do. The enabled
+parser extensions are explicit in source.
 
 | Source | Fixtures and contract |
 | --- | --- |

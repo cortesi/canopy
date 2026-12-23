@@ -468,11 +468,10 @@ impl<'a> LineStart<'a> {
         Some((c, start, indent))
     }
 
-    /// Returns Some(is_checked) when a task list marker was found. Resets
-    /// itself to original state otherwise.
     /// Scan a task list marker, `[ ]` or `[x]`, and with `states` any other
     /// visible ASCII character in the brackets. Returns the character, a
-    /// space for an open task.
+    /// space for an open task. Returns `None` and stays in place where there
+    /// is no marker.
     pub(crate) fn scan_task_list_marker(&mut self, states: bool) -> Option<u8> {
         let save = self.clone();
         self.scan_space_upto(3);

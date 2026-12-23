@@ -153,12 +153,12 @@ impl<T: Default> Tree<T> {
         self.nodes.len() <= 1
     }
 
-    /// Returns the length of the spine.
     /// The number of nodes the tree holds.
     pub(crate) fn len(&self) -> usize {
         self.nodes.len()
     }
 
+    /// Returns the length of the spine.
     pub(crate) fn spine_len(&self) -> usize {
         self.spine.len()
     }

@@ -274,8 +274,10 @@ pub enum Tag<'a> {
     /// have no prefix and can optionally have a value (`myattr` or
     /// `myattr=myvalue`).
     ///
-    /// `id`, `classes` and `attrs` are only parsed and populated with
-    /// [`Options::ENABLE_HEADING_ATTRIBUTES`], `None` or empty otherwise.
+    /// `classes` and `attrs` are only parsed and populated with
+    /// [`Options::ENABLE_HEADING_ATTRIBUTES`], and empty otherwise. `id` is
+    /// too, but [`Options::ENABLE_HEADING_IDS`] gives each other heading the
+    /// slug of its text.
     Heading {
         level: HeadingLevel,
         id: Option<CowStr<'a>>,

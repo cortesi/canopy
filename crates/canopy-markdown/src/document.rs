@@ -50,7 +50,7 @@ pub enum InlineRole {
     Emphasis,
     /// Strong inline emphasis.
     Strong,
-    /// Parser-normalized code, selectable as one card.
+    /// Inline code or math, without its delimiters.
     Code,
     /// Struck-through inline text.
     Strike,

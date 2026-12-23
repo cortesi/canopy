@@ -36,7 +36,7 @@ impl Lifecycle {
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// An append or replacement rejected without accepted-state mutation.
 pub enum StoreError {
-    /// A complete static document or closed source epoch.
+    /// The source epoch is complete and takes no more text.
     Complete,
     /// The operation would exceed the accepted source byte limit.
     Limit {
