@@ -678,6 +678,10 @@ pub fn serve_stdio(factory: AppFactory) -> crate::Result<()>;
 
 /// Serve live MCP automation for a running canopy app over a Unix-domain
 /// socket.
+///
+/// The listener takes over a socket that an ended app left at the path, and
+/// refuses one on which an app answers.
+///
 /// This low-level entry point grants trusted-local access. The application must
 /// choose a private socket directory and enforce suitable host filesystem
 /// permissions.

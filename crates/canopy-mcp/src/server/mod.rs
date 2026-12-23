@@ -1,7 +1,7 @@
 use std::{
     fmt::Display,
     fs, io,
-    os::unix::fs::FileTypeExt,
+    os::unix::{fs::FileTypeExt, net::UnixStream as StdUnixStream},
     path::{Path, PathBuf},
     result,
     sync::{Arc, mpsc},
@@ -306,8 +306,43 @@ impl Drop for UdsServerHandle {
     }
 }
 
+/// Remove the socket that an ended app left at `path`, so that a listener can
+/// bind it. A path that holds no socket, and a socket on which an app answers,
+/// stay as they are and are errors.
+fn remove_stale_socket(path: &Path) -> Result<()> {
+    let failed = |error: io::Error| Error::file(path, &error);
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_socket() => {}
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("MCP socket path is not a socket: {}", path.display()),
+            )
+            .into());
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(failed(error)),
+    }
+    match StdUnixStream::connect(path) {
+        Ok(_) => Err(failed(io::Error::new(
+            io::ErrorKind::AddrInUse,
+            "a running app already serves this socket",
+        ))),
+        Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
+            fs::remove_file(path).map_err(failed)
+        }
+        // The app that served it has just ended.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(failed(error)),
+    }
+}
+
 /// Serve live MCP automation for a running canopy app over a Unix-domain
 /// socket.
+///
+/// The listener takes over a socket that an ended app left at the path, and
+/// refuses one on which an app answers.
+///
 /// This low-level entry point grants trusted-local access. The application must
 /// choose a private socket directory and enforce suitable host filesystem
 /// permissions.
@@ -318,21 +353,7 @@ pub fn serve_uds(
 ) -> Result<UdsServerHandle> {
     let context = LiveContext::new(metadata);
     let socket_path = socket_path.as_ref().to_path_buf();
-    let failed = |error: io::Error| Error::file(&socket_path, &error);
-    match fs::symlink_metadata(&socket_path) {
-        Ok(metadata) if metadata.file_type().is_socket() => {
-            fs::remove_file(&socket_path).map_err(failed)?;
-        }
-        Ok(_) => {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!("MCP socket path is not a socket: {}", socket_path.display()),
-            )
-            .into());
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(failed(error)),
-    }
+    remove_stale_socket(&socket_path)?;
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let (ready_tx, ready_rx) = mpsc::channel();
@@ -489,6 +510,32 @@ mod tests {
             assert!(!path.exists());
         }
         Ok(())
+    }
+
+    #[test]
+    fn regression_a_socket_of_a_running_app_is_refused() -> crate::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("app.sock");
+        let serve = || -> crate::Result<UdsServerHandle> {
+            serve_uds(
+                &path,
+                CanopyBuilder::new().build()?.automation_handle(),
+                AppMetadata::test(),
+            )
+        };
+        let running = serve()?;
+        let error = serve().err().expect("the socket is in use");
+        assert!(
+            matches!(&error, crate::Error::Io(error) if error.kind() == io::ErrorKind::AddrInUse),
+            "{error:?}"
+        );
+        assert!(
+            error.to_string().starts_with(&path.display().to_string()),
+            "{error}"
+        );
+        StdUnixStream::connect(&path).expect("the running app still answers");
+        running.stop()?;
+        serve()?.stop()
     }
 
     struct EchoNode {
