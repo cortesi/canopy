@@ -272,6 +272,20 @@ fn an_inline_footnote_is_a_reference_and_a_footnote_at_the_end() {
 }
 
 #[test]
+fn inline_footnotes_and_wikilink_labels_need_no_other_extension() {
+    let footnotes = Options::ENABLE_FOOTNOTES | Options::ENABLE_INLINE_FOOTNOTES;
+    assert!(
+        Parser::new_ext("a ^[note]\n", footnotes)
+            .any(|event| event == Event::FootnoteReference("inline-1".into()))
+    );
+    let wikilinks = Options::ENABLE_WIKILINKS | Options::ENABLE_OBSIDIAN_WIKILINKS;
+    assert!(
+        Parser::new_ext("[[Note#Heading]]\n", wikilinks)
+            .any(|event| event == Event::Text("Note \u{203a} Heading".into()))
+    );
+}
+
+#[test]
 fn a_footnote_reference_takes_the_label_of_its_definition() {
     let events = plain("a[^Note]\n\n[^note]: b\n");
     assert!(

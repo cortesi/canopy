@@ -3176,7 +3176,9 @@ impl<'input> ParserInner<'input> {
                     if self.options.intersects(
                         Options::ENABLE_BLOCK_IDS
                             | Options::ENABLE_HEADING_IDS
-                            | Options::ENABLE_AUTOLINKS,
+                            | Options::ENABLE_AUTOLINKS
+                            | Options::ENABLE_INLINE_FOOTNOTES
+                            | Options::ENABLE_OBSIDIAN_WIKILINKS,
                     ) {
                         self.prepare_inline(cur_ix, callbacks);
                     }
