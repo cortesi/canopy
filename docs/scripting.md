@@ -277,10 +277,12 @@ Scripts and buttons move a List, a Selector, and a PickerList with their command
 `select_by`, `select_first`, `select_last`, and `page`. `list.activate()`,
 `list.delete_selected()`, `list.toggle()`, `picker.activate()`,
 `menu_list.activate()`, and `selector.choose()` act on the selected row, and are
-disabled without one. A TableView moves by cells instead, with `move_cursor`,
-`next_cell`, `page`, and `goto`, and `table_view.activate()` acts on the cell
-under its cursor. A view off the focus route, such as a preview beside a list, is
-moved by an application command that calls `scroll_node`.
+disabled without one. `list.check_all()` and `list.clear_checks()` act on every
+row, and are disabled for a list without checks. A TableView moves by cells
+instead, with `move_cursor`, `next_cell`, `page`, and `goto`, and
+`table_view.activate()` acts on the cell under its cursor. A view off the focus
+route, such as a preview beside a list, is moved by an application command that
+calls `scroll_node`.
 
 Some commands take the index of an item, counted from 0, and need no selection:
 

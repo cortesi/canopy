@@ -2629,7 +2629,7 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
     /// Activate the selected row: post its key to the host of the list.
     pub fn activate(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
 
-    /// Check every row.
+    /// Check every row. The command is disabled for a list without checks.
     pub fn check_all(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Return the checked keys in display order.
@@ -2647,7 +2647,7 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
     /// Clear all items from the list.
     pub fn clear(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
-    /// Uncheck every row.
+    /// Uncheck every row. The command is disabled for a list without checks.
     pub fn clear_checks(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Delete the currently selected item. The command is disabled while no row
@@ -2727,7 +2727,8 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
 
     /// Check or uncheck `key`, updating its row widget.
     ///
-    /// A list without checks ignores the call.
+    /// Fails for a key that is not in the list. A list without checks ignores
+    /// the call for any other key.
     pub fn set_checked(
         &mut self,
         ctx: &mut dyn Context,

@@ -200,7 +200,8 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
 
     /// Check or uncheck `key`, updating its row widget.
     ///
-    /// A list without checks ignores the call.
+    /// Fails for a key that is not in the list. A list without checks ignores
+    /// the call for any other key.
     pub fn set_checked(&mut self, ctx: &mut dyn Context, key: &K, checked: bool) -> Result<()> {
         let Some(id) = self.items.id_for(key) else {
             return Err(Error::Invalid("list check key is absent".into()));
@@ -446,22 +447,31 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
         })
     }
 
-    /// Report whether the list has checks, and a selected row.
-    fn toggle_status(&self, ctx: &dyn ViewContext) -> Result<CommandStatus> {
-        if self.checks.is_none() {
-            return Ok(CommandStatus::Disabled("the list has no checks".into()));
-        }
-        self.selection_status(ctx)
+    /// Report whether the list has checks.
+    fn checks_status(&self, _ctx: &dyn ViewContext) -> Result<CommandStatus> {
+        Ok(if self.checks.is_some() {
+            CommandStatus::Enabled
+        } else {
+            CommandStatus::Disabled("the list has no checks".into())
+        })
     }
 
-    /// Check every row.
-    #[command]
+    /// Report whether the list has checks, and a selected row.
+    fn toggle_status(&self, ctx: &dyn ViewContext) -> Result<CommandStatus> {
+        match self.checks_status(ctx)? {
+            CommandStatus::Enabled => self.selection_status(ctx),
+            disabled => Ok(disabled),
+        }
+    }
+
+    /// Check every row. The command is disabled for a list without checks.
+    #[command(enabled = "checks_status")]
     pub fn check_all(&mut self, ctx: &mut dyn Context) -> Result<()> {
         self.set_all_checks(ctx, true)
     }
 
-    /// Uncheck every row.
-    #[command]
+    /// Uncheck every row. The command is disabled for a list without checks.
+    #[command(enabled = "checks_status")]
     pub fn clear_checks(&mut self, ctx: &mut dyn Context) -> Result<()> {
         self.set_all_checks(ctx, false)
     }
@@ -2100,6 +2110,34 @@ mod tests {
         );
         harness.with_root_widget(|list: &mut List<Row>| list.checks = None);
         assert_eq!(statuses(&harness)[1], disabled("the list has no checks"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_list_without_checks_says_so_to_the_check_commands() -> Result<()> {
+        for (list, expected) in [
+            (
+                List::<Row>::new(),
+                CommandStatus::Disabled("the list has no checks".into()),
+            ),
+            (List::<Row>::new().with_checks(), CommandStatus::Enabled),
+        ] {
+            let harness = Harness::builder(list)
+                .register::<List<Row>>()
+                .size(20, 10)
+                .build()?;
+            for call in [
+                List::<Row>::call_check_all(),
+                List::<Row>::call_clear_checks(),
+            ] {
+                assert_eq!(
+                    harness
+                        .canopy
+                        .with_root_view(|ctx| ctx.command_status(&call))?,
+                    expected
+                );
+            }
+        }
         Ok(())
     }
 
