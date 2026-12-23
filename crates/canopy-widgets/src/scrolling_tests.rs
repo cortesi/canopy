@@ -1059,6 +1059,41 @@ fn focus_column_wraps_through_displayed_panes() -> Result<()> {
 }
 
 #[test]
+fn focus_column_counts_from_the_marked_home_pane() -> Result<()> {
+    let (mut harness, nodes) = scene(30, 4, |c| {
+        let root = c.node_id();
+        let holder: NodeId = c
+            .add_child(root, Container::column().with_focusable(true))?
+            .into();
+        let columns = c.add_child(holder, Columns::new())?;
+        let mut nodes = vec![holder, columns.into()];
+        let mut panes = Vec::new();
+        for _ in 0..3 {
+            let pane = boxed(c, columns.into(), Layout::fill())?;
+            let leaf = c.add_child(pane, Tall(Rc::new(Cell::new(1))))?;
+            panes.push(pane);
+            nodes.push(leaf.into());
+        }
+        c.update(columns, |columns: &mut Columns| {
+            columns.set_home(vec![panes[1]]);
+        })?;
+        Ok(nodes)
+    })?;
+    let (holder, columns, leaves) = (nodes[0], nodes[1], &nodes[2..]);
+    for (delta, leaf) in [(1, leaves[2]), (-1, leaves[0])] {
+        let focused = harness.canopy.with_root_context(|c| {
+            c.set_focus(holder)?;
+            c.with_widget_mut(columns, |columns: &mut Columns, c| {
+                columns.focus_column(c, delta)
+            })?;
+            Ok(c.focused_node())
+        })?;
+        assert_eq!(focused, Some(leaf), "{delta} from the middle pane");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_framed_row_boxes_its_panes_and_marks_the_focused_one() -> Result<()> {
     // Thirteen columns less the frame's two sides and two shared sides
     // leave three panes of three.

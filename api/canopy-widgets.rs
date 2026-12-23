@@ -895,8 +895,9 @@ impl Columns {
 }
 
 impl Columns {
-    /// Move focus to another displayed pane by a signed offset, wrapping
-    /// around.
+    /// Move focus to another displayed pane by a signed offset from the
+    /// [marked pane](Columns::marked_pane), or from the first when none is
+    /// marked, wrapping around.
     ///
     /// Focus moves to the first node in the pane that accepts focus. A pane
     /// with none leaves focus where it is, and columns without a displayed

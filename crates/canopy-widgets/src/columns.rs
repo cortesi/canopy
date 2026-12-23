@@ -215,8 +215,9 @@ impl Columns {
         }
     }
 
-    /// Move focus to another displayed pane by a signed offset, wrapping
-    /// around.
+    /// Move focus to another displayed pane by a signed offset from the
+    /// [marked pane](Columns::marked_pane), or from the first when none is
+    /// marked, wrapping around.
     ///
     /// Focus moves to the first node in the pane that accepts focus. A pane
     /// with none leaves focus where it is, and columns without a displayed
@@ -228,9 +229,10 @@ impl Columns {
         if panes.is_empty() {
             return Ok(());
         }
+        let marked = self.marked(c, c.node_id(), &panes);
         let current = panes
             .iter()
-            .position(|pane| c.is_on_focus_path(*pane))
+            .position(|pane| Some(*pane) == marked)
             .unwrap_or(0);
         let count = i64::try_from(panes.len()).unwrap_or(i64::MAX);
         let next = (i64::try_from(current).unwrap_or(0) + i64::from(delta)).rem_euclid(count);
