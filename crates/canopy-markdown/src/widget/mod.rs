@@ -1599,8 +1599,10 @@ impl Markdown {
                     open.handle.reveal_line(ctx, line + 1)?
                 }
                 SearchAddress::SourceCardLine { unit_id, .. } if unit_id == object.unit_id => {
+                    // The inspector holds the card's own bytes.
                     if let Some(range) = &found.source_range {
-                        open.handle.reveal_source_byte(ctx, range.start)?;
+                        let byte = range.start.saturating_sub(object.source.start);
+                        open.handle.reveal_source_byte(ctx, byte)?;
                     }
                 }
                 SearchAddress::TableCell {

@@ -3652,6 +3652,29 @@ fn an_html_card_opens_its_own_source_rather_than_the_document() {
 }
 
 #[test]
+fn an_inspected_card_opens_at_the_match_in_it() {
+    let block = "<div>\n  <p>inside</p>\n</div>\n";
+    let text = format!("# Title\n\n{block}\nAfter the block.\n");
+    let (mut harness, manual) = fixture(&text, ViewType::Rendered, false);
+    settle(&mut harness, &manual);
+    reader(&mut harness, |reader, ctx| {
+        reader.set_search(ctx, SearchQuery::literal("inside"), Keep::Nothing)
+    });
+    settle(&mut harness, &manual);
+    reader(&mut harness, |reader, ctx| {
+        // The object cursor is on the card, not the match alone.
+        reader.next_object(ctx, 1)?;
+        reader.activate(ctx)
+    });
+    manual.run_until_idle();
+    harness.canopy.turn(TurnInput::Prepare).unwrap();
+    let at = harness
+        .with_unique(|source: &mut MarkdownSource, _| Ok(source.selection_bytes().1))
+        .unwrap();
+    assert_eq!(at, block.find("inside").unwrap());
+}
+
+#[test]
 fn table_matches_mark_their_words_and_rows_beside_the_object_ground() {
     use canopy::style::PartialStyle;
 
