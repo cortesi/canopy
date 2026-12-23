@@ -290,8 +290,10 @@ impl Markdown {
     /// valid. Each change of the user that the lock refuses shows `notice`
     /// as an info notice, so the user learns why `e`, `Esc`, or a discard
     /// did nothing. A refused `apply_edit` returns its error and shows no
-    /// notice, since the host calls it.
-    /// @param notice The notice of the lock, or nil to unlock.
+    /// notice, since its caller gets the error.
+    ///
+    /// The lock is the host's alone, so this is no command: a script reads
+    /// it with [`Self::blocks_locked`], and cannot change it.
     pub fn lock_blocks(&mut self, notice: Option<String>);
 
     /// The actual scrolling surface, when it is mounted.
@@ -593,9 +595,6 @@ impl Markdown {
     pub fn call_interact() -> CommandCall;
 
     /// Build a positional call with typed user arguments.
-    pub fn call_lock_blocks(notice: Option<String>) -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
     pub fn call_next_object(delta: i32) -> CommandCall;
 
     /// Build a positional call with typed user arguments.
@@ -739,9 +738,6 @@ impl Markdown {
     pub fn callback_interact(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_lock_blocks(ctx: &dyn ViewContext) -> Callback<Option<String>>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_next_object(ctx: &dyn ViewContext) -> Callback<i32>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
@@ -878,9 +874,6 @@ impl Markdown {
 
     /// Return the command spec for this command.
     pub fn spec_interact() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_lock_blocks() -> &'static CommandSpec;
 
     /// Return the command spec for this command.
     pub fn spec_next_object() -> &'static CommandSpec;

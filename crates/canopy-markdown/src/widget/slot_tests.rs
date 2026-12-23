@@ -295,16 +295,13 @@ fn ctrl_x_is_the_editors_discard_and_a_hosts_key_otherwise() {
     let events = serve(&mut harness, &[EventKind::Edit]);
     settle(&mut harness, &manual);
     harness
-        .script(r#"canopy.bind({ key = "ctrl-x", description = "Host", action = command.markdown.lock_blocks("Host") })"#)
+        .script(r#"canopy.bind({ key = "ctrl-x", description = "Host", action = command.markdown.copy_source() })"#)
         .unwrap();
-    let locked = |harness: &mut Harness| reader(harness, |reader, _| Ok(reader.blocks_locked()));
+    let ran = |harness: &Harness| harness.canopy.desktop_log().copied.len();
     // With no editor open, the host's ctrl-x takes the key.
     press(&mut harness, "ctrl-x");
-    assert!(locked(&mut harness));
-    reader(&mut harness, |reader, _| {
-        reader.lock_blocks(None);
-        Ok(())
-    });
+    settle(&mut harness, &manual);
+    assert_eq!(ran(&harness), 1);
     // In the editor, ctrl-x discards before the editor reads it, even in
     // visual mode.
     press(&mut harness, "e");
@@ -312,7 +309,9 @@ fn ctrl_x_is_the_editors_discard_and_a_hosts_key_otherwise() {
     service(&mut harness);
     press(&mut harness, "v");
     press(&mut harness, "ctrl-x");
-    assert!(!locked(&mut harness));
+    manual.run_until_idle();
+    service(&mut harness);
+    assert_eq!(ran(&harness), 1);
     assert_eq!(draft(&mut harness).unwrap(), "## ne");
     press(&mut harness, "d");
     settle(&mut harness, &manual);
@@ -1647,6 +1646,35 @@ fn a_host_gives_the_reader_the_keys_and_the_part_that_takes_them_gets_them() {
                 .unwrap();
             assert_eq!(part, Some(expected), "{name}, under a modal: {modal}");
         }
+    }
+}
+
+#[test]
+fn a_script_cannot_change_the_lock_of_the_host() {
+    let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
+    settle(&mut harness, &manual);
+    for notice in [Some(LOCKED.to_owned()), None] {
+        reader(&mut harness, |reader, _| {
+            reader.lock_blocks(notice.clone());
+            Ok(())
+        });
+        for change in ["nil", r#""Mine""#] {
+            let error = harness
+                .script(&format!("markdown.lock_blocks({change})"))
+                .unwrap_err();
+            assert!(error.to_string().contains("lock_blocks"), "{error}");
+        }
+        assert_eq!(
+            reader(&mut harness, |reader, _| Ok(reader.lock.clone())),
+            notice
+        );
+        // A script can still ask, so it does not edit in vain.
+        let locked = notice.is_some();
+        harness
+            .script(&format!(
+                "canopy.assert(markdown.blocks_locked() == {locked})"
+            ))
+            .unwrap();
     }
 }
 

@@ -540,9 +540,10 @@ includes opening the editor, while a host needs the text to stay as it is,
 and `None` lifts the lock. Each change of the user that the lock refuses,
 from `e`, `a`, `d`, `Esc`, `ctrl-x`, or a script's `edit_block`,
 `append_block`, `delete_block`, `commit_block`, or `discard_block`, shows the
-notice as an info notice, so the user learns why
-nothing happened. A refused `apply_edit` returns its error to the host and
-shows nothing.
+notice as an info notice, so the user learns why nothing happened. A refused
+`apply_edit` returns its error to its caller and shows nothing. The lock is the
+host's alone: no script command sets or clears it, and a script reads it with
+`blocks_locked`.
 
 A commit with changes sends a `BlockEdit` to the host that takes `Edit` events:
 the epoch of the text that its range addresses, the byte range, and the new

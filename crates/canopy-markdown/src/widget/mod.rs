@@ -871,9 +871,10 @@ impl Markdown {
     /// valid. Each change of the user that the lock refuses shows `notice`
     /// as an info notice, so the user learns why `e`, `Esc`, or a discard
     /// did nothing. A refused `apply_edit` returns its error and shows no
-    /// notice, since the host calls it.
-    /// @param notice The notice of the lock, or nil to unlock.
-    #[command]
+    /// notice, since its caller gets the error.
+    ///
+    /// The lock is the host's alone, so this is no command: a script reads
+    /// it with [`Self::blocks_locked`], and cannot change it.
     pub fn lock_blocks(&mut self, notice: Option<String>) {
         self.lock = notice;
     }

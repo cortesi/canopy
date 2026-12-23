@@ -108,7 +108,7 @@ Interactive Markdown reading and exact source viewing for Canopy.
 - Declared features: default, syntax, testing
 - Workspace dependencies: canopy, canopy-widgets, canopy-xmark
 - Workspace dependents: gyms, reader
-- Items: 381
+- Items: 378
 - Exposes: canopy, canopy-widgets, canopy-xmark
 
 ## canopy-options
