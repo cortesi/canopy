@@ -74,6 +74,7 @@ mod screen;
 /// Conversions between Luau values and command argument values.
 mod value;
 
+pub(crate) use base_api::Wait;
 use base_api::{build_base_module, build_command_module, build_owner_modules};
 use bridge::*;
 pub(crate) use bridge::{in_live_scope, validate_node_handle};

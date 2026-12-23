@@ -126,6 +126,9 @@ pub struct EvalOutcome {
     /// Typecheck diagnostics for the source. A source that failed to
     /// typecheck never ran, and its result is the parse error.
     pub diagnostics: Vec<script::ScriptCheckDiagnostic>,
+    /// Text of the last frame, for an evaluation that timed out. Any other
+    /// failure says what is wrong itself.
+    pub screen: Option<String>,
 }
 
 impl EvalOutcome {
@@ -446,6 +449,7 @@ impl Canopy {
         let started = self.now();
         let origin = self.core.root;
         let mut diagnostics = Vec::new();
+        self.script.clear_waits();
         let prepared = (|| {
             self.prepare_frame(false)?;
             let deadline = request
@@ -490,6 +494,7 @@ impl Canopy {
                     assertions: Vec::new(),
                     shots: Vec::new(),
                     diagnostics,
+                    screen: None,
                 };
                 return match reply {
                     Some(sender) => {
@@ -540,6 +545,7 @@ impl Canopy {
                             assertions: Vec::new(),
                             shots: Vec::new(),
                             diagnostics: Vec::new(),
+                            screen: None,
                         });
                     }
                 }
@@ -761,6 +767,7 @@ impl Canopy {
         } else {
             None
         };
+        let result = result.map_err(|error| self.script.name_wait(error));
         self.driver.eval = EvalSlot::Finishing(active, result);
         failure
     }
@@ -826,6 +833,10 @@ impl Canopy {
             None => (prepared.and(result), Ok(())),
         };
         let output = self.finish_eval(&mut active, &result);
+        let screen = matches!(result, Err(Error::ScriptTimeout { .. }))
+            .then(|| self.snapshot())
+            .flatten()
+            .map(|frame| frame.buffer.screen_text());
         let completion = EvalOutcome {
             id: active.id,
             result,
@@ -833,6 +844,7 @@ impl Canopy {
             assertions: output.assertions,
             shots: output.shots.unwrap_or_default(),
             diagnostics: Vec::new(),
+            screen,
         };
         match active.reply.take() {
             Some(sender) => {
@@ -1103,6 +1115,7 @@ impl Drop for Canopy {
                 assertions: Vec::new(),
                 shots: Vec::new(),
                 diagnostics: Vec::new(),
+                screen: None,
             });
         }
     }

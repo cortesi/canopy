@@ -626,7 +626,10 @@ mod tests {
             );
             assert!(matches!(
                 step.poll,
-                Poll::Ready(Err(error::Error::ScriptTimeout { timeout_ms: 125 }))
+                Poll::Ready(Err(error::Error::ScriptTimeout {
+                    timeout_ms: 125,
+                    waited_at: None
+                }))
             ));
             assert!(invocation.state.handle().is_none());
             Ok(())

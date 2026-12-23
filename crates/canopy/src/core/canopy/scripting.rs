@@ -146,6 +146,9 @@ pub struct ScriptState {
     fixtures: HashMap<String, Fixture>,
     /// Name of the fixture that was applied last, if any.
     applied_fixture: Option<String>,
+    /// Calls of `canopy.wait_for` that the running evaluation is in, oldest
+    /// first. An evaluation that ends in one leaves it here for its error.
+    waits: Vec<Arc<script::Wait>>,
 }
 
 impl Default for ScriptState {
@@ -165,11 +168,40 @@ impl Default for ScriptState {
             default_config_running: false,
             fixtures: HashMap::new(),
             applied_fixture: None,
+            waits: Vec::new(),
         }
     }
 }
 
 impl ScriptState {
+    /// Forget the waits of the last evaluation, before another starts.
+    pub(super) fn clear_waits(&mut self) {
+        self.waits.clear();
+    }
+
+    /// Note that the running evaluation waits in `wait`.
+    pub(crate) fn begin_wait(&mut self, wait: Arc<script::Wait>) {
+        self.waits.retain(|wait| !wait.is_over());
+        self.waits.push(wait);
+    }
+
+    /// Name the place of the wait that an evaluation was in when its time ran
+    /// out. Another error returns as it is.
+    pub(super) fn name_wait(&self, error: error::Error) -> error::Error {
+        let error::Error::ScriptTimeout {
+            timeout_ms,
+            waited_at: None,
+        } = error
+        else {
+            return error;
+        };
+        let wait = self.waits.iter().rev().find(|wait| !wait.is_over());
+        error::Error::ScriptTimeout {
+            timeout_ms,
+            waited_at: wait.and_then(|wait| wait.place.clone()),
+        }
+    }
+
     /// Return the finalized persistent Luau module source, if any.
     pub(super) fn module_source(&self) -> Option<&Arc<script::ScriptModuleSource>> {
         self.finalized.as_ref()?.module_source.as_ref()

@@ -352,10 +352,17 @@ pub enum Error {
     },
 
     /// Script execution exceeded its cooperative timeout.
-    #[error("script evaluation exceeded {timeout_ms}ms")]
+    #[error(
+        "script evaluation exceeded {timeout_ms}ms{}",
+        .waited_at.as_ref().map(|at| format!(", waiting at {at}")).unwrap_or_default()
+    )]
     ScriptTimeout {
         /// Requested timeout in milliseconds.
         timeout_ms: u64,
+        /// Call of `canopy.wait_for` that did not return, as `source:line`,
+        /// with the calls that led to it. It is absent for a script that ran
+        /// out of time while it ran.
+        waited_at: Option<String>,
     },
 
     /// Node not found in the arena.
@@ -671,7 +678,13 @@ mod tests {
                 })),
                 false,
             ),
-            (Error::ScriptTimeout { timeout_ms: 1 }, false),
+            (
+                Error::ScriptTimeout {
+                    timeout_ms: 1,
+                    waited_at: None,
+                },
+                false,
+            ),
             (Error::ScriptCancelled, false),
             (Error::ScriptBusy("busy".into()), false),
             (

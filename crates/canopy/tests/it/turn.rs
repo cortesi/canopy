@@ -227,7 +227,7 @@ mod tests {
         assert_eq!(expired.completed[0].id, id);
         assert!(matches!(
             expired.completed[0].result.as_ref(),
-            Err(Error::ScriptTimeout { timeout_ms: 10 })
+            Err(Error::ScriptTimeout { timeout_ms: 10, .. })
         ));
         Ok(())
     }

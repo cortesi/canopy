@@ -528,6 +528,7 @@ mod tests {
                 command: None,
                 owner: None,
                 message: "the app broke".to_owned(),
+                screen: None,
             })
         } else {
             Ok(json!([{ "id": "returned" }]))

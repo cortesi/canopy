@@ -162,7 +162,7 @@ fn cancellable_headless_waits_and_reuse_work_in_supported_contexts() -> Result<(
         let outcome = canopy.eval(parked)?;
         assert!(matches!(
             outcome.result,
-            Err(Error::ScriptTimeout { timeout_ms: 20 })
+            Err(Error::ScriptTimeout { timeout_ms: 20, .. })
         ));
         for request in cancelled {
             assert!(matches!(

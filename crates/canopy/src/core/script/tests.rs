@@ -15,7 +15,10 @@ use tokio::runtime::Builder;
 use super::{base_api::read_node_id, bridge::REENTRANT_CANOPY, *};
 use crate::{
     CanopyBuilder, ViewContext, Widget,
-    core::{id::testing_node_id, inputmap::IntentCatalog, testing::model::trace_result},
+    core::{
+        canopy::EvalRequest, id::testing_node_id, inputmap::IntentCatalog,
+        testing::model::trace_result,
+    },
     derive_commands,
     error::Result,
     render::MotionSettings,
@@ -890,8 +893,48 @@ fn wait_for_timeout_surfaces_as_script_timeout() -> Result<()> {
             .expect_err("wait should time out");
         assert!(matches!(
             error,
-            error::Error::ScriptTimeout { timeout_ms: 1 }
+            error::Error::ScriptTimeout { timeout_ms: 1, .. }
         ));
+        Ok(())
+    })
+}
+
+#[test]
+fn a_timeout_names_the_line_that_waited() -> Result<()> {
+    let helper = "local function shown()\n    canopy.wait_for(function() return false end)\nend\n";
+    run_ttree(|c, _, _| {
+        for (source, place) in [
+            (
+                "local n = 1\nreturn canopy.wait_for(function() return n == 2 end, 1)".to_owned(),
+                ", waiting at canopy:2",
+            ),
+            (
+                format!("{helper}shown()"),
+                ", waiting at canopy:2, called from canopy:4",
+            ),
+            // A wait that is over is not where the script stopped.
+            (
+                "canopy.wait_for(function() return true end)\nwhile true do end".to_owned(),
+                "",
+            ),
+            (
+                "canopy.wait_for(function()\n    while true do end\nend)".to_owned(),
+                ", waiting at canopy:1",
+            ),
+        ] {
+            let own_limit = source.contains("end, 1)");
+            let limit = if own_limit { 1 } else { 20 };
+            let outcome = c.eval(EvalRequest {
+                source: source.clone(),
+                timeout: (!own_limit).then_some(Duration::from_millis(limit)),
+            })?;
+            let error = outcome.result.expect_err("the script should time out");
+            assert_eq!(
+                error.to_string(),
+                format!("script evaluation exceeded {limit}ms{place}"),
+                "{source}"
+            );
+        }
         Ok(())
     })
 }

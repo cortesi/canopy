@@ -94,6 +94,8 @@ struct CanopyErrorPayload {
     kind: error::ScriptErrorKind,
     /// Timeout duration for script timeout errors.
     timeout_ms: Option<u64>,
+    /// Where the script waited, for a wait that timed out.
+    waited_at: Option<String>,
     /// Command id when the error came from command dispatch.
     command: Option<String>,
     /// Owner name when the error came from node-target resolution.
@@ -109,7 +111,14 @@ impl From<&error::Error> for CanopyErrorPayload {
         }
         let payload = Self::new(err.script_kind(), err.to_string());
         match err {
-            error::Error::ScriptTimeout { timeout_ms } => payload.with_timeout_ms(*timeout_ms),
+            error::Error::ScriptTimeout {
+                timeout_ms,
+                waited_at,
+            } => Self {
+                timeout_ms: Some(*timeout_ms),
+                waited_at: waited_at.clone(),
+                ..payload
+            },
             error::Error::NodeNotFound(node) | error::Error::NodeDetached(node) => {
                 payload.with_owner(format!("{node:?}"))
             }
@@ -155,16 +164,11 @@ impl CanopyErrorPayload {
         Self {
             kind,
             timeout_ms: None,
+            waited_at: None,
             command: None,
             owner: None,
             message,
         }
-    }
-
-    /// Attaches a timeout duration.
-    pub(super) fn with_timeout_ms(mut self, timeout_ms: u64) -> Self {
-        self.timeout_ms = Some(timeout_ms);
-        self
     }
 
     /// Attaches a command id.
@@ -183,7 +187,10 @@ impl CanopyErrorPayload {
     /// context.
     fn to_canopy_error(&self, label: &str, traceback: Option<&str>) -> error::Error {
         if let Some(timeout_ms) = self.timeout_ms {
-            return error::Error::ScriptTimeout { timeout_ms };
+            return error::Error::ScriptTimeout {
+                timeout_ms,
+                waited_at: self.waited_at.clone(),
+            };
         }
         error::Error::ScriptStructured {
             kind: self.kind,
@@ -287,7 +294,10 @@ pub fn script_timeout(timeout: Option<Duration>) -> error::Error {
     let timeout_ms = timeout
         .map(|timeout| u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0);
-    error::Error::ScriptTimeout { timeout_ms }
+    error::Error::ScriptTimeout {
+        timeout_ms,
+        waited_at: None,
+    }
 }
 
 /// Build the cooperative-timeout error for a cancelled or deadlined run.
@@ -313,7 +323,7 @@ mod tests {
         let cases = [
             (error::Error::ScriptCancelled, "script_cancelled"),
             (error::Error::ScriptBusy("busy".into()), "script_busy"),
-            (error::Error::ScriptTimeout { timeout_ms: 5 }, "timeout"),
+            (script_timeout(None), "timeout"),
             (error::Error::NodeDetached(node), "node_detached"),
             (
                 error::Error::NodeOperation {

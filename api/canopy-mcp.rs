@@ -482,6 +482,9 @@ pub struct ScriptErrorInfo {
     pub owner: Option<String>,
     /// Human-readable error message.
     pub message: String,
+    /// Text of the last frame, for an evaluation that timed out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
 }
 
 impl JsonSchema for ScriptErrorInfo {}

@@ -2051,10 +2051,16 @@ pub mod error {
             message: String,
         },
         /// Script execution exceeded its cooperative timeout.
-        #[error("script evaluation exceeded {timeout_ms}ms")]
+        #[error("script evaluation exceeded {timeout_ms}ms{}",
+.waited_at.as_ref().map(|at|
+format!(", waiting at {at}")).unwrap_or_default())]
         ScriptTimeout {
             /// Requested timeout in milliseconds.
             timeout_ms: u64,
+            /// Call of `canopy.wait_for` that did not return, as `source:line`,
+            /// with the calls that led to it. It is absent for a script that ran
+            /// out of time while it ran.
+            waited_at: Option<String>,
         },
         /// Node not found in the arena.
         #[error("node not found: {0:?}")]
@@ -5263,6 +5269,9 @@ pub mod script {
         /// Typecheck diagnostics for the source. A source that failed to
         /// typecheck never ran, and its result is the parse error.
         pub diagnostics: Vec<ScriptCheckDiagnostic>,
+        /// Text of the last frame, for an evaluation that timed out. Any other
+        /// failure says what is wrong itself.
+        pub screen: Option<String>,
     }
 
     impl EvalOutcome {

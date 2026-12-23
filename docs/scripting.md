@@ -915,6 +915,11 @@ parking to avoid a lost wake. The runtime services
 input and automation between resumed segments. A wait does not run its own
 event loop or recursively service automation.
 
+A wait that times out, by its own limit or by that of the evaluation, is an
+error of the kind `timeout`. Its message names the line of the call after the
+name of the source, and the lines of up to seven calls that led to it. The
+source of an evaluation is `canopy`.
+
 A host that drives the app through a terminal synchronizes with two calls.
 `canopy.input_count()` returns how many input events turns have dispatched
 from their input, such as a terminal's; keys a script sends do not count.

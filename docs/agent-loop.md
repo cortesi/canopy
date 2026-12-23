@@ -100,7 +100,8 @@ applied.
 
 For a script that fails, `smoke`, `replay`, and `gallery` print its error, its
 type diagnostics with their lines and columns, its failed assertions, and its
-logs.
+logs. For a script that timed out, they also print the last screen, which the
+report of `eval` and of the `script_eval` tool holds as `error.screen`.
 
 ## Eval Shape
 
@@ -179,10 +180,12 @@ canopy.send_key("ctrl-g")
 canopy.assert(canopy.focused() == origin, "help must restore exact focus")
 ```
 
-Use `canopy.wait_for(fn, timeout_ms?)` to observe asynchronous state.
-Waits subscribe to snapshot publication and deadlines, then release runtime borrows
-while parked. The shared driver continues terminal input, timers, node wakes, and
-bounded native automation. Predicates resume after publication on a later turn.
+Use `canopy.wait_for(fn, timeout_ms?)` to observe asynchronous state. Waits
+subscribe to snapshot publication and deadlines, then release runtime borrows
+while parked. The shared driver continues terminal input, timers, node wakes,
+and bounded native automation. Predicates resume after publication on a later
+turn. The error of a wait that runs out of time names its line and the lines of
+the helpers that called it, as in `waiting at canopy:12, called from canopy:40`.
 
 Only one top-level evaluation may be active. Concurrent evaluation and module
 reload receive `ScriptBusy`. Live automation submits typed evaluation tickets and

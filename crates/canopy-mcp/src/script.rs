@@ -159,6 +159,9 @@ pub struct ScriptErrorInfo {
     pub owner: Option<String>,
     /// Human-readable error message.
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Text of the last frame, for an evaluation that timed out.
+    pub screen: Option<String>,
 }
 
 /// Structured response for the `script_eval` tool and smoke runner.
@@ -436,6 +439,7 @@ impl EvalReport {
                 command: None,
                 owner: None,
                 message: message.into(),
+                screen: None,
             }),
             logs: Vec::new(),
             assertions: Vec::new(),
@@ -778,6 +782,7 @@ fn outcome_from(completion: EvalOutcome, timing: ScriptTiming) -> EvalReport {
         assertions,
         shots,
         diagnostics,
+        screen,
     } = completion;
     let failure = |error_type, message| ScriptErrorInfo {
         error_type,
@@ -785,6 +790,7 @@ fn outcome_from(completion: EvalOutcome, timing: ScriptTiming) -> EvalReport {
         command: None,
         owner: None,
         message,
+        screen: None,
     };
     let outcome = match result {
         // A value without a JSON form is a runtime failure.
@@ -795,7 +801,10 @@ fn outcome_from(completion: EvalOutcome, timing: ScriptTiming) -> EvalReport {
             ScriptErrorType::Typecheck,
             "script failed Luau type checking".into(),
         )),
-        Err(error) => Err(canopy_error_info(&error)),
+        Err(error) => Err(ScriptErrorInfo {
+            screen,
+            ..canopy_error_info(&error)
+        }),
     };
     EvalReport {
         metadata: ExecutionMetadata::default(),
@@ -875,16 +884,18 @@ fn canopy_error_info(error: &CanopyError) -> ScriptErrorInfo {
         command,
         owner,
         message,
+        screen: None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use canopy::{
-        CanopyBuilder, Register, Setup, Widget, derive_commands,
+        CanopyBuilder, Register, Setup, ViewContext, Widget, derive_commands,
         error::Result as CanopyResult,
-        geom::Size,
-        render::{RenderLimits, ScreenCapture},
+        geom::{Line, Size},
+        layout::Layout,
+        render::{Render, RenderLimits, ScreenCapture},
         runtime::TurnInput,
         script::Fixture,
         testing::contracts,
@@ -942,7 +953,16 @@ mod tests {
         }
     }
 
-    impl Widget for ScriptTarget {}
+    impl Widget for ScriptTarget {
+        fn layout(&self) -> Layout {
+            Layout::fill()
+        }
+
+        fn render(&mut self, rndr: &mut Render, _ctx: &dyn ViewContext) -> CanopyResult<()> {
+            rndr.text("", Line::new(0, 0, 9), "on target")?;
+            Ok(())
+        }
+    }
 
     impl Register for ScriptTarget {
         fn register(setup: &mut Setup) -> CanopyResult<()> {
@@ -1307,6 +1327,27 @@ declare command: {
     }
 
     #[test]
+    fn a_wait_that_times_out_reports_its_line_and_the_screen() -> serde_json::Result<()> {
+        let report = test_factory().evaluate(&ScriptEvalRequest {
+            timeout_ms: Some(20),
+            ..ScriptEvalRequest::new("canopy.wait_for(function() return false end)")
+        });
+        let report = serde_json::to_value(report)?;
+        assert_eq!(
+            report["error"]["message"],
+            "script evaluation exceeded 20ms, waiting at canopy:1"
+        );
+        let screen = report["error"]["screen"].as_str().unwrap_or_default();
+        assert_eq!(screen.lines().next().map(str::trim), Some("on target"));
+
+        // Any other failure says what is wrong itself.
+        let failed = test_factory().evaluate(&ScriptEvalRequest::new("error('no')"));
+        let failed = serde_json::to_value(failed)?;
+        assert_eq!(failed["error"].get("screen"), None);
+        Ok(())
+    }
+
+    #[test]
     fn evaluate_reports_typecheck_errors() {
         let factory = test_factory();
         let outcome = factory.evaluate(&ScriptEvalRequest::new(
@@ -1422,7 +1463,10 @@ declare command: {
                 ScriptErrorKind::ScriptBusy,
             ),
             (
-                CanopyError::ScriptTimeout { timeout_ms: 5 },
+                CanopyError::ScriptTimeout {
+                    timeout_ms: 5,
+                    waited_at: None,
+                },
                 ScriptErrorType::Timeout,
                 ScriptErrorKind::Timeout,
             ),
@@ -1505,6 +1549,7 @@ mod report_tests {
             command: None,
             owner: None,
             message: "failed".into(),
+            screen: None,
         })
     }
 
@@ -1635,6 +1680,7 @@ mod report_tests {
                 command: Some("list.next".into()),
                 owner: Some("list".into()),
                 message: "no such command".into(),
+                screen: None,
             }),
             logs: vec!["before".into()],
             assertions: Vec::new(),

@@ -4,7 +4,10 @@ use std::{
     collections::{BTreeSet, HashSet},
     future::poll_fn,
     result::Result as StdResult,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -13,8 +16,8 @@ use ruau::{
     module::{self, Binding},
     vm::{
         AsyncHostContext, AsyncHostFunction, ContextMut, FromLua, FromLuaMulti, Function,
-        HostArgCursor, HostReturn, MultiValue, NativeModule, RuntimeError, Scope, ScopedValue,
-        StashedClosure, Table, async_host_fn,
+        HostArgCursor, HostReturn, MultiValue, NativeModule, RuntimeError, RuntimeErrorKind, Scope,
+        ScopedValue, StashedClosure, Table, async_host_fn,
     },
 };
 
@@ -744,7 +747,10 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
     },
     BaseFunction {
         name: "wait_for",
-        docs: Some("Wait until a predicate returns a truthy value."),
+        docs: Some(
+            "Wait until a predicate returns a truthy value. A wait that times out, or that the \
+             time limit of the evaluation ends, is an error that names the line of the call.",
+        ),
         signature: || {
             FunctionSignature::new()
                 .param((
@@ -1119,12 +1125,48 @@ fn live_node(scope: &Scope<'_>, node: NodeId) -> StdResult<NodeId, RuntimeError>
     .map_err(RuntimeError::from)
 }
 
+/// Most calls that the place of a wait names: the call of `canopy.wait_for`,
+/// and the calls of the helpers around it.
+const WAIT_CALLS: usize = 8;
+
+/// One call of `canopy.wait_for`, which the application keeps while its
+/// evaluation runs.
+pub struct Wait {
+    /// Lines of the call and of the calls that led to it, innermost first, or
+    /// `None` for a script without line information.
+    pub(crate) place: Option<String>,
+    /// Whether the call returned. One that the end of its evaluation stops
+    /// never does.
+    over: AtomicBool,
+}
+
+impl Wait {
+    /// Record the call that the host function serves now.
+    fn at_call(scope: &Scope<'_>) -> Self {
+        let calls: Vec<String> = (0..WAIT_CALLS)
+            .map_while(|level| scope.caller_location(level))
+            .map(|at| format!("{}:{}", at.chunk_name, at.line))
+            .collect();
+        Self {
+            place: (!calls.is_empty()).then(|| calls.join(", called from ")),
+            over: AtomicBool::new(false),
+        }
+    }
+
+    /// Return whether the call returned.
+    pub(crate) fn is_over(&self) -> bool {
+        self.over.load(Ordering::Relaxed)
+    }
+}
+
 /// Parsed arguments for `canopy.wait_for`.
 struct WaitForArgs {
     /// Predicate closure to poll.
     predicate: StashedClosure,
     /// Optional timeout in milliseconds.
     timeout_ms: Option<u64>,
+    /// The call itself.
+    wait: Arc<Wait>,
 }
 
 impl<'s> FromLuaMulti<'s> for WaitForArgs {
@@ -1135,6 +1177,7 @@ impl<'s> FromLuaMulti<'s> for WaitForArgs {
         Ok(Self {
             predicate,
             timeout_ms,
+            wait: Arc::new(Wait::at_call(scope)),
         })
     }
 }
@@ -1146,17 +1189,35 @@ fn canopy_context<'a, 's>(scope: &'a Scope<'s>) -> StdResult<ContextMut<'a, Cano
         .ok_or_else(|| RuntimeError::runtime("no active canopy context"))
 }
 
-/// Async implementation of `canopy.wait_for`: poll app state and the
-/// predicate until it succeeds or times out.
+/// Async implementation of `canopy.wait_for`.
 async fn wait_for_predicate(
     ctx: AsyncHostContext,
     args: WaitForArgs,
 ) -> StdResult<HostReturn, RuntimeError> {
+    let result = poll_predicate(&ctx, &args).await;
+    // A predicate that runs when the evaluation ends still waits.
+    let stopped = result.as_ref().is_err_and(|error| {
+        matches!(
+            error.kind(),
+            RuntimeErrorKind::Cancelled | RuntimeErrorKind::Deadline
+        )
+    });
+    args.wait.over.store(!stopped, Ordering::Relaxed);
+    result
+}
+
+/// Poll app state and the predicate until it succeeds or times out.
+async fn poll_predicate(
+    ctx: &AsyncHostContext,
+    args: &WaitForArgs,
+) -> StdResult<HostReturn, RuntimeError> {
     let timeout_ms = args.timeout_ms;
     let observed = Arc::new(Mutex::new(None));
     let delivered = Arc::clone(&observed);
+    let wait = Arc::clone(&args.wait);
     ctx.scope(move |scope| {
-        let canopy = canopy_context(scope)?;
+        let mut canopy = canopy_context(scope)?;
+        canopy.script.begin_wait(wait);
         *delivered
             .lock()
             .map_err(|_| RuntimeError::runtime("wait state lock poisoned"))? =
@@ -1200,7 +1261,11 @@ async fn wait_for_predicate(
                 })
                 .await?;
             if expired {
-                return Err(error::Error::ScriptTimeout { timeout_ms }.into());
+                return Err(error::Error::ScriptTimeout {
+                    timeout_ms,
+                    waited_at: args.wait.place.clone(),
+                }
+                .into());
             }
         }
         poll_fn(|cx| watch.poll_changed(changes, deadline, cx)).await;
