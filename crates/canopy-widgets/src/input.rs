@@ -15,7 +15,10 @@ use canopy::{
     text,
 };
 
-use crate::text_buffer::{TextBuffer, TextPosition, single_line};
+use crate::{
+    text::columns_from,
+    text_buffer::{TextBuffer, TextPosition, single_line},
+};
 
 /// What one key does in a field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,8 +98,7 @@ impl InputBuffer {
             return String::new();
         }
         let expanded = text::expand_tabs(&self.value, TAB_STOP);
-        let (out, _) = text::slice_by_columns(&expanded, self.scroll, self.view_width);
-        out.to_string()
+        columns_from(&expanded, self.scroll, self.view_width).into_owned()
     }
 
     /// Insert text at the cursor position, with line breaks as spaces and
@@ -984,6 +986,16 @@ mod tests {
                 assert_eq!(buf.value(), "");
             }
         }
+    }
+
+    #[test]
+    fn the_text_after_a_cut_wide_character_keeps_its_column() {
+        // Regression: the text moved left by the visible half of the
+        // character, so the caret stood a column after the text.
+        let mut buf = InputBuffer::new("界ab");
+        buf.set_display_width(4);
+        assert_eq!((buf.scroll, buf.cursor_display()), (1, 3));
+        assert_eq!(buf.render_text(), " ab");
     }
 
     #[test]
