@@ -475,7 +475,11 @@ impl Widget for PaletteList {
 mod tests {
     use canopy::{
         CanopyBuilder, Register, Setup,
-        input::key::{Key, KeyCode},
+        geom::PointI32,
+        input::{
+            key::{Empty, Key, KeyCode},
+            mouse::{Action, Button, MouseEvent},
+        },
         testing::harness::Harness,
     };
 
@@ -618,6 +622,21 @@ mod tests {
         let mut harness = Harness::from_canopy(canopy, Size::new(80, 24))?;
         harness.script(BINDINGS)?;
         harness.render()?;
+        Ok(harness)
+    }
+
+    /// Build a shop with 30 more keys, "Sort number 10" and up.
+    fn long_shop() -> Result<Harness> {
+        let mut harness = shop()?;
+        harness.script(
+            r#"for index = 10, 39 do
+                canopy.bind({
+                    key = "alt-" .. string.char(87 + index),
+                    description = `Sort number {index}`,
+                    action = command.shop.sort(tostring(index)),
+                })
+            end"#,
+        )?;
         Ok(harness)
     }
 
@@ -943,16 +962,7 @@ mod tests {
 
     #[test]
     fn a_smaller_view_keeps_the_selection_in_view() -> Result<()> {
-        let mut harness = shop()?;
-        harness.script(
-            r#"for index = 10, 39 do
-                canopy.bind({
-                    key = "alt-" .. string.char(87 + index),
-                    description = `Sort number {index}`,
-                    action = command.shop.sort(tostring(index)),
-                })
-            end"#,
-        )?;
+        let mut harness = long_shop()?;
         f1(&mut harness)?;
         harness.type_text("number")?;
         for _ in 0..15 {
@@ -968,6 +978,61 @@ mod tests {
             harness.screen()
         );
         assert!(harness.tbuf().contains_text("> number"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_key_that_help_hides_shows_only_without_a_key_that_help_lists() -> Result<()> {
+        let mut harness = shop()?;
+        harness.script(
+            r#"
+            canopy.bind({ key = "a", description = "Sell in secret", show_in_help = false, action = command.shop.sell() })
+            canopy.bind({ key = "y", description = "Sort by year", show_in_help = false, action = command.shop.sort("year") })
+            canopy.bind({ key = "h", description = "Hidden", show_in_help = false, action = canopy.menu("hidden") })
+            canopy.keymap({ mode = "hidden", { key = "c", description = "Sort by cost", action = command.shop.sort("cost") } })
+            "#,
+        )?;
+        let rows = offered(&mut harness)?;
+        let keys = |words: &str| -> Vec<&str> {
+            rows.iter()
+                .filter(|row| row[1].contains(words))
+                .map(|row| row[0].as_str())
+                .collect()
+        };
+        assert_eq!(keys("Sell"), ["s"], "{rows:?}");
+        assert_eq!(keys("Sort by year"), ["y"], "{rows:?}");
+        assert_eq!(keys("Hidden › Sort by cost"), ["h c"], "{rows:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_view_of_a_new_size_stays_where_the_user_scrolled() -> Result<()> {
+        let mut harness = long_shop()?;
+        f1(&mut harness)?;
+        harness.type_text("number")?;
+        let words = selected(&mut harness)?.expect("a command is selected");
+        assert!(harness.tbuf().contains_text(&words));
+        let over = harness.locate("Sort number").expect("a row shows");
+        for _ in 0..5 {
+            harness.mouse(MouseEvent {
+                action: Action::ScrollDown,
+                button: Button::None,
+                modifiers: Empty,
+                location: PointI32::try_from(over.tl)?,
+            })?;
+        }
+        assert!(
+            !harness.tbuf().contains_text(&words),
+            "{}",
+            harness.screen()
+        );
+        harness.canopy.set_screen_size(Size::new(60, 12))?;
+        harness.render()?;
+        assert!(
+            !harness.tbuf().contains_text(&words),
+            "{}",
+            harness.screen()
+        );
         Ok(())
     }
 }
