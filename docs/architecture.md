@@ -1250,8 +1250,11 @@ focus now, or makes it the target of the modal that refuses it, so a command
 that runs inside a modal can choose where the keys go after it. With nested
 modals, each keeps its own target. A close that ends several modals uses the
 target of the oldest one. `ViewContext::returning_focus` returns the node that
-has the focus once a node is admitted, so a pane under a modal can tell whether
-the keys come back to it.
+has the focus once a node is admitted. `ViewContext::keeps_focus` answers for a
+region: it is true when the focus is in the region, or comes back there as the
+modal closes. `ViewContext::is_on_focus_path` reads the focus as it is now, which
+is in the modal. So it is false for a pane that gets the focus back, and true for
+a region that only holds the modal.
 
 The close asks the target, and then its ancestors in turn. A node that takes
 focus gets it. Any other node passes it to the descendant that its

@@ -1167,6 +1167,40 @@ mod tests {
     }
 
     #[test]
+    fn a_region_keeps_the_focus_that_its_modal_returns_to_it() -> Result<()> {
+        run_ttree(|canopy, _, tree| {
+            // What a region says: that it keeps the focus, and that it is on
+            // the focus path now.
+            let says = |canopy: &Canopy, node: NodeId| {
+                canopy.with_root_view(|context| {
+                    (context.keeps_focus(node), context.is_on_focus_path(node))
+                })
+            };
+            canopy.core.set_focus(tree.a_a)?;
+            assert_eq!(says(canopy, tree.a), (true, true));
+            assert_eq!(says(canopy, tree.a_a), (true, true), "the node itself");
+            assert_eq!(says(canopy, tree.b), (false, false));
+
+            // A modal inside `b` while the focus belongs to `a`.
+            let token = canopy
+                .core
+                .open_modal(ModalOptions::new(tree.b, tree.b_b, tree.b_b))?;
+            assert_eq!(says(canopy, tree.a), (true, false));
+            assert_eq!(says(canopy, tree.b), (false, true));
+            assert_eq!(says(canopy, tree.b_b), (true, true), "the modal has it");
+            assert_eq!(says(canopy, tree.root), (true, true));
+            give_focus(canopy, tree.b_a)?;
+            assert_eq!(says(canopy, tree.a), (false, false));
+            assert_eq!(says(canopy, tree.b), (true, true));
+
+            canopy.core.close_modal_after_dispatch(token)?;
+            assert_eq!(says(canopy, tree.b), (true, true));
+            assert_eq!(says(canopy, tree.b_b), (false, false));
+            Ok(())
+        })
+    }
+
+    #[test]
     fn each_nested_modal_restores_its_own_target() -> Result<()> {
         run_ttree(|canopy, _, tree| {
             canopy.core.set_focus(tree.a_a)?;

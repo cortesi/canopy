@@ -306,9 +306,7 @@ impl Tabs {
         let page = self.tab_mut(index)?.page;
         // A modal of the page goes with it, and the focus that the modal would
         // give back is the page's too.
-        let had_focus = c
-            .returning_focus(page)
-            .is_some_and(|node| c.is_within(node, page));
+        let had_focus = c.keeps_focus(page);
         c.remove_subtree(page)?;
         self.tabs.remove(index);
         if index < self.active {

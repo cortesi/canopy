@@ -314,10 +314,10 @@ impl dyn ViewContext + '_ {
     /// that refuses `node` closes. `None` when nothing has, or gets back, the
     /// focus.
     ///
-    /// A pane under a modal reads this to learn whether the keys come back to
-    /// it. A composite that gets the focus back is returned itself, because it
+    /// A composite that gets the focus back is returned itself, because it
     /// names its child only when the modal closes. A node that left the tree
-    /// is replaced by its nearest ancestor that is still there.
+    /// is replaced by its nearest ancestor that is still there. To ask whether
+    /// a region gets the focus back, call `Self::keeps_focus`.
     pub fn returning_focus(&self, node: impl Into<NodeId>) -> Option<NodeId> {
         self.core()
             .returning_focus(node.into(), self.focused_node())
@@ -328,7 +328,24 @@ impl dyn ViewContext + '_ {
         self.core().mouse_capture == Some(self.node_id())
     }
 
-    /// Is the specified node on the focus path?
+    /// Return whether the focus is at `node` or below it, or comes back there
+    /// when the open modal closes.
+    ///
+    /// Without a modal, this is `Self::is_on_focus_path`. Under one, a pane
+    /// that opened the modal keeps the focus, and a region that only holds the
+    /// modal does not. A widget that moves the keys inside its own region asks
+    /// this first, so that it does not take them from another region.
+    pub fn keeps_focus(&self, node: impl Into<NodeId>) -> bool {
+        let node = node.into();
+        self.returning_focus(node)
+            .is_some_and(|focus| self.is_within(focus, node))
+    }
+
+    /// Return whether the focus is at `node` or below it now.
+    ///
+    /// The focus of an open modal is in the modal. So this is false for the
+    /// pane that gets the focus back, and true for a region that holds the
+    /// modal. To look through the modal, call `Self::keeps_focus`.
     pub fn is_on_focus_path(&self, node: impl Into<NodeId>) -> bool {
         self.focused_within(node).is_some()
     }
