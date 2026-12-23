@@ -719,12 +719,11 @@ fn blank_run(source: &str, from: usize, to: usize) -> Option<usize> {
 /// follows, so the line stays out of the block's paragraph, and apart from
 /// an item of a loose list.
 fn apart(source: &str, at: usize, terminator: &str, blank: &str) -> String {
-    let next = source[at..]
-        .strip_prefix(terminator)
-        .map(|rest| &rest[..line_text_end(rest, 0)]);
-    match next {
-        Some(line) if !is_blank(line) => format!("{terminator}{blank}"),
-        _ => String::new(),
+    let rest = &source[at + terminator_at(source, at)..];
+    if is_blank(&rest[..line_text_end(rest, 0)]) {
+        String::new()
+    } else {
+        format!("{terminator}{blank}")
     }
 }
 

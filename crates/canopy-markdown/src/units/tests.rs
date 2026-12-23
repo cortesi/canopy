@@ -524,6 +524,8 @@ fn a_new_block_lies_in_the_containers_of_the_unit_before_it() {
             "x\ny\n\n",
             "a\r\n\r\nx\r\ny\r\n\r\nb\r\n",
         ),
+        // The line break after a unit can differ from the ones in it.
+        ("a\n===\r\nb\n", 0, "x", "a\n===\n\nx\n\r\nb\n"),
         // A blank text adds nothing.
         ("a\n", 0, " \n\t", "a\n"),
     ];
