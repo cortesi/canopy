@@ -4209,7 +4209,8 @@ pub mod render {
     pub struct MotionSettings {
         /// Whether cells move. With `false`, every cell stays at rest.
         pub enabled: bool,
-        /// Most samples a second of motion that changes continuously.
+        /// Most samples a second of motion that changes continuously. The least
+        /// rate is 1, so 0 counts as 1.
         pub max_fps: u32,
         /// Time without input after which repeating motion pauses at rest, so an
         /// application left open wakes for nothing. It is long, because an

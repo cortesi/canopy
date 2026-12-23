@@ -10,7 +10,7 @@ mod tests {
         error::{Error, Result, ScriptErrorKind},
         geom::{Line, Size},
         layout::Layout,
-        render::Render,
+        render::{MotionSettings, Render},
         runtime::TurnInput,
         script::Fixture,
         style::themes::{self, Theme},
@@ -106,6 +106,23 @@ mod tests {
             "a read can be set again"
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_script_can_set_the_least_rate_of_motion_that_it_reads() -> Result<()> {
+        let mut canopy = app()?;
+        canopy.set_motion(MotionSettings {
+            max_fps: 0,
+            ..MotionSettings::default()
+        });
+        check(
+            &mut canopy,
+            r#"
+            local start = canopy.motion()
+            canopy.assert(start.max_fps == 1, "no rate counts as the least one")
+            canopy.set_motion(start)
+            "#,
+        )
     }
 
     #[test]

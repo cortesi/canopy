@@ -790,7 +790,7 @@ impl From<MotionSettings> for MotionOptions {
         let ms = |time: Duration| time.as_nanos() as f64 / 1e6;
         Self {
             enabled: Some(settings.enabled),
-            max_fps: Some(settings.max_fps.into()),
+            max_fps: Some(settings.max_fps.max(1).into()),
             idle_ms: Some(ms(settings.idle_pause)),
             blink_ms: Some(ms(settings.blink_pause)),
         }
