@@ -381,6 +381,10 @@ pub struct Cell<P> {
 /// Match each cell of an opaque sRGB raster. Pens are the rounded means of
 /// the two parts of the mask of least cost. Writes `cols × rows` cells, row
 /// by row, into `out`, replacing what it held.
+///
+/// # Panics
+///
+/// Panics when `set` is empty and a cell is not of one color.
 pub fn rgb_into(raster: &RasterView<'_, [u8; 3]>, set: &SymbolSet, out: &mut Vec<Cell<[u8; 3]>>) {
     let reach = Reach::of(raster);
     each_cell(raster, out, |cell, pixels| {
@@ -390,6 +394,10 @@ pub fn rgb_into(raster: &RasterView<'_, [u8; 3]>, set: &SymbolSet, out: &mut Vec
 
 /// Match each cell of a coverage raster, where 0 is ground and 255 is full
 /// ink. Pens are coverages, the rounded means of the two parts.
+///
+/// # Panics
+///
+/// Panics when `set` is empty and a cell is not of one coverage.
 pub fn coverage_into(raster: &RasterView<'_, u8>, set: &SymbolSet, out: &mut Vec<Cell<u8>>) {
     let reach = Reach::of(raster);
     each_cell(raster, out, |cell, pixels| {
@@ -405,6 +413,10 @@ pub fn coverage_into(raster: &RasterView<'_, u8>, set: &SymbolSet, out: &mut Vec
 /// Match each cell of a coverage raster with fixed pens: every pixel shows
 /// full ink or bare ground. The pens are `(255, 0)` or `(0, 255)`, so a shape
 /// whose character exists only inverted still draws.
+///
+/// # Panics
+///
+/// Panics when `set` is empty.
 pub fn fixed_into(raster: &RasterView<'_, u8>, set: &SymbolSet, out: &mut Vec<Cell<u8>>) {
     let reach = Reach::of(raster).fixed();
     each_cell(raster, out, |cell, pixels| {

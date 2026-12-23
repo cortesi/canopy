@@ -156,7 +156,8 @@ impl SymbolSet {
         SETS[index].get_or_init(|| Self::from_families(tier.families()))
     }
 
-    /// Compile a set from families, in priority order.
+    /// Compile a set from families, in priority order. No families give an
+    /// empty set, which no matcher can draw with.
     pub fn from_families(families: &[Family]) -> Self {
         Self::compile(
             families
@@ -168,8 +169,9 @@ impl SymbolSet {
     /// Compile a set from the characters of `chars` that a family holds, in
     /// the priority order of the families, so that a set of every character
     /// of some families equals the set of those families. A character of no
-    /// family is left out. A caller can choose characters by their shape,
-    /// such as the characters of one grid of pixels.
+    /// family is left out, and only such characters give an empty set, which
+    /// no matcher can draw with. A caller can choose characters by their
+    /// shape, such as the characters of one grid of pixels.
     pub fn from_chars(chars: &[char]) -> Self {
         Self::compile(Family::ALL.iter().flat_map(|family| {
             family

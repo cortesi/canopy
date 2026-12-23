@@ -28,7 +28,8 @@ const INK_ALPHA: u16 = u16::MAX / 2;
 ///
 /// # Panics
 ///
-/// Panics when the width or the height of `raster` is not a multiple of 8.
+/// Panics when the width or the height of `raster` is not a multiple of 8, or
+/// when `set` is empty and a cell is not of one color and one alpha.
 pub fn clear_into(raster: &LinearRaster, set: &SymbolSet, out: &mut Vec<Cell<Option<[u8; 3]>>>) {
     let (width, height) = (raster.width(), raster.height());
     let pixels = raster.pixels();

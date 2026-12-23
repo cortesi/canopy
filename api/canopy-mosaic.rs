@@ -134,11 +134,13 @@ impl SymbolSet {
     /// Compile a set from the characters of `chars` that a family holds, in
     /// the priority order of the families, so that a set of every character
     /// of some families equals the set of those families. A character of no
-    /// family is left out. A caller can choose characters by their shape,
-    /// such as the characters of one grid of pixels.
+    /// family is left out, and only such characters give an empty set, which
+    /// no matcher can draw with. A caller can choose characters by their
+    /// shape, such as the characters of one grid of pixels.
     pub fn from_chars(chars: &[char]) -> Self;
 
-    /// Compile a set from families, in priority order.
+    /// Compile a set from families, in priority order. No families give an
+    /// empty set, which no matcher can draw with.
     pub fn from_families(families: &[Family]) -> Self;
 
     /// Whether the set has no entries.
@@ -197,21 +199,34 @@ impl Tier {
 ///
 /// # Panics
 ///
-/// Panics when the width or the height of `raster` is not a multiple of 8.
+/// Panics when the width or the height of `raster` is not a multiple of 8, or
+/// when `set` is empty and a cell is not of one color and one alpha.
 pub fn clear_into(raster: &LinearRaster, set: &SymbolSet, out: &mut Vec<Cell<Option<[u8; 3]>>>);
 
 /// Match each cell of a coverage raster, where 0 is ground and 255 is full
 /// ink. Pens are coverages, the rounded means of the two parts.
+///
+/// # Panics
+///
+/// Panics when `set` is empty and a cell is not of one coverage.
 pub fn coverage_into(raster: &RasterView<'_, u8>, set: &SymbolSet, out: &mut Vec<Cell<u8>>);
 
 /// Match each cell of a coverage raster with fixed pens: every pixel shows
 /// full ink or bare ground. The pens are `(255, 0)` or `(0, 255)`, so a shape
 /// whose character exists only inverted still draws.
+///
+/// # Panics
+///
+/// Panics when `set` is empty.
 pub fn fixed_into(raster: &RasterView<'_, u8>, set: &SymbolSet, out: &mut Vec<Cell<u8>>);
 
 /// Match each cell of an opaque sRGB raster. Pens are the rounded means of
 /// the two parts of the mask of least cost. Writes `cols × rows` cells, row
 /// by row, into `out`, replacing what it held.
+///
+/// # Panics
+///
+/// Panics when `set` is empty and a cell is not of one color.
 pub fn rgb_into(raster: &RasterView<'_, [u8; 3]>, set: &SymbolSet, out: &mut Vec<Cell<[u8; 3]>>);
 
 pub mod geometry {
