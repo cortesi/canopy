@@ -314,7 +314,7 @@ pub fn hbar(
 
 /// Paints a stacked column in `rect`, growing from `base`. Each column of
 /// cells in `rect` shows the same stack, and the cells beyond the stack show
-/// the ground. `tint` changes every color of the column.
+/// the ground. `tint` changes the colors of the segments, not the ground.
 pub fn column(
     render: &mut Render<'_>,
     rect: Rect,

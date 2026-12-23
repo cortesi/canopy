@@ -1163,7 +1163,7 @@ impl ConfirmRequest {
 /// with [`Widget::named`] when scripts or bindings match its path, and put a
 /// style layer around the content with [`Child::with_layer`](canopy::Child::with_layer).
 ///
-/// A [focusable](Container::focusable) container holds focus itself, so its
+/// A [focusable](Container::with_focusable) container holds focus itself, so its
 /// children can show, hide, and swap without moving focus. Bindings with a
 /// path through the container then apply the whole time.
 ///
@@ -1464,6 +1464,9 @@ impl DiffView {
     /// Replace the section at `index`, such as when its diff arrives, and
     /// return whether the view holds such a section. The other sections keep
     /// their state, so the view prepares no highlighter again.
+    ///
+    /// As [`Self::set_sections`] does, this clears the loading state, drops
+    /// the search ranges, and restarts change movement from the rows in view.
     pub fn set_section(&mut self, index: usize, section: DiffSection) -> bool;
 
     /// Show `sections` one after the other, in place of what the view shows,
@@ -5514,7 +5517,7 @@ pub mod chart {
 
     /// Paints a stacked column in `rect`, growing from `base`. Each column of
     /// cells in `rect` shows the same stack, and the cells beyond the stack show
-    /// the ground. `tint` changes every color of the column.
+    /// the ground. `tint` changes the colors of the segments, not the ground.
     pub fn column(
         render: &mut Render<'_>,
         rect: Rect,

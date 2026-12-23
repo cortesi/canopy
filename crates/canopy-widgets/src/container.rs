@@ -13,7 +13,7 @@ use canopy::{
 /// with [`Widget::named`] when scripts or bindings match its path, and put a
 /// style layer around the content with [`Child::with_layer`](canopy::Child::with_layer).
 ///
-/// A [focusable](Container::focusable) container holds focus itself, so its
+/// A [focusable](Container::with_focusable) container holds focus itself, so its
 /// children can show, hide, and swap without moving focus. Bindings with a
 /// path through the container then apply the whole time.
 ///

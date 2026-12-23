@@ -615,6 +615,9 @@ impl DiffView {
     /// Replace the section at `index`, such as when its diff arrives, and
     /// return whether the view holds such a section. The other sections keep
     /// their state, so the view prepares no highlighter again.
+    ///
+    /// As [`Self::set_sections`] does, this clears the loading state, drops
+    /// the search ranges, and restarts change movement from the rows in view.
     pub fn set_section(&mut self, index: usize, mut section: DiffSection) -> bool {
         let Some(slot) = self.sections.get_mut(index) else {
             return false;

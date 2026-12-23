@@ -207,7 +207,6 @@ impl Widget for StatusLine {
         let left = area.tl.x.saturating_add(start_margin).min(area.right());
         let margin = if end.is_empty() { 0 } else { self.margin };
         let right = area.right().saturating_sub(margin).max(left);
-        // A lone item wider than the line keeps its start and loses its end.
         let end_x = right.saturating_sub(self.side_width(&end)).max(left);
         self.draw_side(render, &start, Line::new(left, area.tl.y, end_x - left))?;
         self.draw_side(render, &end, Line::new(end_x, area.tl.y, right - end_x))
