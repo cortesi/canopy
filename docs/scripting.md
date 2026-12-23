@@ -510,14 +510,14 @@ record that runs a command holds it in `command`: its `id`, such as
 `list::select_by`, its `arguments`, and its `target`.
 `canopy.available_bindings(node?)` returns an owned snapshot of the effective
 bindings for the specified node or current focus. The snapshot contains the
-focus path, active modes, the open `menu`, the `framework_group` that the open
-modal admits, one winning record per key in `bindings`, and one winning record
+focus path, active modes, the open `menu`, the first `framework_group` that the
+open modal admits, one winning record per key in `bindings`, and one winning record
 per mouse input in `mouse_bindings`. Each winner includes its route path and
 phase, and one that runs a command has the same `command`, with the current
 `availability` of the command beside it. Contextual help and automation use this
 same resolver as input routing. `framework_group` is absent without a modal, and
-also in a modal that admits no group, such as a `Prompt`. The focus path tells
-the two apart.
+also in a modal that admits no group, such as a `Prompt`, or a modal of the
+application that takes only its own bindings. The focus path tells the two apart.
 
 A snapshot says what the named context would do with an input, not what the
 next event will do. The mouse route starts at the requested node, as a click on

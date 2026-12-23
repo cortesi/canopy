@@ -32,8 +32,12 @@ pub struct BindingSnapshot {
     /// It is the newest active mode. It is absent while a framework modal
     /// suspends menus.
     pub menu: Option<String>,
-    /// First framework group the open modal admits. Absent without a modal, and
-    /// in a modal that admits no group.
+    /// First framework group the open modal admits.
+    ///
+    /// It is absent without a modal, and also in a modal that admits no group.
+    /// Such a modal takes only the global bindings, or besides them the intents
+    /// or the scoped bindings of the application. So `None` does not say that
+    /// no modal is open.
     pub framework_group: Option<FrameworkBindingGroup>,
     /// Effective key bindings, each with a route to the node where it acts.
     ///

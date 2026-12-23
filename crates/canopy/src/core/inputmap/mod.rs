@@ -387,7 +387,7 @@ pub enum RegistryStatus {
     Missing,
     /// The active framework group does not admit this record.
     BlockedByFrameworkGroup(FrameworkBindingGroup),
-    /// The open modal, which has no framework group, does not admit this
+    /// The open modal, which admits no framework group, does not admit this
     /// record.
     BlockedByModal,
     /// The record's framework group is not active.
@@ -1138,8 +1138,8 @@ impl InputMap {
         self.modal_enclosing = enclosing;
     }
 
-    /// Return the first framework group the top modal admits, which names
-    /// the modal.
+    /// Return the first framework group the top modal admits, if there is a
+    /// modal and it admits one.
     pub fn active_framework_group(&self) -> Option<FrameworkBindingGroup> {
         self.modal_bindings.as_ref()?.groups.first().copied()
     }

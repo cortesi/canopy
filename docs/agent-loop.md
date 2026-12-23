@@ -143,7 +143,7 @@ Observation helpers are script-visible:
 - `canopy.bindings()` for the complete application and framework binding
   registry.
 - `canopy.available_bindings(node?)` for effective keys, active modes, and the
-  framework group an open modal admits. The keys that a widget takes itself
+  first framework group an open modal admits. The keys that a widget takes itself
   hide the bindings they shadow, so the key list is exact for the current
   state.
 - `canopy.explain_key(key, node?)` to inspect the prospective route for one
@@ -158,8 +158,8 @@ Observation helpers are script-visible:
 For modal automation, inspect the application snapshot before opening the
 modal. After opening, verify the framework group and focused modal node. Then
 close the modal and verify the exact focus before sending the next application
-input. A modal that admits no framework group, such as a `Prompt`, reports none.
-Verify the focused node alone there.
+input. A modal that admits no framework group, such as a `Prompt`, reports none,
+as an application without a modal does. Verify the focused node alone there.
 
 ```luau
 local origin = canopy.focused()

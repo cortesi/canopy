@@ -477,7 +477,9 @@ pub(super) struct BindingSnapshot {
     /// modal suspends it.
     menu: Option<String>,
     /// First framework group the open modal admits. It is absent without a
-    /// modal, and in a modal that admits no group.
+    /// modal, and in a modal that admits no group, which takes only the
+    /// bindings of the application. So `nil` does not say that no modal is
+    /// open.
     framework_group: Option<String>,
     /// Effective key bindings, each with a route to the node where it acts.
     bindings: Vec<AvailableBinding>,

@@ -1139,8 +1139,9 @@ winner per normalized key in `bindings`, and one per normalized mouse input in
 `mouse_bindings`. An action row needs an accepting widget, while an ordinary
 target claims the key when the route reaches it. Every row carries the same
 description, tier, route, target kind, phase, command availability, and source.
-The snapshot also names the framework group the top modal admits. A modal that
-admits no group, such as a `Prompt`, has no name there.
+The snapshot also names the first framework group the top modal admits. It names
+none for a modal without a group, such as a `Prompt` or a modal that a host opens
+without `with_groups`, so a missing name does not say that no modal is open.
 
 The mouse route starts at the requested node, as a click on it would. The
 pointer's position plays no part, and hit testing and capture still choose the
