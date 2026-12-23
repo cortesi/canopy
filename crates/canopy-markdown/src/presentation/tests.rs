@@ -1105,6 +1105,18 @@ fn a_card_prepares_no_rows_past_the_layout_limit() {
 }
 
 #[test]
+fn a_position_past_the_layout_limit_goes_to_the_last_row_of_text() {
+    let code = "a\n".repeat(MAX_PREPARED_ROWS + 1);
+    let p = prepared(&format!("```\n{code}```\n"), 40);
+    let unit = p.document.units[0].id;
+    let last = MAX_PREPARED_ROWS - 2;
+    assert_eq!(row_text(&p, last as u32), "a");
+    for line in [last, last + 1, last + 2] {
+        assert_eq!(p.row_for_unit(unit, 2 * line), last as u32, "line {line}");
+    }
+}
+
+#[test]
 fn the_source_of_a_task_starts_at_its_box() {
     for text in ["- [ ] one two\n", "- a\n- [x] one two\n", "- [/] one two\n"] {
         let p = prepared(text, 30);

@@ -652,7 +652,7 @@ impl PresentationSnapshot {
                     object,
                     geometry.glyphs,
                 );
-                layout.reading_ends = layout.reading_ends[..remaining].into();
+                layout.reading_ends = reading_ends(&rows);
                 layout.rows = rows.into();
                 // The table preview must not paint over the status row, nor
                 // may an image: it shrinks into the rows above it.
@@ -1861,26 +1861,30 @@ fn prepare_block(
         rows.splice(at..at, label);
     }
     let content = lead..(rows.len() - spacing) as u32;
-    let reading_ends = rows
-        .iter()
-        .scan(0, |end, row| {
-            let ends = row.runs.iter().filter_map(|run| run.reading.as_ref());
-            *end = ends.map(|range| range.end).fold(*end, usize::max);
-            Some(*end)
-        })
-        .collect();
     BlockLayout {
         id: block.id,
         signature: 0,
         start: 0,
+        reading_ends: reading_ends(&rows),
         rows: rows.into(),
-        reading_ends,
         extra,
         inset: card_inset,
         object,
         source_text_start: None,
         content,
     }
+}
+
+/// Return for each of `rows` the end of the readable bytes that the rows up
+/// to it show.
+fn reading_ends(rows: &[PreparedRow]) -> Arc<[usize]> {
+    rows.iter()
+        .scan(0, |end, row| {
+            let ends = row.runs.iter().filter_map(|run| run.reading.as_ref());
+            *end = ends.map(|range| range.end).fold(*end, usize::max);
+            Some(*end)
+        })
+        .collect()
 }
 
 /// Prepare an image block: rows for its image once its size is known, and
