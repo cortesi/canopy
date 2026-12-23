@@ -10,7 +10,10 @@
 use alloc::vec::Vec;
 use core::{num::NonZeroUsize, ops::Range};
 
-use crate::{CodeBlockKind, Event, Tag, TagEnd};
+use crate::{
+    CodeBlockKind, Event, Tag, TagEnd,
+    firstpass::{ends_html_block, get_html_block_type_1_through_5},
+};
 
 /// The part of a growing document that more input could still change.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,10 +157,13 @@ impl TailWatch {
             Event::Text(_)
             | Event::Code(_)
             | Event::InlineMath(_)
+            | Event::DisplayMath(_)
             | Event::InlineHtml(_)
             | Event::Hashtag(_)
+            | Event::BlockId(_)
             | Event::FootnoteReference(_)
-            | Event::TaskListMarker(_) => self.inline(range.start),
+            | Event::TaskListMarker(_)
+            | Event::TaskState(_) => self.inline(range.start),
             _ => {}
         }
     }
@@ -327,30 +333,18 @@ fn fence_closed(text: &str, end: usize) -> bool {
         && !text[..end].ends_with(['\n', '\r'])
 }
 
-/// Whether an HTML block starting `text` closed: by its kind's terminator,
-/// or by a blank line.
+/// Whether an HTML block starting `text` closed: a comment, a script, and the
+/// other blocks that their start gives an end by that end alone, since a
+/// blank line can lie inside them, and any other block by a blank line.
 fn html_closed(text: &str) -> bool {
-    let lower = text.trim_start().to_ascii_lowercase();
-    let delimiter = if lower.starts_with("<!--") {
-        Some("-->")
-    } else if lower.starts_with("<?") {
-        Some("?>")
-    } else if lower.starts_with("<![cdata[") {
-        Some("]]>")
-    } else if lower.starts_with("<!") {
-        Some(">")
-    } else if lower.starts_with("<script") {
-        Some("</script>")
-    } else if lower.starts_with("<pre") {
-        Some("</pre>")
-    } else if lower.starts_with("<style") {
-        Some("</style>")
-    } else if lower.starts_with("<textarea") {
-        Some("</textarea>")
-    } else {
-        None
-    };
-    delimiter.is_some_and(|delimiter| lower.contains(delimiter)) || blank_line_after_first(text)
+    let kind = text
+        .trim_start()
+        .strip_prefix('<')
+        .and_then(|tag| get_html_block_type_1_through_5(tag.as_bytes()));
+    match kind {
+        Some(kind) => ends_html_block(text.as_bytes(), kind),
+        None => blank_line_after_first(text),
+    }
 }
 
 #[cfg(test)]
@@ -388,6 +382,29 @@ mod tests {
         assert_eq!(tail("# Heading\n"), None);
         assert!(tail("| a |\n| - |\n| 1 |\n").is_some());
         assert_eq!(tail("<!-- x -->\n"), None);
+    }
+
+    #[test]
+    fn an_html_block_closes_as_its_start_says() {
+        for text in ["<!-- a\n\nb\n", "<script>\n\nlet a;\n", "<?php\n\na\n"] {
+            assert_eq!(tail(text).map(|tail| tail.start), Some(0), "{text:?}");
+        }
+        for text in [
+            "<!-- a\n\nb -->\n",
+            "<script>\n\nlet a;\n</style>\n",
+            "<div>\na\n\n",
+            "<scripted>\na\n\n",
+        ] {
+            assert_eq!(tail(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn every_inline_event_opens_the_text_of_a_tight_item() {
+        for item in ["$$x$$", "$x$", "`x`", "#x", "^x", "[/] x", "[x] x", "**x**"] {
+            let text = format!("Done.\n\n- {item}");
+            assert_eq!(tail(&text).map(|tail| tail.start), Some(9), "{item:?}");
+        }
     }
 
     #[test]

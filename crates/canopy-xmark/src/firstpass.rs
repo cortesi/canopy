@@ -2531,7 +2531,7 @@ const HTML_BLOCK_TYPE_1_END_TAGS: [&str; 4] = ["</pre>", "</style>", "</script>"
 /// `<textarea` (spec 4.6, type 1) any of their four end tags ends the block,
 /// case-insensitively: it "need not match the start tag". The other end
 /// conditions (`-->`, `?>`, `]]>`, `>`) have no letters.
-fn ends_html_block(line: &[u8], block_type: HtmlBlockType1Through5) -> bool {
+pub fn ends_html_block(line: &[u8], block_type: HtmlBlockType1Through5) -> bool {
     let end_condition_without_gt: &[u8] = match block_type {
         HtmlBlockType1Through5::Type1 => {
             // Every type 1 end tag starts with `<`: try all four at each `<` in
@@ -2581,7 +2581,7 @@ pub enum HtmlBlockType1Through5 {
 }
 
 /// Assumes `text_bytes` is preceded by `<`.
-fn get_html_block_type_1_through_5(text_bytes: &[u8]) -> Option<HtmlBlockType1Through5> {
+pub fn get_html_block_type_1_through_5(text_bytes: &[u8]) -> Option<HtmlBlockType1Through5> {
     use HtmlBlockType1Through5::*;
     static BEGIN_TAGS: &[&[u8]; 4] = &[b"pre", b"style", b"script", b"textarea"];
     static ST_BEGIN_TAGS: &[&[u8]; 3] = &[b"!--", b"?", b"![CDATA["];
