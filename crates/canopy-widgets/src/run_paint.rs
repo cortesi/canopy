@@ -33,7 +33,9 @@ pub fn column(value: usize) -> u32 {
 ///
 /// A grapheme paints only while its `screen_col` range overlaps
 /// `[window_start, window_start + window_width)`; a visible grapheme paints
-/// at `screen_x + (its screen_col - window_start)`, row `screen_y`.
+/// at `screen_x + (its screen_col - window_start)`, row `screen_y`. A tab
+/// paints blank cells, and so does a wide grapheme that an edge of the window
+/// cuts: a glyph shows whole or not at all.
 /// `style_at` receives the renderer and a visible grapheme's char range,
 /// `[g_start, g_end)`, and returns the style to paint it with.
 #[expect(clippy::too_many_arguments, reason = "one render step")]
@@ -71,29 +73,25 @@ pub fn paint_run(
         if end_screen <= window_start {
             continue;
         }
-        let draw = start_screen.saturating_sub(window_start);
-        if draw >= window_width {
+        let start = start_screen.saturating_sub(window_start);
+        if start >= window_width {
             break;
         }
+        // The part of the grapheme that the window shows.
+        let shown = start..(end_screen - window_start).min(window_width);
+        let whole = start_screen >= window_start && shown.end - shown.start == cells;
         let style = style_at(render, g_start, g_end);
-        let point = Point {
-            x: screen_x.saturating_add(draw),
+        let cell = |position: u32| Point {
+            x: screen_x.saturating_add(position),
             y: screen_y,
         };
-        if grapheme == "\t" {
-            for offset in 0..cells {
-                let position = draw.saturating_add(offset);
-                if position >= window_width {
-                    break;
-                }
-                let cell = Point {
-                    x: screen_x.saturating_add(position),
-                    y: screen_y,
-                };
-                render.put_cell(style.resolve_at(line_rect, cell), cell, ' ')?;
+        if grapheme == "\t" || !whole {
+            for at in shown.map(cell) {
+                render.put_cell(style.resolve_at(line_rect, at), at, ' ')?;
             }
         } else {
-            render.put_grapheme(style.resolve_at(line_rect, point), point, grapheme)?;
+            let at = cell(start);
+            render.put_grapheme(style.resolve_at(line_rect, at), at, grapheme)?;
         }
     }
     Ok(())
@@ -107,8 +105,8 @@ mod tests {
 
     use super::*;
 
-    /// Paints one run on row 0, and records the char range of each grapheme
-    /// it styles.
+    /// Paints one run on row 0, over a ground of dots, and records the char
+    /// range of each grapheme it styles.
     struct Run {
         /// The text of the run.
         text: &'static str,
@@ -125,6 +123,7 @@ mod tests {
     impl Widget for Run {
         fn render(&mut self, render: &mut Render, _ctx: &dyn ViewContext) -> Result<()> {
             let styled = Rc::clone(&self.styled);
+            render.fill("ground", Rect::new(0, 0, 12, 1), '.')?;
             paint_run(
                 render,
                 self.text,
@@ -171,7 +170,7 @@ mod tests {
     #[test]
     fn a_run_expands_tabs_to_the_next_stop() -> Result<()> {
         let (row, styled) = painted("a\tb", 0, 12, 1)?;
-        assert_eq!(row, " a   b      ");
+        assert_eq!(row, ".a   b......");
         assert_eq!(styled, [(0, 1), (1, 2), (2, 3)]);
         Ok(())
     }
@@ -179,7 +178,7 @@ mod tests {
     #[test]
     fn a_run_paints_only_the_graphemes_in_its_window() -> Result<()> {
         let (row, styled) = painted("abcdef", 2, 3, 0)?;
-        assert_eq!(row, "cde         ");
+        assert_eq!(row, "cde.........");
         assert_eq!(styled, [(2, 3), (3, 4), (4, 5)]);
         Ok(())
     }
@@ -188,9 +187,29 @@ mod tests {
     fn a_tab_stops_at_the_window_edge() -> Result<()> {
         let (row, _) = painted("\tz", 0, 2, 0)?;
         // The tab takes four cells, and the window shows two of them.
-        assert_eq!(row, "            ");
+        assert_eq!(row, "  ..........");
         let (row, _) = painted("\tz", 0, 5, 0)?;
-        assert_eq!(row, "    z       ");
+        assert_eq!(row, "    z.......");
+        Ok(())
+    }
+
+    #[test]
+    fn a_tab_cut_by_the_window_start_takes_its_visible_cells() -> Result<()> {
+        // The window shows the last cell of the tab, and nothing follows it.
+        let (row, styled) = painted("\t", 3, 5, 0)?;
+        assert_eq!(row, " ...........");
+        assert_eq!(styled, [(0, 1)]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_wide_grapheme_that_the_window_cuts_is_blank() -> Result<()> {
+        let (row, styled) = painted("界b", 1, 5, 0)?;
+        assert_eq!(row, " b..........");
+        assert_eq!(styled, [(0, 1), (1, 2)]);
+        let (row, styled) = painted("a界b", 0, 2, 1)?;
+        assert_eq!(row, ".a .........");
+        assert_eq!(styled, [(0, 1), (1, 2)]);
         Ok(())
     }
 
