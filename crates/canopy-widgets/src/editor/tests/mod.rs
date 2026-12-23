@@ -22,6 +22,7 @@ use canopy::{
 use super::{
     search::{PromptState, SearchDirection, find_matches},
     vi::ViMode,
+    widget::prompt_text,
 };
 use crate::{
     Editor,
@@ -1532,6 +1533,19 @@ fn search_replace_all() {
     harness.key(key::KeyCode::Enter).unwrap();
     harness.key('a').unwrap();
     assert_eq!(editor_text(&mut harness), "baz bar baz");
+}
+
+#[test]
+fn a_backspace_in_a_prompt_deletes_a_whole_grapheme() {
+    // Regression: it deleted the accent alone.
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("text", config, 20, 2);
+    harness.keys(['/', 'a', 'e', '\u{301}']).unwrap();
+    harness.key(key::KeyCode::Backspace).unwrap();
+    with_editor(&mut harness, |editor| {
+        let prompt = editor.prompt.as_ref().expect("a prompt");
+        assert_eq!(prompt_text(prompt), "/a");
+    });
 }
 
 #[test]

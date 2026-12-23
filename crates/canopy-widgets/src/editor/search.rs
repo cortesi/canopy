@@ -507,7 +507,9 @@ impl Editor {
             PromptCommand::Cancel => self.close_prompt(),
             PromptCommand::Backspace => {
                 if let Some(field) = self.prompt.as_mut().and_then(Self::prompt_edit_field) {
-                    let _ = field.pop();
+                    let last = text::grapheme_indices(field).last();
+                    let end = last.map_or(0, |(start, _)| start);
+                    field.truncate(end);
                 }
             }
             PromptCommand::Push(character) => {
