@@ -2003,6 +2003,25 @@ fn successful_jumps_queue_the_position_they_left() {
 }
 
 #[test]
+fn a_link_to_no_part_of_the_document_says_so() {
+    let (mut harness, manual) = fixture("[[#Missing]]\n", ViewType::Rendered, false);
+    settle(&mut harness, &manual);
+    reader(&mut harness, |reader, ctx| reader.activate(ctx));
+    assert_eq!(
+        harness.with_root_widget(|reader: &mut Markdown| reader.action_status()),
+        "Failed: nothing named #Missing"
+    );
+    let notices = harness.canopy.notices();
+    let [notice] = notices else {
+        panic!("one notice: {notices:?}")
+    };
+    assert_eq!(
+        (notice.level, notice.message.as_str()),
+        (NoticeLevel::Error, "nothing named #Missing")
+    );
+}
+
+#[test]
 fn a_footnote_reference_jumps_to_its_note_in_another_case() {
     let text = format!(
         "See[^Note].\n\n{}[^note]: The note.\n",

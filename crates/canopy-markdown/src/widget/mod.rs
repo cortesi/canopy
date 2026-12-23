@@ -1553,10 +1553,10 @@ impl Markdown {
             ObjectKind::Link(link) => {
                 let resolved = link.resolve(self.base_url().as_ref());
                 if let ResolvedLink::Fragment(anchor) = &resolved {
-                    if let Some(byte) = self.anchor_byte(anchor) {
-                        self.jump_source(ctx, byte)?;
-                    }
-                    return Ok(());
+                    return match self.anchor_byte(anchor) {
+                        Some(byte) => self.jump_source(ctx, byte),
+                        None => self.fail_action(ctx, &format!("nothing named #{anchor}")),
+                    };
                 }
                 if self.options.follow_links && self.follow_link(ctx, &resolved)? {
                     return self.update_chrome(ctx);

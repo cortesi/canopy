@@ -2174,7 +2174,10 @@ pub(crate) fn resolve_link(destination: &str, base: Option<&url::Url>) -> Resolv
         Ok(url) if url.scheme() == "mailto" => ResolvedLink::External(url),
         Ok(url) if url.scheme() == "file" => local_link(&url[url::Position::BeforePath..]),
         Ok(url) => ResolvedLink::Unavailable(format!("{}: links do not open", url.scheme())),
-        Err(_) => ResolvedLink::Unavailable("Relative URL needs a valid host base URL".into()),
+        Err(url::ParseError::RelativeUrlWithCannotBeABaseBase) => {
+            ResolvedLink::Unavailable("Relative URL needs a valid host base URL".into())
+        }
+        Err(error) => ResolvedLink::Unavailable(format!("Link is not a valid URL: {error}")),
     }
 }
 /// Split a local destination into its decoded path and fragment.
@@ -2714,6 +2717,12 @@ mod tests {
                 resolve_link(value, None),
                 ResolvedLink::Unavailable(_)
             ));
+        }
+        for base in [None, Some(&base)] {
+            assert_eq!(
+                resolve_link("https://a.test:port/", base),
+                ResolvedLink::Unavailable("Link is not a valid URL: invalid port number".into())
+            );
         }
     }
     #[test]
