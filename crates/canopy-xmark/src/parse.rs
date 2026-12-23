@@ -3060,8 +3060,9 @@ impl<'input> ParserInner<'input> {
             return;
         }
         let text = &self.text[item.start..item.end];
+        let escaped = text.starts_with('^') && self.starts_escaped(&item);
         // A paragraph of only an id names the block before it.
-        if first == last && matches!(self.tree[ix].item.body, ItemBody::Paragraph) {
+        if first == last && !escaped && matches!(self.tree[ix].item.body, ItemBody::Paragraph) {
             let trimmed = text.trim();
             if trimmed.strip_prefix('^').is_some_and(is_block_id) {
                 let start = item.start + (text.len() - text.trim_start().len());

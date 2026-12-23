@@ -272,6 +272,20 @@ fn an_inline_footnote_is_a_reference_and_a_footnote_at_the_end() {
 }
 
 #[test]
+fn an_escaped_caret_opens_nothing() {
+    for text in ["a \\^[note]\n", "\\^id\n", "a \\^id\n", "a \\#tag\n"] {
+        assert!(
+            !plain(text).iter().any(|event| matches!(
+                event,
+                Event::FootnoteReference(_) | Event::BlockId(_) | Event::Hashtag(_)
+            )),
+            "{text:?} {:?}",
+            plain(text)
+        );
+    }
+}
+
+#[test]
 fn a_backslash_escapes_one_character_before_an_inline_footnote() {
     for text in ["\\?^[note]\n", "\\$$^[note]\n", "a <!--\\-->^[note]\n"] {
         assert!(
