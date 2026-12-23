@@ -1907,6 +1907,20 @@ fn mouse_double_click_selects_word() {
 }
 
 #[test]
+fn a_double_click_selects_the_word_with_its_combining_marks() {
+    // Regression: the word ended at the first mark.
+    let config = EditorConfig::new().with_mode(EditMode::Text);
+    let mut harness = build_harness("a re\u{301}sume\u{301}, b", config, 20, 1);
+    for _ in 0..2 {
+        harness
+            .mouse(mouse_event(mouse::Action::Down, 3, 0))
+            .unwrap();
+    }
+    let selection = editor_selection(&mut harness);
+    assert_eq!(selection.range(), first_line(2, 10));
+}
+
+#[test]
 fn mouse_clicks_slower_than_the_threshold_stay_single() {
     let clock = Arc::new(ManualClock::new());
     let config = EditorConfig::new().with_mode(EditMode::Text);

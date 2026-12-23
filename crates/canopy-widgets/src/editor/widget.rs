@@ -12,6 +12,7 @@ use canopy::{
     },
     runtime::WidgetSemantics,
     style::Style,
+    text,
     tree::FocusDirection,
 };
 
@@ -1893,22 +1894,26 @@ fn line_number_text(line: usize, width: u32) -> String {
     )
 }
 
-/// Determine if a character counts as a word constituent.
-pub(super) fn is_word_char(ch: char) -> bool {
-    ch.is_alphanumeric() || ch == '_'
+/// Return whether a grapheme counts as a part of a word: its first character
+/// decides, and the combining marks after it belong to it.
+fn is_word_grapheme(grapheme: &str) -> bool {
+    grapheme.starts_with(|ch: char| ch.is_alphanumeric() || ch == '_')
 }
 
-/// Compute the word range at a position.
+/// Return the range of the word that holds or touches `pos`, which lies
+/// between graphemes, or an empty range where there is none.
 fn word_range(buffer: &TextBuffer, pos: TextPosition) -> TextRange {
-    let line_text = buffer.line_text(pos.line);
-    let chars: Vec<char> = line_text.chars().collect();
-    let mut start = pos.column.min(chars.len());
-    let mut end = start;
-    while start > 0 && is_word_char(chars[start.saturating_sub(1)]) {
-        start = start.saturating_sub(1);
-    }
-    while end < chars.len() && is_word_char(chars[end]) {
-        end = end.saturating_add(1);
+    let line = buffer.line_text(pos.line);
+    let (mut start, mut end) = (0usize, 0usize);
+    for grapheme in text::graphemes(&line) {
+        let next = end.saturating_add(grapheme.chars().count());
+        if !is_word_grapheme(grapheme) {
+            if end >= pos.column {
+                break;
+            }
+            start = next;
+        }
+        end = next;
     }
     TextRange::new(
         TextPosition::new(pos.line, start),
