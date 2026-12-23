@@ -16,7 +16,6 @@ local function cells<T>(call: CommandCall & { read result: T }): T
 end
 
 -- A representative matrix; capture success is separate from visual review.
-local shots = {}
 local function ready()
     canopy.wait_for(function() return gym(command.markdown_gym.ready()) end, 5000)
     canopy.prepare()
@@ -40,7 +39,7 @@ local function close_cell_detail()
     canopy.prepare()
 end
 local function shot(id, title, caption)
-    table.insert(shots, { id = id, title = title, caption = caption, capture = canopy.capture() })
+    canopy.shot(id, { title = title, caption = caption })
 end
 ready()
 gym(command.markdown_gym.focus_reader())
@@ -170,4 +169,3 @@ inspector_ready()
 cells(command.table_view.goto(1, 8))
 canopy.prepare()
 shot("narrow-table-scrolled", "Sideways scroll", "A grid too wide for the inspector even with narrowed columns scrolls sideways.")
-return shots

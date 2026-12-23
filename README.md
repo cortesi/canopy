@@ -21,8 +21,8 @@ All interface operations are defined cleanly as traversals of this node tree.
 
 Canopy draws these screenshots itself, from the gyms. `cargo xtask gallery`
 captures them again: each script in `examples/gyms/gallery` drives its gym and
-returns `canopy.capture()` frames, and `canopyctl gallery` draws them as PNG
-images in [`docs/gallery`](./docs/gallery), beside a viewer.
+records its screens with `canopy.shot`, and `canopyctl gallery` draws them as
+PNG images in [`docs/gallery`](./docs/gallery), beside a viewer.
 
 <table>
     <tr>

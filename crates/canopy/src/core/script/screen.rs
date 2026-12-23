@@ -6,7 +6,7 @@ use std::{iter, result::Result as StdResult};
 use ruau::vm::{FromLua, RuntimeError, Scope, ScopedValue, Table};
 
 use super::{
-    ArgValue, Canopy, NodeId, RectI32, Result, commands, error, node_id_from_value, type_mismatch,
+    Canopy, NodeId, RectI32, Result, ScreenCapture, error, node_id_from_value, type_mismatch,
     validate_node_handle,
 };
 use crate::{
@@ -219,7 +219,7 @@ pub(super) fn screen_text(canopy: &mut Canopy, area: Option<ScreenArea>) -> Resu
 }
 
 /// Prepare pending changes, and return the frame as styled text.
-pub(super) fn screen_capture(canopy: &mut Canopy) -> Result<ArgValue> {
+pub(super) fn screen_capture(canopy: &mut Canopy) -> Result<ScreenCapture> {
     let (buffer, _) = read_frame(canopy, None)?;
-    Ok(commands::serde_to_arg_value(buffer.capture())?)
+    Ok(buffer.capture())
 }

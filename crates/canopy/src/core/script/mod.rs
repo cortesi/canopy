@@ -51,6 +51,7 @@ use crate::{
     geom::RectI32,
     input::{key, mouse},
     path::PathFilter,
+    render::ScreenCapture,
 };
 
 mod base_api;
@@ -119,6 +120,34 @@ pub struct ScriptAssertion {
     pub passed: bool,
     /// Assertion message or fallback description.
     pub message: String,
+}
+
+/// One screen that `canopy.shot` recorded for a screenshot gallery.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ScriptShot {
+    /// Identity of the shot, which its reader checks.
+    pub id: String,
+    /// Title. The identity serves without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// What the shot shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    /// The screen.
+    pub capture: ScreenCapture,
+}
+
+/// What scripts recorded: the output of one evaluation, or of the scripts and
+/// callbacks that the application runs on its own.
+#[derive(Debug, Default)]
+pub(crate) struct ScriptOutput {
+    /// Lines from `canopy.log` and `print`.
+    pub logs: Vec<String>,
+    /// Outcomes of `canopy.assert`.
+    pub assertions: Vec<ScriptAssertion>,
+    /// Shots of an evaluation, whose report returns them. `None` in the output
+    /// of the application, where no reader would take one.
+    pub shots: Option<Vec<ScriptShot>>,
 }
 
 /// Severity of a checked Luau source diagnostic.
@@ -432,10 +461,9 @@ struct LuauState {
     scripts: ScriptCache,
     /// Stored closure registry.
     closures: ClosureRegistry,
-    /// Log messages emitted by the most recent script evaluation.
-    logs: Vec<String>,
-    /// Assertion results emitted by the most recent script evaluation.
-    assertions: Vec<ScriptAssertion>,
+    /// Output that scripts now write: that of the application, or that of an
+    /// evaluation while one of its segments runs.
+    output: ScriptOutput,
     /// Where the host is in finalization.
     phase: HostPhase,
     /// Whether a top-level async eval is currently driving the retained VM.
@@ -619,6 +647,10 @@ fn check_source_with_surface(surface: &Surface, source: &Source) -> ScriptCheckR
 /// oldest half goes once it fills.
 const SCRIPT_OUTPUT_LIMIT: usize = 16_384;
 
+/// Most shots that one evaluation holds, which bounds the captures that its
+/// report carries.
+const SHOT_LIMIT: usize = 256;
+
 /// Append `item`, dropping the oldest half of `buffer` once it is full.
 fn push_bounded<T>(buffer: &mut Vec<T>, item: T) {
     if buffer.len() >= SCRIPT_OUTPUT_LIMIT {
@@ -717,15 +749,38 @@ impl LuauHost {
 
     /// Append a log line to the current evaluation state.
     fn push_log(&self, message: String) {
-        push_bounded(&mut self.state.borrow_mut().logs, message);
+        push_bounded(&mut self.state.borrow_mut().output.logs, message);
     }
 
     /// Append an assertion result to the current evaluation state.
     fn push_assertion(&self, passed: bool, message: String) {
         push_bounded(
-            &mut self.state.borrow_mut().assertions,
+            &mut self.state.borrow_mut().output.assertions,
             ScriptAssertion { passed, message },
         );
+    }
+
+    /// Fail when the running script can record no shot: outside an
+    /// evaluation, and once the evaluation holds [`SHOT_LIMIT`] of them.
+    fn ensure_shot_room(&self) -> Result<()> {
+        let refusal = match &self.state.borrow().output.shots {
+            None => "a shot needs an evaluation".to_string(),
+            Some(shots) if shots.len() >= SHOT_LIMIT => {
+                format!("an evaluation holds at most {SHOT_LIMIT} shots")
+            }
+            Some(_) => return Ok(()),
+        };
+        Err(error::Error::Invalid(refusal))
+    }
+
+    /// Append a shot to the evaluation that runs, on the terms of
+    /// [`Self::ensure_shot_room`].
+    fn push_shot(&self, shot: ScriptShot) -> Result<()> {
+        self.ensure_shot_room()?;
+        if let Some(shots) = &mut self.state.borrow_mut().output.shots {
+            shots.push(shot);
+        }
+        Ok(())
     }
 
     /// Drain deferred `on_start` hooks in registration order.
@@ -751,23 +806,23 @@ impl LuauHost {
     /// Take the logs collected outside a top-level evaluation.
     #[cfg(any(test, feature = "testing"))]
     pub fn take_logs(&self) -> Vec<String> {
-        mem::take(&mut self.state.borrow_mut().logs)
+        mem::take(&mut self.state.borrow_mut().output.logs)
     }
 
     /// Return log lines collected during the most recent evaluation.
     pub fn logs(&self) -> Vec<String> {
-        self.state.borrow().logs.clone()
+        self.state.borrow().output.logs.clone()
     }
 
     /// Return assertions collected during the most recent evaluation.
     pub fn assertions(&self) -> Vec<ScriptAssertion> {
-        self.state.borrow().assertions.clone()
+        self.state.borrow().output.assertions.clone()
     }
 
     /// Return current (log, assertion) counts for journal baselines.
     pub(crate) fn diagnostics_counts(&self) -> (usize, usize) {
-        let state = self.state.borrow();
-        (state.logs.len(), state.assertions.len())
+        let output = &self.state.borrow().output;
+        (output.logs.len(), output.assertions.len())
     }
 
     /// Audit and stage the command and startup surfaces without publishing a
@@ -1065,8 +1120,7 @@ impl LuauHost {
             step.poll
         });
         let outcome = block_on(future);
-        let (logs, assertions) = invocation.take_diagnostics();
-        self.set_diagnostics(logs, assertions);
+        self.set_output(invocation.take_output());
         outcome
     }
 

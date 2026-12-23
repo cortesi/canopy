@@ -31,6 +31,8 @@ mod records;
 mod run_script;
 /// Luau scripting framework and command integration tests.
 mod script;
+/// Screens that scripts record for a gallery.
+mod shot_script;
 /// Callback completion and deferred teardown integration tests.
 mod teardown;
 /// Tree traversal and hit-testing integration tests.

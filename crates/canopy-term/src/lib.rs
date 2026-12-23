@@ -521,6 +521,7 @@ mod tests {
                 outcome: Ok(value),
                 logs: Vec::new(),
                 assertions: Vec::new(),
+                shots: Vec::new(),
                 diagnostics: Vec::new(),
                 timing: ScriptTiming::default(),
             }

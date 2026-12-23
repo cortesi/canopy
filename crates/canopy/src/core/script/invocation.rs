@@ -13,7 +13,7 @@ use ruau::{
 };
 
 use super::{
-    ActiveEvalGuard, ArgValue, Canopy, LuauHost, NodeId, Result, ScriptAssertion, ScriptId, error,
+    ActiveEvalGuard, ArgValue, Canopy, LuauHost, NodeId, Result, ScriptId, ScriptOutput, error,
     invocation_limits, invocation_options, marshaled_to_arg_value,
     retained_runtime_error_to_canopy,
 };
@@ -85,12 +85,10 @@ pub struct ScriptInvocation {
     options: CallOptions,
     /// Original timeout budget used in VM timeout diagnostics.
     reporting_timeout: Option<Duration>,
-    /// Captured print output awaiting transfer to evaluation diagnostics.
+    /// Captured print output awaiting transfer to `output`.
     print_lines: Arc<Mutex<Vec<String>>>,
-    /// Owned logs, separate from unrelated input callbacks while parked.
-    logs: Vec<String>,
-    /// Owned assertion outcomes, separate from unrelated input callbacks.
-    assertions: Vec<ScriptAssertion>,
+    /// Owned output, separate from unrelated input callbacks while parked.
+    output: ScriptOutput,
 }
 
 impl fmt::Debug for ScriptInvocation {
@@ -111,9 +109,15 @@ impl ScriptInvocation {
         self.reporting_timeout = timeout;
     }
 
-    /// Take the complete diagnostics for final publication and journaling.
-    pub(crate) fn take_diagnostics(&mut self) -> (Vec<String>, Vec<ScriptAssertion>) {
-        (mem::take(&mut self.logs), mem::take(&mut self.assertions))
+    /// Let the script record shots, because the reader of its output takes
+    /// them. A script takes none otherwise.
+    pub(crate) fn accept_shots(&mut self) {
+        self.output.shots.get_or_insert_default();
+    }
+
+    /// Take the complete output for final publication and journaling.
+    pub(crate) fn take_output(&mut self) -> ScriptOutput {
+        mem::take(&mut self.output)
     }
 }
 
@@ -137,39 +141,26 @@ pub struct ScriptPoll {
     pub gas_spent: u64,
 }
 
-/// Restore unrelated host diagnostics after one evaluation segment.
-struct SegmentDiagnostics<'a> {
-    /// Host whose ambient diagnostics are temporarily exchanged.
+/// Restore the output of the application after one evaluation segment.
+struct SegmentOutput<'a> {
+    /// Host whose output is temporarily exchanged.
     host: &'a LuauHost,
-    /// Task logs held outside the host between segments.
-    logs: &'a mut Vec<String>,
-    /// Task assertions held outside the host between segments.
-    assertions: &'a mut Vec<ScriptAssertion>,
+    /// Task output, held outside the host between segments.
+    output: &'a mut ScriptOutput,
 }
 
-impl<'a> SegmentDiagnostics<'a> {
-    /// Install task diagnostics and retain ambient diagnostics for restoration.
-    fn enter(
-        host: &'a LuauHost,
-        logs: &'a mut Vec<String>,
-        assertions: &'a mut Vec<ScriptAssertion>,
-    ) -> Self {
-        let mut state = host.state.borrow_mut();
-        mem::swap(&mut state.logs, logs);
-        mem::swap(&mut state.assertions, assertions);
-        Self {
-            host,
-            logs,
-            assertions,
-        }
+impl<'a> SegmentOutput<'a> {
+    /// Install the output of a task, and retain that of the application for
+    /// restoration.
+    fn enter(host: &'a LuauHost, output: &'a mut ScriptOutput) -> Self {
+        mem::swap(&mut host.state.borrow_mut().output, output);
+        Self { host, output }
     }
 }
 
-impl Drop for SegmentDiagnostics<'_> {
+impl Drop for SegmentOutput<'_> {
     fn drop(&mut self) {
-        let mut state = self.host.state.borrow_mut();
-        mem::swap(&mut state.logs, self.logs);
-        mem::swap(&mut state.assertions, self.assertions);
+        mem::swap(&mut self.host.state.borrow_mut().output, self.output);
     }
 }
 
@@ -255,8 +246,7 @@ impl LuauHost {
             options: invocation_options(&print_lines),
             reporting_timeout: None,
             print_lines,
-            logs: Vec::new(),
-            assertions: Vec::new(),
+            output: ScriptOutput::default(),
         })
     }
 
@@ -319,8 +309,7 @@ impl LuauHost {
             quantum: Some(SCRIPT_QUANTUM),
             ..invocation_limits(remaining_timeout)
         });
-        let diagnostics =
-            SegmentDiagnostics::enter(self, &mut invocation.logs, &mut invocation.assertions);
+        let output = SegmentOutput::enter(self, &mut invocation.output);
         let origin = SegmentAnchor::enter(canopy, invocation.origin);
         let step = runtime.poll_invocation_with_context_and_result(
             handle,
@@ -339,7 +328,7 @@ impl LuauHost {
             invocation.reporting_timeout,
         );
         self.push_print_lines(&invocation.print_lines);
-        drop(diagnostics);
+        drop(output);
         if let Err(error) = synchronized {
             if let Some(handle) = invocation.state.complete() {
                 runtime.abort_invocation(handle).map_err(|error| {
@@ -406,16 +395,14 @@ impl LuauHost {
     /// Preserve already captured output when cancellation ends parked work.
     fn push_pending_invocation_print(&self, invocation: &mut ScriptInvocation) {
         if let Ok(mut lines) = invocation.print_lines.lock() {
-            invocation.logs.extend(lines.drain(..));
+            invocation.output.logs.extend(lines.drain(..));
         }
     }
 
-    /// Publish completed diagnostics for the existing journal and eval result
-    /// APIs.
-    pub(crate) fn set_diagnostics(&self, logs: Vec<String>, assertions: Vec<ScriptAssertion>) {
-        let mut state = self.state.borrow_mut();
-        state.logs = logs;
-        state.assertions = assertions;
+    /// Make the output of a completed script that of the application, for the
+    /// journal and the log reads.
+    pub(crate) fn set_output(&self, output: ScriptOutput) {
+        self.state.borrow_mut().output = output;
     }
 }
 
@@ -487,8 +474,8 @@ mod tests {
             assert!(canopy.script.context_stack.is_empty());
             assert!(host.runtime.try_borrow_mut().is_ok());
             assert_eq!(host.logs(), vec!["ambient output"]);
-            assert_eq!(invocation.logs, vec!["root output"]);
-            assert_eq!(invocation.assertions.len(), 1);
+            assert_eq!(invocation.output.logs, vec!["root output"]);
+            assert_eq!(invocation.output.assertions.len(), 1);
             let function = host
                 .state
                 .borrow()
@@ -514,7 +501,7 @@ mod tests {
             assert_eq!(function, target);
             host.call_function(canopy, tree.root, target)?;
             assert_eq!(host.logs(), vec!["ambient output", "binding output"]);
-            assert_eq!(invocation.logs, vec!["root output"]);
+            assert_eq!(invocation.output.logs, vec!["root output"]);
             assert!(matches!(
                 host.compile("return 1"),
                 Err(error::Error::ScriptBusy(_))
@@ -533,12 +520,12 @@ mod tests {
             ));
             assert_eq!(host.logs(), vec!["ambient output", "binding output"]);
             assert!(host.state.borrow().closures.functions.contains_key(&target));
-            assert_eq!(invocation.logs, vec!["root output"]);
+            assert_eq!(invocation.output.logs, vec!["root output"]);
             host.abort_invocation(&mut invocation)?;
             host.abort_invocation(&mut invocation)?;
             assert!(invocation.state.handle().is_none());
             assert!(!host.is_eval_active());
-            assert_eq!(invocation.take_diagnostics().0, vec!["root output"]);
+            assert_eq!(invocation.take_output().logs, vec!["root output"]);
             Ok(())
         })
     }
@@ -564,7 +551,7 @@ mod tests {
             assert_eq!(result?, ArgValue::Int(42));
             assert!(gas < SCRIPT_GAS_LIMIT);
             assert!(invocation.state.handle().is_none());
-            let (logs, _) = invocation.take_diagnostics();
+            let logs = invocation.take_output().logs;
             assert_eq!(logs.len(), 4097);
             assert_eq!(
                 logs.iter().filter(|line| line.contains("truncat")).count(),

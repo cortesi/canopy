@@ -65,8 +65,8 @@ reload fails with `ScriptBusy`. Live callers submit an `EvalRequest::new(source)
 optionally with a `timeout`, through `AutomationHandle::submit_eval` and await
 the returned `EvalTicket` outside the UI thread. An evaluation always starts at
 the root. Its completion, an `EvalOutcome`, is the one channel for the value or
-error, logs, assertions, and typecheck diagnostics: a source that fails to
-typecheck completes at once with its diagnostics and never runs. Completion
+error, logs, assertions, shots, and typecheck diagnostics: a source that fails
+to typecheck completes at once with its diagnostics and never runs. Completion
 arrives through the original ticket after runtime preparation.
 Dropping its completion receiver cancels queued or active work. Active work wakes
 the UI driver and records cancellation on the next turn.
@@ -789,6 +789,14 @@ empty, because the calls reach the desktop.
 `canopy.assert(condition, message?)` records an assertion result. A failed
 assertion also fails the script.
 
+`canopy.shot(id, options?)` prepares pending changes, then records a capture of
+the published frame in the output of the evaluation, with an optional `title`
+and `caption`. A script that fails keeps the shots that it took. A shot of a
+binding belongs to the evaluation that sent its key. An evaluation holds at most
+256 shots, and one more is an error. So is a shot outside an evaluation, such as
+in a startup script or a key of a person: no report would return it. The
+[gallery](agent-loop.md#gallery) draws the shots of its scripts.
+
 MCP evaluation returns:
 
 - `success`
@@ -796,6 +804,7 @@ MCP evaluation returns:
 - `value`
 - `logs`
 - `assertions`
+- `shots`, when the script took one
 - `diagnostics`
 - `timing`
 - `error`
@@ -970,7 +979,8 @@ of text of each row. A run names its style by index, from 0, and counts the
 cells it covers. A capture is compact, so a script can return many of them.
 Like a snapshot, a capture shows every cell at rest: an animation shows its
 rest color, and a drifting gradient its rest position. `TermBuf::capture` makes the same
-record in Rust, and `canopyctl gallery` draws captures as PNG images.
+record in Rust, and `canopyctl gallery` draws the captures of `canopy.shot` as
+PNG images.
 
 `canopy.snapshot().cursors` holds the cursors the frame painted, the primary
 cursor first. Each record has the declaring node, the screen location, the

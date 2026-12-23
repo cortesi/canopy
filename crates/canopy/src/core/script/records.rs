@@ -15,9 +15,9 @@ use crate::{
     commands::{CommandError, CommandParamKind, CommandRequirement, ScriptEnum as _, ToArgValue},
     desktop, geom,
     input::{self, BindingActionKind, BindingId, BindingPhase, InputSpec},
-    render::{MotionSettings, cursor},
+    render::{MotionSettings, ScreenCapture, cursor},
     runtime::{self, NoticeLevel, NoticePost, NoticeSource},
-    script,
+    script::{self, ScriptShot},
     style::Color,
     tree::NodeIdentity,
 };
@@ -868,6 +868,27 @@ impl NotifyOptions {
             }
             None => post,
         })
+    }
+}
+
+/// What `canopy.shot` records with a capture.
+#[derive(Default, ScriptRecord)]
+pub(super) struct ShotOptions {
+    /// Title. The `id` serves without one.
+    title: Option<String>,
+    /// What the shot shows.
+    caption: Option<String>,
+}
+
+impl ShotOptions {
+    /// Return the shot `id` of `capture`.
+    pub(super) fn shot(self, id: String, capture: ScreenCapture) -> ScriptShot {
+        ScriptShot {
+            id,
+            title: self.title,
+            caption: self.caption,
+            capture,
+        }
     }
 }
 

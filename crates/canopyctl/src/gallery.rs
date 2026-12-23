@@ -1,10 +1,11 @@
 //! Screenshot galleries: gallery scripts run at each screen size, their
-//! captures drawn as PNG images, and a static viewer beside them.
+//! shots drawn as PNG images, and a static viewer beside them.
 //!
-//! A gallery script drives the app into the states it shows, and returns a
-//! list of shots. A shot is a table with an `id`, an optional `title` and
-//! `caption`, and a `capture` from `canopy.capture()`. One page of the
-//! viewer holds the images of one shot ID at every size.
+//! A gallery script drives the app into the states it shows, and records each
+//! of them with `canopy.shot`. The gallery reads the shots from the report of
+//! the evaluation, so a script that fails keeps those that it took. It ignores
+//! the value that the script returns. One page of the viewer holds the images
+//! of one shot ID at every size.
 //!
 //! A run of named scripts updates only their pages: the pages and failures of
 //! the other scripts stay as the last run published them, while the font and
@@ -18,10 +19,9 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail};
-use canopy::render::ScreenCapture;
-use canopy_mcp::{ScreenSize, SuiteConfig, plan_suite};
+use canopy::script::ScriptShot;
+use canopy_mcp::{EvalReport, ScreenSize, SuiteConfig, plan_suite};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::{
     config::GallerySettings,
@@ -39,21 +39,6 @@ const PLACEHOLDER: &str = "/*GALLERY*/null";
 
 /// The manifest file in the gallery directory.
 const MANIFEST: &str = "gallery.json";
-
-/// One shot that a gallery script returns.
-#[derive(Deserialize)]
-struct Shot {
-    /// Page identity, which also names the image files.
-    id: String,
-    /// Page title. The ID serves without one.
-    #[serde(default)]
-    title: Option<String>,
-    /// What the page shows.
-    #[serde(default)]
-    caption: Option<String>,
-    /// The frame.
-    capture: ScreenCapture,
-}
 
 /// The gallery manifest, which the viewer reads.
 #[derive(Serialize, Deserialize)]
@@ -147,6 +132,22 @@ struct Run {
 }
 
 impl Run {
+    /// File the shots of the report of a script at a size. A script that fails
+    /// keeps the shots that it took, and one that takes none is a failure.
+    fn file(&mut self, script: &str, size: &str, report: &EvalReport) -> Result<()> {
+        if !report.success() {
+            self.fail(script, size, failure_text(report))?;
+        } else if report.shots.is_empty() {
+            self.fail(script, size, "the script takes no `canopy.shot`".to_owned())?;
+        }
+        for shot in &report.shots {
+            if let Err(message) = self.add(script, size, shot) {
+                self.fail(script, size, message)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Record a failure of a script.
     fn fail(&mut self, script: &str, size: &str, message: String) -> Result<()> {
         write_indented(&mut io::stdout(), &message)?;
@@ -160,7 +161,7 @@ impl Run {
 
     /// Draw one shot of a script at a size, and file it under its page. A
     /// shot that fails adds no page.
-    fn add(&mut self, script: &str, size: &str, shot: &Shot) -> Result<(), String> {
+    fn add(&mut self, script: &str, size: &str, shot: &ScriptShot) -> Result<(), String> {
         check_id(&shot.id)?;
         if let Some(page) = self.index.get(&shot.id).map(|at| &self.pages[*at])
             && (page.script != script || page.shots.iter().any(|image| image.size == size))
@@ -241,27 +242,14 @@ pub async fn run(
             let started = Instant::now();
             let report = session.eval(request).await?;
             let elapsed = started.elapsed().as_millis();
-            let shots = match report.outcome {
-                Ok(value) => shots(value).map_err(|error| format!("{error:#}")),
-                Err(_) => Err(failure_text(&report)),
+            let shots = report.shots.len();
+            let verdict = if report.success() && shots > 0 {
+                "PASS"
+            } else {
+                "FAIL"
             };
-            let shots = match shots {
-                Ok(shots) => shots,
-                Err(message) => {
-                    println!("FAIL gallery={name} size={label} ({elapsed}ms)");
-                    run.fail(&name, label, message)?;
-                    continue;
-                }
-            };
-            println!(
-                "PASS gallery={name} size={label} ({elapsed}ms) {} shot(s)",
-                shots.len()
-            );
-            for shot in &shots {
-                if let Err(message) = run.add(&name, label, shot) {
-                    run.fail(&name, label, message)?;
-                }
-            }
+            println!("{verdict} gallery={name} size={label} ({elapsed}ms) {shots} shot(s)");
+            run.file(&name, label, &report)?;
         }
     }
 
@@ -443,18 +431,6 @@ fn leading_comment(source: &str) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join(" "))
 }
 
-/// Read the shots of a script's return value. Luau returns an empty list as
-/// an empty table, which JSON shows as an object.
-fn shots(value: Value) -> Result<Vec<Shot>> {
-    match value {
-        Value::Object(map) if map.is_empty() => Ok(Vec::new()),
-        value @ Value::Array(_) => {
-            serde_json::from_value(value).context("the script returns malformed shots")
-        }
-        _ => bail!("the script returns no list of shots"),
-    }
-}
-
 /// Check that a shot ID can name a file.
 fn check_id(id: &str) -> Result<(), String> {
     let valid = !id.is_empty()
@@ -512,10 +488,60 @@ fn publish(staging: &Path, out: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use canopy::render::ScreenCapture;
+    use canopy_mcp::{ExecutionMetadata, ScriptErrorInfo, ScriptErrorType, ScriptTiming};
     use serde_json::json;
     use tempfile::tempdir;
 
     use super::*;
+
+    /// A run that draws into `staging`.
+    fn run_into(staging: PathBuf) -> Result<Run> {
+        Ok(Run {
+            shooter: Screenshot::new(ScreenshotOptions::default())?,
+            staging,
+            pages: Vec::new(),
+            index: HashMap::new(),
+            failures: Vec::new(),
+        })
+    }
+
+    /// The report of a script that took a shot of one cell for each ID, and
+    /// then failed when `failed` says so. It returns a list, as no script
+    /// needs to.
+    fn report(ids: &[&str], failed: bool) -> EvalReport {
+        let shot = |id: &&str| ScriptShot {
+            id: (*id).to_owned(),
+            title: None,
+            caption: None,
+            capture: ScreenCapture {
+                width: 1,
+                height: 1,
+                styles: Vec::new(),
+                rows: vec![Vec::new()],
+            },
+        };
+        let outcome = if failed {
+            Err(ScriptErrorInfo {
+                error_type: ScriptErrorType::Runtime,
+                kind: None,
+                command: None,
+                owner: None,
+                message: "the app broke".to_owned(),
+            })
+        } else {
+            Ok(json!([{ "id": "returned" }]))
+        };
+        EvalReport {
+            metadata: ExecutionMetadata::default(),
+            outcome,
+            logs: Vec::new(),
+            assertions: Vec::new(),
+            shots: ids.iter().map(shot).collect(),
+            diagnostics: Vec::new(),
+            timing: ScriptTiming::default(),
+        }
+    }
 
     #[test]
     fn sections_take_their_title_from_the_name_and_their_summary_from_the_comment() {
@@ -531,14 +557,57 @@ mod tests {
     }
 
     #[test]
-    fn shots_read_lists_and_reject_other_values() {
-        assert!(shots(json!({})).expect("empty").is_empty());
-        let capture = json!({ "width": 1, "height": 1, "styles": [], "rows": [[]] });
-        let read = shots(json!([{ "id": "a", "capture": capture }])).expect("one");
-        assert_eq!(read[0].id, "a");
-        assert!(read[0].title.is_none());
-        assert!(shots(Value::Null).is_err());
-        assert!(shots(json!("text")).is_err());
+    fn a_run_files_the_shots_of_each_report() -> Result<()> {
+        let staging = tempdir()?;
+        let mut run = run_into(staging.path().to_owned())?;
+        run.file("a.luau", "80x24", &report(&["home", "menu"], false))?;
+        run.file("a.luau", "120x36", &report(&["home"], false))?;
+        let pages: Vec<_> = run
+            .pages
+            .iter()
+            .map(|page| (page.id.as_str(), page.title.as_str(), page.shots.len()))
+            .collect();
+        assert_eq!(pages, [("home", "home", 2), ("menu", "menu", 1)]);
+        assert!(staging.path().join("home-120x36.png").is_file());
+        assert!(run.failures.is_empty());
+
+        // A shot that repeats is a failure, and the others stay.
+        run.file("b.luau", "80x24", &report(&["home", "other"], false))?;
+        assert_eq!(run.failures.len(), 1);
+        assert!(run.failures[0].message.contains("`home` repeats"));
+        assert_eq!(run.pages.len(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn a_script_that_fails_keeps_its_shots() -> Result<()> {
+        let staging = tempdir()?;
+        let mut run = run_into(staging.path().to_owned())?;
+        run.file("a.luau", "80x24", &report(&["home"], true))?;
+        assert_eq!(run.pages.len(), 1);
+        assert!(staging.path().join("home-80x24.png").is_file());
+        assert_eq!(run.failures.len(), 1);
+        assert_eq!(run.failures[0].message, "the app broke");
+        Ok(())
+    }
+
+    #[test]
+    fn a_script_that_takes_no_shot_fails() -> Result<()> {
+        let staging = tempdir()?;
+        let mut run = run_into(staging.path().to_owned())?;
+        run.file("a.luau", "80x24", &report(&[], false))?;
+        assert!(run.pages.is_empty());
+        assert_eq!(run.failures.len(), 1);
+        assert!(run.failures[0].message.contains("canopy.shot"));
+        // A script that fails before its first shot has one failure, its own.
+        run.file("b.luau", "80x24", &report(&[], true))?;
+        assert_eq!(run.failures.len(), 2);
+        assert_eq!(run.failures[1].message, "the app broke");
+        Ok(())
+    }
+
+    #[test]
+    fn a_shot_id_can_name_a_file() {
         assert!(check_id("landing-page_2").is_ok());
         assert!(check_id("../up").is_err());
         assert!(check_id("").is_err());
@@ -559,16 +628,9 @@ mod tests {
     #[test]
     fn a_failed_shot_adds_no_page() -> Result<()> {
         let staging = tempdir()?;
-        let mut run = Run {
-            shooter: Screenshot::new(ScreenshotOptions::default())?,
-            staging: staging.path().join("missing"),
-            pages: Vec::new(),
-            index: HashMap::new(),
-            failures: Vec::new(),
-        };
-        let capture = json!({ "width": 1, "height": 1, "styles": [], "rows": [[]] });
-        let read = shots(json!([{ "id": "a", "capture": capture }]))?;
-        assert!(run.add("a.luau", "80x24", &read[0]).is_err());
+        let mut run = run_into(staging.path().join("missing"))?;
+        let report = report(&["a"], false);
+        assert!(run.add("a.luau", "80x24", &report.shots[0]).is_err());
         assert!(run.pages.is_empty());
         Ok(())
     }

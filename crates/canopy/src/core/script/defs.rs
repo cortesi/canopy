@@ -215,6 +215,7 @@ fn register_records(registry: &mut DeclRegistry<'_>) {
     records::Notice::luau_decls(registry);
     records::NotifyOptions::luau_decls(registry);
     records::ScriptJournalEntry::luau_decls(registry);
+    records::ShotOptions::luau_decls(registry);
 }
 
 /// Return the fields that select application bindings.

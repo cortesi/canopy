@@ -350,22 +350,22 @@ smoke script under the relevant fixture directory and run `cargo xtask smoke`.
 
 A gallery shows the screens of an app as images, for review by a person or an
 agent. `canopyctl gallery` runs each gallery script at each screen size against
-a fresh headless app, draws the shots that the script returns as PNG images,
-and writes a viewer, `index.html`, beside them. A script returns a list of
-shots. Each shot has an `id`, an optional `title` and `caption`, and a
-`capture` from `canopy.capture()`:
+a fresh headless app, draws the shots that the script takes as PNG images, and
+writes a viewer, `index.html`, beside them. `canopy.shot` takes a shot: it
+prepares pending changes, then records a capture of the screen under an `id`,
+with an optional `title` and `caption`:
 
 ```luau
-local shots = {}
 canopy.send_key("ctrl-o")
-table.insert(shots, {
-    id = "options",
+canopy.shot("options", {
     title = "Options menu",
     caption = "Ctrl-O opens the options menu.",
-    capture = canopy.capture(),
 })
-return shots
 ```
+
+The `id` names the image files. It holds ASCII letters, digits, `-`, and `_`,
+and no other shot of the gallery has it. The gallery ignores the return value
+of a script. A script that takes no shot is a failure.
 
 The `[gallery]` section of `.canopyctl.toml` sets the defaults:
 
@@ -400,6 +400,6 @@ script paths run only those scripts, and keep the pages of the other scripts
 from the last run, unless the font size or the scale changed. The run
 publishes into `out` only after every image is written, and only over a
 gallery or an empty directory. It publishes even when a script fails: the
-viewer lists each failure, and the command exits with a failure status. The
-viewer also names each character that the screenshot font lacks, which shows
-as a box.
+gallery keeps the shots that the script took, the viewer lists each failure,
+and the command exits with a failure status. The viewer also names each
+character that the screenshot font lacks, which shows as a box.

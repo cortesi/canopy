@@ -409,10 +409,26 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         docs: Some(
             "Prepare pending changes, then return the published frame as styled text: its \
              size, its styles, and the runs of each row. Moving cells show their rest colors. \
-             A screenshot renderer, such as the canopyctl gallery, draws a capture as an image.",
+             A screenshot renderer draws a capture as an image.",
         ),
         signature: || FunctionSignature::new().ret(Type::named("ScreenCapture")),
         handler: Handler::Sync(host_capture),
+    },
+    BaseFunction {
+        name: "shot",
+        docs: Some(
+            "Prepare pending changes, then record a capture of the published frame in the \
+             output of the evaluation, which its report returns as `shots`. The canopyctl \
+             gallery draws the shots of its scripts, and names each image after its `id`. A \
+             script that fails keeps the shots that it took. It is an error outside an \
+             evaluation, such as in a startup script, and past 256 shots.",
+        ),
+        signature: || {
+            FunctionSignature::new()
+                .param(("id", Type::String))
+                .param(("options", Type::named("ShotOptions").optional()))
+        },
+        handler: Handler::Sync(host_shot),
     },
     BaseFunction {
         name: "route_trace",
@@ -2106,7 +2122,27 @@ fn host_capture<'s>(
     scope: &Scope<'s>,
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
-    host_value(scope, |canopy, _| screen_capture(canopy))
+    host_value(scope, |canopy, _| {
+        Ok(commands::serde_to_arg_value(screen_capture(canopy)?)?)
+    })
+}
+
+/// `canopy.shot`: record a capture of the screen in the output of the
+/// evaluation.
+fn host_shot<'s>(
+    scope: &Scope<'s>,
+    args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    let mut args = HostArgCursor::new(scope, args);
+    let id = args.required::<String>("id")?;
+    let options = decode_arg::<Option<records::ShotOptions>>(scope, &mut args, "options")?;
+    host_unit(scope, |canopy, _| {
+        // A refused shot prepares no frame.
+        canopy.script.host.ensure_shot_room()?;
+        let capture = screen_capture(canopy)?;
+        let shot = options.unwrap_or_default().shot(id, capture);
+        canopy.script.host.push_shot(shot)
+    })
 }
 
 /// `canopy.prepare`: explicitly prepare pending changes at a host-call

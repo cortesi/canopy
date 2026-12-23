@@ -5,13 +5,12 @@ local function gym<T>(call: CommandCall & { read result: T }): T
     return canopy.run(call, node)
 end
 
-local shots = {}
 local function ready()
     canopy.wait_for(function() return gym(command.markdown_gym.ready()) end, 5000)
     canopy.prepare()
 end
 local function shot(id: string, title: string, caption: string)
-    table.insert(shots, { id = id, title = title, caption = caption, capture = canopy.capture() })
+    canopy.shot(id, { title = title, caption = caption })
 end
 local function press(key: string, times: number?)
     for _ = 1, times or 1 do
@@ -40,4 +39,3 @@ press("j")
 shot("block-cursor-tall", "Tall unit", "A unit taller than the view shows its top as the cursor enters it.")
 press("j", 2)
 shot("block-cursor-tall-paged", "Paging a tall unit", "Inside a tall unit, j scrolls a page less two rows and the cursor stays.")
-return shots

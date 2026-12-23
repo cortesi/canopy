@@ -20,7 +20,7 @@ use canopy::{
     error::ScriptErrorKind,
     geom::Size,
     runtime::TurnError,
-    script::{AutomationHandle, FixtureInfo, ScriptAssertion, ScriptCheckDiagnostic},
+    script::{AutomationHandle, FixtureInfo, ScriptAssertion, ScriptCheckDiagnostic, ScriptShot},
     terminal::RunOptions,
 };
 use clap_builder::derive::{Args, FromArgMatches};
@@ -280,6 +280,8 @@ pub struct EvalReport {
     pub logs: Vec<String>,
     /// Assertion outcomes recorded during evaluation.
     pub assertions: Vec<ScriptAssertion>,
+    /// Shots that `canopy.shot` recorded, in order. A failure keeps them.
+    pub shots: Vec<ScriptShot>,
     /// Typecheck diagnostics captured before execution.
     pub diagnostics: Vec<ScriptCheckDiagnostic>,
     /// Timing information for the request.

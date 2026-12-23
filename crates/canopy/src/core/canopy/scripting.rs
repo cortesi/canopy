@@ -801,15 +801,15 @@ impl Canopy {
         self.push_journal_entry(origin, source, result, logs, assertions, duration_ms);
     }
 
-    /// Append a top-level evaluation to the journal, with the output its own
-    /// invocation collected.
+    /// Append a top-level evaluation to the journal, with the logs and the
+    /// assertions that its own invocation collected. The journal keeps no
+    /// shots.
     pub(super) fn record_eval_journal<T>(
         &mut self,
         source: &str,
         started: Instant,
         result: &Result<T>,
-        logs: &[String],
-        assertions: &[script::ScriptAssertion],
+        output: &script::ScriptOutput,
     ) {
         let duration_ms = u64::try_from(self.now().saturating_duration_since(started).as_millis())
             .unwrap_or(u64::MAX);
@@ -817,8 +817,8 @@ impl Canopy {
             ScriptOrigin::Eval,
             source,
             result,
-            logs.to_vec(),
-            assertions.to_vec(),
+            output.logs.clone(),
+            output.assertions.clone(),
             duration_ms,
         );
     }

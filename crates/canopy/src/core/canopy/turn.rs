@@ -121,6 +121,8 @@ pub struct EvalOutcome {
     pub logs: Vec<String>,
     /// Assertions isolated to this evaluation.
     pub assertions: Vec<script::ScriptAssertion>,
+    /// Shots that this evaluation took, in order. A failure keeps them.
+    pub shots: Vec<script::ScriptShot>,
     /// Typecheck diagnostics for the source. A source that failed to
     /// typecheck never ran, and its result is the parse error.
     pub diagnostics: Vec<script::ScriptCheckDiagnostic>,
@@ -468,18 +470,25 @@ impl Canopy {
                 .host
                 .start_invocation(origin, incarnation, script)?;
             invocation.set_reporting_timeout(request.timeout);
+            invocation.accept_shots();
             Ok((deadline, invocation))
         })();
         let (deadline, invocation) = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
                 let result = Err(error);
-                self.record_eval_journal(&request.source, started, &result, &[], &[]);
+                self.record_eval_journal(
+                    &request.source,
+                    started,
+                    &result,
+                    &script::ScriptOutput::default(),
+                );
                 let outcome = EvalOutcome {
                     id,
                     result,
                     logs: Vec::new(),
                     assertions: Vec::new(),
+                    shots: Vec::new(),
                     diagnostics,
                 };
                 return match reply {
@@ -529,6 +538,7 @@ impl Canopy {
                             result: Err(error),
                             logs: Vec::new(),
                             assertions: Vec::new(),
+                            shots: Vec::new(),
                             diagnostics: Vec::new(),
                         });
                     }
@@ -815,12 +825,13 @@ impl Canopy {
             Some(error) => (Err(Error::Driver(error.to_string())), Err(error)),
             None => (prepared.and(result), Ok(())),
         };
-        let (logs, assertions) = self.finish_eval(&mut active, &result);
+        let output = self.finish_eval(&mut active, &result);
         let completion = EvalOutcome {
             id: active.id,
             result,
-            logs,
-            assertions,
+            logs: output.logs,
+            assertions: output.assertions,
+            shots: output.shots.unwrap_or_default(),
             diagnostics: Vec::new(),
         };
         match active.reply.take() {
@@ -942,25 +953,18 @@ impl Canopy {
 
     /// Close an evaluation that has left the driver.
     ///
-    /// Release its publication subscriptions and VM wake, make its logs and
-    /// assertions the host's most recent diagnostics, and journal it. Return
-    /// the logs and assertions for its outcome.
+    /// Release its publication subscriptions and VM wake, and journal it.
+    /// Return its output for its outcome.
     fn finish_eval<T>(
         &mut self,
         active: &mut ActiveEval,
         result: &Result<T>,
-    ) -> (Vec<String>, Vec<script::ScriptAssertion>) {
+    ) -> script::ScriptOutput {
         self.driver.publication.clear_waiters();
         self.driver.wake.ready.store(false, Ordering::Release);
-        let (logs, assertions) = active.invocation.take_diagnostics();
-        self.record_eval_journal(
-            &active.request.source,
-            active.started,
-            result,
-            &logs,
-            &assertions,
-        );
-        (logs, assertions)
+        let output = active.invocation.take_output();
+        self.record_eval_journal(&active.request.source, active.started, result, &output);
+        output
     }
 }
 
@@ -1097,6 +1101,7 @@ impl Drop for Canopy {
                 )),
                 logs: Vec::new(),
                 assertions: Vec::new(),
+                shots: Vec::new(),
                 diagnostics: Vec::new(),
             });
         }

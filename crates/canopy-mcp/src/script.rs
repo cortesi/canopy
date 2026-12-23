@@ -11,7 +11,7 @@ use canopy::{
     render::NopBackend,
     script::{
         AutomationHandle, EvalOutcome, EvalRequest, FixtureInfo, ScriptAssertion,
-        ScriptCheckDiagnostic,
+        ScriptCheckDiagnostic, ScriptShot,
     },
 };
 use ruau_script_api::{
@@ -177,6 +177,8 @@ pub struct EvalReport {
     pub logs: Vec<String>,
     /// Assertion outcomes recorded during evaluation.
     pub assertions: Vec<ScriptAssertion>,
+    /// Shots that `canopy.shot` recorded, in order. A failure keeps them.
+    pub shots: Vec<ScriptShot>,
     /// Typecheck diagnostics captured before execution.
     pub diagnostics: Vec<ScriptCheckDiagnostic>,
     /// Timing information for the request.
@@ -257,6 +259,9 @@ struct EvalReportWire {
     /// Assertion outcomes recorded during evaluation.
     assertions: Vec<ScriptAssertion>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Shots that `canopy.shot` recorded, in order. A failure keeps them.
+    shots: Vec<ScriptShot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     /// Typecheck diagnostics captured before execution.
     diagnostics: Vec<ScriptCheckDiagnostic>,
     /// Timing information for the request.
@@ -277,6 +282,7 @@ impl EvalReportWire {
             value,
             logs,
             assertions,
+            shots,
             diagnostics,
             timing,
             error,
@@ -292,6 +298,7 @@ impl EvalReportWire {
             outcome,
             logs,
             assertions,
+            shots,
             diagnostics,
             timing,
         };
@@ -313,6 +320,7 @@ impl EvalReportWire {
             outcome,
             logs,
             assertions,
+            shots,
             diagnostics,
             timing,
         } = report;
@@ -327,6 +335,7 @@ impl EvalReportWire {
             value,
             logs,
             assertions,
+            shots,
             diagnostics,
             timing,
             error,
@@ -430,6 +439,7 @@ impl EvalReport {
             }),
             logs: Vec::new(),
             assertions: Vec::new(),
+            shots: Vec::new(),
             diagnostics: Vec::new(),
             timing,
         }
@@ -761,52 +771,39 @@ fn live_timing(start: Instant) -> ScriptTiming {
 /// a typecheck failure.
 fn outcome_from(completion: EvalOutcome, timing: ScriptTiming) -> EvalReport {
     let EvalOutcome {
+        id: _,
         result,
         logs,
         assertions,
+        shots,
         diagnostics,
-        ..
     } = completion;
-    match result {
-        Ok(value) => match value.to_external_json_value() {
-            Ok(value) => EvalReport {
-                metadata: ExecutionMetadata::default(),
-                outcome: Ok(value),
-                logs,
-                assertions,
-                diagnostics,
-                timing,
-            },
-            // The value has no JSON form, which is a runtime failure.
-            Err(error) => failed_info(
-                ScriptErrorInfo {
-                    error_type: ScriptErrorType::Runtime,
-                    kind: None,
-                    command: None,
-                    owner: None,
-                    message: error.to_string(),
-                },
-                logs,
-                assertions,
-                diagnostics,
-                timing,
-            ),
-        },
-        Err(_) if diagnostics.iter().any(ScriptCheckDiagnostic::is_error) => EvalReport {
-            diagnostics,
-            ..EvalReport::error_only(
-                ScriptErrorType::Typecheck,
-                "script failed Luau type checking",
-                timing,
-            )
-        },
-        Err(error) => failed_info(
-            canopy_error_info(&error),
-            logs,
-            assertions,
-            diagnostics,
-            timing,
-        ),
+    let failure = |error_type, message| ScriptErrorInfo {
+        error_type,
+        kind: None,
+        command: None,
+        owner: None,
+        message,
+    };
+    let outcome = match result {
+        // A value without a JSON form is a runtime failure.
+        Ok(value) => value
+            .to_external_json_value()
+            .map_err(|error| failure(ScriptErrorType::Runtime, error.to_string())),
+        Err(_) if diagnostics.iter().any(ScriptCheckDiagnostic::is_error) => Err(failure(
+            ScriptErrorType::Typecheck,
+            "script failed Luau type checking".into(),
+        )),
+        Err(error) => Err(canopy_error_info(&error)),
+    };
+    EvalReport {
+        metadata: ExecutionMetadata::default(),
+        outcome,
+        logs,
+        assertions,
+        shots,
+        diagnostics,
+        timing,
     }
 }
 
@@ -837,32 +834,15 @@ fn eval_request(request: &ScriptEvalRequest) -> EvalRequest {
     }
 }
 
-/// Build a failed outcome from a canopy error that left no logs,
-/// assertions, or diagnostics.
+/// Build a failed outcome from a canopy error that left no output.
 fn canopy_failure(error: &CanopyError, timing: ScriptTiming) -> EvalReport {
-    failed_info(
-        canopy_error_info(error),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        timing,
-    )
-}
-
-/// Build a failed outcome from owned structured error fields.
-fn failed_info(
-    info: ScriptErrorInfo,
-    logs: Vec<String>,
-    assertions: Vec<ScriptAssertion>,
-    diagnostics: Vec<ScriptCheckDiagnostic>,
-    timing: ScriptTiming,
-) -> EvalReport {
     EvalReport {
         metadata: ExecutionMetadata::default(),
-        outcome: Err(info),
-        logs,
-        assertions,
-        diagnostics,
+        outcome: Err(canopy_error_info(error)),
+        logs: Vec::new(),
+        assertions: Vec::new(),
+        shots: Vec::new(),
+        diagnostics: Vec::new(),
         timing,
     }
 }
@@ -904,6 +884,7 @@ mod tests {
         error::Result as CanopyResult,
         geom::Size,
         render::{RenderLimits, ScreenCapture},
+        runtime::TurnInput,
         script::Fixture,
         testing::contracts,
         tree::FocusDirection,
@@ -1385,21 +1366,36 @@ declare command: {
         assert_eq!(outcome.value(), Some(&JsonValue::from(31)));
         Ok(())
     }
+
     #[test]
-    fn cancellation_has_a_distinct_task_state() {
-        let outcome = failed_info(
-            canopy_error_info(&CanopyError::ScriptCancelled),
-            vec!["before cancellation".to_string()],
-            Vec::new(),
-            Vec::new(),
-            ScriptTiming::default(),
+    fn a_cancelled_evaluation_has_its_own_state_and_keeps_its_output() -> crate::Result<()> {
+        let mut canopy = test_factory().build()?;
+        canopy.set_screen_size(Size::new(8, 2))?;
+        canopy.render(&mut NopBackend::new())?;
+        let request = EvalRequest::new(
+            r#"
+            canopy.log("before cancellation")
+            canopy.shot("before")
+            canopy.wait_for(function() return false end)
+            "#,
         );
+        let started = canopy
+            .turn(TurnInput::StartEval(request))
+            .map_err(CanopyError::from)?;
+        let id = started.started.expect("the evaluation starts");
+        let mut cancelled = canopy
+            .turn(TurnInput::CancelEval(id))
+            .map_err(CanopyError::from)?;
+        let outcome = outcome_from(cancelled.completed.remove(0), ScriptTiming::default());
         assert_eq!(outcome.state(), ScriptTaskState::Cancelled);
         assert_eq!(outcome.logs, vec!["before cancellation"]);
+        assert_eq!(outcome.shots.len(), 1);
+        assert_eq!(outcome.shots[0].id, "before");
         assert_eq!(
             outcome.error().unwrap().kind,
             Some(ScriptErrorKind::ScriptCancelled)
         );
+        Ok(())
     }
 
     #[test]
@@ -1441,10 +1437,37 @@ declare command: {
 }
 #[cfg(test)]
 mod report_tests {
+    use canopy::{
+        render::{CaptureRun, CaptureStyle, ScreenCapture},
+        style::AttrSet,
+    };
     use serde_json::json;
 
     use super::*;
     use crate::{ExecutionMode, ResetPolicy};
+
+    /// A shot of one cell, without a title.
+    fn shot() -> ScriptShot {
+        ScriptShot {
+            id: "home".into(),
+            title: None,
+            caption: Some("The home screen".into()),
+            capture: ScreenCapture {
+                width: 1,
+                height: 1,
+                styles: vec![CaptureStyle {
+                    fg: [255, 255, 255],
+                    bg: [0, 0, 0],
+                    attrs: AttrSet::default(),
+                }],
+                rows: vec![vec![CaptureRun {
+                    text: "x".into(),
+                    style: 0,
+                    cells: 1,
+                }]],
+            },
+        }
+    }
 
     /// A report that ends with `outcome`.
     fn report(outcome: result::Result<JsonValue, ScriptErrorInfo>) -> EvalReport {
@@ -1453,6 +1476,7 @@ mod report_tests {
             outcome,
             logs: vec!["log".into()],
             assertions: Vec::new(),
+            shots: vec![shot()],
             diagnostics: Vec::new(),
             timing: ScriptTiming::default(),
         }
@@ -1485,6 +1509,7 @@ mod report_tests {
                 "error",
                 "logs",
                 "metadata",
+                "shots",
                 "state",
                 "success",
                 "timing",
@@ -1583,6 +1608,7 @@ mod report_tests {
             outcome: Ok(json!({"rows": 2})),
             logs: Vec::new(),
             assertions: Vec::new(),
+            shots: Vec::new(),
             diagnostics: Vec::new(),
             timing: timing.clone(),
         };
@@ -1597,6 +1623,7 @@ mod report_tests {
             }),
             logs: vec!["before".into()],
             assertions: Vec::new(),
+            shots: vec![shot()],
             diagnostics: Vec::new(),
             timing,
         };
@@ -1618,6 +1645,9 @@ mod report_tests {
                 format!(
                     concat!(
                         r#"{{{metadata_text},"success":false,"state":"failed","logs":["before"],"#,
+                        r#""shots":[{{"id":"home","caption":"The home screen","capture":{{"width":1,"#,
+                        r##""height":1,"styles":[{{"fg":"#ffffff","bg":"#000000"}}],"##,
+                        r#""rows":[[{{"text":"x","style":0,"cells":1}}]]}}}}],"#,
                         r#"{timing_text},"error":{{"type":"runtime","kind":"unknown_command","#,
                         r#""command":"list.next","owner":"list","message":"no such command"}}}}"#,
                     ),

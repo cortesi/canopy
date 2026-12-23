@@ -4097,14 +4097,18 @@ pub mod render {
         pub cells: u32,
     }
 
+    impl JsonSchema for CaptureRun {}
+
     /// One style of a [`ScreenCapture`], with resolved colors.
 #[derive(Clone, Copy, Debug, Deserialize<'de>, Eq, PartialEq, Serialize)]
     pub struct CaptureStyle {
         /// Foreground color.
         #[serde(serialize_with = "hex", deserialize_with = "unhex")]
+        #[schemars(with = "String")]
         pub fg: [u8; 3],
         /// Background color.
         #[serde(serialize_with = "hex", deserialize_with = "unhex")]
+        #[schemars(with = "String")]
         pub bg: [u8; 3],
         /// Text attributes, as a list of the lowercase names of those that are
         /// on.
@@ -4114,8 +4118,11 @@ pub mod render {
             serialize_with = "attr_names",
             deserialize_with = "parse_attrs"
         )]
+        #[schemars(with = "Vec<String>")]
         pub attrs: AttrSet,
     }
+
+    impl JsonSchema for CaptureStyle {}
 
     /// A terminal cell with glyph and style.
     #[derive(Clone, Debug, PartialEq)]
@@ -4361,6 +4368,8 @@ pub mod render {
         /// width.
         pub rows: Vec<Vec<CaptureRun>>,
     }
+
+    impl JsonSchema for ScreenCapture {}
 
     /// A 2D terminal buffer of styled cells.
     #[derive(Clone, Debug, PartialEq)]
@@ -5208,6 +5217,8 @@ pub mod script {
         pub logs: Vec<String>,
         /// Assertions isolated to this evaluation.
         pub assertions: Vec<ScriptAssertion>,
+        /// Shots that this evaluation took, in order. A failure keeps them.
+        pub shots: Vec<ScriptShot>,
         /// Typecheck diagnostics for the source. A source that failed to
         /// typecheck never ran, and its result is the parse error.
         pub diagnostics: Vec<ScriptCheckDiagnostic>,
@@ -5388,6 +5399,23 @@ pub mod script {
         /// Widget default-binding source.
         DefaultBindings(String),
     }
+
+    /// One screen that `canopy.shot` recorded for a screenshot gallery.
+#[derive(Clone, Debug, Deserialize<'de>, Eq, PartialEq, Serialize)]
+    pub struct ScriptShot {
+        /// Identity of the shot, which its reader checks.
+        pub id: String,
+        /// Title. The identity serves without one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub title: Option<String>,
+        /// What the shot shows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caption: Option<String>,
+        /// The screen.
+        pub capture: ScreenCapture,
+    }
+
+    impl JsonSchema for ScriptShot {}
 
     /// Authority granted to scripts loaded from an application-declared root.
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

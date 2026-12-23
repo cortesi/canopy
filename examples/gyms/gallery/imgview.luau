@@ -7,14 +7,10 @@ local function keys(list: { string })
     canopy.prepare()
 end
 
-canopy.prepare()
-local shots = {
-    { id = "imgview", title = "Image viewer", caption = "An image drawn in the terminal, in octants, sextants, and smooth mosaics.", capture = canopy.capture() },
-}
+canopy.shot("imgview", { title = "Image viewer", caption = "An image drawn in the terminal, in octants, sextants, and smooth mosaics." })
 -- t steps the tier from the terminal's glyphs through half blocks and
 -- quadrants to the block elements.
 keys({ "t", "t", "t" })
-table.insert(shots, { id = "imgview-blocks", title = "Image in block elements", caption = "The same image in the block elements alone, for a font without the mosaics: coarser edges.", capture = canopy.capture() })
+canopy.shot("imgview-blocks", { title = "Image in block elements", caption = "The same image in the block elements alone, for a font without the mosaics: coarser edges." })
 keys({ "c" })
-table.insert(shots, { id = "imgview-glyphs", title = "Glyph chart", caption = "Every glyph of the full tier between bars, and runs that should join.", capture = canopy.capture() })
-return shots
+canopy.shot("imgview-glyphs", { title = "Glyph chart", caption = "Every glyph of the full tier between bars, and runs that should join." })

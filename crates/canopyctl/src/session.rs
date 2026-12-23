@@ -757,6 +757,7 @@ pub mod tests {
                 outcome,
                 logs: Vec::new(),
                 assertions: Vec::new(),
+                shots: Vec::new(),
                 diagnostics: Vec::new(),
                 timing: ScriptTiming::default(),
             };

@@ -6,13 +6,12 @@ local function gym<T>(call: CommandCall & { read result: T }): T
     return canopy.run(call, node)
 end
 
-local shots = {}
 local function ready()
     canopy.wait_for(function() return gym(command.blocks_gym.ready()) end, 5000)
     canopy.prepare()
 end
 local function shot(id: string, title: string, caption: string)
-    table.insert(shots, { id = id, title = title, caption = caption, capture = canopy.capture() })
+    canopy.shot(id, { title = title, caption = caption })
 end
 local function press(key: string, times: number?)
     for _ = 1, times or 1 do
@@ -58,4 +57,3 @@ press("L")
 press("e")
 canopy.assert(not gym(command.blocks_gym.editing()), "a locked reader opens no editor")
 shot("block-edit-locked", "Locked", "While the host locks the blocks, e shows the host's notice instead of an editor.")
-return shots

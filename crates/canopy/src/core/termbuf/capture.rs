@@ -1,5 +1,6 @@
 //! A frame as styled text, for renderers outside the terminal.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
 use super::TermBuf;
@@ -8,7 +9,7 @@ use crate::style::{AttrSet, Color, ResolvedStyle};
 /// The cells of a terminal buffer as styled text: each row is a list of runs
 /// of text in one style. A renderer outside the terminal, such as a
 /// screenshot, draws a frame from it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ScreenCapture {
     /// Width in cells.
     pub width: u32,
@@ -22,13 +23,15 @@ pub struct ScreenCapture {
 }
 
 /// One style of a [`ScreenCapture`], with resolved colors.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CaptureStyle {
     /// Foreground color.
     #[serde(serialize_with = "hex", deserialize_with = "unhex")]
+    #[schemars(with = "String")]
     pub fg: [u8; 3],
     /// Background color.
     #[serde(serialize_with = "hex", deserialize_with = "unhex")]
+    #[schemars(with = "String")]
     pub bg: [u8; 3],
     /// Text attributes, as a list of the lowercase names of those that are
     /// on.
@@ -38,11 +41,12 @@ pub struct CaptureStyle {
         serialize_with = "attr_names",
         deserialize_with = "parse_attrs"
     )]
+    #[schemars(with = "Vec<String>")]
     pub attrs: AttrSet,
 }
 
 /// Text in one style.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CaptureRun {
     /// The text.
     pub text: String,
