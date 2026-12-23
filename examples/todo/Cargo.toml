@@ -16,8 +16,8 @@ canopy-mcp = { workspace = true, features = ["clap"] }
 canopy-options.workspace = true
 canopy-widgets.workspace = true
 clap.workspace = true
-musq = { path = "../../../musq/crates/musq", default-features = false }
-pollster = "1.0.1"
+musq.workspace = true
+pollster.workspace = true
 textwrap.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 

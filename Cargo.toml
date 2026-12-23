@@ -95,6 +95,8 @@ image = { version = "0.25.10", default-features = false }
 # its own, so a copy goes through the runtime or nowhere.
 itty-core = { version = "0.1.0", path = "../itty/crates/itty-core", default-features = false }
 itty-headless = { version = "0.1.0", path = "../itty/crates/itty-headless" }
+musq = { path = "../musq/crates/musq", default-features = false }
+pollster = "1.0.1"
 proc-macro2 = "1.0.107"
 proptest = "1.11.0"
 quote = "1.0.47"
