@@ -616,6 +616,12 @@ fn is_focus_position_valid(core: &Core, node_id: NodeId, require_view: bool) -> 
     if require_view && node.view.is_empty() {
         return false;
     }
+    is_shown(core, node_id)
+}
+
+/// Return whether the node is attached, and neither it nor an ancestor is
+/// hidden.
+pub(super) fn is_shown(core: &Core, node_id: NodeId) -> bool {
     let mut current = node_id;
     loop {
         let Some(entry) = core.nodes.get(current) else {

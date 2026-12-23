@@ -12,7 +12,7 @@ use std::{
 use super::{
     Core,
     completion::CompletionRequest,
-    focus::{can_rest_focus, is_focus_candidate},
+    focus::{can_rest_focus, is_focus_candidate, is_shown},
 };
 use crate::{
     Invalidation, NodeId, WidgetStamp,
@@ -542,7 +542,8 @@ impl Core {
     }
 
     /// Return the node that has the focus when the open modals admit `node`,
-    /// where `focus` is the node that has it now.
+    /// where `focus` is the node that has it now. A target that is hidden
+    /// cannot take the focus, and neither can a node inside it.
     pub(crate) fn returning_focus(&self, node: NodeId, focus: Option<NodeId>) -> Option<NodeId> {
         let Some(index) = self.refusing_scope(node) else {
             return focus;
@@ -550,8 +551,9 @@ impl Core {
         self.modals.scopes[index]
             .focus_ancestry
             .iter()
-            .find(|identity| self.modal_identity_live(**identity))
+            .filter(|identity| self.modal_identity_live(**identity))
             .map(|identity| identity.node())
+            .find(|node| is_shown(self, *node))
     }
 
     /// Close the requested scope and all younger scopes after callbacks return.
@@ -1196,6 +1198,29 @@ mod tests {
             canopy.core.close_modal_after_dispatch(token)?;
             assert_eq!(says(canopy, tree.b), (true, true));
             assert_eq!(says(canopy, tree.b_b), (false, false));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_hidden_region_does_not_keep_the_focus_that_it_cannot_get_back() -> Result<()> {
+        run_ttree(|canopy, _, tree| {
+            for hidden in [tree.a, tree.a_a] {
+                canopy.core.set_focus(tree.a_a)?;
+                let token = canopy
+                    .core
+                    .open_modal(ModalOptions::new(tree.b, tree.b_b, tree.b_b))?;
+                canopy.core.set_hidden(hidden, true)?;
+                let keeps = |canopy: &Canopy| {
+                    [tree.a, tree.a_a]
+                        .map(|node| canopy.with_root_view(|ctx| ctx.keeps_focus(node)))
+                };
+                let (said, target) = (keeps(canopy), returning(canopy, tree.a));
+                canopy.core.close_modal_after_dispatch(token)?;
+                assert_eq!(said, keeps(canopy), "the close keeps the answer");
+                assert_eq!(target, canopy.core.focus);
+                canopy.core.set_hidden(hidden, false)?;
+            }
             Ok(())
         })
     }

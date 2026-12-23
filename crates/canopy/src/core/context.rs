@@ -333,9 +333,9 @@ impl dyn ViewContext + '_ {
     /// focus.
     ///
     /// A composite that gets the focus back is returned itself, because it
-    /// names its child only when the modal closes. A node that left the tree
-    /// is replaced by its nearest ancestor that is still there. To ask whether
-    /// a region gets the focus back, call `Self::keeps_focus`.
+    /// names its child only when the modal closes. A node that left the tree or
+    /// is hidden is replaced by its nearest ancestor that is there and shows.
+    /// To ask whether a region gets the focus back, call `Self::keeps_focus`.
     pub fn returning_focus(&self, node: impl Into<NodeId>) -> Option<NodeId> {
         self.core()
             .returning_focus(node.into(), self.focused_node())
