@@ -204,13 +204,14 @@ impl Meter {
 }
 
 /// Returns the end of each of `segments`, stacked on a scale from zero to
-/// `max`, in cells of a bar `width` cells wide.
+/// `max`, in cells of a bar `width` cells wide. A value that is not above zero
+/// has no length, and a stack past the top, infinity included, ends there.
 fn segment_ends(segments: &[Segment], max: f64, width: u32) -> Vec<u32> {
     let mut total = 0.0;
     segments
         .iter()
         .map(|segment| {
-            if segment.value.is_finite() && segment.value > 0.0 {
+            if segment.value > 0.0 {
                 total += segment.value;
             }
             let share = (total / max).clamp(0.0, 1.0);
@@ -220,8 +221,8 @@ fn segment_ends(segments: &[Segment], max: f64, width: u32) -> Vec<u32> {
 }
 
 /// Returns the cell of a bar `width` cells wide that shows a marker at
-/// `value` on a scale from zero to `max`, or `None` for a value that is not a
-/// number. A value off the scale marks the cell at its end.
+/// `value` on a scale from zero to `max`, or `None` for a value that is not
+/// finite. A value off the scale marks the cell at its end.
 fn marker_cell(value: f64, max: f64, width: u32) -> Option<u32> {
     if !value.is_finite() || width == 0 {
         return None;
@@ -443,5 +444,7 @@ mod tests {
             Segment::new(2.0, "c"),
         ];
         assert_eq!(segment_ends(&segments, 1.0, 20), vec![5, 5, 20]);
+        let odd = [f64::NAN, f64::INFINITY, f64::INFINITY].map(|value| Segment::new(value, "a"));
+        assert_eq!(segment_ends(&odd, 1.0, 20), vec![0, 20, 20]);
     }
 }
