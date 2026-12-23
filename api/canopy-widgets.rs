@@ -1597,8 +1597,9 @@ where
     pub fn new(items: Vec<T>) -> Self;
 
     /// Open the popup with the chosen item selected. This does nothing without
-    /// items, and while the popup is open or closing. It is an error while
-    /// another modal closes, or keeps the input from the dropdown.
+    /// items, where the command is disabled, and while the popup is open or
+    /// closing. It is an error while another modal closes, or keeps the input
+    /// from the dropdown.
     pub fn open(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
     /// Replace the items, and close the popup. This posts nothing.
@@ -2637,7 +2638,8 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
     /// Uncheck every row.
     pub fn clear_checks(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
 
-    /// Delete the currently selected item.
+    /// Delete the currently selected item. The command is disabled while no row
+    /// is selected.
     pub fn delete_selected(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<bool>;
 
     /// Return whether `key` is checked.
@@ -2723,7 +2725,8 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
 
     /// Toggle the checked state of the selected row.
     ///
-    /// Returns the new state, or false when the list has no selection.
+    /// Returns the new state, or false when the list has no selection. The
+    /// command is disabled then, and for a list without checks.
     pub fn toggle(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<bool>;
 
     /// Enable multi-select checks.
@@ -2793,7 +2796,11 @@ pub struct Menu {/* private fields */}
 impl Menu {
     /// Activate the row at `index`: close the menu, then post the row's call.
     /// A row without a call does nothing, and neither does a menu that is not
-    /// open.
+    /// open. The command is disabled for both.
+    ///
+    /// The status is not that of the row's call. The menu closes for a call
+    /// that is disabled, and a notice then gives the reason, because no row
+    /// shows that its call is disabled.
     /// @param index Position of the row, from the top.
     pub fn activate(&mut self, ctx: &mut dyn Context, index: usize) -> canopy::error::Result<()>;
 

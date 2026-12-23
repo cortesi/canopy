@@ -275,7 +275,8 @@ owner, so a host that wants the keys there binds the intents at such a path.
 
 Scripts and buttons move a List, a Selector, and a PickerList with their commands
 `select_by`, `select_first`, `select_last`, and `page`. `list.activate()`,
-`picker.activate()`, and `selector.choose()` act on the selected row, and are
+`list.delete_selected()`, `list.toggle()`, `picker.activate()`,
+`menu_list.activate()`, and `selector.choose()` act on the selected row, and are
 disabled without one. A TableView moves by cells instead, with `move_cursor`,
 `next_cell`, `page`, and `goto`, and `table_view.activate()` acts on the cell
 under its cursor. A view off the focus route, such as a preview beside a list, is
@@ -285,9 +286,11 @@ Some commands take the index of an item, counted from 0, and need no selection:
 
 - `dropdown.choose(index)` chooses an item, with the popup open or closed.
   `dropdown.open()` opens the popup, which moves its selection by keys of its
-  own, and `dropdown.cancel()` closes it.
+  own, and `dropdown.cancel()` closes it. A dropdown without items disables
+  `open`.
 - `menu.activate(index)` activates a row of the open menu, and `menu.cancel()`
-  closes the menu.
+  closes the menu. `activate` is disabled for a row that does nothing, and while
+  the menu is closed.
 - `confirm.answer(index)` gives an answer of the open question, and
   `confirm.decline()` gives the one that declines.
 - `tabs.select(index)` activates a tab. `tabs.cycle(delta)` moves by tabs from the

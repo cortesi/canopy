@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use canopy::{
     Context, EventOutcome, Mount, Register, Setup, TypedId, ViewContext, Widget,
-    commands::{Callback, ToArgValue},
+    commands::{Callback, CommandStatus, ToArgValue},
     derive_commands,
     error::{Error, Result},
     geom::{Line, Size},
@@ -181,9 +181,10 @@ where
     }
 
     /// Open the popup with the chosen item selected. This does nothing without
-    /// items, and while the popup is open or closing. It is an error while
-    /// another modal closes, or keeps the input from the dropdown.
-    #[command]
+    /// items, where the command is disabled, and while the popup is open or
+    /// closing. It is an error while another modal closes, or keeps the input
+    /// from the dropdown.
+    #[command(enabled = "open_status")]
     pub fn open(&mut self, ctx: &mut dyn Context) -> Result<()> {
         if self.items.is_empty() || !self.session.can_open(ctx) {
             return Ok(());
@@ -195,6 +196,15 @@ where
             Opened::Now | Opened::Already => Ok(()),
             Opened::Closing => Err(Error::ModalClosing),
         }
+    }
+
+    /// Report whether the dropdown has items to show.
+    fn open_status(&self, _ctx: &dyn ViewContext) -> Result<CommandStatus> {
+        Ok(if self.items.is_empty() {
+            CommandStatus::Disabled("the dropdown has no items".into())
+        } else {
+            CommandStatus::Enabled
+        })
     }
 
     /// Choose the item at `index`, close the popup if it is open, and post the
@@ -412,6 +422,7 @@ impl Widget for DropdownPopup {
 mod tests {
     use canopy::{
         NodeId,
+        commands::{CommandStatus, CommandTarget},
         geom::{Point, PointI32},
         input::{key, key::KeyCode},
         layout::{Direction, Edges},
@@ -662,6 +673,30 @@ mod tests {
         for role in ["dropdown", "selector"] {
             let label = published(&mut harness, role)?.label;
             assert_eq!(label.as_deref(), Some("Count"), "{role}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_dropdown_without_items_says_that_it_cannot_open() -> Result<()> {
+        for (items, status) in [
+            (&ITEMS[..], CommandStatus::Enabled),
+            (
+                &[],
+                CommandStatus::Disabled("the dropdown has no items".into()),
+            ),
+        ] {
+            let mut harness = hosting(1, items)?;
+            let open = Dropdown::<String>::call_open();
+            let found = on_dropdown(&mut harness, |_, ctx| Ok(ctx.node_id()))?;
+            let call = open.with_target(CommandTarget::Exact(found));
+            let read = harness
+                .canopy
+                .with_root_view(|ctx| ctx.command_status(&call))?;
+            assert_eq!(read, status);
+            harness.key(KeyCode::Enter)?;
+            assert_eq!(is_open(&harness), !items.is_empty());
+            assert_eq!(harness.canopy.notices(), []);
         }
         Ok(())
     }

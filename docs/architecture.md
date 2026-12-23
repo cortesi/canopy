@@ -1079,7 +1079,10 @@ closes the widget itself, or asks whether it is open, records the token with
 the dialog. `Menu::open` offers rows with a key, a label, and a call. The menu
 closes itself for Esc and `q`, and before it posts the call of the row that the
 user activates. The call then runs with the focus back in the application, and it
-can open the next modal. When the post refuses the call, the menu stays open.
+can open the next modal. When the post refuses the call, the menu stays open. The
+command `activate` is disabled for a row without a call and while the menu is
+closed. A row whose call is disabled still closes the menu, and a notice gives
+the reason.
 
 `Picker::open` lists items, with a filter. The modal also admits `CLEAR_INTENT`,
 so the clear key of the application empties the filter. Esc closes the picker, or

@@ -407,8 +407,9 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
         Ok(())
     }
 
-    /// Delete the currently selected item.
-    #[command(ignore_result)]
+    /// Delete the currently selected item. The command is disabled while no row
+    /// is selected.
+    #[command(ignore_result, enabled = "selection_status")]
     pub fn delete_selected(&mut self, ctx: &mut dyn Context) -> Result<bool> {
         match self.selected_index() {
             Some(sel) => self.remove(ctx, sel),
@@ -418,8 +419,9 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
 
     /// Toggle the checked state of the selected row.
     ///
-    /// Returns the new state, or false when the list has no selection.
-    #[command(ignore_result)]
+    /// Returns the new state, or false when the list has no selection. The
+    /// command is disabled then, and for a list without checks.
+    #[command(ignore_result, enabled = "toggle_status")]
     pub fn toggle(&mut self, ctx: &mut dyn Context) -> Result<bool> {
         if self.checks.is_none() {
             return Ok(false);
@@ -430,6 +432,23 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
         let checked = !self.is_checked(&key);
         self.set_checked(ctx, &key, checked)?;
         Ok(checked)
+    }
+
+    /// Report whether a row is selected.
+    fn selection_status(&self, _ctx: &dyn ViewContext) -> Result<CommandStatus> {
+        Ok(if self.selected.is_some() {
+            CommandStatus::Enabled
+        } else {
+            CommandStatus::Disabled("no row is selected".into())
+        })
+    }
+
+    /// Report whether the list has checks, and a selected row.
+    fn toggle_status(&self, ctx: &dyn ViewContext) -> Result<CommandStatus> {
+        if self.checks.is_none() {
+            return Ok(CommandStatus::Disabled("the list has no checks".into()));
+        }
+        self.selection_status(ctx)
     }
 
     /// Check every row.
@@ -2010,6 +2029,44 @@ mod tests {
             })?;
             assert_eq!(focus, row, "the first new row takes the focus");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_row_command_says_that_no_row_is_selected() -> Result<()> {
+        let mut harness = Harness::builder(List::<Row>::new().with_checks())
+            .register::<List<Row>>()
+            .size(20, 10)
+            .build()?;
+        let statuses = |harness: &Harness| {
+            [
+                List::<Row>::call_delete_selected(),
+                List::<Row>::call_toggle(),
+            ]
+            .map(|call| {
+                harness
+                    .canopy
+                    .with_root_view(|ctx| ctx.command_status(&call))
+                    .expect("a status")
+            })
+        };
+        let disabled = |reason: &str| CommandStatus::Disabled(reason.into());
+        assert_eq!(
+            statuses(&harness),
+            [
+                disabled("no row is selected"),
+                disabled("no row is selected")
+            ]
+        );
+        harness.with_root_widget_context(|list: &mut List<Row>, ctx| {
+            list.append(ctx, Row::new()).map(drop)
+        })?;
+        assert_eq!(
+            statuses(&harness),
+            [CommandStatus::Enabled, CommandStatus::Enabled]
+        );
+        harness.with_root_widget(|list: &mut List<Row>| list.checks = None);
+        assert_eq!(statuses(&harness)[1], disabled("the list has no checks"));
         Ok(())
     }
 

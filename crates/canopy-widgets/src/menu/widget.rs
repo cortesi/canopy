@@ -2,7 +2,7 @@ use std::{borrow::Cow, time::Duration};
 
 use canopy::{
     Context, EventOutcome, Mount, NodeId, Register, Setup, TypedId, ViewContext, Widget,
-    commands::{Callback, CommandCall, ToArgValue},
+    commands::{Callback, CommandCall, CommandStatus, ToArgValue},
     derive_commands,
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
@@ -361,9 +361,13 @@ impl Menu {
 
     /// Activate the row at `index`: close the menu, then post the row's call.
     /// A row without a call does nothing, and neither does a menu that is not
-    /// open.
+    /// open. The command is disabled for both.
+    ///
+    /// The status is not that of the row's call. The menu closes for a call
+    /// that is disabled, and a notice then gives the reason, because no row
+    /// shows that its call is disabled.
     /// @param index Position of the row, from the top.
-    #[command]
+    #[command(enabled = "activate_status")]
     pub fn activate(&mut self, ctx: &mut dyn Context, index: usize) -> Result<()> {
         let list = self.parts.mounted()?.list;
         let call = ctx.with_widget(list, |list: &MenuList| Ok(list.call(index).cloned()))?;
@@ -376,6 +380,15 @@ impl Menu {
             ctx.post(&call)?;
         }
         Ok(())
+    }
+
+    /// Report whether the menu is open, with a row at `index` that has a call.
+    fn activate_status(&self, ctx: &dyn ViewContext, index: usize) -> Result<CommandStatus> {
+        if !self.modal.is_open(ctx) {
+            return Ok(CommandStatus::Disabled("the menu is not open".into()));
+        }
+        let list = self.parts.mounted()?.list;
+        ctx.with_widget(list, |list: &MenuList| Ok(list.row_status(index)))
     }
 
     /// Close the menu without activating a row.
@@ -551,11 +564,34 @@ impl MenuList {
     }
 
     /// Activate the selected row: the menu closes, then posts the row's call.
-    #[command]
+    /// The command is disabled while no row with a call is selected, and
+    /// without what [`MenuList::set_on_activate`] sets.
+    #[command(enabled = "activate_status")]
     pub fn activate(&mut self, context: &mut dyn Context) -> Result<()> {
         match self.selected() {
             Some(index) => self.activate_row(context, index),
             None => Ok(()),
+        }
+    }
+
+    /// Report whether the list has a selected row that does anything.
+    fn activate_status(&self, _context: &dyn ViewContext) -> Result<CommandStatus> {
+        let disabled = |reason: &str| Ok(CommandStatus::Disabled(reason.into()));
+        if self.on_activate.is_none() {
+            return disabled("the list has no activation");
+        }
+        match self.selected() {
+            Some(index) => Ok(self.row_status(index)),
+            None => disabled("no row is selected"),
+        }
+    }
+
+    /// Report whether the row at `index` has a call.
+    fn row_status(&self, index: usize) -> CommandStatus {
+        match self.items.get(index) {
+            Some(MenuItem { call: Some(_), .. }) => CommandStatus::Enabled,
+            Some(_) => CommandStatus::Disabled("the row has no call".into()),
+            None => CommandStatus::Disabled(format!("no row {index}")),
         }
     }
 
@@ -717,7 +753,7 @@ impl Widget for MenuList {
 mod tests {
     use canopy::{
         Context, NodeId, TypedId, ViewContext, Widget,
-        commands::{CommandTarget, ToArgValue},
+        commands::{CommandCall, CommandStatus, CommandTarget, ToArgValue},
         error::{Error, Result},
         geom::Size,
         input::{ModalSession, Opened, key::Key},
@@ -932,7 +968,13 @@ mod tests {
     fn a_note_and_a_missing_row_do_nothing() -> Result<()> {
         let (mut harness, _) = hosting()?;
         press(&mut harness, &["End", "Enter"])?;
-        harness.script("menu.activate(2) menu.activate(3)")?;
+        for (index, reason) in [(2, "the row has no call"), (3, "no row 3")] {
+            let refused = harness
+                .script(&format!("menu.activate({index})"))
+                .expect_err("the row does nothing")
+                .to_string();
+            assert!(refused.contains(reason), "{refused}");
+        }
         assert_eq!(chosen(&mut harness), [""; 0]);
         assert!(is_open(&mut harness)?);
 
@@ -950,6 +992,52 @@ mod tests {
             })?;
             assert_eq!(chosen(&mut harness), ["b"], "a closed menu gives nothing");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_activation_says_whether_its_row_does_anything_now() -> Result<()> {
+        let (mut harness, list) = hosting()?;
+        let menu: NodeId = harness
+            .with_root_widget(|host: &mut MenuHost| host.menu())?
+            .into();
+        let status = |harness: &Harness, call: CommandCall, node: NodeId| {
+            let call = call.with_target(CommandTarget::Exact(node));
+            harness
+                .canopy
+                .with_root_view(|ctx| ctx.command_status(&call))
+        };
+        let row = |harness: &Harness, index| status(harness, Menu::call_activate(index), menu);
+        let selected = |harness: &Harness| status(harness, MenuList::call_activate(), list);
+        let disabled = |reason: &str| CommandStatus::Disabled(reason.into());
+
+        assert_eq!(row(&harness, 0)?, CommandStatus::Enabled);
+        assert_eq!(row(&harness, 2)?, disabled("the row has no call"));
+        assert_eq!(row(&harness, 3)?, disabled("no row 3"));
+        assert_eq!(selected(&harness)?, CommandStatus::Enabled);
+        press(&mut harness, &["End"])?;
+        assert_eq!(selected(&harness)?, disabled("the row has no call"));
+
+        harness.with_widget(list, |list: &mut MenuList| list.selectable = false);
+        assert_eq!(selected(&harness)?, disabled("no row is selected"));
+        press(&mut harness, &["Escape"])?;
+        harness.with_root_widget_context(|host: &mut MenuHost, ctx| {
+            host.session.close(ctx).map(drop)
+        })?;
+        assert_eq!(row(&harness, 0)?, disabled("the menu is not open"));
+
+        // A list of its own, with no menu around it.
+        harness.with_widget(list, |list: &mut MenuList| {
+            *list = MenuList::new();
+            assert_eq!(list.selected(), None);
+            let call = Menu::call_activate(0);
+            list.set_items(
+                "Own".into(),
+                vec![MenuItem::new(MenuRow::default(), call)],
+                0,
+            );
+        });
+        assert_eq!(selected(&harness)?, disabled("the list has no activation"));
         Ok(())
     }
 
