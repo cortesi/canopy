@@ -6627,6 +6627,9 @@ pub mod paged {
         /// Reload the visible neighborhood while preserving selection and viewport.
         /// Returns false when a request is active or key seeking is required but
         /// unsupported.
+        ///
+        /// Without key seeking, a window that starts at the first item reloads from
+        /// there, so a viewport past the first page moves back into it.
         pub fn refresh(&mut self) -> bool;
 
         /// Forget the old query and reject every outstanding reply.

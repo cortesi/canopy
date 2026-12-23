@@ -477,11 +477,17 @@ impl<T: Clone, K: Clone + Eq, C: Clone> Paged<T, K, C> {
     /// Reload the visible neighborhood while preserving selection and viewport.
     /// Returns false when a request is active or key seeking is required but
     /// unsupported.
+    ///
+    /// Without key seeking, a window that starts at the first item reloads from
+    /// there, so a viewport past the first page moves back into it.
     pub fn refresh(&mut self) -> bool {
         if self.request.active().is_some() {
             return false;
         }
-        let seek = if self.before.is_none() {
+        // The first page serves a viewport in its first half as well as a page
+        // around the viewport does, also when the item there is gone.
+        let near_start = self.viewport_index < self.page_size.div_ceil(2);
+        let seek = if self.before.is_none() && (near_start || !self.capabilities.seek) {
             Seek::First
         } else if self.capabilities.seek {
             let Some(key) = self.viewport.clone().or_else(|| self.selected_key()) else {

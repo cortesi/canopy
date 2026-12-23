@@ -752,3 +752,40 @@ fn a_reset_forgets_movement_that_waits_for_a_page() {
     publish(&mut model, &mut provider);
     assert_eq!(selected(&model), Some(1), "only the new movement counts");
 }
+
+#[test]
+fn a_refresh_keeps_a_viewport_past_the_first_page() {
+    let mut provider = Provider::new(40);
+    let mut model = model(16, 4);
+    initial(&mut model, &mut provider);
+    for _ in 0..3 {
+        assert!(model.load(Direction::After));
+        publish(&mut model, &mut provider);
+    }
+    assert!(!model.has_before(), "the window starts at the first item");
+    model.set_viewport(10);
+    assert!(model.refresh());
+    let request = publish(&mut model, &mut provider);
+    assert_eq!(request.seek, Seek::Around(row(10).key));
+    let intent = model.take_scroll_intent().expect("the viewport stays");
+    assert_eq!(intent.kind, ScrollKind::Anchor);
+    assert_eq!(model.items()[intent.index], row(10));
+    assert_eq!(selected(&model), Some(0), "and so does the selection");
+}
+
+#[test]
+fn a_refresh_at_the_start_reads_from_the_first_item() {
+    let mut provider = Provider::new(40);
+    let mut near = model(8, 4);
+    initial(&mut near, &mut provider);
+    assert!(near.refresh());
+    assert_eq!(publish(&mut near, &mut provider).seek, Seek::First);
+    // Without key seeking, only the first page can load again.
+    let mut plain = Paged::new(8, 4, key, Capabilities::default());
+    initial(&mut plain, &mut provider);
+    assert!(plain.load(Direction::After));
+    publish(&mut plain, &mut provider);
+    plain.set_viewport(6);
+    assert!(plain.refresh());
+    assert_eq!(publish(&mut plain, &mut provider).seek, Seek::First);
+}
