@@ -570,12 +570,15 @@ impl Editor {
             }
             PromptState::ReplaceWith { query, replacement } => {
                 let matches = find_matches(&self.buffer, &query);
-                self.prompt = Some(PromptState::ReplaceConfirm {
-                    query,
-                    replacement,
-                    matches,
-                    index: 0,
-                });
+                // With no match, there is nothing to ask about.
+                if !matches.is_empty() {
+                    self.prompt = Some(PromptState::ReplaceConfirm {
+                        query,
+                        replacement,
+                        matches,
+                        index: 0,
+                    });
+                }
             }
             prompt => self.prompt = Some(prompt),
         }

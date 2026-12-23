@@ -1516,6 +1516,19 @@ fn search_replace_all() {
     assert_eq!(editor_text(&mut harness), "baz bar baz");
 }
 
+#[test]
+fn a_replace_with_no_match_asks_nothing() {
+    // Regression: the prompt asked for an answer about no match.
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("foo bar", config, 20, 2);
+    harness.key('R').unwrap();
+    harness.type_text("missing").unwrap();
+    harness.key(key::KeyCode::Enter).unwrap();
+    harness.type_text("baz").unwrap();
+    harness.key(key::KeyCode::Enter).unwrap();
+    assert!(with_editor(&mut harness, |editor| editor.prompt.is_none()));
+}
+
 fn prepare_replace(harness: &mut Harness, query: &str, replacement: &str) {
     with_editor(harness, |editor| {
         editor.prompt = Some(PromptState::ReplaceConfirm {
