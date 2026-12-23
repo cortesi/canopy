@@ -496,6 +496,7 @@ impl TableView {
                 Arc::from([self.table.data().rows()[r].key.clone()]),
                 self.table.data().column_keys(),
             );
+            self.anchor = None;
             self.sync_paint();
         }
         Ok(())
@@ -508,6 +509,7 @@ impl TableView {
                 self.table.data().row_keys(),
                 Arc::from([self.table.data().columns()[c].key.clone()]),
             );
+            self.anchor = None;
             self.sync_paint();
         }
         Ok(())
@@ -519,6 +521,7 @@ impl TableView {
             self.table.data().row_keys(),
             self.table.data().column_keys(),
         );
+        self.anchor = None;
         self.sync_paint();
         Ok(())
     }

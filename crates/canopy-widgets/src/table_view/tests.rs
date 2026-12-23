@@ -1380,3 +1380,19 @@ fn an_overlay_marks_cell_bytes_until_the_next_publication() -> Result<()> {
     assert!(!h.tbuf().contains_text_style("Be", &current));
     Ok(())
 }
+#[test]
+fn a_row_column_or_whole_selection_ends_the_rectangle_before_it() -> Result<()> {
+    for select in ["V", "v", "ctrl-a"] {
+        let mut h = harness(20, 25, 7)?;
+        h.render()?;
+        for key in ["shift-Right", "shift-Down", select, "shift-Down"] {
+            h.key(Key::parse_spec(key)?)?;
+        }
+        assert_eq!(
+            state(&mut h)?,
+            ((2, 1), (2, 1)),
+            "after {select}, the rectangle starts at the cursor"
+        );
+    }
+    Ok(())
+}
