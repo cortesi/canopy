@@ -1407,6 +1407,34 @@ fn a_composite_that_removes_a_modal_itself_still_names_its_child() -> Result<()>
 }
 
 #[test]
+fn a_host_that_hides_the_page_of_a_modal_passes_the_focus_on() -> Result<()> {
+    let mut core = Core::new();
+    let host = core.create_detached(simple_widget())?;
+    let left = core.create_detached(simple_widget())?;
+    let right = core.create_detached(simple_widget())?;
+    let field = core.create_detached(FocusableWidget)?;
+    let modal = core.create_detached(FocusableWidget)?;
+    let other = core.create_detached(FocusableWidget)?;
+    core.set_children(left, vec![field, modal])?;
+    core.set_children(right, vec![other])?;
+    core.set_children(host, vec![left, right])?;
+    core.set_children(core.root, vec![host])?;
+    core.set_hidden(right, true)?;
+    core.set_focus(field)?;
+    let token = core.open_modal(ModalOptions::new(left, modal, modal))?;
+
+    // The callback holds the host, so it refuses the focus only afterwards.
+    core.with_widget_ctx(host, |_, ctx| {
+        ctx.set_hidden(left, true)?;
+        ctx.set_hidden(right, false)?;
+        assert!(ctx.modal_retired(token));
+        Ok::<_, Error>(())
+    })??;
+    assert_eq!(core.focus, Some(other));
+    Ok(())
+}
+
+#[test]
 fn a_child_that_removes_a_modal_itself_takes_the_focus_of_its_composite() -> Result<()> {
     for named in [false, true] {
         let (mut core, container, [first, second], target) = container_of_two()?;

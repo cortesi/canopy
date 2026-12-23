@@ -613,7 +613,13 @@ impl Core {
             .filter(|identity| self.modal_identity_live(**identity))
             .find_map(|identity| self.focus_passed_to(identity.node()))
             .or_else(|| self.first_focus_in(self.modal_region().unwrap_or(self.root)));
-        let focused = self.transition_focus(focus).map(drop);
+        let mut focused = self.transition_focus(focus).map(drop);
+        // A close inside a callback can choose the widget that the callback
+        // holds, which says only afterwards whether it takes the focus. A
+        // close that finds no node leaves a pending recovery as it is.
+        if focused.is_ok() && focus.is_some() {
+            focused = self.pass_focus_on();
+        }
         let woken = self.wake_ended_modals();
         focused.and(woken)
     }
