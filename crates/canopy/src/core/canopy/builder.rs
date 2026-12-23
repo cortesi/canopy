@@ -155,9 +155,7 @@ impl Canopy {
     /// Evaluate named setup source without entering a frame-preparation turn.
     pub(crate) fn evaluate_bindings(&mut self, name: &str, text: &str) -> Result<()> {
         if name.trim().is_empty() {
-            return Err(Error::Invalid(
-                "builder binding name cannot be empty".into(),
-            ));
+            return Err(Error::Invalid("script name cannot be empty".into()));
         }
         let baseline = self.begin_script_journal();
         let source = Source::text(ModuleId::new(name.as_bytes().to_vec()), text);
@@ -281,6 +279,16 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_script_needs_a_name() {
+        let error = CanopyBuilder::new()
+            .script(" ", "")
+            .build()
+            .map(|_| ())
+            .expect_err("a blank name");
+        assert_eq!(error.to_string(), "invalid: script name cannot be empty");
     }
 
     #[test]
