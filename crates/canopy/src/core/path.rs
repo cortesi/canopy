@@ -134,7 +134,10 @@ impl PathFilter {
                 "**" => Segment::AnyDeep,
                 _ => {
                     if !valid_nodename(part) {
-                        return Err(error::Error::Invalid(part.into()));
+                        return Err(error::Error::Invalid(format!(
+                            "`{part}` in the path filter `{path}`: a part is `*`, `**`, or a node \
+                             name of lower case ASCII letters, digits, and underscores"
+                        )));
                     }
                     literals += 1;
                     Segment::Lit(part.to_string())
@@ -288,6 +291,17 @@ mod tests {
         assert!(PathFilter::new("valid_name/**").is_ok());
         assert!(PathFilter::new("invalid-name").is_err());
         assert!(PathFilter::new("InvalidName").is_err());
+        assert!(PathFilter::new("editor*").is_err());
+    }
+
+    #[test]
+    fn a_refused_path_filter_names_its_part_and_the_rule() {
+        let error = PathFilter::new("editor/Tab-Bar/**").expect_err("not a node name");
+        assert_eq!(
+            error.to_string(),
+            "invalid: `Tab-Bar` in the path filter `editor/Tab-Bar/**`: a part is `*`, `**`, or a \
+             node name of lower case ASCII letters, digits, and underscores"
+        );
     }
 
     proptest! {
