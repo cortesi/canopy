@@ -542,6 +542,11 @@ fn checked_typed_id<W: Widget + 'static>(
     Ok(TypedId::new(node))
 }
 
+/// Return what a search for a widget of the type `W` says when it finds none.
+pub fn no_widget<W: Widget + 'static>() -> String {
+    format!("no widget of the type `{}` is here", type_name::<W>())
+}
+
 /// Report a widget of another type as a type mismatch.
 fn type_mismatch<W: Widget + 'static>(node: NodeId) -> Error {
     Error::NodeTypeMismatch {
@@ -1470,7 +1475,7 @@ impl dyn Context + '_ {
     pub fn get_slot<K: ChildSlot>(&self, parent: impl Into<NodeId>) -> Result<TypedId<K::Widget>> {
         let node = self
             .child_slot_of(parent.into(), K::KEY)
-            .ok_or_else(|| Error::NotFound(format!("slot {}", K::KEY)))?;
+            .ok_or_else(|| Error::NotFound(format!("the slot `{}` has no child", K::KEY)))?;
         checked_typed_id(self, node)
     }
 
@@ -1501,7 +1506,7 @@ impl dyn Context + '_ {
     ) -> Result<R> {
         let node = self
             .unique_descendant::<W>(self.node_id())?
-            .ok_or_else(|| Error::NotFound(type_name::<W>().to_string()))?;
+            .ok_or_else(|| Error::NotFound(no_widget::<W>()))?;
         self.with_widget_mut(node, f)
     }
 }

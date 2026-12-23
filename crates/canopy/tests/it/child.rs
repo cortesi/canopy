@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, rc::Rc};
+    use std::{any::type_name, cell::RefCell, rc::Rc};
 
     use canopy::{
         Child, Context, NodeId, TypedId, ViewContext, Widget, derive_commands,
@@ -12,6 +12,7 @@ mod tests {
         render::Render,
         style::Color,
         testing::harness::Harness,
+        tree::ChildSlot,
     };
 
     canopy::slot!(LeafSlot: Leaf);
@@ -144,6 +145,24 @@ mod tests {
         harness.render()?;
         let style = harness.tbuf().style_of(mark);
         Ok(style.expect("the mark shows").fg)
+    }
+
+    #[test]
+    fn the_message_of_a_missing_child_stands_alone() -> Result<()> {
+        let mut harness = stage()?;
+        let missing = harness.canopy.with_root_context(|ctx| {
+            let slot = ctx.get_slot::<LeafSlot>(ctx.node_id()).err();
+            let leaf = ctx.with_unique_descendant(|_: &mut Leaf, _| Ok(())).err();
+            Ok([slot, leaf].map(|error| error.expect("no child is here").message()))
+        })?;
+        assert_eq!(
+            missing,
+            [
+                format!("the slot `{}` has no child", LeafSlot::KEY),
+                format!("no widget of the type `{}` is here", type_name::<Leaf>()),
+            ]
+        );
+        Ok(())
     }
 
     #[test]

@@ -1,5 +1,4 @@
 use std::{
-    any::type_name,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -13,7 +12,7 @@ use tokio::time::sleep_until;
 use super::buf::BufTest;
 use crate::{
     Canopy, CanopyBuilder, Context, NodeId, Register, Setup, TypedId,
-    core::{canopy::TurnSelector, termbuf::TermBuf},
+    core::{canopy::TurnSelector, context::no_widget, termbuf::TermBuf},
     error::{Error, Result},
     geom::{PointI32, Rect, Size},
     input::{Event, key, mouse},
@@ -304,7 +303,7 @@ impl Harness {
                 .collect();
             let node = match found.as_slice() {
                 [node] => *node,
-                [] => return Err(Error::NotFound(type_name::<W>().to_string())),
+                [] => return Err(Error::NotFound(no_widget::<W>())),
                 _ => return Err(Error::MultipleMatches),
             };
             ctx.with_widget_mut(node, f)
