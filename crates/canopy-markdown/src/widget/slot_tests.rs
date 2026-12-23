@@ -1,13 +1,18 @@
 //! The block editor in the slot, driven through the reader's keys and
 //! commands, as a host with no bindings of its own drives it.
 
-use canopy::{render::TermBuf, runtime::NoticeLevel, testing::harness::Harness};
+use canopy::{
+    input::ModalOptions,
+    render::TermBuf,
+    runtime::{NoticeLevel, TurnInput},
+    testing::harness::Harness,
+};
 use canopy_widgets::editor::{self, EditMode, EditorConfig, TextPosition, ViMode};
 
 use super::{
     cursor_tests::{bar_rows, marked, view},
     test_support::{
-        answer, builder, press, reader, serve, service, settle, take_edits, take_resources,
+        Readers, answer, builder, press, reader, serve, service, settle, take_edits, take_resources,
     },
     *,
 };
@@ -1524,3 +1529,124 @@ fn repeated_direct_edits_while_a_layout_waits_land_in_order() {
         Some(unit.range.start)
     );
 }
+
+/// A step of a host or a script on the reader.
+type Step = fn(&mut Markdown, &mut dyn Context) -> Result<()>;
+
+/// The part of the reader that takes its keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// The Rendered view.
+    Rendered,
+    /// The Source view.
+    Source,
+    /// The open block editor.
+    Editor,
+}
+
+#[test]
+fn a_host_gives_the_reader_the_keys_and_the_part_that_takes_them_gets_them() {
+    let nothing: Step = |_, _| Ok(());
+    let edit: Step = |reader, ctx| reader.edit_block(ctx);
+    let source: Step = |reader, ctx| reader.set_view_type(ctx, ViewType::Source);
+    // What happens before the host gives the keys, and what happens after,
+    // while a modal still has them.
+    let cases: [(&str, Step, Step, Part); 5] = [
+        ("the Rendered view", nothing, nothing, Part::Rendered),
+        ("the Source view", source, nothing, Part::Source),
+        ("an open block", edit, nothing, Part::Editor),
+        (
+            "a block that closes",
+            edit,
+            |reader, ctx| reader.discard_block(ctx, false),
+            Part::Rendered,
+        ),
+        ("a view that changes", nothing, source, Part::Source),
+    ];
+    for (name, before, after, expected) in cases {
+        for modal in [false, true] {
+            let (executor, manual) = MarkdownExecutor::manual(ExecutorOptions::default());
+            let options = MarkdownOptions {
+                executor,
+                resting_mode: Mode::Interact,
+                block_editor: Some(EditorConfig::new().with_mode(EditMode::Vi)),
+                coalesce: Duration::ZERO,
+                ..MarkdownOptions::default()
+            };
+            let mut harness = builder(Readers {
+                readers: vec![Markdown::new(DOCUMENT.to_owned(), options).unwrap()],
+            })
+            .register::<Readers>()
+            .size(40, 20)
+            .build()
+            .unwrap();
+            let run = |harness: &mut Harness| {
+                for _ in 0..8 {
+                    harness.render().unwrap();
+                    manual.run_until_idle();
+                    harness.canopy.turn(TurnInput::Wake).unwrap();
+                }
+                harness.render().unwrap();
+            };
+            run(&mut harness);
+            let node = harness.find_nodes("**/markdown").unwrap()[0];
+            harness.with_unique(before).unwrap();
+            run(&mut harness);
+            // The keys go elsewhere, and then back to the reader.
+            let token = harness
+                .canopy
+                .with_root_context(|ctx| {
+                    let root = ctx.node_id();
+                    let other = ctx.add_child(
+                        root,
+                        Container::new(Layout::row().flex_horizontal(1).fixed_height(1))
+                            .with_focusable(true),
+                    )?;
+                    if !modal {
+                        ctx.set_focus(other)?;
+                        return Ok(None);
+                    }
+                    ctx.open_modal(ModalOptions::new(root, other, other))
+                        .map(Some)
+                })
+                .unwrap();
+            run(&mut harness);
+            let give = |harness: &mut Harness| {
+                harness
+                    .canopy
+                    .with_root_context(|ctx| ctx.focus_when_admitted(node))
+                    .unwrap();
+            };
+            if modal {
+                give(&mut harness);
+            }
+            harness.with_unique(after).unwrap();
+            run(&mut harness);
+            match token {
+                Some(token) => harness
+                    .canopy
+                    .with_root_context(|ctx| ctx.close_modal(token))
+                    .unwrap(),
+                None => give(&mut harness),
+            }
+            run(&mut harness);
+            let part = harness
+                .with_unique(|reader: &mut Markdown, ctx| {
+                    let nodes = reader.nodes.as_ref().unwrap();
+                    let parts = [
+                        (Some(nodes.rendered), Part::Rendered),
+                        (nodes.source, Part::Source),
+                        (reader.block_editor().map(NodeId::from), Part::Editor),
+                    ];
+                    let focus = ctx.focused_node();
+                    Ok(parts
+                        .into_iter()
+                        .find(|(node, _)| node.is_some() && *node == focus)
+                        .map(|(_, part)| part))
+                })
+                .unwrap();
+            assert_eq!(part, Some(expected), "{name}, under a modal: {modal}");
+        }
+    }
+}
+

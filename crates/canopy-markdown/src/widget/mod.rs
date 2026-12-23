@@ -2981,8 +2981,16 @@ impl Widget for Markdown {
         }
         c.wrap()
     }
-    fn accept_focus(&self, _: &dyn ViewContext) -> bool {
-        true
+    /// The part that takes the keys takes the focus, and the reader itself only
+    /// until there is one.
+    fn accept_focus(&self, ctx: &dyn ViewContext) -> bool {
+        self.focus_target(ctx).is_none()
+    }
+    /// The open block editor, or else the view that shows.
+    fn focus_target(&self, _: &dyn ViewContext) -> Option<NodeId> {
+        self.block_editor()
+            .map(Into::into)
+            .or_else(|| self.navigation_node())
     }
     fn owns_scrollbars(&self) -> bool {
         true

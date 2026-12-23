@@ -2693,6 +2693,8 @@ const FOCUS_PREVIOUS: IntentName = IntentName::new("test.focus_previous");
 struct TraversalHost {
     reader: Option<Markdown>,
     after: Option<NodeId>,
+    /// The next node after the reader that takes the focus.
+    next: Option<NodeId>,
 }
 
 impl Widget for TraversalHost {
@@ -2707,6 +2709,14 @@ impl Widget for TraversalHost {
         self.after = Some(
             ctx.add_child(ctx.node_id(), canopy_widgets::Button::new("After reader"))?
                 .into(),
+        );
+        self.next = Some(
+            ctx.add_child(
+                ctx.node_id(),
+                Container::new(Layout::row().flex_horizontal(1).fixed_height(1))
+                    .with_focusable(true),
+            )?
+            .into(),
         );
         Ok(())
     }
@@ -2781,6 +2791,7 @@ fn source_enter_and_tab_do_not_activate_or_navigate_cached_rendered_objects() {
     let mut harness = builder(TraversalHost {
         reader: Some(reader),
         after: None,
+        next: None,
     })
     .register::<TraversalHost>()
     .size(40, 8)
@@ -2791,12 +2802,10 @@ fn source_enter_and_tab_do_not_activate_or_navigate_cached_rendered_objects() {
         .with_unique(|reader: &mut Markdown, ctx| reader.set_view_type(ctx, ViewType::Source))
         .unwrap();
     service_child(&mut harness, &manual);
-    let after = harness.with_root_widget(|host: &mut TraversalHost| host.after.unwrap());
-    // A decorative Button has no command and declines focus. Standard host
-    // traversal wraps from the last Source child to the Markdown root.
-    let next_host_focus = harness
-        .with_unique(|_: &mut Markdown, ctx| Ok(ctx.node_id()))
-        .unwrap();
+    // A decorative Button has no command and declines focus, so standard host
+    // traversal goes to the node after it.
+    let (after, next_host_focus) = harness
+        .with_root_widget(|host: &mut TraversalHost| (host.after.unwrap(), host.next.unwrap()));
     for evict_layout in [false, true] {
         harness
             .with_unique(|reader: &mut Markdown, ctx| {

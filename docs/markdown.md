@@ -101,6 +101,11 @@ another one, a move of the reader, or `follow` drops it. A reader that is hidden
 or that a modal covers, takes its position once it shows again. Until then,
 `position` returns the one that waits, and a `replace` keeps it.
 
+A host gives the keys to the reader itself, with `focus_when_admitted` or
+`set_focus`. The reader passes them to the part that takes them: the open block
+editor, or else the view that shows. Under a modal it chooses as the modal
+closes, so a view or an editor that changed while the modal was open counts.
+
 Rendered is the default. `set_view_type` and `toggle_view_type` request a switch;
 `view_type` reports the displayed view and `requested_view_type` reports its target.
 Inspectors and active pointer drags temporarily disable switching. A paused round

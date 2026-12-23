@@ -378,8 +378,13 @@ fn the_object_cursor_leaves_each_end_toward_its_own_side() {
     }
     assert_eq!(readers.len(), 3);
     let second = readers[1];
-    // From the middle reader's only object, Tab leaves for the next reader,
-    // and shift-Tab for a node before it.
+    // From the middle reader's only object, Tab leaves for the view of the next
+    // reader, and shift-Tab for a node before it.
+    let next = harness
+        .with_root_widget_context(|_: &mut Readers, ctx| {
+            ctx.with_widget(readers[2], |reader: &Markdown| Ok(reader.navigation_node()))
+        })
+        .unwrap();
     let mut left = Vec::new();
     for delta in [-1, 1] {
         let focused = harness
@@ -399,7 +404,7 @@ fn the_object_cursor_leaves_each_end_toward_its_own_side() {
         assert_ne!(focused, None);
         left.push(focused);
     }
-    assert_eq!(left[1], Some(readers[2]), "Tab leaves for the next reader");
+    assert_eq!(left[1], next, "Tab leaves for the next reader");
     assert_ne!(left[0], left[1], "shift-Tab leaves the other way");
 }
 
