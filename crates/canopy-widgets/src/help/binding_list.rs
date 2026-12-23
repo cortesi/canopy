@@ -1,6 +1,9 @@
 //! Responsive rows and scrolling behavior for contextual binding help.
 
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use canopy::{
     ViewContext, Widget,
@@ -73,6 +76,11 @@ pub struct BindingList {
     results: Option<Vec<ResultRow>>,
     /// Whether a search is open, even with a blank query.
     searching: bool,
+    /// The width that shows every row on one line, once a layout asked for it.
+    natural: Cell<Option<usize>>,
+    /// The width of the last lines, and the lines. A frame measures, sizes, and
+    /// paints the same ones.
+    lines: RefCell<Option<(u32, Vec<DisplayLine>)>>,
 }
 
 impl BindingList {
@@ -83,11 +91,20 @@ impl BindingList {
             entries: Vec::new(),
             results: None,
             searching: false,
+            natural: Cell::new(None),
+            lines: RefCell::new(None),
         }
+    }
+
+    /// Drop what the content derived, before it changes.
+    fn reset(&mut self) {
+        self.natural.set(None);
+        self.lines.get_mut().take();
     }
 
     /// Show `tree` in place of the captured tree. The query clears with it.
     pub(crate) fn set_tree(&mut self, tree: HelpTree) {
+        self.reset();
         self.entries = index::entries(&tree);
         self.entries.retain(|entry| entry.listed);
         self.results = None;
@@ -108,6 +125,7 @@ impl BindingList {
     /// Case never matters. Results order by score, then the shorter chain,
     /// then the order of the tree.
     pub(crate) fn set_query(&mut self, query: Option<&str>) -> Option<usize> {
+        self.reset();
         self.searching = query.is_some();
         let pattern = Pattern::new(query.unwrap_or_default(), Case::Ignore);
         if pattern.is_empty() {
@@ -190,6 +208,17 @@ impl BindingList {
         rows.max(chains + 2 + texts)
     }
 
+    /// Access the display lines at `width`, which build again only after the
+    /// content or the width changes.
+    pub(super) fn with_lines<R>(&self, width: u32, f: impl FnOnce(&[DisplayLine]) -> R) -> R {
+        let mut cache = self.lines.borrow_mut();
+        if cache.as_ref().is_none_or(|(built, _)| *built != width) {
+            *cache = Some((width, self.display_lines(width)));
+        }
+        let (_, lines) = cache.as_ref().expect("lines initialized");
+        f(lines)
+    }
+
     /// Build the exact vertical canvas for one viewport width.
     pub(super) fn display_lines(&self, width: u32) -> Vec<DisplayLine> {
         match &self.results {
@@ -213,19 +242,21 @@ impl Widget for BindingList {
     }
 
     fn measure(&self, constraints: MeasureConstraints) -> Measurement {
-        let natural = u32::try_from(self.natural_width()).unwrap_or(u32::MAX);
+        let natural = self.natural.get().unwrap_or_else(|| self.natural_width());
+        self.natural.set(Some(natural));
+        let natural = u32::try_from(natural).unwrap_or(u32::MAX);
         let width = match constraints.width {
             Constraint::Exact(width) => width,
             Constraint::AtMost(width) => natural.min(width),
             Constraint::Unbounded => natural,
         };
-        let lines = self.display_lines(width).len();
+        let lines = self.with_lines(width, <[_]>::len);
         constraints.clamp(Size::new(width, u32::try_from(lines).unwrap_or(u32::MAX)))
     }
 
     fn canvas(&self, view: Size, _context: &CanvasContext) -> Size {
-        let lines = self.display_lines(view.w);
-        Size::new(view.w, u32::try_from(lines.len()).unwrap_or(u32::MAX))
+        let lines = self.with_lines(view.w, <[_]>::len);
+        Size::new(view.w, u32::try_from(lines).unwrap_or(u32::MAX))
     }
 
     fn render(&mut self, render: &mut Render, context: &dyn ViewContext) -> Result<()> {
@@ -234,18 +265,19 @@ impl Widget for BindingList {
         let view = context.view();
         render.fill("panel", view.outer_rect_local(), ' ')?;
         let content = view.view_rect_local();
-        let lines = self.display_lines(content.w);
         let viewport = view.view_rect();
-        for (index, line) in lines
-            .iter()
-            .enumerate()
-            .skip(viewport.tl.y as usize)
-            .take(viewport.h as usize)
-        {
-            let y = u32::try_from(index).unwrap_or(u32::MAX) - viewport.tl.y;
-            render_line(render, line, content.tl.x, content.tl.y + y, content.w)?;
-        }
-        Ok(())
+        self.with_lines(content.w, |lines| {
+            for (index, line) in lines
+                .iter()
+                .enumerate()
+                .skip(viewport.tl.y as usize)
+                .take(viewport.h as usize)
+            {
+                let y = u32::try_from(index).unwrap_or(u32::MAX) - viewport.tl.y;
+                render_line(render, line, content.tl.x, content.tl.y + y, content.w)?;
+            }
+            Ok(())
+        })
     }
 }
 

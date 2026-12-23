@@ -930,6 +930,33 @@ fn a_query_ranks_entries_and_shows_their_chains() {
 }
 
 #[test]
+fn a_list_builds_its_lines_again_only_after_a_change() {
+    let mut list = BindingList::new();
+    list.set_tree(go_tree());
+    let built = |list: &BindingList, width| {
+        list.with_lines(width, |lines| {
+            let texts: Vec<_> = lines.iter().map(|line| line.text.clone()).collect();
+            (lines.as_ptr(), texts)
+        })
+    };
+    let first = built(&list, 60);
+    assert_eq!(first.1, ["Go to...", "Quit"]);
+    assert_eq!(built(&list, 60), first, "the same lines, and no copy");
+    assert_ne!(built(&list, 5).1, first.1, "another width");
+    assert_eq!(built(&list, 60).1, first.1);
+
+    list.set_query(Some("home"));
+    assert_eq!(built(&list, 60).1, ["Go to › home"]);
+    list.set_query(None);
+    assert_eq!(built(&list, 60).1, first.1);
+    list.set_tree(tree(
+        vec![binding(1, 'x', "Cut", BindingPhase::AfterWidget)],
+        Vec::new(),
+    ));
+    assert_eq!(built(&list, 60).1, ["Cut"]);
+}
+
+#[test]
 fn narrow_results_stack_the_chain_above_its_text() {
     let mut list = BindingList::new();
     list.set_tree(go_tree());
