@@ -1136,7 +1136,9 @@ A widget that waits for the next key of a sequence does not see an input that a
 binding, an intent, or another widget takes in between. It can read
 `ViewContext::input_count`, which counts the keys, pastes, button presses, and
 wheel steps that ended. A vi prefix of an Editor waits for the next input only,
-so a binding that runs before the editor cancels it.
+so a binding that runs before the editor cancels it. A call of the host is no
+input, so a call that changes the text or moves the cursor, such as
+`Editor::replace` from a poll, ends the prefix itself.
 
 Routing and `available_bindings` call the same selection at each node in the
 focus-to-root route. Availability returns an owned snapshot with one effective

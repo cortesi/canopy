@@ -1800,7 +1800,8 @@ impl Editor {
 
     /// Return whether a vi prefix, such as the `f` of `fx`, waits for its
     /// next key. It waits for the next input only: a key or a click that
-    /// something else takes ends it.
+    /// something else takes ends it. So does a call of the host that changes
+    /// the text or moves the cursor.
     ///
     /// The editor then accepts every key. A widget that wraps an editor and
     /// keeps some keys from it leaves them to the editor while this holds.
@@ -1830,7 +1831,8 @@ impl Editor {
     /// The edit stands alone in the undo history: an open entry ends first, and
     /// text typed later starts a new step. The call works in both edit modes,
     /// leaves the vi mode unchanged, and records nothing for vi repetition. A
-    /// read-only editor ignores it. An open prompt closes.
+    /// read-only editor ignores it. An open prompt closes, and a waiting vi
+    /// prefix ends, because it was typed for the text before the call.
     pub fn replace(&mut self, ctx: &mut dyn Context, range: TextRange, text: &str);
 
     /// Return the revision of the text. It rises with each change, an undo,
@@ -1919,14 +1921,15 @@ impl Editor {
     /// range, and its ends keep their columns.
     ///
     /// The typing before the call commits as one undo step, and a vi insert
-    /// repeats only the typing after it.
+    /// repeats only the typing after it. A new selection ends a waiting vi
+    /// prefix, which was typed for the old one.
     pub fn set_selection(&mut self, selection: Selection);
 
     /// Replace the buffer contents.
     ///
-    /// An open prompt closes and a pointer drag ends. The mode stays, and
-    /// the typing of an insert ends. The search matches go, and
-    /// [`Searchable`] says what waits for the next search.
+    /// An open prompt closes, and a waiting vi prefix and a pointer drag end.
+    /// The mode stays, and the typing of an insert ends. The search matches go,
+    /// and [`Searchable`] says what waits for the next search.
     pub fn set_text(&mut self, text: impl Into<String>);
 
     /// Switch a vi editor to `mode`, as its keys would. Leaving insert mode

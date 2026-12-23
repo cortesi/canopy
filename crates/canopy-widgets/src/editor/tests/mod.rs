@@ -1057,6 +1057,72 @@ canopy.keymap({
     }
 }
 
+/// A call of the host, which is no input.
+type HostCall = fn(&mut Editor, &mut dyn Context);
+
+/// The calls of the host that change the text or move the cursor.
+const HOST_CALLS: &[(&str, HostCall)] = &[
+    ("replace", |editor, ctx| {
+        let start = TextPosition::new(0, 0);
+        editor.replace(ctx, TextRange::new(start, start), "zero ");
+    }),
+    ("set_text", |editor, _| editor.set_text("new words here")),
+    ("set_cursor", |editor, ctx| {
+        editor.set_cursor(ctx, TextPosition::new(0, 6));
+    }),
+    ("set_selection", |editor, _| {
+        editor.set_selection(Selection::caret(TextPosition::new(0, 6)));
+    }),
+    ("move_cursor", |editor, ctx| {
+        editor.move_cursor(ctx, FocusDirection::Right);
+    }),
+    ("search", |editor, ctx| editor.search(ctx, "gamma".into())),
+    ("undo", |editor, ctx| editor.undo(ctx)),
+    ("redo", |editor, ctx| editor.redo(ctx)),
+];
+
+#[test]
+fn a_host_call_that_changes_the_text_or_the_cursor_ends_a_waiting_prefix() {
+    // Regression: the call is no input, so the prefix outlived it: `d`, a
+    // replace from a poll, and `w` deleted a word of the new text.
+    for (name, call) in HOST_CALLS {
+        for &(mode, prefix) in PREFIXES {
+            // Return the state of the editor after `prefix`, the call, and
+            // `w`.
+            let run = |prefix: &str| {
+                let config = EditorConfig::new().with_mode(EditMode::Vi);
+                let mut editor = Editor::new("alpha beta gamma delta", config);
+                // One edit to undo, and one to redo.
+                keys::drive(&mut editor, "xxu");
+                keys::drive(&mut editor, mode);
+                keys::drive(&mut editor, prefix);
+                keys::in_root(|ctx| {
+                    call(&mut editor, ctx);
+                    assert!(!editor.prefix_waits(ctx), "{name} after {mode}{prefix}");
+                    Ok(())
+                });
+                keys::drive(&mut editor, "w");
+                (editor.text(), editor.selection(), editor.vi_mode())
+            };
+            assert_eq!(run(prefix), run(""), "{name} after {mode}{prefix}");
+        }
+    }
+}
+
+#[test]
+fn a_view_that_keeps_the_text_before_its_cursor_keeps_a_waiting_prefix() {
+    // A reader publishes each part of a stream this way, and `gg` must work
+    // while the text grows.
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut editor = Editor::new("one\ntwo", config.clone());
+    keys::drive(&mut editor, "jg");
+    let selection = editor.selection();
+    editor.publish_view(Editor::prepare_view("one\ntwo\nthree", config, 20), true);
+    editor.set_selection(selection);
+    keys::drive(&mut editor, "g");
+    assert_eq!(editor.cursor(), TextPosition::new(0, 0));
+}
+
 #[test]
 fn a_script_of_the_host_sends_a_whole_command() {
     let config = EditorConfig::new().with_mode(EditMode::Vi);

@@ -526,7 +526,9 @@ impl ViState {
     ///
     /// A prefix waits for the next input only, as in Vim, where another
     /// command cancels it. An input that a binding, an intent, or another
-    /// widget took ends the prefix, although the editor never saw it.
+    /// widget took ends the prefix, although the editor never saw it. A call
+    /// of the host is no input, and ends the prefix through
+    /// `Editor::end_prefix`.
     pub(super) fn waiting(&self, ctx: &dyn ViewContext) -> Option<PendingKey> {
         self.pending
             .filter(|prefix| ctx.input_count() <= prefix.until)

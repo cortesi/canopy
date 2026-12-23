@@ -397,11 +397,12 @@ impl Editor {
 
     /// Replace the buffer contents.
     ///
-    /// An open prompt closes and a pointer drag ends. The mode stays, and
-    /// the typing of an insert ends. The search matches go, and
-    /// [`Searchable`] says what waits for the next search.
+    /// An open prompt closes, and a waiting vi prefix and a pointer drag end.
+    /// The mode stays, and the typing of an insert ends. The search matches go,
+    /// and [`Searchable`] says what waits for the next search.
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.close_prompt();
+        self.end_prefix();
         self.mouse.end_drag();
         self.end_entry();
         self.prepared_width = None;
@@ -494,8 +495,12 @@ impl Editor {
     /// range, and its ends keep their columns.
     ///
     /// The typing before the call commits as one undo step, and a vi insert
-    /// repeats only the typing after it.
+    /// repeats only the typing after it. A new selection ends a waiting vi
+    /// prefix, which was typed for the old one.
     pub fn set_selection(&mut self, selection: Selection) {
+        if selection != self.selection() {
+            self.end_prefix();
+        }
         self.end_entry();
         match self.visual_mode() {
             Some(mode) => self.set_visual_selection(mode, selection),
@@ -559,7 +564,7 @@ impl Editor {
         if self.config.interaction.read_only() || self.clear_prompt() {
             return;
         }
-        self.vi.pending = None;
+        self.end_prefix();
         if let Some(ViMode::Visual(_)) = self.vi_mode() {
             self.exit_visual();
         }
@@ -636,9 +641,11 @@ impl Editor {
     }
 
     /// Follow an undo or a redo that moved the history: an open prompt
-    /// closes, and an insert session repeats only the typing after it.
+    /// closes, a waiting prefix ends, and an insert session repeats only the
+    /// typing after it.
     fn history_moved(&mut self) {
         self.close_prompt();
+        self.end_prefix();
         self.vi.restart_segment();
     }
 
@@ -646,6 +653,14 @@ impl Editor {
     /// replacements of a confirmation do not close it.
     pub(super) fn close_prompt(&mut self) {
         self.prompt = None;
+    }
+
+    /// End a waiting vi prefix at a relocation of the cursor or a change of
+    /// the text that came from no key. The prefix was typed for the text and
+    /// the cursor before it, and a call of the host is no input that would end
+    /// it.
+    pub(super) fn end_prefix(&mut self) {
+        self.vi.pending = None;
     }
 
     /// End the text entry at a relocation of the cursor or a change of the
@@ -1265,6 +1280,7 @@ impl Editor {
     /// @param dir The direction to move the cursor.
     #[command]
     pub fn move_cursor(&mut self, ctx: &mut dyn Context, dir: FocusDirection) {
+        self.end_prefix();
         self.end_entry();
         match dir {
             FocusDirection::Left | FocusDirection::Prev => {
@@ -1311,13 +1327,15 @@ impl Editor {
     /// The edit stands alone in the undo history: an open entry ends first, and
     /// text typed later starts a new step. The call works in both edit modes,
     /// leaves the vi mode unchanged, and records nothing for vi repetition. A
-    /// read-only editor ignores it. An open prompt closes.
+    /// read-only editor ignores it. An open prompt closes, and a waiting vi
+    /// prefix ends, because it was typed for the text before the call.
     pub fn replace(&mut self, ctx: &mut dyn Context, range: TextRange, text: &str) {
         let text = self.normalize_insert_text(text);
         if self.config.interaction.read_only() {
             return;
         }
         self.close_prompt();
+        self.end_prefix();
         self.end_entry();
         self.replace_range(range, &text);
         self.update_preferred_column();
@@ -1351,6 +1369,7 @@ impl Editor {
     /// typing before the move commits as one undo step, and a vi insert
     /// repeats only the typing after it.
     pub fn set_cursor(&mut self, ctx: &mut dyn Context, position: TextPosition) {
+        self.end_prefix();
         self.end_entry();
         self.buffer.set_cursor(position);
         self.update_preferred_column();
@@ -1364,7 +1383,8 @@ impl Editor {
 
     /// Return whether a vi prefix, such as the `f` of `fx`, waits for its
     /// next key. It waits for the next input only: a key or a click that
-    /// something else takes ends it.
+    /// something else takes ends it. So does a call of the host that changes
+    /// the text or moves the cursor.
     ///
     /// The editor then accepts every key. A widget that wraps an editor and
     /// keeps some keys from it leaves them to the editor while this holds.
@@ -1575,6 +1595,7 @@ impl Editor {
         let Some(range) = self.search.current_match() else {
             return;
         };
+        self.end_prefix();
         self.end_entry();
         self.buffer.set_cursor(range.start);
         self.update_preferred_column();
