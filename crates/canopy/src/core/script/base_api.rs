@@ -249,8 +249,8 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
     BaseFunction {
         name: "commands",
         docs: Some(
-            "Return metadata for all registered commands, each with the node and the status that \
-             `run` would find for the same target.",
+            "Return metadata for the registered commands that scripts can call, each with the node \
+             and the status that `run` would find for the same target.",
         ),
         signature: || {
             FunctionSignature::new()

@@ -182,9 +182,10 @@ owner in words. `#[command(label = "..", group = "..")]` sets others.
 
 `#[command(hidden)]` marks a command that only Rust calls: the handler of an
 event, the answer to a question, or the command of a framework key. It has no
-function on its owner, no constructor, and no record in `canopy.commands()`, and
-the rendered API does not declare a type that only hidden commands use. Rust
-calls it through its `call_*` and `callback_*` builders as any other command.
+function on its owner, no constructor, and no record in `canopy.commands()` or
+in the bootstrap reply, and the rendered API does not declare a type that only
+hidden commands use. Rust calls it through its `call_*` and `callback_*`
+builders as any other command.
 
 Injected Rust parameters, such as context and events, are not supplied by
 scripts. They are filled by command dispatch when available. Missing injections
