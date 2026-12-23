@@ -23,7 +23,24 @@ Numeric counts are not supported yet.
 
 While an operator or a prefix waits for its next key, the editor takes every key, chords included. A key that completes nothing cancels the prefix and does nothing else, as in Vim. With nothing pending, a chord that the editor does not use passes to the host.
 
-An operator or a prefix waits for the next input only. A host binding that runs before the editor, an intent, a click, a wheel step, or a paste is another command: it cancels the prefix, as in Vim, and the key after it starts a new command. A move of the pointer cancels nothing. A host binding whose script sends keys sends a whole command, as with `:normal`: a prefix that it leaves waiting ends with the binding. A call of the host that changes the text or moves the cursor also cancels the prefix, which was typed for the text before the call.
+An operator or a prefix waits for the next input only. A host binding that runs before the editor, an intent, a click, a wheel step, or a paste is another command: it cancels the prefix, and the key after it starts a new command. Vim does the same, except that an operator takes the text up to a click. A move of the pointer cancels nothing. A host binding whose script sends keys sends a whole command, as with `:normal`: a prefix that it leaves waiting ends with the binding. A call of the host that changes the text or moves the cursor also cancels the prefix, which was typed for the text before the call.
+
+## Pointer
+
+The left button moves the cursor and selects, as in Vim.
+
+| Action | From | To | Behavior |
+|---|---|---|---|
+| Click | Normal / Visual | Normal | Move the cursor to the character under the pointer, or to the last one of a shorter line |
+| Drag | Normal / Visual | Visual | Select characters from the press to the pointer, both inclusive |
+| Double click | Normal / Visual | Visual | Select the word, the blanks, or the operator such as `->`; a drag adds whole words |
+| Triple click | Normal / Visual | Visual | Select the line; a drag adds whole lines |
+
+The vertical moves that follow keep to the column of the pointer, also from past the end of a line. A drag inside the cell of its press selects nothing. The editor captures the pointer at the press, so a drag goes on outside the editor, where it scrolls, until the release.
+
+While a prompt is open, the pointer moves nothing: the search or the replacement works from the cursor.
+
+An editor with `Interaction::Display` leaves the pointer to its parent.
 
 ## Motions
 
@@ -112,4 +129,8 @@ A paste of the terminal is text, and never runs a command.
 - **Insert exit:** `Esc` leaves the cursor after typed text rather than stepping back one character.
 - **Undo cursor:** `u` restores the cursor saved by the undone edit step.
 - **`R` prompt:** `R` opens the editor's search-and-replace prompt rather than Vim's overwrite Replace mode. The match that it asks about is the current search match, with the cursor on it. After the question, the cursor stays there.
+- **Pointer in Insert mode:** A drag, a double click, or a triple click selects a plain range and stays in Insert mode, as in a text editor, where Vim enters its `(insert) VISUAL` mode. Typed text replaces the range.
+- **Click after an operator:** It cancels the operator. Vim takes the click as the motion, so `d` and a click delete up to the pointer.
+- **Double click on a bracket:** It selects the bracket. Vim selects to the matching one.
+- **Quadruple click:** It selects the line, as the third click does. Vim selects a block, which the editor does not have.
 - **Read-only editors:** Edit commands and edit operators decline input so host bindings see their keys; motions, search, Visual selection, and `y` still work. An editor that a host makes read-only in Insert mode stays in it: arrows and `Esc` work, and the host sees the other keys and a paste.

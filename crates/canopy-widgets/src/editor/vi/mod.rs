@@ -4,6 +4,8 @@ mod class;
 mod motion;
 /// Operator-pending commands and standalone normal/visual edits.
 mod operator;
+/// Clicks and drags of normal and visual modes.
+mod pointer;
 /// Visual mode.
 mod visual;
 
@@ -17,6 +19,7 @@ use canopy::{
 };
 use motion::{FindKind, FindSpec};
 pub(super) use operator::{Operator, OperatorTarget};
+pub(super) use pointer::Press;
 pub(super) use visual::{TextObject, VisualCommand};
 
 use super::{

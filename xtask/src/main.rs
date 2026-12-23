@@ -101,8 +101,8 @@ enum Task {
         #[arg(long)]
         check: bool,
     },
-    /// Compare vi visual mode of the editor with Neovim, which must be on
-    /// the path: the curated cases, and generated ones.
+    /// Compare vi visual mode and the pointer of the editor with Neovim,
+    /// which must be on the path: the curated cases, and generated ones.
     VimDiff {
         /// The number of generated cases.
         #[arg(long, default_value_t = 5000)]

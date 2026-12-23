@@ -25,7 +25,7 @@ use super::{
         LayoutCache, LineLayout, Wrap, WrapSegment, layout_line, metrics, point_for_position,
     },
     search::{PromptState, SearchDirection, SearchState},
-    vi::{Entry, InsertKey, Motion, Target, ViMode, ViState},
+    vi::{Entry, InsertKey, Motion, Press, Target, ViMode, ViState},
 };
 use crate::{
     CLEAR_INTENT,
@@ -159,15 +159,23 @@ impl Highlighter for PreparedSpans {
 /// Mouse selection tracking state.
 #[derive(Debug, Clone)]
 pub(super) struct MouseState {
-    /// The anchor of the selection that a drag extends, only while the
-    /// button is down.
-    drag: Option<TextPosition>,
+    /// The selection that a drag extends, only while the button is down.
+    drag: Option<Drag>,
     /// Whether the editor captured the pointer at a press, and has neither
     /// released it nor seen that another node took it. A drag that ends for
     /// another reason than a release leaves this until the next mouse event.
     captured: bool,
     /// Multi-click tracking state.
     click_state: ClickTracker,
+}
+
+/// What a drag extends.
+#[derive(Clone, Copy, Debug)]
+enum Drag {
+    /// A plain range from this anchor.
+    Range(TextPosition),
+    /// The selection of normal and visual modes of vi.
+    Vi(Press),
 }
 
 /// Render context for a single editor line.
@@ -809,6 +817,15 @@ impl Editor {
         self.row_goal = None;
     }
 
+    /// Keep to the column of `cell`, in content coordinates without the
+    /// gutter, in the vertical moves that follow. As in Vim, the cell can lie
+    /// past the end of its line, where the cursor does not go.
+    fn prefer_cell(&mut self, cell: Point) {
+        let column = cell.x as usize;
+        self.preferred_column = self.layout.column_in_row(cell.y as usize, column);
+        self.row_goal = Some(column);
+    }
+
     /// Move vertically by logical lines, preserving preferred column.
     pub(super) fn move_vertical(&mut self, delta: isize) {
         self.row_goal = None;
@@ -1133,36 +1150,40 @@ impl Editor {
         Ok(match event.action {
             mouse::Action::Down if event.button == mouse::Button::Left => {
                 ctx.set_focus(ctx.node_id())?;
+                if self.prompt.is_some() {
+                    // The answer to the prompt works from the cursor, so the
+                    // cursor stays.
+                    return Ok(true);
+                }
                 ctx.capture_mouse()?;
                 self.mouse.captured = true;
-                // A click ends visual mode, so the pointer selects plain
-                // ranges.
-                if self.visual_mode().is_some() {
-                    self.transition(Target::Normal);
-                }
                 self.end_entry();
-                let (anchor, head) = match self.mouse.click_state.count(content_point, ctx.now()) {
-                    2 => {
-                        let range = word_range(&self.buffer, pos);
-                        (range.start, range.end)
-                    }
-                    3 => (
-                        TextPosition::new(pos.line, 0),
-                        self.buffer.line_end_position(pos.line, true),
-                    ),
-                    _ => (pos, pos),
-                };
-                self.mouse.drag = Some(anchor);
-                self.buffer.set_selection(Selection::new(anchor, head));
-                self.update_preferred_column();
+                let count = self.mouse.click_state.count(content_point, ctx.now());
+                if self.pointer_is_vi() {
+                    let press = self.press_vi(pos, content_point, count);
+                    self.mouse.drag = Some(Drag::Vi(press));
+                    self.prefer_cell(text_point);
+                } else {
+                    let anchor = self.press_range(pos, count);
+                    self.mouse.drag = Some(Drag::Range(anchor));
+                    self.update_preferred_column();
+                }
                 true
             }
             mouse::Action::Drag if event.button == mouse::Button::Left => {
-                let Some(anchor) = self.mouse.drag else {
-                    return Ok(false);
-                };
-                self.buffer.set_selection(Selection::new(anchor, pos));
-                self.update_preferred_column();
+                match self.mouse.drag {
+                    None => return Ok(false),
+                    Some(Drag::Range(anchor)) => {
+                        self.buffer.set_selection(Selection::new(anchor, pos));
+                        self.update_preferred_column();
+                    }
+                    Some(Drag::Vi(press)) => {
+                        self.drag_vi(press, pos, content_point);
+                        // A change of the mode ends a drag, but not this one.
+                        self.mouse.drag = Some(Drag::Vi(press));
+                        self.prefer_cell(text_point);
+                    }
+                }
                 true
             }
             mouse::Action::Up if event.button == mouse::Button::Left => {
@@ -1172,6 +1193,23 @@ impl Editor {
             }
             _ => false,
         })
+    }
+
+    /// Take click `count` of a sequence at `position`, and return the anchor
+    /// of a drag from it: one click puts the cursor there, two select the
+    /// word, and three the line.
+    fn press_range(&mut self, position: TextPosition, count: u8) -> TextPosition {
+        let range = match count {
+            2 => word_range(&self.buffer, position),
+            3 => TextRange::new(
+                TextPosition::new(position.line, 0),
+                self.buffer.line_end_position(position.line, true),
+            ),
+            _ => TextRange::new(position, position),
+        };
+        self.buffer
+            .set_selection(Selection::new(range.start, range.end));
+        range.start
     }
 
     /// Render a single display line of text and gutter content.

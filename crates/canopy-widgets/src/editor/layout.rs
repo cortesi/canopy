@@ -262,6 +262,18 @@ impl LayoutCache {
         )
     }
 
+    /// Return the column of the line at cell `column` of a display row. The
+    /// cell can lie past the end of the row.
+    pub fn column_in_row(&self, row: usize, column: usize) -> usize {
+        let line = self.line_for_display(row);
+        let index = row.saturating_sub(self.line_offset(line));
+        let start = self.lines.get(line).and_then(|layout| {
+            let last = layout.segments.len().checked_sub(1)?;
+            Some(layout.segment(index.min(last))?.start_col)
+        });
+        start.unwrap_or(0).saturating_add(column)
+    }
+
     /// Return the logical line index for a display line, or the last line
     /// for a display line past the end.
     pub(crate) fn line_for_display(&self, y: usize) -> usize {

@@ -1,6 +1,7 @@
 use canopy::ViewContext;
 
 use super::*;
+use crate::editor::VisualMode;
 
 /// A host that takes the pointer events that its editor leaves.
 struct PointerHost {
@@ -166,5 +167,176 @@ fn a_drag_that_the_editor_ends_gives_the_pointer_back() {
         send(&mut harness, &[(mouse::Action::Drag, 5, 1)]);
         assert_eq!(drags_and_holds(&mut harness), (false, false), "{index}");
         assert!(editor_selection(&mut harness).is_empty(), "{index}");
+    }
+}
+
+/// The text of the pointer cases of vi, with words, punctuation, blanks, wide
+/// characters, and an empty line.
+const VI_TEXT: &str = "one two_x, (a+b) -->end\n\nfoo  bar\nx界界y é.z\nlast line";
+
+/// One pointer gesture in vi mode, and what Neovim makes of it. `(x, y)` is a
+/// cell, and a position is `(line, column)` in chars.
+struct Gesture {
+    /// What the gesture does.
+    name: &'static str,
+    /// The keys before it.
+    keys: &'static str,
+    /// The cells that the button goes down on, up on again after each but the
+    /// last.
+    presses: &'static [(i32, i32)],
+    /// The cells that the pointer moves to with the button down.
+    drags: &'static [(i32, i32)],
+    /// The mode after it.
+    mode: ViMode,
+    /// The anchor and the cursor after it.
+    ends: ((usize, usize), (usize, usize)),
+}
+
+#[test]
+fn the_pointer_selects_in_vi_mode_as_in_vim() {
+    use mouse::Action::{Down, Drag, Up};
+
+    const NORMAL: ViMode = ViMode::Normal;
+    const CHARS: ViMode = ViMode::Visual(VisualMode::Character);
+    const LINES: ViMode = ViMode::Visual(VisualMode::Line);
+
+    // Neovim 0.12.2 gives these outcomes with its default options.
+    #[rustfmt::skip]
+    let gestures = [
+        Gesture { name: "a click", keys: "", presses: &[(4, 0)], drags: &[], mode: NORMAL, ends: ((0, 4), (0, 4)) },
+        Gesture { name: "a click past the line", keys: "", presses: &[(30, 2)], drags: &[], mode: NORMAL, ends: ((2, 7), (2, 7)) },
+        Gesture { name: "a click in visual mode", keys: "vll", presses: &[(9, 0)], drags: &[], mode: NORMAL, ends: ((0, 9), (0, 9)) },
+        Gesture { name: "a drag in one cell", keys: "", presses: &[(4, 0)], drags: &[(4, 0)], mode: NORMAL, ends: ((0, 4), (0, 4)) },
+        Gesture { name: "a drag to the right", keys: "", presses: &[(4, 0)], drags: &[(6, 0)], mode: CHARS, ends: ((0, 4), (0, 6)) },
+        Gesture { name: "a drag to the left", keys: "", presses: &[(6, 0)], drags: &[(4, 0)], mode: CHARS, ends: ((0, 6), (0, 4)) },
+        Gesture { name: "a drag there and back", keys: "", presses: &[(4, 0)], drags: &[(6, 0), (4, 0)], mode: CHARS, ends: ((0, 4), (0, 4)) },
+        Gesture { name: "a drag past the line", keys: "", presses: &[(4, 0)], drags: &[(35, 0)], mode: CHARS, ends: ((0, 4), (0, 23)) },
+        Gesture { name: "a drag from past the line", keys: "", presses: &[(30, 2)], drags: &[(5, 2)], mode: CHARS, ends: ((2, 7), (2, 5)) },
+        Gesture { name: "a drag all past the line", keys: "", presses: &[(30, 2)], drags: &[(25, 2)], mode: CHARS, ends: ((2, 7), (2, 8)) },
+        Gesture { name: "a drag to an empty line", keys: "", presses: &[(4, 0)], drags: &[(5, 1)], mode: CHARS, ends: ((0, 4), (1, 0)) },
+        Gesture { name: "a drag below the text", keys: "", presses: &[(4, 0)], drags: &[(5, 7)], mode: CHARS, ends: ((0, 4), (4, 5)) },
+        Gesture { name: "a drag into a wide character", keys: "", presses: &[(0, 3)], drags: &[(2, 3)], mode: CHARS, ends: ((3, 0), (3, 1)) },
+        Gesture { name: "a drag from a wide character", keys: "", presses: &[(2, 3)], drags: &[(4, 3)], mode: CHARS, ends: ((3, 1), (3, 2)) },
+        Gesture { name: "a drag in a wide character", keys: "", presses: &[(1, 3)], drags: &[(2, 3)], mode: CHARS, ends: ((3, 1), (3, 1)) },
+        Gesture { name: "a drag in line selection", keys: "V", presses: &[(9, 0)], drags: &[(2, 2)], mode: CHARS, ends: ((0, 9), (2, 2)) },
+        Gesture { name: "two clicks on a word", keys: "", presses: &[(5, 0); 2], drags: &[], mode: CHARS, ends: ((0, 4), (0, 8)) },
+        Gesture { name: "two clicks on operators", keys: "", presses: &[(18, 0); 2], drags: &[], mode: CHARS, ends: ((0, 17), (0, 19)) },
+        Gesture { name: "two clicks on blanks", keys: "", presses: &[(3, 2); 2], drags: &[], mode: CHARS, ends: ((2, 3), (2, 4)) },
+        Gesture { name: "two clicks on an empty line", keys: "", presses: &[(3, 1); 2], drags: &[], mode: CHARS, ends: ((1, 0), (1, 0)) },
+        Gesture { name: "two clicks past the line", keys: "", presses: &[(30, 2); 2], drags: &[], mode: CHARS, ends: ((2, 5), (2, 7)) },
+        Gesture { name: "two clicks on wide characters", keys: "", presses: &[(1, 3); 2], drags: &[], mode: CHARS, ends: ((3, 1), (3, 2)) },
+        Gesture { name: "two clicks on one letter", keys: "", presses: &[(7, 3); 2], drags: &[], mode: CHARS, ends: ((3, 5), (3, 5)) },
+        Gesture { name: "words to the right", keys: "", presses: &[(1, 0); 2], drags: &[(5, 0)], mode: CHARS, ends: ((0, 0), (0, 8)) },
+        Gesture { name: "words to the left", keys: "", presses: &[(5, 0); 2], drags: &[(1, 0)], mode: CHARS, ends: ((0, 8), (0, 0)) },
+        Gesture { name: "three clicks", keys: "", presses: &[(5, 0); 3], drags: &[], mode: LINES, ends: ((0, 5), (0, 5)) },
+        Gesture { name: "lines downward", keys: "", presses: &[(5, 0); 3], drags: &[(3, 2)], mode: LINES, ends: ((0, 5), (2, 3)) },
+    ];
+    let at = |(line, column)| TextPosition::new(line, column);
+    for gesture in gestures {
+        let name = gesture.name;
+        let config = EditorConfig::new()
+            .with_mode(EditMode::Vi)
+            .with_wrap(WrapMode::None);
+        let mut harness = build_harness(VI_TEXT, config, 40, 8);
+        harness.keys(gesture.keys.chars()).unwrap();
+        for (index, &(x, y)) in gesture.presses.iter().enumerate() {
+            if index > 0 {
+                send(&mut harness, &[(Up, x, y)]);
+            }
+            send(&mut harness, &[(Down, x, y)]);
+        }
+        for &(x, y) in gesture.drags {
+            send(&mut harness, &[(Drag, x, y)]);
+        }
+        let ends = Selection::new(at(gesture.ends.0), at(gesture.ends.1));
+        assert_eq!(editor_selection(&mut harness), ends, "{name}");
+        let mode = with_editor(&mut harness, |editor| editor.vi_mode());
+        assert_eq!(mode, Some(gesture.mode), "{name}");
+        // The release changes nothing.
+        send(&mut harness, &[(Up, 0, 0)]);
+        assert_eq!(editor_selection(&mut harness), ends, "{name}");
+    }
+}
+
+#[test]
+fn a_vertical_move_keeps_to_the_column_of_the_pointer() {
+    use mouse::Action::{Down, Up};
+
+    // Neovim keeps to the cell of the click, also past the end of the line.
+    for (wrap, text, key, cursor) in [
+        (WrapMode::None, "ab\nabcdefgh", 'j', TextPosition::new(1, 6)),
+        (WrapMode::None, "ab\nabcdefgh", 'V', TextPosition::new(1, 6)),
+        // The rows are `ab`, `abcdefgh`, and `ijk`.
+        (
+            WrapMode::Soft,
+            "ab\nabcdefghijk",
+            'j',
+            TextPosition::new(1, 6),
+        ),
+        (
+            WrapMode::Soft,
+            "abcdefghijk\nabcdefgh",
+            'j',
+            TextPosition::new(1, 6),
+        ),
+    ] {
+        let config = EditorConfig::new().with_mode(EditMode::Vi).with_wrap(wrap);
+        let mut harness = build_harness(text, config, 8, 4);
+        let row = i32::from(text.starts_with("abc"));
+        send(&mut harness, &[(Down, 6, row), (Up, 6, row)]);
+        harness.key(key).unwrap();
+        if key == 'V' {
+            harness.key('j').unwrap();
+        }
+        assert_eq!(
+            editor_cursor(&mut harness),
+            cursor,
+            "{wrap:?} {text:?} {key}"
+        );
+    }
+}
+
+#[test]
+fn an_operator_takes_what_the_pointer_selected() {
+    use mouse::Action::{Down, Drag, Up};
+
+    // Regression: `d` waited for a motion, and the selection stayed.
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("one two_x end", config, 20, 2);
+    send(&mut harness, &[(Down, 4, 0), (Drag, 6, 0), (Up, 6, 0)]);
+    harness.key('d').unwrap();
+    assert_eq!(editor_text(&mut harness), "one _x end");
+}
+
+#[test]
+fn a_drag_in_insert_mode_keeps_the_mode() {
+    use mouse::Action::{Down, Drag, Up};
+
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("one two", config, 20, 2);
+    harness.key('i').unwrap();
+    send(&mut harness, &[(Down, 0, 0), (Drag, 3, 0), (Up, 3, 0)]);
+    with_editor(&mut harness, |editor| {
+        assert_eq!(editor.vi_mode(), Some(ViMode::Insert));
+        assert_eq!(editor.selection().range(), first_line(0, 3));
+    });
+}
+
+#[test]
+fn the_pointer_changes_nothing_while_a_prompt_asks() {
+    use mouse::Action::{Down, Drag, Up};
+
+    // Regression: a press moved the cursor that the search starts from.
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("one two one", config, 20, 2);
+    for key in ['/', 'v'] {
+        harness.key(key).unwrap();
+        let before = editor_selection(&mut harness);
+        send(&mut harness, &[(Down, 6, 0), (Drag, 9, 0), (Up, 9, 0)]);
+        assert_eq!(editor_selection(&mut harness), before);
+        with_editor(&mut harness, |editor| {
+            assert_eq!(editor.vi_mode(), Some(ViMode::Normal));
+            assert!(editor.prompt.is_some());
+        });
     }
 }

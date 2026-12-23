@@ -201,6 +201,40 @@ pub(super) fn prev_column(buffer: &TextBuffer, position: TextPosition) -> usize 
     LineMap::new(buffer, position.line).prev(position.column)
 }
 
+/// Return the first and the last position of the word that a double click at
+/// `position` selects: the characters around it of one [`pointer_class`]. The
+/// end of a line counts as a blank, so blanks there run up to the line break.
+pub(super) fn pointer_word(
+    buffer: &TextBuffer,
+    position: TextPosition,
+) -> (TextPosition, TextPosition) {
+    let map = LineMap::new(buffer, position.line);
+    let end = map.firsts.len();
+    let class = |index: usize| map.firsts.get(index).map_or(0, |c| pointer_class(*c));
+    let at = map.grapheme_at(position.column).unwrap_or(end);
+    let same = |index: &usize| class(*index) == class(at);
+    let first = (0..at).rev().take_while(same).last().unwrap_or(at);
+    let last = (at..=end).take_while(same).last().unwrap_or(at);
+    (
+        TextPosition::new(position.line, map.starts[first]),
+        TextPosition::new(position.line, map.starts[last]),
+    )
+}
+
+/// Return the class of `c` for a double click: 0 for blanks, 2 for the ASCII
+/// characters of words, and 1 for the ones of operators such as `->` and `!=`.
+/// Any other ASCII character is alone in its class. The other characters have
+/// the classes of word motions.
+fn pointer_class(c: char) -> u32 {
+    match c {
+        ' ' | '\t' => 0,
+        c if !c.is_ascii() => char_class(c),
+        c if c.is_ascii_alphanumeric() || c == '_' => 2,
+        '-' | '+' | '*' | '/' | '%' | '<' | '>' | '&' | '|' | '^' | '!' | '=' => 1,
+        c => u32::from(c),
+    }
+}
+
 /// Return the column of the first char in `start_char..end_char` of `line`
 /// that is not a blank, or the last char in that range when every char is a
 /// blank, or `start_char` when the range is empty.

@@ -1,4 +1,4 @@
-//! Vi visual mode of `Editor` against Neovim.
+//! Vi visual mode and the pointer of `Editor` against Neovim.
 //!
 //! The test writes generated and curated cases to a file, runs them all in
 //! one headless Neovim with `tests/vim/run_cases.lua`, runs the same cases on
@@ -17,7 +17,12 @@ use std::{
     process::{Command, Stdio},
 };
 
-use canopy::{input::key, testing::harness::Harness, text};
+use canopy::{
+    geom::PointI32,
+    input::{key, mouse},
+    testing::harness::Harness,
+    text,
+};
 use canopy_widgets::{
     Editor,
     editor::{EditMode, EditorConfig, TextPosition, TextRange, ViMode, VisualMode, WrapMode},
@@ -36,7 +41,9 @@ struct Case {
     line: usize,
     /// The column of the cursor at the start, in chars.
     column: usize,
-    /// The keys, such as "v", "<Esc>", and "<CR>".
+    /// The keys, such as "v", "<Esc>", and "<CR>", and the events of the left
+    /// button at a row and a column of the screen, both from 0, such as
+    /// "<LeftMouse 2 10>", "<LeftDrag 2 12>", and "<LeftRelease 2 12>".
     keys: Vec<String>,
 }
 
@@ -361,8 +368,86 @@ fn generate_keys(rng: &mut Rng, text: &str) -> Vec<String> {
     keys
 }
 
+/// Columns of the screen that a generated line of a pointer case can fill, so
+/// that no cursor scrolls the window.
+const POINTER_COLUMNS: u32 = 76;
+
+/// Generate a text for the pointer. It has no brackets, because a double click
+/// in Vim selects from one to its match, which the editor does not.
+fn pointer_text(rng: &mut Rng) -> String {
+    loop {
+        let text = prose(rng).replace(['(', ')'], "");
+        if text
+            .split('\n')
+            .all(|line| text::width(line) <= POINTER_COLUMNS)
+        {
+            return text;
+        }
+    }
+}
+
+/// Generate a case of the pointer: maybe a selection to click away, then one
+/// to three clicks on a cell, drags from the last one, and maybe a key.
+fn generate_pointer(rng: &mut Rng) -> Case {
+    let text = pointer_text(rng);
+    let widths: Vec<usize> = text
+        .split('\n')
+        .map(|line| text::width(line) as usize)
+        .collect();
+    let cell = |rng: &mut Rng| {
+        // Some rows lie below the text, and some cells past the end of a line.
+        let row = rng.below(widths.len() + 2);
+        let width = widths.get(row).copied().unwrap_or(0);
+        let column = if rng.chance(80) {
+            rng.below(width + 2)
+        } else {
+            rng.below(POINTER_COLUMNS as usize)
+        };
+        format!("{row} {column}")
+    };
+    let mut keys = Vec::new();
+    if rng.chance(30) {
+        push_chars(&mut keys, rng.pick(&["v", "V", "vl", "vw", "Vj"]));
+    }
+    let press = cell(rng);
+    let mut at = press.clone();
+    let clicks = *rng.pick(&[1, 1, 1, 2, 2, 3]);
+    let mut selects = clicks > 1;
+    for click in 0..clicks {
+        if click > 0 {
+            keys.push(format!("<LeftRelease {at}>"));
+        }
+        keys.push(format!("<LeftMouse {at}>"));
+    }
+    for _ in 0..rng.below(4) {
+        if rng.chance(90) {
+            at = cell(rng);
+        }
+        selects |= at != press;
+        keys.push(format!("<LeftDrag {at}>"));
+    }
+    keys.push(format!("<LeftRelease {at}>"));
+    if rng.chance(30) {
+        let after: &[&str] = if selects {
+            &["d", "y", "<Esc>", "l", "j", "k", "o"]
+        } else {
+            &["j", "k"]
+        };
+        keys.push(rng.pick(after).to_string());
+    }
+    Case {
+        text,
+        line: 0,
+        column: 0,
+        keys,
+    }
+}
+
 /// Generate a case.
 fn generate(rng: &mut Rng) -> Case {
+    if rng.chance(20) {
+        return generate_pointer(rng);
+    }
     let text = prose(rng);
     let lines: Vec<&str> = text.split('\n').collect();
     let line = rng.below(lines.len());
@@ -537,6 +622,37 @@ fn curated() -> Vec<Case> {
         Case::new("foo bar", 0, 0, &["v", "/", "f", "o", "o", "<CR>"]),
         Case::new("foo bar", 0, 2, &["v", "/", "z", "<CR>", "l"]),
         Case::new("foo bar", 0, 2, &["v", "n"]),
+        // The pointer. A drag there and back leaves one character.
+        Case::new(
+            "one two",
+            0,
+            0,
+            &[
+                "<LeftMouse 0 4>",
+                "<LeftDrag 0 6>",
+                "<LeftDrag 0 4>",
+                "<LeftRelease 0 4>",
+            ],
+        ),
+        Case::new("one -->end", 0, 0, &["<LeftMouse 0 5>", "<LeftDrag 0 5>"]),
+        Case::new(
+            "one -->end",
+            0,
+            0,
+            &["<LeftMouse 0 5>", "<LeftRelease 0 5>", "<LeftMouse 0 5>"],
+        ),
+        Case::new(
+            "one two  ",
+            0,
+            0,
+            &["<LeftMouse 0 8>", "<LeftRelease 0 8>", "<LeftMouse 0 8>"],
+        ),
+        Case::new(
+            "one\ntwo\nthree",
+            0,
+            0,
+            &["V", "<LeftMouse 0 1>", "<LeftDrag 2 1>", "d"],
+        ),
         // A prefix that a key cancels.
         Case::new("abc def", 0, 1, &["v", "i", "<Esc>", "l"]),
         Case::new("abc def", 0, 1, &["v", "g", "<Esc>", "l"]),
@@ -563,6 +679,26 @@ fn editor_key(key: &str) -> key::Key {
     }
 }
 
+/// Convert a pointer event of a case to one of the editor, or return `None`
+/// for a key.
+fn editor_mouse(key: &str) -> Option<mouse::MouseEvent> {
+    let mut parts = key.strip_prefix('<')?.strip_suffix('>')?.split_whitespace();
+    let action = match parts.next()? {
+        "LeftMouse" => mouse::Action::Down,
+        "LeftDrag" => mouse::Action::Drag,
+        "LeftRelease" => mouse::Action::Up,
+        _ => return None,
+    };
+    let mut cell = || parts.next().and_then(|part| part.parse().ok());
+    let (y, x) = (cell().expect("a row"), cell().expect("a column"));
+    Some(mouse::MouseEvent {
+        action,
+        button: mouse::Button::Left,
+        modifiers: key::Empty,
+        location: PointI32 { x, y },
+    })
+}
+
 /// Run `case` on the editor. Wrapping is disabled because `j` and `k` move by
 /// display rows when wrapped, whereas Neovim's defaults move by logical lines.
 fn run_editor(case: &Case) -> Outcome {
@@ -584,7 +720,10 @@ fn run_editor(case: &Case) -> Outcome {
         })
         .expect("the editor takes focus");
     for key in &case.keys {
-        harness.key(editor_key(key)).expect("the key runs");
+        match editor_mouse(key) {
+            Some(event) => harness.mouse(event).expect("the pointer event runs"),
+            None => harness.key(editor_key(key)).expect("the key runs"),
+        }
     }
     harness.with_root_widget(|editor: &mut Editor| {
         let mode = editor.vi_mode().expect("a vi editor");
