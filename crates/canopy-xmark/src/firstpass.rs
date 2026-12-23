@@ -669,20 +669,22 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             }
         }
 
-        if let (Some(cur), 0) = (old_cur, cells) {
+        // a row with no cells ends the table, and so does one that needs too
+        // many
+        let missing = row_cells.saturating_sub(cells);
+        if let Some(cur) = old_cur
+            && (cells == 0 || *missing_empty_cells + missing > MAX_AUTOCOMPLETED_CELLS)
+        {
             self.pop(ix);
             self.tree[cur].next = None;
             return None;
         }
+        *missing_empty_cells += missing;
 
         // fill empty cells if needed
         // note: this is where GFM and commonmark-extra diverge. we follow
         // GFM here
-        for _ in cells..row_cells {
-            if *missing_empty_cells >= MAX_AUTOCOMPLETED_CELLS {
-                return None;
-            }
-            *missing_empty_cells += 1;
+        for _ in 0..missing {
             self.tree.append(Item {
                 start: ix,
                 end: ix,

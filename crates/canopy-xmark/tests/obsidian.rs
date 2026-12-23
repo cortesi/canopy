@@ -345,3 +345,21 @@ fn a_footnote_reference_takes_the_label_of_its_definition() {
         "{events:?}"
     );
 }
+
+#[test]
+fn a_table_past_the_limit_of_filled_cells_ends_before_what_follows() {
+    let row = |cell: &str| format!("{}|\n", format!("|{cell}").repeat(1000));
+    let text = format!(
+        "{}{}{}\nparagraph\n",
+        row("a"),
+        row("-"),
+        "|x|\n".repeat(270)
+    );
+    let mut events = Parser::new_ext(&text, Options::ENABLE_TABLES)
+        .into_offset_iter()
+        .skip_while(|(event, _)| *event != Event::End(TagEnd::Table));
+    let (_, table) = events.next().expect("a table");
+    let (paragraph, rest) = events.next().expect("a paragraph after the table");
+    assert_eq!(paragraph, Event::Start(Tag::Paragraph));
+    assert_eq!(rest.start, table.end);
+}
