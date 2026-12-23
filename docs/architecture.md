@@ -1358,8 +1358,9 @@ selection, or else the one before it, or else the first item, so a list with
 items always has a selected one. When the last item goes, the list holds the
 focus itself, so the keys bound on its path still work, and the first item that
 arrives takes it. A list that does not have the focus takes none when its items
-change. An empty list takes the focus also when its items would refuse it. The
-first such item that arrives moves the focus on to another node.
+change or when its selection moves, also under a modal. A click on a row gives
+the list the focus. An empty list takes the focus also when its items would
+refuse it. The first such item that arrives moves the focus on to another node.
 
 Structural changes check focus without views, because a node added or shown
 since the last layout has none. A widget can focus such a node, for example in

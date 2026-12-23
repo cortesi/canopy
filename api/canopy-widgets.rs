@@ -2517,7 +2517,9 @@ where
 /// While the list has the focus, its selected item holds it. A list without
 /// items holds it itself, so the keys that are bound on its path still work,
 /// and the first item that arrives takes it. A list that does not have the
-/// focus takes none when its items change.
+/// focus takes none when its items change or when its selection moves, so a
+/// host can move the selection from elsewhere, and also under a modal. A click
+/// on a row gives the list the focus.
 ///
 /// This holds also for items that refuse the focus. The empty list takes it,
 /// so a key on its path, such as one that adds an item, works. Once such an

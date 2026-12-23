@@ -274,12 +274,13 @@ modal that is scoped to its owner admits only bindings with a path inside the
 owner, so a host that wants the keys there binds the intents at such a path.
 
 Scripts and buttons move a List, a Selector, and a PickerList with their commands
-`select_by`, `select_first`, `select_last`, and `page`. `list.activate()`,
-`list.delete_selected()`, `list.toggle()`, `picker.activate()`,
-`menu_list.activate()`, and `selector.choose()` act on the selected row, and are
-disabled without one. `list.check_all()` and `list.clear_checks()` act on every
-row, and are disabled for a list without checks. A TableView moves by cells
-instead, with `move_cursor`, `next_cell`, `page`, and `goto`, and
+`select_by`, `select_first`, `select_last`, and `page`. In a List without the
+focus they move the selection, and leave the focus where it is.
+`list.activate()`, `list.delete_selected()`, `list.toggle()`,
+`picker.activate()`, `menu_list.activate()`, and `selector.choose()` act on the
+selected row, and are disabled without one. `list.check_all()` and
+`list.clear_checks()` act on every row, and are disabled for a list without
+checks. A TableView moves by cells instead, with `move_cursor`, `next_cell`, `page`, and `goto`, and
 `table_view.activate()` acts on the cell under its cursor. A view off the focus
 route, such as a preview beside a list, is moved by an application command that
 calls `scroll_node`.

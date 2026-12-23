@@ -86,7 +86,9 @@ pub trait Selectable: Widget {
 /// While the list has the focus, its selected item holds it. A list without
 /// items holds it itself, so the keys that are bound on its path still work,
 /// and the first item that arrives takes it. A list that does not have the
-/// focus takes none when its items change.
+/// focus takes none when its items change or when its selection moves, so a
+/// host can move the selection from elsewhere, and also under a modal. A click
+/// on a row gives the list the focus.
 ///
 /// This holds also for items that refuse the focus. The empty list takes it,
 /// so a key on its path, such as one that adds an item, works. Once such an
@@ -541,12 +543,15 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
             .is_none_or(|checks| checks.iter().all(|key| self.items.id_for(key).is_some()))
     }
 
-    /// Select an item by index, focus it, and scroll it into view.
+    /// Select an item by index and scroll it into view. While the list has the
+    /// focus, the item takes it.
     ///
     /// The index is clamped to the last item. An empty list is a no-op.
     fn select_and_reveal(&mut self, c: &mut dyn Context, index: usize) -> Result<()> {
         self.select(c, index)?;
-        self.focus_selected(c)?;
+        if c.is_on_focus_path(c.node_id()) {
+            self.focus_selected(c)?;
+        }
         if let Some(item) = self.selected_item() {
             c.reveal_node(item, RevealAlign::Nearest)?;
         }
@@ -612,6 +617,7 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
                     return Ok(false);
                 };
                 self.select_and_reveal(c, index)?;
+                self.focus_selected(c)?;
                 if self.on_activate.is_some() {
                     self.pending_activate = Some(PendingActivate {
                         key: self.items.keys()[index].clone(),
@@ -2070,8 +2076,8 @@ mod tests {
         ];
         let (mut harness, _, list) = beside_a_list()?;
         focus_after(&mut harness, list, |list, ctx| {
-            list.append(ctx, Row::new())?;
-            list.select_first(ctx)
+            let row = list.append(ctx, Row::new())?;
+            ctx.set_focus(row)
         })?;
         for (name, empty) in emptyings {
             assert_eq!(
@@ -2195,7 +2201,7 @@ mod tests {
         })?;
         let focus = focus_after(&mut harness, list, |list, ctx| list.select(ctx, 1))?;
         assert_eq!(focus, Some(beside), "a list without the focus takes none");
-        focus_after(&mut harness, list, |list, ctx| list.select_first(ctx))?;
+        focus_after(&mut harness, list, |_, ctx| ctx.set_focus(rows[0]))?;
         let focus = focus_after(&mut harness, list, |list, ctx| list.select(ctx, 2))?;
         assert_eq!(focus, Some(rows[2]));
         let focus = focus_after(&mut harness, list, |list, ctx| {
@@ -2218,12 +2224,88 @@ mod tests {
         Ok(())
     }
 
+    /// Append `count` rows to `list`, and return their nodes.
+    fn append_rows(
+        harness: &mut Harness,
+        list: TypedId<List<Row>>,
+        count: usize,
+    ) -> Result<Vec<NodeId>> {
+        let mut rows = Vec::new();
+        focus_after(harness, list, |list, ctx| {
+            for _ in 0..count {
+                rows.push(list.append(ctx, Row::new())?.into());
+            }
+            Ok(())
+        })?;
+        Ok(rows)
+    }
+
+    /// Return the index of the selected row.
+    fn selected(harness: &mut Harness, list: TypedId<List<Row>>) -> Option<usize> {
+        harness.with_widget(list, |list: &mut List<Row>| list.selected_index())
+    }
+
+    /// A move of the selection of a list.
+    type Move = fn(&mut List<Row>, &mut dyn Context) -> Result<()>;
+
+    /// Moves in three rows, each with its name and the index of the row that it
+    /// reaches after the move before it.
+    const MOVES: [(&str, Move, usize); 4] = [
+        ("select_last", |list, ctx| list.select_last(ctx), 2),
+        ("select_by", |list, ctx| list.select_by(ctx, -1), 1),
+        ("select_first", |list, ctx| list.select_first(ctx), 0),
+        ("page", |list, ctx| list.page(ctx, 1), 2),
+    ];
+
+    #[test]
+    fn a_movement_moves_the_focus_only_in_a_list_that_has_it() -> Result<()> {
+        let (mut harness, beside, list) = beside_a_list()?;
+        let rows = append_rows(&mut harness, list, 3)?;
+        for (name, step, index) in MOVES {
+            let focus = focus_after(&mut harness, list, step)?;
+            assert_eq!(focus, Some(beside), "{name} in a list without the focus");
+            assert_eq!(selected(&mut harness, list), Some(index), "{name}");
+        }
+        // A click on a row gives the focus to its list.
+        harness.mouse(mouse::MouseEvent {
+            action: mouse::Action::Down,
+            button: mouse::Button::Left,
+            modifiers: key::Empty,
+            location: PointI32 { x: 0, y: 2 },
+        })?;
+        assert_eq!(focused_row(&harness), Some(rows[1]));
+        for (name, step, index) in MOVES {
+            let focus = focus_after(&mut harness, list, step)?;
+            assert_eq!(focus, Some(rows[index]), "{name} in a list with the focus");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_movement_under_a_modal_moves_the_selection_and_no_focus() -> Result<()> {
+        let (mut harness, _, list) = beside_a_list()?;
+        let rows = append_rows(&mut harness, list, 3)?;
+        let modal = harness.canopy.with_root_context(|ctx| {
+            ctx.set_focus(rows[0])?;
+            let modal: NodeId = ctx.add_child(ctx.node_id(), Row::new())?.into();
+            ctx.set_hidden(modal, true)?;
+            ctx.open_modal(ModalOptions::new(ctx.node_id(), modal, modal))?;
+            Ok(modal)
+        })?;
+        for (name, step, index) in MOVES {
+            let focus = focus_after(&mut harness, list, step)?;
+            assert_eq!(focus, Some(modal), "{name}");
+            assert_eq!(selected(&mut harness, list), Some(index), "{name}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn rows_that_change_under_a_modal_leave_the_focus_to_their_list() -> Result<()> {
         let (mut harness, _, list) = beside_a_list()?;
         focus_after(&mut harness, list, |list, ctx| {
-            list.append(ctx, Row::new())?;
-            list.select_first(ctx)
+            let row = list.append(ctx, Row::new())?;
+            ctx.set_focus(row)
         })?;
         let modal = harness.canopy.with_root_context(|ctx| {
             let modal: NodeId = ctx.add_child(ctx.node_id(), Row::new())?.into();
