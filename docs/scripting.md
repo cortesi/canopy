@@ -594,7 +594,7 @@ script for that owner. The inline widgets register these scripts:
 | `columns.default_bindings()` | Tab and Shift+Tab go to the next and the previous pane |
 | `diff_view.default_bindings()` | `]` and `[` go to the next and the previous change |
 | `table_reader.default_bindings()` | `i` starts or ends the selection of a cell, `L` and `H` move over the columns |
-| `table_view.default_bindings()` | The keys that select, copy, open a cell, and move within a row |
+| `table_view.default_bindings()` | The keys that select, copy, and move within a row, and Enter, which opens a cell if the host acts on cells |
 
 Each script binds under the name of its widget, such as `**/tabs/**/`, so a
 widget that its host mounts under another name does not get the keys. The scripts

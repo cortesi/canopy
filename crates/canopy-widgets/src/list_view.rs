@@ -1586,9 +1586,13 @@ mod tests {
     fn enter_activates_the_selected_row_unless_an_earlier_group_binds_it() -> Result<()> {
         let list_keys = List::<Row, i64>::BINDINGS;
         for host_registers_first in [false, true] {
-            for (groups, keys, entered) in [
-                ([list_keys, KeyedHost::KEYS], &[20][..], 0),
-                ([KeyedHost::KEYS, list_keys], &[], 1),
+            // The order of the groups decides, also for a list without an
+            // activation.
+            for (groups, activates, keys, entered) in [
+                ([list_keys, KeyedHost::KEYS], true, &[20][..], 0),
+                ([KeyedHost::KEYS, list_keys], true, &[], 1),
+                ([list_keys, KeyedHost::KEYS], false, &[], 0),
+                ([KeyedHost::KEYS, list_keys], false, &[], 1),
             ] {
                 let mut harness = Harness::builder(KeyedHost::default())
                     .configure(move |setup| {
@@ -1605,6 +1609,9 @@ mod tests {
                 harness.render()?;
                 let (list, root) = (keyed_list(&harness), harness.root);
                 let row = edit_list(&mut harness, list, |list, ctx| {
+                    if !activates {
+                        list.on_activate = None;
+                    }
                     list.select_key(ctx, &20)?;
                     Ok(list.selected_item().expect("a selected row"))
                 })?;

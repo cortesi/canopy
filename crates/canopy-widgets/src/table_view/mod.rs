@@ -9,7 +9,7 @@ use canopy::{
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
     input::{
-        Event, Intent, NavIntent,
+        Event, Intent, IntentName, IntentSpec, NavIntent,
         key::{Key, KeyCode},
         mouse,
     },
@@ -37,9 +37,10 @@ use crate::{
 /// table wherever it is mounted. The keys that move the cursor as every widget
 /// moves come from `nav.default_bindings()`, except that Home and End here
 /// stay in the row. Escape offers [`CLEAR_INTENT`], which a view with nothing
-/// to clear leaves to the nodes around it. The bindings are ordinary
-/// application records, so an application can rebind or unbind them like any
-/// other.
+/// to clear leaves to the nodes around it. Enter offers
+/// [`TableView::ACTIVATE_INTENT`], which a view without an activation leaves
+/// to them too. The bindings are ordinary application records, so an
+/// application can rebind or unbind them like any other.
 const DEFAULT_BINDINGS: &str = r#"
 local cells = command.table_view
 
@@ -69,11 +70,14 @@ canopy.keymap({
     { key = "v", description = "Select column", action = cells.select_column() },
     { key = "ctrl-a", description = "Select all", action = cells.select_all() },
     { key = "Escape", description = "Clear selection", action = "canopy.clear" },
-    { key = "Enter", description = "Open cell", action = cells.activate() },
+    { key = "Enter", description = "Open cell", action = "table_view.activate" },
     { key = { "y", "ctrl-c" }, description = "Copy", action = cells.copy_current() },
     { key = "Y", description = "Copy rows", action = cells.copy_rows(false) },
 })
 "#;
+
+/// Name of [`TableView::ACTIVATE_INTENT`].
+const ACTIVATE: IntentName = IntentName::new("table_view.activate");
 
 /// Scrollbar targets and their shell-local tracks.
 type Tracks = Vec<(NodeId, Rect)>;
@@ -189,7 +193,8 @@ impl Widget for TableBody {
 /// prompt then takes every key but the Ctrl and Alt chords.
 ///
 /// A host that acts on a cell sets [`TableView::with_on_activate`]. Enter in
-/// those bindings runs [`TableView::activate`].
+/// those bindings then activates the cell under the cursor. Without an
+/// activation, the view declines it, so a binding of the host gets the key.
 pub struct TableView {
     /// Current atomic data and geometry publication.
     table: Arc<PreparedTable>,
@@ -219,6 +224,14 @@ pub struct TableView {
 
 #[derive_commands]
 impl TableView {
+    /// Intent that activates the cell under the cursor, as
+    /// [`TableView::activate`] does.
+    ///
+    /// Only a view with an activation accepts it. An activation that cannot run
+    /// now, because its command is disabled or the view has no cells, keeps the
+    /// key and does nothing.
+    pub const ACTIVATE_INTENT: Intent = Intent::Named(ACTIVATE);
+
     /// Construct a view around one atomic prepared publication.
     pub fn new(table: Arc<PreparedTable>, options: TableViewOptions) -> Self {
         let cursor = initial_cursor(table.data());
@@ -827,6 +840,10 @@ impl Register for TableView {
         setup.widget_styles(style_rules);
         setup.add_commands::<Self>()?;
         register_clear_intent(setup)?;
+        setup.register_intent(IntentSpec::new(
+            ACTIVATE,
+            "Activate the cell under the cursor of a table with an activation",
+        )?)?;
         setup.register_default_bindings("table_view", DEFAULT_BINDINGS)
     }
 }
@@ -954,17 +971,27 @@ impl Widget for TableView {
         }
         Ok(())
     }
-    /// The navigation intents move the cursor, and [`CLEAR_INTENT`] clears
-    /// the selection when there is one. All stay dormant while the coordinate
-    /// prompt reads the keys.
+    /// The navigation intents move the cursor, [`CLEAR_INTENT`] clears the
+    /// selection when there is one, and [`TableView::ACTIVATE_INTENT`]
+    /// activates a cell when the host takes it. All stay dormant while the
+    /// coordinate prompt reads the keys.
     fn accepts_intent(&self, intent: Intent, _ctx: &dyn ViewContext) -> bool {
         self.options.interactive
             && self.prompt.is_none()
-            && (intent.nav().is_some() || (intent == CLEAR_INTENT && self.clears()))
+            && (intent.nav().is_some()
+                || (intent == CLEAR_INTENT && self.clears())
+                || (intent == Self::ACTIVATE_INTENT && self.on_activate.is_some()))
     }
     fn on_intent(&mut self, intent: Intent, ctx: &mut dyn Context) -> Result<()> {
         if intent == CLEAR_INTENT {
             self.clear_selection(ctx)?;
+        }
+        // An activation that the host refuses now does nothing, as a disabled
+        // button does.
+        if intent == Self::ACTIVATE_INTENT
+            && matches!(self.activate_status(ctx)?, CommandStatus::Enabled)
+        {
+            self.activate(ctx)?;
         }
         let Some(nav) = intent.nav() else {
             return Ok(());

@@ -462,11 +462,13 @@ the same click again.
 
 `TableView` posts a `CellKey`, the keys of the row and the column of the cell
 under the cursor, to `on_activate` when `TableView::activate` runs. Enter in
-`table_view.default_bindings()` runs it. The host's command runs in the same
-dispatch, so the table still shows the revision that the user acted on. A host
-does nothing for a cell that is gone. The command `activate` is disabled while
-the table has no cells, while no callback is set, and while the host's command
-is disabled.
+`table_view.default_bindings()` offers `TableView::ACTIVATE_INTENT`, which does
+the same. The host's command runs in the same dispatch, so the table still shows
+the revision that the user acted on. A host does nothing for a cell that is gone.
+The command `activate` is disabled while the table has no cells, while no
+callback is set, and while the host's command is disabled. A table without a
+callback declines the intent, so Enter reaches the bindings of the host. In the
+other two cases Enter stays with the table and does nothing.
 
 `Dropdown` shows its choice on one line, and its items in a popup. `open` or a
 click opens the popup, which is a modal in the overlay layer, anchored to the
@@ -1037,7 +1039,10 @@ their lists, so a widget can join the groups of its host with its own.
 A widget that runs inside modals ships a framework group from its `Register`
 impl: `Confirm::BINDINGS`, `Answers::BINDINGS`, `Picker::BINDINGS`, and
 `List::BINDINGS`. A host admits its own group plus the groups of the widgets
-inside the modal, so it never re-declares their keys.
+inside the modal, so it never re-declares their keys. The groups apply in the
+order that the host gives them. The Enter of `List::BINDINGS` and
+`Picker::BINDINGS` runs a command, so it takes the key also when the widget has
+no callback. A host with an Enter of its own puts its group first.
 `Setup::keys(group, path)` starts such a group as a `KeyTable`, a chain of `key`
 and `mouse` entries that `bind` installs together or not at all. `nav(item)` adds
 the shared keys of a list: the arrows, `j` and `k`, the page keys and Space, Home
@@ -1054,10 +1059,10 @@ that are its own, and `nav.default_bindings()` binds the shared navigation keys
 for all of them. A command keeps its key also when it is disabled or has nothing
 to do, so the scripts of Dropdown and TableReader leave out Escape, which the
 host then gets. The script of TableView binds Escape to `CLEAR_INTENT`, which a
-table with nothing to clear declines. Its Enter runs `activate` and stays with
-the table, also when no callback is set. The keys of the answers of an `Answers`
-row depend on their labels, so the row accepts them itself rather than as
-bindings, and help does not list them. The keys of `Answers::BINDINGS` and
+table with nothing to clear declines, and Enter to `TableView::ACTIVATE_INTENT`,
+which a table without a callback declines. The keys of the answers of an
+`Answers` row depend on their labels, so the row accepts them itself rather than
+as bindings, and help does not list them. The keys of `Answers::BINDINGS` and
 `Confirm::BINDINGS` bind on the row and on the dialog, and not on the buttons,
 which are first on the route. The row thus gets the key of an answer first, also
 when the user moved another key onto it.

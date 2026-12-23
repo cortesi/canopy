@@ -4646,10 +4646,164 @@ impl !Sync for TableReader {}
 /// prompt then takes every key but the Ctrl and Alt chords.
 ///
 /// A host that acts on a cell sets [`TableView::with_on_activate`]. Enter in
-/// those bindings runs [`TableView::activate`].
+/// those bindings then activates the cell under the cursor. Without an
+/// activation, the view declines it, so a binding of the host gets the key.
 pub struct TableView {/* private fields */}
 
 impl TableView {
+    /// Build a positional call with typed user arguments.
+    pub fn call_activate() -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_clear_selection() -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_coordinate_prompt() -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_copy_all() -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_copy_cell() -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_copy_current() -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_copy_rows(include_header: bool) -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_copy_selection(include_header: bool) -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_cursor_position() -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_goto(row: usize, column: usize) -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_move_cursor(rows: i32, columns: i32, extend: bool) -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_next_cell(delta: i32) -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_page(delta: i32, extend: bool) -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_select_all() -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_select_column() -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
+    pub fn call_select_row() -> CommandCall;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_activate(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_clear_selection(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_coordinate_prompt(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_copy_all(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_copy_cell(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_copy_current(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_copy_rows(ctx: &dyn ViewContext) -> Callback<bool>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_copy_selection(ctx: &dyn ViewContext) -> Callback<bool>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_cursor_position(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_goto(ctx: &dyn ViewContext, row: usize) -> Callback<usize>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_move_cursor(ctx: &dyn ViewContext, rows: i32, columns: i32) -> Callback<bool>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_next_cell(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_page(ctx: &dyn ViewContext, delta: i32) -> Callback<bool>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_all(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_column(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_select_row(ctx: &dyn ViewContext) -> Callback<()>;
+
+    /// Return the command spec for this command.
+    pub fn spec_activate() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_clear_selection() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_coordinate_prompt() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_copy_all() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_copy_cell() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_copy_current() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_copy_rows() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_copy_selection() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_cursor_position() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_goto() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_move_cursor() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_next_cell() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_page() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_select_all() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_select_column() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_select_row() -> &'static CommandSpec;
+}
+
+impl TableView {
+    /// Intent that activates the cell under the cursor, as
+    /// [`TableView::activate`] does.
+    ///
+    /// Only a view with an activation accepts it. An activation that cannot run
+    /// now, because its command is disabled or the view has no cells, keeps the
+    /// key and does nothing.
+    pub const ACTIVATE_INTENT: Intent = _;
     /// Activate the cell under the cursor: post its keys to the host of the
     /// table.
     pub fn activate(&mut self, ctx: &mut dyn Context) -> canopy::error::Result<()>;
@@ -4796,152 +4950,6 @@ impl TableView {
     /// another in that dispatch. The host does nothing for a cell that is gone.
     #[must_use]
     pub fn with_on_activate(self, callback: Callback<CellKey>) -> Self;
-}
-
-impl TableView {
-    /// Build a positional call with typed user arguments.
-    pub fn call_activate() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_clear_selection() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_coordinate_prompt() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_copy_all() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_copy_cell() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_copy_current() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_copy_rows(include_header: bool) -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_copy_selection(include_header: bool) -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_cursor_position() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_goto(row: usize, column: usize) -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_move_cursor(rows: i32, columns: i32, extend: bool) -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_next_cell(delta: i32) -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_page(delta: i32, extend: bool) -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_select_all() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_select_column() -> CommandCall;
-
-    /// Build a positional call with typed user arguments.
-    pub fn call_select_row() -> CommandCall;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_activate(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_clear_selection(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_coordinate_prompt(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_copy_all(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_copy_cell(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_copy_current(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_copy_rows(ctx: &dyn ViewContext) -> Callback<bool>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_copy_selection(ctx: &dyn ViewContext) -> Callback<bool>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_cursor_position(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_goto(ctx: &dyn ViewContext, row: usize) -> Callback<usize>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_move_cursor(ctx: &dyn ViewContext, rows: i32, columns: i32) -> Callback<bool>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_next_cell(ctx: &dyn ViewContext) -> Callback<i32>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_page(ctx: &dyn ViewContext, delta: i32) -> Callback<bool>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_select_all(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_select_column(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Build a callback on the node of `ctx`. The event gives the last user argument.
-    pub fn callback_select_row(ctx: &dyn ViewContext) -> Callback<()>;
-
-    /// Return the command spec for this command.
-    pub fn spec_activate() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_clear_selection() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_coordinate_prompt() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_copy_all() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_copy_cell() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_copy_current() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_copy_rows() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_copy_selection() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_cursor_position() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_goto() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_move_cursor() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_next_cell() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_page() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_select_all() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_select_column() -> &'static CommandSpec;
-
-    /// Return the command spec for this command.
-    pub fn spec_select_row() -> &'static CommandSpec;
 }
 
 impl CommandNode for TableView {}

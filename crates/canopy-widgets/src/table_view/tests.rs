@@ -376,6 +376,35 @@ fn the_status_of_an_activation_is_that_of_the_host() -> Result<()> {
     })
 }
 #[test]
+fn enter_belongs_to_the_host_of_a_table_without_an_activation() -> Result<()> {
+    const HOST: &str = r#"canopy.bind({ key = "Enter", description = "Last", action = command.table_view.goto(4, 1) })"#;
+    let mut h = bound(TableView::new(table("d", 1, 4), Default::default()))
+        .script("host-keys", HOST)
+        .size(25, 7)
+        .build()?;
+    h.key(KeyCode::Enter)?;
+    assert_eq!(state(&mut h)?.0, (3, 0), "the host's key runs");
+
+    let mut h = cell_host(4)
+        .script("table-keys", KEYS)
+        .script("host-keys", HOST)
+        .build()?;
+    h.key(KeyCode::Enter)?;
+    assert_eq!(opened(&mut h), [cell("r0", "a")]);
+    // An activation that cannot run now keeps the key, and says nothing.
+    h.with_root_widget(|host: &mut CellHost| host.refuse = true);
+    h.key(KeyCode::Enter)?;
+    h.with_root_widget(|host: &mut CellHost| host.refuse = false);
+    h.with_unique(|v: &mut TableView, c| {
+        assert_eq!(v.cursor_index(), Some((0, 0)), "no key reached the host");
+        v.publish(c, table("d", 2, 0))
+    })?;
+    h.key(KeyCode::Enter)?;
+    assert_eq!(opened(&mut h).len(), 1);
+    assert_eq!(h.canopy.notices(), []);
+    Ok(())
+}
+#[test]
 fn a_copy_over_the_limit_fails_and_copies_nothing() -> Result<()> {
     let mut h = Harness::builder(TableView::new(
         table("d", 7, 2),
