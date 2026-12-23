@@ -330,6 +330,17 @@ impl Core {
         Ok(())
     }
 
+    /// Let the focused node pass the focus on when it takes none itself, now
+    /// or when the callbacks that hold widgets return. The node may be one of
+    /// these widgets, which cannot answer before.
+    pub(super) fn pass_focus_on(&mut self) -> Result<()> {
+        if self.callback_depth == 0 {
+            return self.repair_focus(None, false).map(drop);
+        }
+        self.deferred_focus_repair = Some(DeferredFocusRepair::Check);
+        Ok(())
+    }
+
     /// Record a focus repair until mutable callbacks return their widget
     /// cells.
     ///

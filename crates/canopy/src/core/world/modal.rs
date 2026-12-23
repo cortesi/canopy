@@ -557,10 +557,13 @@ impl Core {
     }
 
     /// Focus an attached node now, or make it the node that takes the focus
-    /// when the scope that refuses it closes.
+    /// when the scope that refuses it closes. A node that takes no focus
+    /// itself passes it on at once, or when the callbacks that hold widgets
+    /// return, so that the next key finds its reader.
     pub(crate) fn focus_when_admitted(&mut self, node: NodeId) -> Result<()> {
         let Some(index) = self.refusing_scope(node) else {
-            return self.set_focus(node).map(drop);
+            self.set_focus(node)?;
+            return self.pass_focus_on();
         };
         let ancestry = self.focus_ancestry(Some(node))?;
         self.modals.scopes[index].focus_ancestry = ancestry;

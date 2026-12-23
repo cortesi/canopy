@@ -762,11 +762,12 @@ impl dyn Context + '_ {
     ///
     /// While a modal refuses the node, this replaces the node that takes the
     /// focus when that modal closes. A later call replaces an earlier one.
-    /// `node` may be a composite: its
-    /// [`Widget::focus_target`](crate::Widget::focus_target) is asked when the
-    /// modal closes, so it answers for the state of that moment. When the node
-    /// has left the tree, or nothing in it takes focus, its nearest ancestor
-    /// that can takes its place.
+    /// `node` may be a composite, which passes the focus to its
+    /// [`Widget::focus_target`](crate::Widget::focus_target) before the next
+    /// input. Under a modal it is asked when the modal closes, so it answers
+    /// for the state of that moment. When the node has left the tree by then,
+    /// or nothing in it takes focus, its nearest ancestor that can takes its
+    /// place.
     ///
     /// The close may be queued already. A dispatch that fails drops its queued
     /// close but keeps the new target, so call this after what can fail. Fails

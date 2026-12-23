@@ -1384,6 +1384,23 @@ fn a_modal_that_opens_on_a_composite_focuses_the_child_that_takes_the_keys() -> 
 }
 
 #[test]
+fn a_composite_passes_an_admitted_focus_on_before_the_next_layout() -> Result<()> {
+    for inside in [false, true] {
+        let (mut core, container, [_, second], target) = container_of_two()?;
+        target.set(Some(second));
+        let root = core.root;
+        if inside {
+            // The callback holds the composite, so it answers once it ends.
+            core.with_widget_ctx(container, |_, ctx| ctx.focus_when_admitted(ctx.node_id()))??;
+        } else {
+            CoreContext::new(&mut core, root).focus_when_admitted(container)?;
+        }
+        assert_eq!(core.focus, Some(second), "inside a callback: {inside}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_composite_that_removes_a_modal_itself_still_names_its_child() -> Result<()> {
     let (mut core, container, [first, second], target) = container_of_two()?;
     let token = modal_over_container(&mut core, first)?;
