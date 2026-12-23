@@ -3443,6 +3443,8 @@ impl<T> CommandNode for PickerList<T> where T: 'static + ItemLabel {}
 
 impl<T> Widget for PickerList<T> where T: 'static + ItemLabel {}
 
+impl !Sync for PickerList {}
+
 /// The text of a filter, with the words it matches. A host whose list needs
 /// a layout of its own filters it as [`Picker`] does, through
 /// [`PickerFilter`].
@@ -6796,8 +6798,8 @@ pub mod rows {
     //! - `reveal_anchor` returns [`Rows::anchor`]. Without it, a move of the cursor
     //!   does not scroll the view.
     //! - `on_mount` observes the layout of the widget's own node, and `poll` calls
-    //!   [`Rows::keep_in_view`]. Without it, a view that gets shorter can lose the
-    //!   selection.
+    //!   [`Rows::keep_in_view`]. Without it, a view that gets shorter or narrower
+    //!   can lose the selection.
     //! - `accept_focus` returns `true`, so that the keys reach the widget.
     //! - `accepts_intent` returns [`Rows::accepts`] for a navigation intent, and
     //!   `on_intent` passes the intent to [`Rows::navigate`].
@@ -6876,15 +6878,18 @@ pub mod rows {
         /// Return whether no row can be selected. Headings alone are empty.
         pub const fn is_empty(&self) -> bool;
 
-        /// Keep the selection in view when the height of the view changed.
+        /// Keep the selection in view when the size of the view changed.
         ///
         /// A widget calls `Context::observe_layout` with its own node when it
-        /// mounts, and this from each poll. A selection that showed at the old
-        /// height shows at the new one, by the least scroll. A selection that the
-        /// user scrolled away from stays away. The first height shows the
-        /// selection, and so does one after a view that was hidden or had no
-        /// lines, because such a view keeps no scroll.
-        pub fn keep_in_view(&mut self, ctx: &mut dyn Context);
+        /// mounts, and this from each poll. If the selection was in view when
+        /// [`Rows::visible`] last drew the rows, it shows again, by the least
+        /// scroll. That holds too when a new width gave the rows other heights. A
+        /// selection that the user scrolled away from stays away.
+        ///
+        /// Rows that are not drawn yet show their selection, and so do the rows of
+        /// a view that was hidden or had no cells, because such a view keeps no
+        /// scroll.
+        pub fn keep_in_view(&self, ctx: &mut dyn Context);
 
         /// Return the number of rows, headings included.
         pub const fn len(&self) -> usize;
@@ -6977,6 +6982,9 @@ pub mod rows {
         ///
         /// The first is found by binary search, so the cost is that of the rows in
         /// view. A view without cells shows no row.
+        ///
+        /// [`Rows::keep_in_view`] takes the last `view` for what the user saw, so
+        /// call this only to draw.
         pub fn visible(&self, view: &View) -> impl Iterator<Item = VisibleRow>;
 
         /// Return the list with `gap` blank lines between two rows, which the next
@@ -6984,6 +6992,8 @@ pub mod rows {
         #[must_use]
         pub const fn with_gap(self, gap: u32) -> Self;
     }
+
+    impl !Sync for Rows {}
 
     /// A row in view.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]

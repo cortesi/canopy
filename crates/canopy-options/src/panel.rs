@@ -1557,7 +1557,7 @@ impl Widget for PanelBody {
 
     fn poll(&mut self, context: &mut dyn Context) -> Result<Option<Duration>> {
         self.sync();
-        self.level_mut().rows.keep_in_view(context);
+        self.level().rows.keep_in_view(context);
         Ok(None)
     }
 

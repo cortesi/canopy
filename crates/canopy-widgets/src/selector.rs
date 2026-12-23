@@ -546,6 +546,26 @@ mod tests {
     }
 
     #[test]
+    fn new_items_stay_where_the_user_scrolled() -> Result<()> {
+        let items = || (0..9).map(|item| format!("item {item}")).collect();
+        let mut harness = Harness::builder(Selector::<String>::new(items()))
+            .size(12, 6)
+            .build()?;
+        harness.render()?;
+        harness.with_root_widget_context(|selector: &mut Selector<String>, ctx| {
+            selector.set_items(items(), None);
+            ctx.scroll(ScrollOp::Bottom);
+            Ok(())
+        })?;
+        harness.render()?;
+        assert!(harness.tbuf().contains_text("item 8"));
+        harness.canopy.set_screen_size(Size::new(12, 3))?;
+        harness.render()?;
+        assert!(!harness.tbuf().contains_text("item 0"));
+        Ok(())
+    }
+
+    #[test]
     fn content_width_measures_the_choice_glyphs() {
         let items = || vec!["ab".to_string(), "abcd".to_string()];
         assert_eq!(Selector::new(items()).content_size(), Size::new(8, 2));

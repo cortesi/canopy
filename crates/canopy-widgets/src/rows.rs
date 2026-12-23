@@ -19,8 +19,8 @@
 //! - `reveal_anchor` returns [`Rows::anchor`]. Without it, a move of the cursor
 //!   does not scroll the view.
 //! - `on_mount` observes the layout of the widget's own node, and `poll` calls
-//!   [`Rows::keep_in_view`]. Without it, a view that gets shorter can lose the
-//!   selection.
+//!   [`Rows::keep_in_view`]. Without it, a view that gets shorter or narrower
+//!   can lose the selection.
 //! - `accept_focus` returns `true`, so that the keys reach the widget.
 //! - `accepts_intent` returns [`Rows::accepts`] for a navigation intent, and
 //!   `on_intent` passes the intent to [`Rows::navigate`].
@@ -33,7 +33,9 @@
 //! When the data changes, the widget gives a [`Row`] for each item to
 //! [`Rows::set`], usually with an owned key such as the item's name.
 
-use std::{borrow::Borrow, cmp::Ordering, collections::HashMap, hash::Hash, mem, ops::Range};
+use std::{
+    borrow::Borrow, cell::Cell, cmp::Ordering, collections::HashMap, hash::Hash, mem, ops::Range,
+};
 
 use canopy::{
     Context,
@@ -101,6 +103,15 @@ pub struct VisibleRow {
     pub selected: bool,
 }
 
+/// What the user last saw of the rows.
+#[derive(Clone, Copy, Debug)]
+struct Drawn {
+    /// Size of the view.
+    size: Size,
+    /// Whether some line of the selection was in view.
+    selection: bool,
+}
+
 /// The cursor, the lines, and the scroll of rows with stable keys.
 ///
 /// A row is named by its key, or by its index among all rows, headings
@@ -126,9 +137,9 @@ pub struct Rows<K> {
     gap: u32,
     /// The selected row, which has a key.
     selected: Option<usize>,
-    /// Lines of the view when [`Rows::keep_in_view`] last saw it, or `None`
-    /// before that and while the view has none.
-    view_height: Option<u32>,
+    /// What [`Rows::visible`] last drew, or `None` before that and while the
+    /// view has no cells.
+    drawn: Cell<Option<Drawn>>,
 }
 
 impl<K> Default for Rows<K> {
@@ -146,7 +157,7 @@ impl<K> Rows<K> {
             lines: Vec::new(),
             gap: 0,
             selected: None,
-            view_height: None,
+            drawn: Cell::new(None),
         }
     }
 
@@ -378,30 +389,25 @@ impl<K> Rows<K> {
         ctx.reveal_anchor(RevealAlign::Nearest);
     }
 
-    /// Keep the selection in view when the height of the view changed.
+    /// Keep the selection in view when the size of the view changed.
     ///
     /// A widget calls `Context::observe_layout` with its own node when it
-    /// mounts, and this from each poll. A selection that showed at the old
-    /// height shows at the new one, by the least scroll. A selection that the
-    /// user scrolled away from stays away. The first height shows the
-    /// selection, and so does one after a view that was hidden or had no
-    /// lines, because such a view keeps no scroll.
-    pub fn keep_in_view(&mut self, ctx: &mut dyn Context) {
-        let view = ctx.view();
-        let height = Some(view.content_size().h).filter(|&height| height > 0);
-        let before = mem::replace(&mut self.view_height, height);
-        if height.is_none() || height == before {
+    /// mounts, and this from each poll. If the selection was in view when
+    /// [`Rows::visible`] last drew the rows, it shows again, by the least
+    /// scroll. That holds too when a new width gave the rows other heights. A
+    /// selection that the user scrolled away from stays away.
+    ///
+    /// Rows that are not drawn yet show their selection, and so do the rows of
+    /// a view that was hidden or had no cells, because such a view keeps no
+    /// scroll.
+    pub fn keep_in_view(&self, ctx: &mut dyn Context) {
+        let area = ctx.view().view_rect_local();
+        if area.is_empty() {
+            self.drawn.set(None);
             return;
         }
-        // A view that gets shorter keeps its top line. One that gets taller
-        // moves up at most as far as it grows, so it loses no row.
-        let showed = before.is_none_or(|before| {
-            let top = view.scroll.y;
-            self.selected
-                .and_then(|row| self.lines(row))
-                .is_some_and(|lines| lines.end > top && lines.start < top.saturating_add(before))
-        });
-        if showed {
+        let lost = |drawn: Drawn| drawn.selection && drawn.size != area.size();
+        if self.drawn.get().is_none_or(lost) {
             self.reveal(ctx);
         }
     }
@@ -434,10 +440,22 @@ impl<K> Rows<K> {
     ///
     /// The first is found by binary search, so the cost is that of the rows in
     /// view. A view without cells shows no row.
+    ///
+    /// [`Rows::keep_in_view`] takes the last `view` for what the user saw, so
+    /// call this only to draw.
     pub fn visible(&self, view: &View) -> impl Iterator<Item = VisibleRow> + use<'_, K> {
         let area = view.view_rect_local();
         let top = view.scroll.y;
         let bottom = top.saturating_add(area.h);
+        self.drawn.set((!area.is_empty()).then(|| {
+            Drawn {
+                size: area.size(),
+                selection: self
+                    .selected
+                    .and_then(|row| self.lines(row))
+                    .is_some_and(|lines| lines.end > top && lines.start < bottom),
+            }
+        }));
         let first = if area.is_empty() {
             self.len()
         } else {
@@ -502,7 +520,7 @@ pub(crate) fn is_primary_click(event: mouse::MouseEvent) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{cell::RefCell, time::Duration};
 
     use canopy::{
         CanopyBuilder, EventOutcome, ViewContext, Widget,
@@ -1027,6 +1045,112 @@ mod tests {
         assert_eq!(first_column(&harness), "def");
         resize(&mut harness, 2)?;
         assert_eq!(first_column(&harness), "de");
+        Ok(())
+    }
+
+    #[test]
+    fn rows_that_open_anew_stay_where_the_user_scrolled() -> Result<()> {
+        let keys = ["a", "b", "c", "d", "e", "f"];
+        let mut harness = show(list(0, named(&keys)), 4)?;
+        with_rows(&mut harness, |rows, _| *rows = list(0, named(&keys)))?;
+        assert_eq!(first_column(&harness), "abcd");
+        harness.with_root_widget_context(|_: &mut Names, ctx| {
+            ctx.scroll(ScrollOp::Bottom);
+            Ok(())
+        })?;
+        harness.render()?;
+        assert_eq!(first_column(&harness), "cdef");
+        resize(&mut harness, 3)?;
+        assert_eq!(first_column(&harness), "cde");
+        Ok(())
+    }
+
+    /// A list that wraps: in a view of fewer than ten columns, each row has two
+    /// lines.
+    struct Wrapped {
+        /// The keys of the rows.
+        keys: Vec<&'static str>,
+        /// The rows, as the last layout wrapped them.
+        rows: RefCell<Rows<&'static str>>,
+    }
+
+    impl Widget for Wrapped {
+        fn layout(&self) -> Layout {
+            Layout::fill()
+        }
+
+        fn canvas(&self, view: Size, _ctx: &CanvasContext) -> Size {
+            let height = if view.w < 10 { 2 } else { 1 };
+            let mut rows = self.rows.borrow_mut();
+            rows.set(
+                self.keys
+                    .iter()
+                    .map(|key| Row::new(*key).with_height(height)),
+            );
+            Size::new(view.w, rows.height())
+        }
+
+        fn reveal_anchor(&self, content: Size) -> Option<Rect> {
+            self.rows.borrow().anchor(content)
+        }
+
+        fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
+            ctx.observe_layout(ctx.node_id())
+        }
+
+        fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {
+            self.rows.borrow().keep_in_view(ctx);
+            Ok(None)
+        }
+
+        fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
+            render.fill(roles::TEXT, ctx.view().outer_rect_local(), ' ')?;
+            let rows = self.rows.borrow();
+            for visible in rows.visible(&ctx.view()) {
+                if visible.skip == 0 {
+                    render.text(roles::TEXT, visible.area.line(0), self.keys[visible.row])?;
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_view_of_a_new_width_keeps_the_selection_that_it_showed() -> Result<()> {
+        // The height stays, falls, and rises as the rows wrap and unwrap.
+        for (narrow, wide) in [(4, 4), (3, 4), (5, 4)] {
+            for (selected, scrolls) in [("d", false), ("a", true)] {
+                let keys = vec!["a", "b", "c", "d", "e", "f"];
+                let mut rows = Rows::new();
+                rows.set(keys.iter().copied().map(Row::new));
+                assert!(rows.select(selected));
+                let mut harness = Harness::builder(Wrapped {
+                    keys,
+                    rows: RefCell::new(rows),
+                })
+                .size(12, wide)
+                .build()?;
+                harness.render()?;
+                assert!(harness.screen().contains(selected));
+                if scrolls {
+                    harness.with_root_widget_context(|_: &mut Wrapped, ctx| {
+                        ctx.scroll(ScrollOp::Bottom);
+                        Ok(())
+                    })?;
+                    harness.render()?;
+                }
+                for (w, h) in [(6, narrow), (12, wide), (6, narrow)] {
+                    harness.canopy.set_screen_size(Size::new(w, h))?;
+                    harness.render()?;
+                    assert_eq!(
+                        harness.screen().contains(selected),
+                        !scrolls,
+                        "`{selected}` in {w} by {h}: {}",
+                        harness.screen()
+                    );
+                }
+            }
+        }
         Ok(())
     }
 

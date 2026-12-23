@@ -716,6 +716,7 @@ mod tests {
         error::{Error, Result},
         geom::Size,
         input::{ModalSession, Opened, key::Key},
+        layout::ScrollOp,
         runtime::WidgetSemantics,
         testing::harness::Harness,
     };
@@ -1136,6 +1137,27 @@ mod tests {
         assert!(harness.tbuf().contains_text("a note"));
         let (top, height) = shown_rows(&harness, list);
         assert_eq!(top + height, 27, "the view ends at the last row");
+        Ok(())
+    }
+
+    #[test]
+    fn new_rows_of_an_open_menu_stay_where_the_user_scrolled() -> Result<()> {
+        let keys: Vec<char> = ('a'..='z').collect();
+        let (mut harness, list) = hosting_keys(&keys)?;
+        harness.with_widget(list, |list: &mut MenuList| {
+            let rows = (0..27).map(|row| MenuRow::new(None, format!("row {row}")));
+            list.set_rows("Pick".into(), rows.collect());
+        });
+        harness.render()?;
+        harness.with_root_widget_context(|_: &mut MenuHost, ctx| {
+            ctx.scroll_node(list, ScrollOp::Bottom).map(drop)
+        })?;
+        harness.render()?;
+        let (top, _) = shown_rows(&harness, list);
+        assert!(top > 0, "the menu scrolls");
+        harness.canopy.set_screen_size(Size::new(40, 8))?;
+        harness.render()?;
+        assert_eq!(shown_rows(&harness, list).0, top);
         Ok(())
     }
 

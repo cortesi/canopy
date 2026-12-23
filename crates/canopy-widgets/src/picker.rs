@@ -3108,6 +3108,26 @@ mod tests {
     }
 
     #[test]
+    fn new_items_stay_where_the_user_scrolled() -> Result<()> {
+        let items: Vec<String> = (0..40).map(|row| format!("entry-{row:02}")).collect();
+        let borrowed: Vec<&str> = items.iter().map(String::as_str).collect();
+        let mut harness = picker(&borrowed, 40, 20)?;
+        harness.with_root_widget_context(|picker: &mut Picker<String>, context| {
+            picker.set_items(context, "Bookmarks", "<no bookmarks>", items.clone())
+        })?;
+        harness.render()?;
+        on_list(&mut harness, |_, context| {
+            context.scroll(ScrollOp::Bottom);
+            Ok(())
+        })?;
+        assert!(harness.tbuf().contains_text("entry-39"));
+        harness.canopy.set_screen_size(Size::new(40, 10))?;
+        harness.render()?;
+        assert!(!harness.tbuf().contains_text("entry-00"));
+        Ok(())
+    }
+
+    #[test]
     fn a_short_list_makes_a_small_dialog_and_a_long_one_fills_the_view() -> Result<()> {
         let height = |harness: &Harness| {
             harness

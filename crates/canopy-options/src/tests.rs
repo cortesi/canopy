@@ -1198,6 +1198,30 @@ fn a_panel_that_gets_shorter_shows_its_selection() {
 }
 
 #[test]
+fn a_level_that_the_user_scrolled_stays_there_when_the_panel_gets_shorter() {
+    let store: Store<Root> = Store::default();
+    // Two of the three rows of the group show, at the height that the top
+    // level had too.
+    let mut harness = open_harness(&store, 6);
+    harness.script("options.open()").unwrap();
+    keys(&mut harness, &["i"]);
+    let text = screen(&mut harness);
+    assert!(text.contains("hidden files"), "{text}");
+    wheel_down(&mut harness, 3);
+    let text = screen(&mut harness);
+    assert!(
+        text.contains("metadata") && !text.contains("hidden files"),
+        "{text}"
+    );
+    harness
+        .canopy
+        .set_screen_size(Size::new(80, 5))
+        .expect("the screen takes a size");
+    let text = screen(&mut harness);
+    assert!(!text.contains("hidden files"), "{text}");
+}
+
+#[test]
 fn a_list_that_changes_length_shows_its_selection() {
     let store: Store<Root> = Store::default();
     let mut harness = long_list(&store, 8);
