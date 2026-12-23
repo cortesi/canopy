@@ -5331,8 +5331,9 @@ pub fn is_svg_path(path: &Path) -> bool;
 /// focus is within it.
 pub fn pane_has_keys(ctx: &dyn ViewContext, node: impl Into<NodeId>, keys: &PaneKeys) -> bool;
 
-/// Return `text` as a field of one line takes it from a paste: each line break
-/// is one space, a tab stays, and other control characters drop out.
+/// Return `text` as a field of one line takes it from a paste: the line breaks
+/// at its end drop out, each other line break is one space, a tab stays, and
+/// other control characters drop out.
 ///
 /// A widget that reads the keys of a field of its own gives the text of an
 /// [`Event::Paste`] this form, so that it takes a paste as [`Input`] does.
