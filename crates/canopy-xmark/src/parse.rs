@@ -2821,8 +2821,11 @@ impl<'input> ParserInner<'input> {
     /// Read the wikilinks below `parent` as Obsidian does: an unlabelled
     /// link shows Obsidian's label, and a wikilink image is an embed.
     fn read_wikilinks(&mut self, parent: TreeIndex) {
-        let mut cur = self.tree[parent].child;
-        while let Some(ix) = cur {
+        // The nodes still to read, the next one last. A stack, as text can
+        // nest its emphasis to any depth.
+        let mut rest: Vec<TreeIndex> = self.tree[parent].child.into_iter().collect();
+        while let Some(ix) = rest.pop() {
+            rest.extend(self.tree[ix].next);
             match self.tree[ix].item.body {
                 ItemBody::Link(link) => {
                     let (link_type, ref target, ..) = self.allocs[link];
@@ -2836,7 +2839,7 @@ impl<'input> ParserInner<'input> {
                     if let LinkType::WikiLink { has_pothole } = link_type {
                         let target = target.clone();
                         let mut label = String::new();
-                        self.inline_text(self.tree[ix].child, &mut label);
+                        self.inline_text(ix, &mut label);
                         let size = has_pothole.then(|| embed_size(&label)).flatten();
                         let embed = self.allocs.allocate_embed(Embed {
                             kind: EmbedKind::of(&target),
@@ -2851,10 +2854,8 @@ impl<'input> ParserInner<'input> {
                         }
                     }
                 }
-                _ if self.tree[ix].child.is_some() => self.read_wikilinks(ix),
-                _ => {}
+                _ => rest.extend(self.tree[ix].child),
             }
-            cur = self.tree[ix].next;
         }
     }
 
@@ -2873,8 +2874,9 @@ impl<'input> ParserInner<'input> {
     /// Link the bare URLs in the text below `parent`, outside links and
     /// images.
     fn link_bare_urls(&mut self, parent: TreeIndex) {
-        let mut cur = self.tree[parent].child;
-        while let Some(ix) = cur {
+        // The nodes still to read, the next one last.
+        let mut rest: Vec<TreeIndex> = self.tree[parent].child.into_iter().collect();
+        while let Some(ix) = rest.pop() {
             match self.tree[ix].item.body {
                 ItemBody::Text { backslash_escaped } => {
                     // The run of text items that join in the source.
@@ -2896,16 +2898,14 @@ impl<'input> ParserInner<'input> {
                     if !links.is_empty() {
                         self.splice_links(ix, start..end, &links, backslash_escaped, after);
                     }
-                    cur = after;
+                    rest.extend(after);
                 }
                 ItemBody::Link(..) | ItemBody::Image(..) | ItemBody::Embed(..) => {
-                    cur = self.tree[ix].next;
+                    rest.extend(self.tree[ix].next);
                 }
                 _ => {
-                    if self.tree[ix].child.is_some() {
-                        self.link_bare_urls(ix);
-                    }
-                    cur = self.tree[ix].next;
+                    rest.extend(self.tree[ix].next);
+                    rest.extend(self.tree[ix].child);
                 }
             }
         }
@@ -3048,7 +3048,7 @@ impl<'input> ParserInner<'input> {
         // text rather than its syntax.
         self.parse_inline_children(ix, callbacks);
         let mut text = String::new();
-        self.inline_text(self.tree[ix].child, &mut text);
+        self.inline_text(ix, &mut text);
         // An empty id counts, as on GitHub: a heading of punctuation alone
         // takes none, and its repeats take `-1`, `-2`.
         let base = crate::heading_slug(&text);
@@ -3083,9 +3083,12 @@ impl<'input> ParserInner<'input> {
         id
     }
 
-    /// Append the text of the inline items from `child` on to `out`.
-    fn inline_text(&self, mut child: Option<TreeIndex>, out: &mut String) {
-        while let Some(ix) = child {
+    /// Append the text of the inline items below `parent` to `out`.
+    fn inline_text(&self, parent: TreeIndex, out: &mut String) {
+        // The nodes still to read, the next one last.
+        let mut rest: Vec<TreeIndex> = self.tree[parent].child.into_iter().collect();
+        while let Some(ix) = rest.pop() {
+            rest.extend(self.tree[ix].next);
             let item = &self.tree[ix].item;
             match item.body {
                 ItemBody::Text { .. } => out.push_str(&self.text[item.start..item.end]),
@@ -3099,9 +3102,8 @@ impl<'input> ParserInner<'input> {
                 | ItemBody::InlineHtml
                 | ItemBody::OwnedInlineHtml(_)
                 | ItemBody::BlockId => {}
-                _ => self.inline_text(self.tree[ix].child, out),
+                _ => rest.extend(self.tree[ix].child),
             }
-            child = self.tree[ix].next;
         }
     }
 
@@ -3147,80 +3149,85 @@ impl<'input> ParserInner<'input> {
         Some(next)
     }
 
+    /// Give the next event that shows, past the blocks and the text that
+    /// show nothing.
     fn next_unbounded(
         &mut self,
         callbacks: &mut dyn ParserCallbacks<'input>,
     ) -> Option<(Event<'input>, Range<usize>)> {
-        match self.tree.cur() {
-            None => {
-                let ix = self.tree.pop()?;
-                let ix = if matches!(self.tree[ix].item.body, ItemBody::TightParagraph) {
-                    // tight paragraphs emit nothing
+        loop {
+            match self.tree.cur() {
+                None => {
+                    let ix = self.tree.pop()?;
+                    let ix = if matches!(self.tree[ix].item.body, ItemBody::TightParagraph) {
+                        // tight paragraphs emit nothing
+                        self.tree.next_sibling(ix);
+                        continue;
+                    } else {
+                        ix
+                    };
+                    let tag_end = body_to_tag_end(&self.tree[ix].item.body);
                     self.tree.next_sibling(ix);
-                    return self.next_unbounded(callbacks);
-                } else {
-                    ix
-                };
-                let tag_end = body_to_tag_end(&self.tree[ix].item.body);
-                self.tree.next_sibling(ix);
-                let span = self.tree[ix].item.start..self.tree[ix].item.end;
-                debug_assert!(span.start <= span.end);
-                Some((Event::End(tag_end), span))
-            }
-            Some(cur_ix) => {
-                if self.options.intersects(
-                    Options::ENABLE_BLOCK_IDS
-                        | Options::ENABLE_HEADING_IDS
-                        | Options::ENABLE_AUTOLINKS,
-                ) {
-                    self.prepare_inline(cur_ix, callbacks);
+                    let span = self.tree[ix].item.start..self.tree[ix].item.end;
+                    debug_assert!(span.start <= span.end);
+                    return Some((Event::End(tag_end), span));
                 }
-                let cur_ix = if matches!(self.tree[cur_ix].item.body, ItemBody::TightParagraph) {
-                    // tight paragraphs emit nothing
-                    self.tree.push();
-                    self.tree.cur().unwrap()
-                } else {
-                    cur_ix
-                };
-                if self.tree[cur_ix].item.body.is_maybe_inline() {
-                    self.handle_inline(callbacks);
-                }
-                if self.options.contains(Options::ENABLE_HEADING_IDS) {
-                    self.give_heading_id(cur_ix, callbacks);
-                }
-                let comments = self.options.contains(Options::ENABLE_COMMENTS);
-                // A paragraph that held only comments shows nothing.
-                if comments
-                    && matches!(self.tree[cur_ix].item.body, ItemBody::Paragraph)
-                    && self.holds_only_comments(cur_ix)
-                {
-                    self.tree.next_sibling(cur_ix);
-                    return self.next_unbounded(callbacks);
-                }
-
-                let item = self.tree[cur_ix].item.clone();
-                let mut event = item_to_event(&item, self.text, &mut self.allocs);
-                if let Event::Start(..) = event {
-                    self.tree.push();
-                } else {
-                    self.tree.next_sibling(cur_ix);
-                }
-                if comments {
-                    match &mut event {
-                        Event::Text(text) | Event::Html(text) | Event::InlineHtml(text)
-                            if text.as_bytes().contains(&comments::HIDDEN) =>
-                        {
-                            let shown = comments::strip_hidden(text);
-                            if shown.is_empty() {
-                                return self.next_unbounded(callbacks);
-                            }
-                            *text = shown.into();
-                        }
-                        _ => {}
+                Some(cur_ix) => {
+                    if self.options.intersects(
+                        Options::ENABLE_BLOCK_IDS
+                            | Options::ENABLE_HEADING_IDS
+                            | Options::ENABLE_AUTOLINKS,
+                    ) {
+                        self.prepare_inline(cur_ix, callbacks);
                     }
+                    let cur_ix = if matches!(self.tree[cur_ix].item.body, ItemBody::TightParagraph)
+                    {
+                        // tight paragraphs emit nothing
+                        self.tree.push();
+                        self.tree.cur().unwrap()
+                    } else {
+                        cur_ix
+                    };
+                    if self.tree[cur_ix].item.body.is_maybe_inline() {
+                        self.handle_inline(callbacks);
+                    }
+                    if self.options.contains(Options::ENABLE_HEADING_IDS) {
+                        self.give_heading_id(cur_ix, callbacks);
+                    }
+                    let comments = self.options.contains(Options::ENABLE_COMMENTS);
+                    // A paragraph that held only comments shows nothing.
+                    if comments
+                        && matches!(self.tree[cur_ix].item.body, ItemBody::Paragraph)
+                        && self.holds_only_comments(cur_ix)
+                    {
+                        self.tree.next_sibling(cur_ix);
+                        continue;
+                    }
+
+                    let item = self.tree[cur_ix].item.clone();
+                    let mut event = item_to_event(&item, self.text, &mut self.allocs);
+                    if let Event::Start(..) = event {
+                        self.tree.push();
+                    } else {
+                        self.tree.next_sibling(cur_ix);
+                    }
+                    if comments {
+                        match &mut event {
+                            Event::Text(text) | Event::Html(text) | Event::InlineHtml(text)
+                                if text.as_bytes().contains(&comments::HIDDEN) =>
+                            {
+                                let shown = comments::strip_hidden(text);
+                                if shown.is_empty() {
+                                    continue;
+                                }
+                                *text = shown.into();
+                            }
+                            _ => {}
+                        }
+                    }
+                    debug_assert!(item.start <= item.end);
+                    return Some((event, item.start..item.end));
                 }
-                debug_assert!(item.start <= item.end);
-                Some((event, item.start..item.end))
             }
         }
     }

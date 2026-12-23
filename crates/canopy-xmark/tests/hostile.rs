@@ -1,0 +1,38 @@
+//! Input made to exhaust the stack or the clock.
+//!
+//! Each text is long enough that work that grows with its square passes the
+//! time limit of a test many times over, and work in proportion to it takes
+//! a second or two.
+#![allow(missing_docs, clippy::tests_outside_test_module)]
+
+use canopy_xmark::{Options, Parser, hide_comments};
+
+/// Read every event of `text`, as a reader of an Obsidian note does.
+fn read(text: &str) -> usize {
+    let hidden = hide_comments(text, Options::obsidian());
+    Parser::new_ext(&hidden, Options::obsidian())
+        .into_offset_iter()
+        .count()
+}
+
+/// Text with `levels` of emphasis, each inside the one before.
+fn nested_emphasis(levels: usize) -> String {
+    format!("{}x{}", "*a _b ".repeat(levels), " c_ d*".repeat(levels))
+}
+
+#[test]
+fn deep_emphasis_needs_no_deep_stack() {
+    let text = nested_emphasis(50_000);
+    assert!(read(&text) > 100_000);
+}
+
+#[test]
+fn a_heading_id_of_deep_emphasis_needs_no_deep_stack() {
+    let text = format!("# {}\n", nested_emphasis(50_000));
+    assert!(Parser::new_ext(&text, Options::ENABLE_HEADING_IDS).count() > 100_000);
+}
+
+#[test]
+fn a_long_run_of_hidden_paragraphs_needs_no_deep_stack() {
+    assert_eq!(read(&"%%a%% %%b%%\n\n".repeat(100_000)), 0);
+}
