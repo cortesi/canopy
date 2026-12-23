@@ -80,3 +80,91 @@ fn a_display_editor_leaves_the_pointer_to_its_parent() {
         assert_eq!((at_host, selected), (display, !display), "{interaction:?}");
     }
 }
+
+/// Build an editor of 20 numbered lines, `mode` its edit mode, that shows
+/// three rows inside a margin of one cell.
+fn framed(mode: EditMode) -> Harness {
+    let config = EditorConfig::new().with_mode(mode);
+    let mut harness = build_harness(&numbered(20), config, 12, 5);
+    harness
+        .with_root_widget_context(|_: &mut EditorHost, ctx| {
+            ctx.set_layout_override(ctx.node_id(), LayoutOverride::fill().padding(Edges::all(1)))
+        })
+        .unwrap();
+    harness.render().unwrap();
+    harness
+}
+
+/// Return whether the editor drags, and whether it holds the pointer.
+fn drags_and_holds(harness: &mut Harness) -> (bool, bool) {
+    harness
+        .with_root_widget_context(|_: &mut EditorHost, ctx| {
+            ctx.with_slot::<EditorSlot, _>(ctx.node_id(), |editor, ctx| {
+                Ok((editor.selection_drag_active(), ctx.has_mouse_capture()))
+            })
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_drag_goes_on_outside_the_editor_and_scrolls() {
+    // Regression: the editor lost the pointer at its edge, and a release
+    // outside left the drag open, so the next drag event over the editor
+    // selected.
+    use mouse::Action::{Down, Drag, Up};
+
+    let mut harness = framed(EditMode::Text);
+    send(&mut harness, &[(Down, 2, 2)]);
+    assert_eq!(drags_and_holds(&mut harness), (true, true));
+    // The row below the editor is the line below its last one.
+    for scroll in 1..=3 {
+        send(&mut harness, &[(Drag, 2, 4)]);
+        assert_eq!(editor_view_scroll(&mut harness).y, scroll);
+    }
+    let selected = editor_selection(&mut harness);
+    assert_eq!(
+        selected,
+        Selection::new(TextPosition::new(1, 1), TextPosition::new(5, 1))
+    );
+    send(&mut harness, &[(Up, 2, 4)]);
+    assert_eq!(drags_and_holds(&mut harness), (false, false));
+    send(&mut harness, &[(Drag, 2, 2)]);
+    assert_eq!(editor_selection(&mut harness), selected);
+
+    // Above the editor, a drag scrolls back.
+    send(&mut harness, &[(Down, 2, 2), (Drag, 2, 0), (Drag, 2, 0)]);
+    assert_eq!(editor_view_scroll(&mut harness).y, 1);
+    send(&mut harness, &[(Up, 2, 0)]);
+    assert_eq!(drags_and_holds(&mut harness), (false, false));
+}
+
+#[test]
+fn a_drag_ends_when_another_node_takes_the_pointer() {
+    let mut harness = framed(EditMode::Text);
+    send(&mut harness, &[(mouse::Action::Down, 2, 2)]);
+    harness
+        .with_root_widget_context(|_: &mut EditorHost, ctx| ctx.capture_mouse())
+        .unwrap();
+    harness.render().unwrap();
+    assert_eq!(drags_and_holds(&mut harness), (false, false));
+}
+
+#[test]
+fn a_drag_that_the_editor_ends_gives_the_pointer_back() {
+    let changes: [fn(&mut Editor); 3] = [
+        |editor| editor.set_text("abcdefgh"),
+        |editor| editor.start_search_prompt(SearchDirection::Forward),
+        |editor| {
+            let config = editor.config().clone();
+            editor.set_config(config.with_interaction(Interaction::Display));
+        },
+    ];
+    for (index, change) in changes.into_iter().enumerate() {
+        let mut harness = framed(EditMode::Vi);
+        send(&mut harness, &[(mouse::Action::Down, 2, 2)]);
+        with_editor(&mut harness, change);
+        send(&mut harness, &[(mouse::Action::Drag, 5, 1)]);
+        assert_eq!(drags_and_holds(&mut harness), (false, false), "{index}");
+        assert!(editor_selection(&mut harness).is_empty(), "{index}");
+    }
+}

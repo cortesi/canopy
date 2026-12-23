@@ -570,11 +570,7 @@ impl MarkdownSource {
     /// Cancel a pointer gesture and release its capture before replacement or
     /// dismissal.
     pub fn cancel_drag(&mut self, ctx: &mut dyn Context) -> UiResult<()> {
-        self.editor.end_selection_drag();
-        if ctx.has_mouse_capture() {
-            ctx.release_mouse()?;
-        }
-        Ok(())
+        self.editor.end_selection_drag(ctx)
     }
     /// Return the source location at a prepared content point, such as the
     /// viewport top.
@@ -761,25 +757,15 @@ impl Widget for MarkdownSource {
         self.editor.canvas(content, ctx)
     }
     fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> UiResult<()> {
-        if self.editor.selection_drag_active() && !ctx.has_mouse_capture() {
-            self.editor.end_selection_drag();
-        }
         self.editor.render(render, ctx)
     }
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> UiResult<EventOutcome> {
         let outcome = self.editor.on_event(event, ctx)?;
         if let Event::Mouse(mouse) = event
-            && mouse.button == mouse::Button::Left
+            && matches!(mouse.action, mouse::Action::Down | mouse::Action::Drag)
+            && self.editor.selection_drag_active()
         {
-            match mouse.action {
-                mouse::Action::Down if self.editor.selection_drag_active() => {
-                    self.retained_selection = None;
-                    ctx.capture_mouse()?;
-                }
-                mouse::Action::Drag => self.retained_selection = None,
-                mouse::Action::Up => self.cancel_drag(ctx)?,
-                _ => {}
-            }
+            self.retained_selection = None;
         }
         Ok(outcome)
     }

@@ -1,4 +1,7 @@
-use std::{collections::HashMap, mem::size_of};
+use std::{
+    collections::HashMap,
+    mem::{self, size_of},
+};
 
 use canopy::{
     Context, EventOutcome, Register, Setup, ViewContext, Widget, derive_commands,
@@ -159,6 +162,10 @@ pub(super) struct MouseState {
     /// The anchor of the selection that a drag extends, only while the
     /// button is down.
     drag: Option<TextPosition>,
+    /// Whether the editor captured the pointer at a press, and has neither
+    /// released it nor seen that another node took it. A drag that ends for
+    /// another reason than a release leaves this until the next mouse event.
+    captured: bool,
     /// Multi-click tracking state.
     click_state: ClickTracker,
 }
@@ -462,7 +469,8 @@ impl Editor {
             self.snap_visual_ends();
         } else {
             self.vi = ViState::new();
-            self.mouse = MouseState::new();
+            self.mouse.end_drag();
+            self.mouse.click_state = ClickTracker::default();
             self.yank.clear();
             self.yank_linewise = false;
         }
@@ -518,10 +526,15 @@ impl Editor {
         self.mouse.drag.is_some()
     }
 
-    /// End an unfinished pointer gesture, retaining its selected text.
-    /// The host that owns pointer capture must release it separately.
-    pub fn end_selection_drag(&mut self) {
+    /// End an unfinished pointer gesture, retaining its selected text, and
+    /// release the pointer, which the editor captured at the press.
+    pub fn end_selection_drag(&mut self, ctx: &mut dyn Context) -> Result<()> {
+        self.mouse.lose_capture(ctx.has_mouse_capture());
         self.mouse.end_drag();
+        if mem::take(&mut self.mouse.captured) {
+            ctx.release_mouse()?;
+        }
+        Ok(())
     }
 
     /// Map a prepared content point to a logical text position.
@@ -1082,11 +1095,26 @@ impl Editor {
     /// return whether the editor took the event. A drag or a release of a
     /// press elsewhere is not the editor's, and an editor that declines the
     /// focus takes no event.
+    ///
+    /// The editor captures the pointer at a press until the release, so a drag
+    /// goes on outside it, where it scrolls.
     fn handle_mouse_event(
         &mut self,
         event: &mouse::MouseEvent,
         ctx: &mut dyn Context,
     ) -> Result<bool> {
+        self.mouse.lose_capture(ctx.has_mouse_capture());
+        if self.prompt.is_some() || !self.config.interaction.focusable() {
+            self.mouse.end_drag();
+        }
+        if self.mouse.captured && self.mouse.drag.is_none() {
+            // Something other than the pointer ended the drag, such as a new
+            // text. The rest of the gesture selects nothing.
+            self.end_selection_drag(ctx)?;
+            if matches!(event.action, mouse::Action::Drag | mouse::Action::Up) {
+                return Ok(true);
+            }
+        }
         if !self.config.interaction.focusable() {
             return Ok(false);
         }
@@ -1105,6 +1133,8 @@ impl Editor {
         Ok(match event.action {
             mouse::Action::Down if event.button == mouse::Button::Left => {
                 ctx.set_focus(ctx.node_id())?;
+                ctx.capture_mouse()?;
+                self.mouse.captured = true;
                 // A click ends visual mode, so the pointer selects plain
                 // ranges.
                 if self.visual_mode().is_some() {
@@ -1136,7 +1166,9 @@ impl Editor {
                 true
             }
             mouse::Action::Up if event.button == mouse::Button::Left => {
-                self.mouse.drag.take().is_some()
+                let ended = self.mouse.drag.is_some();
+                self.end_selection_drag(ctx)?;
+                ended
             }
             _ => false,
         })
@@ -1664,6 +1696,7 @@ impl Widget for Editor {
 
     fn render(&mut self, r: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
         r.push_layer("editor");
+        self.mouse.lose_capture(ctx.has_mouse_capture());
         let view = ctx.view();
         let view_rect = view.view_rect();
         let origin = view.content_origin();
@@ -1878,6 +1911,7 @@ impl MouseState {
     fn new() -> Self {
         Self {
             drag: None,
+            captured: false,
             click_state: ClickTracker::default(),
         }
     }
@@ -1885,6 +1919,15 @@ impl MouseState {
     /// End a drag, keeping what it selected.
     pub(super) fn end_drag(&mut self) {
         self.drag = None;
+    }
+
+    /// End a drag that another node ended when it took the pointer, which
+    /// `holds` says that the editor still has.
+    fn lose_capture(&mut self, holds: bool) {
+        if self.captured && !holds {
+            self.captured = false;
+            self.end_drag();
+        }
     }
 }
 
