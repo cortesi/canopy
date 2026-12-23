@@ -273,6 +273,7 @@ impl Core {
                 // The holds of the nodes that the edit removed go now that
                 // it cannot roll back.
                 self.sync_mode_holders();
+                self.debug_assert_tree_invariants();
                 Ok(value)
             }
             Err(err) => {

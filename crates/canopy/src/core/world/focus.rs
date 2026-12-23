@@ -326,7 +326,12 @@ impl Core {
         }
         self.ensure_mouse_capture_valid()?;
         self.sync_mode_holders();
-        self.debug_assert_tree_invariants();
+        // The check reads the whole tree, so an edit of many nodes makes it
+        // once, when the outermost edit commits. The unit tests of this crate
+        // check each step, to name the one that broke the tree.
+        if cfg!(test) || self.tree_edit.is_none() {
+            self.debug_assert_tree_invariants();
+        }
         Ok(())
     }
 
