@@ -14,3 +14,11 @@ cc 256b5d0c70481caa6d815bf2ef0a6835f06cbe782bd9e3583f742a968655ae4d # shrinks to
 cc 9c05f9d03194c6b5eef0aa6021e6666052b2193ede2b7766c40413cbe515b1e5 # shrinks to text = "---\ntitle: A\n---\n\n> # a\n>\n> - [^1]: a\n> - [^1]: a\n>\n>   # a\n\n> a\n> 1. [[wiki]]\n> 2. # a", index = 6
 cc 176625c71fe4a8d9e8d80aa557902f4b7287ab5118bd8f57f48360685c254d7e # shrinks to text = "> [!note]\n> - > [!note]\n> - > ```\n> [!note]", index = 1
 cc 8e274ea3383b0c10d056dcf4ffd937e438a903acbcfd9e31a0b9e26793ba339f # shrinks to text = "---\ntitle: A\n---\n\n- # a\n- ^lone\n\n# a\n\n![alt](image.png)\n\n- - # a\n\n    [ref]: https://example.test", index = 5
+cc c007aa8618e20af1f0432358da6718f92774cdca1e6a67eb0be3965ba002a67b # shrinks to text = "> - ```\n>\n>\n> - ^lone\n\n# a", index = 1
+cc c3b03045a6ae797bffd077c73bd8554093b21edb17aca3f2156cbe52d16d208f # shrinks to text = "> > [!note]\n> > - # a\n> >\n> >   # a\n> > - # a\n> > - # a\n> >\n> >   # a\n\n- > [!note]\n  >     code", index = 5
+cc 1b597ba4e175d731bb513a5c86533935fb2e70e7bfd135462ad0cc066225cdc7 # shrinks to text = "> # a\n>\n> # a\n\n# a\n\n> # a\n>\n> > [!note]\n\n> # a\n> [!note]", index = 5
+cc f179a6265d43c9ba94fe66651934da47c60f49bb747c28443ac5448154b2975a # shrinks to text = "> # a\n>\n> - [ ] ```\n>   # not a heading\n>   ```\n>\n>   # a\n> - # a\n> - # a", index = 4
+cc 4d1d45c4a8af77fda5f664f30921e019e1cad653a18e4954b4ec7fdf2a96a3e4 # shrinks to text = "> [!note]\n> 1. > [!note]\n>\n>    [ref]: https://example.test\n> 2. a", index = 0
+cc 599f090980ad2774d33443048b7843c1d8959c3808d50dd5d19f423f244d7b0d # shrinks to text = ">     code\n> [!note] ^[an inline note]", index = 0
+cc 9e0603e00f22226980f18f0d0a7a041151e326abe68a19770d1828af8a948f3e # shrinks to text = "# a\n\n> # a\n> [!note]\n> [ref]: https://example.test", index = 1
+cc 022f62e1398d068d80541abded51e200a905c927a86e2b2b14742fe8575820a3 # shrinks to text = "> > # a\n> >\n> > # a\n>\n> > [^1]: a\n> >\n> >     # not a heading\n> >     }", index = 3

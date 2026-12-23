@@ -517,11 +517,13 @@ the end of the text, as `e` does.
 
 `d`, or `delete_block`, deletes the marked unit as one edit, with the blank
 lines that set it apart on one side. With blank lines on both sides, the side
-with fewer quote markers stays, as it sets apart more blocks. With text on
-both sides, a blank line of the unit's quotes takes its place, unless the unit
-is a list item right after another. Only the unit's own lines go, so a nested
-list loses its parent item. The block cursor then marks the next unit, on the
-deleted unit's row, or else the unit before it.
+with fewer quote markers stays, as it sets apart more blocks. With text on both
+sides, a blank line of the unit's quotes takes its place, unless the unit is a
+list item right after another. A blank line next to a fence that nothing closes
+joins its code and sets nothing apart, so right after such a fence, only a blank
+line that ends the fence's quote stays. Only the unit's own lines go, so a
+nested list loses its parent item. The block cursor then marks the next unit, on
+the deleted unit's row, or else the unit before it.
 
 The editor sits outside the paths of the reader's bindings, so the reader's
 keys never reach it, and `/` and `ctrl-r` are the editor's. The reader's own

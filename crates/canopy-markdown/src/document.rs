@@ -344,7 +344,8 @@ pub struct DocumentSnapshot {
 }
 
 /// What edit units need of one block's syntax, as the parser read it: its
-/// edit kind, the bytes of its own text, and the item of a list item's text.
+/// edit kind, the bytes of its own text, the item of a list item's text, and
+/// whether it lies right in a quote or in a footnote.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LeafSyntax {
     /// The kind of edit unit the block makes alone.
@@ -356,6 +357,12 @@ pub(crate) struct LeafSyntax {
     /// The list item whose text the block is, for a block of the
     /// [`EditKind::ListItem`] kind.
     pub(crate) item: Option<ItemSyntax>,
+    /// Whether the innermost container of the block is a quote, and no list
+    /// item or footnote inside it.
+    pub(crate) quoted: bool,
+    /// Whether the block lies in the body of a footnote, and in no quote inside
+    /// it. A list may lie between them.
+    pub(crate) footnote: bool,
 }
 
 /// What a new item after a list item needs of it.
@@ -1476,6 +1483,8 @@ impl Builder<'_> {
             kind: EditKind::Source,
             own: None,
             item: None,
+            quoted: false,
+            footnote: false,
         });
         self.document
             .unit_index
@@ -1595,7 +1604,15 @@ fn leaf_syntax(leaf: &Leaf, kind: &BlockKind, literal: bool, text: &str) -> Leaf
     let item = (kind == EditKind::ListItem)
         .then(|| leaf.context.item.clone())
         .flatten();
-    LeafSyntax { kind, own, item }
+    let context = &leaf.context;
+    let quoted = context.quotes.last() == Some(&context.enclosing);
+    LeafSyntax {
+        kind,
+        own,
+        item,
+        quoted,
+        footnote: context.footnote.is_some() && !quoted,
+    }
 }
 
 /// Return the length of the ATX heading opening at the start of `line`: up

@@ -408,6 +408,67 @@ fn a_new_block_lies_in_the_containers_of_the_unit_before_it() {
             "new",
             "- a\n\n      code\n\n  new\n",
         ),
+        // Nor is the indent of text in a quote, which can be deep right under
+        // the marker line of a callout.
+        (
+            "- > [!note]\n  >     text\n",
+            0,
+            "new",
+            "- > [!note]\n  >     text\n  >\n  > new\n",
+        ),
+        (
+            "> - > [!note]\n>   >   text\n",
+            0,
+            "new",
+            "> - > [!note]\n>   >   text\n>   >\n>   > new\n",
+        ),
+        // A callout of only its marker line starts at the marker of its quote,
+        // so the block goes after it, in the item.
+        (
+            "> 1. > [!note]\n> 2. a\n",
+            0,
+            "new",
+            "> 1. > [!note]\n>\n>    new\n>\n> 2. a\n",
+        ),
+        // The indent of a list item in the quote is a container.
+        (
+            "- > - a\n  >\n  >   b\n",
+            1,
+            "new",
+            "- > - a\n  >\n  >   b\n  >\n  >   new\n",
+        ),
+        // The body of a footnote has an indent, whatever its block is, after
+        // the quotes around it.
+        (
+            "[^1]: a\n\n    # H\n    b\n",
+            1,
+            "new",
+            "[^1]: a\n\n    # H\n\n    new\n\n    b\n",
+        ),
+        (
+            "[^1]: a\n\n        code\n",
+            1,
+            "new",
+            "[^1]: a\n\n        code\n\n    new\n",
+        ),
+        (
+            "> [^1]: a\n>\n>     # H\n>     b\n",
+            1,
+            "new",
+            "> [^1]: a\n>\n>     # H\n>\n>     new\n>\n>     b\n",
+        ),
+        (
+            "> [^1]: a\n>\n>     b\n",
+            1,
+            "new",
+            "> [^1]: a\n>\n>     b\n>\n>     new\n",
+        ),
+        (
+            "[^1]: a\n\n    > b\n",
+            1,
+            "new",
+            "[^1]: a\n\n    > b\n    >\n    > new\n",
+        ),
         // CRLF text takes CRLF, and breaks at the end of the text drop.
         (
             "a\r\n\r\nb\r\n",
@@ -585,6 +646,29 @@ fn a_deletion_keeps_the_blocks_around_the_unit_apart() {
         // With no blank line on either side, a blank line takes its place.
         ("para\n# H\n    code\n", 1, "para\n\n    code\n"),
         ("> a\n> # H\n> b\n", 1, "> a\n>\n> b\n"),
+        // A fence that nothing closes holds the blank lines after it, which
+        // stay.
+        ("> - ```\n>\n>\n> - a\n\nb\n", 1, "> - ```\n>\n>\n\nb\n"),
+        ("> - ```\n>\n> - a\n", 1, "> - ```\n>\n"),
+        ("> - ```\n>\n> - a\n> - b\n", 1, "> - ```\n>\n> - b\n"),
+        ("> - ```\n> # H\n> b\n", 1, "> - ```\n> b\n"),
+        // A blank line after the unit would join its code too, and goes.
+        ("> - ```\n> - a\n>\n> - b\n", 1, "> - ```\n> - b\n"),
+        ("- ```\n- a\n\n\nb\n", 1, "- ```\nb\n"),
+        ("- ```\n- a\n\n", 1, "- ```\n"),
+        ("- ```\r\n- a\r\n\r\n- b\r\n", 1, "- ```\r\n- b\r\n"),
+        // A blank line outside the quote of the fence ends it, and one stays or
+        // takes the unit's place.
+        ("> ```\n> a\n# H\n\n> b\n", 1, "> ```\n> a\n\n> b\n"),
+        ("> ```\n> a\n# H\n> b\n", 1, "> ```\n> a\n\n> b\n"),
+        ("> ```\n> a\n# H\n>\n> b\n", 1, "> ```\n> a\n\n> b\n"),
+        ("> ```\n>\n# H\n>\n> b\n", 1, "> ```\n>\n\n> b\n"),
+        ("> > ```\n> # H\n> > b\n", 1, "> > ```\n>\n> > b\n"),
+        ("> - ```\n> - a\n>\n\n> - b\n", 1, "> - ```\n\n> - b\n"),
+        // Code with a closing fence takes in no blank line.
+        ("- ```\n  ```\n# H\nb\n", 1, "- ```\n  ```\n\nb\n"),
+        // The next line can become the first of its quote, and open a callout.
+        ("> # H\n> [!note] b\n> c\n", 0, "> [!note] b\n> c\n"),
         // Only the unit's own lines go, so a nested list stays.
         ("- a\n  - b\n", 0, "  - b\n"),
         ("a\r\n\r\nb\r\n\r\nc\r\n", 1, "a\r\n\r\nc\r\n"),
@@ -598,6 +682,12 @@ fn a_deletion_keeps_the_blocks_around_the_unit_apart() {
 /// these are: every other unit keeps its kind and its own text. The title
 /// line of a callout whose only block goes becomes a unit of its own, so
 /// the check leaves callout titles out.
+///
+/// A callout marker counts only on the first line of a quote. So the paragraph
+/// after the unit, when it starts with one, opens a callout once the unit no
+/// longer stands before it in its quote. The marker's line is then the title,
+/// and the lines after it can be another block, such as a link definition. The
+/// check leaves the lines of that one paragraph out.
 ///
 /// Only the unit's own lines go, so blocks nested under it lose their
 /// parent, and the check skips a unit whose next line of text has a deeper
@@ -630,9 +720,24 @@ fn check_delete_in(
     ) {
         return Ok(());
     }
-    let new = delete_unit(document, units, index)
-        .ok_or("no splice")?
-        .apply(text);
+    let splice = delete_unit(document, units, index).ok_or("no splice")?;
+    let new = splice.apply(text);
+    let document_after = testing::parse(&new);
+    let units_after = edit_units(&document_after);
+    // The lines of the next unit after the deletion, when it opens a callout.
+    let callout = units.get(index + 1).and_then(|next| {
+        let alerts = |document: &DocumentSnapshot, unit: &EditUnit| {
+            document.blocks[unit.blocks.start].alerts.len()
+        };
+        let at = next.range.start + splice.text.len() - splice.range.len();
+        let opens = text[next.range.clone()]
+            .trim_start_matches(['>', ' ', '\t'])
+            .starts_with("[!")
+            && unit_at(&units_after, at).is_some_and(|after| {
+                alerts(&document_after, &units_after[after]) > alerts(document, next)
+            });
+        opens.then(|| at..at + next.range.len())
+    });
     // A paragraph that becomes the first block of its list item becomes a
     // unit of the item's kind.
     let titles = |unit: &&EditUnit| unit.kind != EditKind::CalloutTitle;
@@ -648,11 +753,17 @@ fn check_delete_in(
         .iter()
         .enumerate()
         .filter(|(other, unit)| *other != index && titles(unit))
+        .filter(|(other, _)| *other != index + 1 || callout.is_none())
         .map(|(_, unit)| paragraph(shape(text, unit)))
         .collect();
-    let after: Vec<_> = parse_units(&new)
+    let after: Vec<_> = units_after
         .iter()
         .filter(titles)
+        .filter(|unit| {
+            !callout
+                .as_ref()
+                .is_some_and(|lines| lines.contains(&unit.range.start))
+        })
         .map(|unit| paragraph(shape(&new, unit)))
         .collect();
     if after != before {
@@ -661,6 +772,26 @@ fn check_delete_in(
         ));
     }
     Ok(())
+}
+
+#[test]
+fn the_check_of_a_deletion_leaves_out_a_paragraph_that_opens_a_callout() {
+    let check = |text: &str| {
+        let document = testing::parse(text);
+        check_delete_in(text, &document, &edit_units(&document), 0)
+    };
+    for text in [
+        "> # H\n> [!note]",
+        "> # H\n> [!note] b\n> c\n",
+        "> # H\r\n> [!note] b\r\n> c\r\n\r\nd\r\n",
+        "> # H\n> [!note]\n> - c\n",
+        "> # H\n> [!note]\n> [ref]: https://example.test\n\nd\n",
+        ">     code\n> [!note] ^[a]",
+        "> # H\n> [!note] ^[a]\n> c\n\nd\n",
+        "> # H\n> [!note] b\n> c ^[a]\n> d\n\ne\n",
+    ] {
+        assert_eq!(check(text), Ok(()), "{text:?}");
+    }
 }
 
 /// The kind and the own text of `unit` of `text`. A list item of a lone

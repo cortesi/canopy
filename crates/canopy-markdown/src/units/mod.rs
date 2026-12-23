@@ -27,7 +27,7 @@ use canopy::ScriptEnum;
 pub(crate) use shift::shift_byte;
 
 use crate::{
-    document::{BlockKind, DocumentSnapshot, ParseLimits, line_text_end, parse_document},
+    document::{DocumentSnapshot, ParseLimits, line_text_end, parse_document},
     source_store::SourceStore,
 };
 
@@ -508,7 +508,10 @@ fn task_box(text: &str) -> bool {
 /// both sides, a blank line of the unit's quotes takes its place, except for
 /// a list item right after another, as the next line then has a marker of
 /// its own. The first unit of a text goes with the blank lines after it, and
-/// the last with those before it. A line of only quote markers is blank.
+/// the last with those before it. A line of only quote markers is blank. A
+/// blank line inside the unit before stays. [`delete_after_fence`] deletes a
+/// unit right after a fence that nothing closes.
+///
 /// `units` are the units of `document`, and `index` the unit's place in them.
 pub(crate) fn delete_unit(
     document: &DocumentSnapshot,
@@ -520,23 +523,28 @@ pub(crate) fn delete_unit(
     let Range { start, end } = unit.range;
     let following = next_text_start(&source, end);
     let previous = previous_text_end(&source, start);
+    let unit_before = index.checked_sub(1).and_then(|before| units.get(before));
+    if let Some(fence) = unit_before.filter(|before| {
+        open_fence(before) && before.range.end + terminator_at(&source, before.range.end) == start
+    }) {
+        return Some(delete_after_fence(document, fence, &unit.range, following));
+    }
+    // Where the text and the units before end.
+    let kept = |previous: usize| unit_before.map_or(previous, |unit| previous.max(unit.range.end));
     let range = match previous {
         None => start..following,
-        Some(previous) if following == source.len() => previous..end,
+        Some(previous) if following == source.len() => kept(previous)..end,
         Some(previous) => match (
             blank_run(&source, previous, start),
             blank_run(&source, end, following),
         ) {
             (Some(before), Some(after)) if before <= after => start..following,
-            (Some(_), Some(_)) => previous..end,
+            (Some(_), Some(_)) => kept(previous)..end,
             (None, None)
                 if !(unit.kind == EditKind::ListItem
-                    && index
-                        .checked_sub(1)
-                        .and_then(|before| units.get(before))
-                        .is_some_and(|before| {
-                            before.kind == EditKind::ListItem && before.range.end == previous
-                        })) =>
+                    && unit_before.is_some_and(|before| {
+                        before.kind == EditKind::ListItem && before.range.end == previous
+                    })) =>
             {
                 let prefix = block_prefix(document, unit.blocks.start);
                 return Some(Splice {
@@ -551,6 +559,61 @@ pub(crate) fn delete_unit(
         range,
         text: String::new(),
     })
+}
+
+/// Return the splice that deletes the unit at `range`, right after `fence`,
+/// which nothing closes. The next text starts at `following`.
+///
+/// A blank line in the container of the fence joins its code, and sets nothing
+/// apart. So the blank lines after the unit go with it, up to one with fewer
+/// quote markers than the fence, which ends the fence's quote. Without such a
+/// line, a unit outside the fence's quote leaves a blank line in its place, so
+/// the quote stays ended.
+fn delete_after_fence(
+    document: &DocumentSnapshot,
+    fence: &EditUnit,
+    range: &Range<usize>,
+    following: usize,
+) -> Splice {
+    let source = document.source.text();
+    let quotes = document
+        .blocks
+        .get(fence.blocks.start)
+        .map_or(0, |block| block.quote_depth);
+    let markers = |text: &str| text.matches('>').count();
+    let removed = |range, text: &str| Splice {
+        range,
+        text: text.to_owned(),
+    };
+    let mut at = range.end + terminator_at(&source, range.end);
+    while at < following {
+        let end = line_text_end(&source, at);
+        if markers(&source[at..end]) < quotes {
+            return removed(range.start..at, "");
+        }
+        at = end + terminator_at(&source, end);
+    }
+    let last = following - terminator_before(&source, following);
+    if following == source.len() {
+        return removed(fence.range.end..last, "");
+    }
+    // The quotes that go on from the line before the unit.
+    let line = &source[range.start..range.end];
+    let containers = &line[..line.len() - line.trim_start_matches(['>', ' ', '\t']).len()];
+    if markers(containers) < quotes {
+        return removed(range.start..last, containers.trim_end_matches([' ', '\t']));
+    }
+    removed(range.start..following, "")
+}
+
+/// Return whether `unit` is a fence that nothing closes, whose code runs to its
+/// end.
+fn open_fence(unit: &EditUnit) -> bool {
+    unit.kind == EditKind::FencedCode
+        && unit
+            .own
+            .as_ref()
+            .is_some_and(|own| own.end == unit.range.end)
 }
 
 /// Return the fewest quote markers on a blank line between the line whose
@@ -648,8 +711,8 @@ const FOOTNOTE_INDENT: &str = "    ";
 /// `index`: the text before the block on its first line, with blanks in
 /// place of list markers. A footnote label takes the indent of a footnote's
 /// body. The block's own indent is not part of it: the indent of indented
-/// code, and, outside lists, every blank after the last quote marker but
-/// one.
+/// code, and, unless a list item lies between them, every blank after the last
+/// quote marker but one.
 fn block_prefix(document: &DocumentSnapshot, index: usize) -> String {
     let text = document.source.text();
     let Some(block) = document.blocks.get(index) else {
@@ -671,10 +734,16 @@ fn block_prefix(document: &DocumentSnapshot, index: usize) -> String {
             ),
         );
     }
-    if block.depth > block.quote_depth {
+    // In a quote that the item holds, the item's indent ends before the quote's
+    // marker, when the line has one. The text right under the marker line of a
+    // callout goes on with that line's paragraph, so its own indent has no
+    // bound.
+    let quoted = line.matches('>').count() == block.quote_depth
+        && document.syntax(index).is_some_and(|syntax| syntax.quoted);
+    if block.depth > block.quote_depth && !quoted {
         return code_unindented(document, index, continuation(line));
     }
-    // Outside lists, the containers are quotes and footnote bodies.
+    // Otherwise the innermost container is a quote or a footnote body.
     let quotes = line.rfind('>').map_or(0, |last| {
         let after = &line[last + 1..];
         last + 1
@@ -684,11 +753,13 @@ fn block_prefix(document: &DocumentSnapshot, index: usize) -> String {
                 .filter(|c| matches!(c, ' ' | '\t'))
                 .map_or(0, char::len_utf8)
     });
-    // The indent of a footnote's body comes before its quotes.
-    if quotes == 0 && matches!(block.kind, BlockKind::Footnote { .. }) {
-        return FOOTNOTE_INDENT.to_owned();
+    let mut prefix = continuation(&line[..quotes]);
+    // The body of a footnote has its indent after the quotes around it. A quote
+    // in the body has the indent before its marker.
+    if document.syntax(index).is_some_and(|syntax| syntax.footnote) {
+        prefix.push_str(FOOTNOTE_INDENT);
     }
-    continuation(&line[..quotes])
+    prefix
 }
 
 /// Return `prefix` without the indent of indented code, when block `index`
