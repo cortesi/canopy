@@ -7,7 +7,10 @@ use canopy::{
 };
 
 use super::*;
-use crate::table::{TableAlignment, TableColumn, TableLayoutOptions, TableRow, prepare};
+use crate::{
+    semantics_test_support::published,
+    table::{TableAlignment, TableColumn, TableLayoutOptions, TableRow, prepare},
+};
 fn table(dataset: &str, revision: u64, rows: usize) -> Arc<PreparedTable> {
     Arc::new(
         prepare(
@@ -374,6 +377,19 @@ fn the_status_of_an_activation_is_that_of_the_host() -> Result<()> {
         assert_eq!(plain.semantics(c)?.activation_status, None);
         Ok(())
     })
+}
+#[test]
+fn a_frame_names_the_table_by_its_label() -> Result<()> {
+    for label in [None, Some("Totals")] {
+        let mut view = TableView::new(table("d", 1, 2), Default::default());
+        if let Some(label) = label {
+            view = view.with_label(label);
+        }
+        let mut h = bound(view).size(25, 7).build()?;
+        let published = published(&mut h, "table")?;
+        assert_eq!(published.label.as_deref(), label);
+    }
+    Ok(())
 }
 #[test]
 fn enter_belongs_to_the_host_of_a_table_without_an_activation() -> Result<()> {

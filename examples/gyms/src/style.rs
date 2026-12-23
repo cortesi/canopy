@@ -931,7 +931,9 @@ impl Widget for Stylegym {
         let apply = Self::callback_apply_theme(c);
         c.add_slot::<ThemeDropdownSlot>(
             theme_frame_id,
-            Dropdown::new(themes).with_on_choose(apply),
+            Dropdown::new(themes)
+                .with_label("Theme")
+                .with_on_choose(apply),
         )?;
         c.set_layout_override(theme_frame_id, crate::fixed_row(3))?;
 
@@ -943,6 +945,7 @@ impl Widget for Stylegym {
         c.add_slot::<EffectsSelectorSlot>(
             effects_frame_id,
             Selector::new(available_effects())
+                .with_label("Effects")
                 .with_chosen(0)
                 .with_on_choose(apply),
         )?;

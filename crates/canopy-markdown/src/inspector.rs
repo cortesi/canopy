@@ -1073,8 +1073,9 @@ impl Widget for Inspector {
                     copy_bytes: self.copy_limit,
                     ..TableViewOptions::default()
                 };
-                let table =
-                    TableView::new(table, options).with_on_activate(Self::callback_open_cell(ctx));
+                let table = TableView::new(table, options)
+                    .with_label("Markdown table")
+                    .with_on_activate(Self::callback_open_cell(ctx));
                 let table = ctx.add_child(reader_parent, table)?;
                 self.stage = Stage::Table {
                     table,
@@ -1954,6 +1955,22 @@ mod table_tests {
             };
             Ok((span(table), span(handle.node.into())))
         })
+    }
+    #[test]
+    fn a_frame_names_the_table_of_the_inspector() -> Result<()> {
+        let (mut harness, ..) = fixture(InspectorContent::Table {
+            table: prepared("table", 1, "cell"),
+        })?;
+        harness.render()?;
+        let frame = harness.canopy.snapshot().expect("a published frame");
+        let table = frame
+            .nodes
+            .iter()
+            .map(|node| &node.semantics)
+            .find(|semantics| semantics.role.as_deref() == Some("table"));
+        let label = table.and_then(|semantics| semantics.label.as_deref());
+        assert_eq!(label, Some("Markdown table"));
+        Ok(())
     }
     #[test]
     fn a_centered_inspector_centers_a_narrow_table_and_fills_with_a_wide_one() -> Result<()> {

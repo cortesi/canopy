@@ -114,7 +114,7 @@ where
         }
     }
 
-    /// Set the semantic label.
+    /// Set the semantic label. The items in the popup have it too.
     #[must_use]
     pub fn with_label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
@@ -278,20 +278,17 @@ where
     fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
         let take = Self::callback_take(ctx);
         let cancel = Self::callback_cancel(ctx);
-        let items = Rc::clone(&self.items);
+        let mut items = Selector::shared(Rc::clone(&self.items))
+            .with_glyphs(GLYPHS.0, GLYPHS.1)
+            .with_on_choose(take.clone().without_value());
+        if let Some(label) = &self.label {
+            items = items.with_label(label);
+        }
         self.parts.mount(|()| {
-            let popup = ctx.add_modal(DropdownPopup {
-                take: take.clone(),
-                cancel,
-            })?;
+            let popup = ctx.add_modal(DropdownPopup { take, cancel })?;
             ctx.set_layout_anchor(popup, Some(ctx.node_id()))?;
             let frame = ctx.add_child(popup, Frame::new())?;
-            let selector = ctx.add_child(
-                frame,
-                Selector::shared(items)
-                    .with_glyphs(GLYPHS.0, GLYPHS.1)
-                    .with_on_choose(take.without_value()),
-            )?;
+            let selector = ctx.add_child(frame, items)?;
             ctx.set_layout_override(selector, LayoutOverride::fill())?;
             Ok(Parts { popup, selector })
         })
@@ -655,6 +652,17 @@ mod tests {
                 "aside",
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_items_in_the_popup_have_the_label_of_the_dropdown() -> Result<()> {
+        let mut harness = hosting(1, &ITEMS)?;
+        harness.key(KeyCode::Enter)?;
+        for role in ["dropdown", "selector"] {
+            let label = published(&mut harness, role)?.label;
+            assert_eq!(label.as_deref(), Some("Count"), "{role}");
+        }
         Ok(())
     }
 

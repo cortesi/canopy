@@ -618,7 +618,7 @@ A stock control publishes what it holds in each frame snapshot, as
 | `Input` | `input` | `with_label` | text, if exposed | | |
 | `Editor` | `editor` | `with_label` | | | |
 | `List` | `list` | `with_label` | | key of the selected row | keys of the checked rows |
-| `TableView` | `table` | `Read-only table` | size, revision, and cursor | | |
+| `TableView` | `table` | `with_label` | size, revision, and cursor | | |
 | `Selector` | `selector` | `with_label` | label of the choice | key of the selected item | key of the choice |
 | `Dropdown` | `dropdown` | `with_label` | label of the choice | | key of the choice |
 | `PickerList` | `picker` | title | label of the selected item | key of the selected item | |
@@ -633,7 +633,8 @@ and a closed `Confirm` has a role alone. A `Button`, a `List`, and a `TableView`
 with an action also publish the status of its command as `activation_status`.
 
 A `Picker` and a `Menu` publish through the list inside them, which takes the
-keys. The label of a picker is its title without the count and the note. The
+keys. The label of a picker is its title without the count and the note. The open
+popup of a `Dropdown` holds a `Selector`, which has the label of the dropdown. The
 panel that lists the keys of a waiting menu has the role `menu`, the name of the
 mode as its label, and no selection.
 

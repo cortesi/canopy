@@ -345,6 +345,7 @@ impl Widget for TableGym {
                 ..Default::default()
             },
         )
+        .with_label("Keyed rows")
         .with_on_activate(Self::callback_cell_activated(c));
         self.table = Some(c.add_child(c.node_id(), table)?);
         Ok(())

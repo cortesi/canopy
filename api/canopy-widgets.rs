@@ -1619,7 +1619,7 @@ where
     #[must_use]
     pub fn with_chosen(self, index: usize) -> Self;
 
-    /// Set the semantic label.
+    /// Set the semantic label. The items in the popup have it too.
     #[must_use]
     pub fn with_label(self, label: impl Into<String>) -> Self;
 
@@ -4941,6 +4941,10 @@ impl TableView {
 
     /// Displayed geometry and data.
     pub fn table(&self) -> &Arc<PreparedTable>;
+
+    /// Set the semantic label, which says what the table is for.
+    #[must_use]
+    pub fn with_label(self, label: impl Into<String>) -> Self;
 
     /// Post the keys of a cell to `callback` each time [`TableView::activate`]
     /// activates it.

@@ -220,6 +220,8 @@ pub struct TableView {
     horizontal: Scrollbar,
     /// Takes the keys of an activated cell.
     on_activate: Option<Callback<CellKey>>,
+    /// Optional semantic label.
+    label: Option<String>,
 }
 
 #[derive_commands]
@@ -258,7 +260,14 @@ impl TableView {
             vertical,
             horizontal,
             on_activate: None,
+            label: None,
         }
+    }
+    /// Set the semantic label, which says what the table is for.
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
     /// Post the keys of a cell to `callback` each time [`TableView::activate`]
     /// activates it.
@@ -851,7 +860,7 @@ impl Widget for TableView {
     fn semantics(&self, ctx: &dyn ViewContext) -> Result<WidgetSemantics> {
         Ok(WidgetSemantics {
             role: Some("table".into()),
-            label: Some("Read-only table".into()),
+            label: self.label.clone(),
             value: Some(format!(
                 "{} rows, {} columns; revision {}; cursor {}",
                 self.table.data().rows().len(),
