@@ -217,10 +217,7 @@ impl Todo {
             Ok(())
         })?;
         let items = self.store.todos().map_err(Error::app)?;
-        self.reconcile_items(c, items)?;
-        self.with_list(c, |list, ctx| list.select_first(ctx))?;
-
-        Ok(())
+        self.reconcile_items(c, items)
     }
 
     /// Reconcile database rows by their persistent identifiers, in the order
@@ -271,16 +268,24 @@ impl Todo {
     ) -> Result<()> {
         self.ensure_tree(c)?;
         self.reconcile_items(c, items)?;
-        self.with_list(c, |list, ctx| list.select(ctx, 0))?;
+        self.with_list(c, |list, ctx| list.select_first(ctx))?;
         if modal_open {
             if self.open_adder(c)? == Opened::Already {
                 let field = c.with_widget(*self.prompt.mounted()?, Prompt::field)?;
                 c.update(field, |field: &mut Input| field.set_value(""))?;
             }
-        } else if self.adder.close(c)?.is_none() {
-            self.with_list(c, |list, ctx| list.select_first(ctx))?;
+            return Ok(());
         }
-        Ok(())
+        self.adder.close(c)?;
+        self.focus_list(c)
+    }
+
+    /// Give the focus to the selected item of the list. A prompt that closes in
+    /// this dispatch holds the focus until the dispatch ends, and the item then
+    /// takes it.
+    fn focus_list(&self, c: &mut dyn Context) -> Result<()> {
+        let list = self.list_id(c)?;
+        c.focus_when_admitted(list)
     }
 
     #[command(label = "Add item")]
@@ -335,9 +340,9 @@ impl Todo {
     }
 
     #[command(hidden)]
-    /// Take the text of the prompt: store it as a new todo, unless it is empty,
-    /// select the todo, and close the prompt. Without an open prompt, this does
-    /// nothing.
+    /// Take the text of the prompt: close the prompt, store the text as a new
+    /// todo, unless it is empty, and select and focus the todo. Without an open
+    /// prompt, this does nothing.
     /// @param value The text of the todo.
     #[expect(
         clippy::needless_pass_by_value,
@@ -345,15 +350,13 @@ impl Todo {
     )]
     pub fn add_item(&self, c: &mut dyn Context, value: String) -> Result<()> {
         // A prompt that is closed, or closing, has given its text already.
-        if !self.adder.is_open(c) {
+        if self.adder.close(c)?.is_none() || value.is_empty() {
             return Ok(());
         }
-        if !value.is_empty() {
-            let item = self.store.add_todo(&value).map_err(Error::app)?;
-            self.reconcile_items(c, self.store.todos().map_err(Error::app)?)?;
-            self.with_list(c, |list, ctx| list.select_key(ctx, &item.id))?;
-        }
-        self.adder.close(c).map(drop)
+        let item = self.store.add_todo(&value).map_err(Error::app)?;
+        self.reconcile_items(c, self.store.todos().map_err(Error::app)?)?;
+        self.with_list(c, |list, ctx| list.select_key(ctx, &item.id))?;
+        self.focus_list(c)
     }
 
     #[command]

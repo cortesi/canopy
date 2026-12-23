@@ -178,6 +178,34 @@ mod tests {
     }
 
     #[test]
+    fn a_new_item_has_the_selection_and_the_focus() -> AnyResult<()> {
+        let (mut h, _store) = app()?;
+        for text in ["one", "two", "three"] {
+            add(&mut h, text)?;
+            let focus = h.canopy.with_root_view(|ctx| ctx.focused_node());
+            let (item, shown) = h.canopy.with_root_context(|ctx| {
+                let item = ctx.with_unique_descendant::<List<TodoEntry, i64>, _>(|list, _| {
+                    Ok(list.selected_item())
+                })?;
+                let item = item.ok_or_else(|| Error::NotFound("a selected item".into()))?;
+                let shown =
+                    ctx.with_widget(item, |entry: &TodoEntry| Ok(entry.text().to_owned()))?;
+                Ok((item, shown))
+            })?;
+            assert_eq!(shown, text);
+            assert_eq!(focus, Some(item.into()), "{text}");
+        }
+        // The list scrolls to an item that arrives past its last visible row.
+        h.canopy.set_screen_size(Size::new(40, 6))?;
+        h.render()?;
+        for text in ["four", "five", "six"] {
+            add(&mut h, text)?;
+            assert!(h.tbuf().contains_text(text), "{text}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn delete_after_moving_focus() -> AnyResult<()> {
         let (mut h, _store) = app()?;
         add(&mut h, "first")?;
