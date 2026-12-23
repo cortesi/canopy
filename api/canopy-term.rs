@@ -9,24 +9,25 @@
 //!
 //! [`TermHost`] runs an app in a pseudo-terminal behind an Itty terminal
 //! emulator, so the app runs exactly as it does for a person: in its
-//! interactive mode, with terminal input parsing and rendering. Keys reach it
-//! as the bytes a terminal sends, and the screen reads back what the terminal
-//! shows. Its live automation socket serves scripts beside the terminal. What
-//! the app copies, and the URLs that it opens, stay in its desktop log, which a
-//! script reads with `canopy.desktop_log()`.
+//! interactive mode, with terminal input parsing and rendering. Keys and clicks
+//! reach it as the bytes a terminal sends, and the screen reads back what the
+//! terminal shows. Its live automation socket serves scripts beside the
+//! terminal. What the app copies, and the URLs that it opens, stay in its
+//! desktop log, which a script reads with `canopy.desktop_log()`.
 //!
 //! The host never judges from elapsed or quiet time whether the app is done.
 //! It starts once the app signals that its automation socket accepts
-//! connections. After it sends keys, it waits on the live socket until the
-//! app's input count has risen by the keys it sent. To read the screen, it
-//! asks the app to write an APC marker after its latest frame, and waits for
-//! the terminal to read it: terminal output is ordered, so the terminal has
-//! then read that frame. Timeouts only turn a hang into an error.
+//! connections. After it sends input, it waits on the live socket until the
+//! app's input count has risen by the keys and the presses it sent. To read the
+//! screen, it asks the app to write an APC marker after its latest frame, and
+//! waits for the terminal to read it: terminal output is ordered, so the
+//! terminal has then read that frame. Timeouts only turn a hang into an error.
 //!
 //! A test starts its package's binary with [`TermHost::start`], passing
 //! `{socket}` where the app takes its live automation socket, then drives it
-//! with [`TermHost::keys`] and reads it with [`TermHost::screen`] and
-//! [`TermHost::eval`]. `examples/gyms/tests/terminal.rs` shows the shape.
+//! with [`TermHost::keys`] and [`TermHost::click`] and reads it with
+//! [`TermHost::screen`] and [`TermHost::eval`].
+//! `examples/gyms/tests/terminal.rs` shows the shape.
 
 use std::{
     ffi::OsString,
@@ -92,6 +93,16 @@ impl TermCommand {
 pub struct TermHost {/* private fields */}
 
 impl TermHost {
+    /// Click the left button on the cell at `column` and `row` of the screen,
+    /// counted from zero at the top left, and wait until the app has taken the
+    /// press.
+    ///
+    /// The app gets the mouse report that a terminal sends. The release goes
+    /// with the press, and the app takes it before any later input. Fails when
+    /// the app has not asked for mouse reports, and for a cell that is not on
+    /// the screen.
+    pub async fn click(&mut self, column: u32, row: u32) -> anyhow::Result<()>;
+
     /// Return the live MCP client, to share with other script tools.
     pub fn client(&self) -> Arc<Client<()>>;
 

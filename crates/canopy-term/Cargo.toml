@@ -12,6 +12,7 @@ doctest = false
 [dependencies]
 anyhow.workspace = true
 canopy-mcp.workspace = true
+itty-core.workspace = true
 itty-headless.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

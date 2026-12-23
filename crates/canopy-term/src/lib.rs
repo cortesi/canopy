@@ -2,24 +2,25 @@
 //!
 //! [`TermHost`] runs an app in a pseudo-terminal behind an Itty terminal
 //! emulator, so the app runs exactly as it does for a person: in its
-//! interactive mode, with terminal input parsing and rendering. Keys reach it
-//! as the bytes a terminal sends, and the screen reads back what the terminal
-//! shows. Its live automation socket serves scripts beside the terminal. What
-//! the app copies, and the URLs that it opens, stay in its desktop log, which a
-//! script reads with `canopy.desktop_log()`.
+//! interactive mode, with terminal input parsing and rendering. Keys and clicks
+//! reach it as the bytes a terminal sends, and the screen reads back what the
+//! terminal shows. Its live automation socket serves scripts beside the
+//! terminal. What the app copies, and the URLs that it opens, stay in its
+//! desktop log, which a script reads with `canopy.desktop_log()`.
 //!
 //! The host never judges from elapsed or quiet time whether the app is done.
 //! It starts once the app signals that its automation socket accepts
-//! connections. After it sends keys, it waits on the live socket until the
-//! app's input count has risen by the keys it sent. To read the screen, it
-//! asks the app to write an APC marker after its latest frame, and waits for
-//! the terminal to read it: terminal output is ordered, so the terminal has
-//! then read that frame. Timeouts only turn a hang into an error.
+//! connections. After it sends input, it waits on the live socket until the
+//! app's input count has risen by the keys and the presses it sent. To read the
+//! screen, it asks the app to write an APC marker after its latest frame, and
+//! waits for the terminal to read it: terminal output is ordered, so the
+//! terminal has then read that frame. Timeouts only turn a hang into an error.
 //!
 //! A test starts its package's binary with [`TermHost::start`], passing
 //! `{socket}` where the app takes its live automation socket, then drives it
-//! with [`TermHost::keys`] and reads it with [`TermHost::screen`] and
-//! [`TermHost::eval`]. `examples/gyms/tests/terminal.rs` shows the shape.
+//! with [`TermHost::keys`] and [`TermHost::click`] and reads it with
+//! [`TermHost::screen`] and [`TermHost::eval`].
+//! `examples/gyms/tests/terminal.rs` shows the shape.
 
 mod ready;
 
@@ -30,15 +31,17 @@ use std::{
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
+    result::Result as StdResult,
     sync::Arc,
     time::Duration,
 };
 
 use anyhow::{Context, Result, anyhow, bail};
 use canopy_mcp::{EvalReport, LOG_DESKTOP_ENV, READY_SOCKET_ENV, ScreenSize, ScriptEvalRequest};
+use itty_core::backend::input::MouseButton;
 use itty_headless::{
     DriverError, DriverHandle, EnvironmentPolicy, HeadlessRequest, HeadlessTerminal, Key, KeyCode,
-    MatchSpec, Signal, WaitOptions,
+    MatchSpec, Modifiers, Signal, WaitOptions,
 };
 pub use ready::ReadySignal;
 use serde_json::Value as JsonValue;
@@ -133,8 +136,8 @@ pub struct TermHost {
     client: Arc<Client<()>>,
     /// The last frame marker issued.
     marks: u64,
-    /// The input count that the app reaches with the last keys sent, until it
-    /// has taken them.
+    /// The input count that the app reaches with the last input sent, until it
+    /// has taken that.
     awaited_input: Option<u64>,
     /// The temporary directory that holds the sockets of a started app.
     _sockets: Option<TempDir>,
@@ -239,20 +242,48 @@ impl TermHost {
 
     /// Press `keys`, and wait until the app has taken every one.
     async fn press(&mut self, keys: Vec<Key>) -> Result<()> {
-        // A caller that dropped an earlier press may have left keys on their
-        // way, which would count as these.
+        let handle = self.handle();
+        let count = keys.len() as u64;
+        self.send(count, handle.keys(keys)).await
+    }
+
+    /// Click the left button on the cell at `column` and `row` of the screen,
+    /// counted from zero at the top left, and wait until the app has taken the
+    /// press.
+    ///
+    /// The app gets the mouse report that a terminal sends. The release goes
+    /// with the press, and the app takes it before any later input. Fails when
+    /// the app has not asked for mouse reports, and for a cell that is not on
+    /// the screen.
+    pub async fn click(&mut self, column: u32, row: u32) -> Result<()> {
+        // The terminal has read that the app asks for mouse reports once it
+        // has read a frame.
+        self.screen().await?;
+        let (column, row) = (usize::try_from(column)?, usize::try_from(row)?);
+        let handle = self.handle();
+        let click = handle.mouse_click(row, column, MouseButton::Left, Modifiers::empty(), 1);
+        self.send(1, click).await
+    }
+
+    /// Send `input`, which the app counts as `count` inputs, and wait until
+    /// the app has taken it.
+    async fn send(
+        &mut self,
+        count: u64,
+        input: impl Future<Output = StdResult<(), DriverError>>,
+    ) -> Result<()> {
+        // A caller that dropped an earlier call may have left input on its
+        // way, which would count as this.
         self.await_input().await?;
-        let sent = keys.len() as u64;
-        let target = self.input_count().await? + sent;
-        self.awaited_input = Some(target);
-        if let Err(error) = self.handle().keys(keys).await {
+        self.awaited_input = Some(self.input_count().await? + count);
+        if let Err(error) = input.await {
             self.awaited_input = None;
             bail!("{error}");
         }
         self.await_input().await
     }
 
-    /// Wait until the app has taken the last keys sent.
+    /// Wait until the app has taken the last input sent.
     async fn await_input(&mut self) -> Result<()> {
         let Some(target) = self.awaited_input else {
             return Ok(());
@@ -263,7 +294,7 @@ impl TermHost {
                 ACK_TIMEOUT.as_millis()
             ))
             .await
-            .context("waiting for the app to take the keys");
+            .context("waiting for the app to take the input");
         self.awaited_input = None;
         taken.map(drop)
     }

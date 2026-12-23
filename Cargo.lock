@@ -475,6 +475,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "canopy-mcp",
+ "itty-core",
  "itty-headless",
  "serde_json",
  "tempfile",

@@ -1,10 +1,10 @@
 //! Gyms driven through a real terminal, as a person drives them.
-//! Keys reach the app as a terminal's bytes, so these tests cover what
-//! headless input skips: terminal key parsing and input timing.
+//! Input reaches the app as a terminal's bytes, so these tests cover what a
+//! headless run skips: the parsing of keys and mouse reports, and input timing.
 
 #[cfg(test)]
 mod tests {
-    use anyhow::Result;
+    use anyhow::{Context, Result};
     use canopy_mcp::ScreenSize;
     use canopy_term::{TermCommand, TermHost};
     use serde_json::{Value, json};
@@ -48,20 +48,84 @@ mod tests {
         Ok(open == Value::Bool(true))
     }
 
+    /// Start the table gym.
+    async fn table_gym() -> Result<TermHost> {
+        let command =
+            TermCommand::new(env!("CARGO_BIN_EXE_gyms")).args(["--mcp={socket}", "table"]);
+        let size = ScreenSize {
+            width: 80,
+            height: 24,
+        };
+        TermHost::start(command, size).await
+    }
+
+    /// Return how many rows the table has, and the place of the cursor's row.
+    async fn table_rows(app: &TermHost) -> Result<Value> {
+        app.eval(
+            r#"local gym = assert(canopy.find_node("**/table_gym"))
+            local state = canopy.run(command.table_gym.state(), gym)
+            return { state.rows, state.row }"#,
+        )
+        .await
+    }
+
+    /// Return the command that the palette selects, or null while it is
+    /// closed.
+    async fn selected_command(app: &TermHost) -> Result<Value> {
+        app.eval(
+            r#"for _, node in assert(canopy.snapshot()).nodes do
+                if node.displayed and node.semantics.label == "Commands" then
+                    return node.semantics.value
+                end
+            end
+            return nil"#,
+        )
+        .await
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_palette_runs_a_command_by_key_and_by_click() -> Result<()> {
+        const REVERSE: &str = "Reverse keyed rows";
+        let mut app = table_gym().await?;
+        assert_eq!(table_rows(&app).await?, json!([64, 1]));
+
+        // F1 opens the palette, the text narrows it, and Enter runs a row.
+        app.keys(&["f1"]).await?;
+        assert!(app.screen().await?.join("\n").contains(REVERSE));
+        app.keys(&[":append"]).await?;
+        assert_eq!(selected_command(&app).await?, json!("Append keyed row"));
+        assert!(!app.screen().await?.join("\n").contains(REVERSE));
+        app.keys(&["enter"]).await?;
+        assert_eq!(selected_command(&app).await?, Value::Null, "it closes");
+        assert_eq!(table_rows(&app).await?, json!([65, 1]));
+
+        // A click selects a row, and a second click runs it.
+        app.keys(&["f1"]).await?;
+        assert_ne!(selected_command(&app).await?, json!(REVERSE));
+        let screen = app.screen().await?;
+        let (row, column) = screen
+            .iter()
+            .enumerate()
+            .find_map(|(row, line)| {
+                let start = line.find(REVERSE)?;
+                Some((row, line[..start].chars().count()))
+            })
+            .context("the palette lists the command")?;
+        let (column, row) = (u32::try_from(column)?, u32::try_from(row)?);
+        app.click(column, row).await?;
+        assert_eq!(selected_command(&app).await?, json!(REVERSE));
+        assert_eq!(table_rows(&app).await?, json!([65, 1]), "nothing ran yet");
+        app.click(column, row).await?;
+        assert_eq!(selected_command(&app).await?, Value::Null, "it closes");
+        assert_eq!(table_rows(&app).await?, json!([65, 65]));
+        app.stop().await
+    }
+
     /// The terminal here belongs to the test, so a copy must not reach the
     /// clipboard of the person who runs it.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_copy_in_a_hosted_terminal_stays_in_the_desktop_log() -> Result<()> {
-        let command =
-            TermCommand::new(env!("CARGO_BIN_EXE_gyms")).args(["--mcp={socket}", "table"]);
-        let mut app = TermHost::start(
-            command,
-            ScreenSize {
-                width: 80,
-                height: 24,
-            },
-        )
-        .await?;
+        let mut app = table_gym().await?;
         app.keys(&["shift+down", "y"]).await?;
         let copied = app.eval("return canopy.desktop_log().copied").await?;
         assert_eq!(copied, json!(["0\n1\n"]));

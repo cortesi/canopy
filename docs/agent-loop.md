@@ -249,22 +249,24 @@ signal before it applies a fixture. Ready means the app takes input, not that
 it has prepared its content: an app that loads a document in the background
 may still be loading it. Wait for content with `screen --until TEXT`, or a
 script that waits on the app's own readiness, before keys that depend on it.
-After it sends keys, it waits on the live socket until `canopy.input_count()`
-has risen by the keys it sent. A bare escape goes alone, and the next key
-waits until the app has taken it, because a terminal reads an escape and the
-key after it in one read as that key with Alt. To read the screen, the host
-calls `canopy.terminal_apc` with a marker payload, which the app writes to the
-terminal after its frame, and waits until the terminal has read the marker.
-Terminal output is ordered, so the terminal has then read the frame. Its
-timeouts only turn a hang into an error.
+After it sends keys or a click, it waits on the live socket until
+`canopy.input_count()` has risen by the keys and the presses it sent. A bare
+escape goes alone, and the next key waits until the app has taken it, because a
+terminal reads an escape and the key after it in one read as that key with Alt.
+To read the screen, the host calls `canopy.terminal_apc` with a marker payload,
+which the app writes to the terminal after its frame, and waits until the
+terminal has read the marker. Terminal output is ordered, so the terminal has
+then read the frame. Its timeouts only turn a hang into an error.
 
 Rust tests drive an app the same way through the `canopy-term` crate, which
 canopyctl uses. `TermHost::start` runs a command in a terminal, with
 `{socket}` in its arguments replaced by a live automation socket, and
-`keys`, `screen`, `screen_until`, and `eval` drive and read it. A package
+`keys`, `click`, `screen`, `screen_until`, and `eval` drive and read it. `click`
+sends the mouse report of a terminal for one cell of the screen. A package
 tests its own binary through `env!("CARGO_BIN_EXE_<name>")`; see
 `examples/gyms/tests/terminal.rs`. Use such a test for what headless input
-skips: terminal key parsing, input timing, and interactive services.
+skips: the parsing of keys and mouse reports, input timing, and interactive
+services.
 
 `canopyctl mcp` has the same tools. `launch` hosts the app and connects the
 script tools to it; `keys` and `screen` drive and read its terminal; and
