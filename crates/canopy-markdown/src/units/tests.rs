@@ -722,6 +722,32 @@ fn a_deletion_keeps_the_blocks_around_the_unit_apart() {
         ("> ```\n>\n# H\n>\n> b\n", 1, "> ```\n>\n\n> b\n"),
         ("> > ```\n> # H\n> > b\n", 1, "> > ```\n>\n> > b\n"),
         ("> - ```\n> - a\n>\n\n> - b\n", 1, "> - ```\n\n> - b\n"),
+        // So does one of another quote, which ends the list item of the fence.
+        ("- ```\n> a\n  # H\n", 1, "- ```\n>\n  # H\n"),
+        ("- > ```\n> > a\n>\n  > b\n", 1, "- > ```\n>\n  > b\n"),
+        ("> - ```\n> > a\n>   # H\n", 1, "> - ```\n> >\n>   # H\n"),
+        ("- ```\n- > a\n  >\n- b\n", 1, "- ```\n- b\n"),
+        ("  > ```\n# H\n>\n> b\n", 1, "  > ```\n\n> b\n"),
+        ("[^1]: ```\n> # a\n    b\n", 1, "[^1]: ```\n>\n    b\n"),
+        ("- ```\n> # a\n\tb\n", 1, "- ```\n>\n\tb\n"),
+        // A next line outside the item of the fence ends it alone, and a
+        // callout stays the first line of its quote.
+        ("- ```\n> a\n\n> [!note]\n", 1, "- ```\n> [!note]\n"),
+        ("> - ```\n# H\n> [!note]\n", 1, "> - ```\n\n> [!note]\n"),
+        // A next line that goes on with the item alone stays apart from it.
+        ("- > ```\n> # H\n      b\n", 1, "- > ```\n>\n      b\n"),
+        // A blank line without a quote marker ends no item, so the next line
+        // goes on in it, apart from the code.
+        ("- > ```\n# H\n  # G\n", 1, "- > ```\n  # G\n"),
+        ("- > ```\n# H\n  > # G\n", 1, "- > ```\n\n  > # G\n"),
+        (
+            "- > ```\n> a\n\n  > [!note]\n",
+            1,
+            "- > ```\n>\n\n  > [!note]\n",
+        ),
+        // So does a next line after blank lines that join the code.
+        ("- ```\n  a\n\n> b\n  # H\n", 1, "- ```\n  a\n\n>\n  # H\n"),
+        ("> ```\n> a\n\nb\n\nc\n", 1, "> ```\n> a\n\nc\n"),
         // A paragraph that leaves out the quote marker lies in the quote too.
         ("> [!note]\na\n> - b\n", 0, "> [!note]\n>\n> - b\n"),
         // Code with a closing fence takes in no blank line.

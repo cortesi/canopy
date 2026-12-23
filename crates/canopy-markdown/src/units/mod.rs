@@ -522,7 +522,7 @@ fn task_box(text: &str) -> bool {
 /// its own. The first unit of a text goes with the blank lines after it, and
 /// the last with those before it. A line of only quote markers is blank. A
 /// blank line inside the unit before stays. [`delete_after_fence`] deletes a
-/// unit right after a fence that nothing closes.
+/// unit that alone sets a fence that nothing closes apart from the next text.
 ///
 /// `units` are the units of `document`, and `index` the unit's place in them.
 pub(crate) fn delete_unit(
@@ -536,10 +536,11 @@ pub(crate) fn delete_unit(
     let following = next_text_start(&source, end);
     let previous = previous_text_end(&source, start);
     let unit_before = index.checked_sub(1).and_then(|before| units.get(before));
-    if let Some(fence) = unit_before.filter(|before| {
-        open_fence(before) && before.range.end + terminator_at(&source, before.range.end) == start
-    }) {
-        return Some(delete_after_fence(document, fence, &unit.range, following));
+    if let Some(splice) = unit_before
+        .filter(|before| open_fence(before))
+        .and_then(|fence| delete_after_fence(document, fence, unit, following))
+    {
+        return Some(splice);
     }
     // Where the text and the units before end.
     let kept = |previous: usize| unit_before.map_or(previous, |unit| previous.max(unit.range.end));
@@ -573,49 +574,104 @@ pub(crate) fn delete_unit(
     })
 }
 
-/// Return the splice that deletes the unit at `range`, right after `fence`,
-/// which nothing closes. The next text starts at `following`.
+/// Return the splice that deletes `unit`, the one after `fence`, which nothing
+/// closes, or `None` when a blank line before the unit ends the fence too. The
+/// next text starts at `following`.
 ///
-/// A blank line in the container of the fence joins its code, and sets nothing
-/// apart. So the blank lines after the unit go with it, up to one with fewer
-/// quote markers than the fence, which ends the fence's quote. Without such a
-/// line, a unit outside the fence's quote leaves a blank line in its place, so
-/// the quote stays ended.
+/// A blank line in the containers of the fence joins its code, and sets nothing
+/// apart. So the blank lines after the unit go with it, up to one that ends the
+/// container of the fence that the unit ended. Without such a line, a blank
+/// line of the unit's quotes takes the unit's place when it ends that
+/// container, and the next text would go on with it. When no blank line can end
+/// that container, as when the unit's text ended a list item, the same goes for
+/// the innermost one.
 fn delete_after_fence(
     document: &DocumentSnapshot,
     fence: &EditUnit,
-    range: &Range<usize>,
+    unit: &EditUnit,
     following: usize,
-) -> Splice {
+) -> Option<Splice> {
     let source = document.source.text();
-    let quotes = document
-        .blocks
-        .get(fence.blocks.start)
-        .map_or(0, |block| block.quote_depth);
-    let markers = |text: &str| text.matches('>').count();
-    let removed = |range, text: &str| Splice {
-        range,
-        text: text.to_owned(),
-    };
-    let mut at = range.end + terminator_at(&source, range.end);
-    while at < following {
-        let end = line_text_end(&source, at);
-        if markers(&source[at..end]) < quotes {
-            return removed(range.start..at, "");
+    let open = &document.syntax(fence.blocks.start)?.containers;
+    let outer = &document.syntax(unit.blocks.start)?.containers;
+    let shared = open.iter().zip(outer).take_while(|(a, b)| a == b).count();
+    let Range { start, end } = unit.range;
+    // The first line from byte `at` up to `to` that does not go on with the
+    // containers of `prefix`.
+    let ending = |prefix: &str, mut at: usize, to: usize| {
+        while at < to {
+            let end = line_text_end(&source, at);
+            if !continues(prefix, &source[at..end]) {
+                return Some(at);
+            }
+            at = end + terminator_at(&source, end);
         }
-        at = end + terminator_at(&source, end);
-    }
-    let last = following - terminator_before(&source, following);
-    if following == source.len() {
-        return removed(fence.range.end..last, "");
-    }
+        None
+    };
+    let removed = |range, text: &str| {
+        Some(Splice {
+            range,
+            text: text.to_owned(),
+        })
+    };
     // The quotes that go on from the line before the unit.
-    let line = &source[range.start..range.end];
-    let containers = &line[..line.len() - line.trim_start_matches(['>', ' ', '\t']).len()];
-    if markers(containers) < quotes {
-        return removed(range.start..last, containers.trim_end_matches([' ', '\t']));
+    let line = &source[start..end];
+    let quotes = &line[..line.len() - line.trim_start_matches(['>', ' ', '\t']).len()];
+    let after = |at| at + terminator_at(&source, at);
+    let ended = least_prefix(&source, open.get(..=shared).unwrap_or(open));
+    if ending(&ended, after(fence.range.end), start).is_some() {
+        return None;
     }
-    removed(range.start..following, "")
+    for prefix in [ended, least_prefix(&source, open)] {
+        if let Some(at) = ending(&prefix, after(end), following) {
+            return removed(start..at, "");
+        }
+        if following == source.len() {
+            let last = following - terminator_before(&source, following);
+            return removed(fence.range.end..last, "");
+        }
+        if !continues(
+            &prefix,
+            &source[following..line_text_end(&source, following)],
+        ) {
+            break;
+        }
+        if !continues(&prefix, quotes) {
+            // A blank line after the unit that ends its quotes stays too, so
+            // they take in no quote of the next text.
+            let rest = ending(quotes, after(end), following).unwrap_or(following);
+            let rest = rest - terminator_before(&source, rest);
+            return removed(start..rest, quotes.trim_end_matches([' ', '\t']));
+        }
+    }
+    removed(start..following, "")
+}
+
+/// Return whether `line` goes on with every container of a block whose lines
+/// start at least with `prefix`: it has their quote markers, each after the
+/// indent before it in `prefix`, and past them the indent of the innermost one,
+/// or nothing.
+fn continues(prefix: &str, line: &str) -> bool {
+    // The end of the blanks from byte `at` of `text`, and their columns.
+    let indent = |text: &str, at: usize| {
+        let end = text.len() - text[at..].trim_start_matches([' ', '\t']).len();
+        (end, column(&text[..end]) - column(&text[..at]))
+    };
+    let (mut wanted, mut found) = (0, 0);
+    // The blank right after a quote marker is the marker's own.
+    let mut own = 0;
+    loop {
+        let (prefix_end, least) = indent(prefix, wanted);
+        let (line_end, columns) = indent(line, found);
+        let indented = columns.saturating_sub(own) >= least.saturating_sub(own);
+        if !prefix[prefix_end..].starts_with('>') {
+            return indented || line_end == line.len();
+        }
+        if !indented || !line[line_end..].starts_with('>') {
+            return false;
+        }
+        (wanted, found, own) = (prefix_end + 1, line_end + 1, 1);
+    }
 }
 
 /// Return the column after `text`, the start of a line.
@@ -790,6 +846,24 @@ fn prefix_before(text: &str, containers: &[BlockContainer], at: usize) -> String
         }
         None => continuation(&text[line..at]),
     }
+}
+
+/// Return the shortest prefix of a line in `containers`. Outside lists and
+/// footnotes, a quote marker needs no indent.
+fn least_prefix(text: &str, containers: &[BlockContainer]) -> String {
+    // The text after the last quote marker.
+    let indent = |depth: usize| {
+        let mut prefix = container_prefix(text, &containers[..depth]);
+        prefix.split_off(prefix.rfind('>').map_or(0, |at| at + 1))
+    };
+    let mut prefix = String::new();
+    for (depth, container) in containers.iter().enumerate() {
+        if matches!(container, BlockContainer::Quote(_)) {
+            prefix += &indent(depth);
+            prefix.push('>');
+        }
+    }
+    prefix + &indent(containers.len())
 }
 
 /// Return the blanks between a list marker that ends at `column` and the item's
