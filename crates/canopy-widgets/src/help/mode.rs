@@ -5,6 +5,8 @@
 //! and `Root` dims the application behind it as it does behind a modal. The
 //! panel takes no focus and no keys, so the mode still receives the next key.
 
+use std::mem;
+
 use canopy::{
     Context, NodeId, ViewContext, Widget,
     error::{Error, Result},
@@ -25,12 +27,16 @@ const MAX_FRAME_WIDTH: u32 = 66;
 /// The dialog inside the overlay pushes the `dialog` layer, so the panel
 /// reads as every modal panel does, and its rows are a menu's, without a
 /// selection.
-pub struct ModeHelp;
+#[derive(Default)]
+pub struct ModeHelp {
+    /// The menu that the panel shows, or none while it is hidden.
+    menu: Option<String>,
+}
 
 impl ModeHelp {
     /// Build the mode help subtree and return its root.
     pub(crate) fn install(context: &mut dyn Context) -> Result<NodeId> {
-        let overlay = context.create_detached(Self)?;
+        let overlay = context.create_detached(Self::default())?;
         // The next key goes to the menu, so the panel lists the keys without a
         // selection.
         Dialog::new().with_max_width(MAX_FRAME_WIDTH).add(
@@ -46,7 +52,11 @@ impl ModeHelp {
     ///
     /// Contextual help replaces the panel while it is open.
     pub(crate) fn sync(context: &mut dyn Context, overlay: NodeId) -> Result<Shown> {
-        let Some(mode) = context.menu() else {
+        let menu = context.menu();
+        let before = context.with_widget_mut(overlay, |help: &mut Self, _| {
+            Ok(mem::replace(&mut help.menu, menu.clone()))
+        })?;
+        let Some(mode) = menu else {
             context.set_hidden(overlay, true)?;
             return Ok(Shown::Hidden);
         };
@@ -68,14 +78,15 @@ impl ModeHelp {
             .unique_descendant::<MenuList>(overlay)?
             .ok_or_else(|| Error::Internal("the mode help has no list of keys".into()))?;
         Dialog::set_title(context, dialog, mode.clone())?;
+        let same = before.as_ref() == Some(&mode);
         context.update(list, |list: &mut MenuList| list.set_rows(mode, rows))?;
-        if !context.set_hidden(overlay, false)?.changed() {
-            return Ok(Shown::Kept);
+        let opened = context.set_hidden(overlay, false)?.changed();
+        // More keys than rows scroll under the wheel, and each menu opens at
+        // the top of its keys, also from another menu.
+        if opened || !same {
+            context.scroll_node(list, ScrollOp::To(Point::ZERO))?;
         }
-        // More keys than rows scroll under the wheel, and each mode opens at
-        // the top of its keys.
-        context.scroll_node(list, ScrollOp::To(Point::ZERO))?;
-        Ok(Shown::Opened)
+        Ok(if opened { Shown::Opened } else { Shown::Kept })
     }
 }
 

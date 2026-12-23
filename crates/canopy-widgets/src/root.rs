@@ -1436,6 +1436,42 @@ mod tests {
     }
 
     #[test]
+    fn a_menu_that_opens_from_a_menu_starts_at_its_top() -> Result<()> {
+        let (mut canopy, _backend, _left, _right) = setup_root_tree()?;
+        run_script(
+            &mut canopy,
+            r#"
+            canopy.bind({ key = "p", description = "Pane keys", action = canopy.menu("panes") })
+            local function menu(mode: string, label: string, first: any)
+                local keys: any = { mode = mode }
+                for key in ("abcdefghijklmnop"):gmatch(".") do
+                    local action = if key == "a" then first else function() end
+                    table.insert(keys, { key = key, description = label .. key, action = action })
+                end
+                canopy.keymap(keys)
+            end
+            menu("panes", "Pane ", canopy.menu("splits"))
+            menu("splits", "Split ", function() end)
+
+            canopy.send_key("p")
+            canopy.prepare()
+            local panel = assert(canopy.find_node("**/mode_help/**/menu_list"))
+            for _ = 1, 10 do
+                canopy.send_mouse("ScrollDown", panel)
+            end
+            canopy.prepare()
+            canopy.assert(not canopy.shows("Pane a"), "the first key scrolls away")
+
+            canopy.send_key("a")
+            canopy.prepare()
+            canopy.assert(canopy.mode() == "splits", "the key opens the second menu")
+            canopy.assert(canopy.shows("Split a"), "the second menu shows its first key")
+            canopy.send_key("x")
+            "#,
+        )
+    }
+
+    #[test]
     fn help_search_finds_keys_inside_menus_and_names_their_chains() -> Result<()> {
         let (mut canopy, _backend, _left, _right) = setup_root_tree()?;
         install_help_trigger(&mut canopy)?;
