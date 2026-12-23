@@ -4337,7 +4337,9 @@ impl Spinner {
 /// widgets added with [`StatusBar::with_left`] at the start, and pins the
 /// widgets added with [`StatusBar::with_right`] to the end. The left zone
 /// takes the columns that remain; the right zone measures its widgets, so it
-/// keeps its natural width and squeezes the left zone first.
+/// keeps its natural width and squeezes the left zone first. In a bar with both
+/// zones, the last column of the left one stays blank, so a long status never
+/// touches the first hint.
 ///
 /// A widget that paints a `status_bar` style path takes the bar's ground: a
 /// role that names no paint falls back to the `status_bar` rule, so

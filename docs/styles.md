@@ -316,11 +316,12 @@ lines faint, and its cursor in the accent.
 `StatusBar` is a container for one row. It pushes `status_bar`, fills its
 `background` on the bar's ground, keeps the widgets added with
 `StatusBar::with_left` at the start, and pins the widgets added with
-`with_right` to the end. Everything in the bar resolves beneath that layer, so
-a plain `Text` resolves `status_bar/text` and inherits the `status_bar` ground,
-and `KeyHint` paints `key` and `text` for its two parts. The built-in themes
-give the bar the panel ground, its text a quiet label, and hint keys the
-accent.
+`with_right` to the end. A bar too narrow for both cuts the status at the start,
+and keeps one column blank between the two. Everything in the bar resolves
+beneath that layer, so a plain `Text` resolves `status_bar/text` and inherits
+the `status_bar` ground, and `KeyHint` paints `key` and `text` for its two
+parts. The built-in themes give the bar the panel ground, its text a quiet
+label, and hint keys the accent.
 
 A `KeyHint` names an action, not a key. `KeyHint::for_command(call, label)` and
 `KeyHint::for_intent(intent, label)` resolve the key through binding discovery

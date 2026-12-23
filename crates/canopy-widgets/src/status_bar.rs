@@ -8,7 +8,7 @@ use canopy::{
     error::Result,
     geom::Size,
     input::{BindingTarget, Intent},
-    layout::{Layout, LayoutOverride, MeasureConstraints, Measurement, Sizing},
+    layout::{Edges, Layout, LayoutOverride, MeasureConstraints, Measurement, Sizing},
     render::Render,
     style::roles,
     text::{self, Span, SpanLine},
@@ -19,13 +19,18 @@ use crate::Container;
 /// Columns between two widgets pinned to the right edge.
 const HINT_GAP: u32 = 2;
 
+/// Columns that stay blank between the two zones, at the end of the left one.
+const ZONE_GAP: u32 = 1;
+
 /// A single-line status bar for the top or bottom edge of an application.
 ///
 /// The bar is a container. It fills its row with `status_bar`, keeps the
 /// widgets added with [`StatusBar::with_left`] at the start, and pins the
 /// widgets added with [`StatusBar::with_right`] to the end. The left zone
 /// takes the columns that remain; the right zone measures its widgets, so it
-/// keeps its natural width and squeezes the left zone first.
+/// keeps its natural width and squeezes the left zone first. In a bar with both
+/// zones, the last column of the left one stays blank, so a long status never
+/// touches the first hint.
 ///
 /// A widget that paints a `status_bar` style path takes the bar's ground: a
 /// role that names no paint falls back to the `status_bar` rule, so
@@ -90,7 +95,11 @@ impl Widget for StatusBar {
         let root = context.node_id();
         // The left zone gives up columns first; the right zone keeps what its
         // widgets measure.
-        let left = context.add_child(root, Container::new(Layout::row()).named("left"))?;
+        let mut row = Layout::row();
+        if !self.right.is_empty() {
+            row = row.padding(Edges::new(0, ZONE_GAP, 0, 0));
+        }
+        let left = context.add_child(root, Container::new(row).named("left"))?;
         context.set_layout_override(left, LayoutOverride::new().flex_horizontal(1))?;
         let right = context.add_child(
             root,

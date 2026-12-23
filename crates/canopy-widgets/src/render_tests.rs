@@ -695,13 +695,18 @@ mod tests {
     }
 
     /// A status bar with a hint for the help command, bound to `Ctrl+g`.
-    ///
-    /// A real [`Root`] hosts the bar, because a hint names a key only while its
-    /// command has a target that shows.
     fn help_bar_harness(width: u32, height: u32) -> Result<Harness> {
         let bar = StatusBar::new()
             .with_left(Text::new("demo"))
             .with_right(KeyHint::for_command(Root::call_toggle_help(), "help"));
+        bar_harness(bar, width, height)
+    }
+
+    /// An application that shows `bar` and binds the help command to `Ctrl+g`.
+    ///
+    /// A real [`Root`] hosts the bar, because a hint names a key only while its
+    /// command has a target that shows.
+    fn bar_harness(bar: StatusBar, width: u32, height: u32) -> Result<Harness> {
         let mut canopy = CanopyBuilder::new()
             .configure(Root::register)
             .script(
@@ -743,6 +748,23 @@ mod tests {
         let mut harness = help_bar_harness(10, 1)?;
         harness.render()?;
         harness.tbuf().assert_matches(buf!["ctrl+g: he"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_status_that_fills_its_zone_leaves_a_column_before_the_hint() -> Result<()> {
+        let status = || StatusBar::new().with_left(Text::new("abcdefghijklmnopqrst"));
+        let help = || KeyHint::for_command(Root::call_toggle_help(), "help");
+        for (bar, width, row) in [
+            (status().with_right(help()), 20, "abcdefg ctrl+g: help"),
+            (status().with_right(help()), 13, " ctrl+g: help"),
+            (status().with_right(help()), 12, "ctrl+g: help"),
+            (status(), 20, "abcdefghijklmnopqrst"),
+        ] {
+            let mut harness = bar_harness(bar, width, 1)?;
+            harness.render()?;
+            assert_eq!(harness.tbuf().lines(), [row]);
+        }
         Ok(())
     }
 
