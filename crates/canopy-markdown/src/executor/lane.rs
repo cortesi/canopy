@@ -220,7 +220,7 @@ impl fmt::Display for SubmitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Shutdown => "Markdown executor is shut down",
-            Self::Capacity => "Markdown executor document capacity reached",
+            Self::Capacity => "Markdown executor capacity reached",
             Self::Rejected => "Markdown work admission rejected",
         })
     }
