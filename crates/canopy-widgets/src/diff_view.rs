@@ -528,9 +528,9 @@ pub struct DiffView {
     loading: SpinnerRun,
     /// Wake handle that starts the polls of a wait, after the view mounts.
     wake: Option<NodeWakeHandle>,
-    /// Index into the change heads that the last change move reached, or
-    /// `None` before the first move.
-    change: Option<usize>,
+    /// The change that the last change move went to, or `None` before the
+    /// first move.
+    change: Option<Visited>,
     /// Changes whenever the displayed text changes.
     revision: u64,
     /// Matches in display order, indexed by source line for painting.
@@ -948,42 +948,51 @@ impl DiffView {
         })
     }
 
-    /// Scroll to the next change.
+    /// Scroll to the next change: the one after the last change visited, or,
+    /// once the view has moved, the first one below the view. A change in view
+    /// counts as seen.
     #[command]
     pub fn next_change(&mut self, c: &mut dyn Context) {
         self.step_change(c, 1);
     }
 
-    /// Scroll to the previous change.
+    /// Scroll to the previous change: the one before the last change visited,
+    /// or, once the view has moved, the last one above the view.
     #[command]
     pub fn prev_change(&mut self, c: &mut dyn Context) {
         self.step_change(c, -1);
     }
 
-    /// Scroll `step` changes from the current one, stopping at either end. A
-    /// step back from above the first change stays there.
+    /// Scroll one change on, or one back when `step` is negative, stopping at
+    /// either end.
+    ///
+    /// While the view is where the last step put it, the step counts from the
+    /// change that it went to. Else it starts from the view.
     fn step_change(&mut self, c: &mut dyn Context, step: isize) {
-        let view_rect = c.view().view_rect();
-        let heads = self.change_heads(view_rect.w);
-        if heads.is_empty() {
+        let view = c.view();
+        let heads = self.change_heads(view.view_rect().w);
+        let Some(last) = heads.len().checked_sub(1) else {
             return;
-        }
-        // Before the first move, the current change is the last one that
-        // starts above the bottom of the view: a change in view counts as
-        // seen, and a change below it is the first to visit.
-        let bottom = view_rect.tl.y.saturating_add(view_rect.h) as usize;
-        let current = self
-            .change
-            .or_else(|| heads.iter().rposition(|&head| head < bottom));
-        let change = match current {
-            Some(index) => index.saturating_add_signed(step).min(heads.len() - 1),
-            None if step < 0 => return,
-            None => 0,
         };
-        self.change = Some(change);
+        let rests = |visited: &Visited| {
+            let row = column(visited.row);
+            view.clamp_scroll(Point { x: 0, y: row }).y == view.scroll.y
+        };
+        let index = match self.change.filter(rests) {
+            Some(visited) => Some(visited.index.saturating_add_signed(step).min(last)),
+            None => {
+                let top = view.scroll.y as usize;
+                change_from_view(&heads, &(top..top + view.content.h as usize), step)
+            }
+        };
+        let Some(index) = index else {
+            return;
+        };
+        let row = heads[index];
+        self.change = Some(Visited { index, row });
         c.scroll(ScrollOp::To(Point {
             x: 0,
-            y: column(heads[change]),
+            y: column(row),
         }));
     }
 
@@ -1787,6 +1796,32 @@ impl Widget for DiffView {
     }
 }
 
+/// A change that a step went to.
+#[derive(Clone, Copy)]
+struct Visited {
+    /// Its index into the change heads.
+    index: usize,
+    /// The display row where it started then, which the step scrolled to.
+    row: usize,
+}
+
+/// Return the index of the change that a step from a view of `rows` goes to:
+/// one on, or one back when `step` is negative.
+///
+/// A change in view counts as seen. A step on goes to the first change below
+/// the view, or else to the last one in it, and a step back goes to the last
+/// change above the view. No step goes against its direction, so a view past
+/// the last change, or before the first one, has none.
+fn change_from_view(heads: &[usize], rows: &Range<usize>, step: isize) -> Option<usize> {
+    if step < 0 {
+        return heads.iter().rposition(|&head| head < rows.start);
+    }
+    heads
+        .iter()
+        .position(|&head| head >= rows.end)
+        .or_else(|| heads.iter().rposition(|&head| head >= rows.start))
+}
+
 /// Return each change head's index from its header and changed-row flags.
 ///
 /// Context scope opens each block with a header. Whole-file scope has no
@@ -1913,13 +1948,13 @@ fn source_rows(rows: &[SideRow]) -> BTreeMap<(Side, usize), usize> {
 
 #[cfg(test)]
 mod tests {
-    use std::{ptr, sync::Arc, time::Duration};
+    use std::{fmt::Write as _, ptr, sync::Arc, time::Duration};
 
     use canopy::{
         Widget,
         error::Result,
         geom::{Point, Size},
-        layout::{LayoutOverride, ScrollAxis},
+        layout::{LayoutOverride, ScrollAxis, ScrollOp},
         testing::{ManualClock, harness::Harness},
     };
 
@@ -2372,6 +2407,77 @@ mod tests {
                 assert_eq!(ctx.view().scroll.y, row, "after a step of {step}");
                 Ok(())
             })?;
+        }
+        Ok(())
+    }
+
+    /// Lines that a fixture shares, and the lines that it changes.
+    fn changed_text(shared: &[usize]) -> (String, String) {
+        let (mut old, mut new) = (String::new(), String::new());
+        for (index, &count) in shared.iter().enumerate() {
+            if index > 0 {
+                writeln!(old, "old {index}").expect("a string takes text");
+                writeln!(new, "new {index}").expect("a string takes text");
+            }
+            for text in [&mut old, &mut new] {
+                text.push_str(&"shared\n".repeat(count));
+            }
+        }
+        (old, new)
+    }
+
+    /// Scrolls to `row` when there is one, takes a step, and returns the row of
+    /// the view after it.
+    fn step_from(harness: &mut Harness, row: Option<u32>, step: isize) -> Result<u32> {
+        harness.with_root_widget_context(|view: &mut DiffView, ctx| {
+            if let Some(y) = row {
+                ctx.scroll(ScrollOp::To(Point { x: 0, y }));
+            }
+            view.step_change(ctx, step);
+            Ok(())
+        })?;
+        harness.render()?;
+        harness.with_root_widget_context(|_: &mut DiffView, ctx| Ok(ctx.view().scroll.y))
+    }
+
+    #[test]
+    fn a_step_starts_from_a_view_that_moved_since_the_last_one() -> Result<()> {
+        let (old, new) = changed_text(&[10, 10, 10, 10, 20]);
+        let view = DiffView::new(DiffModel::from_texts(old, new));
+        let mut harness = Harness::builder(view).size(80, 4).build()?;
+        harness.render()?;
+        harness.with_root_widget(|view: &mut DiffView| {
+            assert_eq!(view.change_heads(80), [10, 22, 34, 46]);
+        });
+        for (row, step, reached, why) in [
+            (None, 1, 10, "the first change"),
+            (Some(27), 1, 34, "on from a view that moved down"),
+            (None, 1, 46, "on from the last step"),
+            (Some(12), 1, 22, "on from a view that moved up"),
+            (Some(40), -1, 34, "back from a view that moved down"),
+            (None, -1, 22, "back from the last step"),
+            (Some(47), 1, 47, "no change is left below"),
+            (None, -1, 46, "back to the last change"),
+            (Some(4), -1, 4, "no change is above"),
+        ] {
+            assert_eq!(step_from(&mut harness, row, step)?, reached, "{why}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_step_counts_changes_that_the_end_of_the_view_holds() -> Result<()> {
+        // The last two changes start past the last row that the view scrolls
+        // to, so the steps to them leave the view in one place.
+        let (old, new) = changed_text(&[10, 10, 1, 1]);
+        let view = DiffView::new(DiffModel::from_texts(old, new));
+        let mut harness = Harness::builder(view).size(80, 10).build()?;
+        harness.render()?;
+        harness.with_root_widget(|view: &mut DiffView| {
+            assert_eq!(view.change_heads(80), [10, 22, 25]);
+        });
+        for (step, reached) in [(1, 10), (1, 18), (1, 18), (-1, 18), (-1, 10)] {
+            assert_eq!(step_from(&mut harness, None, step)?, reached);
         }
         Ok(())
     }

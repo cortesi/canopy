@@ -1394,10 +1394,13 @@ impl DiffView {
     #[must_use]
     pub fn new(model: DiffModel) -> Self;
 
-    /// Scroll to the next change.
+    /// Scroll to the next change: the one after the last change visited, or,
+    /// once the view has moved, the first one below the view. A change in view
+    /// counts as seen.
     pub fn next_change(&mut self, c: &mut dyn Context);
 
-    /// Scroll to the previous change.
+    /// Scroll to the previous change: the one before the last change visited,
+    /// or, once the view has moved, the last one above the view.
     pub fn prev_change(&mut self, c: &mut dyn Context);
 
     /// Return the revision of the diff text and its display layout.
