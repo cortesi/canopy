@@ -123,7 +123,7 @@ fn regression_the_drawn_bullet_is_the_block_marker() {
             .iter()
             .filter(|block| block.list_marker.is_some())
         {
-            let prefix = block_prefix(block, GlyphPreset::Unicode);
+            let prefix = block_prefix(block, true, GlyphPreset::Unicode);
             let (drawn, _) = prefix.parts.last().expect("a list item has a marker");
             assert_eq!(
                 drawn.trim_end(),
@@ -972,6 +972,91 @@ fn an_alert_rail_and_label_take_its_tone() {
         "markdown/structure",
         "an ordinary quote keeps a quiet rail"
     );
+}
+
+#[test]
+fn an_alert_label_shows_above_what_holds_no_text() {
+    let rows = |text: &str| {
+        let p = prepared(text, 30);
+        (0..p.content_height())
+            .map(|row| row_text(&p, row).trim_end().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        rows("> [!warning]\n> ```\n> rm\n> ```\n"),
+        ["│ WARNING", "│ rm"]
+    );
+    assert_eq!(
+        rows("> [!note] Mind this\n> ***\n"),
+        ["│ Mind this", "│ ━━━━━━━━━━━━━━━━━━━━━━━━"]
+    );
+    let heading = rows("> [!note]\n> # A\n");
+    assert_eq!(heading[0], "│ NOTE", "{heading:?}");
+    assert!(heading.len() > 2, "{heading:?}");
+    let label = prepared("> [!warning]\n> ```\n> rm\n> ```\n", 30);
+    assert_eq!(label.row(0).unwrap().ground, "markdown/text");
+    assert!(
+        label
+            .row(0)
+            .unwrap()
+            .runs
+            .iter()
+            .all(|run| run.role == "markdown/alert/warning")
+    );
+}
+
+#[test]
+fn a_long_alert_label_leaves_the_line_to_the_text() {
+    let p = prepared(
+        "> [!note] A title of more words than half a line\n> the text\n",
+        30,
+    );
+    let rows: Vec<_> = (0..p.content_height())
+        .map(|row| row_text(&p, row).trim_end().to_owned())
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "│ A title of more words",
+            "│ than half a line",
+            "│ the text"
+        ]
+    );
+    let short = prepared("> [!note] A title\n> the text\n", 30);
+    assert_eq!(row_text(&short, 0).trim_end(), "│ A title the text");
+}
+
+#[test]
+fn a_table_or_an_image_lies_below_its_alert_label() {
+    let table = prepared("> [!note]\n> | a |\n> | - |\n> | b |\n", 30);
+    let unit = table.document.units[0].id;
+    assert_eq!(row_text(&table, 0).trim_end(), "│ NOTE");
+    assert_eq!(table.row_for_unit(unit, 0), 1, "the header row");
+    let supplied = Supplied {
+        embeds: HashMap::from([(
+            "a.png".to_owned(),
+            EmbedInfo::Size {
+                width: 24,
+                height: 8,
+            },
+        )]),
+        ..Supplied::default()
+    };
+    let image = PresentationSnapshot::prepare(
+        document("> [!note]\n> ![x](a.png)\n"),
+        GeometryKey {
+            width: 30,
+            ..Default::default()
+        },
+        None,
+        &supplied,
+    );
+    assert_eq!(row_text(&image, 0).trim_end(), "│ NOTE");
+    let Extra::Image(placement) = &image.blocks[0].extra else {
+        panic!("the block shows its image");
+    };
+    assert_eq!((placement.start, placement.size.h), (1, 4));
+    assert_eq!(image.content_height(), 5);
 }
 
 #[test]

@@ -326,6 +326,15 @@ impl Extra {
             Self::None | Self::Image(_) => None,
         }
     }
+
+    /// Start `rows` rows further down in the block.
+    fn move_down(&mut self, rows: u32) {
+        match self {
+            Self::None => {}
+            Self::Table(preview) => preview.start += rows,
+            Self::Image(image) => image.start += rows,
+        }
+    }
 }
 
 /// A table block's preview over its rows.
@@ -472,6 +481,8 @@ impl ImagePixels {
 struct ImagePlacement {
     /// The image's destination, which keys its pixels.
     destination: String,
+    /// First row of the image, relative to the block.
+    start: u32,
     /// First column of the image.
     x: u32,
     /// Cells across and down.
@@ -656,7 +667,7 @@ impl PresentationSnapshot {
                         preview.height = preview.height.min(rows.saturating_sub(preview.start));
                     }
                     Extra::Image(image) => {
-                        image.size.h = image.size.h.min(rows);
+                        image.size.h = image.size.h.min(rows.saturating_sub(image.start));
                         if image.size.h == 0 {
                             layout.extra = Extra::None;
                         }
@@ -1166,7 +1177,8 @@ impl PresentationSnapshot {
         for b in self.blocks[first..].iter().take_while(|b| b.start < end) {
             match &b.extra {
                 Extra::Image(image) => {
-                    paint_image(render, b.start, image, visible, &overlays.images)?;
+                    let top = b.start + image.start;
+                    paint_image(render, top, image, visible, &overlays.images)?;
                 }
                 Extra::Table(preview) => {
                     if self.paint_table(render, b, preview, visible, &marks)? {
@@ -1488,7 +1500,16 @@ fn prepare_block(
     let mut extra = Extra::None;
     // A heading's blank row above it, which is not content.
     let mut lead = 0;
-    let mut prefix = block_prefix(block, geometry.glyphs);
+    let mut prefix = block_prefix(block, true, geometry.glyphs);
+    // A card or a picture has no line of text for an alert's label, and a
+    // label of more than half the line leaves too little of it to the text.
+    // The label then takes rows of its own.
+    let mut label_above = is_card(block, unit)
+        || is_supplied(block, image_info)
+        || prefix.width() > geometry.prose() / 2;
+    if label_above {
+        prefix = block_prefix(block, false, geometry.glyphs);
+    }
     // Cards, tables, and rules in a quote sit inside its rails.
     let rails = quote_rails(block, block.quote_depth, geometry.glyphs);
     let card_inset = inset + rails.width().min(body);
@@ -1738,6 +1759,7 @@ fn prepare_block(
                     )
                 })
                 .flatten();
+            label_above |= big.is_some();
             if let Some(lines) = &big {
                 for line in lines {
                     let mut row = make_row();
@@ -1817,6 +1839,12 @@ fn prepare_block(
         }
     }
     let spacing = frame(&mut rows, make_row, block, unit, (inset, body), geometry);
+    if label_above {
+        let label = label_rows(make_row, block, (inset, body), geometry);
+        extra.move_down(label.len() as u32);
+        let at = lead as usize;
+        rows.splice(at..at, label);
+    }
     let content = lead..(rows.len() - spacing) as u32;
     let reading_ends = rows
         .iter()
@@ -1868,6 +1896,7 @@ fn prepare_image(
         }
         return Some(ImagePlacement {
             destination: image.link.destination.clone(),
+            start: 0,
             x: card_inset,
             size,
         });
@@ -2211,6 +2240,26 @@ fn quote_rails(block: &Block, depth: usize, glyphs: GlyphPreset) -> Prefix {
     prefix
 }
 
+/// Return whether `block` draws as a card, a table, or a rule, whose rows
+/// hold no line of its text.
+fn is_card(block: &Block, unit: &ReadingUnit) -> bool {
+    match block.kind {
+        BlockKind::Code(_) | BlockKind::Table(_) | BlockKind::Rule => true,
+        BlockKind::Source { .. } => unit.atomic,
+        _ => false,
+    }
+}
+
+/// Return whether `block` draws the image or the note that the host supplied
+/// for it, and not its own text.
+fn is_supplied(block: &Block, info: Option<&EmbedInfo>) -> bool {
+    matches!(
+        (&block.kind, info),
+        (BlockKind::Image(_), Some(EmbedInfo::Size { .. }))
+            | (BlockKind::Embed(_), Some(EmbedInfo::Text(_)))
+    )
+}
+
 /// Give the rows of a card, table, rule, or empty block the rails of its
 /// quotes, then add spacing. Spacing keeps the rails of the quotes the next
 /// block shares, so a quote's bar runs unbroken. Return the number of
@@ -2225,14 +2274,10 @@ fn frame(
 ) -> usize {
     let glyphs = geometry.glyphs;
     let rails = quote_rails(block, block.quote_depth, glyphs);
-    let carded = matches!(
-        block.kind,
-        BlockKind::Code(_) | BlockKind::Table(_) | BlockKind::Rule
-    ) || matches!(block.kind, BlockKind::Source { .. } if unit.atomic);
     if rows.is_empty() {
         rows.push(make_row());
         rail(&mut rows[0], &rails, inset, body, glyphs);
-    } else if carded {
+    } else if is_card(block, unit) {
         for row in rows.iter_mut() {
             rail(row, &rails, inset, body, glyphs);
         }
@@ -2301,9 +2346,45 @@ fn rail(row: &mut PreparedRow, rails: &Prefix, inset: u32, width: u32, glyphs: G
     row.runs.extend(runs);
 }
 
-/// Render quote rails, nesting, alert labels, and list markers. An alert's
-/// rail and label take the colour of its tone.
-fn block_prefix(block: &Block, glyphs: GlyphPreset) -> Prefix {
+/// Return the label that an alert's first block shows, and its style, which
+/// takes the colour of the alert's tone.
+fn block_label(block: &Block) -> Option<(&str, &'static str)> {
+    let style = block
+        .alerts
+        .last()
+        .map_or("markdown/structure", |alert| alert_style(alert.tone));
+    Some((block.quote_kind.as_deref()?, style))
+}
+
+/// Return the label of `block` in rows of its own, wrapped inside the rails
+/// and nesting of the block, or no rows without a label.
+fn label_rows(
+    make_row: impl Fn() -> PreparedRow,
+    block: &Block,
+    (inset, body): (u32, u32),
+    geometry: GeometryKey,
+) -> Vec<PreparedRow> {
+    let Some((label, style)) = block_label(block) else {
+        return Vec::new();
+    };
+    let glyphs = geometry.glyphs;
+    let nesting = block_nesting(block, glyphs);
+    let indent = nesting.width().min(body);
+    text::wrap(label, geometry.prose().saturating_sub(indent))
+        .into_iter()
+        .map(|line| {
+            let mut row = make_row();
+            rail(&mut row, &nesting, inset, body, glyphs);
+            let at = inset + indent;
+            decoration(&mut row, at, &line, body - indent, style, None, glyphs);
+            row
+        })
+        .collect()
+}
+
+/// Return the quote rails of `block` and the indent of its lists. An alert's
+/// rail takes the colour of its tone.
+fn block_nesting(block: &Block, glyphs: GlyphPreset) -> Prefix {
     let mut prefix = quote_rails(block, block.quote_depth, glyphs);
     let list_depth = block.depth.saturating_sub(block.quote_depth);
     let indent = if block.list_marker.is_some() {
@@ -2312,17 +2393,23 @@ fn block_prefix(block: &Block, glyphs: GlyphPreset) -> Prefix {
         list_depth
     };
     prefix.push(" ".repeat(indent.min(16) * 2), "markdown/structure");
-    if let Some(kind) = &block.quote_kind {
-        let style = block
-            .alerts
-            .last()
-            .map_or("markdown/structure", |alert| alert_style(alert.tone));
-        prefix.push(kind.clone(), style);
+    prefix
+}
+
+/// Return the nesting of `block`, its label if `labelled`, and its list
+/// marker.
+fn block_prefix(block: &Block, labelled: bool, glyphs: GlyphPreset) -> Prefix {
+    let mut prefix = block_nesting(block, glyphs);
+    if let Some((label, style)) = block_label(block).filter(|_| labelled) {
+        prefix.push(label, style);
         prefix.push(" ", "markdown/structure");
     }
     if let Some(marker) = &block.list_marker {
         let marker = match marker.as_str() {
-            "-" | "+" | "*" | "•" | "◦" | "▪" => glyphs.pick(bullet(list_depth), "-"),
+            "-" | "+" | "*" | "•" | "◦" | "▪" => {
+                let list_depth = block.depth.saturating_sub(block.quote_depth);
+                glyphs.pick(bullet(list_depth), "-")
+            }
             _ => marker,
         };
         prefix.push(format!("{marker} "), "markdown/structure");

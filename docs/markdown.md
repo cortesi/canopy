@@ -240,8 +240,11 @@ Adjacent quotes keep a gap between their rails.
 Alerts take the colour of their tone on their rail and label. GitHub's five
 kinds set the tones, and the common labels of other tools, such as Obsidian's
 `info`, `success`, `question`, and `danger`, take the tone of the closest
-kind. The docs of the `AlertTone` variants list them. A marker must stand alone on the quote's
-first line, as GitHub requires; an unknown label stays quote text.
+kind. The docs of the `AlertTone` variants list them. The label stands before
+the first line of text. It takes rows of its own above a card, an image, or
+big text, and when it is wider than half the line. A marker must stand alone
+on the quote's first line, as GitHub requires; an unknown label stays quote
+text.
 
 An inspector takes the reader's place: it covers the whole reader, its status
 row included, with no frame or buttons of its own, and leaves the rest of the
