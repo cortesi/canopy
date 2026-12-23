@@ -36,22 +36,18 @@ pub fn hide_comments(text: &str, options: Options) -> Cow<'_, str> {
     if comments.is_empty() {
         return Cow::Borrowed(text);
     }
-    let mut bytes = text.as_bytes().to_vec();
-    for comment in comments {
-        hide(&mut bytes, text, comment);
-    }
     // Every byte of a hidden character is replaced, so the result is UTF-8.
-    Cow::Owned(String::from_utf8(bytes).expect("hiding replaces whole characters"))
+    Cow::Owned(String::from_utf8(hide(text, &comments)).expect("hiding replaces whole characters"))
 }
 
 /// The comments in `text`, each from its opening `%%` through its closing
 /// one.
 fn comments(text: &str, options: Options) -> Vec<Range<usize>> {
     let shown = literal_regions(text, options - Options::ENABLE_COMMENTS);
-    let mut markers = text
-        .match_indices(MARKER)
-        .map(|(at, _)| at)
-        .filter(|at| !shown.iter().any(|region| region.contains(at)));
+    let mut markers = text.match_indices(MARKER).map(|(at, _)| at).filter(|at| {
+        let next = shown.partition_point(|region| region.end <= *at);
+        !shown.get(next).is_some_and(|region| region.contains(at))
+    });
     let mut comments = Vec::new();
     while let (Some(open), Some(close)) = (markers.next(), markers.next()) {
         comments.push(open..close + MARKER.len());
@@ -59,9 +55,10 @@ fn comments(text: &str, options: Options) -> Vec<Range<usize>> {
     comments
 }
 
-/// The regions where a `%%` is text: code spans, code blocks, and math.
+/// The regions where a `%%` is text, in source order: code spans, code
+/// blocks, and math.
 fn literal_regions(text: &str, options: Options) -> Vec<Range<usize>> {
-    Parser::new_ext(text, options)
+    let mut regions: Vec<_> = Parser::new_ext(text, options)
         .into_offset_iter()
         .filter_map(|(event, range)| match event {
             Event::Start(Tag::CodeBlock(_))
@@ -70,31 +67,37 @@ fn literal_regions(text: &str, options: Options) -> Vec<Range<usize>> {
             | Event::DisplayMath(_) => Some(range),
             _ => None,
         })
-        .collect()
+        .collect();
+    // The content of an inline footnote comes after the rest of the text.
+    regions.sort_unstable_by_key(|region| region.start);
+    regions
 }
 
-/// Hide `comment` in `bytes`, line by line.
-fn hide(bytes: &mut [u8], text: &str, comment: Range<usize>) {
-    let mut line_start = text[..comment.start]
-        .rfind(['\n', '\r'])
-        .map_or(0, |at| at + 1);
-    while line_start < comment.end {
-        let line_end = text[line_start..]
-            .find(['\n', '\r'])
-            .map_or(text.len(), |at| line_start + at);
-        let hidden = comment.start.max(line_start)..comment.end.min(line_end);
-        let kept = |range: Range<usize>| text[range].trim().is_empty();
-        let blank = kept(line_start..hidden.start) && kept(hidden.end..line_end);
-        let fill = if blank { b' ' } else { HIDDEN };
-        bytes[hidden].fill(fill);
-        // Past the line's end, CRLF counting as one break.
-        line_start = line_end + 1;
-        if text.as_bytes().get(line_end) == Some(&b'\r')
-            && text.as_bytes().get(line_end + 1) == Some(&b'\n')
-        {
-            line_start += 1;
+/// Return the bytes of `text` with `comments`, which are in source order,
+/// hidden line by line.
+fn hide(text: &str, mut comments: &[Range<usize>]) -> Vec<u8> {
+    let mut bytes = text.as_bytes().to_vec();
+    let mut start = 0;
+    for line in text.split_inclusive(['\n', '\r']) {
+        let shown = line.strip_suffix(['\n', '\r']).unwrap_or(line);
+        let end = start + shown.len();
+        // What the line holds between the space at its ends.
+        let content_start = end - shown.trim_start().len();
+        let content_end = start + shown.trim_end().len();
+        while let Some(comment) = comments.first() {
+            let hidden = comment.start.max(start)..comment.end.min(end);
+            if !hidden.is_empty() {
+                let blank = hidden.start <= content_start && content_end <= hidden.end;
+                bytes[hidden].fill(if blank { b' ' } else { HIDDEN });
+            }
+            if comment.end > end {
+                break;
+            }
+            comments = &comments[1..];
         }
+        start += line.len();
     }
+    bytes
 }
 
 /// Remove hidden bytes from `text`, leaving one space where a comment sat

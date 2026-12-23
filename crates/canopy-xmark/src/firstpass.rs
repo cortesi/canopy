@@ -45,6 +45,7 @@ pub fn run_first_pass<'a>(
         lookup_table,
         brace_context_next: 0,
         brace_context_stack: Vec::new(),
+        unclosed_metadata: Vec::new(),
     };
     first_pass.run(limits, from)
 }
@@ -72,6 +73,9 @@ struct FirstPass<'a, 'b> {
     /// Math environment brace nesting.
     brace_context_stack: Vec<u8>,
     brace_context_next: usize,
+    /// The delimiters that open no more metadata blocks, as no line ahead
+    /// closes one.
+    unclosed_metadata: Vec<u8>,
 }
 
 impl<'a, 'b> FirstPass<'a, 'b> {
@@ -458,7 +462,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         // metadata blocks cannot be indented, nor lie in a container whose
         // lines have a prefix, as the line that ends one has none
         if indent == 0
-            && let Some((_n, metadata_block_ch)) = scan_metadata_block(
+            && let Some((metadata_block_ch, body)) = scan_metadata_block_start(
                 &bytes[ix..],
                 self.options
                     .contains(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS),
@@ -467,6 +471,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             )
             && scan_containers(&self.tree, &mut LineStart::new(b"---"), self.options, false)
                 == self.tree.spine_len()
+            && self.metadata_block_closes(ix + body, metadata_block_ch)
         {
             self.finish_list(start_ix);
             return self.parse_metadata_block(ix, metadata_block_ch);
@@ -1666,6 +1671,23 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             self.append_code_line(remaining_space, ix, next_ix);
             ix = next_ix;
         }
+    }
+
+    /// Whether a line from `ix` on closes a metadata block of delimiter
+    /// `metadata_block_ch`.
+    fn metadata_block_closes(&mut self, mut ix: usize, metadata_block_ch: u8) -> bool {
+        if self.unclosed_metadata.contains(&metadata_block_ch) {
+            return false;
+        }
+        let bytes = self.text.as_bytes();
+        while ix < bytes.len() {
+            if scan_closing_metadata_block(&bytes[ix..], metadata_block_ch).is_some() {
+                return true;
+            }
+            ix += scan_nextline(&bytes[ix..]);
+        }
+        self.unclosed_metadata.push(metadata_block_ch);
+        false
     }
 
     fn parse_metadata_block(&mut self, start_ix: usize, metadata_block_ch: u8) -> usize {

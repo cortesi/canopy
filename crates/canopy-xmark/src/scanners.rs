@@ -885,59 +885,35 @@ pub fn scan_interrupting_container_extensions_fence(data: &[u8]) -> bool {
     fence_length > 2 && kind_length > 0
 }
 
-/// Scan metadata block, returning the number of delimiter bytes
-/// (always 3 for now) and the delimiter character.
+/// Scan the first line of a metadata block, returning the delimiter
+/// character and the offset of the block's second line, from which a closing
+/// line must follow.
 ///
 /// Differently to code blocks, metadata blocks must be closed with the closing
 /// sequence not being a valid terminator the end of the file.
 ///
 /// In addition, they cannot be empty (closing sequence in the next line) and
 /// the next line cannot be an empty line.
-pub fn scan_metadata_block(
+pub fn scan_metadata_block_start(
     data: &[u8],
     yaml_style_enabled: bool,
     pluses_style_enabled: bool,
-) -> Option<(usize, u8)> {
-    // Only if metadata blocks are enabled
-    if yaml_style_enabled || pluses_style_enabled {
-        let c = *data.first()?;
-        if !((c == b'-' && yaml_style_enabled) || (c == b'+' && pluses_style_enabled)) {
-            return None;
-        }
-        let i = 1 + scan_ch_repeat(&data[1..], c);
-        // Only trailing spaces after the delimiters in the line
-        let next_line = scan_nextline(&data[i..]);
-        for c in &data[i..i + next_line] {
-            if !c.is_ascii_whitespace() {
-                return None;
-            }
-        }
-        if i == 3 {
-            // Search the closing sequence
-            let mut j = i;
-            let mut first_line = true;
-            while j < data.len() {
-                j += scan_nextline(&data[j..]);
-                let closed = scan_closing_metadata_block(&data[j..], c).is_some();
-                // The first line of the metadata block cannot be an empty line
-                // nor the end of the block
-                if first_line {
-                    if closed || scan_blank_line(&data[j..]).is_some() {
-                        return None;
-                    }
-                    first_line = false;
-                }
-                if closed {
-                    return Some((i, c));
-                }
-            }
-            None
-        } else {
-            None
-        }
-    } else {
-        None
+) -> Option<(u8, usize)> {
+    let c = *data.first()?;
+    if !((c == b'-' && yaml_style_enabled) || (c == b'+' && pluses_style_enabled)) {
+        return None;
     }
+    let i = scan_ch_repeat(data, c);
+    let first_line = i + scan_nextline(&data[i..]);
+    // Only trailing spaces after the delimiters in the line
+    if i != 3 || !data[i..first_line].iter().all(u8::is_ascii_whitespace) {
+        return None;
+    }
+    let body = &data[first_line..];
+    if scan_closing_metadata_block(body, c).is_some() || scan_blank_line(body).is_some() {
+        return None;
+    }
+    Some((c, first_line + scan_nextline(body)))
 }
 
 pub fn scan_blockquote_start(data: &[u8]) -> Option<usize> {

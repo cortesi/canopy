@@ -38,6 +38,16 @@ fn a_long_run_of_hidden_paragraphs_needs_no_deep_stack() {
 }
 
 #[test]
+fn comments_among_code_spans_take_linear_time() {
+    read(&"`a` %% ".repeat(40_000));
+}
+
+#[test]
+fn comments_on_one_line_take_linear_time() {
+    read(&"a %%b%% ".repeat(40_000));
+}
+
+#[test]
 fn unclosed_inline_footnotes_take_linear_time() {
     read(&"^[a ".repeat(80_000));
 }
@@ -50,4 +60,24 @@ fn nested_inline_footnotes_take_linear_time() {
 #[test]
 fn inline_footnotes_of_many_blocks_take_linear_time() {
     read(&"a^[b]\n\n".repeat(160_000));
+}
+
+#[test]
+fn words_that_begin_no_address_take_linear_time() {
+    read(&"a_".repeat(100_000));
+}
+
+#[test]
+fn hosts_without_a_domain_take_linear_time() {
+    read(&"www._".repeat(80_000));
+}
+
+#[test]
+fn closing_parentheses_after_a_link_take_linear_time() {
+    read(&format!("www.a.b/{}", ")".repeat(200_000)));
+}
+
+#[test]
+fn rules_that_open_no_front_matter_take_linear_time() {
+    read(&"---\t\na\n\n".repeat(40_000));
 }
