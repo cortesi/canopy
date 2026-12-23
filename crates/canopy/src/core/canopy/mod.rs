@@ -390,6 +390,8 @@ impl Canopy {
 
     /// Switch to the theme `palette`, reapplying every widget style rule set.
     pub fn set_theme(&mut self, palette: Palette) {
+        // An earlier theme that waits for the next frame gives way.
+        self.core.pending_theme = None;
         self.palette = palette;
         let mut style = palette.style_map();
         for rules in &self.widget_styles {

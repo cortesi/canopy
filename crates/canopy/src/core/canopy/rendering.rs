@@ -403,9 +403,6 @@ impl Canopy {
         let Some(screen_size) = self.frame.screen_size else {
             return Ok(());
         };
-        if let Some(palette) = self.core.pending_theme.take() {
-            self.set_theme(palette);
-        }
         let mounted = self.sync_tree()?;
         // Only a change that invalidates layout moves geometry, so a frame
         // that repaints alone keeps the views it has.
@@ -413,10 +410,15 @@ impl Canopy {
             self.core.update_layout(screen_size)?;
         }
         if self.run_on_start_hooks()? {
-            self.mount_pending()?;
+            self.sync_tree()?;
             self.core.update_layout(screen_size)?;
         }
         self.poll_resized(screen_size)?;
+        // After the last callback of the frame, so a theme that a mount, a
+        // poll, or a hook sets colors this frame.
+        if let Some(palette) = self.core.pending_theme.take() {
+            self.set_theme(palette);
+        }
         let clocks = self.motion_clocks();
         let spare = self.frame.spare_buf.take();
         let (next, cursors) = self.render_pass(screen_size, clocks, spare)?;

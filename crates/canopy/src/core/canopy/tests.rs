@@ -34,7 +34,7 @@ use crate::{
     render::{NopBackend, Render},
     runtime::{NoticePost, NoticeSource},
     script::LuauFunctionId,
-    style::Paint,
+    style::{Color, Paint},
     testing::{
         backend::TestRender,
         ttree::{Ba, BaLa, BaLb, OutcomeTarget, R, get_state, reset_state, run_ttree},
@@ -1364,6 +1364,34 @@ fn notice_hooks_run_once_per_observed_generation() -> Result<()> {
         start + 1,
         "no change runs no hook"
     );
+    Ok(())
+}
+
+thread_local! {
+    /// Notices that the last run of `see_notices` found on this test thread.
+    static NOTICES_SEEN: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Record how many notices the log holds.
+fn see_notices(ctx: &mut dyn Context) -> Result<()> {
+    NOTICES_SEEN.with(|seen| seen.set(ctx.notice_log().entries().len()));
+    Ok(())
+}
+
+/// A notice that an `on_start` function posts reaches its hooks, which draw it,
+/// before the frame that ran the function publishes.
+#[test]
+fn the_first_frame_shows_a_notice_of_on_start() -> Result<()> {
+    NOTICES_SEEN.with(|seen| seen.set(0));
+    let mut canopy = app_with(|setup| {
+        setup.register_notice_hook("see", see_notices);
+        Ok(())
+    });
+    canopy.eval_script(r#"canopy.on_start(function() canopy.notify("ready") end)"#)?;
+    canopy.set_screen_size(Size::new(10, 2))?;
+    canopy.render(&mut NopBackend::new())?;
+    assert_eq!(canopy.notices().len(), 1);
+    assert_eq!(NOTICES_SEEN.with(Cell::get), 1);
     Ok(())
 }
 
@@ -4146,6 +4174,50 @@ fn widget_styles_follow_theme_switches() -> Result<()> {
         "the rule set is reapplied from the new palette"
     );
     assert_eq!(canopy.palette().accent, themes::dracula().accent);
+    Ok(())
+}
+
+/// Return the ground of the top left cell of the last frame.
+fn ground(canopy: &Canopy) -> Color {
+    let frame = canopy.snapshot().expect("a frame is published");
+    let cell = frame.buffer.get(Point::ZERO).expect("the screen has cells");
+    cell.style.bg
+}
+
+/// A widget that switches the theme from its first poll, which runs while a
+/// frame prepares.
+struct ThemePoll;
+
+impl Widget for ThemePoll {
+    fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {
+        ctx.set_theme(themes::dracula());
+        Ok(None)
+    }
+}
+
+#[test]
+fn a_theme_set_while_a_frame_prepares_colors_that_frame() -> Result<()> {
+    let mut canopy = app();
+    canopy.replace_root(ThemePoll)?;
+    canopy.set_screen_size(Size::new(4, 1))?;
+    canopy.render(&mut NopBackend::new())?;
+    assert_eq!(ground(&canopy), themes::dracula().bg);
+    Ok(())
+}
+
+#[test]
+fn the_last_theme_set_wins() -> Result<()> {
+    let mut canopy = app();
+    canopy.set_screen_size(Size::new(4, 1))?;
+    // The context's theme waits for the next frame, and the later one of the
+    // application acts at once.
+    canopy.with_root_context(|ctx| {
+        ctx.set_theme(themes::dracula());
+        Ok(())
+    })?;
+    canopy.set_theme(themes::gruvbox_dark());
+    canopy.render(&mut NopBackend::new())?;
+    assert_eq!(ground(&canopy), themes::gruvbox_dark().bg);
     Ok(())
 }
 
