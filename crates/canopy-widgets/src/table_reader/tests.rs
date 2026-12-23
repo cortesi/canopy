@@ -415,3 +415,19 @@ fn a_header_match_selects_a_cell_in_its_column() {
     search(&mut h, "Value$");
     assert_eq!(with(&mut h, |reader, _| reader.cursor()), Some((2, 1)));
 }
+
+#[test]
+fn any_count_of_pages_stops_at_an_end() {
+    let mut h = harness(data(&["Key", "Value"], 40), 30, 8);
+    h.render().unwrap();
+    for (direction, row) in [
+        (ScrollDirection::Down, "Key39"),
+        (ScrollDirection::Up, "Key0 "),
+    ] {
+        with(&mut h, |reader, ctx| {
+            reader.scroll(ctx, ScrollOp::Pages(direction, u32::MAX))
+        });
+        h.render().unwrap();
+        assert!(h.tbuf().contains_text(row), "{:?}", h.tbuf().lines());
+    }
+}

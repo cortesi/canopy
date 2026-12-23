@@ -264,7 +264,8 @@ impl TableReader {
         let op = match op {
             ScrollOp::Pages(direction, count) => {
                 let body = self.laid(view.content.w).body_rows(view.content.h);
-                ScrollOp::Lines(direction, body.saturating_sub(1).max(1) * count)
+                let page = body.saturating_sub(1).max(1);
+                ScrollOp::Lines(direction, page.saturating_mul(count))
             }
             op => op,
         };
