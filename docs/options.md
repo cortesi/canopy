@@ -123,12 +123,14 @@ An option file is TOML, with a table for each group:
 order = "newest_first"
 ```
 
-`default_document::<T>()` returns a file with every option at its default,
-for a user to copy and edit. Some entries do not load, such as an unknown
-option, a value of the wrong kind, or a quoted name with a dot. Each becomes
-a warning notice as the `Options` widget mounts. The other entries of the
-file still load. A file that is not TOML loads nothing, and becomes one
-warning.
+`default_document::<T>()` returns a file that lists every option with its
+default, for a user to copy and edit. Each entry is a comment, so the file sets
+nothing until the user removes a `#`.
+
+Some entries do not load, such as an unknown option, a value of the wrong kind,
+or a quoted name with a dot. Each becomes a warning notice as the `Options`
+widget mounts. The other entries of the file still load. A file that is not
+TOML loads nothing, and becomes one warning.
 
 A save writes the live values to the global or the local file, and keeps
 the rest of that file as it was, with its comments. A value that equals the
