@@ -46,7 +46,7 @@ canopy.keymap({
     path = "block",
     phase = "before_widget",
     { key = "s", description = "Split block", action = command.block.split() },
-    { key = "a", description = "Add child block", action = command.block.add() },
+    { key = "a", description = "Add block", action = command.block.add() },
     { key = "[", description = "Decrease grow", action = command.block.flex_grow_dec() },
     { key = "]", description = "Increase grow", action = command.block.flex_grow_inc() },
 })
@@ -68,7 +68,7 @@ canopy.keymap({
     },
     {
         mouse = "RightDown",
-        description = "Add child block",
+        description = "Add block",
         action = function()
             block.add()
         end,
@@ -137,18 +137,36 @@ impl Block {
     }
 
     #[command]
-    /// Add a nested block if space permits.
+    /// Add a block if space permits: after this one, or as the last one in it
+    /// when it is split. The root block takes no block beside it.
     fn add(&self, c: &mut dyn Context) -> Result<()> {
-        if let Some(first_child) = c.children_of(c.node_id()).first().copied()
-            && let Some(view) = c.view_of(first_child)
-        {
-            let size = view.outer.size();
-            if self.size_limited(size) {
-                return Ok(());
+        let node = c.node_id();
+        if let Some(first_child) = c.children_of(node).first().copied() {
+            if let Some(view) = c.view_of(first_child)
+                && !self.size_limited(view.outer.size())
+            {
+                c.add_child(node, Self::new(!self.horizontal))?;
             }
-            c.add_child(c.node_id(), Self::new(!self.horizontal))?;
+            return Ok(());
         }
-        Ok(())
+        let Some(parent) = c
+            .parent_of(node)
+            .filter(|parent| c.typed_id::<Self>(*parent).is_ok())
+        else {
+            return Ok(());
+        };
+        // The parent lays its blocks out along the other axis, and its limit
+        // counts.
+        if Self::new(!self.horizontal).size_limited(c.view().outer.size()) {
+            return Ok(());
+        }
+        let mut blocks = c.children_of(parent);
+        let after = blocks
+            .iter()
+            .position(|block| *block == node)
+            .map_or(blocks.len(), |index| index + 1);
+        blocks.insert(after, c.create_detached(Self::new(self.horizontal))?.into());
+        c.set_children(parent, blocks)
     }
 
     #[command]

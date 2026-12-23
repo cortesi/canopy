@@ -268,6 +268,45 @@ fn test_delete_focused_block() -> Result<()> {
 }
 
 #[test]
+fn a_adds_a_block_beside_the_focused_one() -> Result<()> {
+    let mut harness = setup_harness(Size::new(60, 14))?;
+    let (left, right) = root_children_pair(&mut harness)?;
+    harness.key('a')?;
+    let blocks = root_children(&mut harness)?;
+    assert_eq!(blocks.len(), 3);
+    assert_eq!(
+        (blocks[0], blocks[2]),
+        (left, right),
+        "it follows the focus"
+    );
+    with_root_block(&mut harness, |ctx, _root| {
+        assert_eq!(ctx.focused_node(), Some(left), "the focus stays");
+        let left = outer_of(ctx, left, "left node")?;
+        let added = outer_of(ctx, blocks[1], "added node")?;
+        assert_eq!((added.tl.y, added.h), (left.tl.y, left.h));
+        Ok(())
+    })?;
+    // The new block splits as its neighbors do.
+    harness.with_root_widget_context(|_root: &mut FocusGym, ctx| ctx.set_focus(blocks[1]))?;
+    harness.key('s')?;
+    with_root_block(&mut harness, |ctx, _root| {
+        let children = ctx.children_of(blocks[1]);
+        assert_eq!(children.len(), 2);
+        let upper = outer_of(ctx, children[0], "upper node")?;
+        let lower = outer_of(ctx, children[1], "lower node")?;
+        assert!(upper.tl.x == lower.tl.x && upper.tl.y < lower.tl.y);
+        Ok(())
+    })?;
+    // A block with little room gets no neighbor.
+    for _ in 0..40 {
+        harness.key('a')?;
+    }
+    let children = with_root_block(&mut harness, |ctx, _root| Ok(ctx.children_of(blocks[1])))?;
+    assert!((3..14).contains(&children.len()), "{}", children.len());
+    Ok(())
+}
+
+#[test]
 fn test_separators_remain_continuous_after_nested_splits() -> Result<()> {
     let mut harness = setup_harness(Size::new(40, 12))?;
     harness.key('s')?;
