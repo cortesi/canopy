@@ -303,7 +303,8 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
         self.items.id_for(key)
     }
 
-    /// Select a domain key, returning an error when it is absent.
+    /// Select a domain key, returning an error when it is absent. See
+    /// [`List::select`].
     pub fn select_key(&mut self, ctx: &mut dyn Context, key: &K) -> Result<()> {
         let index = self
             .items
@@ -492,7 +493,11 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
         Ok(())
     }
 
-    /// Select an item at the given index.
+    /// Select the item at `index`, clamped to the last item. While the list has
+    /// the focus, the item takes it.
+    ///
+    /// The call does not scroll the item into view itself, but a focus that
+    /// moves does. An empty list is a no-op.
     pub fn select(&mut self, ctx: &mut dyn Context, index: usize) -> Result<()> {
         if self.items.is_empty() {
             return Ok(());
@@ -516,6 +521,9 @@ impl<W: Selectable, K: Eq + Hash + Clone + ToArgValue + 'static> List<W, K> {
 
         self.selected = Some(self.items.keys()[index].clone());
         debug_assert!(self.selection_invariant_holds());
+        if old_id != Some(new_id) && ctx.is_on_focus_path(ctx.node_id()) {
+            self.focus_selected(ctx)?;
+        }
         Ok(())
     }
 
@@ -2138,6 +2146,29 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_selection_takes_the_focus_that_its_list_has() -> Result<()> {
+        let (mut harness, beside, list) = beside_a_list()?;
+        let mut rows = Vec::new();
+        focus_after(&mut harness, list, |list, ctx| {
+            for _ in 0..3 {
+                rows.push(NodeId::from(list.append(ctx, Row::new())?));
+            }
+            Ok(())
+        })?;
+        let focus = focus_after(&mut harness, list, |list, ctx| list.select(ctx, 1))?;
+        assert_eq!(focus, Some(beside), "a list without the focus takes none");
+        focus_after(&mut harness, list, |list, ctx| list.select_first(ctx))?;
+        let focus = focus_after(&mut harness, list, |list, ctx| list.select(ctx, 2))?;
+        assert_eq!(focus, Some(rows[2]));
+        let focus = focus_after(&mut harness, list, |list, ctx| {
+            let key = list.keys()[1];
+            list.select_key(ctx, &key)
+        })?;
+        assert_eq!(focus, Some(rows[1]));
         Ok(())
     }
 

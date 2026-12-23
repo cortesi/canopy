@@ -2701,7 +2701,11 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
         I: IntoIterator<Item = K>,
         U: FnMut(&K, TypedId<W>, &mut dyn Context) -> canopy::error::Result<()>;
 
-    /// Select an item at the given index.
+    /// Select the item at `index`, clamped to the last item. While the list has
+    /// the focus, the item takes it.
+    ///
+    /// The call does not scroll the item into view itself, but a focus that
+    /// moves does. An empty list is a no-op.
     pub fn select(&mut self, ctx: &mut dyn Context, index: usize) -> canopy::error::Result<()>;
 
     /// Move selection by a signed offset.
@@ -2710,7 +2714,8 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> List<W, K> {
     /// Move selection to the first item.
     pub fn select_first(&mut self, c: &mut dyn Context) -> canopy::error::Result<()>;
 
-    /// Select a domain key, returning an error when it is absent.
+    /// Select a domain key, returning an error when it is absent. See
+    /// [`List::select`].
     pub fn select_key(&mut self, ctx: &mut dyn Context, key: &K) -> canopy::error::Result<()>;
 
     /// Move selection to the last item.
