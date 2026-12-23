@@ -1462,7 +1462,8 @@ fn big_heading(text: &str, width: u32, mosaic: Tier) -> Option<Vec<String>> {
 
 /// Find the whole readable text of `unit` in the source of the block at
 /// `index`: from the start of the block's own text on, as its marker, such as
-/// a fence with a language, can hold the same words.
+/// a fence with a language, can hold the same words, or else from the start of
+/// the block, as the readable text of a task starts with its box.
 fn source_text_start(
     document: &DocumentSnapshot,
     index: usize,
@@ -1475,9 +1476,8 @@ fn source_text_start(
         .and_then(|syntax| syntax.own.as_ref())
         .map(|own| own.start)
         .filter(|start| block.contains(start) && source.is_char_boundary(*start));
-    let start = own.unwrap_or(block.start);
-    let offset = source.get(start..block.end)?.find(&unit.text)?;
-    Some(start + offset)
+    let find = |start| Some(start + source.get(start..block.end)?.find(&unit.text)?);
+    own.and_then(find).or_else(|| find(block.start))
 }
 
 /// Prepare bounded display rows and any shared table preview. A `leading`

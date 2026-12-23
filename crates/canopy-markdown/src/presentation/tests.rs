@@ -1105,6 +1105,19 @@ fn a_card_prepares_no_rows_past_the_layout_limit() {
 }
 
 #[test]
+fn the_source_of_a_task_starts_at_its_box() {
+    for text in ["- [ ] one two\n", "- a\n- [x] one two\n", "- [/] one two\n"] {
+        let p = prepared(text, 30);
+        let unit = p.document.units.last().expect("a task");
+        let at = p.source_at_reading(ReadingPosition {
+            unit_id: unit.id,
+            offset: unit.text.find("two").expect("the word"),
+        });
+        assert_eq!(at, text.find("two"), "{text:?}");
+    }
+}
+
+#[test]
 fn the_source_of_a_card_starts_after_its_fence_line() {
     let text = "```rust\nrust\n```\n";
     let p = prepared(text, 30);
