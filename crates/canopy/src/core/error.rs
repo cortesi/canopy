@@ -364,8 +364,12 @@ pub enum Error {
     #[error(transparent)]
     Parse(#[from] ParseError),
 
-    /// Script execution failure with stable host category fields.
-    #[error("{message}")]
+    /// Script execution failure with stable host category fields. Its text is
+    /// the message, with the traceback on the next lines.
+    #[error(
+        "{message}{}",
+        .traceback.as_ref().map(|calls| format!("\n{calls}")).unwrap_or_default()
+    )]
     ScriptStructured {
         /// Stable script-visible category.
         kind: ScriptErrorKind,
@@ -374,9 +378,11 @@ pub enum Error {
         /// Owner name when the error came from node-target resolution.
         owner: Option<String>,
         /// What failed. The failure of a script that ran starts with its
-        /// place, as `source:line: reason`, and the traceback follows on the
-        /// next lines.
+        /// place, as `source:line: reason`.
         message: String,
+        /// Calls that led to the failure of a script that ran, one on each
+        /// line, the innermost first.
+        traceback: Option<Box<str>>,
     },
 
     /// Script execution exceeded its cooperative timeout.
@@ -527,17 +533,19 @@ impl Error {
     ///
     /// A refusal, a broken invariant, and an application's own failure read as
     /// they were written, without the label and without the command or the
-    /// widget access that they passed through. [`Self::NotFound`] keeps its
-    /// label, because its text only names a thing. Any other failure keeps its
-    /// context, such as a failed layout or render, but for the label of a
-    /// command's dispatch.
+    /// widget access that they passed through. The failure of a script reads
+    /// without its traceback. [`Self::NotFound`] keeps its label, because its
+    /// text only names a thing. Any other failure keeps its context, such as a
+    /// failed layout or render, but for the label of a command's dispatch.
     pub fn message(&self) -> String {
         let mut error = self;
         // The failure below the last dispatch, which names its own context.
         let mut reported: &dyn fmt::Display = self;
         loop {
             match error {
-                Self::Internal(message) | Self::Invalid(message) => return message.clone(),
+                Self::Internal(message)
+                | Self::Invalid(message)
+                | Self::ScriptStructured { message, .. } => return message.clone(),
                 Self::NotFound(_) => return error.to_string(),
                 Self::App(source) => return source.to_string(),
                 Self::Command(CommandError::Exec(source)) => {
@@ -562,6 +570,7 @@ impl Error {
             command: None,
             owner: None,
             message: message.into(),
+            traceback: None,
         }
     }
 

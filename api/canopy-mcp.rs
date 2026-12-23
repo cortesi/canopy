@@ -305,10 +305,10 @@ impl EvalReport {
     /// Return the error, if the evaluation failed.
     pub fn error(&self) -> Option<&ScriptErrorInfo>;
 
-    /// Say why the script failed: its error, its diagnostics, its failed
-    /// assertions, its logs, and the screen of a script that timed out, each
-    /// from a new line. A script that succeeds has no error, but can have the
-    /// rest.
+    /// Say why the script failed: its error with its traceback, its
+    /// diagnostics, its failed assertions, its logs, and the screen of a script
+    /// that timed out, each from a new line. A script that succeeds has no
+    /// error, but can have the rest.
     pub fn failure_text(&self) -> String;
 
     /// Return the final task state, which a failure derives from its error
@@ -508,6 +508,10 @@ pub struct ScriptErrorInfo {
     pub owner: Option<String>,
     /// Human-readable error message.
     pub message: String,
+    /// Calls that led to the failure of a script that ran, one on each line,
+    /// the innermost first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traceback: Option<Box<str>>,
     /// Text of the last frame, for an evaluation that timed out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<String>,

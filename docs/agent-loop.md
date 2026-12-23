@@ -103,8 +103,10 @@ applied.
 
 For a script that fails, `smoke`, `replay`, and `gallery` print its error, its
 type diagnostics with their lines and columns, its failed assertions, and its
-logs. For a script that timed out, they also print the last screen, which the
-report of `eval` and of the `script_eval` tool holds as `error.screen`.
+logs. For a script that timed out, they also print the last screen. In the
+report of `eval` and of the `script_eval` tool, `error.message` starts with the
+line that failed, `error.traceback` holds the calls that led to it, and
+`error.screen` holds the last screen.
 
 ## Eval Shape
 
@@ -138,7 +140,8 @@ Observation helpers are script-visible:
 - `canopy.notices()` for failures the app reported and survived, oldest first:
   a failed command or callback that a sent key ran, a widget handler, or a
   poll. Each record has a `message`, a `kind`, a `source`, and the `node` when
-  known. A failed binding does not fail the evaluation that sent its key, so
+  known. The message of a failed script names its line, without the calls that
+  led to it. A failed binding does not fail the evaluation that sent its key, so
   assert on the newest notice instead.
 - `canopy.desktop_log()` for the newest 100 texts copied and the newest 100 URLs
   opened. A headless or hosted app keeps them there, and never touches the

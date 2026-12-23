@@ -2032,8 +2032,10 @@ pub mod error {
         /// Parsing failure, or the errors that a check of a script found.
         #[error(transparent)]
         Parse(ParseError),
-        /// Script execution failure with stable host category fields.
-        #[error("{message}")]
+        /// Script execution failure with stable host category fields. Its text is
+        /// the message, with the traceback on the next lines.
+        #[error("{message}{}",
+.traceback.as_ref().map(|calls| format!("\n{calls}")).unwrap_or_default())]
         ScriptStructured {
             /// Stable script-visible category.
             kind: ScriptErrorKind,
@@ -2042,9 +2044,11 @@ pub mod error {
             /// Owner name when the error came from node-target resolution.
             owner: Option<String>,
             /// What failed. The failure of a script that ran starts with its
-            /// place, as `source:line: reason`, and the traceback follows on the
-            /// next lines.
+            /// place, as `source:line: reason`.
             message: String,
+            /// Calls that led to the failure of a script that ran, one on each
+            /// line, the innermost first.
+            traceback: Option<Box<str>>,
         },
         /// Script execution exceeded its cooperative timeout.
         #[error("script evaluation exceeded {timeout_ms}ms{}",
@@ -2098,10 +2102,10 @@ format!(", waiting at {at}")).unwrap_or_default())]
         ///
         /// A refusal, a broken invariant, and an application's own failure read as
         /// they were written, without the label and without the command or the
-        /// widget access that they passed through. [`Self::NotFound`] keeps its
-        /// label, because its text only names a thing. Any other failure keeps its
-        /// context, such as a failed layout or render, but for the label of a
-        /// command's dispatch.
+        /// widget access that they passed through. The failure of a script reads
+        /// without its traceback. [`Self::NotFound`] keeps its label, because its
+        /// text only names a thing. Any other failure keeps its context, such as a
+        /// failed layout or render, but for the label of a command's dispatch.
         pub fn message(&self) -> String;
 
         /// Return the stable script-visible category of this error.

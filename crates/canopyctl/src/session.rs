@@ -736,6 +736,7 @@ pub mod tests {
                     command: None,
                     owner: None,
                     message: "script rejected".to_owned(),
+                    traceback: None,
                     screen: None,
                 }),
             };

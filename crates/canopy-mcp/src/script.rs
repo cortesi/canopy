@@ -167,6 +167,10 @@ pub struct ScriptErrorInfo {
     /// Human-readable error message.
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Calls that led to the failure of a script that ran, one on each line,
+    /// the innermost first.
+    pub traceback: Option<Box<str>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     /// Text of the last frame, for an evaluation that timed out.
     pub screen: Option<String>,
 }
@@ -220,12 +224,13 @@ impl EvalReport {
         self.outcome.as_ref().err()
     }
 
-    /// Say why the script failed: its error, its diagnostics, its failed
-    /// assertions, its logs, and the screen of a script that timed out, each
-    /// from a new line. A script that succeeds has no error, but can have the
-    /// rest.
+    /// Say why the script failed: its error with its traceback, its
+    /// diagnostics, its failed assertions, its logs, and the screen of a script
+    /// that timed out, each from a new line. A script that succeeds has no
+    /// error, but can have the rest.
     pub fn failure_text(&self) -> String {
         let error = self.error().map(|error| error.message.clone());
+        let traceback = self.error().and_then(|error| error.traceback.as_deref());
         let diagnostics = self.diagnostics.iter().map(|diagnostic| {
             let severity = match diagnostic.severity {
                 ScriptCheckSeverity::Error => "error",
@@ -246,6 +251,7 @@ impl EvalReport {
         });
         error
             .into_iter()
+            .chain(traceback.map(str::to_owned))
             .chain(diagnostics)
             .chain(assertions)
             .chain(logs)
@@ -480,6 +486,7 @@ impl EvalReport {
                 command: None,
                 owner: None,
                 message: message.into(),
+                traceback: None,
                 screen: None,
             }),
             logs: Vec::new(),
@@ -828,6 +835,7 @@ fn outcome_from(completion: EvalOutcome, timing: ScriptTiming) -> EvalReport {
         command: None,
         owner: None,
         message,
+        traceback: None,
         screen: None,
     };
     let outcome = match result {
@@ -907,14 +915,20 @@ fn canopy_error_info(error: &CanopyError) -> ScriptErrorInfo {
         ScriptErrorKind::ScriptCancelled => ScriptErrorType::Cancelled,
         _ => ScriptErrorType::Runtime,
     };
-    let (command, owner, message) = match error {
+    let (command, owner, message, traceback) = match error {
         CanopyError::ScriptStructured {
             command,
             owner,
             message,
+            traceback,
             ..
-        } => (command.clone(), owner.clone(), message.clone()),
-        _ => (None, None, error.to_string()),
+        } => (
+            command.clone(),
+            owner.clone(),
+            message.clone(),
+            traceback.clone(),
+        ),
+        _ => (None, None, error.to_string(), None),
     };
     ScriptErrorInfo {
         error_type,
@@ -922,6 +936,7 @@ fn canopy_error_info(error: &CanopyError) -> ScriptErrorInfo {
         command,
         owner,
         message,
+        traceback,
         screen: None,
     }
 }
@@ -951,7 +966,7 @@ mod tests {
     }
 
     #[test]
-    fn a_script_that_timed_out_shows_its_screen_below_the_rest() {
+    fn a_failure_shows_its_traceback_first_and_its_screen_last() {
         let report = EvalReport {
             metadata: ExecutionMetadata::default(),
             outcome: Err(ScriptErrorInfo {
@@ -960,6 +975,7 @@ mod tests {
                 command: None,
                 owner: None,
                 message: "too slow".to_owned(),
+                traceback: Some("canopy:2 function wait".into()),
                 screen: Some("  menu   \n        \n one     \n         ".to_owned()),
             }),
             logs: vec!["step 1".to_owned()],
@@ -970,7 +986,7 @@ mod tests {
         };
         assert_eq!(
             report.failure_text(),
-            "too slow\nlog: step 1\nthe screen:\n  menu\n\n one"
+            "too slow\ncanopy:2 function wait\nlog: step 1\nthe screen:\n  menu\n\n one"
         );
     }
 
@@ -1561,6 +1577,7 @@ declare command: {
                     command: None,
                     owner: None,
                     message: "eval failed: cancelled".into(),
+                    traceback: None,
                 },
                 ScriptErrorType::Cancelled,
                 ScriptErrorKind::ScriptCancelled,
@@ -1634,6 +1651,7 @@ mod report_tests {
             command: None,
             owner: None,
             message: "failed".into(),
+            traceback: None,
             screen: None,
         })
     }
@@ -1765,6 +1783,7 @@ mod report_tests {
                 command: Some("list.next".into()),
                 owner: Some("list".into()),
                 message: "no such command".into(),
+                traceback: None,
                 screen: None,
             }),
             logs: vec!["before".into()],

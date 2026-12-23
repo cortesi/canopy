@@ -721,6 +721,7 @@ mod tests {
                 command: None,
                 owner: None,
                 message: "script failed Luau type checking".into(),
+                traceback: None,
                 screen: None,
             }),
             logs: Vec::new(),

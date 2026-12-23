@@ -537,6 +537,7 @@ mod tests {
                 command: None,
                 owner: None,
                 message: "the app broke".to_owned(),
+                traceback: None,
                 screen: None,
             })
         } else {

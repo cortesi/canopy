@@ -1347,8 +1347,8 @@ fn binding_failures_become_notices_and_still_restore_the_event_scope() -> Result
         .last()
         .expect("the script failure is a notice");
     assert!(
-        notice.message.contains("script failed"),
-        "{}",
+        notice.message.ends_with(": script failed"),
+        "a notice shows no traceback: {}",
         notice.message
     );
 

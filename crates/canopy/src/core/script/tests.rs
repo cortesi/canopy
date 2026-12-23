@@ -1060,6 +1060,27 @@ fn a_thrown_table_reports_its_fields() -> Result<()> {
 }
 
 #[test]
+fn the_traceback_of_a_script_stands_apart_from_its_message() -> Result<()> {
+    run_ttree(|c, _, _| {
+        let error = c
+            .eval_script("local function inner() error(\"broken\") end\ninner()")
+            .expect_err("the script fails");
+        let error::Error::ScriptStructured {
+            message, traceback, ..
+        } = &error
+        else {
+            panic!("{error:?}");
+        };
+        assert_eq!(message, "canopy:1: broken");
+        let traceback = traceback.as_deref().expect("a script that ran");
+        assert!(traceback.contains("canopy:2"), "{traceback}");
+        assert_eq!(error.message(), *message, "a notice shows the message");
+        assert_eq!(error.to_string(), format!("{message}\n{traceback}"));
+        Ok(())
+    })
+}
+
+#[test]
 fn script_context_stack_pops_after_runtime_error() -> Result<()> {
     run_ttree(|c, _, tree| {
         let scr = c.script.host.compile(r#"error("boom")"#)?;

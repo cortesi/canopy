@@ -107,6 +107,9 @@ struct CanopyErrorPayload {
     owner: Option<String>,
     /// Human-readable error message.
     message: String,
+    /// Traceback of the script that failed, when a script inside the one that
+    /// raised this error did.
+    traceback: Option<Box<str>>,
 }
 
 impl From<&error::Error> for CanopyErrorPayload {
@@ -131,11 +134,13 @@ impl From<&error::Error> for CanopyErrorPayload {
                 command,
                 owner,
                 message,
+                traceback,
                 ..
             } => Self {
                 command: command.clone(),
                 owner: owner.clone(),
                 message: message.clone(),
+                traceback: traceback.clone(),
                 ..payload
             },
             _ => payload,
@@ -174,6 +179,7 @@ impl CanopyErrorPayload {
             command: None,
             owner: None,
             message,
+            traceback: None,
         }
     }
 
@@ -189,26 +195,33 @@ impl CanopyErrorPayload {
         self
     }
 
-    /// Convert this host payload into a core error with `message`, which holds
-    /// the text of the payload.
-    fn to_canopy_error(&self, message: String) -> error::Error {
+    /// Convert this host payload into the core error of `error`, which carries
+    /// it. `label` names what ran, for a failure that has no place in a script.
+    fn to_canopy_error(&self, error: &impl VmErrorInfo, label: &str) -> error::Error {
         if let Some(timeout_ms) = self.timeout_ms {
             return error::Error::ScriptTimeout {
                 timeout_ms,
                 waited_at: self.waited_at.clone(),
             };
         }
+        // The calls of an inner script come before those that led to it.
+        let calls: Vec<_> = [self.traceback.as_deref(), error.traceback()]
+            .into_iter()
+            .flatten()
+            .map(str::trim_end)
+            .filter(|calls| !calls.is_empty())
+            .collect();
         error::Error::ScriptStructured {
             kind: self.kind,
             command: self.command.clone(),
             owner: self.owner.clone(),
-            message,
+            message: failure_text(error, label, &self.message),
+            traceback: (!calls.is_empty()).then(|| calls.join("\n").into()),
         }
     }
 }
 
-/// Return the text of a failure: `source:line: message`, and below it the
-/// traceback.
+/// Return the text of a failure: `source:line: message`.
 ///
 /// The place is that of the innermost frame with a line. Luau puts one in front
 /// of a text itself, for a fault of the script and for `error("text")`, which
@@ -220,7 +233,7 @@ fn failure_text(error: &impl VmErrorInfo, label: &str, message: &str) -> String 
     let place = frames
         .iter()
         .find_map(|frame| Some((frame.chunk_name(), frame.line?)));
-    let mut text = match place {
+    match place {
         Some(_)
             if frames
                 .iter()
@@ -230,12 +243,7 @@ fn failure_text(error: &impl VmErrorInfo, label: &str, message: &str) -> String 
         }
         Some((source, line)) => format!("{source}:{line}: {message}"),
         None => format!("{label} failed: {message}"),
-    };
-    if let Some(traceback) = error.traceback() {
-        text.push('\n');
-        text.push_str(traceback);
     }
-    text
 }
 
 /// Return whether `text` starts with a place in `source`, such as
@@ -263,9 +271,9 @@ fn vm_error_to_canopy<E: VmErrorInfo>(
         return timeout_error;
     }
     if let Some(payload) = error.payload_ref::<CanopyErrorPayload>() {
-        return payload.to_canopy_error(failure_text(error, label, &payload.message));
+        return payload.to_canopy_error(error, label);
     }
-    error::Error::script(failure_text(error, label, &message()))
+    CanopyErrorPayload::new(error::ScriptErrorKind::Canopy, message()).to_canopy_error(error, label)
 }
 
 /// Return the text of a value that a script threw.
