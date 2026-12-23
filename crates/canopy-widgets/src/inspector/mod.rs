@@ -12,7 +12,7 @@ use crate::frame;
 const DEFAULT_BINDINGS: &str = r#"
 canopy.keymap({
     path = "logs",
-    { key = "C", description = "Clear log entry", action = command.logs.clear() },
+    { key = "C", description = "Clear the log", action = command.logs.clear() },
     {
         key = "d",
         description = "Delete selected log entry",
