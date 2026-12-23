@@ -421,6 +421,11 @@ impl Markdown {
                 source.cancel_drag(ctx)
             })?;
         }
+        // A query whose matches published for the text before does not reveal
+        // the first match of the new one.
+        if self.matches.rendered().is_some() {
+            self.shared.borrow_mut().search_reveal = false;
+        }
         self.matches.invalidate(false);
         self.doc = DocumentState::new(&self.store.snapshot());
         self.generation += 1;
@@ -3389,7 +3394,7 @@ impl Searchable for Markdown {
     ///   before then, or a followed tail, leaves the reader where it is, and no
     ///   match current. So does a text without a match, also when a later text
     ///   has one. While a text still arrives, the reader waits for its first
-    ///   match.
+    ///   match, until another text replaces it.
     /// - With [`Keep::Place`], the query that the reader holds changes nothing,
     ///   as the reader searches by itself.
     /// - Source keeps no place and does not move, so no match is current until

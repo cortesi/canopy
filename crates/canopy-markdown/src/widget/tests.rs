@@ -1024,6 +1024,34 @@ fn a_search_without_matches_moves_to_no_match_of_a_later_text() {
 }
 
 #[test]
+fn a_search_ends_with_an_unfinished_text_that_another_one_replaces() {
+    let text = "Filler paragraph.\n\n".repeat(40);
+    let later = format!("{text}needle\n");
+    for keep in [Keep::Nothing, Keep::Place] {
+        let (mut harness, manual) = fixture(&text, ViewType::Rendered, true);
+        settle(&mut harness, &manual);
+        reader(&mut harness, |reader, ctx| {
+            reader.set_search(ctx, SearchQuery::literal("needle"), Keep::Nothing)
+        });
+        settle(&mut harness, &manual);
+        reader(&mut harness, |reader, ctx| {
+            assert_eq!(reader.search_matches(), 0);
+            reader.replace(ctx, DocumentInput::Complete(later.clone()), keep)
+        });
+        settle(&mut harness, &manual);
+        reader(&mut harness, |reader, ctx| {
+            assert_eq!(
+                (reader.search_matches(), reader.search_position()),
+                (1, 0),
+                "{keep:?}"
+            );
+            assert_eq!(reader.view_offset(ctx), 0, "{keep:?}");
+            Ok(())
+        });
+    }
+}
+
+#[test]
 fn a_search_of_an_arriving_text_reveals_the_first_match_that_arrives() {
     let text = "Filler paragraph.\n\n".repeat(40);
     let (mut harness, manual) = fixture(&text, ViewType::Rendered, true);
