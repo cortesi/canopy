@@ -283,6 +283,9 @@ impl Life {
 }
 
 /// Terminal widget backed by `itty`.
+///
+/// While the program reports the mouse, it gets the events that its mouse
+/// mode asks for, and the terminal selects no text.
 pub struct Terminal {
     /// User-provided configuration.
     config: TerminalConfig,
@@ -550,8 +553,7 @@ impl Terminal {
         self.selection_drag.take().is_some()
     }
 
-    /// Send a mouse input sequence to the terminal when mouse reporting is
-    /// enabled.
+    /// Send a mouse event to the program when the mode it set asks for it.
     fn send_mouse_sequence(session: &Session, event: &mouse::MouseEvent, state: &TerminalState) {
         let Some(bytes) = encode_mouse(event, state) else {
             return;
@@ -678,7 +680,8 @@ impl Widget for Terminal {
                     || state.modes.mouse_drag
                     || state.modes.mouse_motion;
                 // Only a running process reports the mouse. It takes the
-                // mouse in the middle of a drag, so the drag ends.
+                // whole mouse, so an event that it did not ask for ends here,
+                // and so does the drag of a selection.
                 if mouse_reporting && let Some(session) = self.life.running() {
                     Self::send_mouse_sequence(session, mouse_event, &state);
                     self.selection_drag = None;
@@ -1022,8 +1025,18 @@ fn selection_contains(
     true
 }
 
-/// Encode a Canopy mouse event into terminal escape sequences.
+/// Encode a Canopy mouse event into terminal escape sequences, or return
+/// `None` for a drag or a move that the mode of the program does not ask for.
+/// Mode 1002 asks for drags, and mode 1003 asks for every move.
 fn encode_mouse(event: &mouse::MouseEvent, state: &TerminalState) -> Option<Vec<u8>> {
+    let reported = match event.action {
+        mouse::Action::Drag => state.modes.mouse_drag || state.modes.mouse_motion,
+        mouse::Action::Moved => state.modes.mouse_motion,
+        _ => true,
+    };
+    if !reported {
+        return None;
+    }
     let cols = state.cols.max(1) as u32;
     let rows = state.lines.max(1) as u32;
     let location = event.location.to_point();
@@ -2073,6 +2086,39 @@ mod tests {
             .feed_stream_output(b"\x1b[?1004l")
             .expect("disable focus reports");
         assert!(!terminal.focus_reporting());
+    }
+
+    #[test]
+    fn a_program_gets_only_the_mouse_events_that_it_asked_for() {
+        let (terminal, _receiver) = stream_terminal();
+        for (mode, drags, moves) in [
+            ("1000", false, false),
+            ("1002", true, false),
+            ("1003", true, true),
+        ] {
+            feed(&terminal, format!("\x1b[?{mode}h").as_bytes());
+            let state = terminal.state().expect("state");
+            for (action, button, reported) in [
+                (mouse::Action::Down, mouse::Button::Left, true),
+                (mouse::Action::Up, mouse::Button::Left, true),
+                (mouse::Action::ScrollDown, mouse::Button::None, true),
+                (mouse::Action::Drag, mouse::Button::Left, drags),
+                (mouse::Action::Moved, mouse::Button::None, moves),
+            ] {
+                let event = mouse::MouseEvent {
+                    action,
+                    button,
+                    modifiers: key::Empty,
+                    location: geom::PointI32 { x: 4, y: 6 },
+                };
+                assert_eq!(
+                    encode_mouse(&event, &state).is_some(),
+                    reported,
+                    "{action:?} under mode {mode}"
+                );
+            }
+            feed(&terminal, format!("\x1b[?{mode}l").as_bytes());
+        }
     }
 
     #[test]

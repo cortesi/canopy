@@ -5147,6 +5147,9 @@ impl TabsLook {
 }
 
 /// Terminal widget backed by `itty`.
+///
+/// While the program reports the mouse, it gets the events that its mouse
+/// mode asks for, and the terminal selects no text.
 pub struct Terminal {/* private fields */}
 
 impl Terminal {
