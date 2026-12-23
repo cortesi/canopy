@@ -1474,11 +1474,13 @@ impl dyn Context + '_ {
         child: impl Into<NodeId>,
         wrapper: impl Into<Child<W>>,
     ) -> Result<TypedId<W>> {
-        let child = child.into();
-        let wrapper = self.create_detached(wrapper)?;
-        self.detach(child)?;
-        self.attach(wrapper, child)?;
-        Ok(wrapper)
+        let (child, wrapper) = (child.into(), wrapper.into());
+        self.edit_structure(|ctx| {
+            let wrapper = ctx.create_detached(wrapper)?;
+            ctx.detach(child)?;
+            ctx.attach(wrapper, child)?;
+            Ok(wrapper)
+        })
     }
 
     /// Add `child` under `parent` and return the new typed node ID.
@@ -1733,6 +1735,23 @@ mod tests {
         hide_own_node(ctx)?;
         assert!(core.nodes[child.into()].hidden);
         assert!(core.nodes[root].hidden);
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_wrap_leaves_no_wrapper() -> Result<()> {
+        use super::CoreContext;
+        use crate::core::Core;
+
+        let mut core = Core::new();
+        let root = core.root;
+        let mut ctx = CoreContext::new(&mut core, root);
+        let gone = ctx.create_detached(Counter(0))?;
+        ctx.remove_subtree(gone)?;
+        let nodes = ctx.core().nodes.len();
+        let wrapped = ctx.wrap_node(gone, Counter(1));
+        assert!(wrapped.is_err());
+        assert_eq!(ctx.core().nodes.len(), nodes);
         Ok(())
     }
 
