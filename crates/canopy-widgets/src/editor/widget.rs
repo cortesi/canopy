@@ -1419,24 +1419,31 @@ impl Editor {
     }
 
     /// Undo the last edit. Visual mode ends first. An undo that reverts an
-    /// edit closes an open prompt, and insert mode stays.
+    /// edit scrolls the cursor into view and closes an open prompt, and
+    /// insert mode stays.
     #[command]
-    pub fn undo(&mut self, _ctx: &mut dyn Context) {
+    pub fn undo(&mut self, ctx: &mut dyn Context) {
         if self.visual_mode().is_some() {
             self.exit_visual();
         }
-        self.undo_edit();
+        let undone = self.undo_edit();
         self.update_preferred_column();
+        if undone {
+            self.ensure_cursor_visible(ctx);
+        }
     }
 
     /// Redo the last undone edit, as [`Self::undo`] undoes.
     #[command]
-    pub fn redo(&mut self, _ctx: &mut dyn Context) {
+    pub fn redo(&mut self, ctx: &mut dyn Context) {
         if self.visual_mode().is_some() {
             self.exit_visual();
         }
-        self.redo_edit();
+        let redone = self.redo_edit();
         self.update_preferred_column();
+        if redone {
+            self.ensure_cursor_visible(ctx);
+        }
     }
 
     /// Search the text and highlight every match.

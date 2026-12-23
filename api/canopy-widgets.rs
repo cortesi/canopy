@@ -1823,7 +1823,7 @@ impl Editor {
     pub fn publish_view(&mut self, prepared: PreparedEditorView, preserve: bool);
 
     /// Redo the last undone edit, as [`Self::undo`] undoes.
-    pub fn redo(&mut self, _ctx: &mut dyn Context);
+    pub fn redo(&mut self, ctx: &mut dyn Context);
 
     /// Replace `range` with `text` as one undo step, and put the cursor after
     /// the new text.
@@ -1943,8 +1943,9 @@ impl Editor {
     pub fn text(&self) -> String;
 
     /// Undo the last edit. Visual mode ends first. An undo that reverts an
-    /// edit closes an open prompt, and insert mode stays.
-    pub fn undo(&mut self, _ctx: &mut dyn Context);
+    /// edit scrolls the cursor into view and closes an open prompt, and
+    /// insert mode stays.
+    pub fn undo(&mut self, ctx: &mut dyn Context);
 
     /// Return the vi mode, or `None` for a text editor.
     pub fn vi_mode(&self) -> Option<ViMode>;

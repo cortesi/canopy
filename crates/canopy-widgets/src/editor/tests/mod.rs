@@ -2328,6 +2328,29 @@ fn edit_in_one_turn(harness: &mut Harness, operation: impl FnOnce(&mut Editor, &
     harness.render().expect("Failed to render");
 }
 
+/// Return `count` numbered lines.
+fn numbered(count: usize) -> String {
+    (0..count)
+        .map(|line| format!("line {line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn an_undo_or_redo_command_reveals_the_cursor() {
+    // Regression: the commands changed text off screen, and `u` did not.
+    for mode in [EditMode::Text, EditMode::Vi] {
+        let config = EditorConfig::new().with_mode(mode);
+        let mut harness = build_harness(&numbered(20), config, 10, 3);
+        replace_in(&mut harness, first_line(0, 4), "row");
+        for step in [Editor::undo, Editor::redo] {
+            scroll_editor_to(&mut harness, 0, 10);
+            edit_in_one_turn(&mut harness, step);
+            assert_eq!(editor_view_scroll(&mut harness).y, 0, "{mode:?}");
+        }
+    }
+}
+
 #[test]
 fn a_resize_in_the_same_turn_reveals_the_cursor_in_the_final_view() {
     let text = (0..20)
