@@ -1835,7 +1835,8 @@ impl Editor {
     pub fn redo(&mut self, ctx: &mut dyn Context);
 
     /// Replace `range` with `text` as one undo step, and put the cursor after
-    /// the new text.
+    /// the new text. A position of the range past the end of its line or of the
+    /// text clamps to that end.
     ///
     /// The edit stands alone in the undo history: an open entry ends first, and
     /// text typed later starts a new step. The call works in both edit modes,

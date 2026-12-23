@@ -254,7 +254,10 @@ impl TextBuffer {
         self.replace_range(self.selection.range(), text);
     }
 
-    /// Replace a range with the provided text.
+    /// Replace a range with the provided text, and put the cursor after it.
+    ///
+    /// A column past the end of its line clamps to that end, and a line past
+    /// the last one clamps to the end of the text.
     pub fn replace_range(&mut self, range: TextRange, text: &str) {
         let before = self.selection;
         let range = self.normalize_range(range);
@@ -402,7 +405,7 @@ impl TextBuffer {
         }
     }
 
-    /// Return the text in a range.
+    /// Return the text in a range, which clamps as in [`Self::replace_range`].
     pub fn range_text(&self, range: TextRange) -> String {
         let range = self.normalize_range(range);
         let start_char = self.position_to_char(range.start);
@@ -423,12 +426,17 @@ impl TextBuffer {
         }
     }
 
-    /// Normalize and clamp a range within buffer bounds.
+    /// Normalize a range and clamp it to the buffer. A line past the last one
+    /// is the end of the text, whatever the column, so the ends keep their
+    /// order.
     fn normalize_range(&self, range: TextRange) -> TextRange {
-        let normalized = range.normalized();
-        let start = self.clamp_position(normalized.start);
-        let end = self.clamp_position(normalized.end);
-        TextRange::new(start, end)
+        let range = range.normalized();
+        let clamp = |position: TextPosition| {
+            let past = position.line >= self.line_count();
+            let column = if past { usize::MAX } else { position.column };
+            self.clamp_position(TextPosition::new(position.line, column))
+        };
+        TextRange::new(clamp(range.start), clamp(range.end))
     }
 
     /// Clamp a position to valid buffer bounds.
@@ -627,6 +635,31 @@ mod tests {
         buf.replace_range(TextRange::new(start, end), "X");
         assert_eq!(buf.text(), "hXo");
         assert_eq!(buf.cursor(), TextPosition::new(0, 2));
+    }
+
+    #[test]
+    fn a_range_past_the_last_line_ends_at_the_end_of_the_text() {
+        // Regression: (1, 0) clamped to the start of the last line, before
+        // (0, 1), and the reversed range panicked.
+        for (text, start, end, covered) in [
+            ("A", (0, 1), (1, 0), ""),
+            ("hello", (0, 2), (1, 0), "llo"),
+            ("hello", (0, 0), (1, 0), "hello"),
+            ("hello", (0, 2), (0, 99), "llo"),
+            ("a\nbc", (0, 1), (2, 0), "\nbc"),
+            ("a\nbc", (2, 0), (3, 0), ""),
+        ] {
+            let [start, end] = [start, end].map(|(line, column)| TextPosition::new(line, column));
+            for range in [TextRange::new(start, end), TextRange::new(end, start)] {
+                let mut buffer = TextBuffer::new(text);
+                assert_eq!(buffer.range_text(range), covered, "{text:?} {range:?}");
+                buffer.replace_range(range, "X");
+                let kept = text.strip_suffix(covered).expect("a range to the end");
+                assert_eq!(buffer.text(), format!("{kept}X"), "{text:?} {range:?}");
+                assert!(buffer.undo());
+                assert_eq!(buffer.text(), text, "{range:?}");
+            }
+        }
     }
 
     #[test]
