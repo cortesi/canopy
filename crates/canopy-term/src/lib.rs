@@ -43,8 +43,8 @@ use canopy_mcp::{
 };
 use itty_core::backend::input::MouseButton;
 use itty_headless::{
-    ChildExit, DriverError, DriverHandle, EnvironmentPolicy, HeadlessRequest, HeadlessTerminal,
-    Key, KeyCode, MatchSpec, Modifiers, Signal, WaitOptions,
+    ChildExit, DriverError, DriverHandle, EnvironmentPolicy, GraphicPlacement, GraphicsStats,
+    HeadlessRequest, HeadlessTerminal, Key, KeyCode, MatchSpec, Modifiers, Signal, WaitOptions,
 };
 pub use ready::ReadySignal;
 use serde_json::Value as JsonValue;
@@ -329,9 +329,9 @@ impl TermHost {
             .with_context(|| format!("the app reported an input count of {value}"))
     }
 
-    /// Return the visible screen, one string per row without trailing
-    /// blanks, once the terminal has read the app's latest frame.
-    pub async fn screen(&mut self) -> Result<Vec<String>> {
+    /// Wait until the terminal has processed the app's latest rendered frame
+    /// by writing an `itty:mark:` APC sentinel after it.
+    async fn sync_frame(&mut self) -> Result<()> {
         self.marks += 1;
         let token = self.marks.to_string();
         let queued = self
@@ -345,8 +345,34 @@ impl TermHost {
         self.handle()
             .wait_for_marker(&token, ACK_TIMEOUT)
             .await
-            .map_err(|error| anyhow!("waiting for the terminal to read a frame: {error}"))?;
+            .map_err(|error| anyhow!("waiting for the terminal to read a frame: {error}"))
+    }
+
+    /// Return the visible screen, one string per row without trailing
+    /// blanks, once the terminal has read the app's latest frame.
+    pub async fn screen(&mut self) -> Result<Vec<String>> {
+        self.sync_frame().await?;
         self.visible_text().await
+    }
+
+    /// Return Kitty graphics storage and placement statistics once the
+    /// terminal has read the app's latest frame.
+    pub async fn graphics_stats(&mut self) -> Result<GraphicsStats> {
+        self.sync_frame().await?;
+        self.handle()
+            .graphics_stats()
+            .await
+            .map_err(|error| anyhow!("{error}"))
+    }
+
+    /// Return all visible Kitty graphic placements in z-order once the
+    /// terminal has read the app's latest frame.
+    pub async fn renderable_graphics(&mut self) -> Result<Vec<GraphicPlacement>> {
+        self.sync_frame().await?;
+        self.handle()
+            .renderable_graphics()
+            .await
+            .map_err(|error| anyhow!("{error}"))
     }
 
     /// Wait until the screen shows `text`, for a result that arrives after

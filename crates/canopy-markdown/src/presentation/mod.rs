@@ -14,7 +14,7 @@ use std::{
 use canopy::{
     error::Result,
     geom::{Point, Rect, Size},
-    render::Render,
+    render::{GraphicId, GraphicPlacement, MAX_PLACEHOLDER_DIM, Render},
     rgb,
     style::{Attr, AttrSet, Color, Mix, Paint, PartialStyle, StyleRules, themes::Palette},
     text,
@@ -439,11 +439,24 @@ type GridKey = (String, u32, u32, Tier, [u8; 3]);
 /// A mosaic grid drawn from an image, row by row.
 type Grid = Arc<Vec<Cell<[u8; 3]>>>;
 
+/// One supplied image paired with its stable Kitty graphic ID and revision.
+#[derive(Clone, Debug)]
+struct StoredImage {
+    /// Decoded RGBA8 image pixels.
+    image: Arc<RgbaImage>,
+    /// Stable 24-bit Kitty image ID for this document image destination.
+    graphic_id: GraphicId,
+    /// Monotonic revision bumped whenever this destination's pixels change.
+    revision: u64,
+    /// Lazily shared RGBA8 byte buffer for native Kitty graphics.
+    rgba: Rc<RefCell<Option<Arc<Vec<u8>>>>>,
+}
+
 /// Supplied images by destination, and the mosaic grids drawn from them.
 #[derive(Clone, Debug, Default)]
 pub struct ImagePixels {
     /// Supplied images, by destination.
-    images: HashMap<String, Arc<RgbaImage>>,
+    images: HashMap<String, StoredImage>,
     /// Mosaic grids drawn from them, shared by clones of these overlays.
     grids: Rc<RefCell<HashMap<GridKey, Grid>>>,
 }
@@ -455,12 +468,25 @@ impl ImagePixels {
         self.grids
             .borrow_mut()
             .retain(|key, _| key.0 != destination);
-        self.images.insert(destination, image);
+        let (graphic_id, revision) = match self.images.get(&destination) {
+            Some(existing) => (existing.graphic_id, existing.revision.wrapping_add(1)),
+            None => (GraphicId::allocate(), 1),
+        };
+        self.images.insert(
+            destination,
+            StoredImage {
+                image,
+                graphic_id,
+                revision,
+                rgba: Rc::new(RefCell::new(None)),
+            },
+        );
     }
+
     /// Return the cells of `destination`'s image in a box of `size`, drawing
     /// them once.
     fn cells(&self, destination: &str, size: Size, tier: Tier, ground: [u8; 3]) -> Option<Grid> {
-        let image = self.images.get(destination)?;
+        let stored = self.images.get(destination)?;
         let key = (destination.to_owned(), size.w, size.h, tier, ground);
         let mut grids = self.grids.borrow_mut();
         if let Some(cells) = grids.get(&key) {
@@ -470,9 +496,38 @@ impl ImagePixels {
         if grids.len() >= IMAGE_GRID_LIMIT {
             grids.clear();
         }
-        let cells = Arc::new(image_cells(image, size, ground, tier));
+        let cells = Arc::new(image_cells(&stored.image, size, ground, tier));
         grids.insert(key, cells.clone());
         Some(cells)
+    }
+
+    /// Build a Kitty virtual placement descriptor for `destination` sized to
+    /// `size` terminal cells.
+    fn graphic_placement(&self, destination: &str, size: Size) -> Option<GraphicPlacement> {
+        let stored = self.images.get(destination)?;
+        let width = stored.image.width();
+        let height = stored.image.height();
+        let cols = size.w.min(MAX_PLACEHOLDER_DIM);
+        let rows = size.h.min(MAX_PLACEHOLDER_DIM);
+        if width == 0 || height == 0 || cols == 0 || rows == 0 {
+            return None;
+        }
+        let mut cache = stored.rgba.borrow_mut();
+        let rgba =
+            Arc::clone(cache.get_or_insert_with(|| Arc::new(stored.image.as_raw().to_vec())));
+        Some(GraphicPlacement {
+            id: stored.graphic_id,
+            revision: stored.revision,
+            rgba,
+            width,
+            height,
+            cols,
+            rows,
+            src_x: 0,
+            src_y: 0,
+            src_width: width,
+            src_height: height,
+        })
     }
 }
 
@@ -2071,6 +2126,25 @@ fn paint_image(
     pixels: &ImagePixels,
 ) -> Result<()> {
     let area = Rect::new(image.x, top, image.size.w, image.size.h);
+    if render.graphics().kitty_placeholders {
+        let Some(shown) = area.intersect(visible) else {
+            return Ok(());
+        };
+        let Some(placement) = pixels.graphic_placement(&image.destination, image.size) else {
+            return Ok(());
+        };
+        let dest_local = Rect::new(
+            shown.tl.x - visible.tl.x,
+            shown.tl.y - visible.tl.y,
+            shown.w,
+            shown.h,
+        );
+        let tile_origin = Point {
+            x: shown.tl.x - area.tl.x,
+            y: shown.tl.y - area.tl.y,
+        };
+        return render.put_image("markdown/text", dest_local, tile_origin, placement);
+    }
     let bounds = Rect::new(0, 0, visible.w, visible.h);
     let ground = render.resolve_style("markdown/text").bg;
     let corner = Point {

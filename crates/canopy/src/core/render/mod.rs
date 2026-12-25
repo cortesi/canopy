@@ -1,5 +1,12 @@
 use std::borrow::Borrow;
 
+/// Native Kitty Unicode placeholder (`U=1`) graphics primitives.
+mod graphics;
+pub use graphics::{
+    GraphicId, GraphicPlacement, GraphicsCapabilities, MAX_PLACEHOLDER_DIM, PLACEHOLDER_CHAR,
+    index_to_diacritic,
+};
+
 use super::termbuf::{MotionStyle, TermBuf};
 use crate::{
     NodeId,
@@ -10,7 +17,8 @@ use crate::{
     error::Result,
     geom,
     style::{
-        Coverage, MotionClocks, ResolvedStyle, Style, StyleManager, StyleMap, effects::Effect,
+        AttrSet, Coverage, MotionClocks, ResolvedStyle, Style, StyleManager, StyleMap,
+        effects::Effect,
     },
 };
 
@@ -67,6 +75,11 @@ pub trait RenderBackend {
     }
     /// Reset the backend to a clean state.
     fn reset(&mut self) -> Result<()> {
+        Ok(())
+    }
+    /// Synchronize native terminal graphics referenced by the current frame
+    /// before its placeholder cells are emitted.
+    fn sync_graphics(&mut self, _graphics: &[GraphicPlacement]) -> Result<()> {
         Ok(())
     }
 }
@@ -163,6 +176,8 @@ pub struct Render<'a> {
     effects: &'a [Effect],
     /// The block mosaic characters that the terminal draws well.
     glyphs: Glyphs,
+    /// Native terminal graphics capabilities for the active session.
+    graphics: GraphicsCapabilities,
     /// Frame state, absent when rendering outside a frame.
     frame: Option<RenderFrame<'a>>,
 }
@@ -179,7 +194,7 @@ impl<'a> Render<'a> {
         clip: geom::Rect,
         screen_origin: geom::Point,
     ) -> Self {
-        Render {
+        Self {
             buf,
             style,
             stylemap,
@@ -187,6 +202,7 @@ impl<'a> Render<'a> {
             origin: Offset::between(screen_origin, clip.tl),
             effects: &[],
             glyphs: Glyphs::default(),
+            graphics: GraphicsCapabilities::default(),
             frame: None,
         }
     }
@@ -201,6 +217,18 @@ impl<'a> Render<'a> {
     /// application set them.
     pub fn glyphs(&self) -> Glyphs {
         self.glyphs
+    }
+
+    /// Set the native terminal graphics capabilities for this frame.
+    pub(crate) fn with_graphics(mut self, graphics: GraphicsCapabilities) -> Self {
+        self.graphics = graphics;
+        self
+    }
+
+    /// Native terminal graphics capabilities probed or configured for this
+    /// session.
+    pub fn graphics(&self) -> GraphicsCapabilities {
+        self.graphics
     }
 
     /// Attach the frame state for one node's render.
@@ -345,6 +373,7 @@ impl<'a> Render<'a> {
             origin: to_buffer,
             effects,
             glyphs: self.glyphs,
+            graphics: self.graphics,
             frame: self.frame.as_mut().map(|frame| RenderFrame {
                 node: frame.node,
                 clocks: frame.clocks,
@@ -545,6 +574,68 @@ impl<'a> Render<'a> {
         if self.clip.contains_point(p) {
             let adjusted = p.translate(self.origin.x, self.origin.y);
             self.buf.put(adjusted, ch, style)?;
+        }
+        Ok(())
+    }
+
+    /// Paint a native Kitty Unicode placeholder image into `dest` (in widget
+    /// coordinates), clipped to this renderer's visible area.
+    ///
+    /// `tile_origin` gives the 0-based `(col, row)` inside `placement`'s
+    /// virtual cell grid corresponding to `dest.tl`. Every visible cell
+    /// receives `U+10EEEE` with its explicit `(row_diacritic, col_diacritic)`
+    /// pair so partial redraws, scrolling, and overlapping modals clip cleanly.
+    ///
+    /// `bg_style` provides the cell background behind transparent pixels and
+    /// letterbox margins. Active style effects apply to that background only,
+    /// leaving the 24-bit RGB foreground image ID intact.
+    pub fn put_image(
+        &mut self,
+        bg_style: &str,
+        dest: geom::Rect,
+        tile_origin: geom::Point,
+        placement: GraphicPlacement,
+    ) -> Result<()> {
+        if placement.cols == 0
+            || placement.rows == 0
+            || placement.width == 0
+            || placement.height == 0
+        {
+            return Ok(());
+        }
+        let Some(visible) = dest.intersect(self.clip) else {
+            return Ok(());
+        };
+        let fg = placement.id.rgb();
+        let bg = self.resolve_style(bg_style);
+        let mut painted_any = false;
+
+        for row in visible.tl.y..visible.bottom() {
+            let tile_row = tile_origin.y.saturating_add(row - dest.tl.y);
+            if tile_row >= placement.rows {
+                continue;
+            }
+            let Some(row_diac) = index_to_diacritic(tile_row) else {
+                continue;
+            };
+            for col in visible.tl.x..visible.right() {
+                let tile_col = tile_origin.x.saturating_add(col - dest.tl.x);
+                if tile_col >= placement.cols {
+                    continue;
+                }
+                let Some(col_diac) = index_to_diacritic(tile_col) else {
+                    continue;
+                };
+                let local = geom::Point { x: col, y: row };
+                let cell_bg = bg.bg.resolve(dest, local);
+                let style = ResolvedStyle::new(fg, cell_bg, AttrSet::default());
+                let at = local.translate(self.origin.x, self.origin.y);
+                self.buf.put_placeholder(at, row_diac, col_diac, style)?;
+                painted_any = true;
+            }
+        }
+        if painted_any {
+            self.buf.register_graphic(placement);
         }
         Ok(())
     }

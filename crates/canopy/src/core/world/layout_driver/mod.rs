@@ -775,7 +775,8 @@ impl<'a> LayoutPass<'a> {
             let child_canvas: Size = node.canvas;
             canvas_children.push(CanvasChild::new(node.rect, child_canvas));
         }
-        let ctx = CanvasContext::new(&canvas_children, self.core.glyphs);
+        let ctx = CanvasContext::new(&canvas_children, self.core.glyphs)
+            .with_graphics(self.core.graphics);
         let canvas = self.core.with_widget(
             node_id,
             WidgetOperation::layout("canvas"),

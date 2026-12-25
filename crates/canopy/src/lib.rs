@@ -106,7 +106,10 @@ pub mod render {
     pub use crate::core::{
         canopy::MotionSettings,
         cursor,
-        render::{Glyphs, NopBackend, Render, RenderBackend},
+        render::{
+            Glyphs, GraphicId, GraphicPlacement, GraphicsCapabilities, MAX_PLACEHOLDER_DIM,
+            NopBackend, PLACEHOLDER_CHAR, Render, RenderBackend, index_to_diacritic,
+        },
         termbuf::{CaptureRun, CaptureStyle, Cell, RenderLimits, ScreenCapture, TermBuf},
     };
 }

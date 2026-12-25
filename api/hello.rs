@@ -24,7 +24,7 @@ pub const APP: &str = "hello";
 
 /// Default configuration, which binds the default keys. The user's `init.luau`
 /// runs it as `canopy.default_config()`, and it runs alone without that file.
-pub const DEFAULT_CONFIG: &str = "-- Hello's default configuration, which canopy.default_config() runs.\n--\n-- Your own configuration is ~/.hello/init.luau. The first interactive run writes\n-- one that calls canopy.default_config(), and your changes go after that call.\n-- Set HELLO_CONFIG_HOME to read the file from another directory.\n\nfunction setup()\n    root.default_bindings()\n\n    canopy.keymap({\n        { key = \"+\", description = \"Count up\", action = command.hello.bump(1) },\n        { key = \"-\", description = \"Count down\", action = command.hello.bump(-1) },\n    })\nend\n";
+pub const DEFAULT_CONFIG: &str = "-- Hello\'s default configuration, which canopy.default_config() runs.\n--\n-- Your own configuration is ~/.hello/init.luau. The first interactive run writes\n-- one that calls canopy.default_config(), and your changes go after that call.\n-- Set HELLO_CONFIG_HOME to read the file from another directory.\n\nfunction setup()\n    root.default_bindings()\n\n    canopy.keymap({\n        { key = \"+\", description = \"Count up\", action = command.hello.bump(1) },\n        { key = \"-\", description = \"Count down\", action = command.hello.bump(-1) },\n    })\nend\n";
 
 /// A greeting and a counter driven by one command.
 pub struct Hello {/* private fields */}

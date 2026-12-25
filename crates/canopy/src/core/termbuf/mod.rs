@@ -9,7 +9,7 @@ use crate::{
     core::text,
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
-    render::RenderBackend,
+    render::{GraphicPlacement, PLACEHOLDER_CHAR, RenderBackend},
     style::ResolvedStyle,
 };
 
@@ -174,6 +174,9 @@ impl Cell {
         if self.is_empty() {
             return 1;
         }
+        if self.ch == PLACEHOLDER_CHAR {
+            return 1;
+        }
         if self.suffix.is_empty() {
             if self.ch.is_ascii_graphic() || self.ch == ' ' {
                 return 1;
@@ -215,12 +218,53 @@ pub struct TermBuf {
     pub(crate) cells: Vec<Cell>,
     /// Moving graphemes, keyed by base cell index.
     motion: BTreeMap<usize, motion::MotionRecord>,
+    /// Native terminal graphics referenced by placeholder cells in this frame.
+    graphics: Vec<GraphicPlacement>,
 }
 
 impl TermBuf {
     /// Return the cells in row-major order.
     pub fn cells(&self) -> &[Cell] {
         &self.cells
+    }
+
+    /// Return the native terminal graphics registered for this frame.
+    pub fn graphics(&self) -> &[GraphicPlacement] {
+        &self.graphics
+    }
+
+    /// Register a native terminal graphic placement for this frame, replacing
+    /// any earlier entry with the same [`crate::render::GraphicId`].
+    pub(crate) fn register_graphic(&mut self, placement: GraphicPlacement) {
+        if let Some(existing) = self
+            .graphics
+            .iter_mut()
+            .find(|entry| entry.id == placement.id)
+        {
+            *existing = placement;
+        } else {
+            self.graphics.push(placement);
+        }
+    }
+
+    /// Write a single Kitty Unicode placeholder cell (`U+10EEEE` + row and
+    /// column diacritics) at `p`.
+    pub(crate) fn put_placeholder(
+        &mut self,
+        p: Point,
+        row_diac: char,
+        col_diac: char,
+        style: ResolvedStyle,
+    ) -> Result<()> {
+        let Some(index) = self.idx(p) else {
+            return Ok(());
+        };
+        self.clear_for_write(index, style);
+        let cell = &mut self.cells[index];
+        cell.set(PLACEHOLDER_CHAR, style);
+        cell.suffix.push(row_diac);
+        cell.suffix.push(col_diac);
+        Ok(())
     }
 
     /// Construct a buffer filled with the given character and style.
@@ -248,6 +292,7 @@ impl TermBuf {
             size,
             cells,
             motion: BTreeMap::new(),
+            graphics: Vec::new(),
         })
     }
 
@@ -268,6 +313,7 @@ impl TermBuf {
                     cell.set(ch, style);
                 }
                 buf.motion.clear();
+                buf.graphics.clear();
                 Ok(buf)
             }
             _ => Self::new_with_limits(size, ch, style, limits),

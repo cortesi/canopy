@@ -27,7 +27,7 @@ use crate::{
     error::{Error, NodeOperationError, NodeOperationKind, Result},
     input::Event,
     layout::Layout,
-    render::Glyphs,
+    render::{Glyphs, GraphicsCapabilities},
     style::themes::Palette,
     widget::Widget,
 };
@@ -133,6 +133,8 @@ pub struct Core {
     pub(crate) motion_read: Cell<bool>,
     /// The block mosaic characters that the terminal draws well.
     pub(crate) glyphs: Glyphs,
+    /// Native terminal graphics capabilities for the active session.
+    pub(crate) graphics: GraphicsCapabilities,
 }
 
 /// Journal for one outermost tree edit and all nested edits it performs.
@@ -268,6 +270,7 @@ impl Core {
             motion_active: false,
             motion_read: Cell::new(false),
             glyphs: Glyphs::default(),
+            graphics: GraphicsCapabilities::default(),
         }
     }
 

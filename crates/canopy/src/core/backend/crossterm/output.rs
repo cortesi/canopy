@@ -1,20 +1,49 @@
 //! Terminal output: frame encoding and emission.
 
 use std::{
+    collections::{HashMap, HashSet},
     io::{self, Stderr, Write},
     iter,
 };
 
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use crossterm::{QueueableCommand as _, clipboard::CopyToClipboard, style};
+use flate2::{Compression, write::ZlibEncoder};
 
 use super::translate_result;
 use crate::{
     core::text,
     error::Result,
     geom::Point,
-    render::RenderBackend,
+    render::{GraphicPlacement, PLACEHOLDER_CHAR, RenderBackend},
     style::{Color, ResolvedStyle},
 };
+
+/// Maximum base64 bytes emitted per Kitty graphics APC chunk.
+const KITTY_CHUNK_BYTES: usize = 4096;
+
+/// Metadata of a Kitty image currently held in the remote terminal's memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct UploadedGraphic {
+    /// Pixel buffer revision last uploaded for this image ID.
+    revision: u64,
+    /// Uploaded image width in pixels.
+    width: u32,
+    /// Uploaded image height in pixels.
+    height: u32,
+    /// Virtual placement width in terminal columns (`c`).
+    cols: u32,
+    /// Virtual placement height in terminal rows (`r`).
+    rows: u32,
+    /// Source crop X origin in pixels.
+    src_x: u32,
+    /// Source crop Y origin in pixels.
+    src_y: u32,
+    /// Source crop width in pixels.
+    src_width: u32,
+    /// Source crop height in pixels.
+    src_height: u32,
+}
 
 /// Append the decimal digits of `value`.
 fn push_decimal(out: &mut Vec<u8>, value: u16) {
@@ -95,6 +124,8 @@ pub struct CrosstermRender {
     cursor: Option<(u16, u16)>,
     /// The style the encoded commands set last this frame.
     style: Option<ResolvedStyle>,
+    /// Kitty images currently uploaded to the terminal, keyed by image ID.
+    uploaded: HashMap<u32, UploadedGraphic>,
 }
 
 impl CrosstermRender {
@@ -113,9 +144,79 @@ impl CrosstermRender {
         self.flush()
     }
 
-    /// Flush pending output.
+    /// Delete all uploaded Kitty graphics from the terminal before exit.
+    pub(super) fn clear_graphics(&mut self) -> io::Result<()> {
+        if self.uploaded.is_empty() {
+            return Ok(());
+        }
+        self.uploaded.clear();
+        self.pending.extend_from_slice(b"\x1b_Ga=d,d=A,q=2\x1b\\");
+        self.flush()
+    }
+
+    /// Flush pending output. On failure, drop tracked upload state so the next
+    /// frame re-transmits cleanly.
     fn flush(&mut self) -> io::Result<()> {
-        flush_frame(&mut self.fp.lock(), &mut self.pending)
+        let result = flush_frame(&mut self.fp.lock(), &mut self.pending);
+        if result.is_err() {
+            self.uploaded.clear();
+        }
+        result
+    }
+
+    /// Synchronize Kitty image uploads, virtual placements (`U=1`), and
+    /// deletions for `graphics` into `self.pending`.
+    fn encode_graphics_sync(&mut self, graphics: &[GraphicPlacement]) -> io::Result<()> {
+        if graphics.is_empty() && self.uploaded.is_empty() {
+            return Ok(());
+        }
+        let mut active_ids = HashSet::with_capacity(graphics.len());
+        for placement in graphics {
+            let id = placement.id.get();
+            active_ids.insert(id);
+            let existing = self.uploaded.get(&id).copied();
+            let needs_upload = existing.is_none_or(|prev| {
+                prev.revision != placement.revision
+                    || prev.width != placement.width
+                    || prev.height != placement.height
+            });
+            if needs_upload {
+                encode_kitty_transmit(
+                    &mut self.pending,
+                    id,
+                    placement.width,
+                    placement.height,
+                    &placement.rgba,
+                )?;
+            }
+            let target = UploadedGraphic {
+                revision: placement.revision,
+                width: placement.width,
+                height: placement.height,
+                cols: placement.cols,
+                rows: placement.rows,
+                src_x: placement.src_x,
+                src_y: placement.src_y,
+                src_width: placement.src_width,
+                src_height: placement.src_height,
+            };
+            if needs_upload || existing != Some(target) {
+                encode_kitty_virtual_placement(&mut self.pending, id, target)?;
+                self.uploaded.insert(id, target);
+            }
+        }
+
+        let stale: Vec<u32> = self
+            .uploaded
+            .keys()
+            .copied()
+            .filter(|id| !active_ids.contains(id))
+            .collect();
+        for id in stale {
+            self.uploaded.remove(&id);
+            write!(self.pending, "\x1b_Ga=d,d=I,i={id},q=2\x1b\\")?;
+        }
+        Ok(())
     }
 
     /// Apply a style to subsequent output, in one SGR sequence that sets
@@ -194,6 +295,61 @@ fn encode_apc(out: &mut Vec<u8>, payload: &str) {
     out.extend_from_slice(b"\x1b\\");
 }
 
+/// Zlib-compress RGBA8 pixels and emit chunked Kitty `a=t` APC sequences.
+fn encode_kitty_transmit(
+    out: &mut Vec<u8>,
+    id: u32,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> io::Result<()> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(rgba)?;
+    let compressed = encoder.finish()?;
+    let encoded = BASE64.encode(&compressed);
+    let bytes = encoded.as_bytes();
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    for (index, chunk) in bytes.chunks(KITTY_CHUNK_BYTES).enumerate() {
+        let more = usize::from((index + 1) * KITTY_CHUNK_BYTES < bytes.len());
+        if index == 0 {
+            write!(
+                out,
+                "\x1b_Ga=t,f=32,o=z,s={width},v={height},i={id},q=2,m={more};"
+            )?;
+        } else {
+            write!(out, "\x1b_Gm={more};")?;
+        }
+        out.extend_from_slice(chunk);
+        out.extend_from_slice(b"\x1b\\");
+    }
+    Ok(())
+}
+
+/// Emit a Kitty `a=p,U=1` virtual placement sequence for `id`.
+fn encode_kitty_virtual_placement(
+    out: &mut Vec<u8>,
+    id: u32,
+    spec: UploadedGraphic,
+) -> io::Result<()> {
+    write!(out, "\x1b_Ga=p,U=1,i={id},c={},r={}", spec.cols, spec.rows)?;
+    if spec.src_x != 0 {
+        write!(out, ",x={}", spec.src_x)?;
+    }
+    if spec.src_y != 0 {
+        write!(out, ",y={}", spec.src_y)?;
+    }
+    if spec.src_width != 0 {
+        write!(out, ",w={}", spec.src_width)?;
+    }
+    if spec.src_height != 0 {
+        write!(out, ",h={}", spec.src_height)?;
+    }
+    out.extend_from_slice(b",q=2\x1b\\");
+    Ok(())
+}
+
 /// Append the OSC 52 string that puts `text` on the clipboard to `out`.
 fn encode_copy(out: &mut Vec<u8>, text: &str) -> io::Result<()> {
     out.queue(CopyToClipboard::to_clipboard_from(text))?;
@@ -218,6 +374,17 @@ struct PositionedTextRun<'a> {
     text: &'a str,
 }
 
+/// Return the terminal column width of one grapheme cluster, treating Kitty
+/// Unicode placeholders (`U+10EEEE`) as single-column cells regardless of
+/// combining diacritics.
+fn run_grapheme_width(grapheme: &str) -> usize {
+    if grapheme.starts_with(PLACEHOLDER_CHAR) {
+        1
+    } else {
+        text::grapheme_width(grapheme)
+    }
+}
+
 /// Borrow absolute-positioned runs, isolating wide graphemes and omitting
 /// zero-width graphemes without allocating intermediate strings.
 fn positioned_text_runs(loc: Point, txt: &str) -> impl Iterator<Item = PositionedTextRun<'_>> {
@@ -227,7 +394,7 @@ fn positioned_text_runs(loc: Point, txt: &str) -> impl Iterator<Item = Positione
     iter::from_fn(move || {
         loop {
             let (start, grapheme) = graphemes.next()?;
-            let width = text::grapheme_width(grapheme);
+            let width = run_grapheme_width(grapheme);
             if width == 0 {
                 continue;
             }
@@ -237,7 +404,7 @@ fn positioned_text_runs(loc: Point, txt: &str) -> impl Iterator<Item = Positione
             x = x.saturating_add(width as u32);
             if width == 1 {
                 while let Some((offset, following)) =
-                    graphemes.next_if(|(_, next)| text::grapheme_width(next) == 1)
+                    graphemes.next_if(|(_, next)| run_grapheme_width(next) == 1)
                 {
                     end = offset + following.len();
                     x = x.saturating_add(1);
@@ -258,6 +425,7 @@ impl Default for CrosstermRender {
             pending: Vec::with_capacity(64 * 1024),
             cursor: None,
             style: None,
+            uploaded: HashMap::new(),
         }
     }
 }
@@ -268,6 +436,10 @@ impl RenderBackend for CrosstermRender {
         self.cursor = None;
         self.style = None;
         Ok(())
+    }
+
+    fn sync_graphics(&mut self, graphics: &[GraphicPlacement]) -> Result<()> {
+        translate_result(self.encode_graphics_sync(graphics))
     }
 
     fn flush(&mut self) -> Result<()> {
@@ -562,5 +734,67 @@ mod tests {
             runs,
             [text_run(u32::MAX - 1, 0, "界"), text_run(u32::MAX, 0, "x")]
         );
+    }
+
+    #[test]
+    fn graphics_sync_uploads_once_updates_placement_and_gcs_stale_images() -> Result<()> {
+        use std::{slice::from_ref, sync::Arc};
+
+        use crate::render::GraphicId;
+
+        let id = GraphicId::new(77).expect("valid id");
+        let rgba = Arc::new(vec![255u8; 4 * 4 * 4]);
+        let mut placement = GraphicPlacement {
+            id,
+            revision: 1,
+            rgba,
+            width: 4,
+            height: 4,
+            cols: 4,
+            rows: 2,
+            src_x: 0,
+            src_y: 0,
+            src_width: 0,
+            src_height: 0,
+        };
+
+        let mut backend = CrosstermRender::default();
+        backend.sync_graphics(from_ref(&placement))?;
+        let first = String::from_utf8(backend.pending.clone()).expect("utf8 wire bytes");
+        assert!(first.contains("\x1b_Ga=t,f=32,o=z,s=4,v=4,i=77,q=2,m=0;"));
+        assert!(first.contains("\x1b_Ga=p,U=1,i=77,c=4,r=2,q=2\x1b\\"));
+
+        // Identical second frame emits zero bytes.
+        backend.reset()?;
+        backend.sync_graphics(from_ref(&placement))?;
+        assert!(backend.pending.is_empty());
+
+        // Panning (crop update on same revision) emits only a=p, no pixel
+        // upload.
+        placement.src_x = 1;
+        placement.src_y = 1;
+        placement.src_width = 2;
+        placement.src_height = 2;
+        backend.reset()?;
+        backend.sync_graphics(from_ref(&placement))?;
+        let panned = String::from_utf8(backend.pending.clone()).expect("utf8 wire bytes");
+        assert!(!panned.contains("a=t"));
+        assert_eq!(
+            panned,
+            "\x1b_Ga=p,U=1,i=77,c=4,r=2,x=1,y=1,w=2,h=2,q=2\x1b\\"
+        );
+
+        // Dropping the image from the frame deletes it in the terminal.
+        backend.reset()?;
+        backend.sync_graphics(&[])?;
+        assert_eq!(backend.pending, b"\x1b_Ga=d,d=I,i=77,q=2\x1b\\");
+        Ok(())
+    }
+
+    #[test]
+    fn placeholder_text_runs_keep_diacritics_intact_across_columns() {
+        let row = "\u{10EEEE}\u{0305}\u{0305}\u{10EEEE}\u{0305}\u{030D}";
+        let runs: Vec<_> = positioned_text_runs(Point { x: 2, y: 1 }, row).collect();
+        assert_eq!(runs, vec![text_run(2, 1, row)]);
     }
 }

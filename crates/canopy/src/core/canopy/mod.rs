@@ -75,7 +75,7 @@ use crate::{
     error::Result,
     geom::{PointI32, Size},
     input::{Event, key::Key},
-    render::Glyphs,
+    render::{Glyphs, GraphicsCapabilities},
     style::{
         StyleMap, WidgetStyles,
         themes::{self, Palette},
@@ -397,6 +397,20 @@ impl Canopy {
     pub fn set_glyphs(&mut self, glyphs: Glyphs) {
         if self.core.glyphs != glyphs {
             self.core.glyphs = glyphs;
+            self.core.invalidate(crate::Invalidation::Layout);
+        }
+    }
+
+    /// Return the native terminal graphics capabilities for this session.
+    pub fn graphics(&self) -> GraphicsCapabilities {
+        self.core.graphics
+    }
+
+    /// Set the native terminal graphics capabilities for this session. Image
+    /// geometry and paint paths depend on them, so a change triggers layout.
+    pub fn set_graphics(&mut self, graphics: GraphicsCapabilities) {
+        if self.core.graphics != graphics {
+            self.core.graphics = graphics;
             self.core.invalidate(crate::Invalidation::Layout);
         }
     }

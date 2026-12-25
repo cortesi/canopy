@@ -465,6 +465,9 @@ impl Canopy {
     /// Return the block mosaic characters that the terminal draws well.
     pub fn glyphs(&self) -> Glyphs;
 
+    /// Return the native terminal graphics capabilities for this session.
+    pub fn graphics(&self) -> GraphicsCapabilities;
+
     /// Drop the root's hold on `mode`, which removes it wherever it is in the
     /// stack unless a widget also holds it.
     ///
@@ -524,6 +527,10 @@ impl Canopy {
     /// Set the block mosaic characters that the terminal draws well. Sizes
     /// can depend on them, so a change lays the frame out again.
     pub fn set_glyphs(&mut self, glyphs: Glyphs);
+
+    /// Set the native terminal graphics capabilities for this session. Image
+    /// geometry and paint paths depend on them, so a change triggers layout.
+    pub fn set_graphics(&mut self, graphics: GraphicsCapabilities);
 
     /// Switch to the theme `palette`, reapplying every widget style rule set.
     pub fn set_theme(&mut self, palette: Palette);
@@ -3400,9 +3407,17 @@ pub mod layout {
         /// what it renders.
         pub fn glyphs(&self) -> Glyphs;
 
+        /// Native terminal graphics capabilities probed or configured for this
+        /// session.
+        pub fn graphics(&self) -> GraphicsCapabilities;
+
         /// Construct a canvas context from a child slice and the terminal's
         /// glyphs.
         pub fn new(children: &'a [CanvasChild], glyphs: Glyphs) -> Self;
+
+        /// Attach native terminal graphics capabilities to this canvas context.
+        #[must_use]
+        pub fn with_graphics(self, graphics: GraphicsCapabilities) -> Self;
     }
 
     /// Content-box measurement constraints.
@@ -4141,6 +4156,14 @@ pub mod render {
     //! Rendering: the widget renderer, frame buffers, backends, cursors, and
     //! motion.
 
+    /// Maximum row or column index representable by the official Kitty diacritic
+    /// table.
+    pub const MAX_PLACEHOLDER_DIM: u32 = 297;
+
+    /// Unicode private-use sentinel reserved by the Kitty Graphics Protocol for
+    /// inline image placeholders.
+    pub const PLACEHOLDER_CHAR: char = '\u{10EEEE}';
+
     /// The trait implemented by renderers.
     pub trait RenderBackend {
         /// Flush output to the terminal.
@@ -4176,6 +4199,10 @@ pub mod render {
 
         /// Return true if the backend can shift lines within a region.
         fn supports_line_shift(&self) -> bool {}
+
+        /// Synchronize native terminal graphics referenced by the current frame
+        /// before its placeholder cells are emitted.
+        fn sync_graphics(&mut self, _graphics: &[GraphicPlacement]) -> crate::error::Result<()> {}
 
         /// Output text to screen. This method is used for all text output.
         fn text(&mut self, loc: Point, txt: &str) -> crate::error::Result<()>;
@@ -4269,6 +4296,71 @@ pub mod render {
         const VARIANTS: &'static [Variant] = _;
     }
 
+    /// Unique 24-bit Kitty image identifier (`1..=0x00FF_FFFF`), encoded in the
+    /// placeholder cell's 24-bit RGB foreground color.
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub struct GraphicId(_);
+
+    impl GraphicId {
+        /// Allocate a fresh non-zero 24-bit image identifier.
+        pub fn allocate() -> Self;
+
+        /// Return the raw numeric Kitty image identifier.
+        pub const fn get(self) -> u32;
+
+        /// Construct an identifier from a raw 24-bit value, returning `None` for
+        /// `0` or values exceeding 24 bits.
+        pub const fn new(raw: u32) -> Option<Self>;
+
+        /// Encode this identifier as the 24-bit RGB foreground color expected by
+        /// Kitty Unicode placeholder cells.
+        pub const fn rgb(self) -> Color;
+    }
+
+    /// One native Kitty virtual placement referenced by placeholder cells in a
+    /// [`super::TermBuf`].
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub struct GraphicPlacement {
+        /// Unique 24-bit Kitty image ID matching the placeholder cells' foreground.
+        pub id: GraphicId,
+        /// Monotonic revision bumped whenever the pixel buffer for `id` changes.
+        pub revision: u64,
+        /// Shared unassociated-alpha RGBA8 pixel bytes (`width * height * 4`).
+        pub rgba: Arc<Vec<u8>>,
+        /// Full image width in pixels.
+        pub width: u32,
+        /// Full image height in pixels.
+        pub height: u32,
+        /// Total virtual placement width in terminal columns (`c`).
+        pub cols: u32,
+        /// Total virtual placement height in terminal rows (`r`).
+        pub rows: u32,
+        /// Source crop X origin in pixels.
+        pub src_x: u32,
+        /// Source crop Y origin in pixels.
+        pub src_y: u32,
+        /// Source crop width in pixels (`0` selects the full remaining width).
+        pub src_width: u32,
+        /// Source crop height in pixels (`0` selects the full remaining height).
+        pub src_height: u32,
+    }
+
+    /// Native terminal graphics capabilities probed or configured for a session.
+    #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+    pub struct GraphicsCapabilities {
+        /// Whether the terminal supports Kitty Unicode placeholder graphics
+        /// (`U=1`).
+        pub kitty_placeholders: bool,
+        /// Terminal cell dimensions in device pixels `(width, height)`, when known.
+        pub cell_pixels: Option<(u16, u16)>,
+    }
+
+    impl GraphicsCapabilities {
+        /// Return the cell height-to-width ratio (`height / width`), defaulting to
+        /// `2.0` when exact cell pixel dimensions are unavailable.
+        pub fn cell_aspect(self) -> f32;
+    }
+
     /// Global motion settings.
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
     pub struct MotionSettings {
@@ -4327,6 +4419,10 @@ pub mod render {
         /// application set them.
         pub fn glyphs(&self) -> Glyphs;
 
+        /// Native terminal graphics capabilities probed or configured for this
+        /// session.
+        pub fn graphics(&self) -> GraphicsCapabilities;
+
         /// Push a style layer.
         pub fn push_layer(&mut self, name: &str);
 
@@ -4356,6 +4452,25 @@ pub mod render {
             style: ResolvedStyle,
             p: Point,
             grapheme: &str,
+        ) -> crate::error::Result<()>;
+
+        /// Paint a native Kitty Unicode placeholder image into `dest` (in widget
+        /// coordinates), clipped to this renderer's visible area.
+        ///
+        /// `tile_origin` gives the 0-based `(col, row)` inside `placement`'s
+        /// virtual cell grid corresponding to `dest.tl`. Every visible cell
+        /// receives `U+10EEEE` with its explicit `(row_diacritic, col_diacritic)`
+        /// pair so partial redraws, scrolling, and overlapping modals clip cleanly.
+        ///
+        /// `bg_style` provides the cell background behind transparent pixels and
+        /// letterbox margins. Active style effects apply to that background only,
+        /// leaving the 24-bit RGB foreground image ID intact.
+        pub fn put_image(
+            &mut self,
+            bg_style: &str,
+            dest: Rect,
+            tile_origin: Point,
+            placement: GraphicPlacement,
         ) -> crate::error::Result<()>;
 
         /// Write a single cell with a style whose paints are not resolved yet.
@@ -4505,6 +4620,9 @@ pub mod render {
         /// Get a cell by position.
         pub fn get(&self, p: Point) -> Option<&Cell>;
 
+        /// Return the native terminal graphics registered for this frame.
+        pub fn graphics(&self) -> &[GraphicPlacement];
+
         /// Construct a buffer filled with the given character and style.
         pub fn new(
             size: impl Into<Size>,
@@ -4532,6 +4650,9 @@ pub mod render {
             txt: &str,
         ) -> crate::error::Result<()>;
     }
+
+    /// Return the Kitty placeholder diacritic for a 0-based row or column index.
+    pub fn index_to_diacritic(index: u32) -> Option<char>;
 
     pub mod cursor {
         //! Soft cursors: roles, looks, and the declarations widgets make while they

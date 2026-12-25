@@ -3,6 +3,7 @@
 
 mod input;
 mod output;
+mod probe;
 mod session;
 
 use std::io::{self, Write};
@@ -151,6 +152,7 @@ fn handle_render_error(
 pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
     let mut be = CrosstermRender::default();
     let mut session = TerminalSession::new(Box::new(CrosstermControl::new()))?;
+    let mut graphics = probe::probe_terminal();
 
     let rx = cnpy
         .event_rx
@@ -160,6 +162,7 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
     let mut events = EventSource::new(cevent::EventStream::new(), rx);
     let size = translate_result(terminal::size())?;
     cnpy.set_screen_size(Size::new(size.0.into(), size.1.into()))?;
+    cnpy.set_graphics(graphics);
     cnpy.set_motion_live(true);
     cnpy.attach_terminal();
     if options.desktop {
@@ -176,9 +179,19 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
     // The first turn prepares the initial frame.
     let mut work = TurnInput::Prepare;
     loop {
+        if let TurnInput::Events(ref batch) = work
+            && batch.iter().any(|ev| matches!(ev, Event::Resize(_)))
+        {
+            let cell_pixels = probe::window_cell_pixels().or(graphics.cell_pixels);
+            if graphics.cell_pixels != cell_pixels {
+                graphics.cell_pixels = cell_pixels;
+                cnpy.set_graphics(graphics);
+            }
+        }
         let (rest, exit) = intercept_interrupt(&mut session, &mut cnpy, work, options)?;
         work = rest;
         if let Some(code) = exit {
+            drop(be.clear_graphics());
             if options.interrupt_dump {
                 // The exit stands although the report of the tree fails.
                 drop(stop_and_dump(
@@ -197,10 +210,12 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
             be.write_copy(&text).map_err(error::Error::TerminalIo)?;
         }
         if let Some(code) = outcome.exit_code {
+            drop(be.clear_graphics());
             return Ok(code);
         }
         if outcome.frame.is_some() || outcome.motion {
             cnpy.emit_frame(&mut be).map_err(|error| {
+                drop(be.clear_graphics());
                 handle_render_error(error, &cnpy.core, &mut session, &mut io::stderr())
             })?;
         }

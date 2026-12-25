@@ -39,6 +39,7 @@ use std::{
 };
 
 use canopy_mcp::ScreenSize;
+use pronk::graphics::{GraphicPlacement, GraphicsStats};
 use serde_json::Value;
 use tmcp::Client;
 
@@ -116,6 +117,10 @@ impl TermHost {
     /// Wait until the app exits, for as long as it runs.
     pub async fn exited(&self);
 
+    /// Return Kitty graphics storage and placement statistics once the
+    /// terminal has read the app's latest frame.
+    pub async fn graphics_stats(&mut self) -> anyhow::Result<GraphicsStats>;
+
     /// Send input in order, and wait until the app has taken all of it.
     ///
     /// Each entry is a key with optional modifiers, such as `i`, `enter`,
@@ -139,6 +144,10 @@ impl TermHost {
         ready: Duration,
         progress: impl FnMut(&str),
     ) -> anyhow::Result<Self>;
+
+    /// Return all visible Kitty graphic placements in z-order once the
+    /// terminal has read the app's latest frame.
+    pub async fn renderable_graphics(&mut self) -> anyhow::Result<Vec<GraphicPlacement>>;
 
     /// Return the visible screen, one string per row without trailing
     /// blanks, once the terminal has read the app's latest frame.

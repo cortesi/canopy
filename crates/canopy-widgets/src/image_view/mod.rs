@@ -7,7 +7,7 @@ use canopy::{
     error::{Error, Result},
     geom::{Point, Rect, Size},
     layout::{CanvasContext, Layout, RevealAlign, ScrollDirection, ScrollOp, View},
-    render::Render,
+    render::{GraphicId, GraphicPlacement, MAX_PLACEHOLDER_DIM, Render},
 };
 use canopy_mosaic::{
     Cell, RasterView, SymbolSet, Tier,
@@ -51,6 +51,9 @@ const PREVIEW_MAX_EDGE: u32 = 1024;
 /// Largest edge of a drawing read at full resolution, which has no pixels of
 /// its own.
 const DRAWING_MAX_EDGE: u32 = 4096;
+/// Maximum edge uploaded over Kitty graphics so full-resolution DSLR images
+/// stay well within typical terminal image storage quotas (<= 16 MiB RGBA8).
+const MAX_KITTY_EDGE: u32 = 2048;
 /// Matrix pixels across and down a cell.
 const MATRIX: usize = 8;
 
@@ -352,8 +355,18 @@ pub struct ImageView {
     target: Point,
     /// Whether the view takes focus, which its zoom and pan keys need.
     focusable: bool,
-    /// The view's own mosaic tier, or none to follow the terminal's glyphs.
+    /// The view's own mosaic tier, or none to follow the terminal's native
+    /// graphics or glyphs.
     tier: Option<Tier>,
+    /// Terminal cell height-to-width ratio observed during rendering.
+    cell_aspect: f32,
+    /// Unique 24-bit Kitty image ID owned by this widget instance.
+    graphic_id: GraphicId,
+    /// Monotonic revision bumped whenever the pixel buffer is replaced.
+    graphic_revision: u64,
+    /// Cached Kitty upload payload `(width, height, rgba)`, capped at
+    /// [`MAX_KITTY_EDGE`] per axis.
+    graphic_upload: Option<(u32, u32, Arc<Vec<u8>>)>,
     /// The cells of the last render.
     mosaic: Option<Mosaic>,
     /// Scratch raster in linear light, kept between renders.
@@ -383,13 +396,13 @@ impl ImageView {
         view_size.w as f32
     }
 
-    /// Convert the view height to display subpixels.
-    fn view_subpixel_height(view_size: Size) -> f32 {
-        view_size.h as f32 * 2.0
+    /// Convert the view height to display subpixels for a cell aspect ratio.
+    fn view_subpixel_height(view_size: Size, aspect: f32) -> f32 {
+        view_size.h as f32 * aspect
     }
 
     /// Compute a zoom value that fits the entire image inside the view.
-    fn fit_zoom(&self, view_size: Size) -> f32 {
+    fn fit_zoom_for(&self, view_size: Size, aspect: f32) -> f32 {
         let image_width = self.image_width_f32();
         let image_height = self.image_height_f32();
         if image_width == 0.0 || image_height == 0.0 || view_size.w == 0 || view_size.h == 0 {
@@ -397,17 +410,17 @@ impl ImageView {
         }
 
         let view_width = Self::view_subpixel_width(view_size);
-        let view_height = Self::view_subpixel_height(view_size);
+        let view_height = Self::view_subpixel_height(view_size, aspect);
         let zoom_width = view_width / image_width;
         let zoom_height = view_height / image_height;
 
         zoom_width.min(zoom_height).clamp(0.0, MAX_ZOOM)
     }
 
-    /// Determine the zoom value to use for the provided view.
-    fn effective_zoom(&self, view_size: Size) -> f32 {
+    /// Determine the zoom value to use for the provided view and cell aspect.
+    fn effective_zoom_for(&self, view_size: Size, aspect: f32) -> f32 {
         match self.zoom {
-            Zoom::Fit => self.fit_zoom(view_size),
+            Zoom::Fit => self.fit_zoom_for(view_size, aspect),
             Zoom::Manual(zoom) => zoom,
         }
     }
@@ -415,24 +428,25 @@ impl ImageView {
     /// Leave fit for a held zoom, starting from the zoom that fits `view`,
     /// and return the held zoom. Every manual operation starts here.
     fn take_manual(&mut self, view: Size) -> f32 {
-        let zoom = self.effective_zoom(view);
+        let zoom = self.effective_zoom_for(view, self.cell_aspect);
         self.zoom = Zoom::Manual(zoom);
         zoom
     }
 
-    /// Return the canvas of the image in a view of `view` cells: the cells of
-    /// the image at its zoom, and at least the view.
-    fn canvas_size(&self, view: Size) -> Size {
-        let zoom = self.effective_zoom(view);
+    /// Return the canvas of the image in a view of `view` cells for a given
+    /// cell height-to-width ratio: the cells of the image at its zoom, and at
+    /// least the view.
+    fn canvas_size_for(&self, view: Size, aspect: f32) -> Size {
+        let zoom = self.effective_zoom_for(view, aspect);
         let width = (self.image_width_f32() * zoom).ceil() as u32;
-        let height = ((self.image_height_f32() * zoom) / 2.0).ceil() as u32;
+        let height = ((self.image_height_f32() * zoom) / aspect).ceil() as u32;
         Size::new(width.max(view.w), height.max(view.h))
     }
 
     /// Return where the view stands, or where an earlier step moves it while
     /// layout has not applied the canvas of that step.
     fn position(&self, view: &View) -> Point {
-        if view.canvas == self.canvas_size(view.content_size()) {
+        if view.canvas == self.canvas_size_for(view.content_size(), self.cell_aspect) {
             view.scroll
         } else {
             self.target
@@ -445,7 +459,7 @@ impl ImageView {
     fn move_to(&mut self, ctx: &mut dyn Context, target: Point) {
         let view = ctx.view();
         let size = view.content_size();
-        let canvas = self.canvas_size(size);
+        let canvas = self.canvas_size_for(size, self.cell_aspect);
         self.target = Point {
             x: target.x.min(canvas.w - size.w),
             y: target.y.min(canvas.h - size.h),
@@ -460,27 +474,28 @@ impl ImageView {
 
     /// Zoom around the center of the current view.
     fn zoom_by(&mut self, view_size: Size, scroll: Point, factor: f32) -> Point {
+        let aspect = self.cell_aspect;
         let zoom_before = self.take_manual(view_size);
         let view_width = Self::view_subpixel_width(view_size);
-        let view_height = Self::view_subpixel_height(view_size);
+        let view_height = Self::view_subpixel_height(view_size, aspect);
         if view_width == 0.0 || view_height == 0.0 {
             return scroll;
         }
 
-        let (offset_x, offset_y) = self.center_offset(view_size, zoom_before);
+        let (offset_x, offset_y) = self.center_offset_for(view_size, zoom_before, aspect);
         let center_sub_x = scroll.x as f32 - offset_x + view_width / 2.0;
-        let center_sub_y = scroll.y as f32 * 2.0 - offset_y + view_height / 2.0;
+        let center_sub_y = scroll.y as f32 * aspect - offset_y + view_height / 2.0;
         let center_image_x = center_sub_x / zoom_before;
         let center_image_y = center_sub_y / zoom_before;
 
-        let min_zoom = MIN_ZOOM.min(self.fit_zoom(view_size));
+        let min_zoom = MIN_ZOOM.min(self.fit_zoom_for(view_size, aspect));
         let zoom = (zoom_before * factor).clamp(min_zoom, MAX_ZOOM);
         self.zoom = Zoom::Manual(zoom);
-        let (new_offset_x, new_offset_y) = self.center_offset(view_size, zoom);
+        let (new_offset_x, new_offset_y) = self.center_offset_for(view_size, zoom, aspect);
         let new_center_sub_x = center_image_x * zoom;
         let new_center_sub_y = center_image_y * zoom;
         let new_scroll_x = new_center_sub_x + new_offset_x - view_width / 2.0;
-        let new_scroll_y = (new_center_sub_y + new_offset_y - view_height / 2.0) / 2.0;
+        let new_scroll_y = (new_center_sub_y + new_offset_y - view_height / 2.0) / aspect;
         Point {
             x: new_scroll_x.max(0.0).round() as u32,
             y: new_scroll_y.max(0.0).round() as u32,
@@ -488,9 +503,9 @@ impl ImageView {
     }
 
     /// Compute the display subpixel offset to center the image in the view.
-    fn center_offset(&self, view_size: Size, zoom: f32) -> (f32, f32) {
+    fn center_offset_for(&self, view_size: Size, zoom: f32, aspect: f32) -> (f32, f32) {
         let view_width = Self::view_subpixel_width(view_size);
-        let view_height = Self::view_subpixel_height(view_size);
+        let view_height = Self::view_subpixel_height(view_size, aspect);
         let image_width = self.image_width_f32() * zoom;
         let image_height = self.image_height_f32() * zoom;
 
@@ -498,6 +513,162 @@ impl ImageView {
         let offset_y = (view_height - image_height).max(0.0) / 2.0;
 
         (offset_x, offset_y)
+    }
+
+    /// Compute a zoom value that fits the entire image inside the view using
+    /// the current cell aspect ratio.
+    #[cfg(test)]
+    fn fit_zoom(&self, view_size: Size) -> f32 {
+        self.fit_zoom_for(view_size, self.cell_aspect)
+    }
+
+    /// Determine the zoom value for the provided view using the current cell
+    /// aspect ratio.
+    #[cfg(test)]
+    fn effective_zoom(&self, view_size: Size) -> f32 {
+        self.effective_zoom_for(view_size, self.cell_aspect)
+    }
+
+    /// Return whether this view holds only the sentinel 1x1 transparent pixel
+    /// used by [`Self::empty`] and [`Self::clear`].
+    fn is_empty_sentinel(&self) -> bool {
+        self.image.width() == 1
+            && self.image.height() == 1
+            && self.image.as_raw().as_slice() == [0, 0, 0, 0]
+    }
+
+    /// Return or build the RGBA8 upload buffer for Kitty graphics, capping
+    /// oversized full-resolution images to [`MAX_KITTY_EDGE`] on the longest
+    /// edge so they stay within terminal storage quotas.
+    fn kitty_upload(&mut self) -> (u32, u32, Arc<Vec<u8>>) {
+        if let Some((width, height, ref rgba)) = self.graphic_upload {
+            return (width, height, Arc::clone(rgba));
+        }
+        let (img_w, img_h) = (self.image.width(), self.image.height());
+        let upload = if img_w > MAX_KITTY_EDGE || img_h > MAX_KITTY_EDGE {
+            let scaled = thumbnail(
+                DynamicImage::ImageRgba8((*self.image).clone()),
+                Size::new(MAX_KITTY_EDGE, MAX_KITTY_EDGE),
+            );
+            (scaled.width(), scaled.height(), Arc::new(scaled.into_raw()))
+        } else {
+            (img_w, img_h, Arc::new(self.image.as_raw().to_vec()))
+        };
+        self.graphic_upload = Some((upload.0, upload.1, Arc::clone(&upload.2)));
+        upload
+    }
+
+    /// Render the image natively using Kitty Unicode placeholders (`U=1`).
+    ///
+    /// Fit mode delegates aspect-preserving centering directly to the terminal
+    /// across the visible view box; manual zoom and pan compute a source crop
+    /// rectangle so pan/zoom never re-uploads pixel data.
+    fn render_kitty(
+        &mut self,
+        render: &mut Render,
+        view: Rect,
+        origin: Point,
+        offset: (f32, f32),
+        zoom: f32,
+        aspect: f32,
+    ) -> Result<()> {
+        let full_bounds = Rect::new(origin.x, origin.y, view.w, view.h);
+        if self.is_empty_sentinel() || zoom <= 0.0 || !zoom.is_finite() {
+            return render.fill("background", full_bounds, ' ');
+        }
+
+        let img_w = self.image.width();
+        let img_h = self.image.height();
+        if img_w == 0 || img_h == 0 {
+            return render.fill("background", full_bounds, ' ');
+        }
+
+        let (up_w, up_h, rgba) = self.kitty_upload();
+
+        if matches!(self.zoom, Zoom::Fit) {
+            let cols = view.w.min(MAX_PLACEHOLDER_DIM);
+            let rows = view.h.min(MAX_PLACEHOLDER_DIM);
+            if cols < view.w || rows < view.h {
+                render.fill("background", full_bounds, ' ')?;
+            }
+            let dest = Rect::new(origin.x, origin.y, cols, rows);
+            return render.put_image(
+                "background",
+                dest,
+                Point::ZERO,
+                GraphicPlacement {
+                    id: self.graphic_id,
+                    revision: self.graphic_revision,
+                    rgba,
+                    width: up_w,
+                    height: up_h,
+                    cols,
+                    rows,
+                    src_x: 0,
+                    src_y: 0,
+                    src_width: up_w,
+                    src_height: up_h,
+                },
+            );
+        }
+
+        render.fill("background", full_bounds, ' ')?;
+
+        let vx0 = view.tl.x as f32;
+        let vy0 = view.tl.y as f32 * aspect;
+        let ix0 = offset.0;
+        let iy0 = offset.1;
+        let ix1 = ix0 + img_w as f32 * zoom;
+        let iy1 = iy0 + img_h as f32 * zoom;
+
+        let cell_x0 = (ix0 - vx0).floor().max(0.0) as u32;
+        let cell_x1 = (ix1 - vx0).ceil().clamp(0.0, view.w as f32) as u32;
+        let cell_y0 = ((iy0 - vy0) / aspect).floor().max(0.0) as u32;
+        let cell_y1 = ((iy1 - vy0) / aspect).ceil().clamp(0.0, view.h as f32) as u32;
+        if cell_x1 <= cell_x0 || cell_y1 <= cell_y0 {
+            return Ok(());
+        }
+
+        let cols = (cell_x1 - cell_x0).min(MAX_PLACEHOLDER_DIM);
+        let rows = (cell_y1 - cell_y0).min(MAX_PLACEHOLDER_DIM);
+        let scale_x = up_w as f32 / img_w as f32;
+        let scale_y = up_h as f32 / img_h as f32;
+        let sx0 = (((vx0 + cell_x0 as f32 - ix0) / zoom) * scale_x).clamp(0.0, up_w as f32);
+        let sx1 =
+            (((vx0 + (cell_x0 + cols) as f32 - ix0) / zoom) * scale_x).clamp(0.0, up_w as f32);
+        let sy0 =
+            (((vy0 + cell_y0 as f32 * aspect - iy0) / zoom) * scale_y).clamp(0.0, up_h as f32);
+        let sy1 = (((vy0 + (cell_y0 + rows) as f32 * aspect - iy0) / zoom) * scale_y)
+            .clamp(0.0, up_h as f32);
+
+        let src_x = (sx0.floor() as u32).min(up_w.saturating_sub(1));
+        let src_y = (sy0.floor() as u32).min(up_h.saturating_sub(1));
+        let src_width = (sx1.ceil() as u32)
+            .saturating_sub(src_x)
+            .clamp(1, up_w - src_x);
+        let src_height = (sy1.ceil() as u32)
+            .saturating_sub(src_y)
+            .clamp(1, up_h - src_y);
+
+        let dest = Rect::new(origin.x + cell_x0, origin.y + cell_y0, cols, rows);
+        render.put_image(
+            "background",
+            dest,
+            Point::ZERO,
+            GraphicPlacement {
+                id: self.graphic_id,
+                revision: self.graphic_revision,
+                rgba,
+                width: up_w,
+                height: up_h,
+                cols,
+                rows,
+                src_x,
+                src_y,
+                src_width,
+                src_height,
+            },
+        )
     }
 
     /// Match the visible cells, unless the last render matched the same
@@ -606,6 +777,10 @@ impl ImageView {
             target: Point::ZERO,
             focusable: true,
             tier: None,
+            cell_aspect: 2.0,
+            graphic_id: GraphicId::allocate(),
+            graphic_revision: 1,
+            graphic_upload: None,
             mosaic: None,
             linear: LinearRaster::new(),
             opaque: Vec::new(),
@@ -693,13 +868,22 @@ impl ImageView {
         self.replace(Arc::new(RgbaImage::new(1, 1)));
     }
 
-    /// Show `image` from an auto-fitted state, keeping the focus setting
-    /// and the tier.
+    /// Show `image` from an auto-fitted state, keeping the focus setting,
+    /// tier, and Kitty graphic ID (bumping its revision for in-place upload).
     fn replace(&mut self, image: Arc<RgbaImage>) {
-        let (focusable, tier) = (self.focusable, self.tier);
+        let (focusable, tier, cell_aspect, graphic_id, graphic_revision) = (
+            self.focusable,
+            self.tier,
+            self.cell_aspect,
+            self.graphic_id,
+            self.graphic_revision.wrapping_add(1),
+        );
         *self = Self::shared(image);
         self.focusable = focusable;
         self.tier = tier;
+        self.cell_aspect = cell_aspect;
+        self.graphic_id = graphic_id;
+        self.graphic_revision = graphic_revision;
     }
 
     /// Show the image at `path`, returning the view to its auto-fitted state.
@@ -780,8 +964,8 @@ impl Widget for ImageView {
         Layout::fill()
     }
 
-    fn canvas(&self, view: Size, _ctx: &CanvasContext) -> Size {
-        self.canvas_size(view)
+    fn canvas(&self, view: Size, ctx: &CanvasContext) -> Size {
+        self.canvas_size_for(view, ctx.graphics().cell_aspect())
     }
 
     /// Render the current image view into the terminal buffer.
@@ -792,10 +976,25 @@ impl Widget for ImageView {
             return Ok(());
         }
 
+        let graphics = render.graphics();
+        let aspect = graphics.cell_aspect();
+        self.cell_aspect = aspect;
         let view_size = view.content_size();
-        let zoom = self.effective_zoom(view_size);
-        let offset = self.center_offset(view_size, zoom);
-        self.render_cells(render, view_rect, view.content_origin(), offset, zoom)
+        let zoom = self.effective_zoom_for(view_size, aspect);
+        let offset = self.center_offset_for(view_size, zoom, aspect);
+
+        if graphics.kitty_placeholders && self.tier.is_none() {
+            self.render_kitty(
+                render,
+                view_rect,
+                view.content_origin(),
+                offset,
+                zoom,
+                aspect,
+            )
+        } else {
+            self.render_cells(render, view_rect, view.content_origin(), offset, zoom)
+        }
     }
 
     /// Accept focus so key bindings apply to this widget, unless the view
@@ -1595,6 +1794,99 @@ mod tests {
             .apply();
         harness.render()?;
         assert_eq!(matches(&mut harness), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn kitty_graphics_mode_renders_placeholders_zooms_without_reupload_and_preserves_id_under_effects()
+    -> Result<()> {
+        use canopy::render::{GraphicsCapabilities, PLACEHOLDER_CHAR};
+
+        let img = RgbaImage::from_pixel(64, 64, Rgba([220, 40, 80, 255]));
+        let mut canopy = app(
+            ImageView::new(&img),
+            Color::Black,
+            vec![("dim", effects::brightness(0.5))],
+        )?;
+        canopy.set_graphics(GraphicsCapabilities {
+            kitty_placeholders: true,
+            cell_pixels: Some((8, 16)),
+        });
+        let mut harness = Harness::from_canopy(canopy, Size::new(16, 8))?;
+        harness.render()?;
+
+        // In Kitty mode, no block mosaic matching runs, one GraphicPlacement
+        // is registered, and placeholder cells carry the exact un-dimmed ID.
+        assert_eq!(matches(&mut harness), 0);
+        let placements = harness.buf().graphics().to_vec();
+        assert_eq!(placements.len(), 1);
+        let initial = &placements[0];
+        assert_eq!((initial.width, initial.height), (64, 64));
+        assert_eq!((initial.cols, initial.rows), (16, 8));
+        assert_eq!(
+            (
+                initial.src_x,
+                initial.src_y,
+                initial.src_width,
+                initial.src_height
+            ),
+            (0, 0, 64, 64)
+        );
+        let cell = harness.buf().get(Point::ZERO).expect("top-left cell");
+        assert_eq!(cell.ch, PLACEHOLDER_CHAR);
+        assert_eq!(
+            cell.style.fg,
+            initial.id.rgb(),
+            "style effects must never alter placeholder foreground image ID"
+        );
+
+        // Zoom in and pan: GraphicId and revision stay identical (zero pixel
+        // re-upload), while the source crop narrows and shifts.
+        harness.with_unique::<ImageView, _>(|view, ctx| {
+            view.zoom(ctx, ZoomDirection::In)?;
+            view.zoom(ctx, ZoomDirection::In)?;
+            view.zoom(ctx, ZoomDirection::In)?;
+            view.pan(ctx, ScrollDirection::Right)
+        })?;
+        harness.render()?;
+        let zoomed = harness.buf().graphics()[0].clone();
+        assert_eq!(zoomed.id, initial.id);
+        assert_eq!(zoomed.revision, initial.revision);
+        assert!(
+            zoomed.src_width < 64 && zoomed.src_height < 64,
+            "zoomed crop should narrow: {zoomed:?}"
+        );
+
+        // Replacing the image keeps the same GraphicId and bumps revision.
+        let replacement = RgbaImage::from_pixel(32, 32, Rgba([10, 200, 20, 255]));
+        harness.with_unique::<ImageView, _>(|view, _| {
+            view.set_image(&replacement);
+            Ok(())
+        })?;
+        harness.render()?;
+        let replaced = harness.buf().graphics()[0].clone();
+        assert_eq!(replaced.id, initial.id);
+        assert!(replaced.revision > initial.revision);
+        assert_eq!((replaced.width, replaced.height), (32, 32));
+
+        // Explicit mosaic tier overrides native Kitty rendering so users can
+        // compare renderers.
+        harness.with_unique::<ImageView, _>(|view, _| {
+            view.set_tier(Some(Tier::Halves));
+            Ok(())
+        })?;
+        harness.render()?;
+        assert!(harness.buf().graphics().is_empty());
+        assert_eq!(matches(&mut harness), 1);
+
+        // Empty sentinel image registers zero placements in Kitty mode.
+        harness.with_unique::<ImageView, _>(|view, _| {
+            view.set_tier(None);
+            view.clear();
+            Ok(())
+        })?;
+        harness.render()?;
+        assert!(harness.buf().graphics().is_empty());
         Ok(())
     }
 }

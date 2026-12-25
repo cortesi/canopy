@@ -189,6 +189,7 @@ impl Canopy {
         let mut rndr = Render::new(&self.style, styl, dest_buf, local_clip, screen_origin)
             .with_effects(effect_slice)
             .with_glyphs(self.core.glyphs)
+            .with_graphics(self.core.graphics)
             .with_frame(frame);
 
         let result = self.core.with_widget_render(node_id, |widget, core| {
@@ -471,6 +472,7 @@ impl Canopy {
         }
         let previous = self.frame.emitted_buf.take();
         be.reset()?;
+        be.sync_graphics(next.graphics())?;
         if let Some(previous) = &previous {
             next.write_diff(previous, be)?;
         } else {

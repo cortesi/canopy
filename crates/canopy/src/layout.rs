@@ -5,7 +5,7 @@ use std::result::Result;
 use thiserror::Error;
 
 use crate::{
-    core::render::Glyphs,
+    core::render::{Glyphs, GraphicsCapabilities},
     geom::{Rect, Size},
 };
 pub use crate::{
@@ -717,13 +717,26 @@ pub struct CanvasContext<'a> {
     children: &'a [CanvasChild],
     /// The block mosaic characters that the terminal draws well.
     glyphs: Glyphs,
+    /// Native terminal graphics capabilities for the active session.
+    graphics: GraphicsCapabilities,
 }
 
 impl<'a> CanvasContext<'a> {
     /// Construct a canvas context from a child slice and the terminal's
     /// glyphs.
     pub fn new(children: &'a [CanvasChild], glyphs: Glyphs) -> Self {
-        Self { children, glyphs }
+        Self {
+            children,
+            glyphs,
+            graphics: GraphicsCapabilities::default(),
+        }
+    }
+
+    /// Attach native terminal graphics capabilities to this canvas context.
+    #[must_use]
+    pub fn with_graphics(mut self, graphics: GraphicsCapabilities) -> Self {
+        self.graphics = graphics;
+        self
     }
 
     /// Child layout results in this node's content coordinate space.
@@ -737,6 +750,12 @@ impl<'a> CanvasContext<'a> {
     /// what it renders.
     pub fn glyphs(&self) -> Glyphs {
         self.glyphs
+    }
+
+    /// Native terminal graphics capabilities probed or configured for this
+    /// session.
+    pub fn graphics(&self) -> GraphicsCapabilities {
+        self.graphics
     }
 
     /// Extent of children outer rects.

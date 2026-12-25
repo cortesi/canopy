@@ -1344,3 +1344,104 @@ fn the_end_caret_of_a_stream_follows_an_open_fence_and_a_receiving_table() {
         .expect("a receiving trailing table is literal source");
     assert!(row_text(&table, end.y).contains('y'));
 }
+
+#[test]
+fn markdown_images_paint_kitty_placeholders_with_scroll_clipping() {
+    use canopy::{
+        CanopyBuilder, ViewContext, Widget,
+        error::Result as CanopyResult,
+        layout::Layout,
+        render::{GraphicsCapabilities, PLACEHOLDER_CHAR, Render, index_to_diacritic},
+        testing::harness::Harness,
+    };
+    use canopy_widgets::image::{Rgba, RgbaImage};
+
+    struct DocView {
+        presentation: PresentationSnapshot,
+        overlays: PaintOverlays,
+        scroll_y: u32,
+    }
+
+    impl Widget for DocView {
+        fn layout(&self) -> Layout {
+            Layout::fill()
+        }
+
+        fn render(&mut self, render: &mut Render<'_>, ctx: &dyn ViewContext) -> CanopyResult<()> {
+            let size = ctx.view().content_size();
+            let _ = self.presentation.paint(
+                render,
+                Rect::new(0, self.scroll_y, size.w, size.h),
+                &self.overlays,
+            )?;
+            Ok(())
+        }
+    }
+
+    let supplied = Supplied {
+        embeds: HashMap::from([(
+            "pic.png".to_owned(),
+            EmbedInfo::Size {
+                width: 40,
+                height: 20,
+            },
+        )]),
+        ..Supplied::default()
+    };
+    let presentation = PresentationSnapshot::prepare(
+        document("![alt](pic.png)\n"),
+        GeometryKey {
+            width: 30,
+            ..Default::default()
+        },
+        None,
+        &supplied,
+    );
+    let Extra::Image(placement) = &presentation.blocks[0].extra else {
+        panic!("expected image block");
+    };
+    assert!(placement.size.h >= 4, "image should span multiple rows");
+    let image_x = placement.x;
+    let image_start_y = placement.start;
+
+    let mut overlays = PaintOverlays::default();
+    overlays.images.insert(
+        "pic.png".to_owned(),
+        Arc::new(RgbaImage::from_pixel(40, 20, Rgba([10, 180, 240, 255]))),
+    );
+
+    let mut canopy = CanopyBuilder::new().build().expect("canopy");
+    canopy
+        .replace_root(DocView {
+            presentation,
+            overlays,
+            scroll_y: image_start_y + 2,
+        })
+        .expect("replace root");
+    canopy.set_graphics(GraphicsCapabilities {
+        kitty_placeholders: true,
+        cell_pixels: Some((8, 16)),
+    });
+    let mut harness = Harness::from_canopy(canopy, Size::new(30, 6)).expect("harness");
+    harness.render().expect("render");
+
+    let graphics = harness.buf().graphics();
+    assert_eq!(graphics.len(), 1);
+    let g = &graphics[0];
+    assert_eq!((g.width, g.height), (40, 20));
+    // Row 0 of the scrolled viewport must show tile row 2 of the image
+    // (`scroll_y = image_start_y + 2`), carrying diacritic index 2 for the row!
+    let top_cell = harness
+        .buf()
+        .get(Point { x: image_x, y: 0 })
+        .expect("top-left cell of scrolled image");
+    assert_eq!(top_cell.ch, PLACEHOLDER_CHAR);
+    let expected_suffix: String = [
+        index_to_diacritic(2).expect("row 2 diacritic"),
+        index_to_diacritic(0).expect("col 0 diacritic"),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(top_cell.suffix, expected_suffix);
+    assert_eq!(top_cell.style.fg, g.id.rgb());
+}

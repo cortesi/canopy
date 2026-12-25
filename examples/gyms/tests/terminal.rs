@@ -5,6 +5,8 @@
 
 #[cfg(test)]
 mod tests {
+    use std::{env, fs, process};
+
     use anyhow::{Context, Result};
     use canopy_mcp::ScreenSize;
     use canopy_term::{TermCommand, TermHost};
@@ -253,5 +255,91 @@ mod tests {
             "tab steps to the next object"
         );
         app.stop().await
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn kitty_graphics_renders_zooms_toggles_and_clears_in_a_real_terminal() -> Result<()> {
+        let dir = env::temp_dir().join(format!("canopy-kitty-test-{}", process::id()));
+        fs::create_dir_all(&dir)?;
+        let svg_path = dir.join("swatch.svg");
+        fs::write(
+            &svg_path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="#ff2040"/></svg>"##,
+        )?;
+
+        let command = TermCommand::new(env!("CARGO_BIN_EXE_gyms")).args([
+            "--mcp={socket}",
+            "imgview",
+            svg_path.to_str().context("utf8 temp path")?,
+        ]);
+        let mut app = TermHost::start(
+            command,
+            ScreenSize {
+                width: 60,
+                height: 16,
+            },
+        )
+        .await?;
+
+        // 1. Live Kitty capability probe succeeded and rendered a native U=1
+        //    placeholder placement into pronk.
+        let stats = app.graphics_stats().await?;
+        assert_eq!(stats.image_count, 1, "expected 1 uploaded Kitty image");
+        assert_eq!(
+            stats.virtual_placements, 1,
+            "expected 1 virtual U=1 placement"
+        );
+        let placements = app.renderable_graphics().await?;
+        assert_eq!(placements.len(), 1);
+        let initial = &placements[0];
+        assert!(initial.is_placeholder);
+        assert_eq!((initial.image.width, initial.image.height), (80, 40));
+        // Row 0 is the gym label bar; the image sits below it.
+        assert_eq!(initial.start_line, 1);
+        // Verify decoded pixel color (#ff2040).
+        assert_eq!(&initial.image.rgba[0..4], &[0xff, 0x20, 0x40, 0xff]);
+
+        // 2. Zooming in via real keystrokes updates the virtual placement crop
+        //    WITHOUT re-uploading the image (generation stays identical!).
+        app.keys(&["i", "i", "i", "l"]).await?;
+        let zoomed = app.renderable_graphics().await?;
+        assert_eq!(zoomed.len(), 1);
+        assert_eq!(zoomed[0].image_id, initial.image_id);
+        assert_eq!(
+            zoomed[0].generation, initial.generation,
+            "zoom/pan must update placement without re-uploading pixels"
+        );
+        assert!(
+            zoomed[0].src_width < 80 && zoomed[0].src_height < 40,
+            "zoomed crop should narrow: {:?}",
+            (zoomed[0].src_width, zoomed[0].src_height)
+        );
+
+        // 3. Toggling to the glyph chart hides ImageView and GCs the image in
+        //    pronk; toggling back re-uploads and renders it cleanly.
+        app.keys(&["c"]).await?;
+        assert_eq!(
+            app.graphics_stats().await?.image_count,
+            0,
+            "hiding ImageView must GC the uploaded Kitty image"
+        );
+        app.keys(&["c"]).await?;
+        assert_eq!(
+            app.graphics_stats().await?.image_count,
+            1,
+            "showing ImageView again must restore the Kitty image"
+        );
+
+        // 4. Cycling to an explicit mosaic tier overrides native Kitty output.
+        app.keys(&["t"]).await?;
+        assert_eq!(
+            app.graphics_stats().await?.image_count,
+            0,
+            "explicit mosaic tier must clear native Kitty image"
+        );
+
+        let result = app.stop().await;
+        drop(fs::remove_dir_all(&dir));
+        result
     }
 }
