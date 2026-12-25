@@ -6,12 +6,15 @@
 use std::hint::black_box;
 
 use canopy::{
-    geom::{Rect, Size},
-    render::TermBuf,
+    CanopyBuilder,
+    error::Result as CanopyResult,
+    geom::{Point, Rect, Size},
+    layout::{LayoutOverride, ScrollDirection},
+    render::{GraphicsCapabilities, RenderBackend, TermBuf},
     style::{AttrSet, Color, ResolvedStyle},
     testing::harness::Harness,
 };
-use canopy_widgets::{DecodedImage, ImageView, mosaic::Tier};
+use canopy_widgets::{DecodedImage, ImageView, ZoomDirection, mosaic::Tier};
 use criterion::{Criterion, criterion_group, criterion_main};
 use image::{Rgba, RgbaImage};
 
@@ -108,9 +111,144 @@ fn bench(c: &mut Criterion) {
     });
 }
 
+/// Minimal backend that counts cell text emissions during `TermBuf::emit_diff`.
+#[derive(Default)]
+struct DiffCounter {
+    /// Total UTF-8 bytes emitted via `text`.
+    cell_writes: usize,
+}
+
+impl RenderBackend for DiffCounter {
+    fn style(&mut self, _style: &ResolvedStyle) -> CanopyResult<()> {
+        Ok(())
+    }
+
+    fn text(&mut self, _loc: Point, text: &str) -> CanopyResult<()> {
+        self.cell_writes += text.len();
+        Ok(())
+    }
+
+    fn flush(&mut self) -> CanopyResult<()> {
+        Ok(())
+    }
+}
+
+/// Build a Kitty-enabled harness with a zoomed 1024×683 image on a 200×60
+/// screen using Retina-style 18×38 pixel cells.
+fn kitty_harness(zoom_steps: usize) -> Harness {
+    let mut canopy = CanopyBuilder::new().build().expect("canopy");
+    canopy
+        .style_mut()
+        .rules()
+        .bg("background", Color::Black)
+        .apply();
+    canopy
+        .with_root_context(|ctx| {
+            ctx.set_layout_override(ctx.node_id(), LayoutOverride::fill())?;
+            let _ = ctx.add_child(ctx.node_id(), ImageView::new(&image()))?;
+            Ok(())
+        })
+        .expect("mount image view");
+    canopy.set_graphics(GraphicsCapabilities {
+        kitty_placeholders: true,
+        cell_pixels: Some((18, 38)),
+    });
+    let mut harness = Harness::from_canopy(canopy, Size::new(COLS, ROWS)).expect("harness");
+    harness.render().expect("initial render");
+    harness
+        .with_unique(|view: &mut ImageView, ctx| {
+            for _ in 0..zoom_steps {
+                view.zoom(ctx, ZoomDirection::In)?;
+            }
+            Ok(())
+        })
+        .expect("zoom");
+    harness.render().expect("zoomed render");
+    harness
+}
+
+/// Benchmark Kitty native image panning and zooming, enforcing crop-size
+/// invariance, zero pixel re-uploads, and zero cell diffs during panning.
+fn bench_kitty(c: &mut Criterion) {
+    let mut pan = kitty_harness(5);
+    let baseline = pan.buf().graphics()[0].clone();
+    let mut prev_buf = pan.buf().clone();
+    let mut step = 0usize;
+    let mut diff_counter = DiffCounter::default();
+    c.bench_function("image_view_kitty_pan", |b| {
+        b.iter(|| {
+            let dir = if (step / 20).is_multiple_of(2) {
+                ScrollDirection::Right
+            } else {
+                ScrollDirection::Left
+            };
+            step = step.wrapping_add(1);
+            pan.with_unique(|view: &mut ImageView, ctx| view.pan(ctx, dir))
+                .expect("pan");
+            pan.render().expect("render");
+            let cur_buf = pan.buf();
+            let placement = &cur_buf.graphics()[0];
+            assert_eq!(
+                (
+                    placement.id,
+                    placement.revision,
+                    placement.cols,
+                    placement.rows,
+                    placement.src_width,
+                    placement.src_height,
+                    placement.src_y,
+                ),
+                (
+                    baseline.id,
+                    baseline.revision,
+                    baseline.cols,
+                    baseline.rows,
+                    baseline.src_width,
+                    baseline.src_height,
+                    baseline.src_y,
+                ),
+                "Kitty horizontal pan must keep placement grid and crop size invariant"
+            );
+            cur_buf
+                .emit_diff(&prev_buf, &mut diff_counter)
+                .expect("diff");
+            assert_eq!(
+                diff_counter.cell_writes, 0,
+                "Kitty pan must emit zero placeholder cell diffs"
+            );
+            prev_buf = cur_buf.clone();
+            black_box(placement.src_x)
+        });
+    });
+
+    let mut zoom = kitty_harness(4);
+    let zoom_baseline = zoom.buf().graphics()[0].clone();
+    let mut zoom_in = true;
+    c.bench_function("image_view_kitty_zoom", |b| {
+        b.iter(|| {
+            let dir = if zoom_in {
+                ZoomDirection::In
+            } else {
+                ZoomDirection::Out
+            };
+            zoom_in = !zoom_in;
+            zoom.with_unique(|view: &mut ImageView, ctx| view.zoom(ctx, dir))
+                .expect("zoom");
+            zoom.render().expect("render");
+            let placement = &zoom.buf().graphics()[0];
+            assert_eq!(placement.id, zoom_baseline.id);
+            assert_eq!(
+                placement.revision, zoom_baseline.revision,
+                "Kitty zoom must never re-upload pixel data"
+            );
+            black_box((placement.src_width, placement.src_height))
+        });
+    });
+}
+
 criterion_group! {
     name = benches;
     config = Criterion::default().sample_size(10);
-    targets = bench, bench_preview
+    targets = bench, bench_kitty, bench_preview
 }
 criterion_main!(benches);
