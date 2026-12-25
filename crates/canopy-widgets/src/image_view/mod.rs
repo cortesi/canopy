@@ -612,43 +612,16 @@ impl ImageView {
             );
         }
 
-        render.fill("background", full_bounds, ' ')?;
-
-        let vx0 = view.tl.x as f32;
-        let vy0 = view.tl.y as f32 * aspect;
-        let ix0 = offset.0;
-        let iy0 = offset.1;
-        let ix1 = ix0 + img_w as f32 * zoom;
-        let iy1 = iy0 + img_h as f32 * zoom;
-
-        let cell_x0 = (ix0 - vx0).floor().max(0.0) as u32;
-        let cell_x1 = (ix1 - vx0).ceil().clamp(0.0, view.w as f32) as u32;
-        let cell_y0 = ((iy0 - vy0) / aspect).floor().max(0.0) as u32;
-        let cell_y1 = ((iy1 - vy0) / aspect).ceil().clamp(0.0, view.h as f32) as u32;
-        if cell_x1 <= cell_x0 || cell_y1 <= cell_y0 {
-            return Ok(());
+        let (cell_x0, cols, src_x, src_width) =
+            kitty_axis_crop(view.w, view.tl.x, offset.0, img_w, up_w, zoom, 1.0);
+        let (cell_y0, rows, src_y, src_height) =
+            kitty_axis_crop(view.h, view.tl.y, offset.1, img_h, up_h, zoom, aspect);
+        if cols == 0 || rows == 0 {
+            return render.fill("background", full_bounds, ' ');
         }
-
-        let cols = (cell_x1 - cell_x0).min(MAX_PLACEHOLDER_DIM);
-        let rows = (cell_y1 - cell_y0).min(MAX_PLACEHOLDER_DIM);
-        let scale_x = up_w as f32 / img_w as f32;
-        let scale_y = up_h as f32 / img_h as f32;
-        let sx0 = (((vx0 + cell_x0 as f32 - ix0) / zoom) * scale_x).clamp(0.0, up_w as f32);
-        let sx1 =
-            (((vx0 + (cell_x0 + cols) as f32 - ix0) / zoom) * scale_x).clamp(0.0, up_w as f32);
-        let sy0 =
-            (((vy0 + cell_y0 as f32 * aspect - iy0) / zoom) * scale_y).clamp(0.0, up_h as f32);
-        let sy1 = (((vy0 + (cell_y0 + rows) as f32 * aspect - iy0) / zoom) * scale_y)
-            .clamp(0.0, up_h as f32);
-
-        let src_x = (sx0.floor() as u32).min(up_w.saturating_sub(1));
-        let src_y = (sy0.floor() as u32).min(up_h.saturating_sub(1));
-        let src_width = (sx1.ceil() as u32)
-            .saturating_sub(src_x)
-            .clamp(1, up_w - src_x);
-        let src_height = (sy1.ceil() as u32)
-            .saturating_sub(src_y)
-            .clamp(1, up_h - src_y);
+        if cell_x0 > 0 || cell_y0 > 0 || cols < view.w || rows < view.h {
+            render.fill("background", full_bounds, ' ')?;
+        }
 
         let dest = Rect::new(origin.x + cell_x0, origin.y + cell_y0, cols, rows);
         render.put_image(
@@ -955,6 +928,47 @@ impl ImageView {
     pub fn cycle_tier(&mut self, _ctx: &mut dyn Context) -> Result<()> {
         self.tier = cycle(self.tier);
         Ok(())
+    }
+}
+
+/// Compute one axis of a Kitty `U=1` placement: `(cell_start, cell_count,
+/// src_origin, src_extent)`.
+///
+/// When the zoomed image overflows the viewport along this axis, `src_extent`
+/// depends only on `(cell_count, zoom, cell_sub)` rather than independent
+/// `ceil(end) - floor(start)` rounding. That keeps crop dimensions strictly
+/// constant across every pan step so terminals never wobble the aspect-fitted
+/// zoom scale or drop edge columns while scrolling.
+fn kitty_axis_crop(
+    view_cells: u32,
+    scroll_cells: u32,
+    offset_sub: f32,
+    img_px: u32,
+    up_px: u32,
+    zoom: f32,
+    cell_sub: f32,
+) -> (u32, u32, u32, u32) {
+    let view_sub = view_cells as f32 * cell_sub;
+    let img_sub = img_px as f32 * zoom;
+    if img_sub >= view_sub {
+        let cells = view_cells.min(MAX_PLACEHOLDER_DIM);
+        let scale = up_px as f32 / img_px as f32;
+        let crop_px = ((cells as f32 * cell_sub / zoom) * scale)
+            .round()
+            .clamp(1.0, up_px as f32) as u32;
+        let max_src = up_px - crop_px;
+        let scroll_sub = scroll_cells as f32 * cell_sub;
+        let src_origin = ((scroll_sub / zoom) * scale)
+            .round()
+            .clamp(0.0, max_src as f32) as u32;
+        (0, cells, src_origin, crop_px)
+    } else {
+        let cell_start = (offset_sub / cell_sub).floor().max(0.0) as u32;
+        let cell_end = ((offset_sub + img_sub) / cell_sub)
+            .ceil()
+            .clamp(0.0, view_cells as f32) as u32;
+        let cells = cell_end.saturating_sub(cell_start).min(MAX_PLACEHOLDER_DIM);
+        (cell_start, cells, 0, up_px)
     }
 }
 
@@ -1887,6 +1901,116 @@ mod tests {
         })?;
         harness.render()?;
         assert!(harness.buf().graphics().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn kitty_panning_keeps_crop_dimensions_and_grid_constant_across_all_steps() -> Result<()> {
+        use canopy::render::GraphicsCapabilities;
+
+        // Test both landscape (overflowing X while fitting Y, and overflowing
+        // both axes at high zoom where 1 col < 1 src px) and portrait images
+        // with a realistic non-2.0 Retina cell aspect ratio (18x38).
+        for (img_w, img_h, zooms) in [
+            (1024u32, 682u32, &[1usize, 5, 13][..]),
+            (400u32, 600u32, &[2usize, 8][..]),
+        ] {
+            for &zoom_steps in zooms {
+                let img = RgbaImage::from_pixel(img_w, img_h, Rgba([120, 180, 220, 255]));
+                let mut canopy = app(ImageView::new(&img), Color::Black, vec![])?;
+                canopy.set_graphics(GraphicsCapabilities {
+                    kitty_placeholders: true,
+                    cell_pixels: Some((18, 38)),
+                });
+                let mut harness = Harness::from_canopy(canopy, Size::new(40, 20))?;
+                harness.render()?;
+
+                harness.with_unique::<ImageView, _>(|view, ctx| {
+                    for _ in 0..zoom_steps {
+                        view.zoom(ctx, ZoomDirection::In)?;
+                    }
+                    Ok(())
+                })?;
+                harness.render()?;
+
+                let baseline = harness.buf().graphics()[0].clone();
+                let mut prev_x = baseline.src_x;
+                for step in 0..30 {
+                    harness.with_unique::<ImageView, _>(|view, ctx| {
+                        view.pan(ctx, ScrollDirection::Right)
+                    })?;
+                    harness.render()?;
+                    let current = &harness.buf().graphics()[0];
+                    assert_eq!(
+                        (
+                            current.id,
+                            current.revision,
+                            current.cols,
+                            current.rows,
+                            current.src_width,
+                            current.src_height,
+                            current.src_y,
+                        ),
+                        (
+                            baseline.id,
+                            baseline.revision,
+                            baseline.cols,
+                            baseline.rows,
+                            baseline.src_width,
+                            baseline.src_height,
+                            baseline.src_y,
+                        ),
+                        "horizontal pan step {step} wobbled crop/grid for {img_w}x{img_h} @ {zoom_steps}x"
+                    );
+                    assert!(
+                        current.src_x >= prev_x,
+                        "src_x must be monotonic right: prev={prev_x}, cur={}",
+                        current.src_x
+                    );
+                    assert!(current.src_x + current.src_width <= current.width);
+                    prev_x = current.src_x;
+                }
+
+                // Pan vertically and confirm crop dimensions stay invariant.
+                let v_baseline = harness.buf().graphics()[0].clone();
+                let mut prev_y = v_baseline.src_y;
+                for step in 0..15 {
+                    harness.with_unique::<ImageView, _>(|view, ctx| {
+                        view.pan(ctx, ScrollDirection::Down)
+                    })?;
+                    harness.render()?;
+                    let current = &harness.buf().graphics()[0];
+                    assert_eq!(
+                        (
+                            current.id,
+                            current.revision,
+                            current.cols,
+                            current.rows,
+                            current.src_width,
+                            current.src_height,
+                            current.src_x,
+                        ),
+                        (
+                            v_baseline.id,
+                            v_baseline.revision,
+                            v_baseline.cols,
+                            v_baseline.rows,
+                            v_baseline.src_width,
+                            v_baseline.src_height,
+                            v_baseline.src_x,
+                        ),
+                        "vertical pan step {step} wobbled crop/grid for {img_w}x{img_h} @ {zoom_steps}x"
+                    );
+                    assert!(
+                        current.src_y >= prev_y,
+                        "src_y must be monotonic down: prev={prev_y}, cur={}",
+                        current.src_y
+                    );
+                    assert!(current.src_y + current.src_height <= current.height);
+                    prev_y = current.src_y;
+                }
+            }
+        }
         Ok(())
     }
 }

@@ -21,6 +21,13 @@ use crate::{
 
 /// Maximum base64 bytes emitted per Kitty graphics APC chunk.
 const KITTY_CHUNK_BYTES: usize = 4096;
+/// Begin Synchronized Output (DEC private mode 2026).
+const SYNC_BEGIN: &[u8] = b"\x1b[?2026h";
+/// End Synchronized Output (DEC private mode 2026).
+const SYNC_END: &[u8] = b"\x1b[?2026l";
+/// Maximum frame payload assembled on the stack for a single synchronized
+/// write.
+const SYNC_STACK_LIMIT: usize = 4096;
 
 /// Metadata of a Kitty image currently held in the remote terminal's memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,6 +165,17 @@ impl CrosstermRender {
     /// frame re-transmits cleanly.
     fn flush(&mut self) -> io::Result<()> {
         let result = flush_frame(&mut self.fp.lock(), &mut self.pending);
+        if result.is_err() {
+            self.uploaded.clear();
+        }
+        result
+    }
+
+    /// Flush a visual frame wrapped in Mode 2026 Synchronized Output so Kitty
+    /// graphics commands and cell updates apply atomically. On failure, drop
+    /// tracked upload state so the next frame re-transmits cleanly.
+    fn flush_synchronized(&mut self) -> io::Result<()> {
+        let result = flush_synchronized_frame(&mut self.fp.lock(), &mut self.pending);
         if result.is_err() {
             self.uploaded.clear();
         }
@@ -365,6 +383,32 @@ fn flush_frame(writer: &mut impl Write, pending: &mut Vec<u8>) -> io::Result<()>
     writer.flush()
 }
 
+/// Write one non-empty visual frame wrapped in Mode 2026 Synchronized Output,
+/// discarding `pending` even on a write or flush failure. Small frames assemble
+/// on the stack so they land in one write call without heap allocation.
+fn flush_synchronized_frame(writer: &mut impl Write, pending: &mut Vec<u8>) -> io::Result<()> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let result = if pending.len() <= SYNC_STACK_LIMIT {
+        let mut framed = [0u8; SYNC_BEGIN.len() + SYNC_STACK_LIMIT + SYNC_END.len()];
+        let payload_end = SYNC_BEGIN.len() + pending.len();
+        let total = payload_end + SYNC_END.len();
+        framed[..SYNC_BEGIN.len()].copy_from_slice(SYNC_BEGIN);
+        framed[SYNC_BEGIN.len()..payload_end].copy_from_slice(pending);
+        framed[payload_end..total].copy_from_slice(SYNC_END);
+        writer.write_all(&framed[..total])
+    } else {
+        writer
+            .write_all(SYNC_BEGIN)
+            .and_then(|()| writer.write_all(pending))
+            .and_then(|()| writer.write_all(SYNC_END))
+    };
+    pending.clear();
+    result?;
+    writer.flush()
+}
+
 /// A string fragment with an absolute terminal-cell location.
 #[derive(Debug, PartialEq, Eq)]
 struct PositionedTextRun<'a> {
@@ -443,7 +487,7 @@ impl RenderBackend for CrosstermRender {
     }
 
     fn flush(&mut self) -> Result<()> {
-        translate_result(self.flush())
+        translate_result(self.flush_synchronized())
     }
 
     fn style(&mut self, s: &ResolvedStyle) -> Result<()> {
@@ -796,5 +840,40 @@ mod tests {
         let row = "\u{10EEEE}\u{0305}\u{0305}\u{10EEEE}\u{0305}\u{030D}";
         let runs: Vec<_> = positioned_text_runs(Point { x: 2, y: 1 }, row).collect();
         assert_eq!(runs, vec![text_run(2, 1, row)]);
+    }
+
+    #[test]
+    fn synchronized_frame_wraps_non_empty_frames_and_skips_empty_flushes() {
+        let mut capture = FrameCapture::default();
+        let mut empty = Vec::new();
+        flush_synchronized_frame(&mut capture, &mut empty).unwrap();
+        assert_eq!((capture.writes, capture.flushes), (0, 0));
+        assert!(capture.bytes.is_empty());
+
+        // Small frame lands in a single write wrapped in BSU/ESU.
+        let mut small = b"\x1b_Ga=p,U=1,i=1,c=8,r=4,x=2,w=16,h=16,q=2\x1b\\".to_vec();
+        flush_synchronized_frame(&mut capture, &mut small).unwrap();
+        assert!(small.is_empty());
+        assert_eq!((capture.writes, capture.flushes), (1, 1));
+        assert_eq!(
+            capture.bytes,
+            b"\x1b[?2026h\x1b_Ga=p,U=1,i=1,c=8,r=4,x=2,w=16,h=16,q=2\x1b\\\x1b[?2026l"
+        );
+
+        // Large frame (> SYNC_STACK_LIMIT) also wraps cleanly in BSU/ESU.
+        capture.bytes.clear();
+        capture.writes = 0;
+        capture.flushes = 0;
+        let payload = vec![b'A'; SYNC_STACK_LIMIT + 17];
+        let mut large = payload.clone();
+        flush_synchronized_frame(&mut capture, &mut large).unwrap();
+        assert!(large.is_empty());
+        assert_eq!(capture.flushes, 1);
+        assert!(capture.bytes.starts_with(SYNC_BEGIN));
+        assert!(capture.bytes.ends_with(SYNC_END));
+        assert_eq!(
+            &capture.bytes[SYNC_BEGIN.len()..capture.bytes.len() - SYNC_END.len()],
+            payload.as_slice()
+        );
     }
 }

@@ -300,20 +300,59 @@ mod tests {
         assert_eq!(&initial.image.rgba[0..4], &[0xff, 0x20, 0x40, 0xff]);
 
         // 2. Zooming in via real keystrokes updates the virtual placement crop
-        //    WITHOUT re-uploading the image (generation stays identical!).
-        app.keys(&["i", "i", "i", "l"]).await?;
+        //    WITHOUT re-uploading the image (generation stays identical!), and
+        //    panning horizontally keeps destination geometry and crop size
+        //    strictly constant (zero zoom wobble).
+        app.keys(&["i", "i", "i", "i", "i"]).await?;
         let zoomed = app.renderable_graphics().await?;
         assert_eq!(zoomed.len(), 1);
-        assert_eq!(zoomed[0].image_id, initial.image_id);
+        let pan_base = zoomed[0].clone();
+        assert_eq!(pan_base.image_id, initial.image_id);
         assert_eq!(
-            zoomed[0].generation, initial.generation,
+            pan_base.generation, initial.generation,
             "zoom/pan must update placement without re-uploading pixels"
         );
         assert!(
-            zoomed[0].src_width < 80 && zoomed[0].src_height < 40,
+            pan_base.src_width < 80 && pan_base.src_height < 40,
             "zoomed crop should narrow: {:?}",
-            (zoomed[0].src_width, zoomed[0].src_height)
+            (pan_base.src_width, pan_base.src_height)
         );
+        let mut prev_x = pan_base.src_x;
+        for step in 0..8 {
+            app.keys(&["l"]).await?;
+            let panned = app.renderable_graphics().await?;
+            assert_eq!(panned.len(), 1);
+            let cur = &panned[0];
+            assert_eq!(cur.generation, pan_base.generation);
+            assert_eq!(
+                (
+                    cur.cols,
+                    cur.rows,
+                    cur.cell_x_offset,
+                    cur.cell_y_offset,
+                    cur.pixel_width,
+                    cur.pixel_height,
+                    cur.src_width,
+                    cur.src_height,
+                    cur.src_y,
+                ),
+                (
+                    pan_base.cols,
+                    pan_base.rows,
+                    pan_base.cell_x_offset,
+                    pan_base.cell_y_offset,
+                    pan_base.pixel_width,
+                    pan_base.pixel_height,
+                    pan_base.src_width,
+                    pan_base.src_height,
+                    pan_base.src_y,
+                ),
+                "horizontal pan step {step} wobbled placement geometry or crop size"
+            );
+            assert!(cur.src_x >= prev_x, "src_x must advance monotonically");
+            prev_x = cur.src_x;
+        }
+        assert!(prev_x > pan_base.src_x, "horizontal pan must advance src_x");
 
         // 3. Toggling to the glyph chart hides ImageView and GCs the image in
         //    pronk; toggling back re-uploads and renders it cleanly.
