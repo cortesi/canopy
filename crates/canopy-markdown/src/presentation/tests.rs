@@ -1445,3 +1445,385 @@ fn markdown_images_paint_kitty_placeholders_with_scroll_clipping() {
     assert_eq!(top_cell.suffix, expected_suffix);
     assert_eq!(top_cell.style.fg, g.id.rgb());
 }
+
+#[test]
+fn same_image_at_different_sizes_gets_distinct_kitty_placements() {
+    use canopy::{
+        CanopyBuilder,
+        render::{GraphicsCapabilities, PLACEHOLDER_CHAR},
+    };
+    use canopy_widgets::image::{Rgba, RgbaImage};
+
+    let supplied = Supplied {
+        embeds: HashMap::from([(
+            "pic.png".to_owned(),
+            EmbedInfo::Size {
+                width: 400,
+                height: 200,
+            },
+        )]),
+        ..Supplied::default()
+    };
+    let presentation = PresentationSnapshot::prepare(
+        document("![[pic.png|120]]\n\n![[pic.png|400]]\n\n![[pic.png|120]]\n"),
+        GeometryKey {
+            width: 60,
+            spacing: 0,
+            cell_pixels: Some((8, 16)),
+            ..Default::default()
+        },
+        None,
+        &supplied,
+    );
+    assert_eq!(presentation.blocks.len(), 3);
+    let block_rect = |idx: usize| {
+        let block = &presentation.blocks[idx];
+        let Extra::Image(image) = &block.extra else {
+            panic!("expected image block {idx}");
+        };
+        (block.start + image.start, image.x, image.size)
+    };
+    let (y0, x0, size0) = block_rect(0);
+    let (y1, x1, size1) = block_rect(1);
+    let (y2, x2, size2) = block_rect(2);
+    assert_eq!(size0, Size::new(15, 4));
+    assert_eq!(size1, Size::new(50, 13));
+    assert_eq!(size2, size0);
+
+    let mut overlays = PaintOverlays::default();
+    overlays.images.insert(
+        "pic.png".to_owned(),
+        Arc::new(RgbaImage::from_pixel(400, 200, Rgba([32, 160, 255, 255]))),
+    );
+
+    let mut canopy = CanopyBuilder::new()
+        .configure(|setup| {
+            setup.widget_styles(style_rules);
+            Ok(())
+        })
+        .build()
+        .expect("canopy");
+    canopy
+        .replace_root(Preview {
+            prepared: presentation,
+            overlays,
+            last: PaintStats::default(),
+        })
+        .expect("replace root");
+    canopy.set_graphics(GraphicsCapabilities {
+        kitty_placeholders: true,
+        cell_pixels: Some((8, 16)),
+    });
+    let mut harness = Harness::from_canopy(canopy, Size::new(60, 24)).expect("harness");
+    harness.render().expect("render");
+
+    let graphics = harness.buf().graphics();
+    assert_eq!(
+        graphics.len(),
+        2,
+        "two distinct sizes must register two distinct Kitty placements"
+    );
+    let small = graphics
+        .iter()
+        .find(|g| (g.cols, g.rows) == (size0.w, size0.h))
+        .expect("small placement");
+    let large = graphics
+        .iter()
+        .find(|g| (g.cols, g.rows) == (size1.w, size1.h))
+        .expect("large placement");
+    assert_ne!(small.id, large.id);
+    assert!(
+        Arc::ptr_eq(&small.rgba, &large.rgba),
+        "distinct sizes for the same image share one upload buffer"
+    );
+    assert_eq!(small.revision, 1);
+    assert_eq!(large.revision, 1);
+
+    let cell_at = |x, y| harness.buf().get(Point { x, y }).expect("cell").clone();
+    assert_eq!(cell_at(x0, y0).ch, PLACEHOLDER_CHAR);
+    assert_eq!(cell_at(x0, y0).style.fg, small.id.rgb());
+    assert_eq!(cell_at(x1, y1).ch, PLACEHOLDER_CHAR);
+    assert_eq!(cell_at(x1, y1).style.fg, large.id.rgb());
+    assert_eq!(cell_at(x2, y2).ch, PLACEHOLDER_CHAR);
+    assert_eq!(
+        cell_at(x2, y2).style.fg,
+        small.id.rgb(),
+        "identical sizes share one Kitty placement ID"
+    );
+
+    // Replacing the image's pixels keeps stable IDs while bumping revision.
+    let small_id = small.id;
+    let large_id = large.id;
+    harness
+        .with_root_widget_context(|preview: &mut Preview, _| {
+            preview.overlays.images.insert(
+                "pic.png".to_owned(),
+                Arc::new(RgbaImage::from_pixel(400, 200, Rgba([255, 64, 32, 255]))),
+            );
+            Ok(())
+        })
+        .expect("update pixels");
+    harness.render().expect("re-render");
+    let updated = harness.buf().graphics();
+    assert_eq!(updated.len(), 2);
+    for (expected_id, size) in [(small_id, size0), (large_id, size1)] {
+        let g = updated
+            .iter()
+            .find(|g| (g.cols, g.rows) == (size.w, size.h))
+            .expect("updated placement");
+        assert_eq!(g.id, expected_id);
+        assert_eq!(g.revision, 2);
+        assert_eq!(&g.rgba[..4], &[255, 64, 32, 255]);
+    }
+}
+
+#[test]
+fn image_box_uses_terminal_cell_pixel_aspect_ratio() {
+    let doc = document("![square](sq.png)\n");
+    let supplied = Supplied {
+        embeds: HashMap::from([(
+            "sq.png".to_owned(),
+            EmbedInfo::Size {
+                width: 160,
+                height: 160,
+            },
+        )]),
+        ..Supplied::default()
+    };
+    let prepare_with = |cell_pixels, prev: Option<&PresentationSnapshot>| {
+        PresentationSnapshot::prepare(
+            doc.clone(),
+            GeometryKey {
+                width: 70,
+                cell_pixels,
+                ..Default::default()
+            },
+            prev,
+            &supplied,
+        )
+    };
+    let size_of = |p: &PresentationSnapshot| match &p.blocks[0].extra {
+        Extra::Image(image) => image.size,
+        other => panic!("expected image placement, got {other:?}"),
+    };
+
+    let default_p = prepare_with(None, None);
+    assert_eq!(size_of(&default_p), Size::new(32, 16));
+
+    // A 10x25 cell has 2.5 aspect, so a square image spans 40x16 cells
+    // (400x400 physical pixels).
+    let tall_p = prepare_with(Some((10, 25)), Some(&default_p));
+    assert_eq!(size_of(&tall_p), Size::new(40, 16));
+    assert_eq!(
+        tall_p.stats.reused_blocks, 0,
+        "changing cell_pixels must re-prepare blocks"
+    );
+
+    // Retina 18x38 cells (2.111 aspect) yield 34x16 cells (612x608 px).
+    let retina_p = prepare_with(Some((18, 38)), Some(&tall_p));
+    assert_eq!(size_of(&retina_p), Size::new(34, 16));
+}
+
+#[test]
+fn cap_kitty_upload_downsamples_oversized_images_without_alpha_fringe() {
+    use canopy_widgets::image::{Rgba, RgbaImage};
+
+    let small = RgbaImage::from_pixel(80, 40, Rgba([10, 20, 30, 255]));
+    let (w, h, raw) = cap_kitty_upload(&small, MAX_KITTY_EDGE);
+    assert_eq!((w, h), (80, 40));
+    assert_eq!(raw.len(), 80 * 40 * 4);
+
+    let wide = RgbaImage::from_pixel(2400, 1200, Rgba([200, 100, 50, 255]));
+    let (w, h, raw) = cap_kitty_upload(&wide, MAX_KITTY_EDGE);
+    assert!(w <= MAX_KITTY_EDGE && h <= MAX_KITTY_EDGE);
+    assert_eq!((w, h), (2048, 1024));
+    assert_eq!(&raw[..4], &[200, 100, 50, 255]);
+
+    // Semi-transparent image keeps un-premultiplied channels intact after
+    // premultiplied downsampling.
+    let mut translucent = RgbaImage::from_pixel(2400, 1200, Rgba([0, 0, 0, 0]));
+    for y in 0..1200 {
+        for x in 0..1200 {
+            translucent.put_pixel(x, y, Rgba([0, 220, 40, 255]));
+        }
+    }
+    let (w, h, raw) = cap_kitty_upload(&translucent, MAX_KITTY_EDGE);
+    assert_eq!((w, h), (2048, 1024));
+    // Solid left interior stays exact green; transparent right interior stays
+    // transparent.
+    assert_eq!(&raw[..4], &[0, 220, 40, 255]);
+    let right_idx = (w as usize - 1) * 4;
+    assert_eq!(raw[right_idx + 3], 0);
+    // Boundary pixel between green and transparent keeps pure green hue (no
+    // dark halo from naive RGB averaging).
+    let edge_x = (w / 2).saturating_sub(1) as usize;
+    let edge = &raw[edge_x * 4..edge_x * 4 + 4];
+    if edge[3] > 0 {
+        assert!(edge[1] >= 200, "unexpected darkened edge pixel: {edge:?}");
+    }
+
+    let mut pixels = ImagePixels::default();
+    pixels.insert("huge.png".to_owned(), Arc::new(wide));
+    let first = pixels
+        .graphic_placement("huge.png", Size::new(20, 10))
+        .expect("placement");
+    let second = pixels
+        .graphic_placement("huge.png", Size::new(30, 15))
+        .expect("second placement");
+    assert_eq!((first.width, first.height), (2048, 1024));
+    assert!(Arc::ptr_eq(&first.rgba, &second.rgba));
+}
+
+#[test]
+fn kitty_image_block_reflects_active_object_and_selection_ground() {
+    use canopy::{
+        CanopyBuilder,
+        render::{GraphicsCapabilities, PLACEHOLDER_CHAR},
+    };
+    use canopy_widgets::image::{Rgba, RgbaImage};
+
+    let supplied = Supplied {
+        embeds: HashMap::from([(
+            "pic.png".to_owned(),
+            EmbedInfo::Size {
+                width: 24,
+                height: 16,
+            },
+        )]),
+        ..Supplied::default()
+    };
+    let presentation = PresentationSnapshot::prepare(
+        document("![alt](pic.png)\n"),
+        GeometryKey {
+            width: 40,
+            spacing: 0,
+            ..Default::default()
+        },
+        None,
+        &supplied,
+    );
+    let image_obj = presentation.blocks[0].object.expect("image object");
+    let image_unit = presentation.document.units[0].id;
+    let Extra::Image(image) = &presentation.blocks[0].extra else {
+        panic!("expected image block");
+    };
+    let img_x = image.x;
+    let img_y = presentation.blocks[0].start + image.start;
+    let right_x = img_x + image.size.w + 1;
+
+    let mut overlays = PaintOverlays::default();
+    overlays.images.insert(
+        "pic.png".to_owned(),
+        Arc::new(RgbaImage::from_pixel(24, 16, Rgba([40, 200, 120, 255]))),
+    );
+
+    let mut canopy = CanopyBuilder::new()
+        .configure(|setup| {
+            setup.widget_styles(style_rules);
+            Ok(())
+        })
+        .build()
+        .expect("canopy");
+    canopy
+        .replace_root(Preview {
+            prepared: presentation,
+            overlays,
+            last: PaintStats::default(),
+        })
+        .expect("replace root");
+    canopy.set_graphics(GraphicsCapabilities {
+        kitty_placeholders: true,
+        cell_pixels: Some((8, 16)),
+    });
+    let mut harness = Harness::from_canopy(canopy, Size::new(40, 10)).expect("harness");
+    harness.render().expect("default render");
+
+    let text_bg = harness
+        .canopy
+        .style()
+        .resolve("markdown/text")
+        .bg
+        .solid_color()
+        .unwrap();
+    let object_bg = harness
+        .canopy
+        .style()
+        .resolve("markdown/object")
+        .bg
+        .solid_color()
+        .unwrap();
+    let selection_bg = harness
+        .canopy
+        .style()
+        .resolve("markdown/selection")
+        .bg
+        .solid_color()
+        .unwrap();
+
+    let graphic_id = harness.buf().graphics()[0].id;
+    let placeholder = harness.buf().get(Point { x: img_x, y: img_y }).unwrap();
+    assert_eq!(placeholder.ch, PLACEHOLDER_CHAR);
+    assert_eq!(placeholder.style.fg, graphic_id.rgb());
+    assert_eq!(placeholder.style.bg, text_bg);
+
+    // Focusing the image block via active_object paints object ground behind
+    // the Kitty placeholder AND across the rest of the row band.
+    harness
+        .with_root_widget_context(|preview: &mut Preview, _| {
+            preview.overlays.active_object = Some(image_obj);
+            Ok(())
+        })
+        .unwrap();
+    harness.render().expect("object render");
+    let placeholder = harness.buf().get(Point { x: img_x, y: img_y }).unwrap();
+    assert_eq!(placeholder.ch, PLACEHOLDER_CHAR);
+    assert_eq!(placeholder.style.fg, graphic_id.rgb());
+    assert_eq!(placeholder.style.bg, object_bg);
+    assert_eq!(
+        harness
+            .buf()
+            .get(Point {
+                x: right_x,
+                y: img_y
+            })
+            .unwrap()
+            .style
+            .bg,
+        object_bg
+    );
+
+    // Selecting the image unit switches both to selection ground while keeping
+    // the Kitty foreground ID intact.
+    harness
+        .with_root_widget_context(|preview: &mut Preview, _| {
+            preview.overlays.selection = Some(ReadingRange {
+                start: ReadingPosition {
+                    unit_id: image_unit,
+                    offset: 0,
+                },
+                end: ReadingPosition {
+                    unit_id: image_unit,
+                    offset: 3,
+                },
+            });
+            Ok(())
+        })
+        .unwrap();
+    harness.render().expect("selection render");
+    let placeholder = harness.buf().get(Point { x: img_x, y: img_y }).unwrap();
+    assert_eq!(placeholder.ch, PLACEHOLDER_CHAR);
+    assert_eq!(placeholder.style.fg, graphic_id.rgb());
+    assert_eq!(placeholder.style.bg, selection_bg);
+    assert_eq!(
+        harness
+            .buf()
+            .get(Point {
+                x: right_x,
+                y: img_y
+            })
+            .unwrap()
+            .style
+            .bg,
+        selection_bg
+    );
+}

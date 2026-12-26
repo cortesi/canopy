@@ -25,7 +25,7 @@ use crate::{
     input::{BindingTarget, Event, ModalOptions, ModalToken, key::Key, mouse::MouseEvent},
     layout::{Layout, LayoutOverride},
     path::{Path, PathFilter},
-    render::Glyphs,
+    render::{Glyphs, GraphicsCapabilities},
     runtime::{NodeWakeHandle, NoticeId, NoticeLog, NoticePost, PollLifetime},
     status::StatusItem,
     style::themes::Palette,
@@ -177,6 +177,11 @@ impl dyn ViewContext + '_ {
     /// sizes can depend on.
     pub fn glyphs(&self) -> Glyphs {
         self.core().glyphs
+    }
+
+    /// Return the native terminal graphics capabilities discovered at startup.
+    pub fn graphics(&self) -> GraphicsCapabilities {
+        self.core().graphics
     }
 
     /// The root node of the tree.

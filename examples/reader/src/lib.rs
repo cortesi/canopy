@@ -5,23 +5,35 @@
 //! takes the links that name documents of its own, and answers them.
 
 use std::{
-    fs, mem,
+    fs, io, mem,
     path::{Path, PathBuf},
+    result::Result as StdResult,
+    sync::Arc,
     time::Duration,
 };
 
 use canopy::{
     Canopy, CanopyBuilder, Context, Register, Setup, Widget, derive_commands,
     error::{Error, Result},
+    geom::Size,
     layout::Layout,
     runtime::PollLifetime,
 };
 use canopy_markdown::{
     DocumentInput, Markdown, MarkdownOptions,
-    host::{EventKind, FollowRequest, ReaderEvent, ReaderEvents, Reply},
+    host::{
+        EventKind, FollowRequest, ReaderEvent, ReaderEvents, Reply, ResourceKind, ResourceRequest,
+    },
 };
 use canopy_mcp::{AppFactory, AppMetadata, ConfigHome, Error as McpError, ResetPolicy, UserConfig};
-use canopy_widgets::{Root, view_search::Keep};
+use canopy_widgets::{Root, read_preview, view_search::Keep};
+
+/// Largest encoded image file read automatically for inline Markdown embeds.
+const MAX_IMAGE_FILE_BYTES: u64 = 16 * 1024 * 1024;
+/// Largest embedded Markdown note read automatically.
+const MAX_NOTE_FILE_BYTES: u64 = 256 * 1024;
+/// Maximum edge in pixels for decoded inline Markdown image previews.
+const IMAGE_PREVIEW_EDGE: u32 = 1024;
 
 /// Name of the application, which its configuration home is named after.
 pub const APP: &str = "reader";
@@ -36,11 +48,13 @@ canopy::slot!(Document: Markdown);
 pub struct Reader {
     /// The file that shows.
     file: PathBuf,
+    /// Canonical directory that confines automatic resource loads.
+    root: Option<PathBuf>,
     /// The files that a link led away from, latest last.
     left: Vec<PathBuf>,
     /// The heading to go to once the text shows.
     anchor: Option<String>,
-    /// The links that the user followed.
+    /// The links and resources that the reader asks for.
     events: Option<ReaderEvents>,
 }
 
@@ -48,8 +62,10 @@ pub struct Reader {
 impl Reader {
     /// Show `file`, which the widget reads as it mounts.
     pub fn new(file: PathBuf) -> Self {
+        let root = canonical_directory(&file);
         Self {
             file,
+            root,
             left: Vec::new(),
             anchor: None,
             events: None,
@@ -104,6 +120,95 @@ impl Reader {
         })?;
         Ok(false)
     }
+
+    /// Answer a document resource request relative to the active file, bounded
+    /// to the initial document root.
+    fn resource(&self, ctx: &mut dyn Context, request: &ResourceRequest) -> Result<()> {
+        let reply = match self.resolve_resource(request) {
+            Ok(path) => load_resource(&path, request.kind),
+            Err(reply) => reply,
+        };
+        ctx.with_slot::<Document, _>(ctx.node_id(), |reader, ctx| {
+            reader.reply(ctx, request.id, reply)
+        })
+    }
+
+    /// Resolve a resource target relative to the current file and verify it
+    /// stays inside [`Self::root`].
+    fn resolve_resource(&self, request: &ResourceRequest) -> StdResult<PathBuf, Reply> {
+        let directory = self
+            .file
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let mut candidate = directory.join(&request.target.path);
+        let canonical = match fs::canonicalize(&candidate) {
+            Ok(path) => path,
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && request.kind != ResourceKind::Image
+                    && request.target.wiki
+                    && candidate.extension().is_none() =>
+            {
+                candidate.set_extension("md");
+                match fs::canonicalize(&candidate) {
+                    Ok(path) => path,
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                        return Err(Reply::Missing);
+                    }
+                    Err(err) => return Err(Reply::Failed(err.to_string())),
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(Reply::Missing),
+            Err(error) => return Err(Reply::Failed(error.to_string())),
+        };
+        if let Some(root) = &self.root
+            && !canonical.starts_with(root)
+        {
+            return Err(Reply::Refused("outside the document root".into()));
+        }
+        if !canonical.is_file() {
+            return Err(Reply::Missing);
+        }
+        Ok(canonical)
+    }
+}
+
+/// Canonicalize the parent directory of `file`, falling back to `.` for bare
+/// filenames.
+fn canonical_directory(file: &Path) -> Option<PathBuf> {
+    let dir = file
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::canonicalize(dir).ok()
+}
+
+/// Load a validated local resource path according to `kind`.
+fn load_resource(path: &Path, kind: ResourceKind) -> Reply {
+    match kind {
+        ResourceKind::Link => Reply::Found,
+        ResourceKind::Note => match fs::metadata(path) {
+            Ok(meta) if meta.len() > MAX_NOTE_FILE_BYTES => {
+                Reply::Refused("note exceeds size limit".into())
+            }
+            Ok(_) => match fs::read_to_string(path) {
+                Ok(text) => Reply::Text(text),
+                Err(error) => Reply::Failed(error.to_string()),
+            },
+            Err(error) => Reply::Failed(error.to_string()),
+        },
+        ResourceKind::Image => match fs::metadata(path) {
+            Ok(meta) if meta.len() > MAX_IMAGE_FILE_BYTES => {
+                Reply::Refused("image exceeds size limit".into())
+            }
+            Ok(_) => match read_preview(path, Size::new(IMAGE_PREVIEW_EDGE, IMAGE_PREVIEW_EDGE)) {
+                Ok(image) => Reply::Image(Arc::new(image)),
+                Err(error) => Reply::Failed(error.to_string()),
+            },
+            Err(error) => Reply::Failed(error.to_string()),
+        },
+    }
 }
 
 /// Return the text of `file`.
@@ -124,7 +229,7 @@ impl Widget for Reader {
         };
         let mut reader = Markdown::new(read(&self.file)?, options)?;
         let wake = ctx.wake_handle(PollLifetime::Node)?;
-        self.events = Some(reader.serve(&[EventKind::Follow], wake));
+        self.events = Some(reader.serve(&[EventKind::Follow, EventKind::Resource], wake));
         ctx.add_slot::<Document>(ctx.node_id(), reader)?;
         Ok(())
     }
@@ -132,11 +237,18 @@ impl Widget for Reader {
     fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {
         let events = self.events.as_ref().map(ReaderEvents::take);
         for event in events.into_iter().flatten() {
-            // The links after one that shows a file belong to the text before.
-            if let ReaderEvent::Follow(request) = event
-                && self.follow(ctx, request)?
-            {
-                break;
+            match event {
+                // The links after one that shows a file belong to the text
+                // before.
+                ReaderEvent::Follow(request) => {
+                    if self.follow(ctx, request)? {
+                        break;
+                    }
+                }
+                ReaderEvent::Resource(request) => {
+                    self.resource(ctx, &request)?;
+                }
+                ReaderEvent::Edit(_) | ReaderEvent::Jump(_) => {}
             }
         }
         // The reader also wakes its host when a text shows.
@@ -297,5 +409,46 @@ mod tests {
             .err()
             .expect("an error");
         assert!(error.to_string().contains("cannot read"), "{error}");
+    }
+
+    #[test]
+    fn embedded_images_render_as_kitty_placeholders_and_outside_root_is_refused() -> Result<()> {
+        use canopy::render::GraphicsCapabilities;
+
+        let parent = tempfile::tempdir().expect("parent directory");
+        let root = parent.path().join("docs");
+        fs::create_dir_all(&root).expect("docs directory");
+        fs::write(
+            parent.path().join("secret.svg"),
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#ff0000"/></svg>"##,
+        )
+        .expect("secret svg");
+        fs::write(
+            root.join("swatch.svg"),
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><rect width="120" height="60" fill="#20a0ff"/></svg>"##,
+        )
+        .expect("swatch svg");
+        let doc = root.join("doc.md");
+        fs::write(
+            &doc,
+            "# Images\n\n![[swatch.svg|120]]\n\n![escape](../secret.svg)\n",
+        )
+        .expect("markdown doc");
+
+        let mut canopy = create_app(doc, None)?;
+        canopy.set_graphics(GraphicsCapabilities {
+            kitty_placeholders: true,
+            cell_pixels: Some((18, 38)),
+        });
+        let mut harness = Harness::from_canopy(canopy, Size::new(60, 20))?;
+        harness.wait_until(Duration::from_secs(5), |harness| {
+            Ok(!harness.buf().graphics().is_empty()
+                && harness.tbuf().contains_text("outside the document root"))
+        })?;
+        let graphics = harness.buf().graphics();
+        assert_eq!(graphics.len(), 1);
+        assert_eq!((graphics[0].width, graphics[0].height), (120, 60));
+        assert_eq!(&graphics[0].rgba[..4], &[0x20, 0xa0, 0xff, 0xff]);
+        Ok(())
     }
 }

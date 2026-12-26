@@ -15,12 +15,15 @@ anyhow.workspace = true
 canopy.workspace = true
 canopy-markdown = { workspace = true, default-features = true }
 canopy-mcp = { workspace = true, features = ["clap"] }
-canopy-widgets.workspace = true
+canopy-widgets = { workspace = true, features = ["graphics"] }
 clap.workspace = true
 
 [dev-dependencies]
 canopy = { workspace = true, features = ["testing"] }
+canopy-term.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true

@@ -2472,6 +2472,43 @@ fn an_image_takes_its_size_hint_and_follows_on_enter() {
 }
 
 #[test]
+fn markdown_adopts_terminal_cell_pixels_for_kitty_images() {
+    use canopy::render::GraphicsCapabilities;
+
+    let (mut harness, manual) = fixture("![square](sq.png)\n", ViewType::Rendered, false);
+    harness.canopy.set_screen_size(Size::new(70, 20)).unwrap();
+    harness.canopy.set_graphics(GraphicsCapabilities {
+        kitty_placeholders: true,
+        cell_pixels: Some((8, 16)),
+    });
+    let events = serve(&mut harness, &[EventKind::Resource]);
+    settle(&mut harness, &manual);
+    let id = take_resources(&events)[0].id;
+    let square = Arc::new(image::RgbaImage::from_pixel(
+        160,
+        160,
+        image::Rgba([40, 140, 220, 255]),
+    ));
+    answer(&mut harness, [(id, Reply::Image(square))]);
+    settle(&mut harness, &manual);
+
+    let graphics = harness.buf().graphics();
+    assert_eq!(graphics.len(), 1);
+    assert_eq!((graphics[0].cols, graphics[0].rows), (32, 16));
+
+    // Changing terminal cell aspect ratio triggers geometry re-preparation.
+    harness.canopy.set_graphics(GraphicsCapabilities {
+        kitty_placeholders: true,
+        cell_pixels: Some((10, 25)),
+    });
+    settle(&mut harness, &manual);
+
+    let graphics = harness.buf().graphics();
+    assert_eq!(graphics.len(), 1);
+    assert_eq!((graphics[0].cols, graphics[0].rows), (40, 16));
+}
+
+#[test]
 fn a_failed_image_shows_why() {
     let (mut harness, manual) = fixture("![Gone](gone.png)\n", ViewType::Rendered, false);
     let events = serve(&mut harness, &[EventKind::Resource]);

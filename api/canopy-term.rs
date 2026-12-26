@@ -3,7 +3,7 @@
 // Package: canopy-term
 // Publish: crates.io
 // Workspace dependencies: canopy-mcp
-// Workspace dependents: canopyctl, gyms (dev)
+// Workspace dependents: canopyctl, gyms (dev), reader (dev)
 
 //! Host an interactive Canopy app in a terminal and drive it as a person does.
 //!

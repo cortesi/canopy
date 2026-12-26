@@ -163,6 +163,8 @@ pub struct Markdown {
     geometry_width: u32,
     /// Block mosaics of the terminal's glyphs that the layout is for.
     mosaic: Tier,
+    /// Terminal cell pixel dimensions that the layout is for.
+    cell_pixels: Option<(u16, u16)>,
     /// Retained query and explicit matching policy.
     query: SearchQuery,
     /// Monotonic identity of the current query.
@@ -283,6 +285,7 @@ impl Markdown {
             generation: 1,
             geometry_width: 0,
             mosaic: Tier::Full,
+            cell_pixels: None,
             query: SearchQuery::default(),
             query_generation: 0,
             matches: Matches::default(),
@@ -2220,11 +2223,12 @@ impl Markdown {
             centered: self.options.centered,
             syntax_limit: self.options.syntax_limit,
             mosaic: self.mosaic,
+            cell_pixels: self.cell_pixels,
             ..Default::default()
         }
     }
-    /// Take the body's width and the terminal's glyphs, and owe a layout for
-    /// them when either changed.
+    /// Take the body's width, the terminal's glyphs, and its cell pixel ratio,
+    /// and owe a layout for them when any changed.
     ///
     /// A body without a width is that of a hidden reader. It keeps its layout,
     /// which still fits when the reader shows again at the same width.
@@ -2237,9 +2241,12 @@ impl Markdown {
             .filter(|width| *width > 0)
             .unwrap_or(self.geometry_width);
         let mosaic = tier_for(ctx.glyphs());
-        if width != self.geometry_width || mosaic != self.mosaic {
+        let cell_pixels = ctx.graphics().cell_pixels;
+        if width != self.geometry_width || mosaic != self.mosaic || cell_pixels != self.cell_pixels
+        {
             self.geometry_width = width;
             self.mosaic = mosaic;
+            self.cell_pixels = cell_pixels;
             self.generation += 1;
             self.submission.resubmit();
         }

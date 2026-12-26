@@ -2669,9 +2669,12 @@ dependencies = [
  "canopy",
  "canopy-markdown",
  "canopy-mcp",
+ "canopy-term",
  "canopy-widgets",
  "clap",
+ "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

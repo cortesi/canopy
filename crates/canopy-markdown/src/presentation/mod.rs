@@ -24,7 +24,7 @@ use canopy_widgets::highlight::Grammar;
 use canopy_widgets::{
     BigFace, BigSize, BigText,
     highlight::SpanStyle,
-    image::RgbaImage,
+    image::{DynamicImage, RgbaImage},
     image_cells,
     mosaic::{self, Cell, Tier, tier_for},
     table::{
@@ -54,6 +54,9 @@ const BLOCK_TINT: f32 = 0.15;
 const WHOLE_UNIT: Range<usize> = 0..usize::MAX;
 /// Rows an image block takes at most.
 const IMAGE_ROWS: u32 = 16;
+/// Largest pixel edge uploaded over Kitty graphics so embedded photos stay
+/// well within terminal image storage quotas (<= 16 MiB RGBA8 per image).
+const MAX_KITTY_EDGE: u32 = 2048;
 /// Rows a note embed shows, its title included, before an ellipsis ends it.
 const EMBED_ROWS: usize = 24;
 /// Mosaic grids the reader keeps before it draws them again.
@@ -170,6 +173,9 @@ pub struct GeometryKey {
     pub syntax_limit: usize,
     /// Block mosaics that the terminal draws, which big headings draw with.
     pub mosaic: Tier,
+    /// Terminal cell `(width, height)` in pixels, used to match image boxes to
+    /// the display's real cell aspect ratio. `None` assumes `2.0` (`8x16`).
+    pub cell_pixels: Option<(u16, u16)>,
 }
 impl GeometryKey {
     /// Return the inset that holds the cursor's bar, and the columns after
@@ -223,6 +229,7 @@ impl Default for GeometryKey {
             centered: false,
             syntax_limit: 256 * 1024,
             mosaic: Tier::Full,
+            cell_pixels: None,
         }
     }
 }
@@ -324,6 +331,14 @@ impl Extra {
         match self {
             Self::Table(preview) => Some(preview),
             Self::None | Self::Image(_) => None,
+        }
+    }
+
+    /// The image placement, if the block shows one.
+    fn image(&self) -> Option<&ImagePlacement> {
+        match self {
+            Self::Image(image) => Some(image),
+            Self::None | Self::Table(_) => None,
         }
     }
 
@@ -439,17 +454,59 @@ type GridKey = (String, u32, u32, Tier, [u8; 3]);
 /// A mosaic grid drawn from an image, row by row.
 type Grid = Arc<Vec<Cell<[u8; 3]>>>;
 
-/// One supplied image paired with its stable Kitty graphic ID and revision.
+/// Downsample an oversized Kitty upload image to fit within `max_edge` per
+/// axis, premultiplying alpha so transparent edges do not fringe.
+fn cap_kitty_upload(image: &RgbaImage, max_edge: u32) -> (u32, u32, Arc<Vec<u8>>) {
+    let (width, height) = (image.width(), image.height());
+    if width <= max_edge && height <= max_edge {
+        return (width, height, Arc::new(image.as_raw().to_vec()));
+    }
+    let has_alpha = image.pixels().any(|pixel| pixel[3] != 255);
+    let scaled = if !has_alpha {
+        DynamicImage::ImageRgba8(image.clone())
+            .thumbnail(max_edge, max_edge)
+            .into_rgba8()
+    } else {
+        let mut premul = image.clone();
+        for pixel in premul.pixels_mut() {
+            let alpha = u16::from(pixel[3]);
+            for channel in &mut pixel.0[..3] {
+                *channel = (u16::from(*channel) * alpha / 255) as u8;
+            }
+        }
+        let mut reduced = DynamicImage::ImageRgba8(premul)
+            .thumbnail(max_edge, max_edge)
+            .into_rgba8();
+        for pixel in reduced.pixels_mut() {
+            let alpha = u16::from(pixel[3]);
+            for channel in &mut pixel.0[..3] {
+                if let Some(value) = (u16::from(*channel) * 255).checked_div(alpha) {
+                    *channel = value.min(255) as u8;
+                }
+            }
+        }
+        reduced
+    };
+    (scaled.width(), scaled.height(), Arc::new(scaled.into_raw()))
+}
+
+/// Cached RGBA8 upload buffer capped to [`MAX_KITTY_EDGE`] per axis.
+type KittyUpload = (u32, u32, Arc<Vec<u8>>);
+
+/// One supplied image paired with per-size stable Kitty graphic IDs and
+/// revision.
 #[derive(Clone, Debug)]
 struct StoredImage {
     /// Decoded RGBA8 image pixels.
     image: Arc<RgbaImage>,
-    /// Stable 24-bit Kitty image ID for this document image destination.
-    graphic_id: GraphicId,
+    /// Stable 24-bit Kitty image IDs keyed by virtual placement `(cols, rows)`
+    /// so the same image shown at different sizes never collides in `TermBuf`.
+    placements: Rc<RefCell<HashMap<(u32, u32), GraphicId>>>,
     /// Monotonic revision bumped whenever this destination's pixels change.
     revision: u64,
-    /// Lazily shared RGBA8 byte buffer for native Kitty graphics.
-    rgba: Rc<RefCell<Option<Arc<Vec<u8>>>>>,
+    /// Lazily prepared `(width, height, rgba)` upload buffer capped at
+    /// [`MAX_KITTY_EDGE`] per axis.
+    upload: Rc<RefCell<Option<KittyUpload>>>,
 }
 
 /// Supplied images by destination, and the mosaic grids drawn from them.
@@ -468,17 +525,20 @@ impl ImagePixels {
         self.grids
             .borrow_mut()
             .retain(|key, _| key.0 != destination);
-        let (graphic_id, revision) = match self.images.get(&destination) {
-            Some(existing) => (existing.graphic_id, existing.revision.wrapping_add(1)),
-            None => (GraphicId::allocate(), 1),
+        let (placements, revision) = match self.images.get(&destination) {
+            Some(existing) => (
+                Rc::clone(&existing.placements),
+                existing.revision.wrapping_add(1),
+            ),
+            None => (Rc::new(RefCell::new(HashMap::new())), 1),
         };
         self.images.insert(
             destination,
             StoredImage {
                 image,
-                graphic_id,
+                placements,
                 revision,
-                rgba: Rc::new(RefCell::new(None)),
+                upload: Rc::new(RefCell::new(None)),
             },
         );
     }
@@ -505,18 +565,22 @@ impl ImagePixels {
     /// `size` terminal cells.
     fn graphic_placement(&self, destination: &str, size: Size) -> Option<GraphicPlacement> {
         let stored = self.images.get(destination)?;
-        let width = stored.image.width();
-        let height = stored.image.height();
         let cols = size.w.min(MAX_PLACEHOLDER_DIM);
         let rows = size.h.min(MAX_PLACEHOLDER_DIM);
-        if width == 0 || height == 0 || cols == 0 || rows == 0 {
+        if stored.image.width() == 0 || stored.image.height() == 0 || cols == 0 || rows == 0 {
             return None;
         }
-        let mut cache = stored.rgba.borrow_mut();
-        let rgba =
-            Arc::clone(cache.get_or_insert_with(|| Arc::new(stored.image.as_raw().to_vec())));
+        let id = *stored
+            .placements
+            .borrow_mut()
+            .entry((cols, rows))
+            .or_insert_with(GraphicId::allocate);
+        let mut cache = stored.upload.borrow_mut();
+        let (width, height, rgba) = cache
+            .get_or_insert_with(|| cap_kitty_upload(&stored.image, MAX_KITTY_EDGE))
+            .clone();
         Some(GraphicPlacement {
-            id: stored.graphic_id,
+            id,
             revision: stored.revision,
             rgba,
             width,
@@ -542,6 +606,13 @@ struct ImagePlacement {
     x: u32,
     /// Cells across and down.
     size: Size,
+}
+
+impl ImagePlacement {
+    /// The image's rows, relative to the block's start.
+    fn rows(&self) -> Range<u32> {
+        self.start..self.start + self.size.h
+    }
 }
 
 /// What one block's layout depends on beyond its block, unit, object, and
@@ -1099,13 +1170,17 @@ impl PresentationSnapshot {
             let whole_search = row.atomic && row_search.iter().any(covers);
             let active = |object: Option<u64>| object.is_some() && object == overlays.active_object;
             // An active card takes the object ground across its full width,
-            // blank code lines and table preview rows included.
+            // blank code lines, table preview rows, and image rows included.
             let active_card = active(block.object)
                 && (row.ground == "markdown/card"
                     || block
                         .extra
                         .table()
                         .is_some_and(|preview| preview.rows().contains(&(y - block.start)))
+                    || block
+                        .extra
+                        .image()
+                        .is_some_and(|image| image.rows().contains(&(y - block.start)))
                     || row.runs.iter().any(|run| run.object == block.object));
             // The block cursor marks its rows with a bar in the margin, or
             // with its ground where blocks have no margin.
@@ -1228,7 +1303,8 @@ impl PresentationSnapshot {
             match &b.extra {
                 Extra::Image(image) => {
                     let top = b.start + image.start;
-                    paint_image(render, top, image, visible, &overlays.images)?;
+                    let bg_role = self.image_background(b, &marks);
+                    paint_image(render, top, image, visible, &overlays.images, bg_role)?;
                 }
                 Extra::Table(preview) => {
                     if self.paint_table(render, b, preview, visible, &marks)? {
@@ -1291,6 +1367,22 @@ impl PresentationSnapshot {
         }
         Ok(true)
     }
+    /// Resolve the ground role behind an image block: selection or active
+    /// object focus when marked, otherwise standard document text ground.
+    fn image_background(&self, b: &BlockLayout, marks: &Marks<'_>) -> &'static str {
+        let Some(index) = b.rows.first().and_then(|row| self.unit_index(row.unit_id)) else {
+            return "markdown/text";
+        };
+        let marked = |span: &Range<ReadingKey>| overlaps(span, index, &WHOLE_UNIT);
+        if marks.selection.as_ref().is_some_and(marked) {
+            return "markdown/selection";
+        }
+        if b.object.is_some() && b.object == marks.active_object {
+            return "markdown/object";
+        }
+        "markdown/text"
+    }
+
     /// What paints over the table preview of `b`: the selection or the
     /// object cursor as a ground across the whole table, and each search
     /// match over the text it found in its cell.
@@ -1962,7 +2054,12 @@ fn prepare_image(
     let budget = body.min(geometry.prose_width.clamp(1, 65535));
     let room = budget.saturating_sub(card_inset - inset);
     if let Some(EmbedInfo::Size { width, height }) = info {
-        let size = image_box(Size::new(*width, *height), image, room);
+        let size = image_box(
+            Size::new(*width, *height),
+            image,
+            room,
+            geometry.cell_pixels,
+        );
         for _ in 0..size.h {
             let mut row = make_row();
             rail(&mut row, rails, inset, body, geometry.glyphs);
@@ -2098,32 +2195,34 @@ fn prepare_embed(
 }
 
 /// The cells an image of `pixels` takes: as large as `room` columns and
-/// [`IMAGE_ROWS`] rows allow, within the size the source asks for, at 8
-/// pixels to a column and 16 to a row, and never above the image's own size.
-fn image_box(pixels: Size, image: &EmbedBlock, room: u32) -> Size {
+/// [`IMAGE_ROWS`] rows allow, within the size the source asks for, using
+/// `cell_pixels` for the cell aspect ratio (defaulting to `2.0` for `8x16`),
+/// and never above the image's own size.
+fn image_box(pixels: Size, image: &EmbedBlock, room: u32, cell_pixels: Option<(u16, u16)>) -> Size {
     let (width, height) = (pixels.w.max(1), pixels.h.max(1));
     let cols = room
         .max(1)
         .min(image.width.map_or(u32::MAX, |w| w.div_ceil(8)));
     let rows = IMAGE_ROWS.min(image.height.map_or(u32::MAX, |h| h.div_ceil(16)));
-    // A cell is one subpixel across and two down, and a subpixel is square.
+    let aspect = cell_pixels.map_or(2.0, |(w, h)| f32::from(h.max(1)) / f32::from(w.max(1)));
     let zoom = (cols as f32 / width as f32)
-        .min(2.0 * rows as f32 / height as f32)
+        .min(aspect * rows as f32 / height as f32)
         .min(1.0);
     Size::new(
         ((width as f32 * zoom).round() as u32).clamp(1, cols),
-        ((height as f32 * zoom / 2.0).ceil() as u32).clamp(1, rows),
+        ((height as f32 * zoom / aspect).ceil() as u32).clamp(1, rows),
     )
 }
 
 /// Paint the visible cells of an image block whose first row is `top`, over
-/// the text ground. Until the host supplies the image, its rows stay blank.
+/// `bg_role`. Until the host supplies the image, its rows stay blank.
 fn paint_image(
     render: &mut Render<'_>,
     top: u32,
     image: &ImagePlacement,
     visible: Rect,
     pixels: &ImagePixels,
+    bg_role: &str,
 ) -> Result<()> {
     let area = Rect::new(image.x, top, image.size.w, image.size.h);
     if render.graphics().kitty_placeholders {
@@ -2143,10 +2242,10 @@ fn paint_image(
             x: shown.tl.x - area.tl.x,
             y: shown.tl.y - area.tl.y,
         };
-        return render.put_image("markdown/text", dest_local, tile_origin, placement);
+        return render.put_image(bg_role, dest_local, tile_origin, placement);
     }
     let bounds = Rect::new(0, 0, visible.w, visible.h);
-    let ground = render.resolve_style("markdown/text").bg;
+    let ground = render.resolve_style(bg_role).bg;
     let corner = Point {
         x: area.tl.x.saturating_sub(visible.tl.x),
         y: area.tl.y.saturating_sub(visible.tl.y),

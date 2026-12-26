@@ -74,7 +74,7 @@ Host an interactive Canopy app in a terminal and drive it as a person does.
 
 - Publish: crates.io
 - Workspace dependencies: canopy-mcp
-- Workspace dependents: canopyctl, gyms (dev)
+- Workspace dependents: canopyctl, gyms (dev), reader (dev)
 - Items: 25
 - Exposes: anyhow, canopy-mcp, pronk, serde_json, tmcp
 

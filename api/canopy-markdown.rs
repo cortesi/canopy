@@ -35,9 +35,8 @@ use canopy::{
     runtime::NodeWakeHandle,
 };
 use canopy_widgets::{
-    Editor,
+    Editor, RgbaImage,
     editor::{EditorConfig, LineNumbers, TextPosition, TextRange, WrapMode},
-    image::RgbaImage,
     mosaic::Tier,
     regex_search::{SearchCase, SearchMode},
     table::PreparedTable,
@@ -1752,6 +1751,9 @@ pub mod presentation {
         pub syntax_limit: usize,
         /// Block mosaics that the terminal draws, which big headings draw with.
         pub mosaic: Tier,
+        /// Terminal cell `(width, height)` in pixels, used to match image boxes to
+        /// the display's real cell aspect ratio. `None` assumes `2.0` (`8x16`).
+        pub cell_pixels: Option<(u16, u16)>,
     }
 
     /// Decorations are geometry, so changing this preset requires preparation.
