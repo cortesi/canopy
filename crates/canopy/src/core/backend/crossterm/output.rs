@@ -2,8 +2,13 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    env,
+    fs::{self, OpenOptions},
     io::{self, Stderr, Write},
     iter,
+    path::PathBuf,
+    process,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -21,6 +26,11 @@ use crate::{
 
 /// Maximum base64 bytes emitted per Kitty graphics APC chunk.
 const KITTY_CHUNK_BYTES: usize = 4096;
+/// Minimum raw RGBA8 byte length that uses local `t=t` temp-file transfers
+/// instead of inline zlib-compressed `t=d` chunks.
+const KITTY_TEMP_FILE_THRESHOLD: usize = 16 * 1024;
+/// Monotonic counter for unique Kitty temporary-file upload paths.
+static KITTY_TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 /// Begin Synchronized Output (DEC private mode 2026).
 const SYNC_BEGIN: &[u8] = b"\x1b[?2026h";
 /// End Synchronized Output (DEC private mode 2026).
@@ -133,9 +143,35 @@ pub struct CrosstermRender {
     style: Option<ResolvedStyle>,
     /// Kitty images currently uploaded to the terminal, keyed by image ID.
     uploaded: HashMap<u32, UploadedGraphic>,
+    /// Whether the connected terminal verified local `t=t` temp-file transfers.
+    local_temp_file: bool,
+    /// Temporary upload files referenced by `self.pending` that have not yet
+    /// been flushed to the terminal.
+    pending_temp_files: Vec<PathBuf>,
+}
+
+impl Drop for CrosstermRender {
+    fn drop(&mut self) {
+        self.cleanup_pending_temp_files();
+    }
 }
 
 impl CrosstermRender {
+    /// Build a renderer with explicit support for local `t=t` temp-file Kitty
+    /// uploads.
+    pub(super) fn with_local_temp_file(local_temp_file: bool) -> Self {
+        let mut renderer = Self::default();
+        renderer.local_temp_file = local_temp_file;
+        renderer
+    }
+
+    /// Delete any temporary Kitty transfer files that were queued into an
+    /// unflushed or failed frame.
+    fn cleanup_pending_temp_files(&mut self) {
+        for path in self.pending_temp_files.drain(..) {
+            drop(fs::remove_file(path));
+        }
+    }
     /// Write APC strings, `ESC _ payload ESC \`, after the emitted frame.
     pub(super) fn write_apcs(&mut self, payloads: &[String]) -> io::Result<()> {
         for payload in payloads {
@@ -167,6 +203,9 @@ impl CrosstermRender {
         let result = flush_frame(&mut self.fp.lock(), &mut self.pending);
         if result.is_err() {
             self.uploaded.clear();
+            self.cleanup_pending_temp_files();
+        } else {
+            self.pending_temp_files.clear();
         }
         result
     }
@@ -178,6 +217,9 @@ impl CrosstermRender {
         let result = flush_synchronized_frame(&mut self.fp.lock(), &mut self.pending);
         if result.is_err() {
             self.uploaded.clear();
+            self.cleanup_pending_temp_files();
+        } else {
+            self.pending_temp_files.clear();
         }
         result
     }
@@ -199,13 +241,17 @@ impl CrosstermRender {
                     || prev.height != placement.height
             });
             if needs_upload {
-                encode_kitty_transmit(
+                let temp_file = encode_kitty_transmit(
                     &mut self.pending,
                     id,
                     placement.width,
                     placement.height,
                     &placement.rgba,
+                    self.local_temp_file,
                 )?;
+                if let Some(path) = temp_file {
+                    self.pending_temp_files.push(path);
+                }
             }
             let target = UploadedGraphic {
                 revision: placement.revision,
@@ -313,21 +359,65 @@ fn encode_apc(out: &mut Vec<u8>, payload: &str) {
     out.extend_from_slice(b"\x1b\\");
 }
 
-/// Zlib-compress RGBA8 pixels and emit chunked Kitty `a=t` APC sequences.
+/// Write raw RGBA8 bytes to a private temporary file named with the Kitty
+/// `tty-graphics-protocol` marker so the terminal reads and unlinks it.
+fn try_write_kitty_temp_file(rgba: &[u8]) -> Option<PathBuf> {
+    let dir = env::temp_dir();
+    let pid = process::id();
+    for _ in 0..8 {
+        let seq = KITTY_TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!("tty-graphics-protocol-canopy-{pid}-{seq}"));
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        if let Ok(mut file) = opts.open(&path) {
+            if file.write_all(rgba).is_ok() {
+                return Some(path);
+            }
+            drop(fs::remove_file(&path));
+            return None;
+        }
+    }
+    None
+}
+
+/// Emit a Kitty `a=t` upload for `rgba`: uses a zero-compression local temp
+/// file (`t=t`) for large payloads when supported, falling back cleanly to
+/// chunked zlib-compressed direct (`t=d`) transfer.
 fn encode_kitty_transmit(
     out: &mut Vec<u8>,
     id: u32,
     width: u32,
     height: u32,
     rgba: &[u8],
-) -> io::Result<()> {
+    local_temp_file: bool,
+) -> io::Result<Option<PathBuf>> {
+    if local_temp_file
+        && rgba.len() >= KITTY_TEMP_FILE_THRESHOLD
+        && let Some(path) = try_write_kitty_temp_file(rgba)
+    {
+        if let Some(path_str) = path.to_str() {
+            let encoded_path = BASE64.encode(path_str.as_bytes());
+            write!(
+                out,
+                "\x1b_Ga=t,f=32,t=t,s={width},v={height},i={id},q=2;{encoded_path}\x1b\\"
+            )?;
+            return Ok(Some(path));
+        }
+        drop(fs::remove_file(&path));
+    }
+
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
     encoder.write_all(rgba)?;
     let compressed = encoder.finish()?;
     let encoded = BASE64.encode(&compressed);
     let bytes = encoded.as_bytes();
     if bytes.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     for (index, chunk) in bytes.chunks(KITTY_CHUNK_BYTES).enumerate() {
         let more = usize::from((index + 1) * KITTY_CHUNK_BYTES < bytes.len());
@@ -342,7 +432,7 @@ fn encode_kitty_transmit(
         out.extend_from_slice(chunk);
         out.extend_from_slice(b"\x1b\\");
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Emit a Kitty `a=p,U=1` virtual placement sequence for `id`.
@@ -470,6 +560,8 @@ impl Default for CrosstermRender {
             cursor: None,
             style: None,
             uploaded: HashMap::new(),
+            local_temp_file: false,
+            pending_temp_files: Vec::new(),
         }
     }
 }
@@ -477,6 +569,7 @@ impl Default for CrosstermRender {
 impl RenderBackend for CrosstermRender {
     fn reset(&mut self) -> Result<()> {
         self.pending.clear();
+        self.cleanup_pending_temp_files();
         self.cursor = None;
         self.style = None;
         Ok(())
@@ -875,5 +968,58 @@ mod tests {
             &capture.bytes[SYNC_BEGIN.len()..capture.bytes.len() - SYNC_END.len()],
             payload.as_slice()
         );
+    }
+
+    #[test]
+    fn large_kitty_upload_uses_local_temp_file_when_enabled_and_cleans_up_on_reset() -> Result<()> {
+        use std::{slice::from_ref, sync::Arc};
+
+        use crate::render::GraphicId;
+
+        let id = GraphicId::new(91).expect("valid id");
+        // 64x64 RGBA8 = 16,384 bytes (meets KITTY_TEMP_FILE_THRESHOLD).
+        let rgba: Vec<u8> = (0..(64 * 64 * 4)).map(|i| (i % 251) as u8).collect();
+        let placement = GraphicPlacement {
+            id,
+            revision: 1,
+            rgba: Arc::new(rgba.clone()),
+            width: 64,
+            height: 64,
+            cols: 8,
+            rows: 4,
+            src_x: 0,
+            src_y: 0,
+            src_width: 0,
+            src_height: 0,
+        };
+
+        // Without local temp file support, large uploads stay chunked zlib t=d.
+        let mut direct_backend = CrosstermRender::with_local_temp_file(false);
+        direct_backend.sync_graphics(from_ref(&placement))?;
+        let direct_wire = String::from_utf8(direct_backend.pending.clone()).expect("utf8 wire");
+        assert!(direct_wire.contains("\x1b_Ga=t,f=32,o=z,s=64,v=64,i=91,q=2,m="));
+        assert!(direct_backend.pending_temp_files.is_empty());
+
+        // With local temp file support, large uploads emit a single t=t APC
+        // pointing to a private temp file containing the exact raw RGBA8 bytes.
+        let mut temp_backend = CrosstermRender::with_local_temp_file(true);
+        temp_backend.sync_graphics(from_ref(&placement))?;
+        let wire = String::from_utf8(temp_backend.pending.clone()).expect("utf8 wire");
+        let prefix = "\x1b_Ga=t,f=32,t=t,s=64,v=64,i=91,q=2;";
+        assert!(wire.starts_with(prefix), "unexpected wire: {wire}");
+        assert_eq!(temp_backend.pending_temp_files.len(), 1);
+        let path = temp_backend.pending_temp_files[0].clone();
+        assert!(path.to_string_lossy().contains("tty-graphics-protocol"));
+        let rest = &wire[prefix.len()..];
+        let b64 = rest.split("\x1b\\").next().expect("ST terminator");
+        let decoded_path =
+            String::from_utf8(BASE64.decode(b64).expect("base64 path")).expect("utf8 path");
+        assert_eq!(PathBuf::from(decoded_path), path);
+        assert_eq!(fs::read(&path).expect("read temp file"), rgba);
+
+        // Resetting an unflushed frame removes the orphaned temp file.
+        temp_backend.reset()?;
+        assert!(!path.exists(), "reset must clean up unflushed temp file");
+        Ok(())
     }
 }

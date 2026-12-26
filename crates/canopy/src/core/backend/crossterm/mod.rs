@@ -150,9 +150,10 @@ fn handle_render_error(
 /// interrupt hook (`Setup::on_interrupt`) can take a Ctrl+C instead.
 /// Keyboard enhancement flags are enabled so escape codes are unambiguous.
 pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
-    let mut be = CrosstermRender::default();
     let mut session = TerminalSession::new(Box::new(CrosstermControl::new()))?;
-    let mut graphics = probe::probe_terminal();
+    let probed = probe::probe_terminal();
+    let mut graphics = probed.capabilities;
+    let mut be = CrosstermRender::with_local_temp_file(probed.kitty_local_temp_file);
 
     let rx = cnpy
         .event_rx

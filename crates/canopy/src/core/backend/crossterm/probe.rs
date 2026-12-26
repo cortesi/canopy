@@ -7,10 +7,16 @@
 //! immediately instead of waiting out the safety timeout.
 
 use std::{
+    env,
+    fs::{self, OpenOptions},
     io::{self, Write},
+    path::PathBuf,
+    process,
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use crossterm::{style, terminal};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
@@ -24,31 +30,86 @@ use crate::render::GraphicsCapabilities;
 const FEATURE_QUERY_ID: &str = "i=31337";
 /// Image ID used for the standard Kitty 1x1 transmission query (`a=q`).
 const CLASSIC_QUERY_ID: &str = "i=31338";
+/// Image ID used for the 1x1 local temporary-file (`t=t`) transfer probe.
+const TEMP_FILE_QUERY_ID: &str = "i=31339";
 /// Maximum total time spent waiting for terminal probe replies.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(150);
 /// Maximum probe response bytes buffered before stopping.
 const MAX_PROBE_BYTES: usize = 4096;
+/// Monotonic suffix for temporary probe files.
+static PROBE_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Escape sequence batch sent to probe Kitty Unicode placeholder support, cell
-/// pixel dimensions (`CSI 16 t`), and Primary Device Attributes (`CSI c`) as
-/// an ordered sentinel.
-const PROBE_SEQUENCE: &[u8] = concat!(
-    "\x1b_Gi=31337,a=q,e=T,U=1\x1b\\",
-    "\x1b_Gi=31338,a=q,s=1,v=1,f=24,t=d;/wAA\x1b\\",
-    "\x1b[16t",
-    "\x1b[c",
-)
-.as_bytes();
+/// Capabilities discovered by the startup terminal probe.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ProbeResult {
+    /// Graphics capabilities exposed to Canopy layouts and widgets.
+    pub(super) capabilities: GraphicsCapabilities,
+    /// True when the terminal verified local `t=t` temp-file transfers over
+    /// the same filesystem.
+    pub(super) kitty_local_temp_file: bool,
+}
 
 /// Parsed result of the startup capability probe.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct ProbeReply {
     /// Whether the terminal acknowledged Kitty graphics support.
     kitty_placeholders: bool,
+    /// Whether the terminal accepted the local `t=t` temporary-file probe.
+    kitty_local_temp_file: bool,
     /// Optional cell `(width, height)` in pixels reported by `CSI 16 t`.
     cell_pixels: Option<(u16, u16)>,
     /// Whether the trailing `DA1` sentinel response has arrived.
     saw_da1: bool,
+}
+
+/// Remove a probe temp file if the terminal did not consume and unlink it.
+struct TempFileGuard(PathBuf);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        drop(fs::remove_file(&self.0));
+    }
+}
+
+/// Create a 3-byte 1x1 RGB24 probe file in the system temp directory whose
+/// name contains `tty-graphics-protocol`, as required by the Kitty spec.
+fn create_temp_file_probe() -> Option<TempFileGuard> {
+    let dir = env::temp_dir();
+    let pid = process::id();
+    for _ in 0..8 {
+        let seq = PROBE_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!("tty-graphics-protocol-canopy-probe-{pid}-{seq}"));
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        if let Ok(mut file) = opts.open(&path) {
+            if file.write_all(&[0xff, 0x00, 0x00]).is_ok() {
+                return Some(TempFileGuard(path));
+            }
+            drop(fs::remove_file(&path));
+            return None;
+        }
+    }
+    None
+}
+
+/// Assemble the startup probe sequence batch, optionally including a `t=t`
+/// local transfer query for `temp_file_path`.
+fn build_probe_sequence(temp_file_path: Option<&str>) -> Vec<u8> {
+    let mut seq = Vec::with_capacity(256);
+    seq.extend_from_slice(b"\x1b_Gi=31337,a=q,e=T,U=1\x1b\\");
+    seq.extend_from_slice(b"\x1b_Gi=31338,a=q,s=1,v=1,f=24,t=d;/wAA\x1b\\");
+    if let Some(path) = temp_file_path {
+        seq.extend_from_slice(b"\x1b_Gi=31339,a=q,s=1,v=1,f=24,t=t;");
+        seq.extend_from_slice(BASE64.encode(path.as_bytes()).as_bytes());
+        seq.extend_from_slice(b"\x1b\\");
+    }
+    seq.extend_from_slice(b"\x1b[16t\x1b[c");
+    seq
 }
 
 /// Query cell pixel dimensions `(width, height)` from `TIOCGWINSZ`, returning
@@ -63,32 +124,42 @@ pub(super) fn window_cell_pixels() -> Option<(u16, u16)> {
     (cell_w > 0 && cell_h > 0).then_some((cell_w, cell_h))
 }
 
-/// Probe the live terminal for Kitty Unicode placeholder support and cell
-/// pixel dimensions.
+/// Probe the live terminal for Kitty Unicode placeholder support, local `t=t`
+/// temp-file transfers, and cell pixel dimensions.
 ///
 /// Under `NO_COLOR`, SGR foreground colors are suppressed so 24-bit RGB image
 /// IDs cannot be transmitted; Kitty graphics stay disabled in that mode.
-pub(super) fn probe_terminal() -> GraphicsCapabilities {
+pub(super) fn probe_terminal() -> ProbeResult {
     let ioctl_pixels = window_cell_pixels();
     if style::Colored::ansi_color_disabled_memoized() {
-        return GraphicsCapabilities {
-            kitty_placeholders: false,
-            cell_pixels: ioctl_pixels,
+        return ProbeResult {
+            capabilities: GraphicsCapabilities {
+                kitty_placeholders: false,
+                cell_pixels: ioctl_pixels,
+            },
+            kitty_local_temp_file: false,
         };
     }
 
     let reply = run_probe().unwrap_or_default();
-    GraphicsCapabilities {
-        kitty_placeholders: reply.kitty_placeholders,
-        cell_pixels: ioctl_pixels.or(reply.cell_pixels),
+    ProbeResult {
+        capabilities: GraphicsCapabilities {
+            kitty_placeholders: reply.kitty_placeholders,
+            cell_pixels: ioctl_pixels.or(reply.cell_pixels),
+        },
+        kitty_local_temp_file: reply.kitty_local_temp_file,
     }
 }
 
 /// Write the probe batch to standard error and read replies from standard
 /// input until `DA1` arrives or [`PROBE_TIMEOUT`] elapses.
 fn run_probe() -> io::Result<ProbeReply> {
+    let temp_guard = create_temp_file_probe();
+    let temp_path = temp_guard.as_ref().and_then(|guard| guard.0.to_str());
+    let sequence = build_probe_sequence(temp_path);
+
     let mut err = io::stderr().lock();
-    err.write_all(PROBE_SEQUENCE)?;
+    err.write_all(&sequence)?;
     err.flush()?;
     drop(err);
 
@@ -151,10 +222,17 @@ fn parse_probe_response(raw: &[u8]) -> ProbeReply {
                     break;
                 };
                 let body = &raw[start..start + rel_end];
-                if let Some(rest) = body.strip_prefix(b"G")
-                    && kitty_reply_is_ok(rest)
-                {
-                    reply.kitty_placeholders = true;
+                if let Some(rest) = body.strip_prefix(b"G") {
+                    match kitty_reply_kind(rest) {
+                        Some(KittyReplyKind::Placeholders) => {
+                            reply.kitty_placeholders = true;
+                        }
+                        Some(KittyReplyKind::LocalTempFile) => {
+                            reply.kitty_placeholders = true;
+                            reply.kitty_local_temp_file = true;
+                        }
+                        None => {}
+                    }
                 }
                 pos = start + rel_end + 2;
             }
@@ -196,20 +274,33 @@ fn find_st(slice: &[u8]) -> Option<usize> {
     slice.windows(2).position(|pair| pair == b"\x1b\\")
 }
 
-/// Return whether a Kitty graphics APC payload acknowledges one of our probe
-/// IDs with `OK`.
-fn kitty_reply_is_ok(body: &[u8]) -> bool {
-    let Ok(text) = str::from_utf8(body) else {
-        return false;
-    };
-    let Some((meta, status)) = text.split_once(';') else {
-        return false;
-    };
+/// Which probe query an `OK` Kitty reply acknowledged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KittyReplyKind {
+    /// Standard placeholder or direct-transmit probe (`i=31337` or `i=31338`).
+    Placeholders,
+    /// Local temporary-file transfer probe (`i=31339`).
+    LocalTempFile,
+}
+
+/// Classify a Kitty graphics APC payload acknowledging one of our probe IDs
+/// with `OK`.
+fn kitty_reply_kind(body: &[u8]) -> Option<KittyReplyKind> {
+    let text = str::from_utf8(body).ok()?;
+    let (meta, status) = text.split_once(';')?;
     if status != "OK" {
-        return false;
+        return None;
     }
-    meta.split(',')
+    if meta.split(',').any(|part| part == TEMP_FILE_QUERY_ID) {
+        return Some(KittyReplyKind::LocalTempFile);
+    }
+    if meta
+        .split(',')
         .any(|part| part == FEATURE_QUERY_ID || part == CLASSIC_QUERY_ID)
+    {
+        return Some(KittyReplyKind::Placeholders);
+    }
+    None
 }
 
 /// Parse `6;<height>;<width>` from a `CSI 16 t` reply into `(width, height)`.
@@ -230,16 +321,26 @@ mod tests {
 
     #[test]
     fn parses_pronk_feature_query_and_da1_reply() {
-        let raw = b"\x1b_Gi=31337,e=T,U=1;OK\x1b\\\x1b_Gi=31338;OK\x1b\\\x1b[6;16;8t\x1b[?6c";
+        let raw = b"\x1b_Gi=31337,e=T,U=1;OK\x1b\\\x1b_Gi=31338;OK\x1b\\\x1b_Gi=31339;OK\x1b\\\x1b[6;16;8t\x1b[?6c";
         let reply = parse_probe_response(raw);
         assert_eq!(
             reply,
             ProbeReply {
                 kitty_placeholders: true,
+                kitty_local_temp_file: true,
                 cell_pixels: Some((8, 16)),
                 saw_da1: true,
             }
         );
+    }
+
+    #[test]
+    fn rejected_temp_file_probe_falls_back_to_direct_uploads() {
+        let raw = b"\x1b_Gi=31338;OK\x1b\\\x1b_Gi=31339;ENOENT:remote\x1b\\\x1b[?62;c";
+        let reply = parse_probe_response(raw);
+        assert!(reply.kitty_placeholders);
+        assert!(!reply.kitty_local_temp_file);
+        assert!(reply.saw_da1);
     }
 
     #[test]

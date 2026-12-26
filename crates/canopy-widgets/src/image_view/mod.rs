@@ -2013,4 +2013,117 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    fn kitty_mouse_wheel_pans_horizontally_and_vertically_without_wobble() -> Result<()> {
+        use canopy::{
+            geom::PointI32,
+            input::{
+                key::Mods,
+                mouse::{Action, Button, MouseEvent},
+            },
+            render::GraphicsCapabilities,
+        };
+
+        let img = RgbaImage::from_pixel(1024, 682, Rgba([90, 140, 210, 255]));
+        let mut canopy = app(ImageView::new(&img), Color::Black, vec![])?;
+        canopy.set_graphics(GraphicsCapabilities {
+            kitty_placeholders: true,
+            cell_pixels: Some((18, 38)),
+        });
+        let mut harness = Harness::from_canopy(canopy, Size::new(40, 20))?;
+        harness.render()?;
+
+        harness.with_unique::<ImageView, _>(|view, ctx| {
+            for _ in 0..4 {
+                view.zoom(ctx, ZoomDirection::In)?;
+            }
+            Ok(())
+        })?;
+        harness.render()?;
+
+        let wheel = |action: Action| MouseEvent {
+            action,
+            button: Button::None,
+            modifiers: Mods::default(),
+            location: PointI32 { x: 10, y: 5 },
+        };
+
+        let baseline = harness.buf().graphics()[0].clone();
+        assert!(baseline.src_width < baseline.width);
+        assert!(baseline.src_height < baseline.height);
+
+        // Horizontal wheel right advances src_x without changing crop size or
+        // re-uploading pixels; horizontal wheel left returns to baseline.
+        harness.mouse(wheel(Action::ScrollRight))?;
+        harness.render()?;
+        let right = harness.buf().graphics()[0].clone();
+        assert_eq!(
+            (
+                right.id,
+                right.revision,
+                right.cols,
+                right.rows,
+                right.src_width,
+                right.src_height,
+                right.src_y,
+            ),
+            (
+                baseline.id,
+                baseline.revision,
+                baseline.cols,
+                baseline.rows,
+                baseline.src_width,
+                baseline.src_height,
+                baseline.src_y,
+            )
+        );
+        assert!(
+            right.src_x > baseline.src_x,
+            "ScrollRight must advance src_x: before={}, after={}",
+            baseline.src_x,
+            right.src_x
+        );
+
+        harness.mouse(wheel(Action::ScrollLeft))?;
+        harness.render()?;
+        let back = harness.buf().graphics()[0].clone();
+        assert_eq!(back.src_x, baseline.src_x);
+
+        // Vertical wheel down/up shift src_y with constant crop dimensions.
+        harness.mouse(wheel(Action::ScrollDown))?;
+        harness.render()?;
+        let down = harness.buf().graphics()[0].clone();
+        assert_eq!(
+            (
+                down.id,
+                down.revision,
+                down.cols,
+                down.rows,
+                down.src_width,
+                down.src_height,
+                down.src_x,
+            ),
+            (
+                baseline.id,
+                baseline.revision,
+                baseline.cols,
+                baseline.rows,
+                baseline.src_width,
+                baseline.src_height,
+                baseline.src_x,
+            )
+        );
+        assert!(
+            down.src_y > baseline.src_y,
+            "ScrollDown must advance src_y: before={}, after={}",
+            baseline.src_y,
+            down.src_y
+        );
+
+        harness.mouse(wheel(Action::ScrollUp))?;
+        harness.render()?;
+        assert_eq!(harness.buf().graphics()[0].src_y, baseline.src_y);
+        Ok(())
+    }
 }
