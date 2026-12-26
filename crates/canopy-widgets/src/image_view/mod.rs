@@ -339,6 +339,20 @@ enum Zoom {
     Manual(f32),
 }
 
+/// Pre-matched block mosaic cells prepared on a worker thread so live media
+/// playback paints on non-Kitty terminals without blocking the UI thread.
+#[derive(Clone, Debug)]
+pub struct MatchedMosaic {
+    /// Target viewport cell size `(cols, rows)` used when matching.
+    pub size: Size,
+    /// Uniform background ground RGB color assumed while matching.
+    pub ground: [u8; 3],
+    /// Mosaic glyph tier used while matching.
+    pub tier: Tier,
+    /// Matched mosaic cells in row-major order (`size.w * size.h`).
+    pub cells: Vec<mosaic::Cell<[u8; 3]>>,
+}
+
 /// Widget that renders an image into terminal cells.
 ///
 /// Each cell is an 8×8 matrix of the image, matched to the block mosaic
@@ -369,6 +383,9 @@ pub struct ImageView {
     graphic_upload: Option<(u32, u32, Arc<Vec<u8>>)>,
     /// The cells of the last render.
     mosaic: Option<Mosaic>,
+    /// Optional worker-computed mosaic for the current frame, used on
+    /// non-Kitty terminals when `Zoom::Fit` and uniform background match.
+    prematched_mosaic: Option<MatchedMosaic>,
     /// Scratch raster in linear light, kept between renders.
     linear: LinearRaster,
     /// Scratch opaque raster, kept between renders.
@@ -720,6 +737,20 @@ impl ImageView {
             }
         }
         let tier = self.tier.unwrap_or_else(|| tier_for(render.glyphs()));
+        if matches!(self.zoom, Zoom::Fit)
+            && view.tl == Point::ZERO
+            && let Some(prematched) = &self.prematched_mosaic
+            && prematched.size == Size::new(view.w, view.h)
+            && prematched.tier == tier
+            && prematched.cells.len() == (view.w as usize).saturating_mul(view.h as usize)
+            && self.grounds.iter().all(|g| *g == prematched.ground)
+        {
+            for (index, cell) in prematched.cells.iter().enumerate() {
+                let at = point(index as u32 % view.w, index as u32 / view.w);
+                mosaic::put_cell(render, bounds, at, cell.fg, cell.bg, cell.ch)?;
+            }
+            return Ok(());
+        }
         let key = MosaicKey {
             view,
             zoom,
@@ -755,6 +786,7 @@ impl ImageView {
             graphic_revision: 1,
             graphic_upload: None,
             mosaic: None,
+            prematched_mosaic: None,
             linear: LinearRaster::new(),
             opaque: Vec::new(),
             grounds: Vec::new(),
@@ -826,6 +858,31 @@ impl ImageView {
     /// The view keeps its focus setting and its tier.
     pub fn set_image(&mut self, image: &RgbaImage) {
         self.replace(Arc::new(image.clone()));
+    }
+
+    /// Show `image` by shared reference, returning the view to its auto-fitted
+    /// state without cloning its pixel buffer.
+    pub fn set_shared_image(&mut self, image: Arc<RgbaImage>) {
+        self.replace(image);
+    }
+
+    /// Update the displayed animation or video frame in place without resetting
+    /// zoom or pan when dimensions match. Optional `prematched` mosaic cells
+    /// bypass UI-thread mosaic matching on non-Kitty terminals when viewport,
+    /// background, and glyph tier match.
+    pub fn set_frame(&mut self, image: Arc<RgbaImage>, prematched: Option<MatchedMosaic>) {
+        let same_size =
+            self.image.width() == image.width() && self.image.height() == image.height();
+        if !same_size {
+            self.replace(image);
+            self.prematched_mosaic = prematched;
+            return;
+        }
+        self.image = image;
+        self.graphic_revision = self.graphic_revision.wrapping_add(1);
+        self.graphic_upload = None;
+        self.mosaic = None;
+        self.prematched_mosaic = prematched;
     }
 
     /// Show `preview`, returning the view to its auto-fitted state. The view

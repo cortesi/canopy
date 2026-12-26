@@ -153,7 +153,14 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
     let mut session = TerminalSession::new(Box::new(CrosstermControl::new()))?;
     let probed = probe::probe_terminal();
     let mut graphics = probed.capabilities;
-    let mut be = CrosstermRender::with_local_temp_file(probed.kitty_local_temp_file);
+    let kitty_transport = if probed.kitty_shared_memory {
+        output::KittyTransport::SharedMemory
+    } else if probed.kitty_local_temp_file {
+        output::KittyTransport::LocalTempFile
+    } else {
+        output::KittyTransport::Direct
+    };
+    let mut be = CrosstermRender::with_kitty_transport(kitty_transport);
 
     let rx = cnpy
         .event_rx
@@ -164,6 +171,7 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
     let size = translate_result(terminal::size())?;
     cnpy.set_screen_size(Size::new(size.0.into(), size.1.into()))?;
     cnpy.set_graphics(graphics);
+    cnpy.set_kitty_local_transfer(kitty_transport != output::KittyTransport::Direct);
     cnpy.set_motion_live(true);
     cnpy.attach_terminal();
     if options.desktop {

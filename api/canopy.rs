@@ -468,6 +468,10 @@ impl Canopy {
     /// Return the native terminal graphics capabilities for this session.
     pub fn graphics(&self) -> GraphicsCapabilities;
 
+    /// Return whether the active terminal verified a fast local Kitty transfer
+    /// medium (`t=s` or `t=t`).
+    pub fn kitty_local_transfer(&self) -> bool;
+
     /// Drop the root's hold on `mode`, which removes it wherever it is in the
     /// stack unless a widget also holds it.
     ///
@@ -531,6 +535,10 @@ impl Canopy {
     /// Set the native terminal graphics capabilities for this session. Image
     /// geometry and paint paths depend on them, so a change triggers layout.
     pub fn set_graphics(&mut self, graphics: GraphicsCapabilities);
+
+    /// Record whether the active terminal verified a fast local Kitty transfer
+    /// medium (`t=s` or `t=t`).
+    pub fn set_kitty_local_transfer(&mut self, local_fast: bool);
 
     /// Switch to the theme `palette`, reapplying every widget style rule set.
     pub fn set_theme(&mut self, palette: Palette);

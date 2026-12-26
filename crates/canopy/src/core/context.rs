@@ -184,6 +184,13 @@ impl dyn ViewContext + '_ {
         self.core().graphics
     }
 
+    /// Return whether the terminal verified a fast local Kitty transfer medium
+    /// (`t=s` shared memory or `t=t` temporary file) rather than remote wire
+    /// chunks.
+    pub fn kitty_local_transfer(&self) -> bool {
+        self.core().kitty_local_transfer
+    }
+
     /// The root node of the tree.
     pub fn root_id(&self) -> NodeId {
         self.core().root

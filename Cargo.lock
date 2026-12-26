@@ -2056,6 +2056,7 @@ name = "musq"
 version = "0.0.4"
 dependencies = [
  "async-stream",
+ "blake3",
  "bytes",
  "crossbeam-queue",
  "either",

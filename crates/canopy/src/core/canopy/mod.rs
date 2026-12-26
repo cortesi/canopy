@@ -415,6 +415,18 @@ impl Canopy {
         }
     }
 
+    /// Return whether the active terminal verified a fast local Kitty transfer
+    /// medium (`t=s` or `t=t`).
+    pub fn kitty_local_transfer(&self) -> bool {
+        self.core.kitty_local_transfer
+    }
+
+    /// Record whether the active terminal verified a fast local Kitty transfer
+    /// medium (`t=s` or `t=t`).
+    pub fn set_kitty_local_transfer(&mut self, local_fast: bool) {
+        self.core.kitty_local_transfer = local_fast;
+    }
+
     /// Switch to the theme `palette`, reapplying every widget style rule set.
     pub fn set_theme(&mut self, palette: Palette) {
         // An earlier theme that waits for the next frame gives way.

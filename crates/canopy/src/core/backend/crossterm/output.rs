@@ -131,6 +131,27 @@ fn cell_coord(value: u32) -> io::Result<u16> {
     })
 }
 
+/// Kitty pixel upload medium negotiated at startup.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum KittyTransport {
+    /// Inline zlib-compressed base64 chunks (`t=d,o=z`).
+    #[default]
+    Direct,
+    /// Uncompressed local temporary file (`t=t`).
+    LocalTempFile,
+    /// Uncompressed POSIX shared-memory object (`t=s`), with `t=t` fallback.
+    SharedMemory,
+}
+
+/// Pending local resource written for an unflushed Kitty upload frame.
+enum PendingUpload {
+    /// Temporary file path to delete if the frame never flushes.
+    TempFile(PathBuf),
+    /// POSIX shared-memory name to unlink if the frame never flushes.
+    #[cfg(unix)]
+    Shm(String),
+}
+
 /// Crossterm-backed render backend.
 pub struct CrosstermRender {
     /// Stderr handle used for rendering output.
@@ -143,33 +164,39 @@ pub struct CrosstermRender {
     style: Option<ResolvedStyle>,
     /// Kitty images currently uploaded to the terminal, keyed by image ID.
     uploaded: HashMap<u32, UploadedGraphic>,
-    /// Whether the connected terminal verified local `t=t` temp-file transfers.
-    local_temp_file: bool,
-    /// Temporary upload files referenced by `self.pending` that have not yet
+    /// Preferred Kitty upload medium verified by the startup probe.
+    kitty_transport: KittyTransport,
+    /// Local upload resources referenced by `self.pending` that have not yet
     /// been flushed to the terminal.
-    pending_temp_files: Vec<PathBuf>,
+    pending_uploads: Vec<PendingUpload>,
 }
 
 impl Drop for CrosstermRender {
     fn drop(&mut self) {
-        self.cleanup_pending_temp_files();
+        self.cleanup_pending_uploads();
     }
 }
 
 impl CrosstermRender {
-    /// Build a renderer with explicit support for local `t=t` temp-file Kitty
-    /// uploads.
-    pub(super) fn with_local_temp_file(local_temp_file: bool) -> Self {
+    /// Build a renderer with explicit Kitty upload transport policy.
+    pub(super) fn with_kitty_transport(kitty_transport: KittyTransport) -> Self {
         let mut renderer = Self::default();
-        renderer.local_temp_file = local_temp_file;
+        renderer.kitty_transport = kitty_transport;
         renderer
     }
 
-    /// Delete any temporary Kitty transfer files that were queued into an
+    /// Delete any temporary Kitty transfer resources that were queued into an
     /// unflushed or failed frame.
-    fn cleanup_pending_temp_files(&mut self) {
-        for path in self.pending_temp_files.drain(..) {
-            drop(fs::remove_file(path));
+    fn cleanup_pending_uploads(&mut self) {
+        for upload in self.pending_uploads.drain(..) {
+            match upload {
+                PendingUpload::TempFile(path) => drop(fs::remove_file(path)),
+                #[cfg(unix)]
+                PendingUpload::Shm(name) => {
+                    use rustix::shm;
+                    shm::unlink(&name).ok();
+                }
+            }
         }
     }
     /// Write APC strings, `ESC _ payload ESC \`, after the emitted frame.
@@ -203,9 +230,9 @@ impl CrosstermRender {
         let result = flush_frame(&mut self.fp.lock(), &mut self.pending);
         if result.is_err() {
             self.uploaded.clear();
-            self.cleanup_pending_temp_files();
+            self.cleanup_pending_uploads();
         } else {
-            self.pending_temp_files.clear();
+            self.pending_uploads.clear();
         }
         result
     }
@@ -217,9 +244,9 @@ impl CrosstermRender {
         let result = flush_synchronized_frame(&mut self.fp.lock(), &mut self.pending);
         if result.is_err() {
             self.uploaded.clear();
-            self.cleanup_pending_temp_files();
+            self.cleanup_pending_uploads();
         } else {
-            self.pending_temp_files.clear();
+            self.pending_uploads.clear();
         }
         result
     }
@@ -241,16 +268,16 @@ impl CrosstermRender {
                     || prev.height != placement.height
             });
             if needs_upload {
-                let temp_file = encode_kitty_transmit(
+                let pending = encode_kitty_transmit(
                     &mut self.pending,
                     id,
                     placement.width,
                     placement.height,
                     &placement.rgba,
-                    self.local_temp_file,
+                    self.kitty_transport,
                 )?;
-                if let Some(path) = temp_file {
-                    self.pending_temp_files.push(path);
+                if let Some(upload) = pending {
+                    self.pending_uploads.push(upload);
                 }
             }
             let target = UploadedGraphic {
@@ -385,19 +412,91 @@ fn try_write_kitty_temp_file(rgba: &[u8]) -> Option<PathBuf> {
     None
 }
 
-/// Emit a Kitty `a=t` upload for `rgba`: uses a zero-compression local temp
-/// file (`t=t`) for large payloads when supported, falling back cleanly to
-/// chunked zlib-compressed direct (`t=d`) transfer.
+/// Write raw RGBA8 bytes into a newly created POSIX shared-memory object so
+/// local terminals supporting `t=s` read and unlink it without filesystem I/O.
+#[cfg(unix)]
+fn try_write_kitty_shm(rgba: &[u8]) -> Option<String> {
+    use core::ptr;
+
+    use rustix::{
+        fs::ftruncate,
+        mm::{MapFlags, ProtFlags, mmap, munmap},
+        shm::{self, Mode, OFlags},
+    };
+
+    if rgba.is_empty() {
+        return None;
+    }
+    let len = u64::try_from(rgba.len()).ok()?;
+    let pid = process::id();
+    for _ in 0..8 {
+        let seq = KITTY_TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+        // Keep the name <= 30 bytes to stay under macOS's 31-byte PSHMNAMLEN.
+        let name = format!("/cg-{pid}-{seq}");
+        let Ok(fd) = shm::open(
+            &name,
+            OFlags::CREATE | OFlags::EXCL | OFlags::RDWR,
+            Mode::RUSR | Mode::WUSR,
+        ) else {
+            continue;
+        };
+        if ftruncate(&fd, len).is_err() {
+            shm::unlink(&name).ok();
+            return None;
+        }
+        // SAFETY: `fd` is a newly created shared-memory object sized to
+        // `rgba.len()`; we map it writable, copy `rgba`, and unmap immediately.
+        let mapped = unsafe {
+            mmap(
+                ptr::null_mut(),
+                rgba.len(),
+                ProtFlags::WRITE,
+                MapFlags::SHARED,
+                &fd,
+                0,
+            )
+        };
+        let Ok(addr) = mapped else {
+            shm::unlink(&name).ok();
+            return None;
+        };
+        // SAFETY: `addr` points to a valid `rgba.len()`-byte writable mapping.
+        unsafe {
+            ptr::copy_nonoverlapping(rgba.as_ptr(), addr.cast::<u8>(), rgba.len());
+            munmap(addr, rgba.len()).ok();
+        }
+        return Some(name);
+    }
+    None
+}
+
+/// Emit a Kitty `a=t` upload for `rgba`: uses zero-compression POSIX shared
+/// memory (`t=s`) or local temp file (`t=t`) for large payloads when
+/// supported, falling back cleanly to chunked zlib-compressed direct (`t=d`).
 fn encode_kitty_transmit(
     out: &mut Vec<u8>,
     id: u32,
     width: u32,
     height: u32,
     rgba: &[u8],
-    local_temp_file: bool,
-) -> io::Result<Option<PathBuf>> {
-    if local_temp_file
+    transport: KittyTransport,
+) -> io::Result<Option<PendingUpload>> {
+    #[cfg(unix)]
+    if transport == KittyTransport::SharedMemory
         && rgba.len() >= KITTY_TEMP_FILE_THRESHOLD
+        && let Some(name) = try_write_kitty_shm(rgba)
+    {
+        let encoded_name = BASE64.encode(name.as_bytes());
+        write!(
+            out,
+            "\x1b_Ga=t,f=32,t=s,s={width},v={height},i={id},q=2;{encoded_name}\x1b\\"
+        )?;
+        return Ok(Some(PendingUpload::Shm(name)));
+    }
+    if matches!(
+        transport,
+        KittyTransport::LocalTempFile | KittyTransport::SharedMemory
+    ) && rgba.len() >= KITTY_TEMP_FILE_THRESHOLD
         && let Some(path) = try_write_kitty_temp_file(rgba)
     {
         if let Some(path_str) = path.to_str() {
@@ -406,7 +505,7 @@ fn encode_kitty_transmit(
                 out,
                 "\x1b_Ga=t,f=32,t=t,s={width},v={height},i={id},q=2;{encoded_path}\x1b\\"
             )?;
-            return Ok(Some(path));
+            return Ok(Some(PendingUpload::TempFile(path)));
         }
         drop(fs::remove_file(&path));
     }
@@ -560,8 +659,8 @@ impl Default for CrosstermRender {
             cursor: None,
             style: None,
             uploaded: HashMap::new(),
-            local_temp_file: false,
-            pending_temp_files: Vec::new(),
+            kitty_transport: KittyTransport::Direct,
+            pending_uploads: Vec::new(),
         }
     }
 }
@@ -569,7 +668,7 @@ impl Default for CrosstermRender {
 impl RenderBackend for CrosstermRender {
     fn reset(&mut self) -> Result<()> {
         self.pending.clear();
-        self.cleanup_pending_temp_files();
+        self.cleanup_pending_uploads();
         self.cursor = None;
         self.style = None;
         Ok(())
@@ -993,22 +1092,25 @@ mod tests {
             src_height: 0,
         };
 
-        // Without local temp file support, large uploads stay chunked zlib t=d.
-        let mut direct_backend = CrosstermRender::with_local_temp_file(false);
+        // Without local transport, large uploads stay chunked zlib t=d.
+        let mut direct_backend = CrosstermRender::with_kitty_transport(KittyTransport::Direct);
         direct_backend.sync_graphics(from_ref(&placement))?;
         let direct_wire = String::from_utf8(direct_backend.pending.clone()).expect("utf8 wire");
         assert!(direct_wire.contains("\x1b_Ga=t,f=32,o=z,s=64,v=64,i=91,q=2,m="));
-        assert!(direct_backend.pending_temp_files.is_empty());
+        assert!(direct_backend.pending_uploads.is_empty());
 
         // With local temp file support, large uploads emit a single t=t APC
         // pointing to a private temp file containing the exact raw RGBA8 bytes.
-        let mut temp_backend = CrosstermRender::with_local_temp_file(true);
+        let mut temp_backend = CrosstermRender::with_kitty_transport(KittyTransport::LocalTempFile);
         temp_backend.sync_graphics(from_ref(&placement))?;
         let wire = String::from_utf8(temp_backend.pending.clone()).expect("utf8 wire");
         let prefix = "\x1b_Ga=t,f=32,t=t,s=64,v=64,i=91,q=2;";
         assert!(wire.starts_with(prefix), "unexpected wire: {wire}");
-        assert_eq!(temp_backend.pending_temp_files.len(), 1);
-        let path = temp_backend.pending_temp_files[0].clone();
+        assert_eq!(temp_backend.pending_uploads.len(), 1);
+        let PendingUpload::TempFile(path) = &temp_backend.pending_uploads[0] else {
+            panic!("expected temp file upload");
+        };
+        let path = path.clone();
         assert!(path.to_string_lossy().contains("tty-graphics-protocol"));
         let rest = &wire[prefix.len()..];
         let b64 = rest.split("\x1b\\").next().expect("ST terminator");
@@ -1020,6 +1122,39 @@ mod tests {
         // Resetting an unflushed frame removes the orphaned temp file.
         temp_backend.reset()?;
         assert!(!path.exists(), "reset must clean up unflushed temp file");
+
+        // With POSIX shared memory support, large uploads emit t=s and unlink
+        // cleanly if the frame is reset before flushing.
+        #[cfg(unix)]
+        {
+            let mut shm_backend =
+                CrosstermRender::with_kitty_transport(KittyTransport::SharedMemory);
+            shm_backend.sync_graphics(from_ref(&placement))?;
+            let shm_wire = String::from_utf8(shm_backend.pending.clone()).expect("utf8 wire");
+            let shm_prefix = "\x1b_Ga=t,f=32,t=s,s=64,v=64,i=91,q=2;";
+            assert!(
+                shm_wire.starts_with(shm_prefix),
+                "unexpected wire: {shm_wire}"
+            );
+            assert_eq!(shm_backend.pending_uploads.len(), 1);
+            let PendingUpload::Shm(name) = &shm_backend.pending_uploads[0] else {
+                panic!("expected shm upload");
+            };
+            let name = name.clone();
+            let rest = &shm_wire[shm_prefix.len()..];
+            let b64 = rest.split("\x1b\\").next().expect("ST terminator");
+            let decoded_name =
+                String::from_utf8(BASE64.decode(b64).expect("base64 shm")).expect("utf8 shm");
+            assert_eq!(decoded_name, name);
+            shm_backend.reset()?;
+            {
+                use rustix::shm::{Mode, OFlags, open};
+                assert!(
+                    open(&name, OFlags::RDONLY, Mode::empty()).is_err(),
+                    "reset must unlink unflushed shm object"
+                );
+            }
+        }
         Ok(())
     }
 }

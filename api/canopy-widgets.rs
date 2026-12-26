@@ -2164,6 +2164,12 @@ impl ImageView {
     pub fn pan(&mut self, ctx: &mut dyn Context, dir: ScrollDirection)
     -> canopy::error::Result<()>;
 
+    /// Update the displayed animation or video frame in place without resetting
+    /// zoom or pan when dimensions match. Optional `prematched` mosaic cells
+    /// bypass UI-thread mosaic matching on non-Kitty terminals when viewport,
+    /// background, and glyph tier match.
+    pub fn set_frame(&mut self, image: Arc<RgbaImage>, prematched: Option<MatchedMosaic>);
+
     /// Show a different image, returning the view to its auto-fitted state.
     /// The view keeps its focus setting and its tier.
     pub fn set_image(&mut self, image: &RgbaImage);
@@ -2180,6 +2186,10 @@ impl ImageView {
     /// shares the preview's pixels rather than copying them, and keeps its
     /// focus setting and its tier.
     pub fn set_preview(&mut self, preview: ImagePreview);
+
+    /// Show `image` by shared reference, returning the view to its auto-fitted
+    /// state without cloning its pixel buffer.
+    pub fn set_shared_image(&mut self, image: Arc<RgbaImage>);
 
     /// Draw with the symbols of `tier`, or with none, the symbols that the
     /// terminal's glyphs allow.
@@ -2825,6 +2835,20 @@ impl<W: Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> CommandNode for
 impl<W: 'static + Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> Register for List<W, K> {}
 
 impl<W: 'static + Selectable, K: 'static + Clone + Eq + Hash + ToArgValue> Widget for List<W, K> {}
+
+/// Pre-matched block mosaic cells prepared on a worker thread so live media
+/// playback paints on non-Kitty terminals without blocking the UI thread.
+#[derive(Clone, Debug)]
+pub struct MatchedMosaic {
+    /// Target viewport cell size `(cols, rows)` used when matching.
+    pub size: Size,
+    /// Uniform background ground RGB color assumed while matching.
+    pub ground: [u8; 3],
+    /// Mosaic glyph tier used while matching.
+    pub tier: Tier,
+    /// Matched mosaic cells in row-major order (`size.w * size.h`).
+    pub cells: Vec<Cell<[u8; 3]>>,
+}
 
 /// A modal menu: a titled frame that holds rows, each with a call.
 ///

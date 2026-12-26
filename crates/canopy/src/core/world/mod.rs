@@ -135,6 +135,9 @@ pub struct Core {
     pub(crate) glyphs: Glyphs,
     /// Native terminal graphics capabilities for the active session.
     pub(crate) graphics: GraphicsCapabilities,
+    /// Whether the connected terminal verified a fast local Kitty upload
+    /// medium (`t=s` shared memory or `t=t` temp file).
+    pub(crate) kitty_local_transfer: bool,
 }
 
 /// Journal for one outermost tree edit and all nested edits it performs.
@@ -271,6 +274,7 @@ impl Core {
             motion_read: Cell::new(false),
             glyphs: Glyphs::default(),
             graphics: GraphicsCapabilities::default(),
+            kitty_local_transfer: false,
         }
     }
 

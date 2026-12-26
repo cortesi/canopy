@@ -32,11 +32,13 @@ const FEATURE_QUERY_ID: &str = "i=31337";
 const CLASSIC_QUERY_ID: &str = "i=31338";
 /// Image ID used for the 1x1 local temporary-file (`t=t`) transfer probe.
 const TEMP_FILE_QUERY_ID: &str = "i=31339";
+/// Image ID used for the 1x1 POSIX shared-memory (`t=s`) transfer probe.
+const SHM_QUERY_ID: &str = "i=31340";
 /// Maximum total time spent waiting for terminal probe replies.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(150);
 /// Maximum probe response bytes buffered before stopping.
 const MAX_PROBE_BYTES: usize = 4096;
-/// Monotonic suffix for temporary probe files.
+/// Monotonic suffix for temporary probe files and shm objects.
 static PROBE_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Capabilities discovered by the startup terminal probe.
@@ -47,6 +49,8 @@ pub(super) struct ProbeResult {
     /// True when the terminal verified local `t=t` temp-file transfers over
     /// the same filesystem.
     pub(super) kitty_local_temp_file: bool,
+    /// True when the terminal verified POSIX shared-memory (`t=s`) transfers.
+    pub(super) kitty_shared_memory: bool,
 }
 
 /// Parsed result of the startup capability probe.
@@ -56,6 +60,8 @@ struct ProbeReply {
     kitty_placeholders: bool,
     /// Whether the terminal accepted the local `t=t` temporary-file probe.
     kitty_local_temp_file: bool,
+    /// Whether the terminal accepted the POSIX shared-memory (`t=s`) probe.
+    kitty_shared_memory: bool,
     /// Optional cell `(width, height)` in pixels reported by `CSI 16 t`.
     cell_pixels: Option<(u16, u16)>,
     /// Whether the trailing `DA1` sentinel response has arrived.
@@ -69,6 +75,77 @@ impl Drop for TempFileGuard {
     fn drop(&mut self) {
         drop(fs::remove_file(&self.0));
     }
+}
+
+/// Unlink a probe POSIX shared-memory object if the terminal did not consume
+/// it.
+#[cfg(unix)]
+struct ShmGuard(String);
+
+#[cfg(unix)]
+impl Drop for ShmGuard {
+    fn drop(&mut self) {
+        use rustix::shm;
+        shm::unlink(&self.0).ok();
+    }
+}
+
+/// Create a 3-byte 1x1 RGB24 POSIX shared-memory probe object whose name fits
+/// within macOS's 31-byte `PSHMNAMLEN` ceiling.
+#[cfg(unix)]
+fn create_shm_probe() -> Option<ShmGuard> {
+    use core::ptr;
+
+    use rustix::{
+        fs::ftruncate,
+        mm::{MapFlags, ProtFlags, mmap, munmap},
+        shm::{self, Mode, OFlags},
+    };
+
+    let pid = process::id();
+    for _ in 0..8 {
+        let seq = PROBE_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let name = format!("/cgp-{pid}-{seq}");
+        let Ok(fd) = shm::open(
+            &name,
+            OFlags::CREATE | OFlags::EXCL | OFlags::RDWR,
+            Mode::RUSR | Mode::WUSR,
+        ) else {
+            continue;
+        };
+        if ftruncate(&fd, 3).is_err() {
+            shm::unlink(&name).ok();
+            return None;
+        }
+        // SAFETY: `fd` is a freshly created 3-byte shared-memory object; we
+        // map 3 writable bytes, copy the 1x1 RGB pixel, and immediately unmap.
+        let mapped = unsafe {
+            mmap(
+                ptr::null_mut(),
+                3,
+                ProtFlags::WRITE,
+                MapFlags::SHARED,
+                &fd,
+                0,
+            )
+        };
+        let Ok(addr) = mapped else {
+            shm::unlink(&name).ok();
+            return None;
+        };
+        // SAFETY: `addr` points to a valid 3-byte writable mapping.
+        unsafe {
+            ptr::copy_nonoverlapping([0xffu8, 0x00, 0x00].as_ptr(), addr.cast::<u8>(), 3);
+            munmap(addr, 3).ok();
+        }
+        return Some(ShmGuard(name));
+    }
+    None
+}
+
+#[cfg(not(unix))]
+fn create_shm_probe() -> Option<()> {
+    None
 }
 
 /// Create a 3-byte 1x1 RGB24 probe file in the system temp directory whose
@@ -97,15 +174,20 @@ fn create_temp_file_probe() -> Option<TempFileGuard> {
     None
 }
 
-/// Assemble the startup probe sequence batch, optionally including a `t=t`
-/// local transfer query for `temp_file_path`.
-fn build_probe_sequence(temp_file_path: Option<&str>) -> Vec<u8> {
-    let mut seq = Vec::with_capacity(256);
+/// Assemble the startup probe sequence batch, optionally including `t=t` and
+/// `t=s` local transfer queries.
+fn build_probe_sequence(temp_file_path: Option<&str>, shm_name: Option<&str>) -> Vec<u8> {
+    let mut seq = Vec::with_capacity(320);
     seq.extend_from_slice(b"\x1b_Gi=31337,a=q,e=T,U=1\x1b\\");
     seq.extend_from_slice(b"\x1b_Gi=31338,a=q,s=1,v=1,f=24,t=d;/wAA\x1b\\");
     if let Some(path) = temp_file_path {
         seq.extend_from_slice(b"\x1b_Gi=31339,a=q,s=1,v=1,f=24,t=t;");
         seq.extend_from_slice(BASE64.encode(path.as_bytes()).as_bytes());
+        seq.extend_from_slice(b"\x1b\\");
+    }
+    if let Some(name) = shm_name {
+        seq.extend_from_slice(b"\x1b_Gi=31340,a=q,s=1,v=1,f=24,t=s;");
+        seq.extend_from_slice(BASE64.encode(name.as_bytes()).as_bytes());
         seq.extend_from_slice(b"\x1b\\");
     }
     seq.extend_from_slice(b"\x1b[16t\x1b[c");
@@ -138,6 +220,7 @@ pub(super) fn probe_terminal() -> ProbeResult {
                 cell_pixels: ioctl_pixels,
             },
             kitty_local_temp_file: false,
+            kitty_shared_memory: false,
         };
     }
 
@@ -148,6 +231,7 @@ pub(super) fn probe_terminal() -> ProbeResult {
             cell_pixels: ioctl_pixels.or(reply.cell_pixels),
         },
         kitty_local_temp_file: reply.kitty_local_temp_file,
+        kitty_shared_memory: reply.kitty_shared_memory,
     }
 }
 
@@ -156,7 +240,12 @@ pub(super) fn probe_terminal() -> ProbeResult {
 fn run_probe() -> io::Result<ProbeReply> {
     let temp_guard = create_temp_file_probe();
     let temp_path = temp_guard.as_ref().and_then(|guard| guard.0.to_str());
-    let sequence = build_probe_sequence(temp_path);
+    let shm_guard = create_shm_probe();
+    #[cfg(unix)]
+    let shm_name = shm_guard.as_ref().map(|guard| guard.0.as_str());
+    #[cfg(not(unix))]
+    let shm_name: Option<&str> = None;
+    let sequence = build_probe_sequence(temp_path, shm_name);
 
     let mut err = io::stderr().lock();
     err.write_all(&sequence)?;
@@ -231,6 +320,10 @@ fn parse_probe_response(raw: &[u8]) -> ProbeReply {
                             reply.kitty_placeholders = true;
                             reply.kitty_local_temp_file = true;
                         }
+                        Some(KittyReplyKind::SharedMemory) => {
+                            reply.kitty_placeholders = true;
+                            reply.kitty_shared_memory = true;
+                        }
                         None => {}
                     }
                 }
@@ -281,6 +374,8 @@ enum KittyReplyKind {
     Placeholders,
     /// Local temporary-file transfer probe (`i=31339`).
     LocalTempFile,
+    /// POSIX shared-memory transfer probe (`i=31340`).
+    SharedMemory,
 }
 
 /// Classify a Kitty graphics APC payload acknowledging one of our probe IDs
@@ -290,6 +385,9 @@ fn kitty_reply_kind(body: &[u8]) -> Option<KittyReplyKind> {
     let (meta, status) = text.split_once(';')?;
     if status != "OK" {
         return None;
+    }
+    if meta.split(',').any(|part| part == SHM_QUERY_ID) {
+        return Some(KittyReplyKind::SharedMemory);
     }
     if meta.split(',').any(|part| part == TEMP_FILE_QUERY_ID) {
         return Some(KittyReplyKind::LocalTempFile);
@@ -321,13 +419,14 @@ mod tests {
 
     #[test]
     fn parses_pronk_feature_query_and_da1_reply() {
-        let raw = b"\x1b_Gi=31337,e=T,U=1;OK\x1b\\\x1b_Gi=31338;OK\x1b\\\x1b_Gi=31339;OK\x1b\\\x1b[6;16;8t\x1b[?6c";
+        let raw = b"\x1b_Gi=31337,e=T,U=1;OK\x1b\\\x1b_Gi=31338;OK\x1b\\\x1b_Gi=31339;OK\x1b\\\x1b_Gi=31340;OK\x1b\\\x1b[6;16;8t\x1b[?6c";
         let reply = parse_probe_response(raw);
         assert_eq!(
             reply,
             ProbeReply {
                 kitty_placeholders: true,
                 kitty_local_temp_file: true,
+                kitty_shared_memory: true,
                 cell_pixels: Some((8, 16)),
                 saw_da1: true,
             }
