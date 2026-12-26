@@ -19,6 +19,7 @@ use canopy::{
     Canopy, CanopyBuilder,
     error::ScriptErrorKind,
     geom::Size,
+    render::GraphicsCapabilities,
     runtime::TurnError,
     script::{AutomationHandle, FixtureInfo, ScriptAssertion, ScriptCheckDiagnostic, ScriptShot},
     terminal::RunOptions,
@@ -556,10 +557,15 @@ pub struct ScriptEvalRequest {
     /// dimensions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen: Option<ScreenSize>,
+    /// Optional headless terminal graphics capabilities (for example Kitty
+    /// `U=1` placeholders and cell pixel dimensions for screenshot rendering).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphics: Option<GraphicsCapabilities>,
 }
 
 impl ScriptEvalRequest {
-    /// Construct a request with default fixture, timeout, and screen options.
+    /// Construct a request with default fixture, timeout, screen, and graphics
+    /// options.
     pub fn new(source: impl Into<String>) -> Self;
 
     /// Return the time limit of the evaluation, or `None` without one. A

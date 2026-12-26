@@ -30,7 +30,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use canopy::render::ScreenCapture;
+use canopy::render::{GraphicsCapabilities, ScreenCapture};
 use canopy_mcp::{
     ApplyFixtureRequest, ApplyFixtureResponse, BootstrapRequest, EvalReport, READY_SOCKET_ENV,
     ScreenSize, ScriptErrorType, ScriptEvalRequest, SuiteConfig, plan_suite,
@@ -363,10 +363,17 @@ impl ScreenshotRequest {
     /// One evaluation does both, because a headless app is new for each.
     fn into_eval(self) -> ScriptEvalRequest {
         let capture = "return canopy.capture()";
+        let graphics = Screenshot::new(TOOL_SCREENSHOT)
+            .ok()
+            .map(|shot| GraphicsCapabilities {
+                kitty_placeholders: true,
+                cell_pixels: Some(shot.cell_pixels()),
+            });
         ScriptEvalRequest {
             fixture: self.fixture,
             screen: self.screen,
             timeout_ms: self.timeout_ms,
+            graphics,
             ..ScriptEvalRequest::new(match self.source {
                 Some(source) => format!("{TOOL_SOURCE_PREFIX}{source}\nend)()\n{capture}"),
                 None => capture.to_owned(),

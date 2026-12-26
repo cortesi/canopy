@@ -443,6 +443,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "canopy",
+ "canopy-icons",
  "canopy-markdown",
  "canopy-options",
  "canopy-widgets",
@@ -465,6 +466,17 @@ name = "canopy-geom"
 version = "0.0.1"
 dependencies = [
  "proptest",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "canopy-icons"
+version = "0.0.1"
+dependencies = [
+ "canopy",
+ "flate2",
+ "resvg",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -571,6 +583,7 @@ version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
  "canopy",
+ "canopy-icons",
  "canopy-mosaic",
  "canopy-xmark",
  "criterion",

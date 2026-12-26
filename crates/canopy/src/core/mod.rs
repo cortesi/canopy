@@ -14,6 +14,8 @@ pub mod error;
 pub mod event;
 /// Named, reproducible application fixtures.
 pub mod fixture;
+/// Image icon descriptors and provider trait.
+pub mod icon;
 /// Node data and arena structures.
 pub mod node;
 /// Recoverable failures reported while the application keeps running.

@@ -8,12 +8,13 @@ use canopy::{
     derive_commands,
     error::{Error, Result},
     geom::{Line, Size},
+    icon::Icon,
     input::{Event, FrameworkBindingGroup, ModalOptions, ModalSession, Opened, mouse},
     layout::{Layout, LayoutOverride, MeasureConstraints, Measurement},
     render::Render,
     runtime::WidgetSemantics,
     style::roles,
-    text::{self, Truncate},
+    text::{self, Span, Truncate},
 };
 
 use crate::{
@@ -333,14 +334,24 @@ where
         rndr.push_layer("dropdown");
         let line = ctx.view().view_rect_local().line(0);
         let Some(item) = self.chosen() else {
-            rndr.text("muted", line, INDICATOR)?;
+            rndr.spans(
+                line,
+                [Span::icon("muted", Icon::new("chevron-down"), INDICATOR)],
+            )?;
             return Ok(());
         };
         label::paint(rndr, line, None, "", item, INDICATOR_WIDTH, Truncate::End)?;
         let room = line.w.saturating_sub(INDICATOR_WIDTH);
         let shown = text::width(item.label()).min(room);
         let after = Line::new(line.tl.x + shown, line.tl.y, line.w - shown);
-        rndr.text(roles::TEXT, after, INDICATOR)?;
+        rndr.spans(
+            after,
+            [Span::icon(
+                roles::TEXT,
+                Icon::new("chevron-down"),
+                INDICATOR,
+            )],
+        )?;
         Ok(())
     }
 

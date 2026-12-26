@@ -8,12 +8,13 @@ use canopy::{
     derive_commands,
     error::Result,
     geom::{Point, Rect, Size},
+    icon::Icon,
     input::{Event, Intent},
     layout::{CanvasContext, MeasureConstraints, Measurement, ScrollOp},
     render::Render,
     runtime::WidgetSemantics,
     style::roles,
-    text::{self, Truncate},
+    text::{self, Span, SpanLine, Truncate},
 };
 
 use crate::{
@@ -295,11 +296,33 @@ where
             } else {
                 chosen.then_some("chosen")
             };
-            label::paint(
+            let row_style = match state {
+                Some(state) => state,
+                None if self.items[visible.row].muted() => "muted",
+                None => roles::TEXT,
+            };
+            let lead_text = if chosen { self.glyphs.1 } else { self.glyphs.0 };
+            let lead = if rndr.icons_active() && self.glyphs == CHOICE_GLYPHS {
+                let (icon_name, fallback) = if chosen {
+                    ("circle-dot", "◉ ")
+                } else {
+                    ("circle", "○ ")
+                };
+                SpanLine::from([
+                    Span::new(row_style, " "),
+                    Span::icon(row_style, Icon::new(icon_name), fallback),
+                    Span::new(row_style, " "),
+                ])
+            } else if rndr.icons_active() && chosen && lead_text == "✓ " {
+                SpanLine::from(Span::icon(row_style, Icon::new("check"), "✓ "))
+            } else {
+                SpanLine::from(Span::new(row_style, lead_text))
+            };
+            label::paint_with_lead(
                 rndr,
                 visible.area.line(0),
                 state,
-                if chosen { self.glyphs.1 } else { self.glyphs.0 },
+                &lead,
                 &self.items[visible.row],
                 0,
                 Truncate::End,

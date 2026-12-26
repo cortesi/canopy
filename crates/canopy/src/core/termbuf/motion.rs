@@ -14,6 +14,7 @@ use super::TermBuf;
 use crate::{
     core::cursor::{CursorMotion, CursorShape},
     geom::{Point, Rect},
+    render::PLACEHOLDER_CHAR,
     style::{Attr, AttrSet, Color, Coverage, Mix, MotionClocks, Paint, ResolvedStyle, Rest},
 };
 
@@ -229,7 +230,13 @@ impl TermBuf {
             let style = record.style.resolve(clocks);
             let end = index.saturating_add(record.span).min(cells.len());
             for cell in &mut cells[index..end] {
-                cell.style = style;
+                if cell.ch == PLACEHOLDER_CHAR {
+                    // Never overwrite the 24-bit Kitty image ID encoded in fg.
+                    cell.style.bg = style.bg;
+                    cell.style.attrs = style.attrs;
+                } else {
+                    cell.style = style;
+                }
             }
         }
     }
@@ -275,7 +282,17 @@ impl TermBuf {
         }
         let range = self.grapheme_span(index)?;
         let off = self.cells[range.start].style;
-        let on = cursor_style(off, shape, color);
+        let on = if self.cells[range.start].ch == PLACEHOLDER_CHAR {
+            // Preserve the 24-bit Kitty image ID encoded in the placeholder fg.
+            match shape {
+                CursorShape::Block => ResolvedStyle::new(off.fg, color, off.attrs),
+                CursorShape::Underline => {
+                    ResolvedStyle::new(off.fg, off.bg, off.attrs.with(Attr::Underline))
+                }
+            }
+        } else {
+            cursor_style(off, shape, color)
+        };
         self.clear_motion(range.start);
         let paint = CursorPaint {
             base: range.start,

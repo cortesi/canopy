@@ -13,11 +13,12 @@ use std::{
 
 use canopy::{
     error::Result,
-    geom::{Point, Rect, Size},
+    geom::{Line, Point, Rect, Size},
+    icon::Icon,
     render::{GraphicId, GraphicPlacement, MAX_PLACEHOLDER_DIM, Render},
     rgb,
     style::{Attr, AttrSet, Color, Mix, Paint, PartialStyle, StyleRules, themes::Palette},
-    text,
+    text::{self, SpanLine},
 };
 #[cfg(feature = "syntax")]
 use canopy_widgets::highlight::Grammar;
@@ -252,6 +253,9 @@ pub struct PreparedRun {
     pub object: Option<u64>,
     /// Optional worker-prepared syntax role or fixed host style.
     syntax: Option<SpanStyle>,
+    /// Optional inline image icon name associated with this run (such as a
+    /// callout alert icon or task checkbox).
+    icon: Option<&'static str>,
 }
 
 impl PreparedRun {
@@ -1216,6 +1220,21 @@ impl PresentationSnapshot {
                 let whole_selected = grounded && whole_selected;
                 let whole_current = grounded && whole_current;
                 let whole_search = grounded && whole_search;
+                if !whole_selected
+                    && !whole_current
+                    && !whole_search
+                    && paint_icon_run(
+                        render,
+                        run,
+                        visible,
+                        y,
+                        local_y,
+                        ground,
+                        self.geometry.width,
+                    )?
+                {
+                    continue;
+                }
                 let mut x = run.x;
                 for (byte, g) in text::grapheme_indices(&run.text) {
                     let width = text::grapheme_width(g) as u32;
@@ -2541,6 +2560,71 @@ fn rail(row: &mut PreparedRow, rails: &Prefix, inset: u32, width: u32, glyphs: G
     row.runs.extend(runs);
 }
 
+/// Paint an icon-backed Markdown run (task checkbox or callout alert heading)
+/// when Kitty icons are active, returning `true` when the run was painted.
+fn paint_icon_run(
+    render: &mut Render,
+    run: &PreparedRun,
+    visible: Rect,
+    y: u32,
+    local_y: u32,
+    ground: &str,
+    canvas_width: u32,
+) -> Result<bool> {
+    let (true, Some(icon_name)) = (render.icons_active(), run.icon) else {
+        return Ok(false);
+    };
+    if run.reading.is_some() && run.width >= 3 {
+        let area = Rect::new(run.x, y, run.width, 1);
+        if !visible.contains_rect(area) {
+            return Ok(false);
+        }
+        let local = Point {
+            x: run.x - visible.tl.x,
+            y: local_y,
+        };
+        let fallback = if icon_name == "square-check" {
+            "☑ "
+        } else {
+            "☐ "
+        };
+        let mut spans = SpanLine::new();
+        spans.push(run.role, " ");
+        spans.push_icon(run.role, Icon::new(icon_name), fallback);
+        let tail = usize::try_from(run.width.saturating_sub(3)).unwrap_or(0);
+        if tail > 0 {
+            spans.push(run.role, " ".repeat(tail));
+        }
+        render.spans_over(Line::new(local.x, local.y, run.width), ground, &spans)?;
+        return Ok(true);
+    }
+    if run.reading.is_none() {
+        let total_w = run.width.saturating_add(2);
+        let draw_w = total_w.min(canvas_width.saturating_sub(run.x));
+        if run.x >= visible.tl.x && run.x < visible.right() && draw_w >= 2 {
+            let local_x = run.x - visible.tl.x;
+            let avail = visible.right().saturating_sub(run.x).min(draw_w);
+            let mut spans = SpanLine::new();
+            spans.push_icon(run.role, Icon::new(icon_name), "  ");
+            spans.push(run.role, run.text.as_str());
+            render.spans_over(Line::new(local_x, local_y, avail), ground, &spans)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Return the Lucide icon name representing an alert `tone`.
+fn alert_icon(tone: AlertTone) -> &'static str {
+    match tone {
+        AlertTone::Note => "info",
+        AlertTone::Tip => "lightbulb",
+        AlertTone::Important => "circle-alert",
+        AlertTone::Warning => "triangle-alert",
+        AlertTone::Caution => "flame",
+    }
+}
+
 /// Return the label that an alert's first block shows, and its style, which
 /// takes the colour of the alert's tone.
 fn block_label(block: &Block) -> Option<(&str, &'static str)> {
@@ -2562,16 +2646,24 @@ fn label_rows(
     let Some((label, style)) = block_label(block) else {
         return Vec::new();
     };
+    let icon = block.alerts.last().map(|alert| alert_icon(alert.tone));
     let glyphs = geometry.glyphs;
     let nesting = block_nesting(block, glyphs);
     let indent = nesting.width().min(body);
     text::wrap(label, geometry.prose().saturating_sub(indent))
         .into_iter()
-        .map(|line| {
+        .enumerate()
+        .map(|(index, line)| {
             let mut row = make_row();
             rail(&mut row, &nesting, inset, body, glyphs);
             let at = inset + indent;
             decoration(&mut row, at, &line, body - indent, style, None, glyphs);
+            if index == 0
+                && let Some(icon_name) = icon
+                && let Some(run) = row.runs.last_mut()
+            {
+                run.icon = Some(icon_name);
+            }
             row
         })
         .collect()
@@ -2647,6 +2739,7 @@ fn add(
     let width = text::width(&value);
     if let Some(last) = row.runs.last_mut()
         && last.syntax == syntax
+        && last.icon.is_none()
         && last.role == role
         && last.object == object
         && last.x + last.width == x
@@ -2673,6 +2766,7 @@ fn add(
         reading: range,
         object,
         syntax,
+        icon: None,
     });
 }
 
@@ -2818,16 +2912,21 @@ fn wrap(
             .max_by_key(|(index, _)| *index)
             .map(|(_, span)| *span);
         let object = active.iter().find_map(|(_, span)| span.object);
-        let run_role = span.map_or(role, |s| {
-            inline[match s.role {
-                InlineRole::Emphasis => 0,
-                InlineRole::Strong => 1,
-                InlineRole::Code => 2,
-                InlineRole::Strike => 3,
-                InlineRole::Link => 4,
-                InlineRole::Highlight => 5,
-                InlineRole::Tag => 6,
-            }]
+        let run_role = span.map_or(role, |s| match s.role {
+            InlineRole::Emphasis => inline[0],
+            InlineRole::Strong => inline[1],
+            InlineRole::Code => inline[2],
+            InlineRole::Strike => inline[3],
+            InlineRole::Link => inline[4],
+            InlineRole::Highlight => inline[5],
+            InlineRole::Tag => inline[6],
+            InlineRole::TaskDone => "markdown/alert/tip",
+            InlineRole::TaskOpen => "markdown/structure",
+        });
+        let task_icon = span.and_then(|s| match s.role {
+            InlineRole::TaskDone => Some("square-check"),
+            InlineRole::TaskOpen => Some("square"),
+            _ => None,
         });
         add(
             &mut row,
@@ -2838,6 +2937,16 @@ fn wrap(
             object,
             None,
         );
+        if let Some(icon_name) = task_icon
+            && let Some(run) = row.runs.last_mut()
+            && let Some(span) = span
+            && run
+                .reading
+                .as_ref()
+                .is_some_and(|r| r.end == span.range.end)
+        {
+            run.icon = Some(icon_name);
+        }
         column += width;
     }
     rows.push(row);

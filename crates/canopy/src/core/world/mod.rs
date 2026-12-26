@@ -25,6 +25,7 @@ use crate::{
     commands::CommandSet,
     core::{context::CoreContext, id::NodeArena, node::Node, path::Path},
     error::{Error, NodeOperationError, NodeOperationKind, Result},
+    icon::{IconProvider, IconStyle},
     input::Event,
     layout::Layout,
     render::{Glyphs, GraphicsCapabilities},
@@ -138,6 +139,14 @@ pub struct Core {
     /// Whether the connected terminal verified a fast local Kitty upload
     /// medium (`t=s` shared memory or `t=t` temp file).
     pub(crate) kitty_local_transfer: bool,
+    /// Session-wide defaults for native image icon rasterization.
+    pub(crate) icon_style: IconStyle,
+    /// Whether native image icons are enabled independently of Kitty graphics.
+    pub(crate) icons_enabled: bool,
+    /// Whether an [`IconProvider`] is currently installed (or queued).
+    pub(crate) has_icon_provider: bool,
+    /// Replacement icon provider queued by a widget for the next frame.
+    pub(crate) pending_icon_provider: Option<Option<Box<dyn IconProvider>>>,
 }
 
 /// Journal for one outermost tree edit and all nested edits it performs.
@@ -275,6 +284,10 @@ impl Core {
             glyphs: Glyphs::default(),
             graphics: GraphicsCapabilities::default(),
             kitty_local_transfer: false,
+            icon_style: IconStyle::default(),
+            icons_enabled: true,
+            has_icon_provider: false,
+            pending_icon_provider: None,
         }
     }
 

@@ -1,0 +1,22 @@
+[package]
+name = "canopy-icons"
+version = "0.0.1"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SVG vector icon sets and bounded Kitty graphics cache for Canopy"
+
+[lib]
+doctest = false
+
+[dependencies]
+canopy.workspace = true
+flate2.workspace = true
+resvg.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

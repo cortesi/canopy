@@ -933,7 +933,7 @@ impl ShotOptions {
 /// The copies and URLs that no desktop took.
 #[derive(ScriptRecord)]
 pub(super) struct DesktopLog {
-    /// Each copied text, oldest first. An image is the string `image WxH`.
+    /// Copies, oldest first. Images appear as `image WxH` and files as `file`.
     copied: Vec<String>,
     /// Each opened URL, oldest first.
     opened: Vec<String>,
@@ -943,6 +943,7 @@ impl From<&desktop::DesktopLog> for DesktopLog {
     fn from(log: &desktop::DesktopLog) -> Self {
         let copied = log.copied.iter().map(|clip| match clip {
             desktop::Clip::Text(text) => text.clone(),
+            desktop::Clip::File(_) => "file".to_owned(),
             desktop::Clip::Image { width, height, .. } => format!("image {width}x{height}"),
         });
         Self {

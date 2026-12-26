@@ -1,10 +1,10 @@
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 
 /// Native Kitty Unicode placeholder (`U=1`) graphics primitives.
 mod graphics;
 pub use graphics::{
     GraphicId, GraphicPlacement, GraphicsCapabilities, MAX_PLACEHOLDER_DIM, PLACEHOLDER_CHAR,
-    index_to_diacritic,
+    diacritic_to_index, index_to_diacritic,
 };
 
 use super::termbuf::{MotionStyle, TermBuf};
@@ -16,8 +16,9 @@ use crate::{
     },
     error::Result,
     geom,
+    icon::{Icon, IconProvider, IconRaster, IconRequest, IconStyle},
     style::{
-        AttrSet, Coverage, MotionClocks, ResolvedStyle, Style, StyleManager, StyleMap,
+        AttrSet, Coverage, MotionClocks, Paint, ResolvedStyle, Style, StyleManager, StyleMap,
         effects::Effect,
     },
 };
@@ -178,6 +179,12 @@ pub struct Render<'a> {
     glyphs: Glyphs,
     /// Native terminal graphics capabilities for the active session.
     graphics: GraphicsCapabilities,
+    /// Session-wide icon rasterization defaults.
+    icon_style: IconStyle,
+    /// Whether native image icons are enabled for this frame.
+    icons_enabled: bool,
+    /// Optional native image icon provider borrowed for this frame.
+    icon_provider: Option<&'a mut (dyn IconProvider + 'static)>,
     /// Frame state, absent when rendering outside a frame.
     frame: Option<RenderFrame<'a>>,
 }
@@ -203,6 +210,9 @@ impl<'a> Render<'a> {
             effects: &[],
             glyphs: Glyphs::default(),
             graphics: GraphicsCapabilities::default(),
+            icon_style: IconStyle::default(),
+            icons_enabled: true,
+            icon_provider: None,
             frame: None,
         }
     }
@@ -229,6 +239,24 @@ impl<'a> Render<'a> {
     /// session.
     pub fn graphics(&self) -> GraphicsCapabilities {
         self.graphics
+    }
+
+    /// Attach session icon settings and the optional provider for this frame.
+    pub(crate) fn with_icons(
+        mut self,
+        icon_style: IconStyle,
+        icons_enabled: bool,
+        icon_provider: Option<&'a mut (dyn IconProvider + 'static)>,
+    ) -> Self {
+        self.icon_style = icon_style;
+        self.icons_enabled = icons_enabled;
+        self.icon_provider = icon_provider;
+        self
+    }
+
+    /// Return whether native image icons are active on this renderer.
+    pub fn icons_active(&self) -> bool {
+        self.graphics.kitty_placeholders && self.icons_enabled && self.icon_provider.is_some()
     }
 
     /// Attach the frame state for one node's render.
@@ -374,6 +402,9 @@ impl<'a> Render<'a> {
             effects,
             glyphs: self.glyphs,
             graphics: self.graphics,
+            icon_style: self.icon_style,
+            icons_enabled: self.icons_enabled,
+            icon_provider: self.icon_provider.as_deref_mut(),
             frame: self.frame.as_mut().map(|frame| RenderFrame {
                 node: frame.node,
                 clocks: frame.clocks,
@@ -456,8 +487,9 @@ impl<'a> Render<'a> {
     /// the end of the line.
     ///
     /// Each span paints as [`Self::text`] does, so its style gives the ground
-    /// and the attributes too. Return the columns painted. The rest of the
-    /// line is not touched.
+    /// and the attributes too. Icon spans are painted atomically: if fewer
+    /// columns remain than the icon's footprint, blanks fill the remainder.
+    /// Return the columns painted. The rest of the line is not touched.
     pub fn spans<'s>(
         &mut self,
         line: geom::Line,
@@ -469,8 +501,27 @@ impl<'a> Render<'a> {
                 break;
             }
             let span = span.borrow();
-            let width = span.width().min(line.w - painted);
+            let remaining = line.w - painted;
             let x = line.tl.x.saturating_add(painted);
+            if let Some(icon) = &span.icon {
+                let style = self.resolve_style(&span.style);
+                let cols = u32::from(icon.cols());
+                let paint_rect = geom::Rect::new(x, line.tl.y, cols.min(remaining), 1);
+                let step = self.paint_icon_resolved(
+                    &style,
+                    paint_rect,
+                    geom::Point { x, y: line.tl.y },
+                    icon,
+                    &span.text,
+                    remaining,
+                )?;
+                painted = painted.saturating_add(step);
+                if remaining < cols {
+                    break;
+                }
+                continue;
+            }
+            let width = span.width().min(remaining);
             self.text(
                 &span.style,
                 geom::Line::new(x, line.tl.y, width),
@@ -486,8 +537,9 @@ impl<'a> Render<'a> {
     ///
     /// A span takes its foreground from its style path and its ground and
     /// attributes from `base`, so the spans keep the ground of the row that
-    /// they sit on. Return the columns painted. The rest of the line is not
-    /// touched.
+    /// they sit on. Icon spans preserve `line`'s resolved background (including
+    /// row gradients and background motion) and are painted atomically. Return
+    /// the columns painted. The rest of the line is not touched.
     pub fn spans_over<'s>(
         &mut self,
         line: geom::Line,
@@ -502,6 +554,26 @@ impl<'a> Render<'a> {
             let span = span.borrow();
             let mut merged = base.clone();
             merged.fg = self.resolve_style(&span.style).fg;
+            if let Some(icon) = &span.icon {
+                let remaining = end.saturating_sub(x);
+                if remaining == 0 {
+                    break 'spans;
+                }
+                let cols = u32::from(icon.cols());
+                let step = self.paint_icon_resolved(
+                    &merged,
+                    line_rect,
+                    geom::Point { x, y: line.tl.y },
+                    icon,
+                    &span.text,
+                    remaining,
+                )?;
+                x = x.saturating_add(step);
+                if remaining < cols {
+                    break 'spans;
+                }
+                continue;
+            }
             for grapheme in text::graphemes(&span.text) {
                 let width = u32::try_from(text::grapheme_width(grapheme)).unwrap_or(u32::MAX);
                 if x.saturating_add(width) > end {
@@ -517,6 +589,147 @@ impl<'a> Render<'a> {
             }
         }
         Ok(x - line.tl.x)
+    }
+
+    /// Paint an inline image `icon` at `at` in `style`, falling back to
+    /// `fallback` when Kitty `U=1` icons are inactive or unavailable.
+    ///
+    /// Returns the number of columns occupied (`icon.cols()`).
+    pub fn icon(
+        &mut self,
+        style: &str,
+        at: geom::Point,
+        icon: &Icon<'_>,
+        fallback: &str,
+    ) -> Result<u32> {
+        let style = self.resolve_style(style);
+        let cols = u32::from(icon.cols());
+        let paint_rect = geom::Rect::new(at.x, at.y, cols, 1);
+        self.paint_icon_resolved(&style, paint_rect, at, icon, fallback, cols)
+    }
+
+    /// Paint an inline icon with an already-resolved `style` over `paint_rect`,
+    /// preserving row gradients and background-only motion.
+    fn paint_icon_resolved(
+        &mut self,
+        style: &Style,
+        paint_rect: geom::Rect,
+        at: geom::Point,
+        icon: &Icon<'_>,
+        fallback: &str,
+        max_width: u32,
+    ) -> Result<u32> {
+        let cols = u32::from(icon.cols());
+        if max_width < cols {
+            for offset in 0..max_width {
+                let point = geom::Point {
+                    x: at.x.saturating_add(offset),
+                    y: at.y,
+                };
+                self.put_styled(style, paint_rect, point, ' ')?;
+            }
+            return Ok(max_width);
+        }
+
+        let dest = geom::Rect::new(at.x, at.y, cols, 1);
+        let Some(visible) = dest.intersect(self.clip) else {
+            return Ok(cols);
+        };
+
+        let fallback_fits = text::width(fallback) <= cols;
+        if self.graphics.kitty_placeholders
+            && self.icons_enabled
+            && fallback_fits
+            && self.icon_provider.is_some()
+        {
+            let fg = style.fg.resolve(paint_rect, at).rgb();
+            let request = IconRequest {
+                name: icon.name(),
+                fg,
+                cols: icon.cols(),
+                cell_pixels: self.graphics.cell_pixels,
+                stroke_tenths: icon
+                    .stroke_tenths()
+                    .unwrap_or(self.icon_style.stroke_tenths()),
+                scale_percent: icon
+                    .scale_percent()
+                    .unwrap_or(self.icon_style.scale_percent()),
+                align: icon.align().unwrap_or(self.icon_style.align()),
+                filled: icon.is_filled(),
+            };
+            let raster = self
+                .icon_provider
+                .as_deref_mut()
+                .and_then(|provider| provider.resolve(request))
+                .filter(IconRaster::is_valid);
+            if let Some(raster) = raster
+                && let Some(row_diac) = index_to_diacritic(0)
+            {
+                let fg_id = raster.id.rgb();
+                let mut painted_any = false;
+                for col in visible.tl.x..visible.right() {
+                    let tile_col = col - dest.tl.x;
+                    let Some(col_diac) = index_to_diacritic(tile_col) else {
+                        continue;
+                    };
+                    let local = geom::Point { x: col, y: at.y };
+                    let cell_bg = style.bg.resolve(paint_rect, local);
+                    let cell_style = ResolvedStyle::new(fg_id, cell_bg, AttrSet::default());
+                    let buf_point = local.translate(self.origin.x, self.origin.y);
+                    self.buf
+                        .put_placeholder(buf_point, row_diac, col_diac, cell_style)?;
+                    painted_any = true;
+                }
+                if painted_any {
+                    let padded = pad_fallback(fallback, cols);
+                    let skip = usize::try_from(visible.tl.x - dest.tl.x).unwrap_or(0);
+                    let take = usize::try_from(visible.w).unwrap_or(0);
+                    let (visible_text, _) = text::slice_by_columns(&padded, skip, take);
+                    let buf_start = visible.tl.translate(self.origin.x, self.origin.y);
+                    self.buf.set_icon_text(buf_start, visible.w, &visible_text);
+
+                    if style.bg.moves() {
+                        let bg_only = Style {
+                            fg: Paint::Solid(fg_id),
+                            bg: style.bg.clone(),
+                            attrs: AttrSet::default(),
+                        };
+                        let adjusted = visible.translate(self.origin.x, self.origin.y);
+                        self.mark_motion(&bg_only, adjusted, paint_rect);
+                    }
+
+                    self.buf.register_graphic(GraphicPlacement {
+                        id: raster.id,
+                        revision: raster.revision,
+                        rgba: raster.rgba,
+                        width: raster.width,
+                        height: raster.height,
+                        cols,
+                        rows: 1,
+                        src_x: 0,
+                        src_y: 0,
+                        src_width: 0,
+                        src_height: 0,
+                    });
+                }
+                return Ok(cols);
+            }
+        }
+
+        // Fallback text path, preserving paint_rect gradients and motion.
+        let padded = pad_fallback(fallback, cols);
+        let skip = usize::try_from(visible.tl.x - dest.tl.x).unwrap_or(0);
+        let (slice, _) = text::slice_by_columns(&padded, skip, visible.w as usize);
+        let adjusted_line = geom::Line {
+            tl: visible.tl.translate(self.origin.x, self.origin.y),
+            w: visible.w,
+        };
+        let origin = self.origin;
+        self.buf.text_with(adjusted_line, &slice, |p| {
+            style.resolve_at(paint_rect, p.translate(-origin.x, -origin.y))
+        })?;
+        self.mark_motion(style, adjusted_line.rect(), paint_rect);
+        Ok(cols)
     }
 
     /// Write a single antialiased cell: the named style, resolved at `p`
@@ -658,6 +871,21 @@ impl<'a> Render<'a> {
         }
         Ok(())
     }
+}
+
+/// Right-pad `fallback` with spaces up to `cols` display columns.
+fn pad_fallback(fallback: &str, cols: u32) -> Cow<'_, str> {
+    let w = text::width(fallback);
+    if w >= cols {
+        return Cow::Borrowed(fallback);
+    }
+    let pad = usize::try_from(cols - w).unwrap_or(0);
+    let mut owned = String::with_capacity(fallback.len() + pad);
+    owned.push_str(fallback);
+    for _ in 0..pad {
+        owned.push(' ');
+    }
+    Cow::Owned(owned)
 }
 
 /// Tests for the render surface.

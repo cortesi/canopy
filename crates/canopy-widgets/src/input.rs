@@ -4,6 +4,7 @@ use canopy::{
     derive_commands,
     error::Result,
     geom::{Line, Point, Size},
+    icon::Icon,
     input::{Event, Intent, IntentName, IntentSpec, key},
     layout::{Layout, MeasureConstraints, Measurement},
     render::{
@@ -12,7 +13,7 @@ use canopy::{
     },
     runtime::WidgetSemantics,
     style::{WidgetState, roles},
-    text,
+    text::{self, SpanLine},
 };
 
 use crate::text_buffer::{TextBuffer, TextPosition, single_line};
@@ -268,6 +269,9 @@ pub struct Input {
     buffer: InputBuffer,
     /// Visible, noneditable prefix, separate from the value and semantic label.
     prompt: String,
+    /// Optional inline image icon drawn ahead of the prompt when Kitty icons
+    /// are active.
+    prompt_icon: Option<Icon<'static>>,
     /// Optional semantic label independent of the text value.
     label: Option<String>,
     /// Policy for exposing the value in semantic snapshots.
@@ -306,6 +310,7 @@ impl Input {
         Self {
             buffer: InputBuffer::new(txt),
             prompt: String::new(),
+            prompt_icon: None,
             label: None,
             value_exposure: ValueExposure::Omit,
             active: None,
@@ -369,6 +374,12 @@ impl Input {
     /// Replace the visible prompt, keeping the value and caret.
     pub fn set_prompt(&mut self, prompt: impl Into<String>) {
         self.prompt = single_line(&prompt.into());
+    }
+
+    /// Replace or clear the optional prompt icon shown when Kitty icons are
+    /// active.
+    pub fn set_prompt_icon(&mut self, icon: Option<Icon<'static>>) {
+        self.prompt_icon = icon;
     }
 
     /// Replace the semantic label.
@@ -437,6 +448,14 @@ impl Input {
     #[must_use]
     pub fn with_prompt(mut self, prompt: impl Into<String>) -> Self {
         self.prompt = single_line(&prompt.into());
+        self
+    }
+
+    /// Add an inline image icon ahead of the prompt when Kitty icons are
+    /// active.
+    #[must_use]
+    pub fn with_prompt_icon(mut self, icon: Icon<'static>) -> Self {
+        self.prompt_icon = Some(icon);
         self
     }
 
@@ -602,14 +621,32 @@ impl Widget for Input {
                 )],
             )?;
         }
-        let prompt_width = self.prompt_width().min(view_rect.w);
-        if prompt_width > 0 {
-            r.text(
-                roles::PROMPT,
-                Line::new(content_origin.x, content_origin.y, prompt_width),
-                &self.prompt,
-            )?;
-        }
+        let prompt_width = if let Some(icon) = &self.prompt_icon
+            && r.icons_active()
+        {
+            let mut line = SpanLine::new();
+            let trimmed = self.prompt.trim_start();
+            if self.prompt.starts_with(' ') {
+                line.push(roles::PROMPT, " ");
+            }
+            line.push_icon(roles::PROMPT, icon.clone(), "  ");
+            line.push(roles::PROMPT, trimmed);
+            let width = line.width().min(view_rect.w);
+            if width > 0 {
+                r.spans(Line::new(content_origin.x, content_origin.y, width), &line)?;
+            }
+            width
+        } else {
+            let prompt_width = self.prompt_width().min(view_rect.w);
+            if prompt_width > 0 {
+                r.text(
+                    roles::PROMPT,
+                    Line::new(content_origin.x, content_origin.y, prompt_width),
+                    &self.prompt,
+                )?;
+            }
+            prompt_width
+        };
         let width = view_rect.w.saturating_sub(prompt_width);
         self.buffer.set_display_width(width as usize);
         if width == 0 {

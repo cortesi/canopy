@@ -3,7 +3,7 @@
 // Package: canopy-widgets
 // Publish: crates.io
 // Declared features: default, devtools, graphics, syntax, terminal-widget
-// Workspace dependencies: canopy, canopy-mosaic, canopy-xmark (optional)
+// Workspace dependencies: canopy, canopy-icons (optional), canopy-mosaic, canopy-xmark (optional)
 // Workspace dependents: canopy-fileselect, canopy-markdown, canopy-options, gyms, hello, reader, todo
 
 //! Built-in widgets for canopy applications.
@@ -29,6 +29,7 @@ use canopy::{
         Callback, CommandCall, CommandNode, CommandSpec, CommandType, FromArgValue, ToArgValue,
         Variant,
     },
+    icon::Icon,
     input::{FrameworkBindingGroup, Intent, ModalToken, NavIntent, mouse::MouseEvent},
     layout::{
         Align, Edges, Layout, RevealAlign, ScrollAxis, ScrollDirection, ScrollMark, ScrollOp, View,
@@ -2371,6 +2372,10 @@ impl Input {
     /// Replace the visible prompt, keeping the value and caret.
     pub fn set_prompt(&mut self, prompt: impl Into<String>);
 
+    /// Replace or clear the optional prompt icon shown when Kitty icons are
+    /// active.
+    pub fn set_prompt_icon(&mut self, icon: Option<Icon<'static>>);
+
     /// Replace the input value.
     ///
     /// The cursor goes to the end of the new value, where typing continues,
@@ -2415,6 +2420,11 @@ impl Input {
     /// The input automatically emphasizes the whole row while it holds focus.
     #[must_use]
     pub fn with_prompt(self, prompt: impl Into<String>) -> Self;
+
+    /// Add an inline image icon ahead of the prompt when Kitty icons are
+    /// active.
+    #[must_use]
+    pub fn with_prompt_icon(self, icon: Icon<'static>) -> Self;
 
     /// Configure whether semantic snapshots expose this input's value.
     #[must_use]
@@ -4510,6 +4520,14 @@ impl TabBar {
 
     /// Show `labels`, with the tab at `active` marked, clamped to the last.
     pub fn set_tabs(&mut self, labels: Vec<String>, active: usize);
+
+    /// Show `tabs` (label plus optional inline image icon), with `active`
+    /// marked, clamped to the last.
+    pub fn set_tabs_with_icons(
+        &mut self,
+        tabs: Vec<(String, Option<Icon<'static>>)>,
+        active: usize,
+    );
 
     /// Draw the bar in `look`.
     #[must_use]

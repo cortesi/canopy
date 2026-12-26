@@ -74,6 +74,7 @@ use crate::{
     error,
     error::Result,
     geom::{PointI32, Size},
+    icon::{IconProvider, IconStyle},
     input::{Event, key::Key},
     render::{Glyphs, GraphicsCapabilities},
     style::{
@@ -198,6 +199,8 @@ pub struct Canopy {
     motion: motion::MotionState,
     /// Hook that takes Ctrl+C before the terminal adapter exits on it.
     interrupt_hook: Option<InterruptHook>,
+    /// Optional provider supplying rasterized Kitty image icons.
+    icon_provider: Option<Box<dyn IconProvider>>,
     /// Progress that automation observes through a terminal.
     terminal_sync: sync::TerminalSync,
 }
@@ -326,6 +329,7 @@ impl Canopy {
             cursor_patches: Vec::new(),
             motion: motion::MotionState::default(),
             interrupt_hook: None,
+            icon_provider: None,
             terminal_sync: sync::TerminalSync::default(),
             core,
         }
@@ -425,6 +429,48 @@ impl Canopy {
     /// medium (`t=s` or `t=t`).
     pub fn set_kitty_local_transfer(&mut self, local_fast: bool) {
         self.core.kitty_local_transfer = local_fast;
+    }
+
+    /// Return the session-wide icon rasterization defaults.
+    pub fn icon_style(&self) -> IconStyle {
+        self.core.icon_style
+    }
+
+    /// Update the session-wide icon rasterization defaults and repaint if
+    /// changed.
+    pub fn set_icon_style(&mut self, style: IconStyle) {
+        if self.core.icon_style != style {
+            self.core.icon_style = style;
+            self.core.invalidate(crate::Invalidation::Paint);
+        }
+    }
+
+    /// Return whether native image icons are enabled for this session.
+    pub fn icons_enabled(&self) -> bool {
+        self.core.icons_enabled
+    }
+
+    /// Enable or disable native image icons independently of Kitty graphics.
+    pub fn set_icons_enabled(&mut self, enabled: bool) {
+        if self.core.icons_enabled != enabled {
+            self.core.icons_enabled = enabled;
+            self.core.invalidate(crate::Invalidation::Layout);
+        }
+    }
+
+    /// Return whether native image icons are currently active.
+    pub fn icons_active(&self) -> bool {
+        self.core.graphics.kitty_placeholders
+            && self.core.icons_enabled
+            && self.core.has_icon_provider
+    }
+
+    /// Install, replace, or clear the native image icon provider.
+    pub fn set_icon_provider(&mut self, provider: Option<Box<dyn IconProvider>>) {
+        self.core.has_icon_provider = provider.is_some();
+        self.core.pending_icon_provider = None;
+        self.icon_provider = provider;
+        self.core.invalidate(crate::Invalidation::Layout);
     }
 
     /// Switch to the theme `palette`, reapplying every widget style rule set.

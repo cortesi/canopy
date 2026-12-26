@@ -9,7 +9,10 @@
 
 use std::borrow::Cow;
 
-use crate::text::{Span, SpanLine};
+use crate::{
+    icon::Icon,
+    text::{Span, SpanLine},
+};
 
 /// The end of a status line an item gathers at.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -76,6 +79,18 @@ impl StatusItem {
         text: impl Into<Cow<'static, str>>,
     ) -> Self {
         self.spans.push(style, text);
+        self
+    }
+
+    /// Append an inline image `icon` in `style` with plain-text `fallback`.
+    #[must_use]
+    pub fn icon(
+        mut self,
+        style: impl Into<Cow<'static, str>>,
+        icon: Icon<'static>,
+        fallback: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        self.spans.push_icon(style, icon, fallback);
         self
     }
 

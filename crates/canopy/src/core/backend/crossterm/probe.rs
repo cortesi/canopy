@@ -392,10 +392,13 @@ fn kitty_reply_kind(body: &[u8]) -> Option<KittyReplyKind> {
     if meta.split(',').any(|part| part == TEMP_FILE_QUERY_ID) {
         return Some(KittyReplyKind::LocalTempFile);
     }
-    if meta
-        .split(',')
-        .any(|part| part == FEATURE_QUERY_ID || part == CLASSIC_QUERY_ID)
-    {
+    if meta.split(',').any(|part| part == FEATURE_QUERY_ID) {
+        return meta
+            .split(',')
+            .any(|part| part == "U=1")
+            .then_some(KittyReplyKind::Placeholders);
+    }
+    if meta.split(',').any(|part| part == CLASSIC_QUERY_ID) {
         return Some(KittyReplyKind::Placeholders);
     }
     None
@@ -458,6 +461,14 @@ mod tests {
         assert!(!reply.kitty_placeholders);
         assert!(reply.saw_da1);
         assert_eq!(reply.cell_pixels, None);
+    }
+
+    #[test]
+    fn feature_query_without_u1_does_not_enable_placeholders() {
+        let raw = b"\x1b_Gi=31337,e=T;OK\x1b\\\x1b[?6c";
+        let reply = parse_probe_response(raw);
+        assert!(!reply.kitty_placeholders);
+        assert!(reply.saw_da1);
     }
 
     #[test]

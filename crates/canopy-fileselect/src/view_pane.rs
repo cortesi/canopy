@@ -247,11 +247,13 @@ impl FileSelect {
     /// holds unsaved changes. A lone tab leaves no choice, so its bar hides.
     pub(crate) fn sync_column_bar(&self, context: &mut dyn Context) -> Result<()> {
         if self.tabs_region_shown {
-            let labels = self.column_bar_labels();
+            let tabs = self.column_bar_tabs();
             let active = self.tabs.active.saturating_sub(1);
             let bar = self.nodes()?.tabs_bar;
-            context.set_hidden(bar, labels.len() < 2)?;
-            context.update(bar, |bar: &mut TabBar| bar.set_tabs(labels, active))?;
+            context.set_hidden(bar, tabs.len() < 2)?;
+            context.update(bar, |bar: &mut TabBar| {
+                bar.set_tabs_with_icons(tabs, active);
+            })?;
         }
         self.sync_frame_labels(context)
     }
@@ -1145,15 +1147,17 @@ impl FileSelect {
     /// Show the tabs above the view, or hide the bar while no persistent tab
     /// is open, or while they show in a region of their own.
     pub(crate) fn sync_tab_bar(&self, context: &mut dyn Context) -> Result<()> {
-        let labels = if self.split_shown_now() {
+        let tabs = if self.split_shown_now() {
             Vec::new()
         } else {
-            self.bar_labels()
+            self.bar_tabs()
         };
         let active = self.active_tab();
         let bar = self.nodes()?.tab_bar;
-        context.set_hidden(bar, labels.is_empty())?;
-        context.update(bar, |bar: &mut TabBar| bar.set_tabs(labels, active))?;
+        context.set_hidden(bar, tabs.is_empty())?;
+        context.update(bar, |bar: &mut TabBar| {
+            bar.set_tabs_with_icons(tabs, active);
+        })?;
         self.sync_frame_labels(context)
     }
 

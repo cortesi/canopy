@@ -16,6 +16,7 @@ use canopy::{
     Context, NodeId, NodeName, TypedId, ViewContext, Widget,
     error::Result,
     geom::{Line, Point, Rect, Size},
+    icon::Icon,
     layout::{CanvasContext, Layout, LayoutOverride, ScrollDirection, ScrollOp},
     render::{GraphicId, GraphicPlacement, MAX_PLACEHOLDER_DIM, Render},
     status::StatusItem,
@@ -1239,12 +1240,16 @@ impl Widget for FilmstripPane {
             } else {
                 format!(" · {}", frame.caption)
             };
+            let item = StatusItem::new("frame")
+                .at_end()
+                .priority(STRIP_STATUS_PRIORITY);
+            let item = if context.icons_active() {
+                item.icon("unit", Icon::new("film"), "f ")
+            } else {
+                item.span("unit", "frame ")
+            };
             return vec![
-                StatusItem::new("frame")
-                    .at_end()
-                    .priority(STRIP_STATUS_PRIORITY)
-                    .span("unit", "frame ")
-                    .span("value", (index + 1).to_string())
+                item.span("value", (index + 1).to_string())
                     .span("label", " / ")
                     .span("value", total.to_string())
                     .span("metadata", caption)
@@ -1254,12 +1259,15 @@ impl Widget for FilmstripPane {
         if self.compact_status.is_empty() {
             return Vec::new();
         }
-        vec![
-            StatusItem::new("strip")
-                .at_end()
-                .priority(STRIP_STATUS_PRIORITY)
-                .span("metadata", self.compact_status.clone()),
-        ]
+        let item = StatusItem::new("strip")
+            .at_end()
+            .priority(STRIP_STATUS_PRIORITY);
+        let item = if context.icons_active() {
+            item.icon("metadata", Icon::new("film"), "  ")
+        } else {
+            item
+        };
+        vec![item.span("metadata", self.compact_status.clone())]
     }
 }
 

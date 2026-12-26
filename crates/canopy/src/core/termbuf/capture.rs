@@ -1,10 +1,17 @@
 //! A frame as styled text, for renderers outside the terminal.
 
+use std::io::{Read, Write};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
 use super::TermBuf;
-use crate::style::{AttrSet, Color, ResolvedStyle};
+use crate::{
+    render::GraphicPlacement,
+    style::{AttrSet, Color, ResolvedStyle},
+};
 
 /// The cells of a terminal buffer as styled text: each row is a list of runs
 /// of text in one style. A renderer outside the terminal, such as a
@@ -20,6 +27,93 @@ pub struct ScreenCapture {
     /// The runs of each row, top to bottom. The runs of a row fill its
     /// width.
     pub rows: Vec<Vec<CaptureRun>>,
+    /// Native Kitty `U=1` graphics referenced by placeholder cells in this
+    /// frame.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub graphics: Vec<CaptureGraphic>,
+}
+
+/// One native Kitty `U=1` graphic carried alongside a [`ScreenCapture`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CaptureGraphic {
+    /// 24-bit Kitty image ID encoded in placeholder cell foregrounds.
+    pub id: u32,
+    /// Full image width in pixels.
+    pub width: u32,
+    /// Full image height in pixels.
+    pub height: u32,
+    /// Virtual placement width in terminal columns.
+    pub cols: u32,
+    /// Virtual placement height in terminal rows.
+    pub rows: u32,
+    /// Source crop X origin in pixels.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub src_x: u32,
+    /// Source crop Y origin in pixels.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub src_y: u32,
+    /// Source crop width in pixels (`0` selects the full remaining width).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub src_width: u32,
+    /// Source crop height in pixels (`0` selects the full remaining height).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub src_height: u32,
+    /// Zlib-compressed, base64-encoded unassociated-alpha RGBA8 pixels.
+    pub rgba_z64: String,
+}
+
+/// Maximum RGBA bytes accepted when decoding a [`CaptureGraphic`] (`64 MiB`).
+const MAX_DECODED_GRAPHIC_BYTES: u64 = 64 * 1024 * 1024;
+
+impl CaptureGraphic {
+    /// Encode a [`GraphicPlacement`] for serialization inside a
+    /// [`ScreenCapture`].
+    #[must_use]
+    pub fn from_placement(placement: &GraphicPlacement) -> Self {
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+        let compressed = encoder
+            .write_all(&placement.rgba)
+            .and_then(|()| encoder.finish())
+            .unwrap_or_default();
+        Self {
+            id: placement.id.get(),
+            width: placement.width,
+            height: placement.height,
+            cols: placement.cols,
+            rows: placement.rows,
+            src_x: placement.src_x,
+            src_y: placement.src_y,
+            src_width: placement.src_width,
+            src_height: placement.src_height,
+            rgba_z64: BASE64.encode(compressed),
+        }
+    }
+
+    /// Decode the zlib-compressed base64 RGBA8 pixel buffer, validating its
+    /// length against `width * height * 4`.
+    #[must_use]
+    pub fn decode_rgba(&self) -> Option<Vec<u8>> {
+        let expected = usize::try_from(self.width)
+            .ok()?
+            .checked_mul(usize::try_from(self.height).ok()?)?
+            .checked_mul(4)?;
+        if expected == 0 || expected as u64 > MAX_DECODED_GRAPHIC_BYTES {
+            return None;
+        }
+        let compressed = BASE64.decode(&self.rgba_z64).ok()?;
+        let decoder = ZlibDecoder::new(compressed.as_slice());
+        let mut out = Vec::with_capacity(expected);
+        decoder
+            .take(expected as u64 + 1)
+            .read_to_end(&mut out)
+            .ok()?;
+        (out.len() == expected).then_some(out)
+    }
+}
+
+/// Serde skip predicate for zero crop fields.
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 /// One style of a [`ScreenCapture`], with resolved colors.
@@ -112,11 +206,17 @@ impl TermBuf {
             }
             rows.push(runs);
         }
+        let graphics = self
+            .graphics
+            .iter()
+            .map(CaptureGraphic::from_placement)
+            .collect();
         ScreenCapture {
             width: self.size.w,
             height: self.size.h,
             styles,
             rows,
+            graphics,
         }
     }
 }

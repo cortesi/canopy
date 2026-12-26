@@ -10,6 +10,8 @@ use canopy::{
     style::effects,
     tree::{ChildSlot, FocusDirection, FocusScope},
 };
+#[cfg(feature = "graphics")]
+use canopy_icons::IconCache;
 
 #[cfg(feature = "devtools")]
 use crate::inspector::Inspector;
@@ -481,6 +483,8 @@ impl Widget for Root {
 impl Register for Root {
     fn register(setup: &mut Setup) -> Result<()> {
         setup.add_commands::<Self>()?;
+        #[cfg(feature = "graphics")]
+        setup.set_default_icon_provider(Box::new(IconCache::lucide()));
         // Status-bar hints under the root follow the bindings.
         KeyHint::register(setup)?;
         setup.register_default_bindings(

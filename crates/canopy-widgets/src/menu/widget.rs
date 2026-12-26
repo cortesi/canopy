@@ -6,6 +6,7 @@ use canopy::{
     derive_commands,
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
+    icon::Icon,
     input::{
         Event, FrameworkBindingGroup, Intent, ModalOptions, ModalSession, ModalToken,
         key::{Key, KeyCode},
@@ -14,7 +15,7 @@ use canopy::{
     render::Render,
     runtime::WidgetSemantics,
     style::{PartialStyle, StyleRules, roles, themes::Palette},
-    text,
+    text::{self, Span, SpanLine},
 };
 
 use crate::{
@@ -177,7 +178,16 @@ pub fn render_row(
         (false, _, true) => "row/muted",
         (false, _, false) => "row/value",
     };
-    render.text(value_style, Line::new(value_x, y, value_w), &value)?;
+    let value_line = Line::new(value_x, y, value_w);
+    if edit.is_none()
+        && render.icons_active()
+        && let Some(spans) = menu_value_icon_spans(value_style, &value)
+        && spans.width() <= value_w
+    {
+        render.spans(value_line, &spans)?;
+    } else {
+        render.text(value_style, value_line, &value)?;
+    }
     if layout.marks {
         render.text(
             "row/mark",
@@ -190,6 +200,31 @@ pub fn render_row(
         )?;
     }
     Ok(())
+}
+
+/// Convert standard menu control values (`[x]`, `[ ]`, `(•)`, `( )`, and
+/// `choice ▾`) into icon-backed spans preserving exact column widths.
+fn menu_value_icon_spans<'a>(style: &'a str, value: &'a str) -> Option<SpanLine<'a>> {
+    let pair = match value {
+        "[x]" => Some(("square-check", "☑ ")),
+        "[ ]" => Some(("square", "☐ ")),
+        "(•)" => Some(("circle-dot", "◉ ")),
+        "( )" => Some(("circle", "○ ")),
+        _ => None,
+    };
+    if let Some((icon_name, fallback)) = pair {
+        return Some(SpanLine::from([
+            Span::new(style, " "),
+            Span::icon(style, Icon::new(icon_name), fallback),
+        ]));
+    }
+    if let Some(prefix) = value.strip_suffix(" ▾") {
+        let mut line = SpanLine::new();
+        line.push(style, format!("{prefix} "));
+        line.push_icon(style, Icon::new("chevron-down").with_cols(1), "▾");
+        return Some(line);
+    }
+    None
 }
 
 /// Install the styles of the `menu` layer, from the palette.

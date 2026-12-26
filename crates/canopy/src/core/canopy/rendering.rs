@@ -18,6 +18,7 @@ use crate::{
     },
     error::Result,
     geom::{Point, Rect, Size},
+    icon::IconProvider,
     render::{Render, RenderBackend},
     runtime::NodeWakeHandle,
     style::{AttrSet, Color, MotionClocks, Paint, Style, StyleManager, effects::Effect},
@@ -35,6 +36,8 @@ struct RenderTraversal<'a> {
     cursors: &'a mut Vec<DeclaredCursor>,
     /// Clocks of the frame.
     clocks: MotionClocks,
+    /// Optional native image icon provider borrowed for this frame.
+    icon_provider: Option<&'a mut (dyn IconProvider + 'static)>,
 }
 
 /// Apply a node's style effects to a cursor color, at rest.
@@ -172,25 +175,41 @@ impl Canopy {
     /// Render a single node (without children).
     fn render_node(
         &self,
-        dest_buf: &mut TermBuf,
-        styl: &mut StyleManager,
-        frame: RenderFrame<'_>,
+        traversal: &mut RenderTraversal<'_>,
+        node_id: NodeId,
         view: View,
         screen_clip: Rect,
-        effect_slice: &[Effect],
+        active_start: usize,
+        current_len: usize,
     ) -> Result<()> {
-        let node_id = frame.node;
         let local = screen_clip
             .tl
             .translate(-view.outer.left(), -view.outer.top());
         let local_clip = Rect::new(local.x, local.y, screen_clip.w, screen_clip.h);
         let screen_origin = screen_clip.tl;
+        let effect_slice = &traversal.effect_stack[active_start..active_start + current_len];
+        let frame = RenderFrame {
+            node: node_id,
+            clocks: traversal.clocks,
+            cursors: traversal.cursors,
+        };
 
-        let mut rndr = Render::new(&self.style, styl, dest_buf, local_clip, screen_origin)
-            .with_effects(effect_slice)
-            .with_glyphs(self.core.glyphs)
-            .with_graphics(self.core.graphics)
-            .with_frame(frame);
+        let mut rndr = Render::new(
+            &self.style,
+            traversal.styl,
+            traversal.dest_buf,
+            local_clip,
+            screen_origin,
+        )
+        .with_effects(effect_slice)
+        .with_glyphs(self.core.glyphs)
+        .with_graphics(self.core.graphics)
+        .with_icons(
+            self.core.icon_style,
+            self.core.icons_enabled,
+            traversal.icon_provider.as_deref_mut(),
+        )
+        .with_frame(frame);
 
         let result = self.core.with_widget_render(node_id, |widget, core| {
             let ctx = CoreViewContext::new(core, node_id);
@@ -238,22 +257,14 @@ impl Canopy {
             traversal.styl.push_layer(layer);
         }
 
-        {
-            let effect_slice = &traversal.effect_stack[active_start..active_start + current_len];
-            let frame = RenderFrame {
-                node: node_id,
-                clocks: traversal.clocks,
-                cursors: traversal.cursors,
-            };
-            self.render_node(
-                traversal.dest_buf,
-                traversal.styl,
-                frame,
-                view,
-                screen_clip,
-                effect_slice,
-            )?;
-        }
+        self.render_node(
+            traversal,
+            node_id,
+            view,
+            screen_clip,
+            active_start,
+            current_len,
+        )?;
 
         if let Some(children_clip) = view.content.intersect_rect(parent_clip) {
             for child in self.core.paint_order(node_id).iter() {
@@ -273,6 +284,7 @@ impl Canopy {
         screen_size: Size,
         clocks: MotionClocks,
         spare: Option<TermBuf>,
+        icon_provider: Option<&mut (dyn IconProvider + 'static)>,
     ) -> Result<(TermBuf, Vec<CursorSnapshot>)> {
         let mut styl = StyleManager::default();
 
@@ -298,6 +310,7 @@ impl Canopy {
             effect_stack: &mut effect_stack,
             cursors: &mut cursors,
             clocks,
+            icon_provider,
         };
         self.render_recursive(&mut traversal, self.core.root, screen_clip, 0, 0)?;
         let cursors = self.paint_cursors(&mut next, cursors);
@@ -422,9 +435,19 @@ impl Canopy {
         if let Some(palette) = self.core.pending_theme.take() {
             self.set_theme(palette);
         }
+        if let Some(provider) = self.core.pending_icon_provider.take() {
+            self.icon_provider = provider;
+        }
         let clocks = self.motion_clocks();
         let spare = self.frame.spare_buf.take();
-        let (next, cursors) = self.render_pass(screen_size, clocks, spare)?;
+        let mut icon_provider = self.icon_provider.take();
+        if let Some(provider) = icon_provider.as_deref_mut() {
+            provider.begin_frame();
+        }
+        let render_result =
+            self.render_pass(screen_size, clocks, spare, icon_provider.as_deref_mut());
+        self.icon_provider = icon_provider;
+        let (next, cursors) = render_result?;
         let frame_id = FrameId(self.driver.publication.generation() + 1);
         let primary = cursors
             .first()

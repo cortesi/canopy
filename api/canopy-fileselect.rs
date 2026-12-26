@@ -48,6 +48,7 @@ use std::{
 use canopy::{
     Context, NodeId, Register, ScriptEnum, TypedId, ViewContext, Widget,
     commands::{Callback, CommandCall, CommandNode, CommandSpec, Variant},
+    icon::Icon,
     layout::{ScrollDirection, ScrollOp},
     runtime::NodeWakeHandle,
     status::StatusItem,
@@ -650,6 +651,14 @@ impl FileSelect {
         context: &mut dyn Context,
         leading: impl Into<SpanLine<'static>>,
         trailing: impl Into<SpanLine<'static>>,
+    ) -> canopy::error::Result<()>;
+
+    /// Set or clear an inline image icon shown on the persistent tab of `pane`.
+    pub fn set_tab_icon(
+        &mut self,
+        context: &mut dyn Context,
+        pane: NodeId,
+        icon: Option<Icon<'static>>,
     ) -> canopy::error::Result<()>;
 
     /// Say whether `view`, a view that the host provides, applies to the

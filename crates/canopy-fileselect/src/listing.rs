@@ -9,7 +9,7 @@ use canopy::{
     layout::{CanvasContext, Layout, MeasureConstraints, Measurement, RevealAlign, ScrollOp, View},
     render::Render,
     style::{WidgetState, roles},
-    text::{self, Span},
+    text,
 };
 use canopy_widgets::{PaneKeys, fuzzy, pane_has_keys};
 use unicode_segmentation::UnicodeSegmentation;
@@ -657,7 +657,7 @@ impl ListingColumn {
                 meta_style,
                 cell.into_iter().map(|span| {
                     if plain {
-                        Span::new(meta_style, span.text)
+                        span.with_style(meta_style)
                     } else {
                         span
                     }

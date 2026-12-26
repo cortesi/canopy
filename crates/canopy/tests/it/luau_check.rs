@@ -88,6 +88,10 @@ mod tests {
                 || file == "examples/hello/src/default_config.luau"
                 || file == "examples/reader/src/default_config.luau"
                 || file == "examples/todo/src/default_config.luau"
+                // FileSelect checks its bindings in embedded_pdf_click_wakes_the_host_and_takes_page_keys.
+                || file == "crates/canopy-fileselect/src/view_bindings.luau"
+                // FileSelect checks its sample document in preview_config_fixture_typechecks.
+                || file == "crates/canopy-fileselect/testdata/tree/config.luau"
                 // The reader's tests run its default keys in each harness.
                 || file == "crates/canopy-markdown/src/widget/bindings.luau";
             assert!(owned, "tracked Luau file has no checker owner: {file}");

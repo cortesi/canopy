@@ -60,6 +60,10 @@ pub enum InlineRole {
     Highlight,
     /// An Obsidian `#tag`.
     Tag,
+    /// A checked task list marker (`[x] `).
+    TaskDone,
+    /// An unchecked task list marker (`[ ] `).
+    TaskOpen,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// A UTF-8 byte range in a reading unit and its semantic role.
@@ -1905,7 +1909,17 @@ fn append_inline(
                 }
                 Some(Event::HardBreak) => out.push('\n'),
                 Some(Event::TaskListMarker(done)) => {
-                    out.push_str(if *done { "[x] " } else { "[ ] " })
+                    let marker = if *done { "[x] " } else { "[ ] " };
+                    out.push_str(marker);
+                    spans.push(InlineSpan {
+                        range: start..out.len(),
+                        role: if *done {
+                            InlineRole::TaskDone
+                        } else {
+                            InlineRole::TaskOpen
+                        },
+                        object: None,
+                    });
                 }
                 // Another state reads as Obsidian writes it.
                 Some(Event::TaskState(state)) => {

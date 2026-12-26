@@ -11,6 +11,9 @@ use std::sync::{
     atomic::{AtomicU32, Ordering},
 };
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use crate::style::Color;
 
 /// Unicode private-use sentinel reserved by the Kitty Graphics Protocol for
@@ -328,6 +331,12 @@ pub fn index_to_diacritic(index: u32) -> Option<char> {
     DIACRITICS.get(usize::try_from(index).ok()?).copied()
 }
 
+/// Return the 0-based row or column index for a Kitty placeholder diacritic.
+pub fn diacritic_to_index(ch: char) -> Option<u32> {
+    let idx = DIACRITICS.binary_search(&ch).ok()?;
+    u32::try_from(idx).ok()
+}
+
 /// Monotonic allocator for 24-bit Kitty image IDs.
 static NEXT_GRAPHIC_ID: AtomicU32 = AtomicU32::new(1);
 
@@ -335,7 +344,7 @@ static NEXT_GRAPHIC_ID: AtomicU32 = AtomicU32::new(1);
 const MAX_GRAPHIC_ID: u32 = 0x00FF_FFFF;
 
 /// Native terminal graphics capabilities probed or configured for a session.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub struct GraphicsCapabilities {
     /// Whether the terminal supports Kitty Unicode placeholder graphics
     /// (`U=1`).
@@ -354,6 +363,29 @@ impl GraphicsCapabilities {
             }
             _ => 2.0,
         }
+    }
+
+    /// Return the physical pixel dimensions `(width, height)` of one terminal
+    /// cell, falling back to `(16, 32)` when unavailable.
+    ///
+    /// Terminals on 2x HiDPI displays sometimes report logical cell sizes
+    /// (such as `9x18`) via `TIOCGWINSZ`; small logical values (`<= 12x24`)
+    /// are doubled while already-physical reports (such as `18x36`) are kept
+    /// as reported.
+    #[must_use]
+    pub const fn physical_cell_pixels(self) -> (u32, u32) {
+        let (raw_w, raw_h) = match self.cell_pixels {
+            Some((w, h)) if w > 0 && h > 0 => (w, h),
+            _ => (16, 32),
+        };
+        let (w, h) = if raw_w <= 12 && raw_h <= 24 {
+            (raw_w as u32 * 2, raw_h as u32 * 2)
+        } else {
+            (raw_w as u32, raw_h as u32)
+        };
+        let w = if w > 128 { 128 } else { w };
+        let h = if h > 256 { 256 } else { h };
+        (w, h)
     }
 }
 
@@ -504,5 +536,37 @@ mod tests {
             cell_pixels: Some((10, 25)),
         };
         assert!((caps.cell_aspect() - 2.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn physical_cell_pixels_doubles_small_logical_sizes_and_preserves_hidpi() {
+        assert_eq!(
+            GraphicsCapabilities::default().physical_cell_pixels(),
+            (16, 32)
+        );
+        assert_eq!(
+            GraphicsCapabilities {
+                kitty_placeholders: true,
+                cell_pixels: Some((9, 18)),
+            }
+            .physical_cell_pixels(),
+            (18, 36)
+        );
+        assert_eq!(
+            GraphicsCapabilities {
+                kitty_placeholders: true,
+                cell_pixels: Some((18, 36)),
+            }
+            .physical_cell_pixels(),
+            (18, 36)
+        );
+        assert_eq!(
+            GraphicsCapabilities {
+                kitty_placeholders: true,
+                cell_pixels: Some((300, 500)),
+            }
+            .physical_cell_pixels(),
+            (128, 256)
+        );
     }
 }

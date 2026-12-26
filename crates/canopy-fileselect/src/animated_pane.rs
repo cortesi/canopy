@@ -13,6 +13,7 @@ use std::{
 use canopy::{
     Context, NodeName, Register, Setup, TypedId, ViewContext, Widget, derive_commands,
     error::Result,
+    icon::Icon,
     layout::{Layout, LayoutOverride, ScrollDirection},
     status::StatusItem,
     text::Span,
@@ -397,20 +398,29 @@ impl Widget for AnimatedImagePane {
         if self.frames.len() <= 1 {
             return Vec::new();
         }
-        let glyph = if self.playing { "▶" } else { "⏸" };
+        let (icon_name, icon_style, full_fallback, compact_fallback) = if self.playing {
+            ("play", "playing", "▶ ", "▶")
+        } else {
+            ("pause", "paused", "⏸ ", "⏸")
+        };
         let current = self.index + 1;
         let total = self.frames.len();
-        let text = if self.playing {
-            format!("{glyph} {total}f")
+        let count = if self.playing {
+            format!("{total}f")
         } else {
-            format!("{glyph} {current}/{total}")
+            format!("{current}/{total}")
         };
         vec![
             StatusItem::new("animation")
                 .at_end()
                 .priority(ANIM_STATUS_PRIORITY)
-                .span("metadata", text)
-                .compact(Span::new("metadata", glyph)),
+                .icon(icon_style, Icon::new(icon_name), full_fallback)
+                .span("metadata", count)
+                .compact(Span::icon(
+                    icon_style,
+                    Icon::new(icon_name).with_cols(1),
+                    compact_fallback,
+                )),
         ]
     }
 }

@@ -837,3 +837,307 @@ fn a_scoped_effect_applies_inside_its_scope_alone() {
         "the effect dims the scope"
     );
 }
+
+struct RecordedIconRequest {
+    name: String,
+    cols: u8,
+    stroke_tenths: u8,
+}
+
+struct FakeIconProvider {
+    id: GraphicId,
+    last_request: Option<RecordedIconRequest>,
+}
+
+impl FakeIconProvider {
+    fn new(id: GraphicId) -> Self {
+        Self {
+            id,
+            last_request: None,
+        }
+    }
+}
+
+impl IconProvider for FakeIconProvider {
+    fn resolve(&mut self, request: IconRequest<'_>) -> Option<IconRaster> {
+        use std::sync::Arc;
+
+        self.last_request = Some(RecordedIconRequest {
+            name: request.name.to_owned(),
+            cols: request.cols,
+            stroke_tenths: request.stroke_tenths,
+        });
+        if request.name == "missing" {
+            return None;
+        }
+        Some(IconRaster {
+            id: self.id,
+            revision: 1,
+            width: 4,
+            height: 4,
+            rgba: Arc::new(vec![255; 4 * 4 * 4]),
+        })
+    }
+}
+
+#[test]
+fn icons_paint_placeholders_preserve_screen_text_and_respect_enabled_flag() {
+    use crate::icon::{Icon, IconStyle};
+
+    let id = GraphicId::new(0x12_34_56).unwrap();
+    let mut provider = FakeIconProvider::new(id);
+    let mut target = row_target(10);
+    let line = SpanLine::from([
+        Span::icon("added", Icon::new("play"), "▶"),
+        Span::new("row", "00:05"),
+    ]);
+
+    {
+        let mut r = Render::new(
+            &target.stylemap,
+            &mut target.style,
+            &mut target.buf,
+            target.clip,
+            geom::Point::ZERO,
+        )
+        .with_graphics(GraphicsCapabilities {
+            kitty_placeholders: true,
+            cell_pixels: Some((18, 36)),
+        })
+        .with_icons(
+            IconStyle::new().with_stroke_tenths(25),
+            true,
+            Some(&mut provider),
+        );
+        let painted = r
+            .spans_over(geom::Line::new(0, 0, 10), "row", &line)
+            .unwrap();
+        assert_eq!(painted, 7);
+    }
+
+    let last = provider
+        .last_request
+        .as_ref()
+        .expect("provider should be queried");
+    assert_eq!(last.name, "play");
+    assert_eq!(last.cols, 2);
+    assert_eq!(last.stroke_tenths, 25);
+
+    // Cells carry U+10EEEE placeholders with 24-bit GraphicId foreground and
+    // row bg.
+    let c0 = target.buf.get(geom::Point { x: 0, y: 0 }).unwrap();
+    let c1 = target.buf.get(geom::Point { x: 1, y: 0 }).unwrap();
+    assert_eq!(c0.ch, PLACEHOLDER_CHAR);
+    assert_eq!(c1.ch, PLACEHOLDER_CHAR);
+    assert_eq!(c0.style.fg, id.rgb());
+    assert_eq!(c1.style.fg, id.rgb());
+    assert_eq!(c0.style.bg, Color::Blue);
+    assert_eq!(c1.style.bg, Color::Blue);
+    assert_eq!(target.buf.graphics().len(), 1);
+    assert_eq!(target.buf.graphics()[0].id, id);
+
+    // screen_text() and find_text() still expose fallback text for automation.
+    assert!(target.buf.screen_text().starts_with("▶ 00:05"));
+    assert_eq!(
+        target.buf.find_text("▶", geom::Rect::new(0, 0, 10, 1)),
+        Some(geom::Rect::new(0, 0, 1, 1))
+    );
+    assert_eq!(
+        target
+            .buf
+            .find_text("▶ 00:05", geom::Rect::new(0, 0, 10, 1)),
+        Some(geom::Rect::new(0, 0, 7, 1))
+    );
+
+    // Disabling icons renders plain fallback text without graphics.
+    let mut disabled_target = row_target(10);
+    {
+        let mut r = Render::new(
+            &disabled_target.stylemap,
+            &mut disabled_target.style,
+            &mut disabled_target.buf,
+            disabled_target.clip,
+            geom::Point::ZERO,
+        )
+        .with_graphics(GraphicsCapabilities {
+            kitty_placeholders: true,
+            cell_pixels: Some((18, 36)),
+        })
+        .with_icons(IconStyle::default(), false, Some(&mut provider));
+        r.spans_over(geom::Line::new(0, 0, 10), "row", &line)
+            .unwrap();
+    }
+    assert!(disabled_target.buf.graphics().is_empty());
+    assert_eq!(
+        disabled_target
+            .buf
+            .get(geom::Point { x: 0, y: 0 })
+            .unwrap()
+            .ch,
+        '▶'
+    );
+}
+
+#[test]
+fn icon_in_spans_over_preserves_row_gradient_and_short_line_omits_half_icon() {
+    use crate::{
+        icon::{Icon, IconStyle},
+        style::{GradientSpec, GradientStop, Paint},
+    };
+
+    let id = GraphicId::new(0x01_02_03).unwrap();
+    let mut provider = FakeIconProvider::new(id);
+    let mut target = TestTarget::new(geom::Rect::new(0, 0, 10, 1));
+    let grad = Paint::gradient(GradientSpec::with_stops(
+        0.0,
+        vec![
+            GradientStop::new(0.0, Color::Rgb { r: 0, g: 0, b: 0 }),
+            GradientStop::new(
+                1.0,
+                Color::Rgb {
+                    r: 200,
+                    g: 200,
+                    b: 200,
+                },
+            ),
+        ],
+    ));
+    target
+        .stylemap
+        .rules()
+        .style("row", PartialStyle::new().bg(grad))
+        .style(
+            "icon",
+            PartialStyle::new().fg(Color::Rgb {
+                r: 255,
+                g: 255,
+                b: 255,
+            }),
+        )
+        .apply();
+
+    let spans = SpanLine::from([
+        Span::new("icon", "ab"),
+        Span::icon("icon", Icon::new("play"), "▶"),
+        Span::new("icon", "cd"),
+    ]);
+    {
+        let mut r = Render::new(
+            &target.stylemap,
+            &mut target.style,
+            &mut target.buf,
+            target.clip,
+            geom::Point::ZERO,
+        )
+        .with_graphics(GraphicsCapabilities {
+            kitty_placeholders: true,
+            cell_pixels: Some((18, 36)),
+        })
+        .with_icons(IconStyle::default(), true, Some(&mut provider));
+        r.spans_over(geom::Line::new(0, 0, 10), "row", &spans)
+            .unwrap();
+    }
+    // Background gradient increases strictly across cells 1 -> 2 -> 3 -> 4 (no
+    // restart at icon).
+    let bgs: Vec<_> = (0..6)
+        .map(|x| {
+            target
+                .buf
+                .get(geom::Point { x, y: 0 })
+                .unwrap()
+                .style
+                .bg
+                .rgb()
+                .0
+        })
+        .collect();
+    assert!(
+        bgs[1] < bgs[2] && bgs[2] < bgs[3] && bgs[3] < bgs[4],
+        "bgs = {bgs:?}"
+    );
+
+    // When only 1 column remains for a 2-col icon, paint a blank instead of
+    // half an icon.
+    let mut narrow = row_target(3);
+    let narrow_spans = SpanLine::from([
+        Span::new("added", "ab"),
+        Span::icon("added", Icon::new("play"), "▶"),
+    ]);
+    {
+        let mut r = Render::new(
+            &narrow.stylemap,
+            &mut narrow.style,
+            &mut narrow.buf,
+            narrow.clip,
+            geom::Point::ZERO,
+        )
+        .with_graphics(GraphicsCapabilities {
+            kitty_placeholders: true,
+            cell_pixels: Some((18, 36)),
+        })
+        .with_icons(IconStyle::default(), true, Some(&mut provider));
+        r.spans_over(geom::Line::new(0, 0, 3), "row", &narrow_spans)
+            .unwrap();
+    }
+    assert!(narrow.buf.graphics().is_empty());
+    assert_eq!(narrow.buf.get(geom::Point { x: 2, y: 0 }).unwrap().ch, ' ');
+}
+
+#[test]
+fn modal_motion_and_cursor_never_corrupt_icon_placeholder_foreground() {
+    use std::time::{Duration, Instant};
+
+    use crate::{
+        core::cursor::CursorShape,
+        icon::{Icon, IconStyle},
+        style::{MotionClocks, effects},
+    };
+
+    let id = GraphicId::new(0x0A_0B_0C).unwrap();
+    let mut provider = FakeIconProvider::new(id);
+    let mut target = row_target(6);
+    let start = Instant::now();
+    {
+        let mut r = Render::new(
+            &target.stylemap,
+            &mut target.style,
+            &mut target.buf,
+            target.clip,
+            geom::Point::ZERO,
+        )
+        .with_graphics(GraphicsCapabilities {
+            kitty_placeholders: true,
+            cell_pixels: Some((18, 36)),
+        })
+        .with_icons(IconStyle::default(), true, Some(&mut provider));
+        r.with_effect(effects::modal_dim(), |r| {
+            r.icon("added", geom::Point { x: 0, y: 0 }, &Icon::new("play"), "▶")
+        })
+        .unwrap();
+    }
+
+    assert!(
+        target.buf.has_motion(),
+        "modal_dim records bg motion on icon"
+    );
+    let mid = MotionClocks {
+        now: start + Duration::from_millis(60),
+        ..MotionClocks::at(start)
+    };
+    target.buf.apply_motion(&mid);
+    let cell = target.buf.get(geom::Point { x: 0, y: 0 }).unwrap();
+    assert_eq!(cell.ch, PLACEHOLDER_CHAR);
+    assert_eq!(
+        cell.style.fg,
+        id.rgb(),
+        "motion must preserve the 24-bit Kitty image ID in fg"
+    );
+
+    // Painting a block cursor on top of a placeholder cell also preserves fg.
+    let paint = target
+        .buf
+        .paint_cursor(geom::Point { x: 0, y: 0 }, CursorShape::Block, Color::White)
+        .unwrap();
+    assert_eq!(paint.on.fg, id.rgb());
+    assert_eq!(paint.on.bg, Color::White);
+}

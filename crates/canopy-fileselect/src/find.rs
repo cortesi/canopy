@@ -11,6 +11,7 @@ use std::{io, path::PathBuf};
 
 use canopy::{
     Child, ScriptEnum, Widget,
+    icon::Icon,
     input::key::{Key, KeyCode},
 };
 use canopy_widgets::{Input, SearchProgress, ValueExposure, fuzzy};
@@ -954,22 +955,23 @@ fn selected_path(find: &FindState) -> Option<PathBuf> {
         .map(|entry| entry.path.clone())
 }
 
-/// Return the prompt and semantic label the find field shows in `mode`.
-fn field_chrome(mode: FindMode) -> (&'static str, &'static str) {
+/// Return the prompt, icon, and semantic label the find field shows in `mode`.
+fn field_chrome(mode: FindMode) -> (&'static str, &'static str, &'static str) {
     match mode {
-        FindMode::Glob => (GLOB_PROMPT, "Find glob"),
-        FindMode::Grep => (GREP_PROMPT, "Find rg"),
-        FindMode::Fuzzy => (FUZZY_PROMPT, "Find fuzzy"),
-        FindMode::Jump => (GO_PROMPT, "Go to entry"),
+        FindMode::Glob => (GLOB_PROMPT, "search", "Find glob"),
+        FindMode::Grep => (GREP_PROMPT, "search", "Find rg"),
+        FindMode::Fuzzy => (FUZZY_PROMPT, "search", "Find fuzzy"),
+        FindMode::Jump => (GO_PROMPT, "corner-down-right", "Go to entry"),
     }
 }
 
 /// Build the find field: an `Input` whose edits, Enter, and Esc run the find
 /// commands of the browser of `context`.
 pub(super) fn find_field(context: &dyn Context) -> Child<Input> {
-    let (prompt, label) = field_chrome(FindMode::Glob);
+    let (prompt, icon, label) = field_chrome(FindMode::Glob);
     Input::new("")
         .with_prompt(prompt)
+        .with_prompt_icon(Icon::new(icon))
         .with_label(label)
         .with_value_exposure(ValueExposure::Public)
         .with_on_change(FileSelect::callback_find_changed(context))
@@ -986,9 +988,10 @@ fn switch_field_mode(
     mode: FindMode,
     value: &str,
 ) -> Result<()> {
-    let (prompt, label) = field_chrome(mode);
+    let (prompt, icon, label) = field_chrome(mode);
     context.update(field, |field: &mut Input| {
         field.set_prompt(prompt);
+        field.set_prompt_icon(Some(Icon::new(icon)));
         field.set_label(label);
         field.set_value(value);
     })

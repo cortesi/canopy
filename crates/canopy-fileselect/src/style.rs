@@ -107,6 +107,8 @@ pub(crate) fn styles(palette: &Palette, rules: StyleRules<'_>) {
             PartialStyle::new().fg(palette.bg).bg(palette.violet),
         )
         .fg("file_select/status_bar/modified", palette.yellow)
+        .fg("file_select/status_bar/playing", palette.green)
+        .fg("file_select/status_bar/paused", palette.yellow)
         // Every heading in the browser takes one colour, bold, so a label
         // reads apart from the names and values below it wherever it sits.
         .style(
@@ -153,6 +155,8 @@ pub(crate) fn styles(palette: &Palette, rules: StyleRules<'_>) {
             PartialStyle::new().fg(palette.magenta).attr(Attr::Bold),
         )
         .fg("file_select/metadata/count", palette.cyan)
+        .fg("file_select/metadata/playing", palette.green)
+        .fg("file_select/metadata/paused", palette.yellow)
         // Over the selection every piece takes one dark colour, since the
         // part colours cannot hold against the accent.
         .style(

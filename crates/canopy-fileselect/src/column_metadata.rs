@@ -9,6 +9,7 @@ use canopy::{
     commands::ScriptEnum,
     error::Result,
     geom::Line,
+    icon::Icon,
     layout::Layout,
     render::Render,
     text::{self, Span, SpanLine},
@@ -77,15 +78,6 @@ impl Column {
     /// Return whether an order can sort on this column.
     fn sortable(self) -> bool {
         !matches!(self, Self::Permissions | Self::Git | Self::Lines)
-    }
-
-    /// Return the heading with the sort arrow the direction shows.
-    fn directed_heading(self, direction: SortDirection) -> String {
-        let arrow = match direction {
-            SortDirection::Ascending => '↑',
-            SortDirection::Descending => '↓',
-        };
-        format!("{} {arrow}", self.heading())
     }
 
     /// Return this column's index in the width table.
@@ -594,18 +586,27 @@ pub(crate) fn draw_headings(
     sort: Option<(Column, SortDirection)>,
 ) -> Result<()> {
     for column in &layout.columns {
-        let label = match sort {
-            Some((sorted, direction)) if sorted == *column => column.directed_heading(direction),
-            _ => column.heading().to_string(),
+        let heading = match sort {
+            Some((sorted, direction)) if sorted == *column => {
+                let (icon_name, arrow) = match direction {
+                    SortDirection::Ascending => ("arrow-up", "↑"),
+                    SortDirection::Descending => ("arrow-down", "↓"),
+                };
+                let mut line = SpanLine::new();
+                line.push("heading", format!("{} ", column.heading()));
+                line.push_icon("heading", Icon::new(icon_name).with_cols(1), arrow);
+                line
+            }
+            _ => SpanLine::from(Span::new("heading", column.heading())),
         };
         let width = widths.get(*column);
-        let label_width = text::width(&label);
+        let label_width = heading.width();
         let offset = width.saturating_sub(label_width) / 2;
         let x = origin_x
             .saturating_add(layout.block_x)
             .saturating_add(layout.cell_x(*column, widths))
             .saturating_add(offset);
-        render.text("heading", Line::new(x, y, label_width), &label)?;
+        render.spans(Line::new(x, y, label_width), &heading)?;
     }
     Ok(())
 }

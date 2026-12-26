@@ -1319,6 +1319,10 @@ pub mod document {
         Highlight,
         /// An Obsidian `#tag`.
         Tag,
+        /// A checked task list marker (`[x] `).
+        TaskDone,
+        /// An unchecked task list marker (`[ ] `).
+        TaskOpen,
     }
 
     /// A UTF-8 byte range in a reading unit and its semantic role.

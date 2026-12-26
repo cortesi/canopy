@@ -215,11 +215,19 @@ impl CrosstermRender {
     }
 
     /// Delete all uploaded Kitty graphics from the terminal before exit.
+    ///
+    /// Emits explicit ID deletions first because Kitty `U=1` virtual
+    /// placements require ID-targeted deletion in addition to `d=A`.
     pub(super) fn clear_graphics(&mut self) -> io::Result<()> {
         if self.uploaded.is_empty() {
             return Ok(());
         }
+        let mut ids: Vec<u32> = self.uploaded.keys().copied().collect();
+        ids.sort_unstable();
         self.uploaded.clear();
+        for id in ids {
+            write!(self.pending, "\x1b_Ga=d,d=I,i={id},q=2\x1b\\")?;
+        }
         self.pending.extend_from_slice(b"\x1b_Ga=d,d=A,q=2\x1b\\");
         self.flush()
     }
@@ -253,14 +261,29 @@ impl CrosstermRender {
 
     /// Synchronize Kitty image uploads, virtual placements (`U=1`), and
     /// deletions for `graphics` into `self.pending`.
+    ///
+    /// Stale IDs are deleted before new uploads within the Mode-2026
+    /// synchronized frame so terminal image stores free evicted slots before
+    /// allocating replacement frames.
     fn encode_graphics_sync(&mut self, graphics: &[GraphicPlacement]) -> io::Result<()> {
         if graphics.is_empty() && self.uploaded.is_empty() {
             return Ok(());
         }
-        let mut active_ids = HashSet::with_capacity(graphics.len());
+        let active_ids: HashSet<u32> = graphics.iter().map(|p| p.id.get()).collect();
+        let mut stale: Vec<u32> = self
+            .uploaded
+            .keys()
+            .copied()
+            .filter(|id| !active_ids.contains(id))
+            .collect();
+        stale.sort_unstable();
+        for id in stale {
+            self.uploaded.remove(&id);
+            write!(self.pending, "\x1b_Ga=d,d=I,i={id},q=2\x1b\\")?;
+        }
+
         for placement in graphics {
             let id = placement.id.get();
-            active_ids.insert(id);
             let existing = self.uploaded.get(&id).copied();
             let needs_upload = existing.is_none_or(|prev| {
                 prev.revision != placement.revision
@@ -295,17 +318,6 @@ impl CrosstermRender {
                 encode_kitty_virtual_placement(&mut self.pending, id, target)?;
                 self.uploaded.insert(id, target);
             }
-        }
-
-        let stale: Vec<u32> = self
-            .uploaded
-            .keys()
-            .copied()
-            .filter(|id| !active_ids.contains(id))
-            .collect();
-        for id in stale {
-            self.uploaded.remove(&id);
-            write!(self.pending, "\x1b_Ga=d,d=I,i={id},q=2\x1b\\")?;
         }
         Ok(())
     }
@@ -1024,6 +1036,29 @@ mod tests {
         backend.reset()?;
         backend.sync_graphics(&[])?;
         assert_eq!(backend.pending, b"\x1b_Ga=d,d=I,i=77,q=2\x1b\\");
+
+        // Replacing one image with another deletes the stale ID before
+        // transmitting the new image so terminal stores free slots first.
+        backend.reset()?;
+        backend.sync_graphics(from_ref(&placement))?;
+        let next_id = GraphicId::new(88).expect("valid id");
+        let replacement = GraphicPlacement {
+            id: next_id,
+            ..placement
+        };
+        backend.reset()?;
+        backend.sync_graphics(from_ref(&replacement))?;
+        let swap = String::from_utf8(backend.pending.clone()).expect("utf8 wire bytes");
+        let del_pos = swap
+            .find("\x1b_Ga=d,d=I,i=77,q=2\x1b\\")
+            .expect("stale deletion emitted");
+        let tx_pos = swap
+            .find("\x1b_Ga=t,f=32,o=z,s=4,v=4,i=88,q=2,m=0;")
+            .expect("new image transmitted");
+        assert!(
+            del_pos < tx_pos,
+            "stale image must be deleted before new upload: {swap:?}"
+        );
         Ok(())
     }
 

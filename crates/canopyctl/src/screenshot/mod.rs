@@ -15,7 +15,7 @@ use std::{
 
 use canopy::{
     error::{Error, Result},
-    render::ScreenCapture,
+    render::{CaptureGraphic, PLACEHOLDER_CHAR, ScreenCapture, diacritic_to_index},
     text,
 };
 use fontdue::{Font, FontSettings, Metrics};
@@ -134,6 +134,14 @@ impl Screenshot {
         })
     }
 
+    /// Return the pixel dimensions `(width, height)` of one rendered cell.
+    pub fn cell_pixels(&self) -> (u16, u16) {
+        (
+            u16::try_from(self.cell_w).unwrap_or(u16::MAX),
+            u16::try_from(self.cell_h).unwrap_or(u16::MAX),
+        )
+    }
+
     /// Draw a capture as a PNG image. A capture whose image would exceed
     /// 64 megapixels fails.
     pub fn png(&mut self, capture: &ScreenCapture) -> Result<Png> {
@@ -173,8 +181,18 @@ impl Screenshot {
         for cell in &cells {
             canvas.fill(cell.rect, cell.bg);
         }
+        let decoded: HashMap<u32, (&CaptureGraphic, Vec<u8>)> = capture
+            .graphics
+            .iter()
+            .filter_map(|graphic| Some((graphic.id, (graphic, graphic.decode_rgba()?))))
+            .collect();
         for cell in &cells {
-            self.draw_cell(&mut canvas, cell);
+            let first = cell.grapheme.chars().next().unwrap_or(' ');
+            if first == PLACEHOLDER_CHAR {
+                self.draw_placeholder(&mut canvas, cell, &decoded);
+            } else {
+                self.draw_cell(&mut canvas, cell);
+            }
         }
         Ok(canvas)
     }
@@ -225,6 +243,75 @@ impl Screenshot {
             }
         }
         Ok(cells)
+    }
+
+    /// Composite one Kitty `U+10EEEE` placeholder cell from `graphics` onto
+    /// `canvas`, preserving aspect ratio centered inside the virtual placement
+    /// box (matching Kitty, Ghostty, and `itty`).
+    fn draw_placeholder(
+        &self,
+        canvas: &mut Canvas,
+        cell: &CellDraw<'_>,
+        graphics: &HashMap<u32, (&CaptureGraphic, Vec<u8>)>,
+    ) {
+        let [red, green, blue] = cell.fg;
+        let id = (u32::from(red) << 16) | (u32::from(green) << 8) | u32::from(blue);
+        let Some((graphic, rgba)) = graphics.get(&id) else {
+            return;
+        };
+        if graphic.cols == 0 || graphic.rows == 0 || graphic.width == 0 || graphic.height == 0 {
+            return;
+        }
+        let mut chars = cell.grapheme.chars();
+        let _sentinel = chars.next();
+        let tile_row = chars.next().and_then(diacritic_to_index).unwrap_or(0);
+        let tile_col = chars.next().and_then(diacritic_to_index).unwrap_or(0);
+        if tile_row >= graphic.rows || tile_col >= graphic.cols {
+            return;
+        }
+
+        let src_x = graphic.src_x.min(graphic.width.saturating_sub(1));
+        let src_y = graphic.src_y.min(graphic.height.saturating_sub(1));
+        let max_src_w = graphic.width.saturating_sub(src_x).max(1);
+        let max_src_h = graphic.height.saturating_sub(src_y).max(1);
+        let src_w = if graphic.src_width == 0 {
+            max_src_w
+        } else {
+            graphic.src_width.min(max_src_w)
+        };
+        let src_h = if graphic.src_height == 0 {
+            max_src_h
+        } else {
+            graphic.src_height.min(max_src_h)
+        };
+
+        let origin_x = cell.rect.x as f32 - (tile_col * self.cell_w) as f32;
+        let origin_y = cell.rect.y as f32 - (tile_row * self.cell_h) as f32;
+        let box_w = (graphic.cols * self.cell_w) as f32;
+        let box_h = (graphic.rows * self.cell_h) as f32;
+        let scale = (box_w / src_w as f32).min(box_h / src_h as f32);
+        let draw_w = src_w as f32 * scale;
+        let draw_h = src_h as f32 * scale;
+        let draw_x = origin_x + (box_w - draw_w) * 0.5;
+        let draw_y = origin_y + (box_h - draw_h) * 0.5;
+
+        for py in cell.rect.y..cell.rect.bottom() {
+            let fy = (py as f32 + 0.5 - draw_y) / draw_h;
+            if !(0.0..1.0).contains(&fy) {
+                continue;
+            }
+            let sy = src_y as f32 + fy * src_h as f32 - 0.5;
+            for px in cell.rect.x..cell.rect.right() {
+                let fx = (px as f32 + 0.5 - draw_x) / draw_w;
+                if !(0.0..1.0).contains(&fx) {
+                    continue;
+                }
+                let sx = src_x as f32 + fx * src_w as f32 - 0.5;
+                let [r, g, b, a] =
+                    sample_rgba_bilinear(rgba, graphic.width, graphic.height, sx, sy);
+                canvas.blend(px, py, [r, g, b], a);
+            }
+        }
     }
 
     /// Draw the glyph and the lines of one cell over its ground.
@@ -426,6 +513,58 @@ impl Canvas {
             (coverage.clamp(0.0, 1.0) * 255.0).round() as u8,
         );
     }
+}
+
+/// Bilinearly sample an unassociated-alpha RGBA8 buffer in premultiplied space
+/// so transparent borders never halo when scaled.
+fn sample_rgba_bilinear(rgba: &[u8], width: u32, height: u32, sx: f32, sy: f32) -> [u8; 4] {
+    let max_x = width.saturating_sub(1) as i32;
+    let max_y = height.saturating_sub(1) as i32;
+    let sx = sx.clamp(0.0, max_x as f32);
+    let sy = sy.clamp(0.0, max_y as f32);
+    let x0 = sx.floor() as i32;
+    let y0 = sy.floor() as i32;
+    let x1 = (x0 + 1).clamp(0, max_x);
+    let y1 = (y0 + 1).clamp(0, max_y);
+    let tx = (sx - x0 as f32).clamp(0.0, 1.0);
+    let ty = (sy - y0 as f32).clamp(0.0, 1.0);
+
+    let fetch = |cx: i32, cy: i32| -> [f32; 4] {
+        let idx = (cy as usize * width as usize + cx as usize) * 4;
+        let alpha = f32::from(rgba[idx + 3]) / 255.0;
+        [
+            f32::from(rgba[idx]) * alpha,
+            f32::from(rgba[idx + 1]) * alpha,
+            f32::from(rgba[idx + 2]) * alpha,
+            alpha,
+        ]
+    };
+
+    let p00 = fetch(x0, y0);
+    let p10 = fetch(x1, y0);
+    let p01 = fetch(x0, y1);
+    let p11 = fetch(x1, y1);
+    let w00 = (1.0 - tx) * (1.0 - ty);
+    let w10 = tx * (1.0 - ty);
+    let w01 = (1.0 - tx) * ty;
+    let w11 = tx * ty;
+
+    let alpha = p00[3] * w00 + p10[3] * w10 + p01[3] * w01 + p11[3] * w11;
+    if alpha <= 1e-4 {
+        return [0, 0, 0, 0];
+    }
+    let red =
+        ((p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11) / alpha).clamp(0.0, 255.0);
+    let green =
+        ((p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11) / alpha).clamp(0.0, 255.0);
+    let blue =
+        ((p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11) / alpha).clamp(0.0, 255.0);
+    [
+        red.round() as u8,
+        green.round() as u8,
+        blue.round() as u8,
+        (alpha * 255.0).clamp(0.0, 255.0).round() as u8,
+    ]
 }
 
 #[cfg(test)]
@@ -630,5 +769,47 @@ mod tests {
             .map(|cell| (cell.grapheme, cell.rect.x / shot.cell_w as i32))
             .collect();
         assert_eq!(placed, [("a", 0), ("b", 1), ("x", 2), ("y", 3)]);
+    }
+
+    #[test]
+    fn kitty_placeholder_graphics_composite_over_cell_backgrounds() {
+        use std::sync::Arc;
+
+        use canopy::render::{CaptureGraphic, GraphicId, GraphicPlacement, PLACEHOLDER_CHAR};
+
+        let id = GraphicId::new(42).expect("nonzero id");
+        let fg = Color::Rgb { r: 0, g: 0, b: 42 };
+        let bg = Color::Rgb { r: 0, g: 0, b: 255 };
+        let style = ResolvedStyle::new(fg, bg, AttrSet::default());
+        let mut capture = TermBuf::new(Size::new(2, 1), ' ', style)
+            .expect("buffer")
+            .capture();
+        // Kitty row/col diacritics for indices 0 and 1.
+        capture.rows[0][0].text =
+            format!("{PLACEHOLDER_CHAR}\u{0305}\u{0305}{PLACEHOLDER_CHAR}\u{0305}\u{030D}");
+        // 2x1 graphic: left pixel opaque red, right pixel fully transparent.
+        let placement = GraphicPlacement {
+            id,
+            revision: 1,
+            rgba: Arc::new(vec![255, 0, 0, 255, 0, 255, 0, 0]),
+            width: 2,
+            height: 1,
+            cols: 2,
+            rows: 1,
+            src_x: 0,
+            src_y: 0,
+            src_width: 0,
+            src_height: 0,
+        };
+        capture
+            .graphics
+            .push(CaptureGraphic::from_placement(&placement));
+
+        let mut shot = Screenshot::new(ScreenshotOptions::default()).expect("screenshot");
+        let canvas = shot.draw(&capture).expect("draw");
+        assert!(shot.missing.is_empty(), "placeholders are not missing");
+        let (w, h) = (shot.cell_w as i32, shot.cell_h as i32);
+        assert_eq!(pixel(&canvas, w / 4, h / 2), [255, 0, 0]);
+        assert_eq!(pixel(&canvas, w + (3 * w) / 4, h / 2), [0, 0, 255]);
     }
 }

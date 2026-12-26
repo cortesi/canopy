@@ -19,7 +19,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail};
-use canopy::script::ScriptShot;
+use canopy::{render::GraphicsCapabilities, script::ScriptShot};
 use canopy_mcp::{EvalReport, ScreenSize, SuiteConfig, plan_suite};
 use serde::{Deserialize, Serialize};
 
@@ -239,6 +239,10 @@ pub async fn run(
         for (label, screen) in &sizes {
             let mut request = script.request.clone();
             request.screen = Some(*screen);
+            request.graphics = Some(GraphicsCapabilities {
+                kitty_placeholders: true,
+                cell_pixels: Some(run.shooter.cell_pixels()),
+            });
             let started = Instant::now();
             let report = session
                 .eval(request)
@@ -528,6 +532,7 @@ mod tests {
                 height: 1,
                 styles: Vec::new(),
                 rows: vec![Vec::new()],
+                graphics: Vec::new(),
             },
         };
         let outcome = if failed {

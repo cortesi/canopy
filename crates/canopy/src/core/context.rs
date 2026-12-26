@@ -22,6 +22,7 @@ use crate::{
     desktop::Clip,
     error::{Error, Result},
     geom::{Point, Rect, Size},
+    icon::{IconProvider, IconStyle},
     input::{BindingTarget, Event, ModalOptions, ModalToken, key::Key, mouse::MouseEvent},
     layout::{Layout, LayoutOverride},
     path::{Path, PathFilter},
@@ -189,6 +190,23 @@ impl dyn ViewContext + '_ {
     /// chunks.
     pub fn kitty_local_transfer(&self) -> bool {
         self.core().kitty_local_transfer
+    }
+
+    /// Return the active session-wide icon rasterization defaults.
+    pub fn icon_style(&self) -> IconStyle {
+        self.core().icon_style
+    }
+
+    /// Return whether native image icons are enabled for this session.
+    pub fn icons_enabled(&self) -> bool {
+        self.core().icons_enabled
+    }
+
+    /// Return whether native image icons will actively render (Kitty `U=1`
+    /// placeholders supported, icons enabled, and an icon provider installed).
+    pub fn icons_active(&self) -> bool {
+        let core = self.core();
+        core.graphics.kitty_placeholders && core.icons_enabled && core.has_icon_provider
     }
 
     /// The root node of the tree.
@@ -1361,6 +1379,35 @@ impl dyn Context + '_ {
             core.glyphs = glyphs;
             core.invalidate(crate::Invalidation::Layout);
         }
+    }
+
+    /// Update the session-wide icon rasterization defaults and repaint if
+    /// changed.
+    pub fn set_icon_style(&mut self, style: IconStyle) {
+        let core = self.core_mut();
+        if core.icon_style != style {
+            core.icon_style = style;
+            core.invalidate(crate::Invalidation::Paint);
+        }
+    }
+
+    /// Enable or disable native image icons independently of Kitty graphics,
+    /// re-laying out if changed.
+    pub fn set_icons_enabled(&mut self, enabled: bool) {
+        let core = self.core_mut();
+        if core.icons_enabled != enabled {
+            core.icons_enabled = enabled;
+            core.invalidate(crate::Invalidation::Layout);
+        }
+    }
+
+    /// Replace or clear the active native image icon provider before the next
+    /// frame, re-laying out the tree.
+    pub fn set_icon_provider(&mut self, provider: Option<Box<dyn IconProvider>>) {
+        let core = self.core_mut();
+        core.has_icon_provider = provider.is_some();
+        core.pending_icon_provider = Some(provider);
+        core.invalidate(crate::Invalidation::Layout);
     }
 
     /// Dispatch a command call to exactly `node`, replacing the call's target.

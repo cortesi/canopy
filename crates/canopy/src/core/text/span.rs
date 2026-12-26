@@ -3,18 +3,21 @@
 use std::{borrow::Cow, ops::Range, slice, vec};
 
 use super::{Truncate, split_end, split_start, width};
-use crate::style::roles;
+use crate::{icon::Icon, style::roles};
 
-/// Text in one style.
+/// Text in one style, optionally backed by an inline image [`Icon`].
 ///
 /// A span measures and paints on its own, so a grapheme cluster belongs in one
-/// span.
+/// span. When [`Self::icon`] is `Some`, [`Self::text`] holds the single
+/// authoritative plain-text fallback padded to the icon's cell footprint.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Span<'a> {
     /// Style path that the text resolves, under the layers of its painter.
     pub style: Cow<'a, str>,
-    /// The text.
+    /// The text, or the plain-text fallback when [`Self::icon`] is `Some`.
     pub text: Cow<'a, str>,
+    /// Optional inline image icon rendered when Kitty placeholders are active.
+    pub icon: Option<Icon<'a>>,
 }
 
 impl<'a> Span<'a> {
@@ -24,12 +27,57 @@ impl<'a> Span<'a> {
         Self {
             style: style.into(),
             text: text.into(),
+            icon: None,
         }
     }
 
     /// `text` in the [`TEXT`](roles::TEXT) style.
     pub fn plain(text: impl Into<Cow<'a, str>>) -> Self {
         Self::new(roles::TEXT, text)
+    }
+
+    /// An inline image `icon` in `style`, using `fallback` when image icons
+    /// are inactive or unavailable.
+    ///
+    /// `fallback` should measure at most `icon.cols()` display columns and is
+    /// right-padded with spaces to match `icon.cols()` so layout widths agree
+    /// across image and fallback modes.
+    pub fn icon(
+        style: impl Into<Cow<'a, str>>,
+        icon: Icon<'a>,
+        fallback: impl Into<Cow<'a, str>>,
+    ) -> Self {
+        let cols = u32::from(icon.cols());
+        let mut fallback = fallback.into();
+        let fallback_width = width(&fallback);
+        debug_assert!(
+            fallback_width <= cols,
+            "icon {:?} fallback {:?} measures {} columns, exceeding icon.cols() = {}",
+            icon.name(),
+            fallback,
+            fallback_width,
+            cols
+        );
+        if fallback_width < cols {
+            let pad = usize::try_from(cols - fallback_width).unwrap_or(0);
+            let mut owned = fallback.into_owned();
+            for _ in 0..pad {
+                owned.push(' ');
+            }
+            fallback = Cow::Owned(owned);
+        }
+        Self {
+            style: style.into(),
+            text: fallback,
+            icon: Some(icon),
+        }
+    }
+
+    /// Replace the style path of this span while preserving its text and icon.
+    #[must_use]
+    pub fn with_style(mut self, style: impl Into<Cow<'a, str>>) -> Self {
+        self.style = style.into();
+        self
     }
 
     /// Return the columns that the span takes, saturating at `u32::MAX`.
@@ -40,6 +88,7 @@ impl<'a> Span<'a> {
     /// Return the bytes `range` of the span's text, in its style. The range
     /// must lie on character boundaries.
     fn slice(self, range: Range<usize>) -> Self {
+        let full = range.start == 0 && range.end == self.text.len();
         let text = match self.text {
             Cow::Borrowed(text) => Cow::Borrowed(&text[range]),
             Cow::Owned(mut text) => {
@@ -48,7 +97,11 @@ impl<'a> Span<'a> {
                 Cow::Owned(text)
             }
         };
-        Self { text, ..self }
+        Self {
+            text,
+            icon: if full { self.icon } else { None },
+            ..self
+        }
     }
 }
 
@@ -68,6 +121,17 @@ impl<'a> SpanLine<'a> {
     /// Add `text` in the style path `style` at the end of the line.
     pub fn push(&mut self, style: impl Into<Cow<'a, str>>, text: impl Into<Cow<'a, str>>) {
         self.spans.push(Span::new(style, text));
+    }
+
+    /// Add an inline image `icon` in `style` with plain-text `fallback` at the
+    /// end of the line.
+    pub fn push_icon(
+        &mut self,
+        style: impl Into<Cow<'a, str>>,
+        icon: Icon<'a>,
+        fallback: impl Into<Cow<'a, str>>,
+    ) {
+        self.spans.push(Span::icon(style, icon, fallback));
     }
 
     /// Return the spans from left to right.
@@ -99,6 +163,8 @@ impl<'a> SpanLine<'a> {
     /// The marker takes the style of the span that it stands beside. When
     /// only the marker fits, it takes the style of the span at the kept end. A
     /// line that fits is unchanged, and a width of zero gives an empty line.
+    /// Icon spans are atomic: an icon that would be sliced by the cut is
+    /// dropped whole rather than half-rendered.
     #[must_use]
     pub fn fit(self, width: u32, truncate: Truncate) -> Self {
         if width == 0 {
@@ -110,7 +176,7 @@ impl<'a> SpanLine<'a> {
         let text = self.text();
         let budget = usize::try_from(width).unwrap_or(usize::MAX);
         // The kept bytes of the joined text, and the byte beside the marker.
-        let (kept, marker, beside) = match truncate {
+        let (mut kept, mut marker, mut beside) = match truncate {
             Truncate::End => {
                 let (kept, marker) = split_end(&text, budget);
                 (0..kept.len(), marker, kept.len().saturating_sub(1))
@@ -121,6 +187,36 @@ impl<'a> SpanLine<'a> {
                 (start..text.len(), marker, start.min(text.len() - 1))
             }
         };
+        // Icon spans are atomic: if the cut lands inside an icon span, back
+        // the kept slice out past that icon so it is dropped whole.
+        if self.spans.iter().any(|span| span.icon.is_some()) {
+            let mut offset = 0;
+            for span in &self.spans {
+                let end = offset + span.text.len();
+                if span.icon.is_some() && kept.start < end && kept.end > offset {
+                    let fully_kept = kept.start <= offset && end <= kept.end;
+                    if !fully_kept {
+                        match truncate {
+                            Truncate::End => {
+                                kept.end = offset;
+                                beside = kept.end.saturating_sub(1);
+                                if kept.is_empty() && marker == " …" {
+                                    marker = "…";
+                                }
+                            }
+                            Truncate::Start => {
+                                kept.start = end;
+                                beside = kept.start.min(text.len().saturating_sub(1));
+                                if kept.is_empty() && marker == "… " {
+                                    marker = "…";
+                                }
+                            }
+                        }
+                    }
+                }
+                offset = end;
+            }
+        }
         let mut line = Self::new();
         let mut start = 0;
         for span in self.spans {
@@ -345,6 +441,47 @@ mod tests {
                 .map(|(style, text)| Span::new(style, text))
                 .collect()
         })
+    }
+
+    #[test]
+    fn icon_spans_pad_fallback_preserve_metadata_and_fit_atomically() {
+        let icon = Span::icon("meta", Icon::new("play"), "▶");
+        assert_eq!(icon.text, "▶ ");
+        assert_eq!(icon.width(), 2);
+        assert_eq!(icon.icon.as_ref().map(Icon::name), Some("play"));
+
+        let restyled = icon.clone().with_style("selected/meta");
+        assert_eq!(restyled.style, "selected/meta");
+        assert_eq!(restyled.icon, icon.icon);
+
+        let line: SpanLine<'_> = [icon.clone(), Span::new("text", "hello")].into();
+        assert_eq!(line.width(), 7);
+
+        // Width 4 keeps the whole 2-col icon plus " …" (2 cols).
+        let fit4 = line.clone().fit(4, Truncate::End);
+        assert_eq!(fit4.width(), 4);
+        assert_eq!(fit4.spans().len(), 2);
+        assert_eq!(fit4.spans()[0].icon, icon.icon);
+        assert_eq!(fit4.spans()[1].text, " …");
+
+        // Width 3 would slice the 2-col icon in half, so the icon is dropped
+        // whole.
+        let fit3 = line.clone().fit(3, Truncate::End);
+        assert!(fit3.width() <= 3);
+        assert!(fit3.spans().iter().all(|s| s.icon.is_none()));
+        assert_eq!(fit3.text(), "…");
+
+        // Start truncation at the end of a line keeps or drops the icon whole.
+        let tail: SpanLine<'_> = [Span::new("text", "hi "), icon.clone()].into();
+        let tail4 = tail.clone().fit(4, Truncate::Start);
+        assert_eq!(tail4.width(), 4);
+        assert_eq!(tail4.spans()[0].text, "… ");
+        assert_eq!(tail4.spans()[1].icon, icon.icon);
+
+        let tail3 = tail.fit(3, Truncate::Start);
+        assert!(tail3.width() <= 3);
+        assert!(tail3.spans().iter().all(|s| s.icon.is_none()));
+        assert_eq!(tail3.text(), "…");
     }
 
     proptest! {

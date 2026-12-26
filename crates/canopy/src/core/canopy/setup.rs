@@ -8,6 +8,7 @@ use crate::{
     core::{cursor::CursorLooks, inputmap},
     desktop::Desktop,
     error::{Error, Result},
+    icon::{IconProvider, IconStyle},
     render::{Glyphs, RenderLimits},
     script::Fixture,
     style::{StyleRules, themes::Palette},
@@ -249,6 +250,29 @@ impl Setup {
     /// Set the block mosaic characters that the terminal draws well.
     pub fn set_glyphs(&mut self, glyphs: Glyphs) {
         self.canopy.set_glyphs(glyphs);
+    }
+
+    /// Install an icon provider for native Kitty image icons.
+    pub fn set_icon_provider(&mut self, provider: Option<Box<dyn IconProvider>>) {
+        self.canopy.set_icon_provider(provider);
+    }
+
+    /// Install a default icon provider only if no provider has been installed
+    /// yet, so an application's explicit provider always takes precedence.
+    pub fn set_default_icon_provider(&mut self, provider: Box<dyn IconProvider>) {
+        if self.canopy.icon_provider.is_none() {
+            self.canopy.set_icon_provider(Some(provider));
+        }
+    }
+
+    /// Set the initial session-wide icon rasterization defaults.
+    pub fn set_icon_style(&mut self, style: IconStyle) {
+        self.canopy.set_icon_style(style);
+    }
+
+    /// Enable or disable native image icons for this session.
+    pub fn set_icons_enabled(&mut self, enabled: bool) {
+        self.canopy.set_icons_enabled(enabled);
     }
 
     /// Add style rules derived from the active palette.

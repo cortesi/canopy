@@ -17,11 +17,12 @@ use canopy::{
     Context, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget, derive_commands,
     error::Result,
     geom::{Line, Rect},
+    icon::Icon,
     layout::{Direction, Layout, LayoutOverride},
     render::Render,
     runtime::PollLifetime,
     status::StatusItem,
-    text::Span,
+    text::{Span, SpanLine},
 };
 use canopy_widgets::{ImageView, image::RgbaImage};
 
@@ -378,16 +379,7 @@ fn build_playback_spec(
     };
     let video_rows = pane_cells.h.saturating_sub(1).max(1);
     if caps.kitty_placeholders {
-        let (raw_w, raw_h) = caps.cell_pixels.unwrap_or((16, 32));
-        // Terminals on 2x HiDPI/Retina displays often report logical cell
-        // pixels (e.g. 9x18) via TIOCGWINSZ. Double small logical cell sizes
-        // so local decoding targets physical display pixels (and fit_even
-        // never upscales beyond source native resolution).
-        let (cell_w, cell_h) = if raw_w <= 12 && raw_h <= 24 {
-            (u32::from(raw_w) * 2, u32::from(raw_h) * 2)
-        } else {
-            (u32::from(raw_w), u32::from(raw_h))
-        };
+        let (cell_w, cell_h) = caps.physical_cell_pixels();
         let pane_w = pane_cells.w.saturating_mul(cell_w);
         let pane_h = video_rows.saturating_mul(cell_h);
         if context.kitty_local_transfer() {
@@ -521,18 +513,24 @@ impl Widget for VideoPlayerPane {
             return Vec::new();
         };
         let status = &pb.last_status;
-        let glyph = if status.playing { "▶" } else { "⏸" };
+        let (icon_name, fallback) = play_pause_icon(status.playing);
+        let icon_style = if status.playing { "playing" } else { "paused" };
         let pos = format_mm_ss(status.position_secs);
-        let text = match status.duration_secs {
-            Some(dur) => format!("{glyph} {pos} / {}", format_mm_ss(dur)),
-            None => format!("{glyph} {pos}"),
+        let time_text = match status.duration_secs {
+            Some(dur) => format!("{pos} / {}", format_mm_ss(dur)),
+            None => pos.clone(),
         };
+        let compact = SpanLine::from([
+            Span::icon(icon_style, Icon::new(icon_name), fallback),
+            Span::new("metadata", pos),
+        ]);
         vec![
             StatusItem::new("playback")
                 .at_end()
                 .priority(PLAYBACK_STATUS_PRIORITY)
-                .span("metadata", text)
-                .compact(Span::new("metadata", format!("{glyph} {pos}"))),
+                .icon(icon_style, Icon::new(icon_name), fallback)
+                .span("metadata", time_text)
+                .compact(compact),
         ]
     }
 }
@@ -570,13 +568,22 @@ impl Widget for TransportBar {
         let Some(status) = status else {
             return Ok(());
         };
-        let line = format_transport_bar(&status, area.w as usize);
-        render.text(
-            "file_select/metadata",
+        let line = format_transport_bar(&status, area.w, ctx.icons_active());
+        render.spans_over(
             Line::new(area.tl.x, area.tl.y, area.w),
+            "file_select/metadata",
             &line,
         )?;
         Ok(())
+    }
+}
+
+/// Return the canonical Lucide icon name and 2-column fallback for play/pause.
+const fn play_pause_icon(playing: bool) -> (&'static str, &'static str) {
+    if playing {
+        ("play", "▶ ")
+    } else {
+        ("pause", "⏸ ")
     }
 }
 
@@ -600,35 +607,73 @@ fn format_mm_ss(secs: f64) -> String {
     }
 }
 
-fn format_transport_bar(status: &MediaStatus, width: usize) -> String {
+/// Build the styled transport bar spans for `status` sized to `width` display
+/// columns.
+///
+/// When `icons_active` is true, volume states render with Lucide volume icons
+/// alongside compact labels; otherwise the plain-text labels (`vol 100%`,
+/// `muted`, `[no audio]`) are preserved verbatim.
+fn format_transport_bar(status: &MediaStatus, width: u32, icons_active: bool) -> SpanLine<'static> {
+    const STYLE: &str = "file_select/metadata";
+
     if let Some(error) = &status.error {
-        return format!(" ! {error}");
+        return SpanLine::from(Span::new(STYLE, format!(" ! {error}")));
     }
-    let glyph = if status.playing { "▶" } else { "⏸" };
-    let pos = format_mm_ss(status.position_secs);
-    let left = match status.duration_secs {
-        Some(dur) => format!(" {glyph} {pos} / {} ", format_mm_ss(dur)),
-        None => format!(" {glyph} {pos} "),
+
+    let (icon_name, fallback) = play_pause_icon(status.playing);
+    let play_style = if status.playing {
+        "file_select/metadata/playing"
+    } else {
+        "file_select/metadata/paused"
     };
+    let pos = format_mm_ss(status.position_secs);
+    let time_tail = match status.duration_secs {
+        Some(dur) => format!("{pos} / {} ", format_mm_ss(dur)),
+        None => format!("{pos} "),
+    };
+    let mut left = SpanLine::new();
+    left.push(STYLE, " ");
+    left.push_icon(play_style, Icon::new(icon_name), fallback);
+    left.push(STYLE, time_tail);
+
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "volume is clamped to 0.0..=1.0"
     )]
     let pct = (status.volume.clamp(0.0, 1.0) * 100.0).round() as u32;
-    let right = if !status.has_audio {
-        " [no audio] ".to_owned()
+    let mut right = SpanLine::new();
+    if icons_active {
+        right.push(STYLE, " ");
+        if !status.has_audio {
+            right.push_icon(STYLE, Icon::new("volume-off"), "— ");
+            right.push(STYLE, "no audio ");
+        } else if status.muted || pct == 0 {
+            right.push_icon(STYLE, Icon::new("volume-x"), "✕ ");
+            right.push(STYLE, "muted ");
+        } else if pct < 50 {
+            right.push_icon(STYLE, Icon::new("volume-1"), "♪ ");
+            right.push(STYLE, format!("{pct}% "));
+        } else {
+            right.push_icon(STYLE, Icon::new("volume-2"), "♪ ");
+            right.push(STYLE, format!("{pct}% "));
+        }
+    } else if !status.has_audio {
+        right.push(STYLE, " [no audio] ");
     } else if status.muted || pct == 0 {
-        " muted ".to_owned()
+        right.push(STYLE, " muted ");
     } else {
-        format!(" vol {pct}% ")
-    };
-
-    let fixed = left.chars().count() + right.chars().count();
-    if width <= fixed + 4 {
-        return format!("{left}{right}");
+        right.push(STYLE, format!(" vol {pct}% "));
     }
-    let track = width - fixed;
+
+    let fixed = left.width().saturating_add(right.width());
+    if width <= fixed.saturating_add(4) {
+        let mut line = left;
+        line.extend(right);
+        return line;
+    }
+
+    let track = usize::try_from(width - fixed).unwrap_or(0);
     let frac = status
         .duration_secs
         .filter(|&d| d > 0.0 && d.is_finite())
@@ -640,15 +685,245 @@ fn format_transport_bar(status: &MediaStatus, width: usize) -> String {
         reason = "track width fits in usize and frac is in 0.0..=1.0"
     )]
     let knob = ((track.saturating_sub(1)) as f64 * frac).round() as usize;
-    let mut bar = String::with_capacity(width + 16);
-    bar.push_str(&left);
-    for i in 0..track {
-        match i.cmp(&knob) {
-            Ordering::Equal => bar.push('●'),
-            Ordering::Less => bar.push('━'),
-            Ordering::Greater => bar.push('─'),
+    let mut track_text = String::with_capacity(track * 3);
+    for idx in 0..track {
+        match idx.cmp(&knob) {
+            Ordering::Equal => track_text.push('●'),
+            Ordering::Less => track_text.push('━'),
+            Ordering::Greater => track_text.push('─'),
         }
     }
-    bar.push_str(&right);
-    bar
+
+    let mut line = left;
+    line.push(STYLE, track_text);
+    line.extend(right);
+    line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_status() -> MediaStatus {
+        MediaStatus {
+            playing: true,
+            position_secs: 15.0,
+            duration_secs: Some(60.0),
+            volume: 0.75,
+            muted: false,
+            has_audio: true,
+            ended: false,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn transport_bar_preserves_plain_text_layout_when_icons_inactive() {
+        let bar = format_transport_bar(&sample_status(), 60, false);
+        assert_eq!(bar.width(), 60);
+        let text = bar.text();
+        assert!(text.starts_with(" ▶ 00:15 / 01:00 "), "got: {text:?}");
+        assert!(text.ends_with(" vol 75% "), "got: {text:?}");
+        assert!(text.contains('●'));
+    }
+
+    #[test]
+    fn transport_bar_uses_lucide_icons_when_active() {
+        let mut status = sample_status();
+        let high = format_transport_bar(&status, 60, true);
+        assert_eq!(high.width(), 60);
+        let icon_names: Vec<_> = high
+            .spans()
+            .iter()
+            .filter_map(|span| span.icon.as_ref().map(Icon::name))
+            .collect();
+        assert_eq!(icon_names, ["play", "volume-2"]);
+        let play_span = high
+            .spans()
+            .iter()
+            .find(|span| span.icon.as_ref().map(Icon::name) == Some("play"))
+            .expect("play span");
+        assert_eq!(play_span.style, "file_select/metadata/playing");
+
+        status.playing = false;
+        status.volume = 0.25;
+        let low = format_transport_bar(&status, 60, true);
+        let icon_names: Vec<_> = low
+            .spans()
+            .iter()
+            .filter_map(|span| span.icon.as_ref().map(Icon::name))
+            .collect();
+        assert_eq!(icon_names, ["pause", "volume-1"]);
+        let pause_span = low
+            .spans()
+            .iter()
+            .find(|span| span.icon.as_ref().map(Icon::name) == Some("pause"))
+            .expect("pause span");
+        assert_eq!(pause_span.style, "file_select/metadata/paused");
+
+        status.muted = true;
+        let muted = format_transport_bar(&status, 60, true);
+        assert!(
+            muted
+                .spans()
+                .iter()
+                .any(|s| s.icon.as_ref().map(Icon::name) == Some("volume-x"))
+        );
+
+        status.has_audio = false;
+        let no_audio = format_transport_bar(&status, 60, true);
+        assert!(
+            no_audio
+                .spans()
+                .iter()
+                .any(|s| s.icon.as_ref().map(Icon::name) == Some("volume-off"))
+        );
+
+        // Narrow width omits progress track cleanly without panicking.
+        status.duration_secs = None;
+        let narrow = format_transport_bar(&status, 18, true);
+        assert!(!narrow.text().contains('●'));
+    }
+
+    struct StubPlayback {
+        frame: Option<crate::preview::MediaFrame>,
+        status: MediaStatus,
+    }
+
+    impl MediaPlayback for StubPlayback {
+        fn take_frame(&mut self) -> Option<crate::preview::MediaFrame> {
+            self.frame.take()
+        }
+
+        fn status(&self) -> MediaStatus {
+            self.status.clone()
+        }
+
+        fn toggle_pause(&mut self) {}
+        fn set_paused(&mut self, _paused: bool) {}
+        fn seek(&mut self, _target_secs: f64) {}
+        fn seek_by(&mut self, _delta_secs: f64) {}
+        fn step_frame(&mut self, _delta: i32) {}
+        fn toggle_mute(&mut self) {}
+        fn set_volume(&mut self, _volume: f32) {}
+        fn stop(&mut self) {}
+    }
+
+    struct StubPlayer;
+
+    impl MediaPlayer for StubPlayer {
+        fn open(
+            &self,
+            _path: &Path,
+            _spec: MediaOpenSpec,
+            _wake: Arc<dyn Fn() + Send + Sync>,
+        ) -> std::result::Result<Box<dyn MediaPlayback>, String> {
+            let img = RgbaImage::from_fn(16, 16, |_, _| {
+                canopy_widgets::image::Rgba([20, 40, 80, 255])
+            });
+            Ok(Box::new(StubPlayback {
+                frame: Some(crate::preview::MediaFrame {
+                    image: Arc::new(img),
+                    pts_secs: 15.0,
+                }),
+                status: sample_status(),
+            }))
+        }
+    }
+
+    #[test]
+    fn video_player_renders_kitty_icons_updates_stroke_and_keeps_video_when_icons_disabled()
+    -> anyhow::Result<()> {
+        use canopy::{
+            icon::IconStyle,
+            render::{GraphicsCapabilities, PLACEHOLDER_CHAR},
+            testing::harness::Harness,
+        };
+
+        let mut harness = Harness::builder(VideoPlayerPane::new())
+            .register::<VideoPlayerPane>()
+            .size(60, 12)
+            .build()?;
+        harness.canopy.set_graphics(GraphicsCapabilities {
+            kitty_placeholders: true,
+            cell_pixels: Some((18, 36)),
+        });
+        harness
+            .canopy
+            .set_icon_provider(Some(Box::new(canopy_icons::IconCache::lucide())));
+
+        let player: Arc<dyn MediaPlayer> = Arc::new(StubPlayer);
+        harness.with_root_widget_context(|pane: &mut VideoPlayerPane, ctx| {
+            pane.start(ctx, Path::new("clip.mp4"), &player, 15.0, None)
+        })?;
+        harness.render()?;
+
+        // Frame carries 3 graphics: video ImageView + 2 transport icons (play &
+        // volume-2).
+        let graphics_initial = harness.buf().graphics().to_vec();
+        let icon_graphics: Vec<_> = graphics_initial
+            .iter()
+            .filter(|g| g.rows == 1 && g.cols == 2)
+            .collect();
+        assert_eq!(icon_graphics.len(), 2, "expected play and volume-2 icons");
+        assert!(
+            graphics_initial.iter().any(|g| g.rows > 1),
+            "expected video ImageView graphic"
+        );
+        // Bottom row contains Kitty placeholder cells AND readable screen_text.
+        let bottom_y = 11;
+        let has_placeholder = (0..60).any(|x| {
+            harness
+                .buf()
+                .get(canopy::geom::Point { x, y: bottom_y })
+                .is_some_and(|cell| cell.ch == PLACEHOLDER_CHAR)
+        });
+        assert!(
+            has_placeholder,
+            "transport bar should emit Kitty icon placeholders"
+        );
+        let text = harness.buf().screen_text();
+        assert!(text.contains("▶ 00:15 / 01:00"), "screen_text: {text}");
+
+        // Increasing stroke_width re-rasterizes icons with new GraphicIds and
+        // more ink.
+        let initial_alpha: u64 = icon_graphics
+            .iter()
+            .flat_map(|g| g.rgba.as_chunks::<4>().0.iter().map(|px| u64::from(px[3])))
+            .sum();
+        let initial_ids: Vec<_> = icon_graphics.iter().map(|g| g.id).collect();
+        harness
+            .canopy
+            .set_icon_style(IconStyle::new().with_stroke_tenths(36));
+        harness.render()?;
+        let graphics_thick = harness.buf().graphics().to_vec();
+        let thick_icons: Vec<_> = graphics_thick
+            .iter()
+            .filter(|g| g.rows == 1 && g.cols == 2)
+            .collect();
+        assert_eq!(thick_icons.len(), 2);
+        let thick_ids: Vec<_> = thick_icons.iter().map(|g| g.id).collect();
+        assert_ne!(initial_ids, thick_ids);
+        let thick_alpha: u64 = thick_icons
+            .iter()
+            .flat_map(|g| g.rgba.as_chunks::<4>().0.iter().map(|px| u64::from(px[3])))
+            .sum();
+        assert!(thick_alpha > initial_alpha);
+
+        // Disabling icons removes icon graphics while keeping video ImageView
+        // intact.
+        harness.canopy.set_icons_enabled(false);
+        harness.render()?;
+        let graphics_disabled = harness.buf().graphics().to_vec();
+        assert!(
+            graphics_disabled.iter().all(|g| g.rows > 1),
+            "icon graphics should be absent when icons are disabled"
+        );
+        assert!(
+            !graphics_disabled.is_empty(),
+            "video ImageView Kitty graphic must stay active when icons are disabled"
+        );
+        assert!(harness.buf().screen_text().contains("vol 75%"));
+        Ok(())
+    }
 }

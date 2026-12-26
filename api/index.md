@@ -32,10 +32,20 @@ Canopy: A terminal UI library.
 - Publish: crates.io
 - Declared features: testing
 - Workspace dependencies: canopy-derive, canopy-geom
-- Workspace dependents: canopy (dev), canopy-derive (dev), canopy-fileselect, canopy-markdown, canopy-mcp, canopy-options, canopy-widgets, canopyctl, gyms, hello, mosaic-score, reader, todo
+- Workspace dependents: canopy (dev), canopy-derive (dev), canopy-fileselect, canopy-icons, canopy-markdown, canopy-mcp, canopy-options, canopy-widgets, canopyctl, gyms, hello, mosaic-score, reader, todo
 - Unnameable: crate::core::commands::sealed::Inject, crate::core::context::sealed::Context, crate::core::context::sealed::ViewContext, crate::core::world::scope::CoreOwner
-- Items: 844
+- Items: 900
 - Exposes: canopy-geom, futures-channel, ruau, ruau-declaration, schemars, serde_core, serde_json
+
+## canopy-icons
+
+Native Kitty SVG icon rendering, bundled Lucide pack, user directory overrides, and a two-level bounded LRU [`IconCache`] for Canopy.
+
+- Publish: crates.io
+- Workspace dependencies: canopy
+- Workspace dependents: canopy-fileselect (dev), canopy-widgets
+- Items: 33
+- Exposes: canopy
 
 ## canopy-mcp
 
@@ -95,9 +105,9 @@ Built-in widgets for canopy applications.
 
 - Publish: crates.io
 - Declared features: default, devtools, graphics, syntax, terminal-widget
-- Workspace dependencies: canopy, canopy-mosaic, canopy-xmark (optional)
+- Workspace dependencies: canopy, canopy-icons (optional), canopy-mosaic, canopy-xmark (optional)
 - Workspace dependents: canopy-fileselect, canopy-markdown, canopy-options, gyms, hello, reader, todo
-- Items: 1369
+- Items: 1372
 - Exposes: canopy, canopy-mosaic, grep-regex, image, syntect
 
 ## canopy-markdown
@@ -129,7 +139,7 @@ A three-pane filesystem browser widget for Canopy.
 - Workspace dependencies: canopy, canopy-markdown, canopy-options, canopy-widgets, canopy-xmark
 - Workspace dependents: canopy-media
 - Unnameable: crate::trail::Crossing
-- Items: 831
+- Items: 832
 - Exposes: canopy, canopy-markdown, canopy-options, canopy-widgets
 
 ## canopy-media

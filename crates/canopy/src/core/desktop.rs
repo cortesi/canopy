@@ -11,6 +11,7 @@ use std::{
     ffi::OsString,
     fmt,
     os::unix::process::CommandExt,
+    path::PathBuf,
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -52,6 +53,8 @@ const URL_STARTS: [&str; 3] = ["http://", "https://", "mailto:"];
 pub enum Clip {
     /// Text, as it stands.
     Text(String),
+    /// A native file reference. Keep this absolute path available until paste.
+    File(PathBuf),
     /// An image, as rows of RGBA pixels, four bytes each.
     Image {
         /// Width in pixels.
@@ -64,17 +67,21 @@ pub enum Clip {
 }
 
 impl Clip {
-    /// Return the text, or `None` for an image.
+    /// Return the text of a text clip.
     pub fn text(&self) -> Option<&str> {
         match self {
             Self::Text(text) => Some(text),
-            Self::Image { .. } => None,
+            Self::Image { .. } | Self::File(_) => None,
         }
     }
 
-    /// Fail for an image whose bytes do not match its size, or that has no
-    /// pixels.
+    /// Reject relative file references and malformed images.
     fn check(&self) -> Result<()> {
+        if let Self::File(path) = self
+            && !path.is_absolute()
+        {
+            return Err(Error::Invalid("expected an absolute clipboard path".into()));
+        }
         let Self::Image {
             width,
             height,
@@ -99,6 +106,7 @@ impl fmt::Debug for Clip {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Text(text) => f.debug_tuple("Text").field(text).finish(),
+            Self::File(path) => f.debug_tuple("File").field(path).finish(),
             Self::Image { width, height, .. } => write!(f, "Image({width}x{height})"),
         }
     }
@@ -295,7 +303,7 @@ impl Stock {
                 self.osc52 = Some(text);
                 Ok(())
             }
-            Clip::Text(_) | Clip::Image { .. } => set,
+            Clip::Text(_) | Clip::Image { .. } | Clip::File(_) => set,
         }
     }
 }
@@ -331,6 +339,7 @@ impl System for HostSystem {
         };
         match clip {
             Clip::Text(text) => clipboard.set_text(text),
+            Clip::File(path) => clipboard.set().file_list(&[path]),
             Clip::Image {
                 width,
                 height,
@@ -625,11 +634,26 @@ exit "$status"
     }
 
     #[test]
+    fn file_copy_replaces_pending_text_without_sending_a_terminal_path() -> Result<()> {
+        let (mut canopy, system) = attached()?;
+        let file = Clip::File("/tmp/flight report.pdf".into());
+        canopy.with_root_context(|ctx| {
+            ctx.copy("notes")?;
+            assert!(ctx.copy(Clip::File("relative".into())).is_err());
+            ctx.copy(file.clone())
+        })?;
+        assert_eq!(system.0.borrow().seen.copied, ["notes".into(), file]);
+        assert!(canopy.core.desktop.take_terminal_copy().is_none());
+        Ok(())
+    }
+
+    #[test]
     fn a_script_reads_the_log() -> Result<()> {
         let mut canopy = CanopyBuilder::new().build()?;
         canopy.with_root_context(|ctx| {
             ctx.copy("one\ttwo\n")?;
             ctx.copy(image(3, 2, 24))?;
+            ctx.copy(Clip::File("/private/tmp/report.pdf".into()))?;
             ctx.open_url("https://example.com")
         })?;
         let value = canopy.eval_script(
@@ -638,7 +662,7 @@ exit "$status"
         )?;
         assert_eq!(
             value,
-            ArgValue::String("one\ttwo\n|image 3x2|https://example.com".into())
+            ArgValue::String("one\ttwo\n|image 3x2|file|https://example.com".into())
         );
         Ok(())
     }

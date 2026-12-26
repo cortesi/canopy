@@ -22,6 +22,7 @@
 //! - [`commands`] - Command definition, arguments, and dispatch
 //! - [`desktop`] - The clipboard and the browser that a widget acts on
 //! - [`error`] - The error and result types
+//! - [`icon`] - Native image icon descriptors and provider trait
 //! - [`path`] - Node names and path matching
 //! - [`status`] - Status items that a widget exposes for a status line
 //! - [`style`] - Styles, palettes, themes, and effects
@@ -51,7 +52,7 @@ pub use core::{
     ViewContext, WidgetStamp, path::NodeName,
 };
 // App-author modules used by widget implementations and derive output.
-pub use core::{commands, desktop, error, path, script, status, style, text};
+pub use core::{commands, desktop, error, icon, path, script, status, style, text};
 
 // Internal module paths used across the crate.
 pub(crate) use crate::core::change::{ChangeSet, Invalidation};
@@ -108,9 +109,12 @@ pub mod render {
         cursor,
         render::{
             Glyphs, GraphicId, GraphicPlacement, GraphicsCapabilities, MAX_PLACEHOLDER_DIM,
-            NopBackend, PLACEHOLDER_CHAR, Render, RenderBackend, index_to_diacritic,
+            NopBackend, PLACEHOLDER_CHAR, Render, RenderBackend, diacritic_to_index,
+            index_to_diacritic,
         },
-        termbuf::{CaptureRun, CaptureStyle, Cell, RenderLimits, ScreenCapture, TermBuf},
+        termbuf::{
+            CaptureGraphic, CaptureRun, CaptureStyle, Cell, RenderLimits, ScreenCapture, TermBuf,
+        },
     };
 }
 

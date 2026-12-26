@@ -1,7 +1,5 @@
 //! Display labels for list-style widgets, and the drawing of one.
 
-use std::iter;
-
 use canopy::{
     error::Result,
     geom::Line,
@@ -124,25 +122,41 @@ pub fn paint(
         None if item.muted() => "muted",
         None => roles::TEXT,
     };
+    let lead = SpanLine::from(Span::new(style, lead));
+    paint_with_lead(render, line, state, &lead, item, gutter, truncate)
+}
+
+/// Draw `item` as one row of a list using pre-built `lead` spans (allowing
+/// callers such as `Selector` to place inline icons in the lead gutter).
+pub fn paint_with_lead(
+    render: &mut Render,
+    line: Line,
+    state: Option<&str>,
+    lead: &SpanLine<'_>,
+    item: &impl ItemLabel,
+    gutter: u32,
+    truncate: Truncate,
+) -> Result<()> {
+    let style = match state {
+        Some(state) => state,
+        None if item.muted() => "muted",
+        None => roles::TEXT,
+    };
     let label = item.label();
     let spans = item.spans();
     let joined = spans.iter().flat_map(|span| span.text.chars());
     let shown: SpanLine<'_> = if joined.eq(label.chars()) {
         spans
             .iter()
-            .map(|span| Span::new(format!("{style}/{}", span.style), &*span.text))
+            .map(|span| span.clone().with_style(format!("{style}/{}", span.style)))
             .collect()
     } else {
         Span::new(style, label).into()
     };
-    let room = line
-        .w
-        .saturating_sub(text::width(lead))
-        .saturating_sub(gutter);
+    let room = line.w.saturating_sub(lead.width()).saturating_sub(gutter);
     let shown = shown.fit(room, truncate);
-    let lead = Span::new(style, lead);
     render.fill(style, line.rect(), ' ')?;
-    render.spans_over(line, style, iter::once(&lead).chain(&shown))?;
+    render.spans_over(line, style, lead.spans().iter().chain(&shown))?;
     Ok(())
 }
 

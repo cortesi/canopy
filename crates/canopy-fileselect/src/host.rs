@@ -158,6 +158,8 @@ struct TabPane {
     /// The file or directory it stands for, which titles the tabs region
     /// while the tab shows there.
     path: PathBuf,
+    /// Optional inline image icon drawn ahead of the tab's label.
+    icon: Option<canopy::icon::Icon<'static>>,
 }
 
 /// The persistent tabs a host added after the view's tab, and the tab that
@@ -748,6 +750,7 @@ impl FileSelect {
             },
             label: label.into(),
             path,
+            icon: None,
         };
         self.attach_tab(context, tab, side)
             .map_err(|error| self.roll_back(context, saved, &[pane], error))
@@ -883,6 +886,24 @@ impl FileSelect {
             .iter()
             .map(|tab| (tab.pane.node, tab.label.clone()))
             .collect()
+    }
+
+    /// Set or clear an inline image icon shown on the persistent tab of `pane`.
+    pub fn set_tab_icon(
+        &mut self,
+        context: &mut dyn Context,
+        pane: NodeId,
+        icon: Option<canopy::icon::Icon<'static>>,
+    ) -> Result<()> {
+        let Some(index) = self.tabs.position(pane) else {
+            return Ok(());
+        };
+        if self.tabs.panes[index].icon == icon {
+            return Ok(());
+        }
+        self.tabs.panes[index].icon = icon;
+        self.sync_tab_bar(context)?;
+        self.sync_column_bar(context)
     }
 
     /// Return the pane of the persistent tab that shows, or nothing while
@@ -1339,28 +1360,35 @@ impl FileSelect {
     /// Return the labels that the view region's tab bar shows: those of
     /// [`Self::current_tab_labels`], marked. The view's tab carries the mark
     /// of its cover.
-    pub(crate) fn bar_labels(&self) -> Vec<String> {
+    /// Return the labels and optional icons that the tab bar shows above the
+    /// view, or empty while no persistent tab is open.
+    pub(crate) fn bar_tabs(&self) -> Vec<(String, Option<canopy::icon::Icon<'static>>)> {
         if self.tabs.panes.is_empty() {
             return Vec::new();
         }
         let cover = self.cover.as_ref().map(|cover| cover.pane.node);
-        iter::once(self.marked_label(cover, VIEW_TAB))
-            .chain(
-                self.tabs
-                    .panes
-                    .iter()
-                    .map(|tab| self.marked_label(Some(tab.pane.node), &tab.label)),
-            )
+        iter::once((self.marked_label(cover, VIEW_TAB), None))
+            .chain(self.tabs.panes.iter().map(|tab| {
+                (
+                    self.marked_label(Some(tab.pane.node), &tab.label),
+                    tab.icon.clone(),
+                )
+            }))
             .collect()
     }
 
-    /// Return the labels that the tab bar of split mode shows: those of the
-    /// persistent tabs, marked.
-    pub(crate) fn column_bar_labels(&self) -> Vec<String> {
+    /// Return the labels and optional icons that the tab bar of split mode
+    /// shows: those of the persistent tabs, marked.
+    pub(crate) fn column_bar_tabs(&self) -> Vec<(String, Option<canopy::icon::Icon<'static>>)> {
         self.tabs
             .panes
             .iter()
-            .map(|tab| self.marked_label(Some(tab.pane.node), &tab.label))
+            .map(|tab| {
+                (
+                    self.marked_label(Some(tab.pane.node), &tab.label),
+                    tab.icon.clone(),
+                )
+            })
             .collect()
     }
 

@@ -8,7 +8,7 @@ use canopy::{
     Canopy,
     commands::{CommandStatus, CommandTarget, ScriptEnum},
     error::{Error as CanopyError, Result as CanopyResult, ScriptErrorKind},
-    render::NopBackend,
+    render::{GraphicsCapabilities, NopBackend},
     script::{
         AutomationHandle, EvalOutcome, EvalRequest, FixtureInfo, ScriptAssertion,
         ScriptCheckDiagnostic, ScriptCheckSeverity, ScriptShot,
@@ -57,16 +57,22 @@ pub struct ScriptEvalRequest {
     /// dimensions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen: Option<ScreenSize>,
+    /// Optional headless terminal graphics capabilities (for example Kitty
+    /// `U=1` placeholders and cell pixel dimensions for screenshot rendering).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphics: Option<GraphicsCapabilities>,
 }
 
 impl ScriptEvalRequest {
-    /// Construct a request with default fixture, timeout, and screen options.
+    /// Construct a request with default fixture, timeout, screen, and graphics
+    /// options.
     pub fn new(source: impl Into<String>) -> Self {
         Self {
             source: source.into(),
             fixture: None,
             timeout_ms: None,
             screen: None,
+            graphics: None,
         }
     }
 
@@ -510,7 +516,7 @@ impl AppFactory {
         let screen = request.screen.unwrap_or_default();
         screen.validate()?;
         let mut metadata = ExecutionMetadata::fresh(self.metadata(), screen);
-        let canopy = build_headless(self, screen, None, &mut metadata)?;
+        let canopy = build_headless(self, screen, None, None, &mut metadata)?;
         Ok(bootstrap_for_canopy(&canopy, metadata)?)
     }
 
@@ -551,17 +557,22 @@ impl AppFactory {
                 );
             }
             let total_start = Instant::now();
-            let mut canopy =
-                match build_headless(self, screen, request.fixture.as_deref(), &mut metadata) {
-                    Ok(canopy) => canopy,
-                    Err(error) => {
-                        return EvalReport::error_only(
-                            ScriptErrorType::Build,
-                            error.report(),
-                            ScriptTiming::default(),
-                        );
-                    }
-                };
+            let mut canopy = match build_headless(
+                self,
+                screen,
+                request.fixture.as_deref(),
+                request.graphics,
+                &mut metadata,
+            ) {
+                Ok(canopy) => canopy,
+                Err(error) => {
+                    return EvalReport::error_only(
+                        ScriptErrorType::Build,
+                        error.report(),
+                        ScriptTiming::default(),
+                    );
+                }
+            };
             let build_ms = elapsed_ms(total_start);
             let exec_start = Instant::now();
             let completion = eval(&mut canopy, eval_request(request));
@@ -868,10 +879,14 @@ fn build_headless(
     factory: &AppFactory,
     screen: ScreenSize,
     fixture: Option<&str>,
+    graphics: Option<GraphicsCapabilities>,
     metadata: &mut ExecutionMetadata,
 ) -> Result<Canopy> {
     let mut canopy = factory.build()?;
     metadata.api_digest = Some(stable_digest(canopy.script_api()?));
+    if let Some(graphics) = graphics {
+        canopy.set_graphics(graphics);
+    }
     canopy.set_screen_size(screen.into())?;
     if let Some(fixture) = fixture {
         canopy.apply_fixture(fixture)?;
@@ -1626,6 +1641,7 @@ mod report_tests {
                     style: 0,
                     cells: 1,
                 }]],
+                graphics: Vec::new(),
             },
         }
     }

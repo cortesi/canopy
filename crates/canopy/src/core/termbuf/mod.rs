@@ -3,13 +3,16 @@
     reason = "TermBuf methods are split between cell storage and motion."
 )]
 
-use std::{collections::BTreeMap, ops::Range};
+use std::{
+    collections::{BTreeMap, HashMap},
+    ops::Range,
+};
 
 use crate::{
     core::text,
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
-    render::{GraphicPlacement, PLACEHOLDER_CHAR, RenderBackend},
+    render::{GraphicId, GraphicPlacement, PLACEHOLDER_CHAR, RenderBackend},
     style::ResolvedStyle,
 };
 
@@ -17,7 +20,7 @@ use crate::{
 mod capture;
 /// Motion records and cursor painting.
 mod motion;
-pub use capture::{CaptureRun, CaptureStyle, ScreenCapture};
+pub use capture::{CaptureGraphic, CaptureRun, CaptureStyle, ScreenCapture};
 pub use motion::MotionStyle;
 
 /// NULL character constant.
@@ -220,6 +223,11 @@ pub struct TermBuf {
     motion: BTreeMap<usize, motion::MotionRecord>,
     /// Native terminal graphics referenced by placeholder cells in this frame.
     graphics: Vec<GraphicPlacement>,
+    /// Index from [`GraphicId`] to slot in [`Self::graphics`] for O(1) lookup.
+    graphic_index: HashMap<GraphicId, usize>,
+    /// Optional human-readable fallback text for inline icon placeholder runs,
+    /// keyed by starting cell index as `(span_cols, fallback_text)`.
+    icon_text: BTreeMap<usize, (usize, String)>,
 }
 
 impl TermBuf {
@@ -236,14 +244,49 @@ impl TermBuf {
     /// Register a native terminal graphic placement for this frame, replacing
     /// any earlier entry with the same [`crate::render::GraphicId`].
     pub(crate) fn register_graphic(&mut self, placement: GraphicPlacement) {
-        if let Some(existing) = self
-            .graphics
-            .iter_mut()
-            .find(|entry| entry.id == placement.id)
-        {
-            *existing = placement;
+        if let Some(&slot) = self.graphic_index.get(&placement.id) {
+            self.graphics[slot] = placement;
         } else {
+            let slot = self.graphics.len();
+            self.graphic_index.insert(placement.id, slot);
             self.graphics.push(placement);
+        }
+    }
+
+    /// Record fallback text for an inline icon placeholder run starting at `p`.
+    pub(crate) fn set_icon_text(&mut self, p: Point, cols: u32, fallback: &str) {
+        let Some(index) = self.idx(p) else {
+            return;
+        };
+        let cols = usize::try_from(cols).unwrap_or(0);
+        if cols == 0 {
+            return;
+        }
+        self.clear_icon_text_range(index..index.saturating_add(cols));
+        self.icon_text.insert(index, (cols, fallback.to_owned()));
+    }
+
+    /// Clear any icon fallback text overlapping cell `index`.
+    fn clear_icon_text_at(&mut self, index: usize) {
+        if self.icon_text.is_empty() {
+            return;
+        }
+        if let Some((&start, &(cols, _))) = self.icon_text.range(..=index).next_back()
+            && start.saturating_add(cols) > index
+        {
+            self.icon_text.remove(&start);
+        }
+    }
+
+    /// Clear any icon fallback text overlapping `range`.
+    fn clear_icon_text_range(&mut self, range: Range<usize>) {
+        if self.icon_text.is_empty() || range.is_empty() {
+            return;
+        }
+        self.clear_icon_text_at(range.start);
+        let inside: Vec<usize> = self.icon_text.range(range).map(|(&k, _)| k).collect();
+        for key in inside {
+            self.icon_text.remove(&key);
         }
     }
 
@@ -293,6 +336,8 @@ impl TermBuf {
             cells,
             motion: BTreeMap::new(),
             graphics: Vec::new(),
+            graphic_index: HashMap::new(),
+            icon_text: BTreeMap::new(),
         })
     }
 
@@ -314,6 +359,8 @@ impl TermBuf {
                 }
                 buf.motion.clear();
                 buf.graphics.clear();
+                buf.graphic_index.clear();
+                buf.icon_text.clear();
                 Ok(buf)
             }
             _ => Self::new_with_limits(size, ch, style, limits),
@@ -361,6 +408,7 @@ impl TermBuf {
 
     /// Prepare a cell for writing, clearing overlapping wide glyphs and motion.
     fn clear_for_write(&mut self, index: usize, style: ResolvedStyle) {
+        self.clear_icon_text_at(index);
         // A single-cell glyph will be replaced directly by the caller.
         // Only a wide glyph can leave cells outside the write behind.
         if !self.cells[index].continuation
@@ -451,6 +499,7 @@ impl TermBuf {
             self.clear_for_write(start, *style);
             self.clear_for_write(end - 1, *style);
             self.clear_motion_range(start..end);
+            self.clear_icon_text_range(start..end);
             for cell in &mut self.cells[start..end] {
                 cell.set(ch, *style);
             }
@@ -610,13 +659,48 @@ impl TermBuf {
     /// Return the text of the cells in `within`, one line for each row.
     pub(crate) fn text_in(&self, within: Rect) -> String {
         let mut out = String::new();
+        let width = self.size.w as usize;
         for y in within.tl.y..within.bottom().min(self.size.h) {
             if y > within.tl.y {
                 out.push('\n');
             }
-            let columns = within.tl.x as usize..within.right().min(self.size.w) as usize;
-            for cell in self.row(y).get(columns).unwrap_or_default() {
-                cell.push_text(&mut out);
+            let start = within.tl.x as usize;
+            let end = within.right().min(self.size.w) as usize;
+            let row = self.row(y);
+            if self.icon_text.is_empty() {
+                for cell in row.get(start..end).unwrap_or_default() {
+                    cell.push_text(&mut out);
+                }
+                continue;
+            }
+            let row_base = y as usize * width;
+            let mut x = start;
+            while x < end {
+                if let Some((span_cols, fallback)) = self.icon_text.get(&(row_base + x)) {
+                    let avail = end - x;
+                    if *span_cols <= avail {
+                        out.push_str(fallback);
+                        x += *span_cols;
+                    } else {
+                        let (slice, _) = text::slice_by_columns(fallback, 0, avail);
+                        out.push_str(&slice);
+                        break;
+                    }
+                } else if row[x].ch == PLACEHOLDER_CHAR
+                    && let Some((&icon_start, (span_cols, fallback))) =
+                        self.icon_text.range(..=(row_base + x)).next_back()
+                    && icon_start >= row_base
+                    && icon_start + span_cols > row_base + x
+                {
+                    let skip = (row_base + x) - icon_start;
+                    let take = (icon_start + span_cols - (row_base + x)).min(end - x);
+                    let (slice, _) = text::slice_by_columns(fallback, skip, take);
+                    out.push_str(&slice);
+                    x += take;
+                } else {
+                    row[x].push_text(&mut out);
+                    x += 1;
+                }
             }
         }
         out
@@ -626,21 +710,68 @@ impl TermBuf {
     /// left: one row high, and as wide as the text draws.
     ///
     /// A match is whole graphemes in the cells of one row, as
-    /// [`Cell::rendered_text`] gives them. So a base without its combining
-    /// mark does not match, and neither does a wide character that `within`
-    /// cuts. `None` when no row holds the text, or it is empty.
+    /// [`Cell::rendered_text`] gives them (or the recorded fallback text for
+    /// inline icon placeholders). So a base without its combining mark does
+    /// not match, and neither does a wide character that `within` cuts. `None`
+    /// when no row holds the text, or it is empty.
     pub(crate) fn find_text(&self, text: &str, within: Rect) -> Option<Rect> {
         if text.is_empty() {
             return None;
         }
         let within = self.rect().intersect(within)?;
+        let buf_width = self.size.w as usize;
         (within.tl.y..within.bottom()).find_map(|y| {
             let row = self.row(y);
+            let row_base = y as usize * buf_width;
             (within.tl.x..within.right()).find_map(|x| {
-                let end = u32::try_from(text_end(row, x as usize, text)?).ok()?;
+                let end = if self.icon_text.is_empty() {
+                    text_end(row, x as usize, text)?
+                } else {
+                    self.text_end_with_icons(row, row_base, x as usize, text)?
+                };
+                let end = u32::try_from(end).ok()?;
                 (end <= within.right()).then(|| Rect::new(x, y, end - x, 1))
             })
         })
+    }
+
+    /// Like [`text_end`], resolving recorded inline icon fallback text.
+    fn text_end_with_icons(
+        &self,
+        row: &[Cell],
+        row_base: usize,
+        start: usize,
+        needle: &str,
+    ) -> Option<usize> {
+        let mut rest = needle;
+        let mut x = start;
+        while !rest.is_empty() {
+            if let Some((span_cols, fallback)) = self.icon_text.get(&(row_base + x)) {
+                if let Some(after) = rest.strip_prefix(fallback.as_str()) {
+                    rest = after;
+                    x += *span_cols;
+                    continue;
+                }
+                // Allow matching a grapheme prefix inside the icon's fallback
+                // (for example finding `"▶"` inside `"▶ "`).
+                let mut matched_cols = 0usize;
+                for grapheme in text::graphemes(fallback) {
+                    {
+                        let after = rest.strip_prefix(grapheme)?;
+                        rest = after;
+                        matched_cols += text::grapheme_width(grapheme);
+                        if rest.is_empty() {
+                            return Some(x + matched_cols.min(*span_cols));
+                        }
+                    }
+                }
+                return None;
+            }
+            let cell = row.get(x).filter(|cell| !cell.continuation)?;
+            rest = rest.strip_prefix(cell.rendered_text().as_str())?;
+            x = grapheme_end(row, x + 1);
+        }
+        Some(x)
     }
 
     /// Diff this terminal buffer against a previous state, emitting changes

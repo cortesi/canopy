@@ -10,6 +10,7 @@ use std::sync::Arc;
 use canopy::{
     Context, TypedId, ViewContext, Widget,
     error::Result,
+    icon::Icon,
     layout::{Layout, LayoutOverride, ScrollDirection},
     status::StatusItem,
     text::{Span, SpanLine},
@@ -260,12 +261,31 @@ impl Widget for PagedImagePane {
         self.focusable
     }
 
-    fn status(&self, _context: &dyn ViewContext) -> Vec<StatusItem> {
+    fn status(&self, context: &dyn ViewContext) -> Vec<StatusItem> {
         if self.page_count == 0 {
             return Vec::new();
         }
         let current = self.page + 1;
         let total = self.page_count;
+        if context.icons_active() {
+            let compact = SpanLine::from([
+                Span::icon("unit", Icon::new("book-open").with_cols(1), "p"),
+                Span::new("unit", " "),
+                Span::new("value", current.to_string()),
+                Span::new("label", "/"),
+                Span::new("value", total.to_string()),
+            ]);
+            return vec![
+                StatusItem::new("page")
+                    .at_end()
+                    .priority(PAGE_PRIORITY)
+                    .icon("unit", Icon::new("book-open"), "p ")
+                    .span("value", current.to_string())
+                    .span("label", " / ")
+                    .span("value", total.to_string())
+                    .compact(compact),
+            ];
+        }
         let compact = SpanLine::from([
             Span::new("unit", "p. "),
             Span::new("value", current.to_string()),

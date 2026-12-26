@@ -21,14 +21,14 @@ use tempfile::{TempDir, tempdir};
 
 use crate::FileSelect;
 
-/// Return what `harness` copied, oldest first: a text as it stands, and an
-/// image as `image:` and its size.
+/// Return the copied text, image dimensions or file marker, oldest first.
 pub(crate) fn copies(harness: &Harness) -> Vec<String> {
     let copied = &harness.canopy.desktop_log().copied;
     copied
         .iter()
         .map(|clip| match clip {
             Clip::Text(text) => text.clone(),
+            Clip::File(_) => "file".to_owned(),
             Clip::Image { width, height, .. } => format!("image:{width}x{height}"),
         })
         .collect()
@@ -85,6 +85,16 @@ pub(crate) fn test_dir() -> io::Result<TestDir> {
 /// Return the shared test tree used across this crate's tests.
 pub(crate) fn test_tree() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/tree")
+}
+
+#[test]
+fn preview_config_fixture_typechecks() -> anyhow::Result<()> {
+    let source = fs::read_to_string(test_tree().join("config.luau"))?;
+    let checked = CanopyBuilder::new()
+        .build()?
+        .check_script("config.luau", &source)?;
+    assert!(!checked.has_errors(), "{:?}", checked.diagnostics());
+    Ok(())
 }
 
 /// Return the foreground and background colors rendered under `text`.

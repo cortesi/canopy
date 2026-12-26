@@ -7,11 +7,12 @@ use canopy::{
     derive_commands,
     error::{Error, Result},
     geom::{Line, Point, Rect},
+    icon::Icon,
     input::Event,
     layout::{Edges, Layout, LayoutOverride},
     render::Render,
     runtime::WidgetSemantics,
-    text,
+    text::{self, SpanLine},
     tree::FocusScope,
 };
 
@@ -113,23 +114,29 @@ struct Tab {
     focus: Option<NodeId>,
 }
 
-/// Return each tab's index, padded label, first column, and width, border
-/// included.
+/// Return each tab's index, padded label, optional active icon, first column,
+/// and width, border included.
 fn spans<'a>(
     look: TabsLook,
     labels: impl IntoIterator<Item = &'a str>,
-) -> impl Iterator<Item = (usize, String, u32, u32)> {
+    icons: &'a [Option<Icon<'static>>],
+    icons_active: bool,
+) -> impl Iterator<Item = (usize, String, Option<&'a Icon<'static>>, u32, u32)> {
     let border = match look {
         TabsLook::Solid => 0,
         TabsLook::Bordered(_) => 2,
     };
     let mut next = 0u32;
     labels.into_iter().enumerate().map(move |(index, label)| {
+        let icon = icons_active
+            .then(|| icons.get(index).and_then(Option::as_ref))
+            .flatten();
         let text = format!(" {label} ");
-        let width = text::width(&text) + border;
+        let icon_w = icon.map_or(0, |ic| u32::from(ic.cols()));
+        let width = text::width(&text) + icon_w + border;
         let start = next;
         next = next.saturating_add(width).saturating_add(TAB_GAP);
-        (index, text, start, width)
+        (index, text, icon, start, width)
     })
 }
 
@@ -144,11 +151,13 @@ fn reveal<'a>(
     view: u32,
     look: TabsLook,
     labels: impl IntoIterator<Item = &'a str>,
+    icons: &'a [Option<Icon<'static>>],
+    icons_active: bool,
     active: usize,
 ) -> u32 {
     let mut tab = 0..0;
     let mut end = 0u32;
-    for (index, _, start, width) in spans(look, labels) {
+    for (index, _, _, start, width) in spans(look, labels, icons, icons_active) {
         end = start.saturating_add(width);
         if index == active {
             tab = start..end;
@@ -177,6 +186,7 @@ impl Bar {
         rndr: &mut Render,
         outer: Rect,
         labels: impl Iterator<Item = &'a str> + Clone,
+        icons: &'a [Option<Icon<'static>>],
         active: usize,
         focused: bool,
     ) -> Result<()> {
@@ -184,7 +194,16 @@ impl Bar {
             return Ok(());
         }
         let look = self.look;
-        self.offset = reveal(self.offset, outer.w, look, labels.clone(), active);
+        let icons_active = rndr.icons_active();
+        self.offset = reveal(
+            self.offset,
+            outer.w,
+            look,
+            labels.clone(),
+            icons,
+            icons_active,
+            active,
+        );
         let bar = Rect::new(outer.tl.x, outer.tl.y, outer.w, look.rows().min(outer.h));
         let state = |index| match (index == active, focused) {
             (false, _) => 0,
@@ -194,8 +213,8 @@ impl Bar {
         match look {
             TabsLook::Solid => {
                 rndr.fill("tabs/bar", bar, ' ')?;
-                for (index, text, start, _) in spans(look, labels) {
-                    self.text(rndr, SOLID[state(index)], bar, start, 0, &text)?;
+                for (index, text, icon, start, _) in spans(look, labels, icons, icons_active) {
+                    self.tab_label(rndr, SOLID[state(index)], bar, start, 0, &text, icon)?;
                 }
             }
             TabsLook::Bordered(glyphs) => {
@@ -203,7 +222,7 @@ impl Bar {
                 if bar.h < 3 {
                     return Ok(());
                 }
-                for (index, text, start, width) in spans(look, labels) {
+                for (index, text, icon, start, width) in spans(look, labels, icons, icons_active) {
                     let (border, label) = (BORDER[state(index)], LABEL[state(index)]);
                     let rule = glyphs.horizontal.to_string().repeat(width as usize - 2);
                     let vertical = glyphs.vertical.to_string();
@@ -211,13 +230,55 @@ impl Bar {
                     let bottom = format!("{}{rule}{}", glyphs.bottomleft, glyphs.bottomright);
                     self.text(rndr, border, bar, start, 0, &top)?;
                     self.text(rndr, border, bar, start, 1, &vertical)?;
-                    self.text(rndr, label, bar, start + 1, 1, &text)?;
+                    self.tab_label(rndr, label, bar, start + 1, 1, &text, icon)?;
                     self.text(rndr, border, bar, start + width - 1, 1, &vertical)?;
                     self.text(rndr, border, bar, start, 2, &bottom)?;
                 }
             }
         }
         Ok(())
+    }
+
+    /// Draw a tab's label, optionally prefixed with an inline icon right after
+    /// its leading space when scrolled cleanly into view.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors Bar::text with one optional icon"
+    )]
+    fn tab_label(
+        &self,
+        rndr: &mut Render,
+        style: &str,
+        bar: Rect,
+        start: u32,
+        row: u32,
+        text: &str,
+        icon: Option<&Icon<'static>>,
+    ) -> Result<()> {
+        let Some(icon) = icon else {
+            return self.text(rndr, style, bar, start, row, text);
+        };
+        let icon_w = u32::from(icon.cols());
+        let total = text::width(text).saturating_add(icon_w);
+        let cut = self.offset.saturating_sub(start);
+        let x = start.saturating_sub(self.offset);
+        let visible_w = total.saturating_sub(cut);
+        if visible_w == 0 || x >= bar.w {
+            return Ok(());
+        }
+        let line = Line::new(bar.tl.x + x, bar.tl.y + row, visible_w.min(bar.w - x));
+        if cut == 0 {
+            let trimmed = text.strip_prefix(' ').unwrap_or(text);
+            let mut span_line = SpanLine::new();
+            span_line.push(style, " ");
+            span_line.push_icon(style, icon.clone(), "  ");
+            span_line.push(style, trimmed);
+            rndr.spans(line, &span_line)?;
+            return Ok(());
+        }
+        let shifted = format!("{}{}", " ".repeat(icon_w as usize), text);
+        let (shown, _) = text::slice_by_columns(&shifted, cut as usize, line.w as usize);
+        rndr.text(style, line, &shown)
     }
 
     /// Draw the part in view of `text`, which starts at column `start` of the
@@ -250,6 +311,7 @@ impl Bar {
         event: &Event,
         ctx: &dyn Context,
         labels: impl IntoIterator<Item = &'a str>,
+        icons: &'a [Option<Icon<'static>>],
     ) -> Option<usize> {
         let Event::Mouse(m) = event else {
             return None;
@@ -262,8 +324,8 @@ impl Bar {
             .outer_point(m.location)
             .filter(|point| point.y < self.look.rows())?;
         let column = point.x.saturating_add(self.offset);
-        spans(self.look, labels)
-            .find(|(_, _, start, width)| column >= *start && column < start + width)
+        spans(self.look, labels, icons, ctx.icons_active())
+            .find(|(_, _, _, start, width)| column >= *start && column < start + width)
             .map(|(index, ..)| index)
     }
 }
@@ -511,12 +573,13 @@ impl Widget for Tabs {
         let focused = ctx.is_on_focus_path(ctx.node_id());
         let outer = ctx.view().outer_rect_local();
         let labels = self.tabs.iter().map(|tab| tab.label.as_str());
-        self.bar.draw(rndr, outer, labels, self.active, focused)
+        self.bar
+            .draw(rndr, outer, labels, &[], self.active, focused)
     }
 
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
         let labels = self.tabs.iter().map(|tab| tab.label.as_str());
-        match self.bar.clicked(event, ctx, labels) {
+        match self.bar.clicked(event, ctx, labels, &[]) {
             Some(index) => {
                 self.select(ctx, index)?;
                 Ok(EventOutcome::Handle)
@@ -538,6 +601,8 @@ impl Widget for Tabs {
 pub struct TabBar {
     /// The labels, in bar order.
     labels: Vec<String>,
+    /// Optional per-tab inline image icons, aligned by index with `labels`.
+    icons: Vec<Option<Icon<'static>>>,
     /// Index of the active tab.
     active: usize,
     /// How the bar draws, and where it is scrolled.
@@ -587,6 +652,25 @@ impl TabBar {
     pub fn set_tabs(&mut self, labels: Vec<String>, active: usize) {
         self.active = active.min(labels.len().saturating_sub(1));
         self.labels = labels;
+        self.icons.clear();
+    }
+
+    /// Show `tabs` (label plus optional inline image icon), with `active`
+    /// marked, clamped to the last.
+    pub fn set_tabs_with_icons(
+        &mut self,
+        tabs: Vec<(String, Option<Icon<'static>>)>,
+        active: usize,
+    ) {
+        self.active = active.min(tabs.len().saturating_sub(1));
+        self.labels.clear();
+        self.icons.clear();
+        self.labels.reserve(tabs.len());
+        self.icons.reserve(tabs.len());
+        for (label, icon) in tabs {
+            self.labels.push(label);
+            self.icons.push(icon);
+        }
     }
 
     /// Return the labels, in bar order.
@@ -616,12 +700,13 @@ impl Widget for TabBar {
         let focused = self.scope.is_some_and(|scope| ctx.is_on_focus_path(scope));
         let outer = ctx.view().outer_rect_local();
         let labels = self.labels.iter().map(String::as_str);
-        self.bar.draw(rndr, outer, labels, self.active, focused)
+        self.bar
+            .draw(rndr, outer, labels, &self.icons, self.active, focused)
     }
 
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
         let labels = self.labels.iter().map(String::as_str);
-        let Some(index) = self.bar.clicked(event, ctx, labels) else {
+        let Some(index) = self.bar.clicked(event, ctx, labels, &self.icons) else {
             return Ok(EventOutcome::Ignore);
         };
         if let Some(callback) = &self.on_select

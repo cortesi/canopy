@@ -28,6 +28,7 @@ csv = "1"
 
 [dev-dependencies]
 anyhow.workspace = true
+canopy-icons.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
 canopy = { workspace = true, features = ["testing"] }

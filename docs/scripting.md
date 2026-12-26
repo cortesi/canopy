@@ -845,7 +845,8 @@ canopy.assert(notices[#notices].message == "top of repo")
 `canopy.desktop_log()` returns what the application copied and opened, oldest
 first, in a run that draws on no person's terminal: a `copied` list of texts and
 an `opened` list of URLs. Such a run leaves the clipboard and the browser alone.
-An image is the string `image WxH`. Each list keeps its newest 100 entries. In a
+An image appears as `image WxH` and a file as `file`. The log omits the
+local file path. Each list keeps its newest 100 entries. In a
 person's terminal both lists stay empty, because the calls reach the desktop.
 
 `canopy.assert(condition, message?)` records an assertion result. A failed

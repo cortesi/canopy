@@ -1530,7 +1530,7 @@ node.
 
 ## Desktop
 
-`Context::copy` puts text or an image on the clipboard, and `Context::open_url`
+`Context::copy` puts text, an image or a file on the clipboard. `Context::open_url`
 opens a URL in the user's browser or mail program. Both act at once. Neither is
 part of the tree, so an edit that rolls back or a dispatch that fails later does
 not undo them, and a lifecycle hook can call them. Neither posts a notice of a
@@ -1570,6 +1570,10 @@ common terminals take, so it goes to the system clipboard alone, as an image
 does, and then a failure is an error. The run loop writes the text after the
 turn that copied it, before the frame and before an exit. One text waits at
 most, and each copy replaces or clears it, because a clipboard holds one value.
+
+For a file, pass `Clip::File` with an absolute path. The stock service
+puts a native file reference on the system clipboard. Keep the file
+available until paste. OSC 52 carries text only.
 
 The stock service hands a URL to `/usr/bin/open` on macOS, and to `xdg-open` on
 other systems, which finds the browser of the user, also from `$BROWSER`. It

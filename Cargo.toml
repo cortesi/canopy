@@ -68,6 +68,7 @@ canopy = { path = "crates/canopy" }
 canopy-derive = { path = "crates/canopy-derive" }
 canopy-fileselect = { path = "crates/canopy-fileselect" }
 canopy-geom = { path = "crates/canopy-geom" }
+canopy-icons = { path = "crates/canopy-icons" }
 canopy-mcp = { path = "crates/canopy-mcp" }
 canopy-options = { path = "crates/canopy-options" }
 canopy-options-derive = { path = "crates/canopy-options-derive" }
@@ -103,6 +104,7 @@ proc-macro2 = "1.0.107"
 proptest = "1.11.0"
 quote = "1.0.47"
 rand = "0.10.3"
+resvg = { version = "0.49.0", default-features = false }
 rustix = { version = "1.1.5", features = ["process", "event", "fs", "mm", "shm"] }
 ruau = { version = "0.1.0", path = "../../private/ruau/crates/ruau", default-features = false }
 ruau-script-api = { path = "../../private/ruau/crates/ruau-script-api" }

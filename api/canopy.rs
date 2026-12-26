@@ -4,7 +4,7 @@
 // Publish: crates.io
 // Declared features: testing
 // Workspace dependencies: canopy-derive, canopy-geom
-// Workspace dependents: canopy (dev), canopy-derive (dev), canopy-fileselect, canopy-markdown, canopy-mcp, canopy-options, canopy-widgets, canopyctl, gyms, hello, mosaic-score, reader, todo
+// Workspace dependents: canopy (dev), canopy-derive (dev), canopy-fileselect, canopy-icons, canopy-markdown, canopy-mcp, canopy-options, canopy-widgets, canopyctl, gyms, hello, mosaic-score, reader, todo
 // Unnameable: crate::core::commands::sealed::Inject, crate::core::context::sealed::Context, crate::core::context::sealed::ViewContext, crate::core::world::scope::CoreOwner
 
 //! Canopy: A terminal UI library.
@@ -31,6 +31,7 @@
 //! - [`commands`] - Command definition, arguments, and dispatch
 //! - [`desktop`] - The clipboard and the browser that a widget acts on
 //! - [`error`] - The error and result types
+//! - [`icon`] - Native image icon descriptors and provider trait
 //! - [`path`] - Node names and path matching
 //! - [`status`] - Status items that a widget exposes for a status line
 //! - [`style`] - Styles, palettes, themes, and effects
@@ -468,6 +469,15 @@ impl Canopy {
     /// Return the native terminal graphics capabilities for this session.
     pub fn graphics(&self) -> GraphicsCapabilities;
 
+    /// Return the session-wide icon rasterization defaults.
+    pub fn icon_style(&self) -> IconStyle;
+
+    /// Return whether native image icons are currently active.
+    pub fn icons_active(&self) -> bool;
+
+    /// Return whether native image icons are enabled for this session.
+    pub fn icons_enabled(&self) -> bool;
+
     /// Return whether the active terminal verified a fast local Kitty transfer
     /// medium (`t=s` or `t=t`).
     pub fn kitty_local_transfer(&self) -> bool;
@@ -535,6 +545,16 @@ impl Canopy {
     /// Set the native terminal graphics capabilities for this session. Image
     /// geometry and paint paths depend on them, so a change triggers layout.
     pub fn set_graphics(&mut self, graphics: GraphicsCapabilities);
+
+    /// Install, replace, or clear the native image icon provider.
+    pub fn set_icon_provider(&mut self, provider: Option<Box<dyn IconProvider>>);
+
+    /// Update the session-wide icon rasterization defaults and repaint if
+    /// changed.
+    pub fn set_icon_style(&mut self, style: IconStyle);
+
+    /// Enable or disable native image icons independently of Kitty graphics.
+    pub fn set_icons_enabled(&mut self, enabled: bool);
 
     /// Record whether the active terminal verified a fast local Kitty transfer
     /// medium (`t=s` or `t=t`).
@@ -1014,6 +1034,10 @@ impl Setup {
     pub fn register_startup_script(&mut self, name: &str, source: &str)
     -> crate::error::Result<()>;
 
+    /// Install a default icon provider only if no provider has been installed
+    /// yet, so an application's explicit provider always takes precedence.
+    pub fn set_default_icon_provider(&mut self, provider: Box<dyn IconProvider>);
+
     /// Send copies and URLs to `desktop`, in place of the stock service.
     ///
     /// The runtime calls it in every launch mode, headless runs included, and
@@ -1022,6 +1046,15 @@ impl Setup {
 
     /// Set the block mosaic characters that the terminal draws well.
     pub fn set_glyphs(&mut self, glyphs: Glyphs);
+
+    /// Install an icon provider for native Kitty image icons.
+    pub fn set_icon_provider(&mut self, provider: Option<Box<dyn IconProvider>>);
+
+    /// Set the initial session-wide icon rasterization defaults.
+    pub fn set_icon_style(&mut self, style: IconStyle);
+
+    /// Enable or disable native image icons for this session.
+    pub fn set_icons_enabled(&mut self, enabled: bool);
 
     /// Replace the motion settings.
     pub fn set_motion(&mut self, settings: MotionSettings);
@@ -1858,6 +1891,8 @@ pub mod desktop {
     pub enum Clip {
         /// Text, as it stands.
         Text(String),
+        /// A native file reference. Keep this absolute path available until paste.
+        File(PathBuf),
         /// An image, as rows of RGBA pixels, four bytes each.
         Image {
             /// Width in pixels.
@@ -1870,7 +1905,7 @@ pub mod desktop {
     }
 
     impl Clip {
-        /// Return the text, or `None` for an image.
+        /// Return the text of a text clip.
         pub fn text(&self) -> Option<&str>;
     }
 
@@ -2291,6 +2326,199 @@ format!(", waiting at {at}")).unwrap_or_default())]
     }
 
     impl JsonSchema for ScriptErrorKind {}
+}
+
+pub mod icon {
+    //! Image icon descriptors and provider trait.
+    //! Native image icon descriptors, session defaults, and provider trait.
+    //!
+    //! Core `canopy` stays free of SVG or font rasterizers: widgets describe icons
+    //! with [`Icon`], and an optional [`IconProvider`] (such as `canopy-icons`)
+    //! supplies rasterized RGBA buffers on demand. When Kitty `U=1` placeholders
+    //! are unavailable, icons are disabled, or no provider resolves an icon name,
+    //! Canopy automatically paints the icon's plain-text fallback.
+
+    /// Default optical icon scale within its cell box, as a percentage (`78%`).
+    pub const DEFAULT_SCALE_PERCENT: u8 = 78;
+
+    /// Default stroke width in tenths of an SVG unit (`20` = `2.0`).
+    pub const DEFAULT_STROKE_TENTHS: u8 = 20;
+
+    /// Maximum optical scale percentage.
+    pub const MAX_SCALE_PERCENT: u8 = 100;
+
+    /// Maximum allowed stroke width in tenths of an SVG unit (`40` = `4.0`).
+    pub const MAX_STROKE_TENTHS: u8 = 40;
+
+    /// Minimum optical scale percentage.
+    pub const MIN_SCALE_PERCENT: u8 = 25;
+
+    /// Minimum allowed stroke width in tenths of an SVG unit (`5` = `0.5`).
+    pub const MIN_STROKE_TENTHS: u8 = 5;
+
+    /// Supplies rasterized native Kitty icon images to Canopy during rendering.
+    pub trait IconProvider: Send {
+        /// Called once at the start of each frame render pass before any widgets
+        /// resolve icons.
+        fn begin_frame(&mut self) {}
+
+        /// Resolve `request` into a rasterized icon, or return `None` to fall back
+        /// to the icon's plain-text representation.
+        fn resolve(&mut self, request: IconRequest<'_>) -> Option<IconRaster>;
+    }
+
+    /// Lightweight descriptor for an inline image icon.
+    ///
+    /// When attached to a [`crate::text::Span`], `Span.text` holds the single
+    /// authoritative plain-text fallback string.
+    #[derive(Clone, Debug, Eq, Hash, PartialEq)]
+    pub struct Icon<'a> {/* private fields */}
+
+    impl<'a> Icon<'a> {
+        /// Return the per-icon alignment override, if set.
+        #[must_use]
+        pub const fn align(&self) -> Option<IconAlign>;
+
+        /// Return the horizontal cell footprint (`1` or `2`).
+        #[must_use]
+        pub const fn cols(&self) -> u8;
+
+        /// Convert any borrowed icon name into an owned `'static` icon.
+        #[must_use]
+        pub fn into_owned(self) -> Icon<'static>;
+
+        /// Return whether closed stroked shapes should be filled.
+        #[must_use]
+        pub const fn is_filled(&self) -> bool;
+
+        /// Return the canonical icon name.
+        #[must_use]
+        pub fn name(&self) -> &str;
+
+        /// Construct a 2-cell icon named `name` using session defaults.
+        #[must_use]
+        pub fn new(name: impl Into<Cow<'a, str>>) -> Self;
+
+        /// Return the per-icon optical scale percentage override, if set.
+        #[must_use]
+        pub const fn scale_percent(&self) -> Option<u8>;
+
+        /// Return the per-icon stroke width override in tenths, if set.
+        #[must_use]
+        pub const fn stroke_tenths(&self) -> Option<u8>;
+
+        /// Override the horizontal alignment within the cell box.
+        #[must_use]
+        pub const fn with_align(self, align: IconAlign) -> Self;
+
+        /// Set the horizontal cell footprint, clamped to `1..=2`.
+        #[must_use]
+        pub const fn with_cols(self, cols: u8) -> Self;
+
+        /// Request filled rendering for closed-shape icons such as `play` or
+        /// `pause`. Open-path icons such as `volume-*` should leave this `false`.
+        #[must_use]
+        pub const fn with_filled(self, filled: bool) -> Self;
+
+        /// Override the optical scale percentage, clamped to `25..=100`.
+        #[must_use]
+        pub const fn with_scale_percent(self, percent: u8) -> Self;
+
+        /// Override the stroke width in tenths of an SVG unit, clamped to `5..=40`.
+        #[must_use]
+        pub const fn with_stroke_tenths(self, tenths: u8) -> Self;
+    }
+
+    /// Horizontal alignment of an icon inside its cell box.
+    #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+    pub enum IconAlign {
+        /// Optically left-aligned within the box so a 2-cell icon leaves subtle
+        /// trailing breathing room before following text.
+        #[default]
+        Start,
+        /// Centered horizontally within the cell box.
+        Center,
+        /// Optically right-aligned within the cell box.
+        End,
+    }
+
+    /// A rasterized icon image returned by an [`IconProvider`].
+    #[derive(Clone, Debug)]
+    pub struct IconRaster {
+        /// Stable 24-bit Kitty image ID for this raster variant.
+        pub id: GraphicId,
+        /// Monotonic revision bumped if the pixel buffer for `id` ever changes.
+        pub revision: u64,
+        /// Raster width in pixels.
+        pub width: u32,
+        /// Raster height in pixels.
+        pub height: u32,
+        /// Unassociated-alpha RGBA8 pixels (`width * height * 4` bytes).
+        pub rgba: Arc<Vec<u8>>,
+    }
+
+    impl IconRaster {
+        /// Return whether the raster has positive dimensions matching `rgba.len()`.
+        #[must_use]
+        pub fn is_valid(&self) -> bool;
+    }
+
+    /// Fully resolved rasterization request passed from Canopy to an
+    /// [`IconProvider`].
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub struct IconRequest<'a> {
+        /// Canonical icon name to resolve.
+        pub name: &'a str,
+        /// Resolved resting foreground tint as `(r, g, b)`.
+        pub fg: (u8, u8, u8),
+        /// Horizontal cell footprint (`1` or `2`).
+        pub cols: u8,
+        /// Raw terminal cell pixel dimensions reported by the backend, if known.
+        pub cell_pixels: Option<(u16, u16)>,
+        /// Effective stroke width in tenths of an SVG unit (`5..=40`).
+        pub stroke_tenths: u8,
+        /// Effective optical scale percentage (`25..=100`).
+        pub scale_percent: u8,
+        /// Effective horizontal alignment inside the icon box.
+        pub align: IconAlign,
+        /// Whether closed shapes should be filled.
+        pub filled: bool,
+    }
+
+    /// Session-wide defaults for icon rasterization.
+    #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+    pub struct IconStyle {/* private fields */}
+
+    impl IconStyle {
+        /// Return the default horizontal alignment.
+        #[must_use]
+        pub const fn align(self) -> IconAlign;
+
+        /// Construct session defaults with standard Lucide metrics.
+        #[must_use]
+        pub const fn new() -> Self;
+
+        /// Return the default optical scale percentage (`25..=100`).
+        #[must_use]
+        pub const fn scale_percent(self) -> u8;
+
+        /// Return the default stroke width in tenths of an SVG unit (`5..=40`).
+        #[must_use]
+        pub const fn stroke_tenths(self) -> u8;
+
+        /// Set the default horizontal alignment.
+        #[must_use]
+        pub const fn with_align(self, align: IconAlign) -> Self;
+
+        /// Set the default optical scale percentage, clamped to `25..=100`.
+        #[must_use]
+        pub const fn with_scale_percent(self, percent: u8) -> Self;
+
+        /// Set the default stroke width in tenths of an SVG unit, clamped to
+        /// `5..=40`.
+        #[must_use]
+        pub const fn with_stroke_tenths(self, tenths: u8) -> Self;
+    }
 }
 
 pub mod input {
@@ -4216,6 +4444,49 @@ pub mod render {
         fn text(&mut self, loc: Point, txt: &str) -> crate::error::Result<()>;
     }
 
+    /// One native Kitty `U=1` graphic carried alongside a [`ScreenCapture`].
+#[derive(Clone, Debug, Deserialize<'de>, Eq, PartialEq, Serialize)]
+    pub struct CaptureGraphic {
+        /// 24-bit Kitty image ID encoded in placeholder cell foregrounds.
+        pub id: u32,
+        /// Full image width in pixels.
+        pub width: u32,
+        /// Full image height in pixels.
+        pub height: u32,
+        /// Virtual placement width in terminal columns.
+        pub cols: u32,
+        /// Virtual placement height in terminal rows.
+        pub rows: u32,
+        /// Source crop X origin in pixels.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        pub src_x: u32,
+        /// Source crop Y origin in pixels.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        pub src_y: u32,
+        /// Source crop width in pixels (`0` selects the full remaining width).
+        #[serde(default, skip_serializing_if = "is_zero")]
+        pub src_width: u32,
+        /// Source crop height in pixels (`0` selects the full remaining height).
+        #[serde(default, skip_serializing_if = "is_zero")]
+        pub src_height: u32,
+        /// Zlib-compressed, base64-encoded unassociated-alpha RGBA8 pixels.
+        pub rgba_z64: String,
+    }
+
+    impl CaptureGraphic {
+        /// Decode the zlib-compressed base64 RGBA8 pixel buffer, validating its
+        /// length against `width * height * 4`.
+        #[must_use]
+        pub fn decode_rgba(&self) -> Option<Vec<u8>>;
+
+        /// Encode a [`GraphicPlacement`] for serialization inside a
+        /// [`ScreenCapture`].
+        #[must_use]
+        pub fn from_placement(placement: &GraphicPlacement) -> Self;
+    }
+
+    impl JsonSchema for CaptureGraphic {}
+
     /// Text in one style.
 #[derive(Clone, Debug, Deserialize<'de>, Eq, PartialEq, Serialize)]
     pub struct CaptureRun {
@@ -4354,7 +4625,7 @@ pub mod render {
     }
 
     /// Native terminal graphics capabilities probed or configured for a session.
-    #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize<'de>, Eq, Hash, PartialEq, Serialize)]
     pub struct GraphicsCapabilities {
         /// Whether the terminal supports Kitty Unicode placeholder graphics
         /// (`U=1`).
@@ -4367,7 +4638,19 @@ pub mod render {
         /// Return the cell height-to-width ratio (`height / width`), defaulting to
         /// `2.0` when exact cell pixel dimensions are unavailable.
         pub fn cell_aspect(self) -> f32;
+
+        /// Return the physical pixel dimensions `(width, height)` of one terminal
+        /// cell, falling back to `(16, 32)` when unavailable.
+        ///
+        /// Terminals on 2x HiDPI displays sometimes report logical cell sizes
+        /// (such as `9x18`) via `TIOCGWINSZ`; small logical values (`<= 12x24`)
+        /// are doubled while already-physical reports (such as `18x36`) are kept
+        /// as reported.
+        #[must_use]
+        pub const fn physical_cell_pixels(self) -> (u32, u32);
     }
+
+    impl JsonSchema for GraphicsCapabilities {}
 
     /// Global motion settings.
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -4430,6 +4713,21 @@ pub mod render {
         /// Native terminal graphics capabilities probed or configured for this
         /// session.
         pub fn graphics(&self) -> GraphicsCapabilities;
+
+        /// Paint an inline image `icon` at `at` in `style`, falling back to
+        /// `fallback` when Kitty `U=1` icons are inactive or unavailable.
+        ///
+        /// Returns the number of columns occupied (`icon.cols()`).
+        pub fn icon(
+            &mut self,
+            style: &str,
+            at: Point,
+            icon: &Icon<'_>,
+            fallback: &str,
+        ) -> crate::error::Result<u32>;
+
+        /// Return whether native image icons are active on this renderer.
+        pub fn icons_active(&self) -> bool;
 
         /// Push a style layer.
         pub fn push_layer(&mut self, name: &str);
@@ -4507,8 +4805,9 @@ pub mod render {
         /// the end of the line.
         ///
         /// Each span paints as [`Self::text`] does, so its style gives the ground
-        /// and the attributes too. Return the columns painted. The rest of the
-        /// line is not touched.
+        /// and the attributes too. Icon spans are painted atomically: if fewer
+        /// columns remain than the icon's footprint, blanks fill the remainder.
+        /// Return the columns painted. The rest of the line is not touched.
         pub fn spans<'s>(
             &mut self,
             line: Line,
@@ -4520,8 +4819,9 @@ pub mod render {
         ///
         /// A span takes its foreground from its style path and its ground and
         /// attributes from `base`, so the spans keep the ground of the row that
-        /// they sit on. Return the columns painted. The rest of the line is not
-        /// touched.
+        /// they sit on. Icon spans preserve `line`'s resolved background (including
+        /// row gradients and background motion) and are painted atomically. Return
+        /// the columns painted. The rest of the line is not touched.
         pub fn spans_over<'s>(
             &mut self,
             line: Line,
@@ -4587,6 +4887,10 @@ pub mod render {
         /// The runs of each row, top to bottom. The runs of a row fill its
         /// width.
         pub rows: Vec<Vec<CaptureRun>>,
+        /// Native Kitty `U=1` graphics referenced by placeholder cells in this
+        /// frame.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub graphics: Vec<CaptureGraphic>,
     }
 
     impl JsonSchema for ScreenCapture {}
@@ -4658,6 +4962,9 @@ pub mod render {
             txt: &str,
         ) -> crate::error::Result<()>;
     }
+
+    /// Return the 0-based row or column index for a Kitty placeholder diacritic.
+    pub fn diacritic_to_index(ch: char) -> Option<u32>;
 
     /// Return the Kitty placeholder diacritic for a 0-based row or column index.
     pub fn index_to_diacritic(index: u32) -> Option<char>;
@@ -5697,6 +6004,15 @@ pub mod status {
         #[must_use]
         pub fn compact(self, spans: impl Into<SpanLine<'static>>) -> Self;
 
+        /// Append an inline image `icon` in `style` with plain-text `fallback`.
+        #[must_use]
+        pub fn icon(
+            self,
+            style: impl Into<Cow<'static, str>>,
+            icon: Icon<'static>,
+            fallback: impl Into<Cow<'static, str>>,
+        ) -> Self;
+
         /// Return whether the item shows nothing.
         pub fn is_empty(&self) -> bool;
 
@@ -6603,19 +6919,34 @@ pub mod text {
         type Item = &'a str;
     }
 
-    /// Text in one style.
+    /// Text in one style, optionally backed by an inline image [`Icon`].
     ///
     /// A span measures and paints on its own, so a grapheme cluster belongs in one
-    /// span.
+    /// span. When [`Self::icon`] is `Some`, [`Self::text`] holds the single
+    /// authoritative plain-text fallback padded to the icon's cell footprint.
     #[derive(Clone, Debug, Eq, PartialEq)]
     pub struct Span<'a> {
         /// Style path that the text resolves, under the layers of its painter.
         pub style: Cow<'a, str>,
-        /// The text.
+        /// The text, or the plain-text fallback when [`Self::icon`] is `Some`.
         pub text: Cow<'a, str>,
+        /// Optional inline image icon rendered when Kitty placeholders are active.
+        pub icon: Option<Icon<'a>>,
     }
 
     impl<'a> Span<'a> {
+        /// An inline image `icon` in `style`, using `fallback` when image icons
+        /// are inactive or unavailable.
+        ///
+        /// `fallback` should measure at most `icon.cols()` display columns and is
+        /// right-padded with spaces to match `icon.cols()` so layout widths agree
+        /// across image and fallback modes.
+        pub fn icon(
+            style: impl Into<Cow<'a, str>>,
+            icon: Icon<'a>,
+            fallback: impl Into<Cow<'a, str>>,
+        ) -> Self;
+
         /// `text` in the style path `style`, in the argument order of
         /// [`Render::text`](crate::render::Render::text).
         pub fn new(style: impl Into<Cow<'a, str>>, text: impl Into<Cow<'a, str>>) -> Self;
@@ -6625,6 +6956,10 @@ pub mod text {
 
         /// Return the columns that the span takes, saturating at `u32::MAX`.
         pub fn width(&self) -> u32;
+
+        /// Replace the style path of this span while preserving its text and icon.
+        #[must_use]
+        pub fn with_style(self, style: impl Into<Cow<'a, str>>) -> Self;
     }
 
     /// Spans that read as one line.
@@ -6638,6 +6973,8 @@ pub mod text {
         /// The marker takes the style of the span that it stands beside. When
         /// only the marker fits, it takes the style of the span at the kept end. A
         /// line that fits is unchanged, and a width of zero gives an empty line.
+        /// Icon spans are atomic: an icon that would be sliced by the cut is
+        /// dropped whole rather than half-rendered.
         #[must_use]
         pub fn fit(self, width: u32, truncate: Truncate) -> Self;
 
@@ -6654,6 +6991,15 @@ pub mod text {
 
         /// Add `text` in the style path `style` at the end of the line.
         pub fn push(&mut self, style: impl Into<Cow<'a, str>>, text: impl Into<Cow<'a, str>>);
+
+        /// Add an inline image `icon` in `style` with plain-text `fallback` at the
+        /// end of the line.
+        pub fn push_icon(
+            &mut self,
+            style: impl Into<Cow<'a, str>>,
+            icon: Icon<'a>,
+            fallback: impl Into<Cow<'a, str>>,
+        );
 
         /// Return the spans from left to right.
         pub fn spans(&self) -> &[Span<'a>];

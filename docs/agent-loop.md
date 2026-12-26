@@ -143,7 +143,7 @@ Observation helpers are script-visible:
   known. The message of a failed script names its line, without the calls that
   led to it. A failed binding does not fail the evaluation that sent its key, so
   assert on the newest notice instead.
-- `canopy.desktop_log()` for the newest 100 texts copied and the newest 100 URLs
+- `canopy.desktop_log()` for the newest 100 copies and the newest 100 URLs
   opened. A headless or hosted app keeps them there, and never touches the
   clipboard or the browser.
 - `canopy.mode()` for the newest active mode, or nil when no mode is active.
