@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60" viewBox="0 0 120 60">
+  <rect x="2" y="2" width="116" height="56" rx="8" fill="#1f4e79"/>
+  <circle cx="30" cy="30" r="18" fill="#f2a541"/>
+  <path d="M56 44 L76 16 L96 44 Z" fill="#7fc97f" stroke="#ffffff" stroke-width="2"/>
+  <text x="60" y="56" font-family="sans-serif" font-size="8" fill="#ffffff" text-anchor="middle">diagram</text>
+</svg>

@@ -1,0 +1,37 @@
+[package]
+name = "canopy-media"
+version = "0.1.0"
+authors.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "Document previews and media playback for Canopy file selectors"
+
+[lib]
+doctest = false
+
+[features]
+# Scripted video extractor and synthetic document builders for consumers' tests.
+testing = []
+
+[dependencies]
+canopy-fileselect.workspace = true
+cpal = "0.17"
+hayro = "0.10.0"
+image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
+roxmltree = "0.21"
+serde.workspace = true
+serde_json.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+
+[dev-dependencies]
+anyhow.workspace = true
+tempfile.workspace = true
+
+# Keep the lint policy of the original FH crates during their migration.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"

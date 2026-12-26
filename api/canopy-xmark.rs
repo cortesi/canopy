@@ -4,7 +4,7 @@
 // Publish: crates.io
 // Declared features: default, html
 // Workspace dependencies: none
-// Workspace dependents: canopy-markdown, canopy-widgets
+// Workspace dependents: canopy-fileselect, canopy-markdown, canopy-widgets
 
 //! A pull parser for [CommonMark](https://commonmark.org), with GitHub's and
 //! Obsidian's syntax, forked from pulldown-cmark. This crate provides a

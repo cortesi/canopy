@@ -1,0 +1,41 @@
+[package]
+name = "canopy-fileselect"
+version = "0.1.0"
+authors.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "A three-pane filesystem browser widget for Canopy"
+
+[lib]
+doctest = false
+
+[dependencies]
+canopy-xmark.workspace = true
+canopy.workspace = true
+canopy-markdown = { workspace = true, features = ["syntax"] }
+canopy-options.workspace = true
+canopy-widgets = { workspace = true, features = ["graphics", "syntax"] }
+globset = "0.4"
+grep-searcher = "0.1"
+ignore = "0.4"
+magic-db = "0.7.2"
+memchr = "2"
+pure-magic = "0.5.2"
+unicode-segmentation.workspace = true
+rusqlite = { version = "0.44", features = ["bundled", "hooks"] }
+csv = "1"
+
+[dev-dependencies]
+anyhow.workspace = true
+proptest.workspace = true
+tempfile.workspace = true
+canopy = { workspace = true, features = ["testing"] }
+
+# Keep the lint policy of the original FH crates during their migration.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"

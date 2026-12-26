@@ -66,6 +66,7 @@ license = "MIT"
 # Internal crates.
 canopy = { path = "crates/canopy" }
 canopy-derive = { path = "crates/canopy-derive" }
+canopy-fileselect = { path = "crates/canopy-fileselect" }
 canopy-geom = { path = "crates/canopy-geom" }
 canopy-mcp = { path = "crates/canopy-mcp" }
 canopy-options = { path = "crates/canopy-options" }

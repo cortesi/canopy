@@ -32,7 +32,7 @@ Canopy: A terminal UI library.
 - Publish: crates.io
 - Declared features: testing
 - Workspace dependencies: canopy-derive, canopy-geom
-- Workspace dependents: canopy (dev), canopy-derive (dev), canopy-markdown, canopy-mcp, canopy-options, canopy-widgets, canopyctl, gyms, hello, mosaic-score, reader, todo
+- Workspace dependents: canopy (dev), canopy-derive (dev), canopy-fileselect, canopy-markdown, canopy-mcp, canopy-options, canopy-widgets, canopyctl, gyms, hello, mosaic-score, reader, todo
 - Unnameable: crate::core::commands::sealed::Inject, crate::core::context::sealed::Context, crate::core::context::sealed::ViewContext, crate::core::world::scope::CoreOwner
 - Items: 844
 - Exposes: canopy-geom, futures-channel, ruau, ruau-declaration, schemars, serde_core, serde_json
@@ -85,7 +85,7 @@ A pull parser for [CommonMark](https://commonmark.org), with GitHub's and Obsidi
 - Publish: crates.io
 - Declared features: default, html
 - Workspace dependencies: none
-- Workspace dependents: canopy-markdown, canopy-widgets
+- Workspace dependents: canopy-fileselect, canopy-markdown, canopy-widgets
 - Items: 158
 - Exposes: InternalBitFlags, bitflags
 
@@ -96,7 +96,7 @@ Built-in widgets for canopy applications.
 - Publish: crates.io
 - Declared features: default, devtools, graphics, syntax, terminal-widget
 - Workspace dependencies: canopy, canopy-mosaic, canopy-xmark (optional)
-- Workspace dependents: canopy-markdown, canopy-options, gyms, hello, reader, todo
+- Workspace dependents: canopy-fileselect, canopy-markdown, canopy-options, gyms, hello, reader, todo
 - Items: 1369
 - Exposes: canopy, canopy-mosaic, grep-regex, image, syntect
 
@@ -107,7 +107,7 @@ Interactive Markdown reading and exact source viewing for Canopy.
 - Publish: crates.io
 - Declared features: default, syntax, testing
 - Workspace dependencies: canopy, canopy-widgets, canopy-xmark
-- Workspace dependents: gyms, reader
+- Workspace dependents: canopy-fileselect, gyms, reader
 - Items: 378
 - Exposes: canopy, canopy-widgets, canopy-xmark
 
@@ -117,9 +117,31 @@ Declared options for Canopy applications.
 
 - Publish: crates.io
 - Workspace dependencies: canopy, canopy-options-derive, canopy-widgets
-- Workspace dependents: canopy-options-derive (dev), todo
+- Workspace dependents: canopy-fileselect, canopy-options-derive (dev), todo
 - Items: 156
 - Exposes: canopy, canopy-widgets
+
+## canopy-fileselect
+
+A three-pane filesystem browser widget for Canopy.
+
+- Publish: no
+- Workspace dependencies: canopy, canopy-markdown, canopy-options, canopy-widgets, canopy-xmark
+- Workspace dependents: canopy-media
+- Unnameable: crate::trail::Crossing
+- Items: 831
+- Exposes: canopy, canopy-markdown, canopy-options, canopy-widgets
+
+## canopy-media
+
+Document previews and media playback for Canopy file selectors.
+
+- Publish: no
+- Declared features: testing
+- Workspace dependencies: canopy-fileselect
+- Workspace dependents: none
+- Items: 86
+- Exposes: canopy-fileselect, image
 
 ## hello
 

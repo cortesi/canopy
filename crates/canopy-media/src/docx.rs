@@ -1,0 +1,748 @@
+//! Pure-Rust DOCX (Office Open XML `WordprocessingML`) preview extractor.
+//!
+//! Reads `docProps/core.xml`, `word/_rels/document.xml.rels`,
+//! `word/numbering.xml`, and `word/document.xml` within strict ZIP bounds and
+//! converts headings, formatted runs, lists, blockquotes, hyperlinks, and Word
+//! tables into clean Markdown for `canopy-markdown`.
+
+use std::{collections::HashMap, fmt::Write as _, path::Path};
+
+use roxmltree::{Document, Node};
+
+use crate::{
+    CancelToken, PreviewError,
+    archive::{
+        DOCUMENT_ARCHIVE_LIMIT, TOTAL_READ_LIMIT, TRUNCATION_NOTICE, format_markdown_table,
+        open_zip, push_bounded, read_entry_text,
+    },
+};
+
+/// File extensions treated as Word documents.
+pub const DOCX_EXTENSIONS: &[&str] = &["docx"];
+
+/// Extracted DOCX preview as clean Markdown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocxDocument {
+    /// Document title from core properties, if present.
+    pub title: Option<String>,
+    /// Document author/creator from core properties, if present.
+    pub author: Option<String>,
+    /// Extracted Markdown content ready for rendering.
+    pub markdown: String,
+}
+
+/// Return whether `path` has a `.docx` extension (case-insensitive).
+#[must_use]
+pub fn has_docx_extension(path: &Path) -> bool {
+    crate::has_extension(path, DOCX_EXTENSIONS)
+}
+
+/// Return whether `path` is a previewable DOCX file (matching extension,
+/// regular file, within [`DOCUMENT_ARCHIVE_LIMIT`]).
+#[must_use]
+pub fn is_previewable_docx(path: &Path) -> bool {
+    has_docx_extension(path) && crate::is_regular_within(path, Some(DOCUMENT_ARCHIVE_LIMIT))
+}
+
+/// Extract a DOCX file at `path` into Markdown.
+pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, PreviewError> {
+    if cancel.is_cancelled() {
+        return Err(PreviewError::Cancelled);
+    }
+    let mut archive = open_zip(path)?;
+    let mut budget = TOTAL_READ_LIMIT;
+
+    let (title, author, subject) = read_entry_text(&mut archive, "docProps/core.xml", &mut budget)?
+        .map_or((None, None, None), |xml| parse_core_props(&xml));
+
+    if cancel.is_cancelled() {
+        return Err(PreviewError::Cancelled);
+    }
+
+    let rels = read_entry_text(&mut archive, "word/_rels/document.xml.rels", &mut budget)?
+        .map_or_else(HashMap::new, |xml| parse_hyperlinks(&xml));
+
+    let numbering = read_entry_text(&mut archive, "word/numbering.xml", &mut budget)?
+        .map_or_else(HashMap::new, |xml| parse_numbering(&xml));
+
+    let Some(doc_xml) = read_entry_text(&mut archive, "word/document.xml", &mut budget)? else {
+        return Err(PreviewError::Decode(
+            "DOCX archive is missing word/document.xml".into(),
+        ));
+    };
+
+    if cancel.is_cancelled() {
+        return Err(PreviewError::Cancelled);
+    }
+
+    let doc = Document::parse(&doc_xml)
+        .map_err(|error| PreviewError::Decode(format!("invalid DOCX XML: {error}")))?;
+    let Some(body) = doc
+        .descendants()
+        .find(|node| node.is_element() && node.tag_name().name() == "body")
+    else {
+        return Err(PreviewError::Decode("DOCX has no document body".into()));
+    };
+
+    let mut out = String::new();
+    let mut truncated = false;
+    let first_heading = first_paragraph_text(body);
+    let show_meta_title = title.as_deref().is_some_and(|t| {
+        !t.is_empty()
+            && first_heading
+                .as_deref()
+                .is_none_or(|h| !h.eq_ignore_ascii_case(t))
+    });
+    if show_meta_title && let Some(t) = &title {
+        truncated |= !push_bounded(&mut out, &format!("# {t}\n\n"));
+    }
+    let mut meta_parts = Vec::new();
+    if let Some(a) = author.as_deref().filter(|s| !s.is_empty()) {
+        meta_parts.push(a.to_owned());
+    }
+    if let Some(s) = subject.as_deref().filter(|s| !s.is_empty()) {
+        meta_parts.push(s.to_owned());
+    }
+    if !meta_parts.is_empty() && !truncated {
+        truncated |= !push_bounded(
+            &mut out,
+            &format!("*{}*\n\n---\n\n", meta_parts.join(" · ")),
+        );
+    }
+
+    let ctx = RenderCtx {
+        rels: &rels,
+        numbering: &numbering,
+        cancel,
+    };
+    let mut list_counters: HashMap<(String, usize), usize> = HashMap::new();
+    render_block_children(body, &ctx, &mut list_counters, &mut out, &mut truncated)?;
+
+    if truncated {
+        out.push_str(TRUNCATION_NOTICE);
+    }
+
+    let markdown = out.trim().to_owned();
+    let markdown = if markdown.is_empty() {
+        "*(empty document)*".to_owned()
+    } else {
+        markdown
+    };
+
+    Ok(DocxDocument {
+        title,
+        author,
+        markdown,
+    })
+}
+
+struct RenderCtx<'a> {
+    rels: &'a HashMap<String, String>,
+    numbering: &'a HashMap<(String, usize), bool>,
+    cancel: &'a CancelToken,
+}
+
+/// Walk block-level children of `container` (`w:body` or `w:sdtContent`).
+fn render_block_children(
+    container: Node<'_, '_>,
+    ctx: &RenderCtx<'_>,
+    list_counters: &mut HashMap<(String, usize), usize>,
+    out: &mut String,
+    truncated: &mut bool,
+) -> Result<(), PreviewError> {
+    let mut in_list = false;
+    for child in container.children().filter(Node::is_element) {
+        if ctx.cancel.is_cancelled() {
+            return Err(PreviewError::Cancelled);
+        }
+        if *truncated {
+            break;
+        }
+        match child.tag_name().name() {
+            "p" => {
+                let Some(block) = render_paragraph(child, ctx, list_counters) else {
+                    continue;
+                };
+                let list_item = block.is_list;
+                if in_list && !list_item {
+                    *truncated |= !push_bounded(out, "\n");
+                }
+                if !list_item && !out.is_empty() && !out.ends_with("\n\n") {
+                    *truncated |= !push_bounded(out, "\n");
+                }
+                *truncated |= !push_bounded(out, &block.text);
+                if list_item {
+                    *truncated |= !push_bounded(out, "\n");
+                } else {
+                    *truncated |= !push_bounded(out, "\n\n");
+                }
+                in_list = list_item;
+            }
+            "tbl" => {
+                if in_list {
+                    *truncated |= !push_bounded(out, "\n");
+                    in_list = false;
+                }
+                list_counters.clear();
+                let table = render_table(child, ctx);
+                if !table.is_empty() {
+                    if !out.is_empty() && !out.ends_with("\n\n") {
+                        *truncated |= !push_bounded(out, "\n");
+                    }
+                    *truncated |= !push_bounded(out, &table);
+                    *truncated |= !push_bounded(out, "\n");
+                }
+            }
+            "sdt" => {
+                if let Some(content) = child
+                    .children()
+                    .find(|n| n.is_element() && n.tag_name().name() == "sdtContent")
+                {
+                    render_block_children(content, ctx, list_counters, out, truncated)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+struct RenderedParagraph {
+    text: String,
+    is_list: bool,
+}
+
+fn render_paragraph(
+    p: Node<'_, '_>,
+    ctx: &RenderCtx<'_>,
+    list_counters: &mut HashMap<(String, usize), usize>,
+) -> Option<RenderedParagraph> {
+    let ppr = p
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "pPr");
+    let style = ppr
+        .and_then(|pr| {
+            pr.children()
+                .find(|n| n.is_element() && n.tag_name().name() == "pStyle")
+        })
+        .and_then(|s| attr(s, "val"))
+        .map(str::to_ascii_lowercase);
+
+    let list_info = ppr
+        .and_then(|pr| {
+            pr.children()
+                .find(|n| n.is_element() && n.tag_name().name() == "numPr")
+        })
+        .map(|num_pr| {
+            let ilvl = num_pr
+                .children()
+                .find(|n| n.is_element() && n.tag_name().name() == "ilvl")
+                .and_then(|n| attr(n, "val"))
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0)
+                .min(6);
+            let num_id = num_pr
+                .children()
+                .find(|n| n.is_element() && n.tag_name().name() == "numId")
+                .and_then(|n| attr(n, "val"))
+                .unwrap_or("0")
+                .to_owned();
+            (num_id, ilvl)
+        });
+
+    let inline = render_inline_children(p, ctx);
+    let trimmed = inline.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    // Check heading / quote styles first.
+    if let Some(style_name) = style.as_deref() {
+        if let Some(level) = heading_level(style_name) {
+            list_counters.clear();
+            let hashes = "#".repeat(level);
+            return Some(RenderedParagraph {
+                text: format!("{hashes} {trimmed}"),
+                is_list: false,
+            });
+        }
+        if style_name.contains("quote") {
+            list_counters.clear();
+            let quoted: Vec<String> = trimmed.lines().map(|line| format!("> {line}")).collect();
+            return Some(RenderedParagraph {
+                text: quoted.join("\n"),
+                is_list: false,
+            });
+        }
+        if style_name == "subtitle" {
+            list_counters.clear();
+            return Some(RenderedParagraph {
+                text: format!("*{trimmed}*"),
+                is_list: false,
+            });
+        }
+    }
+
+    if let Some((num_id, ilvl)) = list_info {
+        let indent = "  ".repeat(ilvl);
+        let ordered = ctx
+            .numbering
+            .get(&(num_id.clone(), ilvl))
+            .copied()
+            .unwrap_or(false);
+        let marker = if ordered {
+            let count = list_counters.entry((num_id, ilvl)).or_insert(0);
+            *count += 1;
+            format!("{count}.")
+        } else {
+            "-".to_owned()
+        };
+        return Some(RenderedParagraph {
+            text: format!("{indent}{marker} {trimmed}"),
+            is_list: true,
+        });
+    }
+
+    if style.as_deref().is_some_and(|s| s.contains("listbullet")) {
+        return Some(RenderedParagraph {
+            text: format!("- {trimmed}"),
+            is_list: true,
+        });
+    }
+
+    list_counters.clear();
+    Some(RenderedParagraph {
+        text: trimmed.to_owned(),
+        is_list: false,
+    })
+}
+
+fn heading_level(style_lower: &str) -> Option<usize> {
+    if style_lower == "title" {
+        return Some(1);
+    }
+    if let Some(rest) = style_lower.strip_prefix("heading") {
+        let digits = rest.trim_start_matches(|c: char| !c.is_ascii_digit());
+        if let Ok(n) = digits.parse::<usize>()
+            && (1..=6).contains(&n)
+        {
+            return Some(n);
+        }
+    }
+    None
+}
+
+fn render_inline_children(parent: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
+    let mut out = String::new();
+    for child in parent.children().filter(Node::is_element) {
+        match child.tag_name().name() {
+            "r" => out.push_str(&render_run(child)),
+            "hyperlink" => {
+                let text = render_inline_children(child, ctx);
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    let target = attr(child, "id").and_then(|id| ctx.rels.get(id));
+                    match target {
+                        Some(url) if !url.is_empty() => {
+                            out.push('[');
+                            out.push_str(trimmed);
+                            out.push_str("](");
+                            out.push_str(url);
+                            out.push(')');
+                        }
+                        _ => out.push_str(&text),
+                    }
+                }
+            }
+            "ins" | "smartTag" => out.push_str(&render_inline_children(child, ctx)),
+            "sdt" => {
+                if let Some(content) = child
+                    .children()
+                    .find(|n| n.is_element() && n.tag_name().name() == "sdtContent")
+                {
+                    out.push_str(&render_inline_children(content, ctx));
+                }
+            }
+            // Skip deleted tracked changes and properties.
+            _ => {}
+        }
+    }
+    out
+}
+
+fn render_run(run: Node<'_, '_>) -> String {
+    let rpr = run
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "rPr");
+    let bold = rpr.is_some_and(|pr| has_toggle(pr, "b"));
+    let italic = rpr.is_some_and(|pr| has_toggle(pr, "i"));
+    let strike = rpr.is_some_and(|pr| has_toggle(pr, "strike"));
+    let code = rpr.is_some_and(is_code_run);
+
+    let mut raw = String::new();
+    for child in run.children().filter(Node::is_element) {
+        match child.tag_name().name() {
+            "t" => {
+                if let Some(text) = child.text() {
+                    raw.push_str(text);
+                }
+            }
+            "tab" => raw.push_str("    "),
+            "br" | "cr" => raw.push('\n'),
+            "drawing" | "pict" => {
+                if let Some(alt) = drawing_alt(child) {
+                    let _ = write!(raw, "*[image: {alt}]*");
+                }
+            }
+            _ => {}
+        }
+    }
+    if raw.is_empty() {
+        return raw;
+    }
+    if raw.trim().is_empty() {
+        return raw;
+    }
+
+    // Keep leading/trailing whitespace outside emphasis markers so Markdown
+    // parses cleanly across adjacent runs.
+    let leading_len = raw.len() - raw.trim_start().len();
+    let trailing_len = raw.len() - raw.trim_end().len();
+    let lead = &raw[..leading_len];
+    let body = &raw[leading_len..raw.len() - trailing_len];
+    let trail = &raw[raw.len() - trailing_len..];
+
+    let mut styled = body.to_owned();
+    if code && !styled.contains('`') {
+        styled = format!("`{styled}`");
+    } else {
+        if strike {
+            styled = format!("~~{styled}~~");
+        }
+        if bold && italic {
+            styled = format!("***{styled}***");
+        } else if bold {
+            styled = format!("**{styled}**");
+        } else if italic {
+            styled = format!("*{styled}*");
+        }
+    }
+    format!("{lead}{styled}{trail}")
+}
+
+fn has_toggle(rpr: Node<'_, '_>, tag: &str) -> bool {
+    rpr.children()
+        .find(|n| n.is_element() && n.tag_name().name() == tag)
+        .is_some_and(|node| {
+            !matches!(
+                attr(node, "val").map(str::to_ascii_lowercase).as_deref(),
+                Some("0" | "false" | "none")
+            )
+        })
+}
+
+fn is_code_run(rpr: Node<'_, '_>) -> bool {
+    if rpr
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "rStyle")
+        .and_then(|s| attr(s, "val"))
+        .is_some_and(|v| v.to_ascii_lowercase().contains("code"))
+    {
+        return true;
+    }
+    rpr.children()
+        .find(|n| n.is_element() && n.tag_name().name() == "rFonts")
+        .and_then(|f| attr(f, "ascii").or_else(|| attr(f, "cs")))
+        .is_some_and(|font| {
+            let lower = font.to_ascii_lowercase();
+            lower.contains("mono")
+                || lower.contains("courier")
+                || lower.contains("consolas")
+                || lower.contains("menlo")
+                || lower.contains("fira code")
+        })
+}
+
+fn drawing_alt(node: Node<'_, '_>) -> Option<String> {
+    node.descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "docPr")
+        .and_then(|pr| attr(pr, "descr").or_else(|| attr(pr, "title")))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+fn render_table(tbl: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
+    let mut rows = Vec::new();
+    for tr in tbl
+        .children()
+        .filter(|n| n.is_element() && n.tag_name().name() == "tr")
+    {
+        let mut cells = Vec::new();
+        for tc in tr
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name() == "tc")
+        {
+            let mut parts = Vec::new();
+            for p in tc
+                .children()
+                .filter(|n| n.is_element() && n.tag_name().name() == "p")
+            {
+                let text = render_inline_children(p, ctx);
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    parts.push(trimmed.to_owned());
+                }
+            }
+            cells.push(parts.join(" "));
+        }
+        if !cells.is_empty() {
+            rows.push(cells);
+        }
+    }
+    format_markdown_table(&rows)
+}
+
+fn first_paragraph_text(body: Node<'_, '_>) -> Option<String> {
+    body.children()
+        .find(|n| n.is_element() && n.tag_name().name() == "p")
+        .map(|p| {
+            let mut s = String::new();
+            for t in p
+                .descendants()
+                .filter(|n| n.is_element() && n.tag_name().name() == "t")
+            {
+                if let Some(text) = t.text() {
+                    s.push_str(text);
+                }
+            }
+            s.trim().to_owned()
+        })
+        .filter(|s| !s.is_empty())
+}
+
+fn attr<'a>(node: Node<'a, '_>, local_name: &str) -> Option<&'a str> {
+    node.attributes()
+        .find(|a| a.name() == local_name)
+        .map(|a| a.value())
+}
+
+fn parse_core_props(xml: &str) -> (Option<String>, Option<String>, Option<String>) {
+    let Ok(doc) = Document::parse(xml) else {
+        return (None, None, None);
+    };
+    let find = |tag: &str| {
+        doc.descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == tag)
+            .and_then(|n| n.text())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+    };
+    (find("title"), find("creator"), find("subject"))
+}
+
+fn parse_hyperlinks(xml: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let Ok(doc) = Document::parse(xml) else {
+        return map;
+    };
+    for rel in doc
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "Relationship")
+    {
+        let is_hyperlink = rel
+            .attribute("Type")
+            .is_some_and(|t| t.ends_with("/hyperlink"));
+        let is_external = rel
+            .attribute("TargetMode")
+            .is_some_and(|m| m.eq_ignore_ascii_case("External"));
+        if is_hyperlink
+            && is_external
+            && let (Some(id), Some(target)) = (rel.attribute("Id"), rel.attribute("Target"))
+        {
+            map.insert(id.to_owned(), target.to_owned());
+        }
+    }
+    map
+}
+
+/// Map `(numId, ilvl)` -> `true` for ordered lists, `false` for bullets.
+fn parse_numbering(xml: &str) -> HashMap<(String, usize), bool> {
+    let mut result = HashMap::new();
+    let Ok(doc) = Document::parse(xml) else {
+        return result;
+    };
+    let mut abstract_formats: HashMap<String, HashMap<usize, bool>> = HashMap::new();
+    for abs in doc
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "abstractNum")
+    {
+        let Some(abs_id) = attr(abs, "abstractNumId") else {
+            continue;
+        };
+        let mut levels = HashMap::new();
+        for lvl in abs
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name() == "lvl")
+        {
+            let Some(ilvl) = attr(lvl, "ilvl").and_then(|v| v.parse::<usize>().ok()) else {
+                continue;
+            };
+            let ordered = lvl
+                .children()
+                .find(|n| n.is_element() && n.tag_name().name() == "numFmt")
+                .and_then(|n| attr(n, "val"))
+                .is_some_and(|fmt| !fmt.eq_ignore_ascii_case("bullet") && fmt != "none");
+            levels.insert(ilvl, ordered);
+        }
+        abstract_formats.insert(abs_id.to_owned(), levels);
+    }
+
+    for num in doc
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "num")
+    {
+        let Some(num_id) = attr(num, "numId") else {
+            continue;
+        };
+        let Some(abs_id) = num
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "abstractNumId")
+            .and_then(|n| attr(n, "val"))
+        else {
+            continue;
+        };
+        if let Some(levels) = abstract_formats.get(abs_id) {
+            for (&ilvl, &ordered) in levels {
+                result.insert((num_id.to_owned(), ilvl), ordered);
+            }
+        }
+    }
+    result
+}
+
+/// Build a valid minimal DOCX file in memory for tests.
+#[cfg(any(test, feature = "testing"))]
+#[must_use]
+pub fn synthetic_test_docx(title: &str, author: &str, body_xml: &str) -> Vec<u8> {
+    use std::io::{Cursor, Write as _};
+
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default();
+
+        let core = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
+  xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <dc:title>{title}</dc:title>
+  <dc:creator>{author}</dc:creator>
+</cp:coreProperties>"#
+        );
+        let _ = zip.start_file("docProps/core.xml", opts);
+        let _ = zip.write_all(core.as_bytes());
+
+        let doc = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>{body_xml}</w:body>
+</w:document>"#
+        );
+        let _ = zip.start_file("word/document.xml", opts);
+        let _ = zip.write_all(doc.as_bytes());
+
+        let rels = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/>
+</Relationships>"#;
+        let _ = zip.start_file("word/_rels/document.xml.rels", opts);
+        let _ = zip.write_all(rels.as_bytes());
+
+        let numbering = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:abstractNum w:abstractNumId="1">
+    <w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/></w:lvl>
+  </w:abstractNum>
+  <w:abstractNum w:abstractNumId="2">
+    <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl>
+  </w:abstractNum>
+  <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+  <w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num>
+</w:numbering>"#;
+        let _ = zip.start_file("word/numbering.xml", opts);
+        let _ = zip.write_all(numbering.as_bytes());
+
+        let _ = zip.finish();
+    }
+    cursor.into_inner()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use tempfile::tempdir;
+
+    use super::*;
+
+    #[test]
+    fn extracts_headings_formatting_lists_links_and_tables() -> anyhow::Result<()> {
+        let body = r#"
+<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Project Plan</w:t></w:r></w:p>
+<w:p>
+  <w:r><w:t xml:space="preserve">Hello </w:t></w:r>
+  <w:r><w:rPr><w:b/></w:rPr><w:t>bold</w:t></w:r>
+  <w:r><w:t xml:space="preserve"> and </w:t></w:r>
+  <w:r><w:rPr><w:i/></w:rPr><w:t>italic</w:t></w:r>
+  <w:r><w:t xml:space="preserve"> see </w:t></w:r>
+  <w:hyperlink r:id="rIdLink"><w:r><w:t>docs</w:t></w:r></w:hyperlink>
+</w:p>
+<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>First bullet</w:t></w:r></w:p>
+<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:t>Step one</w:t></w:r></w:p>
+<w:tbl>
+  <w:tr><w:tc><w:p><w:r><w:t>Key</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Value</w:t></w:r></w:p></w:tc></w:tr>
+  <w:tr><w:tc><w:p><w:r><w:t>Mode</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Fast</w:t></w:r></w:p></w:tc></w:tr>
+</w:tbl>
+"#;
+        let bytes = synthetic_test_docx("Project Plan", "Ada Lovelace", body);
+        let dir = tempdir()?;
+        let path = dir.path().join("plan.docx");
+        fs::write(&path, bytes)?;
+
+        let doc = extract_docx(&path, &CancelToken::new())?;
+        assert_eq!(doc.title.as_deref(), Some("Project Plan"));
+        assert_eq!(doc.author.as_deref(), Some("Ada Lovelace"));
+        assert!(doc.markdown.contains("# Project Plan"), "{}", doc.markdown);
+        assert!(doc.markdown.contains("*Ada Lovelace*"), "{}", doc.markdown);
+        assert!(
+            doc.markdown
+                .contains("Hello **bold** and *italic* see [docs](https://example.com)"),
+            "{}",
+            doc.markdown
+        );
+        assert!(doc.markdown.contains("- First bullet"), "{}", doc.markdown);
+        assert!(doc.markdown.contains("1. Step one"), "{}", doc.markdown);
+        assert!(
+            doc.markdown
+                .contains("| Key | Value |\n| --- | --- |\n| Mode | Fast |"),
+            "{}",
+            doc.markdown
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn corrupt_docx_returns_decode_error() -> anyhow::Result<()> {
+        let dir = tempdir()?;
+        let path = dir.path().join("bad.docx");
+        fs::write(&path, b"not a zip")?;
+        let err = extract_docx(&path, &CancelToken::new()).unwrap_err();
+        assert!(matches!(err, PreviewError::Decode(_)), "{err:?}");
+        Ok(())
+    }
+}

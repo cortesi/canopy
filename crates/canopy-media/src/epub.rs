@@ -1,0 +1,1064 @@
+//! Pure-Rust EPUB preview extractor with progressive chapter streaming.
+//!
+//! Reads `META-INF/container.xml`, the OPF package metadata/manifest/spine,
+//! and spine XHTML chapters within strict ZIP bounds, emitting clean Markdown
+//! progressively as chapters parse so even long books appear immediately.
+
+use std::{collections::HashMap, fmt::Write as _, path::Path};
+
+use roxmltree::{Document, Node};
+
+use crate::{
+    CancelToken, PreviewError,
+    archive::{
+        DOCUMENT_ARCHIVE_LIMIT, TOTAL_READ_LIMIT, TRUNCATION_NOTICE, collapse_whitespace,
+        format_markdown_table, open_zip, push_bounded, read_entry_text, resolve_relative,
+    },
+};
+
+/// File extensions treated as EPUB ebooks.
+pub const EPUB_EXTENSIONS: &[&str] = &["epub"];
+
+/// Extracted EPUB preview as clean Markdown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EpubDocument {
+    /// Book title from OPF metadata, if present.
+    pub title: Option<String>,
+    /// Book author(s) from OPF metadata, if present.
+    pub author: Option<String>,
+    /// Extracted Markdown content ready for rendering.
+    pub markdown: String,
+}
+
+/// Return whether `path` has an `.epub` extension (case-insensitive).
+#[must_use]
+pub fn has_epub_extension(path: &Path) -> bool {
+    crate::has_extension(path, EPUB_EXTENSIONS)
+}
+
+/// Return whether `path` is a previewable EPUB file (matching extension,
+/// regular file, within [`DOCUMENT_ARCHIVE_LIMIT`]).
+#[must_use]
+pub fn is_previewable_epub(path: &Path) -> bool {
+    has_epub_extension(path) && crate::is_regular_within(path, Some(DOCUMENT_ARCHIVE_LIMIT))
+}
+
+/// Extract an EPUB at `path` into Markdown.
+pub fn extract_epub(path: &Path, cancel: &CancelToken) -> Result<EpubDocument, PreviewError> {
+    extract_epub_progressive(path, cancel, &mut |_| {})
+}
+
+/// Extract an EPUB at `path` progressively, invoking `on_progress` with the
+/// accumulated Markdown after the book header / opening chapter and as further
+/// chapters finish parsing.
+pub fn extract_epub_progressive(
+    path: &Path,
+    cancel: &CancelToken,
+    on_progress: &mut dyn FnMut(String),
+) -> Result<EpubDocument, PreviewError> {
+    if cancel.is_cancelled() {
+        return Err(PreviewError::Cancelled);
+    }
+    let mut archive = open_zip(path)?;
+    let mut budget = TOTAL_READ_LIMIT;
+
+    let Some(container_xml) = read_entry_text(&mut archive, "META-INF/container.xml", &mut budget)?
+    else {
+        return Err(PreviewError::Decode(
+            "EPUB archive is missing META-INF/container.xml".into(),
+        ));
+    };
+    let opf_path = parse_container_opf(&container_xml).ok_or_else(|| {
+        PreviewError::Decode("EPUB container.xml has no rootfile full-path".into())
+    })?;
+    let opf_dir = opf_path
+        .rsplit_once('/')
+        .map_or("", |(dir, _)| dir)
+        .to_owned();
+
+    let Some(opf_xml) = read_entry_text(&mut archive, &opf_path, &mut budget)? else {
+        return Err(PreviewError::Decode(format!(
+            "EPUB package file {opf_path} is missing"
+        )));
+    };
+    let opf = parse_opf(&opf_xml, &opf_dir)?;
+
+    let mut out = String::new();
+    let mut truncated = false;
+    if let Some(title) = &opf.title {
+        truncated |= !push_bounded(&mut out, &format!("# {title}\n\n"));
+    }
+    let mut meta_parts = Vec::new();
+    if let Some(author) = &opf.author {
+        meta_parts.push(author.clone());
+    }
+    if let Some(publisher) = &opf.publisher {
+        meta_parts.push(publisher.clone());
+    }
+    if let Some(date) = &opf.date {
+        meta_parts.push(date.clone());
+    }
+    if let Some(lang) = &opf.language {
+        meta_parts.push(lang.clone());
+    }
+    if !meta_parts.is_empty() && !truncated {
+        truncated |= !push_bounded(&mut out, &format!("*{}*\n\n", meta_parts.join(" · ")));
+    }
+    if let Some(desc) = &opf.description
+        && !truncated
+    {
+        let clean = collapse_whitespace(&strip_tags_fallback(desc));
+        if !clean.is_empty() {
+            truncated |= !push_bounded(&mut out, &format!("> {clean}\n\n"));
+        }
+    }
+    if !out.is_empty() && !truncated {
+        truncated |= !push_bounded(&mut out, "---\n\n");
+    }
+
+    let total_chapters = opf.spine_paths.len();
+    let mut emitted_any = false;
+    for (idx, chapter_path) in opf.spine_paths.iter().enumerate() {
+        if cancel.is_cancelled() {
+            return Err(PreviewError::Cancelled);
+        }
+        if truncated || budget == 0 {
+            truncated = true;
+            break;
+        }
+        let Some(xhtml) = read_entry_text(&mut archive, chapter_path, &mut budget)? else {
+            continue;
+        };
+        let chapter_md = xhtml_to_markdown(&xhtml);
+        let trimmed = chapter_md.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !out.is_empty() && !out.ends_with("---\n\n") {
+            truncated |= !push_bounded(&mut out, "\n\n---\n\n");
+        }
+        truncated |= !push_bounded(&mut out, trimmed);
+
+        // Stream progressively after chapter 0 and every 3 chapters on multi-
+        // chapter books so readers see content immediately.
+        let more_remaining = idx + 1 < total_chapters && !truncated;
+        if more_remaining && (!emitted_any || (idx + 1) % 3 == 0) {
+            emitted_any = true;
+            on_progress(out.clone());
+        }
+    }
+
+    if truncated {
+        out.push_str(TRUNCATION_NOTICE);
+    }
+
+    let markdown = out.trim().to_owned();
+    let markdown = if markdown.is_empty() {
+        "*(empty ebook)*".to_owned()
+    } else {
+        markdown
+    };
+
+    Ok(EpubDocument {
+        title: opf.title,
+        author: opf.author,
+        markdown,
+    })
+}
+
+struct OpfPackage {
+    title: Option<String>,
+    author: Option<String>,
+    publisher: Option<String>,
+    language: Option<String>,
+    date: Option<String>,
+    description: Option<String>,
+    spine_paths: Vec<String>,
+}
+
+fn parse_container_opf(xml: &str) -> Option<String> {
+    let doc = Document::parse(xml).ok()?;
+    doc.descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "rootfile")
+        .and_then(|n| n.attribute("full-path"))
+        .map(ToOwned::to_owned)
+}
+
+fn parse_opf(xml: &str, opf_dir: &str) -> Result<OpfPackage, PreviewError> {
+    let doc = Document::parse(xml)
+        .map_err(|error| PreviewError::Decode(format!("invalid EPUB OPF: {error}")))?;
+
+    let mut title = None;
+    let mut authors = Vec::new();
+    let mut publisher = None;
+    let mut language = None;
+    let mut date = None;
+    let mut description = None;
+
+    if let Some(meta) = doc
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "metadata")
+    {
+        for child in meta.children().filter(Node::is_element) {
+            let text = child.text().map(str::trim).filter(|s| !s.is_empty());
+            let Some(text) = text else { continue };
+            match child.tag_name().name() {
+                "title" if title.is_none() => title = Some(text.to_owned()),
+                "creator" => authors.push(text.to_owned()),
+                "publisher" if publisher.is_none() => publisher = Some(text.to_owned()),
+                "language" if language.is_none() => language = Some(text.to_owned()),
+                "date" if date.is_none() => {
+                    date = Some(text.split('T').next().unwrap_or(text).to_owned());
+                }
+                "description" if description.is_none() => description = Some(text.to_owned()),
+                _ => {}
+            }
+        }
+    }
+
+    let mut manifest: HashMap<String, String> = HashMap::new();
+    if let Some(man) = doc
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "manifest")
+    {
+        for item in man
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name() == "item")
+        {
+            if let (Some(id), Some(href)) = (item.attribute("id"), item.attribute("href")) {
+                manifest.insert(id.to_owned(), resolve_relative(opf_dir, href));
+            }
+        }
+    }
+
+    let mut spine_paths = Vec::new();
+    if let Some(spine) = doc
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "spine")
+    {
+        for itemref in spine
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name() == "itemref")
+        {
+            if let Some(idref) = itemref.attribute("idref")
+                && let Some(path) = manifest.get(idref)
+            {
+                spine_paths.push(path.clone());
+            }
+        }
+    }
+
+    let author = (!authors.is_empty()).then(|| authors.join(", "));
+    Ok(OpfPackage {
+        title,
+        author,
+        publisher,
+        language,
+        date,
+        description,
+        spine_paths,
+    })
+}
+
+/// Convert an EPUB XHTML chapter into Markdown, sanitizing common HTML
+/// entities and falling back to safe tag stripping if XML parsing fails.
+fn xhtml_to_markdown(xhtml: &str) -> String {
+    let cleaned = prepare_xhtml_for_xml(xhtml);
+    let Ok(doc) = Document::parse(&cleaned) else {
+        return strip_tags_fallback(xhtml);
+    };
+    let root = doc
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name().eq_ignore_ascii_case("body"))
+        .unwrap_or_else(|| doc.root_element());
+
+    let mut out = String::new();
+    render_html_children(root, 0, &mut out);
+    normalize_blank_lines(&out)
+}
+
+fn render_html_children(node: Node<'_, '_>, list_depth: usize, out: &mut String) {
+    for child in node.children() {
+        if child.is_text() {
+            if let Some(text) = child.text() {
+                let collapsed = collapse_whitespace(text);
+                if !collapsed.is_empty() {
+                    out.push_str(&collapsed);
+                }
+            }
+            continue;
+        }
+        if !child.is_element() {
+            continue;
+        }
+        let tag = child.tag_name().name().to_ascii_lowercase();
+        render_html_element(child, &tag, list_depth, out);
+    }
+}
+
+fn render_html_element(node: Node<'_, '_>, tag: &str, list_depth: usize, out: &mut String) {
+    match tag {
+        "head" | "script" | "style" | "svg" => {}
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+            let level = tag[1..].parse::<usize>().unwrap_or(2).clamp(1, 6);
+            let text = render_inline_html(node);
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                ensure_blank_line(out);
+                out.push_str(&"#".repeat(level));
+                out.push(' ');
+                out.push_str(trimmed);
+                out.push_str("\n\n");
+            }
+        }
+        "p" => {
+            let text = render_inline_html(node);
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                ensure_blank_line(out);
+                out.push_str(trimmed);
+                out.push_str("\n\n");
+            }
+        }
+        "blockquote" => {
+            let mut inner = String::new();
+            render_html_children(node, list_depth, &mut inner);
+            let trimmed = inner.trim();
+            if !trimmed.is_empty() {
+                ensure_blank_line(out);
+                for line in trimmed.lines() {
+                    if line.trim().is_empty() {
+                        out.push_str(">\n");
+                    } else {
+                        out.push_str("> ");
+                        out.push_str(line);
+                        out.push('\n');
+                    }
+                }
+                out.push('\n');
+            }
+        }
+        "pre" => {
+            let code = collect_raw_text(node);
+            if !code.trim().is_empty() {
+                ensure_blank_line(out);
+                out.push_str("```\n");
+                out.push_str(code.trim_end());
+                out.push_str("\n```\n\n");
+            }
+        }
+        "hr" => {
+            ensure_blank_line(out);
+            out.push_str("---\n\n");
+        }
+        "ul" | "ol" => render_html_list(node, tag == "ol", list_depth, out),
+        "table" => {
+            let table = render_html_table(node);
+            if !table.is_empty() {
+                ensure_blank_line(out);
+                out.push_str(&table);
+                out.push('\n');
+            }
+        }
+        "br" => out.push('\n'),
+        "img" => {
+            if let Some(alt) = node
+                .attribute("alt")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let _ = write!(out, "*[image: {alt}]*");
+            }
+        }
+        _ => render_html_container(node, list_depth, out),
+    }
+}
+
+fn render_html_list(node: Node<'_, '_>, ordered: bool, list_depth: usize, out: &mut String) {
+    if list_depth == 0 {
+        ensure_blank_line(out);
+    } else if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    let indent = "  ".repeat(list_depth);
+    let mut index = 0usize;
+    for item in node
+        .children()
+        .filter(|n| n.is_element() && n.tag_name().name().eq_ignore_ascii_case("li"))
+    {
+        index += 1;
+        let marker = if ordered {
+            format!("{index}.")
+        } else {
+            "-".to_owned()
+        };
+        let mut item_text = String::new();
+        for sub in item.children() {
+            if sub.is_element() {
+                let sub_tag = sub.tag_name().name().to_ascii_lowercase();
+                if matches!(sub_tag.as_str(), "ul" | "ol") {
+                    render_html_list(sub, sub_tag == "ol", list_depth + 1, &mut item_text);
+                } else if matches!(sub_tag.as_str(), "p" | "div") {
+                    let para = render_inline_html(sub);
+                    let trimmed_para = para.trim();
+                    if !trimmed_para.is_empty() {
+                        if !item_text.is_empty() && !item_text.ends_with([' ', '\n']) {
+                            item_text.push(' ');
+                        }
+                        item_text.push_str(trimmed_para);
+                    }
+                } else {
+                    render_inline_node(sub, &mut item_text);
+                }
+            } else {
+                render_inline_node(sub, &mut item_text);
+            }
+        }
+        let trimmed = item_text.trim();
+        if !trimmed.is_empty() {
+            let _ = writeln!(out, "{indent}{marker} {trimmed}");
+        }
+    }
+    if list_depth == 0 {
+        out.push('\n');
+    }
+}
+
+fn render_html_container(node: Node<'_, '_>, list_depth: usize, out: &mut String) {
+    // Container elements (`div`, `section`, `article`, `main`, etc.) may
+    // contain either block children or inline text.
+    let has_block_child = node.children().any(|c| {
+        c.is_element()
+            && matches!(
+                c.tag_name().name().to_ascii_lowercase().as_str(),
+                "p" | "div"
+                    | "section"
+                    | "article"
+                    | "h1"
+                    | "h2"
+                    | "h3"
+                    | "h4"
+                    | "h5"
+                    | "h6"
+                    | "ul"
+                    | "ol"
+                    | "table"
+                    | "blockquote"
+                    | "pre"
+                    | "hr"
+            )
+    });
+    if has_block_child {
+        render_html_children(node, list_depth, out);
+    } else {
+        let text = render_inline_html(node);
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            ensure_blank_line(out);
+            out.push_str(trimmed);
+            out.push_str("\n\n");
+        }
+    }
+}
+
+fn render_inline_html(node: Node<'_, '_>) -> String {
+    let mut out = String::new();
+    for child in node.children() {
+        render_inline_node(child, &mut out);
+    }
+    out
+}
+
+fn render_inline_node(node: Node<'_, '_>, out: &mut String) {
+    if node.is_text() {
+        if let Some(text) = node.text() {
+            let mut prev_ws = out.chars().last().is_none_or(char::is_whitespace);
+            for ch in text.chars() {
+                if ch.is_whitespace() {
+                    if !prev_ws {
+                        out.push(' ');
+                        prev_ws = true;
+                    }
+                } else {
+                    out.push(ch);
+                    prev_ws = false;
+                }
+            }
+        }
+        return;
+    }
+    if !node.is_element() {
+        return;
+    }
+    let tag = node.tag_name().name().to_ascii_lowercase();
+    match tag.as_str() {
+        "script" | "style" | "svg" => {}
+        "br" => out.push('\n'),
+        "strong" | "b" => wrap_inline(node, "**", out),
+        "em" | "i" => wrap_inline(node, "*", out),
+        "del" | "s" => wrap_inline(node, "~~", out),
+        "code" => {
+            let text = collect_raw_text(node);
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                if trimmed.contains('`') {
+                    out.push_str(trimmed);
+                } else {
+                    out.push('`');
+                    out.push_str(trimmed);
+                    out.push('`');
+                }
+            }
+        }
+        "a" => {
+            let text = render_inline_html(node);
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                let external = node
+                    .attribute("href")
+                    .filter(|h| h.starts_with("http://") || h.starts_with("https://"));
+                match external {
+                    Some(url) => {
+                        let _ = write!(out, "[{trimmed}]({url})");
+                    }
+                    None => out.push_str(&text),
+                }
+            }
+        }
+        "img" => {
+            if let Some(alt) = node
+                .attribute("alt")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let _ = write!(out, "*[image: {alt}]*");
+            }
+        }
+        _ => {
+            for child in node.children() {
+                render_inline_node(child, out);
+            }
+        }
+    }
+}
+
+fn wrap_inline(node: Node<'_, '_>, marker: &str, out: &mut String) {
+    let inner = render_inline_html(node);
+    let trimmed = inner.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if inner.starts_with(char::is_whitespace) && !out.ends_with(char::is_whitespace) {
+        out.push(' ');
+    }
+    out.push_str(marker);
+    out.push_str(trimmed);
+    out.push_str(marker);
+    if inner.ends_with(char::is_whitespace) {
+        out.push(' ');
+    }
+}
+
+fn render_html_table(table: Node<'_, '_>) -> String {
+    let mut rows = Vec::new();
+    for tr in table
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name().eq_ignore_ascii_case("tr"))
+    {
+        let mut cells = Vec::new();
+        for cell in tr.children().filter(|n| {
+            n.is_element()
+                && matches!(
+                    n.tag_name().name().to_ascii_lowercase().as_str(),
+                    "th" | "td"
+                )
+        }) {
+            cells.push(render_inline_html(cell).trim().to_owned());
+        }
+        if !cells.is_empty() {
+            rows.push(cells);
+        }
+    }
+    format_markdown_table(&rows)
+}
+
+fn collect_raw_text(node: Node<'_, '_>) -> String {
+    let mut out = String::new();
+    for desc in node.descendants() {
+        if desc.is_text()
+            && let Some(text) = desc.text()
+        {
+            out.push_str(text);
+        }
+    }
+    out
+}
+
+fn ensure_blank_line(out: &mut String) {
+    if out.is_empty() || out.ends_with("\n\n") {
+        return;
+    }
+    if out.ends_with('\n') {
+        out.push('\n');
+    } else {
+        out.push_str("\n\n");
+    }
+}
+
+fn normalize_blank_lines(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut blank_run = 0usize;
+    for line in text.lines() {
+        let trimmed = line.trim_end();
+        if trimmed.is_empty() {
+            blank_run += 1;
+            if blank_run <= 1 && !out.is_empty() {
+                out.push('\n');
+            }
+        } else {
+            blank_run = 0;
+            out.push_str(trimmed);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Strip `<!DOCTYPE ...>` declarations and normalize HTML named entities in a
+/// single pass so `roxmltree` parses EPUB2/EPUB3 XHTML chapters without
+/// failing on HTML entities.
+fn prepare_xhtml_for_xml(xhtml: &str) -> String {
+    let stripped = strip_doctype(xhtml);
+    normalize_entities(&stripped, true)
+}
+
+/// Normalize `&entity;` references in a single pass. When `for_xml` is true,
+/// the five built-in XML entities and numeric character references pass through
+/// untouched while unknown named entities are escaped (`&amp;name;`) so XML
+/// parsing succeeds; when `for_xml` is false (fallback plain-text mode), XML
+/// built-ins and numeric references are also decoded to characters.
+fn normalize_entities(input: &str, for_xml: bool) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp + 1..];
+        let end = after.find(';').filter(|&idx| idx > 0 && idx <= 16);
+        let Some(semi) = end else {
+            out.push_str(if for_xml { "&amp;" } else { "&" });
+            rest = after;
+            continue;
+        };
+        let token = &after[..semi];
+        if !token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'#')
+        {
+            out.push_str(if for_xml { "&amp;" } else { "&" });
+            rest = after;
+            continue;
+        }
+        if let Some(num) = token.strip_prefix('#') {
+            if for_xml {
+                out.push('&');
+                out.push_str(token);
+                out.push(';');
+            } else if let Some(ch) = decode_numeric_entity(num) {
+                out.push(ch);
+            }
+            rest = &after[semi + 1..];
+            continue;
+        }
+        if let Some(builtin) = xml_builtin_entity(token) {
+            if for_xml {
+                out.push('&');
+                out.push_str(token);
+                out.push(';');
+            } else {
+                out.push(builtin);
+            }
+            rest = &after[semi + 1..];
+            continue;
+        }
+        if let Some(decoded) = html_named_entity(token) {
+            out.push_str(decoded);
+        } else if for_xml {
+            out.push_str("&amp;");
+            out.push_str(token);
+            out.push(';');
+        } else {
+            out.push('&');
+            out.push_str(token);
+            out.push(';');
+        }
+        rest = &after[semi + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn xml_builtin_entity(name: &str) -> Option<char> {
+    match name {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        _ => None,
+    }
+}
+
+fn decode_numeric_entity(num: &str) -> Option<char> {
+    let code = if let Some(hex) = num.strip_prefix('x').or_else(|| num.strip_prefix('X')) {
+        u32::from_str_radix(hex, 16).ok()?
+    } else {
+        num.parse::<u32>().ok()?
+    };
+    char::from_u32(code)
+}
+
+fn html_named_entity(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "nbsp" => "\u{00A0}",
+        "ensp" => "\u{2002}",
+        "emsp" => "\u{2003}",
+        "thinsp" => "\u{2009}",
+        "shy" => "",
+        "mdash" => "—",
+        "ndash" => "–",
+        "hellip" => "…",
+        "rsquo" => "’",
+        "lsquo" => "‘",
+        "rdquo" => "”",
+        "ldquo" => "“",
+        "sbquo" => "‚",
+        "bdquo" => "„",
+        "laquo" => "«",
+        "raquo" => "»",
+        "lsaquo" => "‹",
+        "rsaquo" => "›",
+        "copy" => "©",
+        "reg" => "®",
+        "trade" => "™",
+        "times" => "×",
+        "divide" => "÷",
+        "minus" => "−",
+        "plusmn" => "±",
+        "deg" => "°",
+        "middot" => "·",
+        "bull" => "•",
+        "sect" => "§",
+        "para" => "¶",
+        "dagger" => "†",
+        "Dagger" => "‡",
+        "permil" => "‰",
+        "euro" => "€",
+        "pound" => "£",
+        "yen" => "¥",
+        "cent" => "¢",
+        "frac14" => "¼",
+        "frac12" => "½",
+        "frac34" => "¾",
+        "eacute" => "é",
+        "Eacute" => "É",
+        "egrave" => "è",
+        "Egrave" => "È",
+        "ecirc" => "ê",
+        "euml" => "ë",
+        "aacute" => "á",
+        "Aacute" => "Á",
+        "agrave" => "à",
+        "Agrave" => "À",
+        "acirc" => "â",
+        "auml" => "ä",
+        "Auml" => "Ä",
+        "aring" => "å",
+        "aelig" => "æ",
+        "AElig" => "Æ",
+        "ccedil" => "ç",
+        "Ccedil" => "Ç",
+        "iacute" => "í",
+        "igrave" => "ì",
+        "icirc" => "î",
+        "iuml" => "ï",
+        "ntilde" => "ñ",
+        "Ntilde" => "Ñ",
+        "oacute" => "ó",
+        "ograve" => "ò",
+        "ocirc" => "ô",
+        "ouml" => "ö",
+        "Ouml" => "Ö",
+        "oelig" => "œ",
+        "OElig" => "Œ",
+        "uacute" => "ú",
+        "ugrave" => "ù",
+        "ucirc" => "û",
+        "uuml" => "ü",
+        "Uuml" => "Ü",
+        "szlig" => "ß",
+        _ => return None,
+    })
+}
+
+fn strip_doctype(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let needle = b"<!doctype";
+    let Some(start) = bytes
+        .windows(needle.len())
+        .position(|w| w.eq_ignore_ascii_case(needle))
+    else {
+        return input.to_owned();
+    };
+    let rest = &input[start..];
+    let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    for (i, byte) in rest.bytes().enumerate() {
+        if let Some(q) = quote {
+            if byte == q {
+                quote = None;
+            }
+            continue;
+        }
+        match byte {
+            b'"' | b'\'' => quote = Some(byte),
+            b'<' => depth += 1,
+            b'>' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    let mut out = String::with_capacity(input.len());
+                    out.push_str(&input[..start]);
+                    out.push_str(&rest[i + 1..]);
+                    return out;
+                }
+            }
+            _ => {}
+        }
+    }
+    input.to_owned()
+}
+
+/// Last-resort plain text extractor for malformed HTML chapters that fail XML
+/// parsing. Skips `<head>`, `<style>`, and `<script>` blocks and decodes
+/// HTML/XML entities.
+fn strip_tags_fallback(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    let mut skip_until: Option<&'static str> = None;
+    while !rest.is_empty() {
+        if let Some(close) = skip_until {
+            let close_bytes = close.as_bytes();
+            if let Some(pos) = rest
+                .as_bytes()
+                .windows(close_bytes.len())
+                .position(|w| w.eq_ignore_ascii_case(close_bytes))
+            {
+                rest = &rest[pos + close.len()..];
+                skip_until = None;
+            } else {
+                break;
+            }
+            continue;
+        }
+        let Some(lt) = rest.find('<') else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..lt]);
+        let after_lt = &rest[lt + 1..];
+        let Some(gt) = after_lt.find('>') else {
+            break;
+        };
+        let tag_header = after_lt[..gt].trim_start();
+        let tag_name = tag_header
+            .split(|c: char| c.is_ascii_whitespace() || c == '/')
+            .next()
+            .unwrap_or("");
+        if tag_name.eq_ignore_ascii_case("head") {
+            skip_until = Some("</head>");
+        } else if tag_name.eq_ignore_ascii_case("style") {
+            skip_until = Some("</style>");
+        } else if tag_name.eq_ignore_ascii_case("script") {
+            skip_until = Some("</script>");
+        } else {
+            out.push(' ');
+        }
+        rest = &after_lt[gt + 1..];
+    }
+    collapse_whitespace(&normalize_entities(&out, false))
+}
+
+/// Build a valid minimal multi-chapter EPUB file in memory for tests.
+#[cfg(any(test, feature = "testing"))]
+#[must_use]
+pub fn synthetic_test_epub(title: &str, author: &str, chapters: &[(&str, &str)]) -> Vec<u8> {
+    use std::{
+        fmt::Write as _,
+        io::{Cursor, Write as _},
+    };
+
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default();
+
+        let _ = zip.start_file("mimetype", opts);
+        let _ = zip.write_all(b"application/epub+zip");
+
+        let container = r#"<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>"#;
+        let _ = zip.start_file("META-INF/container.xml", opts);
+        let _ = zip.write_all(container.as_bytes());
+
+        let mut manifest = String::new();
+        let mut spine = String::new();
+        for (i, (heading, body)) in chapters.iter().enumerate() {
+            let id = format!("ch{i}");
+            let href = format!("ch{i}.xhtml");
+            let _ = writeln!(
+                manifest,
+                r#"    <item id="{id}" href="{href}" media-type="application/xhtml+xml"/>"#
+            );
+            let _ = writeln!(spine, r#"    <itemref idref="{id}"/>"#);
+
+            let xhtml = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <head><title>{heading}</title></head>
+  <body>
+    <h2>{heading}</h2>
+    {body}
+  </body>
+</html>"#
+            );
+            let _ = zip.start_file(format!("OEBPS/{href}"), opts);
+            let _ = zip.write_all(xhtml.as_bytes());
+        }
+
+        let opf = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>{title}</dc:title>
+    <dc:creator>{author}</dc:creator>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+{manifest}  </manifest>
+  <spine>
+{spine}  </spine>
+</package>"#
+        );
+        let _ = zip.start_file("OEBPS/content.opf", opts);
+        let _ = zip.write_all(opf.as_bytes());
+
+        let _ = zip.finish();
+    }
+    cursor.into_inner()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use tempfile::tempdir;
+
+    use super::*;
+
+    #[test]
+    fn extracts_epub_metadata_and_streams_chapters_progressively() -> anyhow::Result<()> {
+        let chapters = [
+            (
+                "Chapter One",
+                "<p>It was a <em>bright</em> day&mdash;truly <strong>great</strong>.</p><ul><li>One</li><li>Two</li></ul>",
+            ),
+            (
+                "Chapter Two",
+                "<blockquote><p>A wise quote.</p></blockquote><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>",
+            ),
+            ("Chapter Three", "<p>The ending.</p>"),
+        ];
+        let bytes = synthetic_test_epub("Sample Book", "Grace Hopper", &chapters);
+        let dir = tempdir()?;
+        let path = dir.path().join("book.epub");
+        fs::write(&path, bytes)?;
+
+        let mut progress = Vec::new();
+        let doc = extract_epub_progressive(&path, &CancelToken::new(), &mut |partial| {
+            progress.push(partial);
+        })?;
+
+        assert_eq!(doc.title.as_deref(), Some("Sample Book"));
+        assert_eq!(doc.author.as_deref(), Some("Grace Hopper"));
+        assert!(
+            !progress.is_empty(),
+            "multi-chapter EPUB emits progressive updates"
+        );
+        assert!(progress[0].contains("## Chapter One"), "{}", progress[0]);
+        assert!(
+            !progress[0].contains("## Chapter Three"),
+            "first progressive update arrives before last chapter"
+        );
+        assert!(doc.markdown.contains("# Sample Book"), "{}", doc.markdown);
+        assert!(
+            doc.markdown.contains("*Grace Hopper · en*"),
+            "{}",
+            doc.markdown
+        );
+        assert!(
+            doc.markdown
+                .contains("It was a *bright* day—truly **great**."),
+            "{}",
+            doc.markdown
+        );
+        assert!(doc.markdown.contains("- One\n- Two"), "{}", doc.markdown);
+        assert!(doc.markdown.contains("> A wise quote."), "{}", doc.markdown);
+        assert!(
+            doc.markdown.contains("| A | B |\n| --- | --- |\n| 1 | 2 |"),
+            "{}",
+            doc.markdown
+        );
+        assert!(
+            doc.markdown.contains("## Chapter Three"),
+            "{}",
+            doc.markdown
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn corrupt_epub_returns_decode_error() -> anyhow::Result<()> {
+        let dir = tempdir()?;
+        let path = dir.path().join("bad.epub");
+        fs::write(&path, b"not an epub")?;
+        let err = extract_epub(&path, &CancelToken::new()).unwrap_err();
+        assert!(matches!(err, PreviewError::Decode(_)), "{err:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn handles_html_entities_unknown_entities_list_paragraphs_and_malformed_fallback() {
+        let xhtml = r#"<!DocType html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://example.com/a>b">
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <body>
+    <h1>Caf&eacute; &amp; &unknownent; &euro;10</h1>
+    <ul><li><p>First para.</p><p>Second para.</p></li></ul>
+  </body>
+</html>"#;
+        let md = xhtml_to_markdown(xhtml);
+        assert!(md.contains("# Café & &unknownent; €10"), "{md}");
+        assert!(md.contains("- First para. Second para."), "{md}");
+
+        let broken = "<head><title>Hidden</title><style>body { color: red; }</style></head><body><p>Unclosed &rsquo;quote&#8230;";
+        let fallback = xhtml_to_markdown(broken);
+        assert!(!fallback.contains("Hidden"), "{fallback}");
+        assert!(!fallback.contains("color: red"), "{fallback}");
+        assert!(fallback.contains("Unclosed ’quote…"), "{fallback}");
+    }
+}

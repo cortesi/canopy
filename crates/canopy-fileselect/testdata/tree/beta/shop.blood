@@ -1,0 +1,15 @@
+namespace demo.shop
+
+/// A line of a cart.
+@derive(Copy, Eq)
+pub struct Line {
+    price: u64
+    count: u64 = 1
+}
+
+/// What a line comes to.
+pub fn total(line: Line) -> str {
+    let sum = line.price * line.count
+    if line.count == 0 { return "nothing" }
+    "${line.count} for $sum"
+}

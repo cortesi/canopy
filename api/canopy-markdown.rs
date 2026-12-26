@@ -4,7 +4,7 @@
 // Publish: crates.io
 // Declared features: default, syntax, testing
 // Workspace dependencies: canopy, canopy-widgets, canopy-xmark
-// Workspace dependents: gyms, reader
+// Workspace dependents: canopy-fileselect, gyms, reader
 
 //! Interactive Markdown reading and exact source viewing for Canopy.
 //!

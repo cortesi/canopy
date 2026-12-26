@@ -3,7 +3,7 @@
 // Package: canopy-options
 // Publish: crates.io
 // Workspace dependencies: canopy, canopy-options-derive, canopy-widgets
-// Workspace dependents: canopy-options-derive (dev), todo
+// Workspace dependents: canopy-fileselect, canopy-options-derive (dev), todo
 
 //! Declared options for Canopy applications.
 //!

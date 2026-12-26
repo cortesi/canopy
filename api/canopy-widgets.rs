@@ -4,7 +4,7 @@
 // Publish: crates.io
 // Declared features: default, devtools, graphics, syntax, terminal-widget
 // Workspace dependencies: canopy, canopy-mosaic, canopy-xmark (optional)
-// Workspace dependents: canopy-markdown, canopy-options, gyms, hello, reader, todo
+// Workspace dependents: canopy-fileselect, canopy-markdown, canopy-options, gyms, hello, reader, todo
 
 //! Built-in widgets for canopy applications.
 //!
