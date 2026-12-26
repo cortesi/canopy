@@ -922,7 +922,7 @@ fn an_early_mouse_binding_respects_modal_admission_and_wheel_fallback() -> Resul
         reset_state();
         c.mouse(None, scroll)?;
         assert!(
-            !get_state().path.contains(&"r.c_root()".to_string()),
+            !get_state().path.iter().any(|item| item == "r.c_root()"),
             "a binding outside the route never runs"
         );
 
@@ -940,7 +940,7 @@ fn an_early_mouse_binding_respects_modal_admission_and_wheel_fallback() -> Resul
         reset_state();
         c.mouse(None, make_mouse_event(&c.core, tree.a_a))?;
         assert!(
-            !get_state().path.contains(&"r.c_root()".to_string()),
+            !get_state().path.iter().any(|item| item == "r.c_root()"),
             "a framework group blocks an early application binding"
         );
         c.core.input_map.set_modal_bindings(None);
@@ -2084,13 +2084,13 @@ fn focus_path() -> Result<()> {
     run_ttree(|c, _, _tree| {
         assert_eq!(c.core.focus_path(c.core.root), Path::empty());
         c.core.focus_next(c.core.root)?;
-        assert_eq!(c.core.focus_path(c.core.root), Path::new(&["r"]));
+        assert_eq!(c.core.focus_path(c.core.root), Path::new(["r"]));
         c.core.focus_next(c.core.root)?;
-        assert_eq!(c.core.focus_path(c.core.root), Path::new(&["r", "ba"]));
+        assert_eq!(c.core.focus_path(c.core.root), Path::new(["r", "ba"]));
         c.core.focus_next(c.core.root)?;
         assert_eq!(
             c.core.focus_path(c.core.root),
-            Path::new(&["r", "ba", "ba_la"])
+            Path::new(["r", "ba", "ba_la"])
         );
         Ok(())
     })?;
@@ -2188,19 +2188,19 @@ fn tfoci() -> Result<()> {
         assert!(!on_focus_path(&c.core, tree.b));
         assert_eq!(
             c.core.focus_path(c.core.root),
-            Path::new(&["r", "ba", "ba_la"])
+            Path::new(["r", "ba", "ba_la"])
         );
 
         c.core.set_focus(tree.a)?;
-        assert_eq!(c.core.focus_path(c.core.root), Path::new(&["r", "ba"]));
+        assert_eq!(c.core.focus_path(c.core.root), Path::new(["r", "ba"]));
 
         c.core.set_focus(tree.root)?;
-        assert_eq!(c.core.focus_path(c.core.root), Path::new(&["r"]));
+        assert_eq!(c.core.focus_path(c.core.root), Path::new(["r"]));
 
         c.core.set_focus(tree.b_a)?;
         assert_eq!(
             c.core.focus_path(c.core.root),
-            Path::new(&["r", "bb", "bb_la"])
+            Path::new(["r", "bb", "bb_la"])
         );
         Ok(())
     })?;
