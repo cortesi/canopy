@@ -602,6 +602,7 @@ dependencies = [
  "proptest",
  "resvg",
  "ropey",
+ "rustix",
  "serde_json",
  "syntect",
  "tempfile",
