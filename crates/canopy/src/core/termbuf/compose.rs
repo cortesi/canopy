@@ -224,6 +224,7 @@ impl Winner {
             self.gutter = Some(claim.slot);
         }
         if claim.rank() >= self.ink.rank() {
+            self.target = claim.slot;
             self.ink = claim;
         }
     }

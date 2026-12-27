@@ -1491,3 +1491,457 @@ fn border_scroll_moves_predictions_and_bounds_repairs() -> Result<()> {
     assert_eq!(grid.shifts, 2);
     Ok(())
 }
+
+/// Physical geometry, independent of any particular stock widget.
+mod outlines {
+    use std::time::{Duration, Instant};
+
+    use itty_protocol::{Color as Ink, Outside, Placement};
+
+    use super::*;
+    use crate::{
+        core::id::NodeArena,
+        render::{EdgeStroke, Outline, Pattern, Render, Side},
+        style::{
+            Animation, GradientSpec, GradientStop, MotionClocks, Paint, StyleManager, StyleMap,
+        },
+    };
+
+    const BASIC: EdgeStroke<'static> = EdgeStroke {
+        style: "line",
+        width: 24,
+        pattern: Pattern::Solid,
+        priority: 0,
+        gutter: false,
+    };
+    const FOCUS: EdgeStroke<'static> = EdgeStroke {
+        style: "focus",
+        width: 48,
+        priority: 8,
+        ..BASIC
+    };
+
+    fn paint(buf: &mut TermBuf, body: impl FnOnce(&mut Render<'_>)) {
+        let mut styles = StyleMap::new();
+        styles
+            .rules()
+            .fg("line", Color::Blue)
+            .fg("focus", Color::Yellow)
+            .apply();
+        let clip = buf.rect();
+        body(&mut Render::new(
+            &styles,
+            &mut StyleManager::new(),
+            buf,
+            clip,
+            Point::ZERO,
+        ));
+    }
+
+    fn sides(r: &mut Render<'_>, outline: Outline, rect: Rect, ink: EdgeStroke<'_>, gutter: bool) {
+        for side in [Side::Top, Side::Bottom] {
+            r.edge(outline, side, rect.tl.x..rect.right(), ink);
+        }
+        r.edge(outline, Side::Left, rect.tl.y..rect.bottom(), ink);
+        r.edge(
+            outline,
+            Side::Right,
+            rect.tl.y..rect.bottom(),
+            EdgeStroke { gutter, ..ink },
+        );
+    }
+
+    fn draw(r: &mut Render<'_>, rect: Rect, ink: EdgeStroke<'_>, gutter: bool) -> Outline {
+        let outline = r.outline(rect, [Some(96); 4]);
+        sides(r, outline, rect, ink, gutter);
+        outline
+    }
+
+    fn panes(order: [u32; 3], focus: u32, gutter: bool) -> TermBuf {
+        let mut buf = buf_from_rows(&["........."; 4]);
+        paint(&mut buf, |r| {
+            for i in order {
+                let rect = Rect::new(i * 3, 0, 3, 4);
+                draw(r, rect, if focus == i { FOCUS } else { BASIC }, gutter);
+            }
+        });
+        buf.compose_borders(|_, _| false);
+        buf
+    }
+
+    #[test]
+    fn border_dividers_hold_position_and_preserve_each_focused_arm() {
+        for gutter in [false, true] {
+            for focus in 0..3 {
+                let buf = panes([0, 1, 2], focus, gutter);
+                assert_eq!(buf, panes([2, 1, 0], focus, gutter));
+                assert_eq!(
+                    buf.screen_text(),
+                    ".........\n.........\n.........\n........."
+                );
+                for divider in [3, 6] {
+                    let (owner, segment, other) = if gutter {
+                        (divider - 1, 2, divider)
+                    } else {
+                        (divider, 6, divider - 1)
+                    };
+                    let focused = [divider / 3 - 1, divider / 3].contains(&focus);
+                    for y in 0..4 {
+                        let set = &buf.borders[&(y * 9 + owner as usize)];
+                        let stroke = set.segments[segment].unwrap();
+                        assert_eq!(stroke.width, if focused { 48 } else { 24 });
+                        assert_eq!(
+                            stroke.color,
+                            if focused {
+                                Ink::Palette(11)
+                            } else {
+                                Ink::Palette(12)
+                            }
+                        );
+                        assert_eq!(stroke.placement, Placement::Inside);
+                        assert_eq!(set.joints, 0);
+                        assert!(
+                            buf.borders
+                                .get(&(y * 9 + other as usize))
+                                .is_none_or(|set| set.segments[8 - segment].is_none())
+                        );
+                    }
+                }
+                for x in 0..9 {
+                    let top = buf.borders[&x].segments[0].unwrap();
+                    assert_eq!(top.width, if x / 3 == focus as usize { 48 } else { 24 });
+                }
+                assert_eq!(buf.borders[&0].joints, 1);
+                assert_eq!(buf.borders[&35].joints, 4);
+            }
+        }
+    }
+
+    #[test]
+    fn border_free_components_are_centered_and_four_way_branches_are_square() {
+        let mut buf = buf_from_rows(&[".........."; 10]);
+        paint(&mut buf, |r| {
+            for (x, y) in [(1, 1), (5, 1), (1, 5), (5, 5)] {
+                draw(
+                    r,
+                    Rect::new(x, y, 4, 4),
+                    if x == 1 && y == 1 { FOCUS } else { BASIC },
+                    false,
+                );
+            }
+        });
+        buf.compose_borders(|_, _| false);
+        for index in [44, 45, 54, 55] {
+            assert!(buf.borders.get(&index).is_none_or(|set| set.joints == 0));
+        }
+        let win = buf.borders[&44];
+        assert_eq!(win.segments[3].unwrap().width, 48);
+        assert_eq!(win.segments[5].unwrap().width, 48);
+        let other = buf.borders[&55];
+        assert_eq!(other.segments[0].unwrap().width, 24);
+        assert_eq!(other.segments[6].unwrap().width, 24);
+        assert!(
+            buf.borders
+                .values()
+                .flat_map(|set| set.segments.iter().flatten())
+                .all(|stroke| stroke.placement == Placement::Centered)
+        );
+    }
+
+    #[test]
+    fn border_clip_never_invents_an_edge_and_scopes_translate_samples() {
+        let mut buf = buf_from_rows(&["........"; 6]);
+        let styles = StyleMap::new();
+        let mut manager = StyleManager::new();
+        let mut r = Render::new(
+            &styles,
+            &mut manager,
+            &mut buf,
+            Rect::new(5, 4, 6, 4),
+            Point::new(1, 1),
+        );
+        r.with_origin(Point::new(2, 1), |r| {
+            draw(r, Rect::new(1, 2, 5, 4), BASIC, false);
+            draw(r, Rect::new(u32::MAX - 1, u32::MAX - 1, 4, 4), BASIC, false);
+        });
+        buf.compose_borders(|_, _| false);
+        // The left and top were cut off. Original bottom right is at (3,3).
+        assert_eq!(buf.borders.len(), 5);
+        assert_eq!(buf.borders[&27].joints, 4);
+        assert!(
+            buf.borders
+                .values()
+                .all(|set| set.segments[0].is_none() && set.segments[6].is_none())
+        );
+        assert!(buf.borders.values().all(|set| {
+            set.segments
+                .iter()
+                .flatten()
+                .all(|stroke| stroke.placement == Placement::Centered)
+        }));
+    }
+
+    #[test]
+    fn border_opaque_modal_masks_both_sides_but_keeps_a_transparent_gap() -> Result<()> {
+        let mut arena = NodeArena::new();
+        let pane = arena.insert(());
+        let child = arena.insert(());
+        let overlay = arena.insert(());
+        let mut buf = buf_from_rows(&["........"; 6]);
+        buf.begin_node(pane, false);
+        paint(&mut buf, |r| {
+            draw(r, Rect::new(0, 0, 4, 6), FOCUS, false);
+            draw(r, Rect::new(4, 0, 4, 6), BASIC, false);
+        });
+        buf.begin_node(child, false);
+        buf.fill(&def_style(), Rect::new(0, 0, 8, 6), 'c')?;
+        buf.begin_node(overlay, true);
+        buf.fill(&def_style(), Rect::new(4, 1, 3, 1), ' ')?;
+        buf.fill(&def_style(), Rect::new(3, 3, 3, 1), ' ')?;
+        buf.compose_borders(|a, b| a == pane && b == child);
+        assert!(buf.borders.contains_key(&4));
+        for y in [1, 3] {
+            assert!(!buf.borders.contains_key(&(8 * y + 3)));
+            assert!(!buf.borders.contains_key(&(8 * y + 4)));
+        }
+        // The isolated segment no longer connects to the viewport rim.
+        let exposed = buf.borders[&19].segments[2].unwrap();
+        assert_eq!(exposed.width, 48);
+        assert_eq!(exposed.placement, Placement::Centered);
+        Ok(())
+    }
+
+    #[test]
+    fn border_half_priority_controls_neither_move_nor_round_the_neighbor() {
+        let mut buf = buf_from_rows(&["........"; 5]);
+        paint(&mut buf, |r| {
+            let left = draw(r, Rect::new(0, 0, 4, 5), BASIC, true);
+            draw(r, Rect::new(4, 0, 4, 5), FOCUS, false);
+            r.edge_half(
+                left,
+                Side::Right,
+                2,
+                true,
+                EdgeStroke {
+                    width: 64,
+                    priority: 13,
+                    ..BASIC
+                },
+            );
+            r.edge_half(
+                left,
+                Side::Right,
+                2,
+                true,
+                EdgeStroke {
+                    width: 40,
+                    priority: 12,
+                    ..FOCUS
+                },
+            );
+            r.mask_edge_half(left, Side::Right, 3, true);
+        });
+        buf.compose_borders(|_, _| false);
+        let set = buf.borders[&19];
+        assert_eq!(set.segments[2].unwrap().width, 48);
+        assert_eq!(set.segments[3].unwrap().width, 64);
+        assert!(buf.borders[&27].segments[3].is_none());
+        assert!(!buf.borders.contains_key(&28));
+    }
+
+    #[test]
+    fn border_cutouts_keep_four_backgrounds_and_motion_over_a_wide_continuation() -> Result<()> {
+        let mut buf = buf_from_rows(&["......."; 5]);
+        let rect = Rect::new(2, 1, 4, 3);
+        let ground = |bg| ResolvedStyle::new(Color::White, bg, AttrSet::default());
+        buf.put_grapheme(Point::new(1, 1), "界", ground(Color::Red))?;
+        let tick = Duration::from_millis(100);
+        buf.set_motion(Rect::new(1, 1, 2, 1), |point| MotionStyle::Paint {
+            fg: Paint::Solid(Color::White),
+            bg: Paint::animated(Animation::blink(Color::Red, Color::Blue, tick, tick)),
+            attrs: AttrSet::default(),
+            rect,
+            point,
+            coverage: None,
+        });
+        buf.put(Point::new(5, 1), 'a', ground(Color::AnsiValue(71)))?;
+        buf.put(
+            Point::new(5, 3),
+            'b',
+            ground(Color::Rgb {
+                r: 32,
+                g: 48,
+                b: 64,
+            }),
+        )?;
+        buf.put(Point::new(2, 3), 'c', ground(Color::Magenta))?;
+        paint(&mut buf, |r| {
+            let outline = r.outline(rect, [Some(96); 4]);
+            r.fill("", rect, ' ').unwrap();
+            sides(r, outline, rect, FOCUS, false);
+        });
+        buf.compose_borders(|_, _| false);
+        assert_eq!(buf.borders[&9].outside, Some(Outside::Palette(9)));
+        assert_eq!(buf.borders[&12].outside, Some(Outside::Palette(71)));
+        assert_eq!(buf.borders[&26].outside, Some(Outside::Rgb(32, 48, 64)));
+        assert_eq!(buf.borders[&23].outside, Some(Outside::Palette(13)));
+        assert!(buf.motion.is_empty() && buf.has_motion());
+        let start = MotionClocks::at(Instant::now());
+        let later = MotionClocks {
+            now: start.now + tick,
+            ..start
+        };
+        let mut emitted = buf.clone();
+        emitted.apply_motion(&start);
+        assert_eq!(buf.next_motion_change(&start, tick), Some(later.now));
+        assert!(buf.motion_differs(&emitted, &later));
+        let mut grid = BorderReceiver::new(&buf);
+        emitted.emit(&mut grid)?;
+        grid.clear_log();
+        buf.apply_motion(&later);
+        assert!(!buf.motion_differs(&buf, &later));
+        assert_eq!(buf.borders[&9].outside, Some(Outside::Palette(12)));
+        buf.emit_diff(&emitted, &mut grid)?;
+        grid.verify(&buf)?;
+        assert!(grid.text_runs.is_empty());
+        assert_eq!(grid.commands.len(), 1);
+        assert_eq!(grid.commands[0].0, Point::new(2, 1));
+        let size = buf.size;
+        let spare =
+            TermBuf::reuse_with_limits(Some(buf), size, ' ', def_style(), RenderLimits::default())?;
+        assert!(!spare.has_motion() && spare.borders.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn border_image_cutout_squares_only_its_own_corner_and_preserves_the_id() -> Result<()> {
+        let mut buf = buf_from_rows(&["....."; 4]);
+        let placeholder = ResolvedStyle::new(
+            Color::Rgb {
+                r: 11,
+                g: 22,
+                b: 33,
+            },
+            Color::Black,
+            AttrSet::default(),
+        );
+        buf.put_placeholder(Point::ZERO, '\u{305}', '\u{305}', placeholder)?;
+        let saved = buf.cells.clone();
+        paint(&mut buf, |r| {
+            draw(r, Rect::new(0, 0, 5, 4), BASIC, false);
+        });
+        buf.compose_borders(|_, _| false);
+        assert_eq!(buf.cells, saved);
+        for (index, joint) in [(0, 0), (4, 2), (19, 4), (15, 8)] {
+            assert_eq!(buf.borders[&index].joints, joint);
+        }
+        assert_eq!(buf.borders[&0].outside, None);
+        Ok(())
+    }
+
+    #[test]
+    fn border_tiny_boxes_share_radius_and_conflicting_samples_cancel() {
+        let mut buf = buf_from_rows(&["."]);
+        let rect = buf.rect();
+        paint(&mut buf, |r| {
+            let outline = r.outline(rect, [Some(96), Some(80), Some(128), Some(192)]);
+            sides(r, outline, rect, BASIC, false);
+        });
+        buf.compose_borders(|_, _| false);
+        assert_eq!(buf.borders[&0].radius, Some(80));
+        assert_eq!(buf.borders[&0].joints, 15);
+
+        let mut mixed = buf_from_rows(&["."]);
+        paint(&mut mixed, |r| {
+            let first = r.outline(rect, [Some(96); 4]);
+            r.edge(first, Side::Top, 0..1, BASIC);
+            r.edge(first, Side::Left, 0..1, BASIC);
+            r.put_cell(
+                ResolvedStyle::new(Color::White, Color::Red, AttrSet::default()),
+                Point::ZERO,
+                ' ',
+            )
+            .unwrap();
+            let second = r.outline(rect, [Some(96); 4]);
+            r.edge(second, Side::Right, 0..1, BASIC);
+            r.edge(second, Side::Bottom, 0..1, BASIC);
+        });
+        mixed.compose_borders(|_, _| false);
+        assert_eq!(mixed.borders[&0].joints, 0);
+        assert!(mixed.borders[&0].outside.is_none());
+    }
+
+    #[test]
+    fn border_ink_resolves_a_gradient_per_cell_and_animates_independently() {
+        let mut buf = buf_from_rows(&["......"; 2]);
+        let mut styles = StyleMap::new();
+        let tick = Duration::from_millis(100);
+        let gradient: Paint = GradientSpec::with_stops(
+            0.0,
+            vec![
+                GradientStop::new(0.0, Color::Red),
+                GradientStop::new(1.0, Color::Blue),
+            ],
+        )
+        .into();
+        styles
+            .rules()
+            .fg("line", gradient)
+            .fg(
+                "focus",
+                Paint::animated(Animation::blink(Color::Blue, Color::Red, tick, tick)),
+            )
+            .apply();
+        let rect = buf.rect();
+        let mut manager = StyleManager::new();
+        let mut r = Render::new(&styles, &mut manager, &mut buf, rect, Point::ZERO);
+        let outline = r.outline(rect, [None; 4]);
+        r.edge(outline, Side::Top, 0..6, BASIC);
+        r.edge(outline, Side::Bottom, 0..6, FOCUS);
+        buf.compose_borders(|_, _| false);
+        assert_ne!(
+            buf.borders[&0].segments[0].unwrap().color,
+            buf.borders[&5].segments[0].unwrap().color
+        );
+        assert!(buf.has_motion());
+        let start = MotionClocks::at(Instant::now());
+        let later = MotionClocks {
+            now: start.now + tick,
+            ..start
+        };
+        buf.apply_motion(&start);
+        let first = buf.clone();
+        assert!(buf.motion_differs(&first, &later));
+        buf.apply_motion(&later);
+        assert_ne!(buf.borders[&6], first.borders[&6]);
+        assert_eq!(buf.cells, first.cells);
+    }
+
+    #[test]
+    fn border_blank_preserves_an_inherited_moving_ground_while_removing_text() -> Result<()> {
+        let mut buf = buf_from_rows(&["abcde"]);
+        let ground = ResolvedStyle::new(Color::White, Color::Yellow, AttrSet::default());
+        buf.put_grapheme(Point::new(1, 0), "界", ground)?;
+        let tick = Duration::from_millis(100);
+        let rect = Rect::new(1, 0, 2, 1);
+        buf.set_motion(rect, |point| MotionStyle::Paint {
+            fg: Paint::Solid(Color::White),
+            bg: Paint::animated(Animation::blink(Color::Yellow, Color::Blue, tick, tick)),
+            attrs: AttrSet::default(),
+            rect,
+            point,
+            coverage: None,
+        });
+        paint(&mut buf, |r| r.blank(rect).unwrap());
+        assert_eq!(buf.screen_text(), "a  de");
+        assert_eq!(buf.cells[2].style.bg, Color::Yellow);
+        let start = MotionClocks::at(Instant::now());
+        buf.apply_motion(&MotionClocks {
+            now: start.now + tick,
+            ..start
+        });
+        assert_eq!(buf.cells[1].style.bg, Color::Blue);
+        assert_eq!(buf.cells[2].style.bg, Color::Blue);
+        buf.validate_canonical()
+    }
+}

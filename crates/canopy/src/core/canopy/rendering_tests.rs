@@ -116,6 +116,7 @@ enum Failure {
     Text,
     Shift,
     Flush,
+    Border,
 }
 
 #[derive(Default)]
@@ -125,6 +126,7 @@ struct FailingBackend {
     shifts: usize,
     flushes: usize,
     recoveries: usize,
+    borders: Vec<u8>,
 }
 
 impl FailingBackend {
@@ -139,6 +141,17 @@ impl FailingBackend {
 }
 
 impl RenderBackend for FailingBackend {
+    fn border(&mut self, _: Point, change: itty_protocol::Change, _: u16, _: u16) -> Result<()> {
+        if let itty_protocol::Change::Segments {
+            stroke: Some(stroke),
+            ..
+        } = change
+        {
+            self.borders.push(stroke.width);
+        }
+        self.check_failure(Failure::Border)
+    }
+
     fn recover(&mut self) -> Result<()> {
         self.recoveries += 1;
         Ok(())
@@ -309,5 +322,73 @@ fn backend_switch_and_resume_repaint_even_when_the_snapshot_is_unchanged() -> Re
     canopy.invalidate_output();
     canopy.emit_frame(&mut second)?;
     assert_eq!(second.text, ["a"]);
+    Ok(())
+}
+
+/// Border-only changes walk the same frame lifecycle as text, including
+/// snapshot publication and recovery after partially emitted commands.
+struct Underline(u8);
+
+impl Widget for Underline {
+    fn layout(&self) -> Layout {
+        Layout::fill()
+    }
+
+    fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
+        use crate::render::{EdgeStroke, Pattern, Side};
+
+        let rect = ctx.view().outer_rect_local();
+        let outline = render.outline(rect, [None; 4]);
+        render.fill("", rect, 'x')?;
+        render.edge(
+            outline,
+            Side::Bottom,
+            0..rect.w,
+            EdgeStroke {
+                width: self.0,
+                style: "",
+                priority: 0,
+                pattern: Pattern::Solid,
+                gutter: false,
+            },
+        );
+        Ok(())
+    }
+}
+
+#[test]
+fn border_snapshot_and_failed_repair_do_not_advance_the_terminal() -> Result<()> {
+    let mut canopy = app()?;
+    canopy.set_screen_size(Size::new(5, 1))?;
+    canopy.replace_root(Underline(24))?;
+    let mut backend = FailingBackend::default();
+    canopy.render(&mut backend)?;
+    assert_eq!(backend.capture.text, ["xxxxx"]);
+    assert_eq!(backend.borders, [24]);
+    canopy
+        .with_root_context(|ctx| ctx.update(ctx.node_id(), |line: &mut Underline| line.0 = 48))?;
+    canopy.prepare()?;
+    assert_eq!(
+        canopy.published_buf().unwrap().borders()[0].stroke.width,
+        48
+    );
+    assert_eq!(
+        canopy.frame.emitted_buf.as_ref().unwrap().borders()[0]
+            .stroke
+            .width,
+        24
+    );
+    backend.fail_at = Some(Failure::Border);
+    assert!(canopy.emit_frame(&mut backend).is_err());
+    assert_eq!(backend.recoveries, 1);
+    assert!(backend.capture.text.is_empty());
+    assert_eq!(backend.borders, [24, 48]);
+    assert!(canopy.frame.emitted_buf.is_none());
+    canopy.emit_frame(&mut backend)?;
+    assert_eq!(backend.capture.text, ["xxxxx"]);
+    assert_eq!(backend.borders, [24, 48, 48]);
+    canopy.emit_frame(&mut backend)?;
+    assert!(backend.capture.text.is_empty());
+    assert_eq!(backend.borders, [24, 48, 48]);
     Ok(())
 }
