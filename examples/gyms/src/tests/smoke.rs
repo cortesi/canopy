@@ -46,6 +46,7 @@ fn the_gallery_scripts_run() -> Result<()> {
         (Demo::Style, "style.luau"),
         (Demo::Chart, "chart.luau"),
         (Demo::Big, "big.luau"),
+        (Demo::Box, "box.luau"),
         (
             Demo::Cedit {
                 file: root.join("../../crates/canopy-widgets/src/spinner.rs"),

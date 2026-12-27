@@ -59,6 +59,7 @@ fn every_demo_has_the_same_view_selector_and_restores_focus() -> Result<()> {
         },
         Demo::Big,
         Demo::Blocks,
+        Demo::Box,
         Demo::Char,
         Demo::Chart,
         Demo::Cursor,

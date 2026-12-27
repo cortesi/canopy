@@ -154,7 +154,7 @@ fn main() -> ExitCode {
 /// The gallery of the README: each gallery script of `examples/gyms/gallery`,
 /// and the arguments of the gym that it runs against. Paths are relative to
 /// `examples/gyms`, where the gyms run.
-const GALLERY: [(&str, &[&str]); 12] = [
+const GALLERY: [(&str, &[&str]); 13] = [
     ("style.luau", &["style"]),
     ("table.luau", &["table"]),
     ("markdown.luau", &["markdown"]),
@@ -163,6 +163,7 @@ const GALLERY: [(&str, &[&str]); 12] = [
     ("notes.luau", &["notes"]),
     ("chart.luau", &["chart"]),
     ("big.luau", &["big"]),
+    ("box.luau", &["box"]),
     (
         "cedit.luau",
         &["cedit", "../../crates/canopy-widgets/src/spinner.rs"],

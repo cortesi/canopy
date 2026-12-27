@@ -104,6 +104,14 @@ Run `cargo run -p gyms -- --help` to list them. Like `examples/hello`,
 `canopy_mcp::launch`, so `canopyctl` drives them: `--headless` serves MCP over
 stdio, and `examples/gyms/.canopyctl.toml` points the smoke suite at the list gym.
 
+Run `cargo run -p gyms -- box` to inspect connected frames. Tab or the
+arrow keys move focus across the two shared dividers. The plus signs
+mark the outermost content cells. The numbers between them report the
+available width and height. Press `g` for clearance within a border cell,
+`p` for extra cells of padding, `r` for corner radius and `w` for stroke
+width. Clearance, radius and width use 256ths of a column. Press `f` to
+toggle fills, `l` to compare open lines with boxes and `0` to reset.
+
 In every gym, `Ctrl+l` opens the view selector. Choose Full (terminal size),
 Narrow (up to 40 columns), or Short (up to 12 rows) with the arrows or `j`/`k`,
 then press Enter. Esc cancels. The preset sizes the whole application, including

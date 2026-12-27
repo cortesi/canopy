@@ -1,3 +1,4 @@
+mod boxes;
 mod chart;
 mod cli;
 mod focus;

@@ -26,6 +26,8 @@ pub(crate) const HELP_LABEL: &str = "help";
 mod big;
 /// Markdown edited a block at a time, with a host copy of the text.
 mod blocks;
+/// Connected frames and stroke samples.
+mod boxes;
 /// Char gym example nodes.
 mod char;
 /// Chart gym example nodes.
@@ -174,6 +176,9 @@ enum Demo {
     Big,
     /// Edit Markdown a block at a time, in place in the rendered view.
     Blocks,
+    /// Move focus between connected boxes and change their lines and spacing.
+    #[clap(name = "box", visible_alias = "boxes")]
+    Box,
     /// Browse the character and glyph rendering gym.
     Char,
     /// Watch the chart primitives update live in every theme.
@@ -257,6 +262,7 @@ impl Demo {
             ),
             Self::Big => big::binding_setup(builder.configure(big::BigGym::register)),
             Self::Blocks => blocks::binding_setup(builder.configure(blocks::BlocksGym::register)),
+            Self::Box => boxes::binding_setup(builder),
             Self::Char => char::binding_setup(builder),
             Self::Chart => chart::binding_setup(builder.configure(chart::ChartGym::register)),
             Self::Cursor => cursor::binding_setup(builder),
@@ -298,6 +304,7 @@ impl Demo {
             ),
             Self::Big => install(builder, big::BigGym::new(), inspector),
             Self::Blocks => install(builder, blocks::BlocksGym::new(), inspector),
+            Self::Box => install(builder, boxes::BoxGym::default(), inspector),
             Self::Char => install(builder, char::CharGym::new(), inspector),
             Self::Chart => install(builder, chart::ChartGym::new(), inspector),
             Self::Cursor => install(builder, cursor::CursorGym::new(), inspector),
