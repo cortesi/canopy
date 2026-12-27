@@ -108,6 +108,7 @@ impl Fixture {
     /// Return a wheel event over the surface.
     fn wheel(action: mouse::Action) -> Event {
         Event::Mouse(mouse::MouseEvent {
+            offset: None,
             action,
             button: mouse::Button::None,
             modifiers: key::Empty,

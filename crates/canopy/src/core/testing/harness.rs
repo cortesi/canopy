@@ -202,6 +202,7 @@ impl Harness {
         let location = PointI32::try_from(cells.tl)?;
         let events = [mouse::Action::Down, mouse::Action::Up].map(|action| {
             Event::Mouse(mouse::MouseEvent {
+                offset: None,
                 action,
                 button: mouse::Button::Left,
                 modifiers: key::Empty,

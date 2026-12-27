@@ -168,10 +168,28 @@ impl fmt::Display for Mouse {
     }
 }
 
+/// Device-pixel position within the cell containing a mouse event.
+///
+/// The origin is the upper left pixel. A terminal report carries the
+/// cell pitch at the time of decoding, including on a captured drag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellOffset {
+    /// Horizontal pixel, in `0..width`.
+    pub x: u16,
+    /// Vertical pixel, in `0..height`.
+    pub y: u16,
+    /// Width of a cell in pixels.
+    pub width: u16,
+    /// Height of a cell in pixels.
+    pub height: u16,
+}
+
 /// A mouse input event. This has the same fields as the `Mouse` event
 /// specification, but also includes a location.
 #[derive(Debug, Clone, Copy)]
 pub struct MouseEvent {
+    /// Position within the cell, or its center for ordinary cell input.
+    pub offset: Option<CellOffset>,
     /// Mouse action type.
     pub action: Action,
     /// Mouse button.
@@ -219,6 +237,7 @@ mod tests {
     #[test]
     fn mouse_event_converts_to_a_spec() {
         let event = MouseEvent {
+            offset: None,
             action: Action::Drag,
             button: Button::Middle,
             modifiers: key::Shift,

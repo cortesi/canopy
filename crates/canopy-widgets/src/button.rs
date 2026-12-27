@@ -493,6 +493,7 @@ mod tests {
     /// Build a left-button press at `location`.
     fn press_at(location: PointI32) -> mouse::MouseEvent {
         mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,

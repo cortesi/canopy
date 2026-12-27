@@ -1726,6 +1726,7 @@ mod tests {
     }
     fn pointer(action: mouse::Action, x: i32, y: i32) -> mouse::MouseEvent {
         mouse::MouseEvent {
+            offset: None,
             action,
             button: mouse::Button::Left,
             modifiers: key::Empty,

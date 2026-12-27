@@ -698,6 +698,7 @@ impl Canopy {
             return Ok(());
         }
         let event = mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Leave,
             button: mouse::Button::None,
             modifiers: key::Empty,

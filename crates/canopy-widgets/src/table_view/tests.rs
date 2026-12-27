@@ -138,6 +138,7 @@ fn copied(h: &Harness) -> Vec<&str> {
 }
 fn mouse(action: mouse::Action, x: i32, y: i32) -> mouse::MouseEvent {
     mouse::MouseEvent {
+        offset: None,
         action,
         button: mouse::Button::Left,
         modifiers: key::Empty,

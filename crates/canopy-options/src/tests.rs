@@ -578,6 +578,7 @@ fn point(harness: &mut Harness, action: mouse::Action, x: u32, y: u32) {
         _ => mouse::Button::None,
     };
     let event = mouse::MouseEvent {
+        offset: None,
         action,
         button,
         modifiers: key::Empty,

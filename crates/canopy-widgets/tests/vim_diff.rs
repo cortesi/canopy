@@ -692,6 +692,7 @@ fn editor_mouse(key: &str) -> Option<mouse::MouseEvent> {
     let mut cell = || parts.next().and_then(|part| part.parse().ok());
     let (y, x) = (cell().expect("a row"), cell().expect("a column"));
     Some(mouse::MouseEvent {
+        offset: None,
         action,
         button: mouse::Button::Left,
         modifiers: key::Empty,

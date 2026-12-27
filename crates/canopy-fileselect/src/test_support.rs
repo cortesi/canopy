@@ -193,6 +193,7 @@ pub(crate) fn mouse_at(
         _ => mouse::Button::None,
     };
     harness.mouse(mouse::MouseEvent {
+        offset: None,
         action,
         button,
         modifiers: key::Empty,

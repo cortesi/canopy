@@ -1025,6 +1025,7 @@ mod tests {
             .build()?;
             harness.render()?;
             let mut event = mouse::MouseEvent {
+                offset: None,
                 action: mouse::Action::Down,
                 button: mouse::Button::Left,
                 modifiers: key::Empty,
@@ -1542,6 +1543,7 @@ mod tests {
         let list = keyed_list(&harness);
         let press = |action| {
             Event::Mouse(mouse::MouseEvent {
+                offset: None,
                 action,
                 button: mouse::Button::Left,
                 modifiers: key::Empty,
@@ -1566,6 +1568,7 @@ mod tests {
         })?;
         let list = keyed_list(&harness);
         let mut event = mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,
@@ -1705,6 +1708,7 @@ mod tests {
         for press_y in [1, 2, 4] {
             let mut harness = keyed_harness(KeyedHost::default())?;
             let mut event = mouse::MouseEvent {
+                offset: None,
                 action: mouse::Action::Down,
                 button: mouse::Button::Left,
                 modifiers: key::Empty,
@@ -1751,6 +1755,7 @@ mod tests {
         })?;
         harness.render()?;
         let mut event = mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,
@@ -1791,6 +1796,7 @@ mod tests {
     fn pending_activation_follows_key_through_reorder() -> Result<()> {
         let mut harness = keyed_harness(KeyedHost::default())?;
         let mut event = mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,
@@ -1824,6 +1830,7 @@ mod tests {
     fn removing_pressed_key_cancels_activation_and_capture() -> Result<()> {
         let mut harness = keyed_harness(KeyedHost::default())?;
         harness.mouse(mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,
@@ -1855,6 +1862,7 @@ mod tests {
             Ok(modal)
         })?;
         let mut event = mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,
@@ -2282,6 +2290,7 @@ mod tests {
         }
         // A click on a row gives the focus to its list.
         harness.mouse(mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,

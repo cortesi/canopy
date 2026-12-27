@@ -2100,6 +2100,7 @@ mod tests {
         harness.render()?;
 
         let wheel = |action: Action| MouseEvent {
+            offset: None,
             action,
             button: Button::None,
             modifiers: Mods::default(),

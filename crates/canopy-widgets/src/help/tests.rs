@@ -415,6 +415,7 @@ fn scrolled_and_resized_buffers_have_exact_rows() -> Result<()> {
     ];
     let mut harness = harness_with(18, 3, bindings)?;
     harness.mouse(mouse::MouseEvent {
+        offset: None,
         action: mouse::Action::ScrollDown,
         button: mouse::Button::None,
         modifiers: key::Empty,
@@ -456,6 +457,7 @@ fn wheel_and_resize_keep_scroll_within_the_exact_canvas() -> Result<()> {
     let mut harness = harness_with(10, 4, bindings)?;
 
     harness.mouse(mouse::MouseEvent {
+        offset: None,
         action: mouse::Action::ScrollDown,
         button: mouse::Button::None,
         modifiers: key::Empty,

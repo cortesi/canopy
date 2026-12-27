@@ -189,6 +189,7 @@ fn a_click_on_a_sidebar_row_shows_its_terminal() -> Result<()> {
             .with_root_view(|context| context.view_of(rows[row]).expect("a row in view").outer.tl);
         for action in [mouse::Action::Down, mouse::Action::Up] {
             harness.mouse(mouse::MouseEvent {
+                offset: None,
                 action,
                 button: mouse::Button::Left,
                 modifiers: key::Empty,

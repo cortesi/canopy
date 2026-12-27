@@ -303,6 +303,7 @@ fn translate_event(e: cevent::Event) -> Event {
                 cevent::MouseEventKind::ScrollRight => mouse::Action::ScrollRight,
             };
             Event::Mouse(mouse::MouseEvent {
+                offset: None,
                 button,
                 action,
                 location: PointI32 {

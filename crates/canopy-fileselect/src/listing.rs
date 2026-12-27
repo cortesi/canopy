@@ -1025,6 +1025,7 @@ mod tests {
         assert_eq!(harness.tbuf().lines()[0], " a-very-");
 
         harness.mouse(mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::ScrollRight,
             button: mouse::Button::None,
             modifiers: key::Empty,

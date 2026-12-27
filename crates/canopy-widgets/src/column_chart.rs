@@ -993,6 +993,7 @@ mod tests {
             _ => mouse::Button::None,
         };
         harness.mouse(mouse::MouseEvent {
+            offset: None,
             action,
             button,
             modifiers: key::Empty,

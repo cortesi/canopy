@@ -61,6 +61,7 @@ fn assert_off_screen(harness: &Harness, text: &str) {
 fn wheel_down(harness: &mut Harness, at: Point, steps: usize) -> Result<()> {
     for _ in 0..steps {
         harness.mouse(mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::ScrollDown,
             button: mouse::Button::None,
             modifiers: key::Empty,

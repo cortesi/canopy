@@ -505,6 +505,7 @@ fn a_scroll_on_the_scrollbar_cancels_the_search_reveal() {
         .unwrap();
     harness
         .mouse(mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::ScrollDown,
             button: mouse::Button::None,
             modifiers: key::Empty,
@@ -557,6 +558,7 @@ fn scroll_up(harness: &mut Harness, way: Way) {
     let mut wheel = |x, y| {
         harness
             .mouse(mouse::MouseEvent {
+                offset: None,
                 action: mouse::Action::ScrollUp,
                 button: mouse::Button::None,
                 modifiers: key::Empty,
@@ -801,6 +803,7 @@ fn a_drag_of_the_horizontal_scrollbar_cancels_the_search_reveal() {
     ] {
         harness
             .mouse(mouse::MouseEvent {
+                offset: None,
                 action,
                 button: mouse::Button::Left,
                 modifiers: key::Empty,
@@ -4047,6 +4050,7 @@ fn regression_escape_releases_the_capture_of_an_orphaned_scrollbar_drag() {
         .unwrap();
     harness
         .mouse(mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,
@@ -4087,6 +4091,7 @@ fn regression_a_scrollbar_drag_that_a_modal_ends_holds_back_nothing() {
     // A press on the thumb, at the top of the track, holds it.
     harness
         .mouse(mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,

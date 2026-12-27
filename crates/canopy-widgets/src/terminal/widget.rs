@@ -1252,6 +1252,7 @@ mod tests {
             .with_root_view(|context| context.children_of(host)[0]);
         let wheel = |harness: &mut Harness, action| {
             harness.mouse(mouse::MouseEvent {
+                offset: None,
                 action,
                 button: mouse::Button::None,
                 modifiers: key::Empty,
@@ -1539,6 +1540,7 @@ mod tests {
                         (key::Shift + key::Alt + key::Ctrl, 28),
                     ] {
                         let event = mouse::MouseEvent {
+                            offset: None,
                             action,
                             button,
                             modifiers,
@@ -1767,6 +1769,7 @@ mod tests {
     /// Build a left-button mouse event at a cell.
     fn left(action: mouse::Action, x: i32, y: i32) -> input::Event {
         input::Event::Mouse(mouse::MouseEvent {
+            offset: None,
             action,
             button: mouse::Button::Left,
             modifiers: key::Empty,
@@ -2192,6 +2195,7 @@ mod tests {
                 (mouse::Action::Moved, mouse::Button::None, moves),
             ] {
                 let event = mouse::MouseEvent {
+                    offset: None,
                     action,
                     button,
                     modifiers: key::Empty,
@@ -2237,6 +2241,7 @@ mod tests {
         });
         let mut send = |action, x, y| -> Result<(Option<String>, bool)> {
             harness.mouse(mouse::MouseEvent {
+                offset: None,
                 action,
                 button: mouse::Button::Left,
                 modifiers: key::Empty,
@@ -2272,6 +2277,7 @@ mod tests {
             (mouse::Action::Down, mouse::Button::Left, terminal),
         ] {
             harness.mouse(mouse::MouseEvent {
+                offset: None,
                 action,
                 button,
                 modifiers: key::Empty,
@@ -2292,6 +2298,7 @@ mod tests {
         state.modes.mouse_motion = false;
         state.modes.mouse_sgr = true;
         let event = mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,

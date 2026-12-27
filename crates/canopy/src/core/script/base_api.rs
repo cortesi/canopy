@@ -1613,6 +1613,7 @@ fn send_mouse_inputs<'s>(
             .iter()
             .map(|(input, at)| {
                 Ok(mouse::MouseEvent {
+                    offset: None,
                     action: input.action,
                     button: input.button,
                     modifiers: input.modifiers,

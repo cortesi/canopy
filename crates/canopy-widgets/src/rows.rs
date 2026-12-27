@@ -946,6 +946,7 @@ mod tests {
         let mut harness = show(uneven(), 12)?;
         let mut press = |action, button, y: i32| -> Result<(Option<Press>, Option<&'static str>)> {
             harness.mouse(mouse::MouseEvent {
+                offset: None,
                 action,
                 button,
                 modifiers: key::Empty,
@@ -991,6 +992,7 @@ mod tests {
         harness.render()?;
         assert_eq!(first_column(&harness), ".. c", "`b` is cut at the top");
         harness.mouse(mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,

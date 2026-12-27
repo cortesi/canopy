@@ -199,6 +199,7 @@ fn scroll_editor_to(harness: &mut Harness, x: u32, y: u32) {
 
 fn mouse_event(action: mouse::Action, x: u32, y: u32) -> mouse::MouseEvent {
     mouse::MouseEvent {
+        offset: None,
         action,
         button: mouse::Button::Left,
         modifiers: key::Empty,
@@ -2319,6 +2320,7 @@ fn mouse_wheel_scrolls_editor() {
 
     harness
         .mouse(mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::ScrollDown,
             button: mouse::Button::None,
             modifiers: key::Empty,
@@ -2330,6 +2332,7 @@ fn mouse_wheel_scrolls_editor() {
 
     harness
         .mouse(mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::ScrollUp,
             button: mouse::Button::None,
             modifiers: key::Empty,

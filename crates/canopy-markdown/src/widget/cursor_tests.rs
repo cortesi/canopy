@@ -189,6 +189,7 @@ fn free_scrolls_keep_the_cursor_on_a_unit_in_view() {
     // The wheel scrolls freely too.
     harness
         .mouse(mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::ScrollDown,
             button: mouse::Button::None,
             modifiers: key::Empty,
@@ -208,6 +209,7 @@ fn a_click_marks_the_unit_of_its_row() {
     let row = extents[3].start;
     harness
         .mouse(mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,
@@ -458,6 +460,7 @@ fn selecting(harness: &mut Harness) -> bool {
 fn left(harness: &mut Harness, action: mouse::Action, point: Point) {
     harness
         .mouse(mouse::MouseEvent {
+            offset: None,
             action,
             button: mouse::Button::Left,
             modifiers: key::Empty,
@@ -1173,6 +1176,7 @@ fn step(
                 None => {
                     harness
                         .mouse(mouse::MouseEvent {
+                            offset: None,
                             action: if *op == model::Op::WheelDown {
                                 mouse::Action::ScrollDown
                             } else {
@@ -1239,6 +1243,7 @@ fn step(
                 });
             harness
                 .mouse(mouse::MouseEvent {
+                    offset: None,
                     action: mouse::Action::Down,
                     button: mouse::Button::Left,
                     modifiers: key::Empty,
@@ -1250,6 +1255,7 @@ fn step(
                 .unwrap();
             harness
                 .mouse(mouse::MouseEvent {
+                    offset: None,
                     action: mouse::Action::Up,
                     button: mouse::Button::Left,
                     modifiers: key::Empty,

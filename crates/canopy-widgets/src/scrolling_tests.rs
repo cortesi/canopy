@@ -209,6 +209,7 @@ fn pointer(action: mouse::Action, x: i32, y: i32) -> mouse::MouseEvent {
         _ => mouse::Button::None,
     };
     mouse::MouseEvent {
+        offset: None,
         action,
         button,
         modifiers: key::Empty,

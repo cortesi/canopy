@@ -838,6 +838,7 @@ mod tests {
     /// Click the cell at `location`.
     fn click_at(harness: &mut Harness, location: PointI32) -> Result<()> {
         harness.mouse(mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,

@@ -1201,6 +1201,7 @@ mod tests {
         assert_eq!(bar_at(&mut harness, 12)?, "   terminal");
         // The last column of the first tab is still in view.
         harness.mouse(mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,
@@ -1426,6 +1427,7 @@ mod tests {
 
         harness.render()?;
         harness.mouse(mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,
@@ -1475,6 +1477,7 @@ mod tests {
         );
 
         harness.mouse(mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,

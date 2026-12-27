@@ -627,6 +627,7 @@ mod tests {
         y: i32,
     ) -> Result<()> {
         harness.mouse(mouse::MouseEvent {
+            offset: None,
             action,
             button,
             modifiers: key::Empty,

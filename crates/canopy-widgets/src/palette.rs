@@ -1140,6 +1140,7 @@ mod tests {
         let over = harness.locate("Sort number").expect("a row shows");
         for _ in 0..5 {
             harness.mouse(MouseEvent {
+                offset: None,
                 action: Action::ScrollDown,
                 button: Button::None,
                 modifiers: Empty,

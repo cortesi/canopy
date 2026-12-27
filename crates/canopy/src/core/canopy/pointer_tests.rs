@@ -143,6 +143,7 @@ fn mouse_at(canopy: &mut Canopy, action: mouse::Action, x: i32, y: i32) -> Resul
         _ => mouse::Button::None,
     };
     canopy.event(&Event::Mouse(mouse::MouseEvent {
+        offset: None,
         action,
         button,
         modifiers: key::Empty,

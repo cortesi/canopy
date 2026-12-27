@@ -312,6 +312,7 @@ fn make_mouse_event(core: &Core, node_id: NodeId) -> mouse::MouseEvent {
         .map(|n| n.view.outer.tl)
         .unwrap_or_default();
     mouse::MouseEvent {
+        offset: None,
         action: mouse::Action::Down,
         button: mouse::Button::Left,
         modifiers: key::Empty,
@@ -395,6 +396,7 @@ fn ignored_mouse_callback_conservatively_requests_render() -> Result<()> {
     assert!(!canopy.core.changes.is_pending());
 
     let event = mouse::MouseEvent {
+        offset: None,
         action: mouse::Action::Moved,
         button: mouse::Button::None,
         modifiers: key::Empty,
@@ -423,6 +425,7 @@ fn mouse_capture_routes_drag_outside() -> Result<()> {
     canopy.event(&Event::Mouse(down))?;
 
     let drag = mouse::MouseEvent {
+        offset: None,
         action: mouse::Action::Drag,
         button: mouse::Button::Left,
         modifiers: key::Empty,
@@ -433,6 +436,7 @@ fn mouse_capture_routes_drag_outside() -> Result<()> {
     assert_eq!(capture_drag_count(&mut canopy.core, app_id), 1);
 
     let up = mouse::MouseEvent {
+        offset: None,
         action: mouse::Action::Up,
         button: mouse::Button::Left,
         modifiers: key::Empty,
@@ -451,6 +455,7 @@ fn mouse_routing_clears_a_stale_internal_capture() -> Result<()> {
     canopy.core.mouse_capture = Some(stale);
 
     let event = mouse::MouseEvent {
+        offset: None,
         action: mouse::Action::Moved,
         button: mouse::Button::None,
         modifiers: key::Empty,
@@ -828,6 +833,7 @@ fn early_mouse_bindings_keep_capture_and_node_local_coordinates() -> Result<()> 
 
     let drag = inputmap::InputSpec::Mouse(
         mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Drag,
             button: mouse::Button::Left,
             modifiers: key::Empty,
@@ -847,6 +853,7 @@ fn early_mouse_bindings_keep_capture_and_node_local_coordinates() -> Result<()> 
     c.mouse(
         None,
         mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,
@@ -857,6 +864,7 @@ fn early_mouse_bindings_keep_capture_and_node_local_coordinates() -> Result<()> 
     c.mouse(
         None,
         mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Drag,
             button: mouse::Button::Left,
             modifiers: key::Empty,
@@ -901,6 +909,7 @@ fn an_early_mouse_binding_respects_modal_admission_and_wheel_fallback() -> Resul
         c.render(&mut tr)?;
         let wheel = inputmap::InputSpec::Mouse(
             mouse::MouseEvent {
+                offset: None,
                 action: mouse::Action::ScrollDown,
                 button: mouse::Button::None,
                 modifiers: key::Empty,

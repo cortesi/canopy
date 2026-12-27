@@ -86,6 +86,7 @@ fn tree() -> Result<Tree> {
 /// Moves the pointer to one screen cell.
 fn move_to(canopy: &mut Canopy, x: i32, y: i32) -> Result<()> {
     canopy.event(&Event::Mouse(mouse::MouseEvent {
+        offset: None,
         action: mouse::Action::Moved,
         button: mouse::Button::None,
         modifiers: key::Empty,
@@ -155,6 +156,7 @@ fn an_explicit_leave_clears_the_pointer_without_bubbling() -> Result<()> {
     let Tree { mut canopy, .. } = tree()?;
     move_to(&mut canopy, 12, 1)?;
     canopy.event(&Event::Mouse(mouse::MouseEvent {
+        offset: None,
         action: mouse::Action::Leave,
         button: mouse::Button::None,
         modifiers: key::Empty,

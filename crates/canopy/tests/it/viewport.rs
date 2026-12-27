@@ -155,6 +155,7 @@ end })
     /// Send one wheel event at a screen location.
     fn wheel(harness: &mut Harness, action: mouse::Action, x: i32, y: i32) -> Result<()> {
         harness.mouse(mouse::MouseEvent {
+            offset: None,
             action,
             button: mouse::Button::None,
             modifiers: key::Empty,

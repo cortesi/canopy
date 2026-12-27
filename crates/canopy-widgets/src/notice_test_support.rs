@@ -184,6 +184,7 @@ pub fn rows(harness: &Harness) -> Vec<String> {
 /// Press the left button at a screen cell.
 pub fn click(harness: &mut Harness, x: i32, y: i32) -> Result<()> {
     harness.mouse(mouse::MouseEvent {
+        offset: None,
         action: mouse::Action::Down,
         button: mouse::Button::Left,
         modifiers: key::Empty,

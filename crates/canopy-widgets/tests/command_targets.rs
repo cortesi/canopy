@@ -174,6 +174,7 @@ mod tests {
             });
             for action in [mouse::Action::Down, mouse::Action::Up] {
                 harness.mouse(mouse::MouseEvent {
+                    offset: None,
                     action,
                     button: mouse::Button::Left,
                     modifiers: key::Empty,

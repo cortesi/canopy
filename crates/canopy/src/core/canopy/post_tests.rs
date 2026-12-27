@@ -393,6 +393,7 @@ impl Site {
     fn click(&mut self, node: NodeId) -> Result<()> {
         let location = self.canopy.core.nodes[node].view.outer.tl;
         self.canopy.event(&Event::Mouse(mouse::MouseEvent {
+            offset: None,
             action: mouse::Action::Down,
             button: mouse::Button::Left,
             modifiers: key::Empty,
@@ -851,6 +852,7 @@ fn a_failed_posted_call_from_input_is_a_notice_naming_the_poster() -> Result<()>
     let notifier = site.notifier;
     let location = site.canopy.core.nodes[notifier].view.outer.tl;
     let click = mouse::MouseEvent {
+        offset: None,
         action: mouse::Action::Down,
         button: mouse::Button::Left,
         modifiers: key::Empty,

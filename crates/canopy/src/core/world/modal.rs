@@ -700,6 +700,7 @@ mod tests {
             let location = canopy.core.nodes[tree.a_a].view.content.tl;
             reset_state();
             canopy.event(&Event::Mouse(mouse::MouseEvent {
+                offset: None,
                 action: mouse::Action::Down,
                 button: mouse::Button::Left,
                 modifiers: key::Empty,

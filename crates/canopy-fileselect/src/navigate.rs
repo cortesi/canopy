@@ -1308,6 +1308,7 @@ mod tests {
             (mouse::Action::ScrollDown, mouse::Button::None, 1),
         ] {
             harness.mouse(mouse::MouseEvent {
+                offset: None,
                 action,
                 button,
                 modifiers: key::Empty,
