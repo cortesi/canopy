@@ -236,6 +236,19 @@ startup settings and the latest probe. A temporary switch to glyphs
 keeps the negotiated mouse units. Headless previews also offer gutters.
 Press **v** to step the video and **t** to move the thumb.
 
+In the inspector press `i` to cycle frame details and `t` to trace the
+current cell. Use Left and Right for columns and Shift-Up and Shift-Down
+for rows. The trace describes the last Canopy publication. Compare it with
+the receiving terminal's border runs to check that the receiver stored it.
+
+In the box gym press `b` for the lab, `1` for Help and `2` for a second
+dialog. Move with `a`, `d`, Up and Down. Shift and the arrow keys resize.
+Use `c` for placement, `k` for tab colors, `t` for the thumb, `v` for
+the next video frame and `i` for simulated magnified pixels. Press `m`
+to switch modes. A live session returns to the latest probe on Auto
+and still respects `--glyph-frames`. Headless mode can simulate all three
+layouts. Changing mode cancels an active drag.
+
 To reproduce a Help crossing from a script, start the box gym and run
 the same named actions as the offscreen fixture.
 

@@ -230,7 +230,12 @@ impl<'a> BoxPaint<'a> {
                 CaptionPlacement::Inline => "inline",
                 CaptionPlacement::Separate => "separate",
             };
-            render.frame_caption(text, tab, name(self.spec.caption_placement), name(layout.caption_placement));
+            render.frame_caption(
+                text,
+                tab,
+                name(self.spec.caption_placement),
+                name(layout.caption_placement),
+            );
         }
         for caption in self.captions(false).into_iter().flatten() {
             caption.paint(render, self)?;

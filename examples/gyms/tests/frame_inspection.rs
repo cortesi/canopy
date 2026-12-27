@@ -8,7 +8,7 @@ mod tests {
     use canopy::{
         ScriptEnum,
         layout::FrameMode,
-        render::{BorderRun, ScreenCapture},
+        render::{Arms, BorderRun, ScreenCapture},
     };
     use canopy_mcp::ScreenSize;
     use canopy_term::{TermCommand, TermHost};
@@ -36,9 +36,10 @@ mod tests {
                             canopy.assert(frame.mode == snapshot.frame_mode)
                             -- The demo shell reserves one row above or below the gym.
                             canopy.assert(frame.outer.w == 60 and frame.outer.h == 11)
-                            local top = if frame.mode == "glyphs" then 1 else 2
+                            canopy.assert(frame.caption_placement == "inline")
+                            canopy.assert(frame.header.y == frame.outer.y)
                             canopy.assert(frame.content.x == frame.outer.x + 1 and frame.content.w == 58)
-                            canopy.assert(frame.content.y == frame.outer.y + top and frame.content.h == 10 - top)
+                            canopy.assert(frame.content.y == frame.outer.y + 1 and frame.content.h == 9)
                             canopy.assert(frame.target == node.children[1], "target differs")
                             canopy.assert(#node.tracks == 2, "tracks " .. tostring(#node.tracks))
                             for _, track in node.tracks do
@@ -84,7 +85,7 @@ mod tests {
         assert!(
             published.iter().any(|run| {
                 let j = run.junction();
-                j.arms == 768 && j.y != 128
+                j.directions() == Some(Arms::LEFT_RIGHT) && j.y != 128
             }),
             "pitched terminal did not receive a displaced bar in {mode:?}"
         );

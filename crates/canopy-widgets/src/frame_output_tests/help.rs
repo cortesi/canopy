@@ -11,13 +11,33 @@ use canopy::{
     style::{Color, GradientSpec, GradientStop},
     testing::harness::Harness,
 };
-use itty_protocol::{Outside, Style};
+use itty_protocol::{Arms, Outside, Style};
 
 use super::{PITCH, Replay};
-use crate::{BoxGlyphs, Columns, Container, Dialog, FrameSpec, Text, frame_paint::BoxPaint};
+use crate::{
+    BoxGlyphs, CaptionPlacement, Columns, Container, Dialog, FrameSpec, Text, frame_paint::BoxPaint,
+};
+
+/// Preserve the dedicated-row baseline and exercise the actual stock default.
+fn help(placement: CaptionPlacement) -> Dialog {
+    match placement {
+        CaptionPlacement::Separate => {
+            Dialog::new().with_caption_placement(CaptionPlacement::Separate)
+        }
+        CaptionPlacement::Inline => Dialog::new(),
+    }
+    .with_margin(Edges::new(5, 23, 6, 17))
+    .with_title("Help")
+}
 
 #[test]
 fn help_keeps_both_joins_when_a_wider_thumb_scrolls_behind_it() -> Result<()> {
+    scroll_behind_help(CaptionPlacement::Separate)?;
+    scroll_behind_help(CaptionPlacement::Inline)
+}
+
+/// Exercise every thumb position, an intervening blank and dismissal.
+fn scroll_behind_help(placement: CaptionPlacement) -> Result<()> {
     let size = Size::new(80, 24);
     let mut h = Harness::builder(Container::stack())
         .size(size.w, size.h)
@@ -66,21 +86,18 @@ fn help_keeps_both_joins_when_a_wider_thumb_scrolls_behind_it() -> Result<()> {
     let original = h.buf().capture();
     let (dialog, token) = h.canopy.with_root_context(|ctx| {
         let root = ctx.node_id();
-        let (dialog, help) = Dialog::new()
-            .with_margin(Edges::new(5, 23, 6, 17))
-            .with_title("Help")
-            .add(
-                ctx,
-                root,
-                Text::new("Keyboard shortcuts").with_focusable(true),
-            )?;
+        let (dialog, help) = help(placement).add(
+            ctx,
+            root,
+            Text::new("Keyboard shortcuts").with_focusable(true),
+        )?;
         let frame = Dialog::frame(ctx, dialog)?;
         ctx.set_layout_override(frame, LayoutOverride::fill())?;
         let token = ctx.open_modal(ModalOptions::new(root, dialog, help))?;
         Ok((dialog, token))
     })?;
     replay.draw(&mut h, "open Help", TurnInput::Prepare)?;
-    check_joins(&replay, [64, 24]);
+    check_joins(&replay, placement, [64, 24]);
     // The middle pane's thumb crosses the upper bar, disappears behind
     // Help, and then emerges through the lower bar.
     for (scroll, upper, lower) in [
@@ -93,7 +110,7 @@ fn help_keeps_both_joins_when_a_wider_thumb_scrolls_behind_it() -> Result<()> {
         h.canopy
             .with_root_context(|ctx| ctx.scroll_node(body, ScrollOp::To(Point::new(0, scroll))))?;
         replay.draw(&mut h, "scroll behind Help", TurnInput::Prepare)?;
-        check_joins(&replay, [upper, lower]);
+        check_joins(&replay, placement, [upper, lower]);
     }
     let open = h.buf().capture();
     let mask = h
@@ -109,20 +126,26 @@ fn help_keeps_both_joins_when_a_wider_thumb_scrolls_behind_it() -> Result<()> {
     let mut restored = replay.peer.visible_borders();
     restored.retain(|cell| (cell.col, cell.row) != (27, 5));
     assert_eq!(remaining, restored);
+    // Leave a cell of horizontal rule between the inline tab and x=27.
+    let x = if placement == CaptionPlacement::Inline {
+        18
+    } else {
+        20
+    };
     h.canopy.with_root_context(|ctx| {
         ctx.set_layout_override(
             dialog,
-            LayoutOverride::fill().padding(Edges::new(5, 20, 6, 20)),
+            LayoutOverride::fill().padding(Edges::new(5, 40 - x, 6, x)),
         )
     })?;
     replay.draw(&mut h, "move Help", TurnInput::Prepare)?;
-    check_joins(&replay, [64, 24]);
+    check_joins(&replay, placement, [64, 24]);
     assert!(
         replay
             .peer
             .visible_borders()
             .iter()
-            .any(|cell| (cell.col, cell.row) == (20, 5))
+            .any(|cell| (cell.col, cell.row) == (x as usize, 5))
     );
     h.canopy.with_root_context(|ctx| {
         ctx.close_modal(token)?;
@@ -148,7 +171,7 @@ impl Widget for Blank {
 
 /// The horizontal rule owns the T, even when the incoming stem is wider.
 /// Return its pane grounds so the solid-color case can check their order.
-fn check_joins(replay: &Replay, thumb: [u8; 2]) -> [[Outside; 2]; 2] {
+fn check_joins(replay: &Replay, placement: CaptionPlacement, thumb: [u8; 2]) -> [[Outside; 2]; 2] {
     let cells = replay.peer.visible_borders();
     let at = |x, y| {
         cells
@@ -178,7 +201,13 @@ fn check_joins(replay: &Replay, thumb: [u8; 2]) -> [[Outside; 2]; 2] {
             let start = |size: u16, position: u16| ((size - pixels) * position + 127) / 256;
             let above = start(37, join.y);
             assert_eq!((pixels, start(17, join.x)), (2, 7));
-            assert_eq!(if top { above } else { 37 - pixels - above }, 27);
+            if top && placement == CaptionPlacement::Inline {
+                assert_eq!(join.y, 128);
+                assert_eq!(above, (35 * 128 + 127) / 256);
+                assert_eq!((above, above + pixels, 37 - above - pixels), (17, 19, 18));
+            } else {
+                assert_eq!(if top { above } else { 37 - pixels - above }, 27);
+            }
             assert_eq!((join.style, join.radius, join.gap), (Style::Solid, 0, None));
             assert_eq!(join.arm_colors[..2], [None, None]);
             assert_eq!((join.y, join.color), (bar.y, bar.color));
@@ -236,6 +265,12 @@ impl Widget for Panes {
 
 #[test]
 fn help_keeps_three_distinct_pane_grounds() -> Result<()> {
+    three_grounds(CaptionPlacement::Separate)?;
+    three_grounds(CaptionPlacement::Inline)
+}
+
+/// Both sides of each stem retain the original adjacent colors.
+fn three_grounds(placement: CaptionPlacement) -> Result<()> {
     let size = Size::new(80, 24);
     let mut h = Harness::builder(Container::stack())
         .size(size.w, size.h)
@@ -287,17 +322,14 @@ fn help_keeps_three_distinct_pane_grounds() -> Result<()> {
     let original = h.buf().capture();
     let dialog = h.canopy.with_root_context(|ctx| {
         let root = ctx.node_id();
-        let (dialog, _) = Dialog::new()
-            .with_margin(Edges::new(5, 23, 6, 17))
-            .with_title("Help")
-            .add(ctx, root, Text::new("Keyboard shortcuts"))?;
+        let (dialog, _) = help(placement).add(ctx, root, Text::new("Keyboard shortcuts"))?;
         ctx.set_layout_override(Dialog::frame(ctx, dialog)?, LayoutOverride::fill())?;
         Ok(dialog)
     })?;
     replay.draw(&mut h, "Help before focus transfer", TurnInput::Prepare)?;
     let middle = Outside::Rgb(70, 85, 120);
     assert_eq!(
-        check_joins(&replay, [24; 2]),
+        check_joins(&replay, placement, [24; 2]),
         [
             [Outside::Rgb(49, 70, 88), middle],
             [middle, Outside::Rgb(32, 96, 82)],
@@ -308,4 +340,140 @@ fn help_keeps_three_distinct_pane_grounds() -> Result<()> {
     replay.draw(&mut h, "remove Help", TurnInput::Prepare)?;
     assert_eq!(original, h.buf().capture());
     Ok(())
+}
+
+#[test]
+fn sliding_a_tab_interrupts_the_divider_even_under_spaces() -> Result<()> {
+    for mode in [FrameMode::Precise, FrameMode::Glyphs] {
+        let size = Size::new(80, 24);
+        let mut h = Harness::builder(Container::stack())
+            .size(size.w, size.h)
+            .frame_mode(mode)
+            .build()?;
+        let mut features = h.canopy.frame_features();
+        features.pitch = Some(PITCH);
+        h.canopy.set_frame_features(features);
+        h.canopy
+            .style_mut()
+            .rules()
+            .fg("dialog/frame/title", Color::White)
+            .bg("dialog/frame/title", Color::DarkRed)
+            .apply();
+        h.canopy.with_root_context(|ctx| {
+            let row = ctx.add_child(
+                ctx.node_id(),
+                Columns::new().with_frame(BoxGlyphs::ROUND, BoxGlyphs::ROUND),
+            )?;
+            ctx.add_child(row, Container::column())?;
+            let middle = ctx.add_child(row, Container::column().with_focusable(true))?;
+            ctx.add_child(row, Container::column())?;
+            ctx.set_focus(middle)
+        })?;
+        let mut replay = Replay::new(size);
+        replay.draw(&mut h, "before sliding tab", TurnInput::Prepare)?;
+        let panes = h.buf().capture();
+        let (dialog, token) = h.canopy.with_root_context(|ctx| {
+            let root = ctx.node_id();
+            let (dialog, body) = help(CaptionPlacement::Inline).add(
+                ctx,
+                root,
+                Text::new("Body").with_focusable(true),
+            )?;
+            ctx.set_layout_override(Dialog::frame(ctx, dialog)?, LayoutOverride::fill())?;
+            let token = ctx.open_modal(ModalOptions::new(root, dialog, body))?;
+            Ok((dialog, token))
+        })?;
+        replay.draw(&mut h, "short title", TurnInput::Prepare)?;
+        let short = h.buf().capture();
+        // Move a letter, the internal space, the leading and trailing
+        // spaces and finally a letter back across the same divider.
+        h.canopy
+            .with_root_context(|ctx| Dialog::set_title(ctx, dialog, "File browser"))?;
+        for x in [17, 20, 25, 12, 17] {
+            h.canopy.with_root_context(|ctx| {
+                ctx.set_layout_override(
+                    dialog,
+                    LayoutOverride::fill().padding(Edges::new(5, 40 - x, 6, x)),
+                )
+            })?;
+            replay.draw(&mut h, "slide File browser", TurnInput::Prepare)?;
+            check_tab(&h, &replay, x + 2);
+        }
+        h.canopy
+            .with_root_context(|ctx| Dialog::set_title(ctx, dialog, "Help"))?;
+        replay.draw(&mut h, "shrink tab", TurnInput::Prepare)?;
+        assert_eq!(short, h.buf().capture());
+        if mode == FrameMode::Glyphs {
+            assert_eq!(
+                h.buf().get(Point::new(27, 4)).unwrap().ch,
+                BoxGlyphs::ROUND.vertical
+            );
+        } else {
+            let cells = replay.peer.visible_borders();
+            for (row, arms) in [(4, Arms::UP_DOWN), (5, Arms::LEFT_RIGHT_UP)] {
+                let join = cells
+                    .iter()
+                    .find(|c| (c.col, c.row) == (27, row))
+                    .unwrap()
+                    .set
+                    .junction
+                    .unwrap();
+                assert_eq!(join.arms, arms.bits());
+                assert_eq!(join.y, 128);
+            }
+        }
+        h.canopy.with_root_context(|ctx| {
+            ctx.close_modal(token)?;
+            ctx.remove_subtree(dialog)
+        })?;
+        replay.draw(&mut h, "close sliding tab", TurnInput::Prepare)?;
+        assert_eq!(panes, h.buf().capture());
+    }
+    Ok(())
+}
+
+/// The stem stops one cell short. Both horizontal arms meet the padded tab.
+fn check_tab(h: &Harness, replay: &Replay, left: u32) {
+    let title = " File browser ";
+    let right = left + title.len() as u32;
+    assert!((left..right).contains(&27));
+    let cells = replay.peer.visible_borders();
+    let at = |x: u32, y| {
+        cells
+            .iter()
+            .find(|c| (c.col, c.row) == (x as usize, y))
+            .and_then(|c| c.set.junction)
+    };
+    for (x, ch) in (left..right).zip(title.chars()) {
+        let cell = h.buf().get(Point::new(x, 5)).unwrap();
+        assert_eq!(
+            (cell.ch, cell.style.fg, cell.style.bg),
+            (ch, Color::White, Color::DarkRed),
+            "tab x={x}"
+        );
+        assert!(at(x, 5).is_none());
+    }
+    if h.canopy.frame_mode() == FrameMode::Glyphs {
+        assert_eq!(
+            h.buf().get(Point::new(27, 3)).unwrap().ch,
+            BoxGlyphs::ROUND.vertical
+        );
+        assert_eq!(h.buf().get(Point::new(27, 4)).unwrap().rendered_text(), " ");
+        for x in [left - 1, right] {
+            assert_eq!(
+                h.buf().get(Point::new(x, 5)).unwrap().ch,
+                BoxGlyphs::ROUND.horizontal
+            );
+        }
+    } else {
+        assert_eq!(at(27, 3).unwrap().arms, Arms::UP_DOWN.bits());
+        assert!(
+            at(27, 4).is_none(),
+            "stem touches the tab at {left}..{right}"
+        );
+        for x in [left - 1, right] {
+            let bar = at(x, 5).unwrap();
+            assert_eq!((bar.arms, bar.y), (Arms::LEFT_RIGHT.bits(), 128));
+        }
+    }
 }

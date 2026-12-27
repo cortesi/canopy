@@ -15,7 +15,7 @@ use crate::{
     commands::{CommandError, CommandParamKind, CommandRequirement},
     desktop, geom,
     input::{self, BindingActionKind, BindingId, BindingPhase, InputSpec},
-    layout::{FrameMode, ScrollAxis},
+    layout::{CaptionPlacement, FrameMode, ScrollAxis},
     render::{MotionSettings, ScreenCapture, cursor},
     runtime::{self, NoticeLevel, NoticePost, NoticeSource},
     script::{self, ScriptShot},
@@ -1042,6 +1042,8 @@ impl From<&commands::CommandStatus> for SemanticActionStatus {
 pub(super) struct FrameInfo {
     /// Effective layout after local fallback.
     mode: FrameMode,
+    /// Placement after fitting the title to the available sides and height.
+    caption_placement: CaptionPlacement,
     /// Frame including its sides and padding.
     outer: Rect,
     /// Body inside the reservations and padding.
@@ -1071,6 +1073,7 @@ impl From<&runtime::FrameInfo> for FrameInfo {
         let layout = frame.layout;
         Self {
             mode: layout.mode,
+            caption_placement: layout.caption_placement,
             outer: layout.outer.into(),
             content: layout.content.into(),
             header: layout.header.into(),

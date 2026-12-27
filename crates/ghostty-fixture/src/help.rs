@@ -54,7 +54,11 @@ impl Widget for Stage {
                     render.fill(path, outer, ' ')?;
                     if pane == *west && self.preview.is_some() {
                         // Four columns before the shared rule.
-                        render.text(path, Line::new(outer.right().saturating_sub(5), 5, 2), "AB")?;
+                        render.text(
+                            path,
+                            Line::new(outer.right().saturating_sub(5), 5, 2),
+                            "AB",
+                        )?;
                     }
                 }
             }
@@ -113,7 +117,11 @@ impl Widget for Blank {
 /// Use literal colors so palette and text rasterization cannot affect a join.
 pub fn app(inline: bool) -> Result<Canopy> {
     let mut app = CanopyBuilder::new().build()?;
-    let title = if inline { canopy::rgb!("613c76") } else { canopy::rgb!("482854") };
+    let title = if inline {
+        canopy::rgb!("613c76")
+    } else {
+        canopy::rgb!("482854")
+    };
     app.style_mut()
         .rules()
         .bg("", canopy::rgb!("282c34"))
@@ -130,7 +138,9 @@ pub fn app(inline: bool) -> Result<Canopy> {
         .fg("dialog/rule", canopy::rgb!("aab8c8"))
         .bg("cover", canopy::rgb!("482854"))
         .apply();
-    app.replace_root(Stage { preview: inline.then(GraphicId::allocate) })?;
+    app.replace_root(Stage {
+        preview: inline.then(GraphicId::allocate),
+    })?;
     Ok(app)
 }
 
@@ -163,10 +173,13 @@ fn place(area: Rect) -> LayoutOverride {
 /// Apply one deterministic edit. Retain focus on the middle pane while its
 /// owned popup is present so both stems retain their focused color.
 pub fn update(app: &mut Canopy, action: &str) -> Result<Option<u32>> {
-    let preview = app.with_root_view(|ctx| ctx.with_widget(ctx.node_id(), |stage: &Stage| Ok(stage.preview)))?;
+    let preview = app
+        .with_root_view(|ctx| ctx.with_widget(ctx.node_id(), |stage: &Stage| Ok(stage.preview)))?;
     let inline = preview.is_some();
     if inline && !app.graphics().kitty_placeholders {
-        return Err(Error::Invalid("inline Help requires Kitty placeholders".into()));
+        return Err(Error::Invalid(
+            "inline Help requires Kitty placeholders".into(),
+        ));
     }
     if action == "idle" {
         return Ok(preview.map(GraphicId::get));
@@ -190,11 +203,19 @@ pub fn update(app: &mut Canopy, action: &str) -> Result<Option<u32>> {
             .ok_or_else(|| Error::Invalid("missing viewport".into()))?
             .outer
             .w;
-        let left = || before.as_ref().and_then(|layout| layout.dividers.first().copied())
-            .ok_or_else(|| Error::Invalid("missing left stem".into()));
+        let left = || {
+            before
+                .as_ref()
+                .and_then(|layout| layout.dividers.first().copied())
+                .ok_or_else(|| Error::Invalid("missing left stem".into()))
+        };
         // Anchor the trailing pad one column before the divider. Moving by
         // one cell then tests a pad, an internal space and finally a letter.
-        let x = if inline { left()?.saturating_sub(8) } else { width.saturating_sub(40) / 2 };
+        let x = if inline {
+            left()?.saturating_sub(8)
+        } else {
+            width.saturating_sub(40) / 2
+        };
         let area = Rect::new(x, 5, 40, 13);
         match (action, children.as_slice()) {
             ("help", [_]) => {
@@ -218,7 +239,9 @@ pub fn update(app: &mut Canopy, action: &str) -> Result<Option<u32>> {
             }
             ("blank", [_, _]) => {
                 let x = left()?;
-                let y = before.as_ref().and_then(|layout| layout.help)
+                let y = before
+                    .as_ref()
+                    .and_then(|layout| layout.help)
                     .ok_or_else(|| Error::Invalid("missing Help".into()))?[1];
                 let cover = ctx.add_child(root, Blank)?;
                 ctx.with_widget_mut(middle, |_: &mut Middle, ctx| ctx.own_overlay(cover))?;
@@ -235,7 +258,10 @@ pub fn update(app: &mut Canopy, action: &str) -> Result<Option<u32>> {
             }
             ("video" | "shrink", [_, dialog]) if inline => {
                 ctx.with_widget_mut(middle, |pane: &mut Middle, _| {
-                    let image = pane.image.as_mut().ok_or_else(|| Error::Invalid("missing preview".into()))?;
+                    let image = pane
+                        .image
+                        .as_mut()
+                        .ok_or_else(|| Error::Invalid("missing preview".into()))?;
                     image.revision += 1;
                     image.rgba = Case::Combined.texture(action == "video");
                     Ok(())
@@ -329,7 +355,11 @@ pub fn geometry(frame: &FrameSnapshot) -> Geometry {
 
 #[cfg(test)]
 mod tests {
-    use canopy::{input::mouse::FrameFeatures, render::{GraphicsCapabilities, PLACEHOLDER_CHAR}, runtime::TurnInput};
+    use canopy::{
+        input::mouse::FrameFeatures,
+        render::{GraphicsCapabilities, PLACEHOLDER_CHAR},
+        runtime::TurnInput,
+    };
 
     use super::*;
 
@@ -356,18 +386,29 @@ mod tests {
             assert_eq!(base.buffer.get(Point::new(left - 3, 5)).unwrap().ch, 'B');
             let mut prior = base.clone();
             for action in [
-                "help", "thumb", "blank", "move", "expand", "video", "slide", "shrink", "dismiss", "idle",
+                "help", "thumb", "blank", "move", "expand", "video", "slide", "shrink", "dismiss",
+                "idle",
             ] {
                 assert_eq!(update(&mut app, action)?, Some(id));
                 app.turn(TurnInput::Prepare)?;
                 let frame = app.snapshot().expect("after action");
                 let buf = &frame.buffer;
-                assert_eq!(frame.frame_id.0, prior.frame_id.0 + u64::from(action != "idle"));
+                assert_eq!(
+                    frame.frame_id.0,
+                    prior.frame_id.0 + u64::from(action != "idle")
+                );
                 let image = &buf.graphics()[0];
                 assert_eq!((image.id.get(), image.cols, image.rows), (id, 6, 4));
-                assert_eq!(image.rgba, Case::Combined.texture(matches!(action, "video" | "slide")));
+                assert_eq!(
+                    image.rgba,
+                    Case::Combined.texture(matches!(action, "video" | "slide"))
+                );
                 for x in left + 2..left + 8 {
-                    assert_eq!(buf.get(Point::new(x, 4)).unwrap().ch, PLACEHOLDER_CHAR, "{mode:?} {action}");
+                    assert_eq!(
+                        buf.get(Point::new(x, 4)).unwrap().ch,
+                        PLACEHOLDER_CHAR,
+                        "{mode:?} {action}"
+                    );
                 }
                 if action == "video" {
                     assert_eq!(buf.cells(), prior.buffer.cells());
@@ -387,7 +428,11 @@ mod tests {
                     _ => (left - 8, "Help"),
                 };
                 let len = text::width(title);
-                assert_eq!(layout.caption, Some([x + 3, 5, len, 1]), "{mode:?} {action}");
+                assert_eq!(
+                    layout.caption,
+                    Some([x + 3, 5, len, 1]),
+                    "{mode:?} {action}"
+                );
                 assert_eq!(layout.tab, Some([x + 2, 5, len + 2, 1]));
                 for (i, ch) in format!(" {title} ").chars().enumerate() {
                     let cell = buf.get(Point::new(x + 2 + i as u32, 5)).unwrap();

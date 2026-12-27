@@ -17,7 +17,7 @@ use canopy::{
 use itty_core::{GraphicPlacement as Received, Session};
 
 use super::{PITCH, Replay, occurrences, receiver};
-use crate::{BoxGlyphs, Columns, Container, Dialog, Frame, Text};
+use crate::{BoxGlyphs, Columns, Container, Dialog, Frame, FrameSpec, Text};
 
 /// Check exact storage and use the application's registration slot as
 /// the canonical identity. Texture generations are local to a receiver.
@@ -73,9 +73,17 @@ fn video(id: GraphicId, frame: u8) -> GraphicPlacement {
     }
 }
 
-/// Check every exposed tile, including the column under the dialog rule.
-/// Gaps, duplicate tiles and re-fitting after clipping are all failures.
+/// The column under the native dialog rule remains visible.
 fn check_video(replay: &Replay, id: GraphicId, frame: u8, first: usize, masked: bool) {
+    check_tiles(replay, id, frame, |x, y| {
+        let hidden = masked && (12..14).contains(&y) && (54..60).contains(&x);
+        x >= first && !hidden
+    });
+}
+
+/// Check every exposed tile by screen coordinates. Gaps, duplicate tiles
+/// and re-fitting after clipping are all failures.
+fn check_tiles(replay: &Replay, id: GraphicId, frame: u8, expected: impl Fn(usize, usize) -> bool) {
     let mut seen = [[false; 14]; 5];
     for p in replay.peer.renderable_graphics() {
         assert!(p.is_placeholder);
@@ -109,10 +117,9 @@ fn check_video(replay: &Replay, id: GraphicId, frame: u8, first: usize, masked: 
     }
     for (row, tiles) in seen.iter().enumerate() {
         for (col, &visible) in tiles.iter().enumerate() {
-            let hidden = masked && (2..4).contains(&row) && (6..12).contains(&col);
             assert_eq!(
                 visible,
-                col + 48 >= first && !hidden,
+                expected(col + 48, row + 10),
                 "video tile {col},{row}"
             );
         }
@@ -454,5 +461,113 @@ fn inline_icon_is_one_span_and_keeps_its_id_through_recolor() -> Result<()> {
         replay.draw(&mut h, "restore icon", TurnInput::Prepare)?;
         assert_eq!(replay.peer.renderable_graphics()[0].image_id, id.get());
     }
+    Ok(())
+}
+
+#[test]
+fn inline_tab_covers_text_then_live_video_and_restores_both() -> Result<()> {
+    for mode in [FrameMode::Precise, FrameMode::Glyphs] {
+        tab_over_video(mode)?;
+    }
+    Ok(())
+}
+
+/// Move one opaque title from a wide continuation onto the top video
+/// row. A glyph bar replaces image cells. Native ink retains the picture
+/// beneath its exposed half, except across the complete tab.
+fn tab_over_video(mode: FrameMode) -> Result<()> {
+    let size = Size::new(80, 24);
+    let clock = Arc::new(ManualClock::new());
+    let mut h = Harness::builder(Container::stack().with_focusable(true))
+        .size(size.w, size.h)
+        .motion(true)
+        .clock(clock.clone())
+        .frame_mode(mode)
+        .build()?;
+    setup(&mut h);
+    h.canopy
+        .style_mut()
+        .rules()
+        .bg(
+            "background",
+            Animation::pulse(Color::DarkBlue, Color::DarkGreen, MODAL_FADE * 4),
+        )
+        .bg("under", Color::DarkGrey)
+        .bg("video", Color::DarkRed)
+        .fg("frame/title", Color::Yellow)
+        .apply();
+    let id = GraphicId::allocate();
+    let ground = h.canopy.with_root_context(|ctx| {
+        let root = ctx.node_id();
+        ctx.add_child(root, Frame::from_spec(FrameSpec::outline("base"))?)?;
+        let ground = ctx.add_child(root, Ground(video(id, 1)))?;
+        ctx.set_focus(root)?;
+        Ok(ground)
+    })?;
+    let mut replay = Replay::new(size);
+    replay.draw(&mut h, "unobstructed text and video", TurnInput::Prepare)?;
+    check_video(&replay, id, 1, 48, false);
+    let base = h.buf().capture();
+    assert!(h.buf().get(Point::new(19, 5)).unwrap().continuation);
+    let (holder, frame, body) = h.canopy.with_root_context(|ctx| {
+        let holder = ctx.add_child(ctx.node_id(), Container::stack())?;
+        ctx.set_layout_override(holder, position(17, 5))?;
+        let frame = ctx.add_child(holder, Frame::new().with_title("A B"))?;
+        ctx.set_layout_override(frame, LayoutOverride::fill())?;
+        let body = ctx.add_child(frame, Container::stack().with_focusable(true))?;
+        Ok((holder, frame, body))
+    })?;
+    replay.draw(&mut h, "tab over continuation", TurnInput::Prepare)?;
+    assert_ne!(h.buf().get(Point::new(18, 5)).unwrap().ch, '界');
+    assert_eq!(h.locate(" A B "), Some(Rect::new(19, 5, 5, 1)));
+    h.canopy.with_root_context(|ctx| {
+        ctx.set_focus(body)?;
+        ctx.set_layout_override(holder, position(49, 10))
+    })?;
+    replay.draw(&mut h, "tab over video", TurnInput::Prepare)?;
+    let check = |replay: &Replay, revision, end| {
+        check_tiles(replay, id, revision, |x, y| {
+            x == 48
+                || (mode == FrameMode::Precise && (x == 49 || y == 10 && !(51..end).contains(&x)))
+        });
+    };
+    check(&replay, 1, 56);
+    // The title and all three spaces follow the same live panel paint
+    // as the empty interior. Read the emitted cells, not a resting capture.
+    let ground_color = |r: &Replay| {
+        r.peer.inspect_terminal(|term| {
+            let expected = term.grid().display_iter().nth(11 * 80 + 51).unwrap().bg;
+            for cell in term.grid().display_iter().skip(10 * 80 + 51).take(5) {
+                assert_eq!(cell.bg, expected, "title cell {:?}", cell.point);
+            }
+            expected
+        })
+    };
+    let first = ground_color(&replay);
+    clock.advance(MODAL_FADE)?;
+    let change = replay.draw(&mut h, "moving tab ground", TurnInput::Wake)?;
+    assert_eq!(occurrences(&change, b"\x1b_Ga=t"), 0);
+    assert_ne!(first, ground_color(&replay));
+    h.canopy.with_root_context(|ctx| {
+        ctx.update(ground, |g: &mut Ground| g.0 = video(id, 2))?;
+        ctx.update(frame, |f: &mut Frame| f.set_title("Video help"))
+    })?;
+    replay.draw(&mut h, "grow title and update video", TurnInput::Prepare)?;
+    assert_eq!(h.locate(" Video help "), Some(Rect::new(51, 10, 12, 1)));
+    check(&replay, 2, 63);
+    h.canopy
+        .with_root_context(|ctx| ctx.update(frame, |f: &mut Frame| f.set_title("A B")))?;
+    replay.draw(&mut h, "reveal updated tiles", TurnInput::Prepare)?;
+    check(&replay, 2, 56);
+    h.canopy.with_root_context(|ctx| {
+        ctx.set_focus(ctx.node_id())?;
+        ctx.remove_subtree(holder)
+    })?;
+    replay.draw(&mut h, "reveal entire live frame", TurnInput::Prepare)?;
+    check_video(&replay, id, 2, 48, false);
+    let restored = h.buf().capture();
+    assert_eq!(base.rows, restored.rows);
+    assert_eq!(base.styles, restored.styles);
+    assert_eq!(base.borders, restored.borders);
     Ok(())
 }

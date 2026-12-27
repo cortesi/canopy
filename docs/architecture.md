@@ -756,11 +756,40 @@ sources stay square even when both colors happen to match. Use square
 corners for double, dashed and dotted outlines. Connected columns need
 solid outlines and matching geometry for their normal and focused looks.
 
-A title normally reserves a band while it has text. Use
-`set_header_reserved(true)` to keep space for changing captions.
-FileSelect reserves that band for visible split paths and for panes
-attached with `PaneKeys::Own.with_edit_tracking()`. The first edit
-and a subsequent save only change the label.
+### Titles and shared edges
+
+Use `FrameSpec::panel()` for joined panes, `dialog()` for overlays,
+`inset()` for a square control and `group()` for a single top rule.
+Both native rules and fallback glyphs use the same fitted title.
+Stock titles occupy the top rule. An inline title gives a fixed box
+one more body row and lets a measured dialog shrink by one row.
+
+```rust
+use canopy_widgets::{CaptionPlacement, Dialog};
+
+let compact = Dialog::new().with_title("Settings");
+let separate = Dialog::new()
+    .with_title("Settings")
+    .with_caption_placement(CaptionPlacement::Separate);
+```
+
+An inline title centers the top stroke on the row, including the corners,
+shared junctions and untitled peers. Other edges keep their usual clearance.
+The end label fits first. Each title gets a space on either side, with
+one visible rule cell between tabs and beside each corner. A lower divider
+stops a cell short of the tab. The painter shortens titles at grapheme
+boundaries or hides them when space runs out. The inspector retains the full
+text. The tab and its spaces cover any text or video behind them.
+
+Set the title background explicitly to color the tab. Otherwise it follows
+the panel fill across the same gradient or animation. A group without a fill
+keeps the background of each cell. For a caption with controls, reserve a
+separate header. Low-level `FrameInsets` default to that placement. A missing
+top rule also puts the header on its own row. Check the fitted placement in
+`FrameLayout.caption_placement`. Footers and scroll tracks keep their rows.
+
+Use `set_header_reserved(true)` to keep the layout stable across title
+changes. FileSelect uses this for split paths and tracked edits.
 
 ### Measuring and drawing
 

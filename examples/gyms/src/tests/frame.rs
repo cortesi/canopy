@@ -58,13 +58,10 @@ fn pattern_scroll(harness: &mut Harness) -> Result<Point> {
 }
 
 #[test]
-fn the_frame_reserves_its_title_glyph_rim_and_scrollbars_by_mode() -> Result<()> {
+fn inline_frame_keeps_the_same_body_and_scrollbars_in_every_mode() -> Result<()> {
     let mut harness = framegym_harness()?;
-    for (mode, expected) in [
-        (FrameMode::Glyphs, RectI32::new(1, 1, 18, 18)),
-        (FrameMode::Gutters, RectI32::new(1, 2, 18, 17)),
-        (FrameMode::Precise, RectI32::new(1, 2, 18, 17)),
-    ] {
+    let expected = RectI32::new(1, 1, 18, 18);
+    for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
         harness.canopy.set_frame_mode(mode);
         harness.render()?;
         let (frame, pattern) = frame_views(&mut harness)?;
@@ -101,9 +98,9 @@ fn a_padded_dialog_in_a_precise_view() -> anyhow::Result<()> {
         let outer = ctx.view_of(frame).unwrap().outer;
         let inner = ctx.view_of(body).unwrap().outer;
         assert_eq!(inner.tl.x - outer.tl.x, 3);
-        assert_eq!(inner.tl.y - outer.tl.y, 3);
+        assert_eq!(inner.tl.y - outer.tl.y, 2);
         assert_eq!(outer.w - inner.w, 6);
-        assert_eq!(outer.h - inner.h, 5);
+        assert_eq!(outer.h - inner.h, 4);
         Ok(())
     })?;
     Ok(())

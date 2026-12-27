@@ -25,7 +25,7 @@ pub enum FrameMode {
     /// Rules occupy text cells when requested or when the terminal lacks
     /// borders.
     Glyphs,
-    /// Rules have dedicated cells. Mouse reports use cell coordinates.
+    /// Rules have dedicated cells. Scroll tracks have cell-sized hit targets.
     Gutters,
     /// Rules have dedicated cells. Reports can carry pixel offsets.
     /// The headless default.
@@ -34,7 +34,19 @@ pub enum FrameMode {
 }
 
 /// Where a frame puts a non-interactive title.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    crate::ScriptEnum,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum CaptionPlacement {
     /// Interrupt the top rule with a padded title.
