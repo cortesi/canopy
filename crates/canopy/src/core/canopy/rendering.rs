@@ -1,6 +1,6 @@
 //! Rendering pipeline for the canopy facade.
 
-use std::sync::Arc;
+use std::{any::type_name, ptr, sync::Arc};
 
 use super::{Canopy, FrameId, motion::PrimaryCursor, scripting::Startup};
 use crate::{
@@ -494,27 +494,47 @@ impl Canopy {
         if cfg!(debug_assertions) {
             next.validate_canonical()?;
         }
-        let previous = self.frame.emitted_buf.take();
-        be.reset()?;
-        be.sync_graphics(next.graphics())?;
-        if let Some(previous) = &previous {
-            next.write_diff(previous, be)?;
-        } else {
-            next.write(be)?;
+        let target = (type_name::<R>(), ptr::from_ref(be).addr());
+        if self.frame.emitted_to != Some(target) {
+            self.invalidate_output();
         }
-        let parked = snapshot
-            .cursors
-            .iter()
-            .find(|cursor| cursor.primary)
-            .map(|cursor| cursor.location);
-        be.park_cursor(parked)?;
-        be.flush()?;
+        let previous = self.frame.emitted_buf.take();
+        let mut emit = || {
+            be.reset()?;
+            be.sync_graphics(next.graphics())?;
+            if let Some(previous) = &previous {
+                next.write_diff(previous, be)?;
+            } else {
+                next.write(be)?;
+            }
+            let parked = snapshot
+                .cursors
+                .iter()
+                .find(|cursor| cursor.primary)
+                .map(|cursor| cursor.location);
+            be.park_cursor(parked)?;
+            be.flush()
+        };
+        if let Err(error) = emit() {
+            // The underlying error takes precedence if recovery also fails.
+            drop(be.recover());
+            return Err(error);
+        }
+        self.frame.emitted_to = Some(target);
         self.frame.emitted_buf = Some(next);
         if let Some(previous) = previous {
             self.frame.retire(previous);
         }
         self.schedule_motion(now);
         Ok(())
+    }
+
+    /// Forget the terminal baseline on a backend switch or session resume.
+    pub(crate) fn invalidate_output(&mut self) {
+        self.frame.emitted_to = None;
+        if let Some(previous) = self.frame.emitted_buf.take() {
+            self.frame.retire(previous);
+        }
     }
 
     /// Prepare and render the widget tree explicitly.

@@ -16,11 +16,14 @@ use crate::{
     style::ResolvedStyle,
 };
 
+/// Differential rectangle operations for cell borders.
+mod border;
 /// A frame as styled text, for renderers outside the terminal.
 mod capture;
 /// Motion records and cursor painting.
 mod motion;
-pub use capture::{CaptureGraphic, CaptureRun, CaptureStyle, ScreenCapture};
+use border::BorderGrid;
+pub use capture::{BorderRun, CaptureGraphic, CaptureRun, CaptureStyle, ScreenCapture};
 pub use motion::MotionStyle;
 
 /// NULL character constant.
@@ -219,6 +222,8 @@ pub struct TermBuf {
     pub(crate) size: Size,
     /// Backing cell storage.
     pub(crate) cells: Vec<Cell>,
+    /// Resolved borders, keyed by physical cell (including continuations).
+    borders: BorderGrid,
     /// Moving graphemes, keyed by base cell index.
     motion: BTreeMap<usize, motion::MotionRecord>,
     /// Native terminal graphics referenced by placeholder cells in this frame.
@@ -334,6 +339,7 @@ impl TermBuf {
         Ok(Self {
             size,
             cells,
+            borders: BorderGrid::new(),
             motion: BTreeMap::new(),
             graphics: Vec::new(),
             graphic_index: HashMap::new(),
@@ -358,6 +364,7 @@ impl TermBuf {
                     cell.set(ch, style);
                 }
                 buf.motion.clear();
+                buf.borders.clear();
                 buf.graphics.clear();
                 buf.graphic_index.clear();
                 buf.icon_text.clear();
@@ -780,6 +787,7 @@ impl TermBuf {
         prev.validate_canonical()?;
         self.validate_canonical()?;
         self.write_diff(prev, backend)
+            .inspect_err(|_| drop(backend.recover()))
     }
 
     /// Diff this buffer against `prev` as `emit_diff` does, for buffers the
@@ -792,8 +800,8 @@ impl TermBuf {
         let mut dirty: Vec<bool> = (0..self.size.h)
             .map(|y| self.row(y) != prev.row(y))
             .collect();
-        if !dirty.contains(&true) {
-            return Ok(());
+        if !dirty.contains(&true) && border::resets(&prev.borders, &self.borders).is_empty() {
+            return border::repair(backend, self.size.w, &prev.borders, &self.borders);
         }
         let scroll = backend
             .supports_line_shift()
@@ -813,13 +821,18 @@ impl TermBuf {
             None => None,
         };
         let width = self.size.w as usize;
-        let can_shift = backend.supports_char_shift();
-        let mut out = Emission::default();
+        let can_shift =
+            self.borders.is_empty() && prev.borders.is_empty() && backend.supports_char_shift();
+        let mut out = Emission {
+            predicted: border::predict(prev, scroll),
+            ..Emission::default()
+        };
         for y in 0..self.size.h {
             let current_row = self.row(y);
             let source = scroll.map_or(Some(y), |scroll| scroll.source(y));
             let Some(source) = source else {
                 // The scroll exposed the row, so all of it repaints.
+                out.previous = &[];
                 render_line_range(backend, current_row, y, 0, width, &mut out)?;
                 continue;
             };
@@ -827,6 +840,7 @@ impl TermBuf {
                 continue;
             }
             let prev_row = prev.row(source);
+            out.previous = prev_row;
 
             if can_shift
                 && let Some(shift) = detect_line_shift(current_row, prev_row, MAX_LINE_SHIFT)
@@ -871,7 +885,16 @@ impl TermBuf {
                 x = end_x;
             }
         }
-        Ok(())
+        // A reset of an implicit joint attribute requires rewriting the
+        // owning grapheme. This can also erase its wide partner's borders.
+        for index in border::resets(&out.predicted, &self.borders) {
+            if out.predicted.contains_key(&index) {
+                let y = (index / width) as u32;
+                out.previous = &[];
+                render_line_range(backend, self.row(y), y, index % width, 1, &mut out)?;
+            }
+        }
+        border::repair(backend, self.size.w, &out.predicted, &self.borders)
     }
 
     /// Emit this terminal buffer in full to the provided backend,
@@ -879,18 +902,19 @@ impl TermBuf {
     /// backend.
     pub fn emit<R: RenderBackend>(&self, backend: &mut R) -> Result<()> {
         self.validate_canonical()?;
-        self.write(backend)
+        self.write(backend).inspect_err(|_| drop(backend.recover()))
     }
 
     /// Emit this buffer in full as `emit` does, for a buffer the caller
     /// knows is canonical.
     pub(crate) fn write<R: RenderBackend>(&self, backend: &mut R) -> Result<()> {
+        backend.begin_repaint()?;
         let width = self.size.w as usize;
         let mut out = Emission::default();
         for y in 0..self.size.h {
             render_line_range(backend, self.row(y), y, 0, width, &mut out)?;
         }
-        Ok(())
+        border::repair(backend, self.size.w, &out.predicted, &self.borders)
     }
 }
 
@@ -1054,7 +1078,11 @@ fn line_matches_shift(current: &[Cell], prev: &[Cell], shift: i32) -> bool {
 /// The state of one emission: the text of the run it is writing, and the
 /// style the backend last took.
 #[derive(Default)]
-struct Emission {
+struct Emission<'a> {
+    /// Predictions after line shifts and the text actually emitted so far.
+    predicted: BorderGrid,
+    /// The row before these writes, for wide partners at the ends of a run.
+    previous: &'a [Cell],
     /// Text of the current run.
     text: String,
     /// Style the backend last took, which later runs in it need not repeat.
@@ -1068,12 +1096,20 @@ fn render_line_range<R: RenderBackend>(
     y: u32,
     start: usize,
     len: usize,
-    out: &mut Emission,
+    out: &mut Emission<'_>,
 ) -> Result<()> {
     let Some((start, end)) = grapheme_range(row, start, len) else {
         return Ok(());
     };
 
+    if !out.predicted.is_empty() {
+        let base = y as usize * row.len();
+        let (first, last) =
+            grapheme_range(out.previous, start, end - start).unwrap_or((start, end));
+        for idx in base + first..base + last {
+            out.predicted.remove(&idx);
+        }
+    }
     let mut x = start;
     while x < end {
         x = render_styled_cells(backend, row, y, x, end, out)?;
@@ -1088,7 +1124,7 @@ fn render_styled_cells<R: RenderBackend>(
     y: u32,
     start: usize,
     end: usize,
-    out: &mut Emission,
+    out: &mut Emission<'_>,
 ) -> Result<usize> {
     let style = &row[start].style;
     let text = &mut out.text;

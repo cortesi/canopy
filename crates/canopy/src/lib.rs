@@ -113,7 +113,8 @@ pub mod render {
             index_to_diacritic,
         },
         termbuf::{
-            CaptureGraphic, CaptureRun, CaptureStyle, Cell, RenderLimits, ScreenCapture, TermBuf,
+            BorderRun, CaptureGraphic, CaptureRun, CaptureStyle, Cell, RenderLimits, ScreenCapture,
+            TermBuf,
         },
     };
 }

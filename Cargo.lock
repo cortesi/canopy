@@ -407,6 +407,7 @@ dependencies = [
  "flate2",
  "foldhash 0.2.0",
  "futures",
+ "itty-protocol",
  "proptest",
  "rand 0.10.3",
  "ruau",
@@ -2343,6 +2344,13 @@ version = "0.1.0"
 dependencies = [
  "itty-core",
  "tokio",
+]
+
+[[package]]
+name = "itty-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

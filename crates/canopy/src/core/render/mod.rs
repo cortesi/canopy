@@ -6,6 +6,7 @@ pub use graphics::{
     GraphicId, GraphicPlacement, GraphicsCapabilities, MAX_PLACEHOLDER_DIM, PLACEHOLDER_CHAR,
     diacritic_to_index, index_to_diacritic,
 };
+use itty_protocol::Change;
 
 use super::termbuf::{MotionStyle, TermBuf};
 use crate::{
@@ -66,6 +67,20 @@ pub trait RenderBackend {
     /// Shift lines within the inclusive (top..=bottom) region.
     /// Positive counts shift content down, negative counts shift content up.
     fn shift_lines(&mut self, _top: u32, _bottom: u32, _count: i32) -> Result<()> {
+        Ok(())
+    }
+    /// Start a full repaint with an empty border pen and reset rendition.
+    fn begin_repaint(&mut self) -> Result<()> {
+        Ok(())
+    }
+    /// Apply one border change to a rectangle of physical terminal cells.
+    /// Text rewrites clear decorations, so these follow all text in a frame.
+    fn border(&mut self, _loc: geom::Point, _change: Change, _rows: u16, _cols: u16) -> Result<()> {
+        Ok(())
+    }
+    /// Cancel interrupted control strings and restore the session's modes
+    /// after a failed write. The next frame must repaint the whole screen.
+    fn recover(&mut self) -> Result<()> {
         Ok(())
     }
     /// Flush output to the terminal.

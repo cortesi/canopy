@@ -4,10 +4,11 @@ use std::io::{Read, Write};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
+use itty_protocol::{BorderSet, Outside, Stroke};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
-use super::TermBuf;
+use super::{TermBuf, border};
 use crate::{
     render::GraphicPlacement,
     style::{AttrSet, Color, ResolvedStyle},
@@ -31,6 +32,115 @@ pub struct ScreenCapture {
     /// frame.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub graphics: Vec<CaptureGraphic>,
+    /// Physical decorations, independent of text and image placeholders.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub borders: Vec<BorderRun>,
+}
+
+/// A horizontal or vertical strip of identical cell-border attributes.
+/// Masks use version-one segment order. Multiple runs may contribute
+/// different strokes to the same cell and repeat its joint attributes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BorderRun {
+    /// Zero-based column of the first cell.
+    pub x: u32,
+    /// Zero-based row of the first cell.
+    pub y: u32,
+    /// Extend downwards when true and to the right otherwise.
+    pub vertical: bool,
+    /// Number of cells in the run.
+    pub len: u32,
+    /// Segments drawn with this stroke in each cell.
+    pub mask: u16,
+    /// Resolved color, line style, alignment, layer, width and priority.
+    #[schemars(with = "schema::Stroke")]
+    pub stroke: Stroke,
+    /// Rounded joint bits for the cell.
+    pub joints: u8,
+    /// Radius in 1/256 of the cell width.
+    pub radius: Option<u16>,
+    /// Background behind a rounded corner.
+    #[schemars(with = "Option<schema::Outside>")]
+    pub outside: Option<Outside>,
+}
+
+/// Schema equivalents keep terminal clients independent of JSON Schema.
+#[expect(
+    dead_code,
+    reason = "These types describe the serde representations of wire values."
+)]
+mod schema {
+    use schemars::JsonSchema;
+
+    /// Cutout fill.
+    #[derive(JsonSchema)]
+    pub(super) enum Outside {
+        /// Literal RGB value.
+        Rgb(u8, u8, u8),
+        /// Palette index.
+        Palette(u8),
+        /// Default background.
+        Default,
+    }
+
+    /// Stroke color.
+    #[derive(JsonSchema)]
+    enum Color {
+        /// Literal RGB value.
+        Rgb(u8, u8, u8),
+        /// Palette index.
+        Palette(u8),
+        /// Default foreground.
+        Foreground,
+    }
+
+    /// Alignment at the edge.
+    #[derive(JsonSchema)]
+    enum Placement {
+        /// Inside the cell.
+        Inside,
+        /// Centered on the boundary.
+        Centered,
+    }
+
+    /// Paint order relative to the text.
+    #[derive(JsonSchema)]
+    enum Layer {
+        /// Under glyphs.
+        Below,
+        /// Over glyphs.
+        Above,
+    }
+
+    /// Line pattern.
+    #[derive(JsonSchema)]
+    enum Style {
+        /// Continuous.
+        Solid,
+        /// Two parallel strokes.
+        Double,
+        /// Dashes.
+        Dashed,
+        /// Dots.
+        Dotted,
+    }
+
+    /// Wire stroke.
+    #[derive(JsonSchema)]
+    pub(super) struct Stroke {
+        /// Thickness in 1/256 of the cell width.
+        width: u8,
+        /// Line color.
+        color: Color,
+        /// Edge alignment.
+        placement: Placement,
+        /// Paint layer.
+        layer: Layer,
+        /// Line pattern.
+        style: Style,
+        /// Shared-edge priority.
+        priority: u8,
+    }
 }
 
 /// One native Kitty `U=1` graphic carried alongside a [`ScreenCapture`].
@@ -167,6 +277,32 @@ impl CaptureStyle {
 }
 
 impl TermBuf {
+    /// Return the resolved border runs without copying any text or graphics.
+    pub fn borders(&self) -> Vec<BorderRun> {
+        let mut cells = Vec::new();
+        for (&index, set) in &self.borders {
+            border::strokes(set, &BorderSet::default(), |stroke, mask| {
+                cells.push((index, (mask, stroke, set.joints, set.radius, set.outside)));
+            });
+        }
+        border::strips(self.size.w, cells)
+            .map(|strip| {
+                let (mask, stroke, joints, radius, outside) = strip.value;
+                BorderRun {
+                    x: strip.start.x,
+                    y: strip.start.y,
+                    vertical: strip.rows > 1,
+                    len: u32::from(strip.rows.max(strip.cols)),
+                    mask,
+                    stroke,
+                    joints,
+                    radius,
+                    outside,
+                }
+            })
+            .collect()
+    }
+
     /// Return the cells as styled text.
     pub fn capture(&self) -> ScreenCapture {
         let mut styles: Vec<CaptureStyle> = Vec::new();
@@ -217,6 +353,7 @@ impl TermBuf {
             styles,
             rows,
             graphics,
+            borders: self.borders(),
         }
     }
 }

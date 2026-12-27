@@ -533,6 +533,7 @@ mod tests {
                 styles: Vec::new(),
                 rows: vec![Vec::new()],
                 graphics: Vec::new(),
+                borders: Vec::new(),
             },
         };
         let outcome = if failed {

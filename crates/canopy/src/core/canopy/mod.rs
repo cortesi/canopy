@@ -217,6 +217,8 @@ struct FrameState {
     snapshot: Option<Arc<FrameSnapshot>>,
     /// Last successfully emitted terminal frame, invalidated by output failure.
     emitted_buf: Option<Arc<TermBuf>>,
+    /// Backend type and instance that received the last complete frame.
+    emitted_to: Option<(&'static str, usize)>,
     /// A retired frame buffer that no one shares, which the next render
     /// paints over instead of allocating.
     spare_buf: Option<TermBuf>,

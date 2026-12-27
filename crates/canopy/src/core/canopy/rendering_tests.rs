@@ -124,6 +124,7 @@ struct FailingBackend {
     fail_at: Option<Failure>,
     shifts: usize,
     flushes: usize,
+    recoveries: usize,
 }
 
 impl FailingBackend {
@@ -138,6 +139,11 @@ impl FailingBackend {
 }
 
 impl RenderBackend for FailingBackend {
+    fn recover(&mut self) -> Result<()> {
+        self.recoveries += 1;
+        Ok(())
+    }
+
     fn reset(&mut self) -> Result<()> {
         self.capture.reset()?;
         self.check_failure(Failure::Reset)
@@ -216,6 +222,7 @@ fn failed_output_repaints_even_when_the_next_frame_reverts() -> Result<()> {
             canopy.emit_frame(&mut backend),
             Err(Error::Driver(message)) if message == "injected backend failure"
         ));
+        assert_eq!(backend.recoveries, 1);
         assert_eq!(canopy.published_buf().unwrap().screen_text(), "b");
 
         // The failed output may already have painted 'b'. A diff against the
@@ -285,5 +292,21 @@ fn each_emitted_frame_flushes_once() -> Result<()> {
         assert_eq!(backend.flushes, count + 1, "frame {text}");
     }
     assert_eq!(backend.shifts, 1);
+    Ok(())
+}
+
+#[test]
+fn backend_switch_and_resume_repaint_even_when_the_snapshot_is_unchanged() -> Result<()> {
+    let mut canopy = app()?;
+    let mut first = TestRender::new();
+    let mut second = TestRender::new();
+    canopy.render(&mut first)?;
+    canopy.emit_frame(&mut second)?;
+    assert_eq!(second.text, ["a"]);
+    canopy.emit_frame(&mut second)?;
+    assert!(second.text.is_empty());
+    canopy.invalidate_output();
+    canopy.emit_frame(&mut second)?;
+    assert_eq!(second.text, ["a"]);
     Ok(())
 }

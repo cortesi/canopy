@@ -1225,3 +1225,269 @@ fn find_text_reads_an_empty_cell_as_a_space() {
         Some(Rect::new(0, 0, 3, 1))
     );
 }
+
+/// A receiving grid that applies a blank pen to printed graphemes. Shift
+/// lines here by copying whole rows, independently of the prediction code.
+struct BorderReceiver {
+    width: usize,
+    cells: Vec<itty_protocol::BorderSet>,
+    commands: Vec<(Point, itty_protocol::Change, u16, u16)>,
+    text_runs: Vec<String>,
+    shifts: usize,
+    repaints: usize,
+}
+
+impl BorderReceiver {
+    fn new(buf: &TermBuf) -> Self {
+        Self {
+            width: buf.size.w as usize,
+            cells: vec![Default::default(); buf.cells.len()],
+            commands: vec![],
+            text_runs: vec![],
+            shifts: 0,
+            repaints: 0,
+        }
+    }
+
+    fn verify(&self, buf: &TermBuf) -> Result<()> {
+        let mut clean = Self::new(buf);
+        buf.emit(&mut clean)?;
+        assert_eq!(clean.repaints, 1);
+        assert_eq!(self.cells, clean.cells);
+        for (index, actual) in self.cells.iter().enumerate() {
+            assert_eq!(
+                *actual,
+                buf.borders.get(&index).copied().unwrap_or_default()
+            );
+        }
+        Ok(())
+    }
+
+    fn clear_log(&mut self) {
+        self.commands.clear();
+        self.text_runs.clear();
+    }
+}
+
+impl RenderBackend for BorderReceiver {
+    fn begin_repaint(&mut self) -> Result<()> {
+        self.repaints += 1;
+        Ok(())
+    }
+
+    fn style(&mut self, _: &ResolvedStyle) -> Result<()> {
+        Ok(())
+    }
+
+    fn text(&mut self, at: Point, text: &str) -> Result<()> {
+        self.text_runs.push(text.to_owned());
+        let start = at.y as usize * self.width + at.x as usize;
+        let count: usize = text.graphemes(true).map(grapheme_width).sum();
+        self.cells[start..start + count].fill(Default::default());
+        Ok(())
+    }
+
+    fn border(
+        &mut self,
+        at: Point,
+        change: itty_protocol::Change,
+        rows: u16,
+        cols: u16,
+    ) -> Result<()> {
+        self.commands.push((at, change, rows, cols));
+        for row in 0..usize::from(rows) {
+            let start = (at.y as usize + row) * self.width + at.x as usize;
+            for cell in &mut self.cells[start..start + usize::from(cols)] {
+                cell.apply(change);
+            }
+        }
+        Ok(())
+    }
+
+    fn supports_line_shift(&self) -> bool {
+        true
+    }
+
+    fn shift_lines(&mut self, top: u32, bottom: u32, count: i32) -> Result<()> {
+        self.shifts += 1;
+        let rows = &mut self.cells[top as usize * self.width..(bottom as usize + 1) * self.width];
+        let gap = count.unsigned_abs() as usize * self.width;
+        let split = rows.len() - gap;
+        if count > 0 {
+            rows.rotate_right(gap);
+            rows[..gap].fill(Default::default());
+        } else {
+            rows.rotate_left(gap);
+            rows[split..].fill(Default::default());
+        }
+        Ok(())
+    }
+
+    fn supports_char_shift(&self) -> bool {
+        true
+    }
+
+    fn shift_chars(&mut self, _: Point, _: i32) -> Result<()> {
+        panic!("a decorated row cannot shift individual characters")
+    }
+
+    fn flush(&mut self) -> Result<()> {
+        Ok(())
+    }
+}
+
+fn decorate(buf: &mut TermBuf) {
+    let stroke = itty_protocol::Stroke {
+        color: itty_protocol::Color::Palette(7),
+        width: 24,
+        placement: itty_protocol::Placement::Inside,
+        layer: itty_protocol::Layer::Above,
+        priority: 0,
+        style: itty_protocol::Style::Solid,
+    };
+    for y in 0..buf.size.h {
+        for x in 0..buf.size.w {
+            let index = buf.idx(Point::new(x, y)).unwrap();
+            let mut set = itty_protocol::BorderSet::default();
+            if y == 0 {
+                set.segments[..2].fill(Some(stroke));
+            }
+            if y + 1 == buf.size.h {
+                set.segments[4..6].fill(Some(stroke));
+            }
+            if x == 0 {
+                set.segments[6..8].fill(Some(stroke));
+            }
+            if x + 1 == buf.size.w {
+                set.segments[2..4].fill(Some(stroke));
+            }
+            if !set.is_empty() {
+                buf.borders.insert(index, set);
+            }
+        }
+    }
+}
+
+#[test]
+fn border_repairs_cover_wide_replacements_combining_text_and_blanks() -> Result<()> {
+    let mut old = buf_from_rows(&["abcdef", "ghijkl"]);
+    decorate(&mut old);
+    let mut grid = BorderReceiver::new(&old);
+    old.emit(&mut grid)?;
+    for text in [
+        "abXdef",
+        "ab界ef",
+        "ab字ef",
+        "a界def",
+        "abz\u{301}def",
+        "Zabz\u{301}de",
+        "      ",
+    ] {
+        let mut new = old.clone();
+        new.text(&def_style(), Line::new(0, 0, 6), text)?;
+        grid.clear_log();
+        new.emit_diff(&old, &mut grid)?;
+        assert!(!grid.commands.is_empty());
+        if text == "abXdef" {
+            assert_eq!(grid.commands.len(), 1);
+            assert_eq!(grid.commands[0].0, Point::new(2, 0));
+            assert_eq!(grid.commands[0].3, 1);
+        }
+        grid.verify(&new)?;
+        old = new;
+    }
+    assert_eq!(grid.repaints, 1);
+    Ok(())
+}
+
+#[test]
+fn border_only_changes_form_strips_and_idle_sends_nothing() -> Result<()> {
+    let mut old = buf_from_rows(&["abcdef"; 8]);
+    decorate(&mut old);
+    let mut grid = BorderReceiver::new(&old);
+    old.emit(&mut grid)?;
+    grid.clear_log();
+    let mut new = old.clone();
+    for y in 2..6 {
+        for slot in &mut new.borders.get_mut(&(y * 6)).unwrap().segments[6..8] {
+            slot.as_mut().unwrap().width = 64;
+        }
+    }
+    new.emit_diff(&old, &mut grid)?;
+    grid.verify(&new)?;
+    assert!(grid.text_runs.is_empty());
+    assert_eq!(grid.commands.len(), 1);
+    let (at, _, rows, cols) = grid.commands[0];
+    assert_eq!((at, rows, cols), (Point::new(0, 2), 4, 1));
+    grid.clear_log();
+    new.emit_diff(&new, &mut grid)?;
+    assert!(grid.text_runs.is_empty() && grid.commands.is_empty());
+    let mut bare = new.clone();
+    bare.borders.clear();
+    bare.emit_diff(&new, &mut grid)?;
+    grid.verify(&bare)?;
+    assert!(grid.text_runs.is_empty());
+    assert!(
+        grid.commands.iter().all(|(_, cmd, _, _)| matches!(
+            cmd,
+            itty_protocol::Change::Segments { stroke: None, .. }
+        ))
+    );
+    Ok(())
+}
+
+#[test]
+fn border_joint_reset_reprints_the_owning_wide_grapheme() -> Result<()> {
+    let mut new = buf_from_rows(&["ab"]);
+    new.text(&def_style(), Line::new(0, 0, 2), "界")?;
+    decorate(&mut new);
+    let mut old = new.clone();
+    let corner = old.borders.get_mut(&1).unwrap();
+    corner.joints = 2;
+    corner.radius = Some(96);
+    corner.outside = Some(itty_protocol::Outside::Palette(2));
+    let mut grid = BorderReceiver::new(&old);
+    old.emit(&mut grid)?;
+    grid.clear_log();
+    new.emit_diff(&old, &mut grid)?;
+    grid.verify(&new)?;
+    assert_eq!(grid.text_runs, ["界"]);
+    let capture = old.capture();
+    assert_eq!(capture.borders[1].joints, 2);
+    let json = serde_json::to_value(&capture).unwrap();
+    assert_eq!(
+        serde_json::from_value::<ScreenCapture>(json).unwrap(),
+        capture
+    );
+    Ok(())
+}
+
+#[test]
+fn border_scroll_moves_predictions_and_bounds_repairs() -> Result<()> {
+    let view = |offset: u32| -> Result<TermBuf> {
+        let mut frame = TermBuf::new(Size::new(200, 60), ' ', def_style())?;
+        for y in 0..frame.size.h {
+            frame.text(
+                &def_style(),
+                Line::new(0, y, 200),
+                &format!("row {}", y + offset),
+            )?;
+        }
+        decorate(&mut frame);
+        Ok(frame)
+    };
+    let mut old = view(0)?;
+    let mut grid = BorderReceiver::new(&old);
+    old.emit(&mut grid)?;
+    for offset in [1, 0] {
+        let new = view(offset)?;
+        grid.clear_log();
+        new.emit_diff(&old, &mut grid)?;
+        grid.verify(&new)?;
+        assert!(grid.commands.len() <= 10);
+        assert_eq!(grid.text_runs.len(), 1);
+        old = new;
+    }
+    assert_eq!(grid.shifts, 2);
+    Ok(())
+}

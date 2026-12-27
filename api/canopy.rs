@@ -60,6 +60,7 @@ use std::{
 pub use canopy_derive::{ScriptEnum, ScriptRecord, command, derive_commands};
 pub use canopy_geom as geom;
 use canopy_geom::{Line, Point, PointI32, Rect, RectI32, Size};
+use itty_protocol::{Change, Outside, Stroke};
 use ruau::{RuntimeError, Type};
 use ruau_declaration::{Alias, Text};
 use schemars::JsonSchema;
@@ -4438,12 +4439,30 @@ pub mod render {
 
     /// The trait implemented by renderers.
     pub trait RenderBackend {
+        /// Start a full repaint with an empty border pen and reset rendition.
+        fn begin_repaint(&mut self) -> crate::error::Result<()> {}
+
+        /// Apply one border change to a rectangle of physical terminal cells.
+        /// Text rewrites clear decorations, so these follow all text in a frame.
+        fn border(
+            &mut self,
+            _loc: Point,
+            _change: Change,
+            _rows: u16,
+            _cols: u16,
+        ) -> crate::error::Result<()> {
+        }
+
         /// Flush output to the terminal.
         fn flush(&mut self) -> crate::error::Result<()>;
 
         /// Move the hidden terminal cursor to the primary soft cursor, where input
         /// methods and screen magnifiers look for it. `None` leaves it in place.
         fn park_cursor(&mut self, _location: Option<Point>) -> crate::error::Result<()> {}
+
+        /// Cancel interrupted control strings and restore the session's modes
+        /// after a failed write. The next frame must repaint the whole screen.
+        fn recover(&mut self) -> crate::error::Result<()> {}
 
         /// Reset the backend to a clean state.
         fn reset(&mut self) -> crate::error::Result<()> {}
@@ -4479,6 +4498,35 @@ pub mod render {
         /// Output text to screen. This method is used for all text output.
         fn text(&mut self, loc: Point, txt: &str) -> crate::error::Result<()>;
     }
+
+    /// A horizontal or vertical strip of identical cell-border attributes.
+/// Masks use version-one segment order. Multiple runs may contribute
+/// different strokes to the same cell and repeat its joint attributes.
+#[derive(Clone, Copy, Debug, Deserialize<'de>, Eq, PartialEq, Serialize)]
+    pub struct BorderRun {
+        /// Zero-based column of the first cell.
+        pub x: u32,
+        /// Zero-based row of the first cell.
+        pub y: u32,
+        /// Extend downwards when true and to the right otherwise.
+        pub vertical: bool,
+        /// Number of cells in the run.
+        pub len: u32,
+        /// Segments drawn with this stroke in each cell.
+        pub mask: u16,
+        /// Resolved color, line style, alignment, layer, width and priority.
+        #[schemars(with = "schema::Stroke")]
+        pub stroke: Stroke,
+        /// Rounded joint bits for the cell.
+        pub joints: u8,
+        /// Radius in 1/256 of the cell width.
+        pub radius: Option<u16>,
+        /// Background behind a rounded corner.
+        #[schemars(with = "Option<schema::Outside>")]
+        pub outside: Option<Outside>,
+    }
+
+    impl JsonSchema for BorderRun {}
 
     /// One native Kitty `U=1` graphic carried alongside a [`ScreenCapture`].
 #[derive(Clone, Debug, Deserialize<'de>, Eq, PartialEq, Serialize)]
@@ -4930,6 +4978,9 @@ pub mod render {
         /// frame.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub graphics: Vec<CaptureGraphic>,
+        /// Physical decorations, independent of text and image placeholders.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub borders: Vec<BorderRun>,
     }
 
     impl JsonSchema for ScreenCapture {}
@@ -4937,11 +4988,6 @@ pub mod render {
     /// A 2D terminal buffer of styled cells.
     #[derive(Clone, Debug, PartialEq)]
     pub struct TermBuf {/* private fields */}
-
-    impl TermBuf {
-        /// Return the cells as styled text.
-        pub fn capture(&self) -> ScreenCapture;
-    }
 
     impl TermBuf {
         /// Return the cells in row-major order.
@@ -5000,6 +5046,14 @@ pub mod render {
             l: Line,
             txt: &str,
         ) -> crate::error::Result<()>;
+    }
+
+    impl TermBuf {
+        /// Return the resolved border runs without copying any text or graphics.
+        pub fn borders(&self) -> Vec<BorderRun>;
+
+        /// Return the cells as styled text.
+        pub fn capture(&self) -> ScreenCapture;
     }
 
     /// Return the 0-based row or column index for a Kitty placeholder diacritic.

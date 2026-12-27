@@ -1642,6 +1642,7 @@ mod report_tests {
                     cells: 1,
                 }]],
                 graphics: Vec::new(),
+                borders: Vec::new(),
             },
         }
     }
