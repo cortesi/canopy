@@ -1,6 +1,6 @@
 //! Gallery labels and the three panes that move underneath the dialogs.
 
-use std::{sync::Arc, time::Duration};
+use std::{iter, sync::Arc, time::Duration};
 
 use canopy::{
     Context, EventOutcome, TypedId, ViewContext, Widget,
@@ -312,7 +312,7 @@ impl Widget for Toolbar {
                         *label,
                     )
                 })
-                .chain(std::iter::once(Span::new(
+                .chain(iter::once(Span::new(
                     "box/active",
                     format!(" {:?}", session.mode),
                 ))),
