@@ -11,6 +11,7 @@ doctest = false
 
 [dependencies]
 anyhow.workspace = true
+canopy.workspace = true
 canopy-mcp.workspace = true
 itty-core.workspace = true
 itty-headless.workspace = true

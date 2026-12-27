@@ -125,6 +125,9 @@ enum Commands {
 /// Arguments for `canopyctl run`.
 #[derive(Args)]
 struct RunArgs {
+    /// Offer the PTY capabilities for glyphs, gutters, or precise.
+    #[arg(long, requires = "pty", value_parser = parse_frame_mode)]
+    frame_mode: Option<FrameMode>,
     /// Optional fixture to apply after the live UDS server is ready.
     #[arg(long)]
     fixture: Option<String>,
@@ -159,6 +162,9 @@ struct HostArgs {
 /// Arguments for `canopyctl screen`.
 #[derive(Args)]
 struct ScreenArgs {
+    /// Print the terminal's decorated cells as JSON instead of text.
+    #[arg(long)]
+    borders: bool,
     /// The hosted app's live socket, as `run --pty` printed it.
     #[arg(long)]
     socket: PathBuf,
@@ -321,6 +327,8 @@ struct CanopyctlMcpServer {
 #[derive(Debug, Clone, PartialEq)]
 #[tool_params]
 struct LaunchRequest {
+    /// Capabilities offered by this test terminal. Defaults to glyphs.
+    frame_mode: Option<FrameMode>,
     /// Command override for the configured `[app].run` command. The
     /// automation socket arguments are appended.
     #[serde(default)]
@@ -477,7 +485,14 @@ impl CanopyctlMcpServer {
             };
             let progress = |line: &str| context.send_progress_update(None, Some(line));
             self.sessions
-                .launch(&command, socket, size, READY_TIMEOUT, progress)
+                .launch(
+                    &command,
+                    socket,
+                    size,
+                    params.frame_mode.unwrap_or_default(),
+                    READY_TIMEOUT,
+                    progress,
+                )
                 .await?;
             if let Some(fixture) = params.fixture {
                 self.sessions
@@ -700,7 +715,9 @@ async fn host_command(config: &LoadedConfig, args: RunArgs, size: ScreenSize) ->
     };
     let command = config.run_command(&args.command, &socket)?;
     let host = TermHost::launch(
-        command.to_term_command(),
+        command
+            .to_term_command()
+            .frame_mode(args.frame_mode.unwrap_or_default()),
         socket.clone(),
         size,
         Duration::from_secs(args.ready_timeout),
@@ -740,6 +757,9 @@ async fn detach_host(config: &LoadedConfig, args: &RunArgs, size: ScreenSize) ->
         .arg(args.ready_timeout.to_string())
         .arg("--host-socket")
         .arg(&socket);
+    if let Some(mode) = args.frame_mode {
+        command.arg("--frame-mode").arg(mode.name());
+    }
     if let Some(fixture) = &args.fixture {
         command.arg("--fixture").arg(fixture);
     }
@@ -791,6 +811,15 @@ async fn keys_command(args: KeysArgs) -> Result<()> {
 
 /// Execute `canopyctl screen`.
 async fn screen_command(args: ScreenArgs) -> Result<()> {
+    if args.borders {
+        let response =
+            term::send(&args.socket, &TermRequest::Borders { until: args.until }).await?;
+        let cells = response
+            .borders
+            .context("the terminal host does not support border inspection")?;
+        println!("{}", serde_json::to_string(&cells)?);
+        return Ok(());
+    }
     let response = term::send(
         &args.socket,
         &TermRequest::Drive {
@@ -1282,6 +1311,7 @@ mod tests {
         let project = tempfile::tempdir()?;
         let config = LoadedConfig::from_toml("", project.path());
         let args = RunArgs {
+            frame_mode: None,
             fixture: None,
             pty: None,
             detach: false,
@@ -1927,6 +1957,22 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn replay_uses_the_recorded_headless_frame_mode() -> Result<()> {
+        let (session, _, peer) = factory_session().await?;
+        let source = r#"canopy.assert(assert(canopy.snapshot()).frame_mode == "precise")"#;
+        let mut request = request(source);
+        request.frame_mode = Some(FrameMode::Precise);
+        let mode = request.frame_mode;
+        let outcome = session.eval(request).await?;
+        assert!(outcome.success(), "{:?}", outcome.error());
+        let recorded = ReplayEnvelope::record(source.into(), None, mode, &outcome)?;
+        let replay = replay::parse_replay(&serde_json::to_string(&recorded)?)?;
+        replay_file(&session, replay, &ReplayArgs::default()).await?;
+        peer.abort();
+        Ok(())
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn strict_preflight_blocks_execution_and_overrides_never_hide_missing_fixtures()
     -> Result<()> {
@@ -2062,6 +2108,26 @@ mod tests {
             }
         }
         assert!(Cli::try_parse_from(["canopyctl", "eval", "--frame-mode", "other"]).is_err());
+    }
+
+    #[test]
+    fn a_host_offers_frame_extensions_only_when_requested() -> Result<()> {
+        let args = ["canopyctl", "run", "--frame-mode", "precise"];
+        assert!(Cli::try_parse_from(args).is_err());
+        let hosted = [&args[..], &["--pty", "60x12", "--detach"]].concat();
+        let Commands::Run(run) = Cli::try_parse_from(hosted)?.command else {
+            unreachable!();
+        };
+        assert_eq!(run.frame_mode, Some(FrameMode::Precise));
+        let screen = ["canopyctl", "screen", "--socket", "app.sock"];
+        for borders in [false, true] {
+            let command = screen.into_iter().chain(borders.then_some("--borders"));
+            let Commands::Screen(args) = Cli::try_parse_from(command)?.command else {
+                unreachable!();
+            };
+            assert_eq!(args.borders, borders);
+        }
+        Ok(())
     }
 
     #[test]

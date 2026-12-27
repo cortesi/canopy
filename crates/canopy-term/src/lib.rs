@@ -38,13 +38,15 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail};
+use canopy::layout::FrameMode;
 use canopy_mcp::{
     EVAL_MARGIN, EvalReport, LOG_DESKTOP_ENV, READY_SOCKET_ENV, ScreenSize, ScriptEvalRequest,
 };
 use itty_core::backend::input::MouseButton;
 use itty_headless::{
-    ChildExit, DriverError, DriverHandle, EnvironmentPolicy, GraphicPlacement, GraphicsStats,
-    HeadlessRequest, HeadlessTerminal, Key, KeyCode, MatchSpec, Modifiers, Signal, WaitOptions,
+    BorderCell, ChildExit, DriverError, DriverHandle, EnvironmentPolicy, GraphicPlacement,
+    GraphicsStats, HeadlessRequest, HeadlessTerminal, HostCapabilities, Key, KeyCode, MatchSpec,
+    Modifiers, Signal, WaitOptions,
 };
 pub use ready::ReadySignal;
 use serde_json::Value as JsonValue;
@@ -86,6 +88,8 @@ pub struct TermCommand {
     args: Vec<OsString>,
     /// Its working directory, or the host's.
     cwd: Option<PathBuf>,
+    /// Extensions this test terminal can inspect, configured before spawn.
+    host: HostCapabilities,
     /// Variables added to the host's environment.
     env: BTreeMap<OsString, OsString>,
 }
@@ -97,8 +101,25 @@ impl TermCommand {
             program: program.into(),
             args: Vec::new(),
             cwd: None,
+            host: HostCapabilities::default(),
             env: BTreeMap::new(),
         }
+    }
+
+    /// Select the capabilities this test terminal offers during discovery.
+    /// The default terminal offers neither extension. Edge modes use a 9 × 18
+    /// pixel cell. The child still negotiates and selects its own layout.
+    #[must_use]
+    pub fn frame_mode(mut self, mode: FrameMode) -> Self {
+        self.host = match mode {
+            FrameMode::Glyphs => HostCapabilities::default(),
+            FrameMode::Gutters | FrameMode::Precise => HostCapabilities {
+                cell_borders: true,
+                pixel_mouse: mode == FrameMode::Precise,
+                cell_pixels: (9, 18),
+            },
+        };
+        self
     }
 
     /// Add one argument.
@@ -355,6 +376,16 @@ impl TermHost {
         self.visible_text().await
     }
 
+    /// Return the decorated cells retained by the terminal after it has
+    /// read the latest frame. The application snapshot is independent.
+    pub async fn borders(&mut self) -> Result<Vec<BorderCell>> {
+        self.sync_frame().await?;
+        self.handle()
+            .visible_borders()
+            .await
+            .map_err(|error| anyhow!("{error}"))
+    }
+
     /// Return Kitty graphics storage and placement statistics once the
     /// terminal has read the app's latest frame.
     pub async fn graphics_stats(&mut self) -> Result<GraphicsStats> {
@@ -593,6 +624,7 @@ fn terminal_request(command: &TermCommand, size: ScreenSize) -> HeadlessRequest 
         .environment_policy(EnvironmentPolicy::Clear)
         .envs(environment)
         .dimensions(size.width as usize, size.height as usize)
+        .host_capabilities(command.host)
         .transcript_bytes(TRANSCRIPT_BYTES);
     if let Some(cwd) = &command.cwd {
         request = request.cwd(cwd);
@@ -903,6 +935,24 @@ mod tests {
             "a signal that never waited removes its socket"
         );
         Ok(())
+    }
+
+    #[test]
+    fn only_explicit_inspection_hosts_offer_frame_extensions() {
+        let command = TermCommand::new("app");
+        let size = ScreenSize::default();
+        assert_eq!(
+            terminal_request(&command, size).host,
+            HostCapabilities::default()
+        );
+        for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
+            let request = terminal_request(&command.clone().frame_mode(mode), size);
+            assert_eq!(request.host.cell_borders, mode != FrameMode::Glyphs);
+            assert_eq!(request.host.pixel_mouse, mode == FrameMode::Precise);
+            if mode != FrameMode::Glyphs {
+                assert_eq!(request.host.cell_pixels, (9, 18));
+            }
+        }
     }
 
     #[test]

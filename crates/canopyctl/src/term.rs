@@ -14,6 +14,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use canopy_term::TermHost;
+use itty_protocol::BorderSet;
 use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
@@ -45,6 +46,11 @@ pub fn log_path(socket: &Path) -> PathBuf {
 pub enum TermRequest {
     /// Stop the app and the host.
     Stop,
+    /// Inspect the receiving terminal's decorations.
+    Borders {
+        /// Wait for the terminal to show this text before inspecting.
+        until: Option<String>,
+    },
     /// Press keys, then read the screen if asked.
     Drive {
         /// Input in order. Each entry is a key with optional modifiers, such
@@ -93,6 +99,9 @@ struct WireRequest {
     /// implies `screen`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     until: Option<String>,
+    /// Read the terminal's cell borders.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    borders: bool,
     /// Stop the app and the host.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     stop: bool,
@@ -106,8 +115,15 @@ impl TryFrom<WireRequest> for TermRequest {
             keys,
             screen,
             until,
+            borders,
             stop,
         } = wire;
+        if borders {
+            if !keys.is_empty() || screen || stop {
+                return Err("a border request takes only an optional text to wait for".into());
+            }
+            return Ok(Self::Borders { until });
+        }
         if stop {
             if !keys.is_empty() || screen || until.is_some() {
                 return Err("a stop request takes no keys and reads no screen".into());
@@ -128,6 +144,11 @@ impl From<TermRequest> for WireRequest {
                 stop: true,
                 ..Self::default()
             },
+            TermRequest::Borders { until } => Self {
+                borders: true,
+                until,
+                ..Self::default()
+            },
             TermRequest::Drive { keys, read } => {
                 let (screen, until) = match read {
                     Read::None => (false, None),
@@ -138,11 +159,23 @@ impl From<TermRequest> for WireRequest {
                     keys,
                     screen,
                     until,
-                    stop: false,
+                    ..Self::default()
                 }
             }
         }
     }
+}
+
+/// One decorated physical cell as retained by the terminal.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TerminalBorder {
+    /// Physical column, counted from zero.
+    x: usize,
+    /// Screen row, counted from zero.
+    y: usize,
+    /// Complete version-one attributes on the cell.
+    #[serde(flatten)]
+    set: BorderSet,
 }
 
 /// The response to one [`TermRequest`].
@@ -151,6 +184,9 @@ pub struct TermResponse {
     /// The visible screen, one string per row, when the request asked for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<Vec<String>>,
+    /// Decorated cells, only for a border inspection request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub borders: Option<Vec<TerminalBorder>>,
     /// Why the request failed, if it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -160,8 +196,8 @@ impl TermResponse {
     /// A response that reports `error`.
     fn failed(error: String) -> Self {
         Self {
-            screen: None,
             error: Some(error),
+            ..Self::default()
         }
     }
 }
@@ -170,6 +206,8 @@ impl TermResponse {
 trait Host {
     /// Press `keys`, then return what `read` asks for.
     async fn drive(&mut self, keys: &[String], read: &Read) -> Result<Option<Vec<String>>>;
+    /// Return the decorated cells after processing the last frame.
+    async fn borders(&mut self, until: Option<String>) -> Result<Vec<TerminalBorder>>;
     /// Wait until the app exits.
     async fn exited(&self);
     /// Stop the app and remove its socket.
@@ -193,6 +231,21 @@ pub async fn drive(
 impl Host for TermHost {
     async fn drive(&mut self, keys: &[String], read: &Read) -> Result<Option<Vec<String>>> {
         drive(self, keys, read).await
+    }
+
+    async fn borders(&mut self, until: Option<String>) -> Result<Vec<TerminalBorder>> {
+        if let Some(text) = until {
+            self.screen_until(&text).await?;
+        }
+        Ok(Self::borders(self)
+            .await?
+            .into_iter()
+            .map(|cell| TerminalBorder {
+                x: cell.col,
+                y: cell.row,
+                set: cell.set,
+            })
+            .collect())
     }
 
     async fn exited(&self) {
@@ -311,11 +364,21 @@ async fn run(host: &mut impl Host, listener: &UnixListener) -> Result<()> {
             }
             HostEvent::Request(Err(error)) => (TermResponse::failed(error), false),
             HostEvent::Request(Ok(TermRequest::Stop)) => (TermResponse::default(), true),
+            HostEvent::Request(Ok(TermRequest::Borders { until })) => {
+                let response = match host.borders(until).await {
+                    Ok(cells) => TermResponse {
+                        borders: Some(cells),
+                        ..TermResponse::default()
+                    },
+                    Err(error) => TermResponse::failed(format!("{error:#}")),
+                };
+                (response, false)
+            }
             HostEvent::Request(Ok(TermRequest::Drive { keys, read })) => {
                 let response = match host.drive(&keys, &read).await {
                     Ok(screen) => TermResponse {
                         screen,
-                        error: None,
+                        ..TermResponse::default()
                     },
                     Err(error) => TermResponse::failed(format!("{error:#}")),
                 };
@@ -407,6 +470,18 @@ mod tests {
     }
 
     impl Host for FakeHost {
+        async fn borders(&mut self, until: Option<String>) -> Result<Vec<TerminalBorder>> {
+            assert_eq!(until.as_deref(), Some("ready"));
+            Ok(vec![TerminalBorder {
+                x: 2,
+                y: 1,
+                set: BorderSet {
+                    joints: 1,
+                    ..BorderSet::default()
+                },
+            }])
+        }
+
         async fn drive(&mut self, keys: &[String], read: &Read) -> Result<Option<Vec<String>>> {
             self.drives.borrow_mut().push(keys.to_vec());
             self.driving.notify_one();
@@ -511,6 +586,7 @@ mod tests {
     fn the_wire_form_maps_to_each_request() -> Result<()> {
         let cases = [
             (r#"{"stop":true}"#, TermRequest::Stop),
+            (r#"{"borders":true}"#, TermRequest::Borders { until: None }),
             (
                 r#"{"keys":["a"]}"#,
                 TermRequest::Drive {
@@ -550,8 +626,37 @@ mod tests {
             }
         );
         // A stop that carries keys would drop them, so it does not parse.
-        assert!(serde_json::from_str::<TermRequest>(r#"{"stop":true,"keys":["a"]}"#).is_err());
+        for conflicting in [
+            r#"{"stop":true,"keys":["a"]}"#,
+            r#"{"borders":true,"keys":["a"]}"#,
+            r#"{"borders":true,"screen":true}"#,
+            r#"{"borders":true,"stop":true}"#,
+        ] {
+            assert!(serde_json::from_str::<TermRequest>(conflicting).is_err());
+        }
         Ok(())
+    }
+
+    #[test]
+    fn borders_survive_the_control_socket_without_changing_text() -> Result<()> {
+        local(async || {
+            let served = Served::start()?;
+            let observed = served
+                .send(&TermRequest::Borders {
+                    until: Some("ready".into()),
+                })
+                .await?;
+            assert_eq!(observed.screen, None);
+            let cells = observed.borders.context("no border response")?;
+            let value = serde_json::to_value(cells)?;
+            assert_eq!(value[0]["x"], 2);
+            assert_eq!(value[0]["y"], 1);
+            assert_eq!(value[0]["joints"], 1);
+            assert_eq!(value[0]["segments"].as_array().map(Vec::len), Some(12));
+            assert_eq!(served.send(&drive(&["a"])).await?.borders, None);
+            served.stop().await?;
+            Ok(())
+        })
     }
 
     #[test]

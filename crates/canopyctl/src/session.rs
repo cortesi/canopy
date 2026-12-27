@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
+use canopy::layout::FrameMode;
 use canopy_mcp::{
     ApplyFixtureRequest, ApplyFixtureResponse, BootstrapRequest, BootstrapResponse, EVAL_MARGIN,
     EvalReport, ScreenSize, ScriptEvalRequest,
@@ -449,13 +450,20 @@ impl SessionManager {
         command: &ResolvedCommand,
         socket: PathBuf,
         size: ScreenSize,
+        frame_mode: FrameMode,
         ready: Duration,
         progress: impl FnMut(&str),
     ) -> Result<()> {
         let mut state = self.state.lock().await;
         self.release(&mut state).await?;
-        let host =
-            TermHost::launch(command.to_term_command(), socket, size, ready, progress).await?;
+        let host = TermHost::launch(
+            command.to_term_command().frame_mode(frame_mode),
+            socket,
+            size,
+            ready,
+            progress,
+        )
+        .await?;
         let session = Session::share_live(host.client());
         *state = Some(Current::Hosted {
             host,

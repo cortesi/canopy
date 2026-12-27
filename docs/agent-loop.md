@@ -208,6 +208,27 @@ build pure locals; bindings, mode changes, and command calls belong inside
 roots keep the ordinary `.d.luau` conformance contract and do not need their
 own `setup`.
 
+## Inspect a frame
+
+Headless runs use glyphs by default. Select a layout with `--frame-mode` on
+`eval`, `smoke`, or `gallery`. The MCP tools `script_eval` and `screenshot`
+accept the same names in `frame_mode`.
+
+| Mode | Outline | Scrollbar target |
+| --- | --- | --- |
+| `glyphs` | Text cells | A cell on the rule |
+| `gutters` | Cell edges | A reserved cell |
+| `precise` | Cell edges | The edge itself |
+
+```sh
+cargo run -p canopyctl -- eval --frame-mode precise \
+  'local s = assert(canopy.snapshot()) return { s.frame_mode, #s.borders }'
+```
+
+See [Testing](./scripting.md#testing) for the border runs, caption text,
+and track intervals in the snapshot. PNG screenshots and gallery images
+draw the runs with the same pixel geometry as Itty.
+
 ## The interactive app
 
 A headless app is not the app a person runs. It has no terminal, so keys skip
@@ -228,6 +249,25 @@ cargo run -p canopyctl -- stop --socket "$SOCK"
 command after `--`, in a pseudo-terminal behind an Itty terminal emulator.
 `--detach` returns once the app serves automation and prints its live socket.
 The host serves a control socket beside it, at the socket path plus `.term`.
+
+By default the test terminal offers only text frames. To test discovery,
+set `--frame-mode` on `run --pty` or `frame_mode` on the MCP `launch` tool.
+Both edge modes offer cell borders at 9 × 18 pixels per cell. Only
+`precise` also offers pixel mouse input. The application negotiates its mode
+with the terminal. A live evaluation cannot override it.
+
+```sh
+SOCK=$(cargo run -p canopyctl -- run --pty 60x12 --frame-mode gutters --detach)
+cargo run -p canopyctl -- screen --socket "$SOCK" --borders
+cargo run -p canopyctl -- stop --socket "$SOCK"
+```
+
+`screen --borders` reads the terminal grid after it receives the frame.
+It prints a JSON array of decorated cells. Each entry contains the zero-based
+column `x`, row `y`, twelve `segments` in protocol order, `joints`, `radius`,
+and `outside`. An absent segment is `null`. Each present segment contains
+the resolved stroke. In Rust, use `TermCommand::frame_mode` before startup
+and inspect the terminal grid with `TermHost::borders`.
 
 `keys` presses its input in order, through the terminal. Each entry is a key,
 such as `j`, `enter`, `esc`, `up`, or `ctrl+c`, or `:` and text to type as it
@@ -332,8 +372,9 @@ cargo run -p canopyctl -- eval \
 ```
 
 The replay file uses `canopy.replay/1` and records application/API identity,
-execution mode, screen size, fixture and reset contracts, and ordered source/expected-success
-steps. Replay uses the recorded fixture and dimensions:
+execution mode, screen size, fixture and reset contracts, and ordered steps.
+Each step pairs source code with its expected success or failure. Headless
+replay also uses the recorded frame mode when the evaluation selected one.
 
 ```sh
 cargo run -p canopyctl -- replay tmp/todo-delete.json \

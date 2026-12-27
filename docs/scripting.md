@@ -1035,6 +1035,31 @@ screen, or to the part of a node's content rectangle that shows.
 `canopy.snapshot().cells` holds the styled cells. Use a snapshot for
 attachment, ancestor visibility, and clipping decisions.
 
+A snapshot's `frame_mode` is `glyphs`, `gutters`, or `precise`. Its `borders`
+array describes the resolved edges separately from text and image IDs.
+A run starts at screen cell `x`, `y`, counted from zero. It covers `len` cells
+to the right or, when `vertical` is true, down. The `mask` selects the
+half-segments that share the `stroke` in each cell.
+
+Several runs can apply to one cell. Each repeats the cell's rounded `joints`
+bits, optional `radius`, and optional `outside` fill. Stroke width and radius
+use units of 1/256 of the cell width. A stroke's `layer` is `Below` or `Above`
+the text and images. Its `placement` is `Inside` the cell or `Centered` on the
+boundary.
+
+Use `node.semantics.frames` to inspect each pane. The `outer`, `content`,
+`header`, `footer`, `vertical`, and `horizontal` rectangles are relative to the
+top left of `node.rect`. Absent bands and tracks have empty rectangles.
+The pane's `mode` accounts for local glyph fallback. The `target` identifies
+the enclosed node, if any. The four strings `header_start`, `header_end`,
+`footer_start`, and `footer_end` retain the full captions before truncation.
+
+Use `node.tracks` to find the visible scrollbar intervals and their `target`
+nodes. Each track reports `start`, `len`, `thumb_start`, and `thumb_len` in
+screen cells along its `axis`. The exposed interval `[exposed_start, exposed_end)`
+uses half cells from the top or left of the screen. Occlusion can split one
+track into several intervals.
+
 `canopy.find_text(text, within?)` prepares pending changes, then returns the
 cells of the first match by rows from the top left as a `Rect`, or nil.
 `canopy.shows(text, within?)` returns whether there is a match. A match is whole
@@ -1045,7 +1070,8 @@ empty text, or one with a line break, is an error.
 `canopy.capture()` prepares pending changes, then returns the published frame
 as styled text: its width and height, a list of distinct styles, and the runs
 of text of each row. A run names its style by index, from 0, and counts the
-cells it covers. A capture is compact, so a script can return many of them.
+cells it covers. The optional `borders` array uses the same runs as a snapshot.
+A capture omits this field when the frame has no decorations.
 Like a snapshot, a capture shows every cell at rest: an animation shows its
 rest color, and a drifting gradient its rest position. `TermBuf::capture` makes the same
 record in Rust, and `canopyctl gallery` draws the captures of `canopy.shot` as

@@ -570,6 +570,7 @@ name = "canopy-term"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "canopy",
  "canopy-mcp",
  "itty-core",
  "itty-headless",
