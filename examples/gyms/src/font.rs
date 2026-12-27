@@ -415,7 +415,7 @@ impl FontGym {
                     .iter()
                     .skip(column)
                     .step_by(CONTROL_COLUMNS)
-                    .map(|button| button.size().w)
+                    .map(|button| button.size(c.frame_mode()).w)
                     .max()
                     .unwrap_or(0)
             })
