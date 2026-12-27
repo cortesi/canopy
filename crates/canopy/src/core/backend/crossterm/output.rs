@@ -17,6 +17,8 @@ use itty_protocol::{BorderCommand, Change, Features};
 use xterm::{QueueableCommand as _, clipboard::CopyToClipboard, style};
 
 use super::translate_result;
+#[cfg(any(test, feature = "testing"))]
+use crate::testing::backend::FrameCapture;
 use crate::{
     core::text,
     error::Result,
@@ -153,14 +155,23 @@ enum PendingUpload {
     Shm(String),
 }
 
+/// The test sink captures the same bytes that would go to stderr.
+enum Output {
+    /// Write a complete frame under one lock.
+    Terminal(Stderr),
+    /// Retain writes for an independent receiver.
+    #[cfg(any(test, feature = "testing"))]
+    Capture(FrameCapture),
+}
+
 /// xterm-backed render backend.
 pub struct CrosstermRender {
     /// Color policy for both SGR and border commands in this session.
     color: bool,
     /// Capabilities explicitly acknowledged by this terminal.
     pub(super) borders: Option<Features>,
-    /// Stderr handle used for rendering output.
-    fp: Stderr,
+    /// Destination for synchronized frames and recovery writes.
+    fp: Output,
     /// Encoded commands for the current frame, discarded if emission fails.
     pending: Vec<u8>,
     /// Where the encoded commands leave the cursor, when that is known.
@@ -183,6 +194,25 @@ impl Drop for CrosstermRender {
 }
 
 impl CrosstermRender {
+    /// Capture full-color frames with all border features and inline uploads.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn capturing() -> Self {
+        let mut renderer = Self::default();
+        renderer.color = true;
+        renderer.borders = Some(Features::ALL);
+        renderer.fp = Output::Capture(FrameCapture::default());
+        renderer
+    }
+
+    /// Inspect writes or arrange a short write on the test sink.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn capture(&mut self) -> &mut FrameCapture {
+        match &mut self.fp {
+            Output::Capture(capture) => capture,
+            Output::Terminal(_) => unreachable!("only a capturing renderer records output"),
+        }
+    }
+
     /// Build a renderer with explicit Kitty upload transport policy.
     pub(super) fn with_kitty_transport(kitty_transport: KittyTransport) -> Self {
         let mut renderer = Self::default();
@@ -240,21 +270,29 @@ impl CrosstermRender {
     /// Flush pending output. On failure, drop tracked upload state so the next
     /// frame re-transmits cleanly.
     fn flush(&mut self) -> io::Result<()> {
-        let result = flush_frame(&mut self.fp.lock(), &mut self.pending);
-        if result.is_err() {
-            self.uploaded.clear();
-            self.cleanup_pending_uploads();
-        } else {
-            self.pending_uploads.clear();
-        }
-        result
+        let result = match &mut self.fp {
+            Output::Terminal(handle) => flush_frame(&mut handle.lock(), &mut self.pending),
+            #[cfg(any(test, feature = "testing"))]
+            Output::Capture(capture) => flush_frame(capture, &mut self.pending),
+        };
+        self.finish_flush(result)
     }
 
     /// Flush a visual frame wrapped in Mode 2026 Synchronized Output so Kitty
-    /// graphics commands and cell updates apply atomically. On failure, drop
-    /// tracked upload state so the next frame re-transmits cleanly.
+    /// graphics commands and cell updates apply atomically.
     fn flush_synchronized(&mut self) -> io::Result<()> {
-        let result = flush_synchronized_frame(&mut self.fp.lock(), &mut self.pending);
+        let result = match &mut self.fp {
+            Output::Terminal(handle) => {
+                flush_synchronized_frame(&mut handle.lock(), &mut self.pending)
+            }
+            #[cfg(any(test, feature = "testing"))]
+            Output::Capture(capture) => flush_synchronized_frame(capture, &mut self.pending),
+        };
+        self.finish_flush(result)
+    }
+
+    /// Drop tracked upload state on failure so the next frame re-transmits.
+    fn finish_flush(&mut self, result: io::Result<()>) -> io::Result<()> {
         if result.is_err() {
             self.uploaded.clear();
             self.cleanup_pending_uploads();
@@ -670,7 +708,7 @@ fn positioned_text_runs(loc: Point, txt: &str) -> impl Iterator<Item = Positione
 impl Default for CrosstermRender {
     fn default() -> Self {
         Self {
-            fp: io::stderr(),
+            fp: Output::Terminal(io::stderr()),
             color: !style::Colored::ansi_color_disabled_memoized(),
             borders: None,
             pending: Vec::with_capacity(64 * 1024),
@@ -918,38 +956,6 @@ mod tests {
         encode_copy(&mut out, "hi")?;
         assert_eq!(out, b"\x1b]52;c;aGk=\x1b\\");
         Ok(())
-    }
-
-    #[derive(Default)]
-    struct FrameCapture {
-        bytes: Vec<u8>,
-        writes: usize,
-        flushes: usize,
-        fail_after: Option<usize>,
-        fail_flush: bool,
-    }
-
-    impl Write for FrameCapture {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.writes += 1;
-            let len = self.fail_after.map_or(bytes.len(), |limit| {
-                limit.saturating_sub(self.bytes.len()).min(bytes.len())
-            });
-            if len == 0 && !bytes.is_empty() {
-                return Err(io::Error::other("injected frame write failure"));
-            }
-            self.bytes.extend_from_slice(&bytes[..len]);
-            Ok(len)
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            self.flushes += 1;
-            if self.fail_flush {
-                Err(io::Error::other("injected frame flush failure"))
-            } else {
-                Ok(())
-            }
-        }
     }
 
     #[test]

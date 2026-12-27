@@ -1,6 +1,6 @@
 //! Testing-only clock, script-module, journal, layout, and driver access.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use futures::{Stream, StreamExt};
 
@@ -8,7 +8,7 @@ use super::Canopy;
 use crate::{
     core::node::Node,
     error::{Error, Result},
-    render::RenderBackend,
+    render::{RenderBackend, TermBuf},
     testing::ManualClock,
 };
 
@@ -73,6 +73,16 @@ impl Canopy {
         self.poller.set_clock(Arc::clone(&clock) as _)?;
         self.core.clock = clock;
         Ok(())
+    }
+
+    /// Last complete output, including a fade or another live motion sample.
+    pub(crate) fn last_emitted(&self) -> Option<&TermBuf> {
+        self.frame.emitted_buf.as_deref()
+    }
+
+    /// Next scheduled wake, or none if the driver can wait for input.
+    pub fn next_deadline_for_testing(&mut self) -> Option<Instant> {
+        self.next_deadline()
     }
 
     /// Emit the published frame to `be`, as the terminal adapter does after
