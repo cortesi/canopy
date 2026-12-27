@@ -89,6 +89,36 @@ pub enum PaneKeys {
     View,
 }
 
+/// Navigation and edit reporting for one attachment. A pane which can
+/// report edits reserves its caption even before the first change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PaneOptions {
+    /// Route navigation keys to the pane or to the view.
+    pub keys: PaneKeys,
+    /// Keep room for the unsaved changes label while the pane is visible.
+    pub reports_edits: bool,
+}
+
+impl From<PaneKeys> for PaneOptions {
+    fn from(keys: PaneKeys) -> Self {
+        Self {
+            keys,
+            reports_edits: false,
+        }
+    }
+}
+
+impl PaneKeys {
+    /// Attach an editor without changing how its navigation keys are routed.
+    #[must_use]
+    pub fn with_edit_tracking(self) -> PaneOptions {
+        PaneOptions {
+            keys: self,
+            reports_edits: true,
+        }
+    }
+}
+
 /// Label of the first tab, which shows the view.
 const VIEW_TAB: &str = "view";
 /// The mark after the label of a tab whose pane holds unsaved changes.
@@ -146,6 +176,8 @@ pub(crate) struct AttachedPane {
     pub(crate) footer: PaneFooter,
     /// How the pane takes the navigation keys.
     pub(crate) keys: PaneKeys,
+    /// Whether to reserve a band for the edit label.
+    pub(crate) reports_edits: bool,
 }
 
 /// A pane a host added as a persistent tab after the view's.
@@ -392,8 +424,12 @@ impl FileSelect {
         view: View,
         pane: NodeId,
         footer: PaneFooter,
-        keys: PaneKeys,
+        keys: impl Into<PaneOptions>,
     ) -> Result<Option<NodeId>> {
+        let PaneOptions {
+            keys,
+            reports_edits,
+        } = keys.into();
         let previous = self.take_view(context, view)?;
         context.attach(self.nodes()?.attached, pane)?;
         context.set_layout_override(pane, LayoutOverride::fill())?;
@@ -405,6 +441,7 @@ impl FileSelect {
                     node: pane,
                     footer,
                     keys,
+                    reports_edits,
                 },
                 applies: false,
                 yields_to_images: false,
@@ -582,14 +619,19 @@ impl FileSelect {
         pane: NodeId,
         path: PathBuf,
         footer: PaneFooter,
-        keys: PaneKeys,
+        keys: impl Into<PaneOptions>,
     ) -> Result<()> {
+        let PaneOptions {
+            keys,
+            reports_edits,
+        } = keys.into();
         let saved = self.placement();
         let cover = Cover {
             pane: AttachedPane {
                 node: pane,
                 footer,
                 keys,
+                reports_edits,
             },
             path,
             left: false,
@@ -738,8 +780,12 @@ impl FileSelect {
         label: impl Into<String>,
         path: PathBuf,
         footer: PaneFooter,
-        keys: PaneKeys,
+        keys: impl Into<PaneOptions>,
     ) -> Result<()> {
+        let PaneOptions {
+            keys,
+            reports_edits,
+        } = keys.into();
         let side = self.side_with_keys(context);
         let saved = self.placement();
         let tab = TabPane {
@@ -747,6 +793,7 @@ impl FileSelect {
                 node: pane,
                 footer,
                 keys,
+                reports_edits,
             },
             label: label.into(),
             path,
@@ -1313,6 +1360,8 @@ impl FileSelect {
             .collect()
     }
 
+    /// Use [`PaneKeys::with_edit_tracking`] when attaching an editor to keep
+    /// its height stable across the first edit and subsequent saves.
     /// Mark `pane`, an attached pane such as a tab or a cover, as holding
     /// unsaved changes, or clear the mark. Its tab's label ends with `●`,
     /// and while it shows, the frame of its column carries `● edited` at
@@ -1400,12 +1449,11 @@ impl FileSelect {
         let nodes = self.nodes()?;
         let in_view = self
             .shown_attached()
-            .map(|pane| pane.node)
             .filter(|_| self.view_pane == ViewPane::Attached);
-        let in_tabs = self.tabs_pane().map(|pane| pane.node);
+        let in_tabs = self.tabs_pane();
         let labels =
             [(nodes.region, in_view), (nodes.tabs_region, in_tabs)].map(|(region, pane)| {
-                let edited = pane.is_some_and(|pane| self.pane_edited(pane));
+                let edited = pane.is_some_and(|pane| self.pane_edited(pane.node));
                 (region, if edited { EDITED_LABEL } else { "" })
             });
         let title = self
@@ -1413,9 +1461,15 @@ impl FileSelect {
             .shown_tab()
             .filter(|_| self.split_shown_now())
             .map_or_else(String::new, |tab| display_path(&tab.path));
+        let reserve = !title.is_empty()
+            || [in_view, in_tabs]
+                .into_iter()
+                .flatten()
+                .any(|pane| pane.reports_edits || self.pane_edited(pane.node));
         context.update(nodes.columns, |columns: &mut Columns| {
+            columns.set_header_reserved(reserve);
             for (region, label) in labels {
-                columns.set_label(region, EDITED_STYLE, label);
+                columns.set_label_with_fallback(region, EDITED_STYLE, label, EDITED_MARK);
             }
             columns.set_title(nodes.tabs_region, TITLE_STYLE, title, Truncate::Start);
         })
@@ -2230,7 +2284,7 @@ mod tests {
         harness: &mut Harness,
         label: &str,
         pane: W,
-        keys: PaneKeys,
+        keys: impl Into<PaneOptions>,
     ) -> anyhow::Result<NodeId> {
         Ok(
             harness.with_root_widget_context(|browser: &mut FileSelect, context| {
@@ -2456,6 +2510,52 @@ mod tests {
         })?;
         assert_eq!(taken, Some(cover));
         assert_eq!(state(&mut harness), (None, None));
+        Ok(())
+    }
+
+    #[test]
+    fn visible_editors_reserve_a_caption_before_the_first_edit() -> anyhow::Result<()> {
+        use canopy::layout::FrameMode;
+        use canopy_widgets::Text;
+
+        for mode in [FrameMode::Gutters, FrameMode::Precise, FrameMode::Glyphs] {
+            let (_root, mut harness) = tab_site()?;
+            harness.canopy.set_frame_mode(mode);
+            let editor = add_tab(
+                &mut harness,
+                "editor",
+                Text::new("edit"),
+                PaneKeys::Own.with_edit_tracking(),
+            )?;
+            harness.render()?;
+            let inset = |h: &mut Harness| -> anyhow::Result<i32> {
+                Ok(
+                    h.with_root_widget_context(|browser: &mut FileSelect, context| {
+                        let columns = context.view_of(browser.nodes()?.columns).expect("columns");
+                        Ok(columns.content.tl.y.saturating_sub(columns.outer.tl.y))
+                    })?,
+                )
+            };
+            assert_eq!(inset(&mut harness)?, 1);
+            for edited in [true, false] {
+                on_browser(&mut harness, |browser, context| {
+                    browser.set_pane_edited(context, editor, edited)
+                })?;
+                assert_eq!(inset(&mut harness)?, 1);
+                assert_eq!(harness.tbuf().contains_text("● edited"), edited);
+            }
+            let plain = i32::from(mode == FrameMode::Glyphs);
+            on_browser(&mut harness, |browser, context| {
+                browser.select_tab(context, 0)
+            })?;
+            assert_eq!(inset(&mut harness)?, plain);
+            on_browser(&mut harness, FileSelect::toggle_split)?;
+            assert_eq!(inset(&mut harness)?, 1);
+            on_browser(&mut harness, |browser, context| {
+                browser.remove_tab(context, editor).map(drop)
+            })?;
+            assert_eq!(inset(&mut harness)?, plain);
+        }
         Ok(())
     }
 

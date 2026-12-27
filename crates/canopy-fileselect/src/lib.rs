@@ -103,7 +103,7 @@ pub use crate::{
     find::FindProgress,
     find_worker::FindMode,
     gitignore::ignored_watch_filter,
-    host::{PaneFooter, PaneKeys, ViewContent},
+    host::{PaneFooter, PaneKeys, PaneOptions, ViewContent},
     navigate::Position,
     notes::{NotesRoot, NotesRoots},
     options::{ColumnSettings, FileSelectOptions, ListingSettings, VideoFrames, ViewSettings},

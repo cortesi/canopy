@@ -676,7 +676,8 @@ const BUTTON_LOOKS: [(&str, ButtonLook); 4] = [
 /// commands of `owner`: one that does nothing, and one that is disabled.
 fn add_widget_samples(c: &mut dyn Context, parent: NodeId, owner: NodeId) -> Result<()> {
     let buttons = c.add_child(parent, Frame::new().with_title("Buttons"))?;
-    let rows: u32 = BUTTON_LOOKS.iter().map(|(_, look)| look.rows()).sum();
+    let mode = c.frame_mode();
+    let rows: u32 = BUTTON_LOOKS.iter().map(|(_, look)| look.rows(mode)).sum();
     let gaps = u32::try_from(BUTTON_LOOKS.len())
         .unwrap_or(0)
         .saturating_sub(1);
@@ -684,7 +685,7 @@ fn add_widget_samples(c: &mut dyn Context, parent: NodeId, owner: NodeId) -> Res
     let target = CommandTarget::Exact(owner);
     for (name, look) in BUTTON_LOOKS {
         let row = c.add_child(buttons, Container::row())?;
-        c.set_layout_override(row, crate::fixed_row(look.rows()).gap(2))?;
+        c.set_layout_override(row, crate::fixed_row(look.rows(mode)).gap(2))?;
         for (label, state) in [
             (name, "normal"),
             ("Pressed", "active"),
