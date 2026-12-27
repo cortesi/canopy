@@ -1,14 +1,36 @@
 //! Terminal session: acquire and release terminal capabilities.
 
-use std::io::{self, Stderr};
+use std::{
+    io::{self, Stderr},
+    pin::Pin,
+    task::{Context, Poll},
+};
 
-use xterm::{ExecutableCommand, cursor as ccursor, event as cevent, terminal};
+use futures::Stream;
+use itty_protocol::MouseUnit;
+use xterm::{
+    ExecutableCommand, cursor as ccursor, event as cevent,
+    event::session::{Input, InputEvent, MouseEncoding, MouseTracking, Probe},
+    terminal,
+};
 
-use super::translate_result;
-use crate::{backend::BackendControl, error::Result};
+use super::{
+    RunOptions,
+    modes::MouseState,
+    probe::{self, ProbeResult},
+    translate_result,
+};
+use crate::{
+    backend::{BackendControl, TerminalSession},
+    error::Result,
+};
 
 /// Terminal operations needed to acquire and restore a session.
-trait TerminalOperations {
+pub(super) trait TerminalOperations {
+    /// Toggle pointer reports without touching their units.
+    fn tracking(&mut self, enabled: bool) -> io::Result<()>;
+    /// Change only one encoding.
+    fn encoding(&mut self, unit: MouseUnit, enabled: bool) -> io::Result<()>;
     /// Enable terminal raw mode.
     fn enable_raw_mode(&mut self) -> io::Result<()>;
     /// Disable terminal raw mode.
@@ -40,6 +62,12 @@ trait TerminalOperations {
 }
 
 impl TerminalOperations for Stderr {
+    fn tracking(&mut self, enabled: bool) -> io::Result<()> {
+        self.execute(MouseTracking(enabled)).map(drop)
+    }
+    fn encoding(&mut self, unit: MouseUnit, enabled: bool) -> io::Result<()> {
+        self.execute(MouseEncoding(unit, enabled)).map(drop)
+    }
     fn enable_raw_mode(&mut self) -> io::Result<()> {
         terminal::enable_raw_mode()
     }
@@ -116,8 +144,8 @@ struct TerminalCapabilities {
     raw_mode_enabled: bool,
     /// Whether the alternate screen is active.
     alternate_screen_entered: bool,
-    /// Whether mouse capture is active.
-    mouse_capture_enabled: bool,
+    /// Negotiated tracking and the encoding to restore.
+    mouse: MouseState,
     /// Whether the cursor is hidden.
     cursor_hidden: bool,
     /// Whether keyboard enhancement flags were pushed.
@@ -133,7 +161,7 @@ impl TerminalCapabilities {
     fn is_active(&self) -> bool {
         self.raw_mode_enabled
             || self.alternate_screen_entered
-            || self.mouse_capture_enabled
+            || self.mouse.active()
             || self.cursor_hidden
             || self.keyboard_enhancements_pushed
             || self.focus_change_enabled
@@ -150,8 +178,6 @@ fn acquire_terminal(
     capabilities.raw_mode_enabled = true;
     terminal.enter_alternate_screen()?;
     capabilities.alternate_screen_entered = true;
-    terminal.enable_mouse_capture()?;
-    capabilities.mouse_capture_enabled = true;
     terminal.hide_cursor()?;
     capabilities.cursor_hidden = true;
     terminal.push_keyboard_enhancements()?;
@@ -164,7 +190,11 @@ fn acquire_terminal(
 }
 
 /// Record a capability-release result while retaining the first error.
-fn record_release(result: io::Result<()>, active: &mut bool, first_error: &mut Option<io::Error>) {
+pub(super) fn record_release(
+    result: io::Result<()>,
+    active: &mut bool,
+    first_error: &mut Option<io::Error>,
+) {
     match result {
         Ok(()) => *active = false,
         Err(error) if first_error.is_none() => *first_error = Some(error),
@@ -176,8 +206,15 @@ fn record_release(result: io::Result<()>, active: &mut bool, first_error: &mut O
 fn release_terminal(
     terminal: &mut impl TerminalOperations,
     capabilities: &mut TerminalCapabilities,
+    input: Option<&mut Input>,
 ) -> io::Result<()> {
-    let mut first_error = None;
+    let mut first_error = capabilities.mouse.release(terminal).err();
+    if let Some(input) = input {
+        let result = input.suspend();
+        if first_error.is_none() {
+            first_error = result.err();
+        }
+    }
     if capabilities.bracketed_paste_enabled {
         record_release(
             terminal.disable_bracketed_paste(),
@@ -206,13 +243,6 @@ fn release_terminal(
             &mut first_error,
         );
     }
-    if capabilities.mouse_capture_enabled {
-        record_release(
-            terminal.disable_mouse_capture(),
-            &mut capabilities.mouse_capture_enabled,
-            &mut first_error,
-        );
-    }
     if capabilities.alternate_screen_entered {
         record_release(
             terminal.leave_alternate_screen(),
@@ -230,51 +260,128 @@ fn release_terminal(
     first_error.map_or(Ok(()), Err)
 }
 
-/// xterm-backed implementation of `BackendControl`.
-#[derive(Debug)]
+/// A single reader persists through startup, resize, suspend and resume.
 pub struct CrosstermControl {
     /// Stderr handle used for terminal operations.
     terminal: Stderr,
     /// Capabilities currently owned by the controller.
     capabilities: TerminalCapabilities,
+    /// Reader installed after acquiring raw mode.
+    input: Option<Input>,
+    /// User policy for every discovery transaction.
+    pub(super) options: RunOptions,
+    /// Current pitch, graphics and border capabilities.
+    pub(super) probe: ProbeResult,
+    /// Grid against which the pitch was measured.
+    pub(super) grid: (u16, u16),
 }
 
 impl CrosstermControl {
-    /// Build an xterm controller.
-    pub fn new() -> Self {
+    /// A new controller has no reader and owns no modes.
+    pub(super) fn new(options: RunOptions) -> Self {
         Self {
             terminal: io::stderr(),
             capabilities: TerminalCapabilities::default(),
+            input: None,
+            options,
+            probe: ProbeResult::default(),
+            grid: (0, 0),
         }
     }
 
-    /// Enter alternate screen and raw mode, rolling back a partial start.
-    fn enter(&mut self) -> io::Result<()> {
-        if self.capabilities.is_active() {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "terminal backend is already active",
-            ));
-        }
-        if let Err(error) = acquire_terminal(&mut self.terminal, &mut self.capabilities) {
-            drop(release_terminal(&mut self.terminal, &mut self.capabilities));
-            return Err(error);
-        }
-        Ok(())
+    /// Activate a newly acquired terminal. No mouse command precedes the
+    /// first reply batch. On resume preserve typed keys and partial sequences.
+    fn activate(&mut self) -> io::Result<()> {
+        let input = match &mut self.input {
+            Some(input) => {
+                input.resume()?;
+                input
+            }
+            None => self.input.insert(Input::new()?),
+        };
+        input.discard_mouse(true);
+        self.grid = terminal::size()?;
+        self.probe = probe::probe_terminal(input, self.grid, self.options)?;
+        self.capabilities.mouse.initial = self.probe.modes;
+        self.capabilities.mouse.activate(
+            &mut self.terminal,
+            input,
+            self.probe,
+            self.options.probe_timeout,
+        )
     }
 
-    /// Leave alternate screen and restore terminal state.
+    /// Retire stale mouse reports and negotiate again before routing against
+    /// the new layout. A size query and DA1 fence the change of units.
+    pub(super) fn resize(&mut self, grid: (u16, u16)) -> io::Result<()> {
+        let input = self
+            .input
+            .as_mut()
+            .ok_or_else(|| io::Error::other("terminal reader not installed"))?;
+        let mouse = &mut self.capabilities.mouse;
+        mouse.pause(&mut self.terminal)?;
+        input.discard_mouse(true);
+        let replies = input.probe(
+            &mut self.terminal,
+            Probe {
+                cells: true,
+                ..Probe::default()
+            },
+            self.options.probe_timeout,
+        )?;
+        self.grid = grid;
+        self.probe.refresh(grid, &replies);
+        mouse.activate(
+            &mut self.terminal,
+            input,
+            self.probe,
+            self.options.probe_timeout,
+        )
+    }
+
+    /// A fresh confirmation is required for zero-gutter layout.
+    pub(super) fn precise(&self) -> bool {
+        self.capabilities.mouse.precise
+    }
+
+    /// Finish all release steps even when an earlier one fails.
     fn exit(&mut self) -> io::Result<()> {
-        release_terminal(&mut self.terminal, &mut self.capabilities)
+        release_terminal(
+            &mut self.terminal,
+            &mut self.capabilities,
+            self.input.as_mut(),
+        )
     }
 }
 
 impl BackendControl for CrosstermControl {
     fn start(&mut self) -> Result<()> {
-        translate_result(self.enter())
+        if self.capabilities.is_active() {
+            return translate_result(Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "terminal backend is already active",
+            )));
+        }
+        let result = acquire_terminal(&mut self.terminal, &mut self.capabilities)
+            .and_then(|()| self.activate());
+        if result.is_err() {
+            drop(self.exit());
+        }
+        translate_result(result)
     }
+
     fn stop(&mut self) -> Result<()> {
         translate_result(self.exit())
+    }
+}
+
+impl Stream for TerminalSession<CrosstermControl> {
+    type Item = io::Result<InputEvent>;
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        match &mut self.get_mut().backend.input {
+            Some(input) => Pin::new(input).poll_next(cx),
+            None => Poll::Ready(None),
+        }
     }
 }
 
@@ -287,6 +394,16 @@ impl Drop for CrosstermControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Confirmation supplied by the test peer.
+    struct FakeInput(bool);
+
+    impl super::super::modes::MouseInput for FakeInput {
+        fn confirm_pixels(&mut self, _: std::time::Duration) -> io::Result<bool> {
+            Ok(self.0)
+        }
+        fn enable(&mut self, _: MouseUnit) {}
+    }
 
     /// Fault-injecting terminal used to verify acquisition rollback.
     #[derive(Debug, Default)]
@@ -315,6 +432,18 @@ mod tests {
     }
 
     impl TerminalOperations for FakeTerminal {
+        fn tracking(&mut self, enabled: bool) -> io::Result<()> {
+            self.acquire(if enabled { "tracking+" } else { "tracking-" })
+        }
+
+        fn encoding(&mut self, unit: MouseUnit, enabled: bool) -> io::Result<()> {
+            self.acquire(match (unit, enabled) {
+                (MouseUnit::Cells, true) => "1006+",
+                (MouseUnit::Cells, false) => "1006-",
+                (MouseUnit::Pixels, true) => "1016+",
+                (MouseUnit::Pixels, false) => "1016-",
+            })
+        }
         fn enable_raw_mode(&mut self) -> io::Result<()> {
             self.acquire("raw+")
         }
@@ -378,23 +507,29 @@ mod tests {
         let mut capabilities = TerminalCapabilities::default();
 
         acquire_terminal(&mut terminal, &mut capabilities)?;
-        release_terminal(&mut terminal, &mut capabilities)?;
+        capabilities.mouse.activate(
+            &mut terminal,
+            &mut FakeInput(false),
+            ProbeResult::default(),
+            std::time::Duration::ZERO,
+        )?;
+        release_terminal(&mut terminal, &mut capabilities, None)?;
 
         assert_eq!(
             terminal.calls,
             [
                 "raw+",
                 "screen+",
-                "mouse+",
                 "cursor-",
                 "keyboard+",
                 "focus+",
                 "paste+",
+                "mouse+",
+                "mouse-",
                 "paste-",
                 "focus-",
                 "keyboard-",
                 "cursor+",
-                "mouse-",
                 "screen-",
                 "raw-",
             ]
@@ -413,11 +548,123 @@ mod tests {
             let mut capabilities = TerminalCapabilities::default();
 
             acquire_terminal(&mut terminal, &mut capabilities)
+                .and_then(|()| {
+                    capabilities.mouse.activate(
+                        &mut terminal,
+                        &mut FakeInput(false),
+                        ProbeResult::default(),
+                        std::time::Duration::ZERO,
+                    )
+                })
                 .expect_err("configured acquisition should fail");
-            release_terminal(&mut terminal, &mut capabilities)
+            release_terminal(&mut terminal, &mut capabilities, None)
                 .expect("rollback should release every acquired capability");
 
             assert!(!capabilities.is_active(), "failed at step {fail_at}");
         }
+    }
+
+    /// Negotiable cell and pixel reporting with an exact cell pitch.
+    fn adaptive(sgr: u8, pixels: u8) -> ProbeResult {
+        ProbeResult {
+            borders: Some(itty_protocol::Features::ALL),
+            pitch: Some((9, 18)),
+            complete: true,
+            modes: probe::MouseModes {
+                sgr: Some(sgr),
+                pixels: Some(pixels),
+            },
+            ..ProbeResult::default()
+        }
+    }
+
+    #[test]
+    fn all_initial_mode_pairs_restore_in_order_after_confirmation_or_fallback() -> io::Result<()> {
+        for sgr in [1, 2] {
+            for pixels in [1, 2] {
+                for confirm in [false, true] {
+                    let mut terminal = FakeTerminal::default();
+                    let probe = adaptive(sgr, pixels);
+                    let mut capabilities = TerminalCapabilities::default();
+                    capabilities.mouse.initial = probe.modes;
+                    capabilities.mouse.activate(
+                        &mut terminal,
+                        &mut FakeInput(confirm),
+                        probe,
+                        std::time::Duration::ZERO,
+                    )?;
+                    assert_eq!(capabilities.mouse.precise, confirm);
+                    release_terminal(&mut terminal, &mut capabilities, None)?;
+                    let mut expected = vec!["1006+", "1016+"];
+                    if !confirm {
+                        expected.extend(["1016-", "1006+"]);
+                    }
+                    expected.extend(["tracking+", "tracking-"]);
+                    if pixels == 2 && confirm {
+                        expected.push("1016-");
+                    }
+                    expected.push(if sgr == 1 { "1006+" } else { "1006-" });
+                    if pixels == 1 {
+                        expected.push("1016+");
+                    }
+                    assert_eq!(terminal.calls, expected);
+                    assert!(!capabilities.is_active());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rollback_after_every_negotiated_acquisition() -> io::Result<()> {
+        for confirm in [false, true] {
+            let probe = adaptive(2, 2);
+            let last_step = if confirm { 9 } else { 11 };
+            for step in 1..=last_step {
+                let mut terminal = FakeTerminal {
+                    fail_at: Some(step),
+                    ..FakeTerminal::default()
+                };
+                let mut caps = TerminalCapabilities::default();
+                caps.mouse.initial = probe.modes;
+                acquire_terminal(&mut terminal, &mut caps)
+                    .and_then(|()| {
+                        caps.mouse.activate(
+                            &mut terminal,
+                            &mut FakeInput(confirm),
+                            probe,
+                            std::time::Duration::ZERO,
+                        )
+                    })
+                    .expect_err("acquisition should fail");
+                release_terminal(&mut terminal, &mut caps, None)?;
+                assert!(!caps.is_active(), "step {step}");
+                if step > 7 {
+                    assert!(terminal.calls.contains(&"1006-"));
+                }
+                if step > 8 {
+                    assert!(terminal.calls.contains(&"1016-"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn permanent_pixel_input_with_unknown_pitch_keeps_tracking_off() -> io::Result<()> {
+        let mut terminal = FakeTerminal::default();
+        let mut probe = adaptive(2, 3);
+        probe.pitch = None;
+        let mut caps = TerminalCapabilities::default();
+        caps.mouse.initial = probe.modes;
+        caps.mouse.activate(
+            &mut terminal,
+            &mut FakeInput(true),
+            probe,
+            std::time::Duration::ZERO,
+        )?;
+        assert!(terminal.calls.is_empty());
+        assert!(!caps.mouse.precise);
+        Ok(())
     }
 }

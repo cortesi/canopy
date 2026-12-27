@@ -13,6 +13,7 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use flate2::{Compression, write::ZlibEncoder};
+use itty_protocol::{BorderCommand, Change, Features};
 use xterm::{QueueableCommand as _, clipboard::CopyToClipboard, style};
 
 use super::translate_result;
@@ -154,6 +155,10 @@ enum PendingUpload {
 
 /// xterm-backed render backend.
 pub struct CrosstermRender {
+    /// Color policy for both SGR and border commands in this session.
+    color: bool,
+    /// Capabilities explicitly acknowledged by this terminal.
+    pub(super) borders: Option<Features>,
     /// Stderr handle used for rendering output.
     fp: Stderr,
     /// Encoded commands for the current frame, discarded if emission fails.
@@ -351,8 +356,7 @@ impl CrosstermRender {
                 }
             }
         }
-        // Crossterm leaves colors out under NO_COLOR, and so does this.
-        if !style::Colored::ansi_color_disabled_memoized() {
+        if self.color {
             if kept.is_none_or(|kept| kept.fg != s.fg) {
                 out.extend_from_slice(b";38;");
                 push_color(out, s.fg);
@@ -667,6 +671,8 @@ impl Default for CrosstermRender {
     fn default() -> Self {
         Self {
             fp: io::stderr(),
+            color: !style::Colored::ansi_color_disabled_memoized(),
+            borders: None,
             pending: Vec::with_capacity(64 * 1024),
             cursor: None,
             style: None,
@@ -677,7 +683,84 @@ impl Default for CrosstermRender {
     }
 }
 
+/// Degrade to the peer's advertised features without changing text SGR.
+fn supported_change(features: Features, color: bool, mut change: Change) -> Option<Change> {
+    match &mut change {
+        Change::Segments {
+            stroke: Some(ink), ..
+        } => {
+            if !features.style {
+                ink.style = itty_protocol::Style::Solid;
+            }
+            if !features.priority {
+                ink.priority = 0;
+            }
+            if !color {
+                ink.color = itty_protocol::Color::Foreground;
+            }
+        }
+        Change::Segments { stroke: None, .. } => {}
+        Change::Joints {
+            round,
+            radius,
+            outside,
+            ..
+        } => {
+            if !features.round {
+                return None;
+            }
+            if !features.radius {
+                *radius = None;
+            }
+            if !color && outside.is_some() {
+                *outside = Some(itty_protocol::Outside::Default);
+            }
+            if !features.outside {
+                if outside.is_some() {
+                    *round = false;
+                    *radius = None;
+                }
+                *outside = None;
+            }
+        }
+    }
+    Some(change)
+}
+
 impl RenderBackend for CrosstermRender {
+    fn begin_repaint(&mut self) -> Result<()> {
+        self.pending.extend_from_slice(b"\x1b[0m");
+        self.style = None;
+        Ok(())
+    }
+
+    fn border(&mut self, loc: Point, change: Change, rows: u16, cols: u16) -> Result<()> {
+        let Some(features) = self.borders else {
+            return Ok(());
+        };
+        let Some(change) = supported_change(features, self.color, change) else {
+            return Ok(());
+        };
+        let x = translate_result(cell_coord(loc.x))?;
+        let y = translate_result(cell_coord(loc.y))?;
+        // A previous text run may have left wrap pending, even if the
+        // cached logical position equals this one. CUP clears it.
+        push_move(&mut self.pending, x, y);
+        self.cursor = Some((x, y));
+        translate_result(BorderCommand::Rect { change, rows, cols }.write(&mut self.pending))
+    }
+
+    fn recover(&mut self) -> Result<()> {
+        self.reset()?;
+        self.uploaded.clear();
+        // Cancel a partial CSI, DCS or APC before ending synchronization.
+        // Restore the full scroll region and reset rendition and pen.
+        self.pending.push(0x18);
+        self.pending.extend_from_slice(SYNC_END);
+        self.pending.extend_from_slice(b"\x1b[r\x1b[0m");
+        translate_result(self.flush())
+    }
+
     fn reset(&mut self) -> Result<()> {
         self.pending.clear();
         self.cleanup_pending_uploads();
@@ -760,6 +843,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn border_writes_are_gated_and_reposition_following_text() -> Result<()> {
+        let mut backend = CrosstermRender::default();
+        let ink = itty_protocol::Stroke {
+            width: 24,
+            color: itty_protocol::Color::Foreground,
+            placement: itty_protocol::Placement::Centered,
+            layer: itty_protocol::Layer::Below,
+            style: itty_protocol::Style::Dashed,
+            priority: 8,
+        };
+        let change = Change::Segments {
+            mask: 3,
+            stroke: Some(ink),
+        };
+        let start = Point { x: 2, y: 1 };
+        backend.border(start, change, 1, 6)?;
+        assert!(backend.pending.is_empty());
+        backend.borders = Some(Features::default());
+        backend.begin_repaint()?;
+        backend.border(start, change, 1, 6)?;
+        RenderBackend::text(&mut backend, start, "ok")?;
+        assert_eq!(
+            backend.pending,
+            b"\x1b[0m\x1b[2;3H\x1bP1+bcell-border;set;3;24;fg;1;0;1;6\x1b\\ok"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn unsupported_fills_square_the_joint_and_no_color_masks_theme_ink() {
+        let change = Change::Joints {
+            mask: 3,
+            round: true,
+            radius: Some(96),
+            outside: Some(itty_protocol::Outside::Rgb(1, 2, 3)),
+        };
+        assert!(supported_change(Features::default(), true, change).is_none());
+        assert_eq!(
+            supported_change(
+                Features {
+                    round: true,
+                    ..Features::default()
+                },
+                true,
+                change
+            ),
+            Some(Change::Joints {
+                mask: 3,
+                round: false,
+                radius: None,
+                outside: None,
+            })
+        );
+        assert!(matches!(
+            supported_change(Features::ALL, false, change),
+            Some(Change::Joints {
+                outside: Some(itty_protocol::Outside::Default),
+                ..
+            })
+        ));
+    }
+
+    #[test]
     fn an_apc_string_wraps_its_payload() {
         let mut out = Vec::new();
         encode_apc(&mut out, "itty:mark:7");
@@ -820,6 +966,7 @@ mod tests {
             ..red
         };
         let mut backend = CrosstermRender::default();
+        backend.color = true;
         for style in [plain, red, red, bold, plain] {
             backend.style(&style)?;
         }
@@ -839,6 +986,12 @@ mod tests {
             "\x1b[0;38;2;255;0;9;48;5;0m",
             "a frame starts with no style set"
         );
+        backend.reset()?;
+        backend.color = false;
+        for style in [plain, red, red, bold, plain] {
+            backend.style(&style)?;
+        }
+        assert_eq!(backend.pending, b"\x1b[0m\x1b[0;1;4m\x1b[0m");
         Ok(())
     }
 

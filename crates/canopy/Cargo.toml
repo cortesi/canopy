@@ -34,6 +34,7 @@ futures.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
+rustix-openpty.workspace = true
 tempfile.workspace = true
 canopy = { workspace = true, features = ["testing"] }
 rand.workspace = true

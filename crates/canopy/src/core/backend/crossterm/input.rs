@@ -8,7 +8,7 @@ use std::{
 };
 
 use futures::{channel::mpsc, stream::Stream};
-use xterm::event as cevent;
+use xterm::event::{self as cevent, session::InputEvent};
 
 use crate::{
     core::canopy::AdapterEvent,
@@ -26,6 +26,8 @@ const INPUT_BATCH_LIMIT: usize = 256;
 enum Held {
     /// A framework wake.
     Wake,
+    /// End a batch before changing decoder geometry.
+    Resize(Size),
     /// A stream error, met after the input of its batch.
     Error(error::Error),
 }
@@ -36,7 +38,9 @@ enum Held {
 /// the same batch, so a burst of input costs one render.
 pub(super) struct EventSource<S> {
     /// Cancellable terminal event stream owned by the run loop.
-    terminal: S,
+    pub(super) terminal: S,
+    /// Exact pitch of pixel reports in the current terminal geometry.
+    pub(super) pitch: Option<(u16, u16)>,
     /// Framework event receiver channel.
     internal: mpsc::UnboundedReceiver<AdapterEvent>,
     /// What ended the last batch, which the next call returns first.
@@ -45,14 +49,16 @@ pub(super) struct EventSource<S> {
     prefer_internal: bool,
 }
 
-impl<S> EventSource<S>
+impl<S, T> EventSource<S>
 where
-    S: Stream<Item = io::Result<cevent::Event>> + Unpin,
+    S: Stream<Item = io::Result<T>> + Unpin,
+    T: Into<InputEvent>,
 {
     /// Construct a new event source.
     pub(super) fn new(terminal: S, internal: mpsc::UnboundedReceiver<AdapterEvent>) -> Self {
         Self {
             terminal,
+            pitch: None,
             internal,
             held: None,
             prefer_internal: false,
@@ -74,7 +80,7 @@ where
         } else {
             Pin::new(&mut self.terminal)
                 .poll_next(cx)
-                .map(terminal_event)
+                .map(|item| terminal_event(item.map(|result| result.map(Into::into)), self.pitch))
                 .map(|result| result.map(|event| event.map(AdapterEvent::Input)))
         }
     }
@@ -111,6 +117,7 @@ where
     /// first.
     async fn next(&mut self) -> Result<AdapterEvent> {
         match self.held.take() {
+            Some(Held::Resize(size)) => Ok(AdapterEvent::Input(Event::Resize(size))),
             Some(Held::Wake) => Ok(AdapterEvent::Wake),
             Some(Held::Error(error)) => Err(error),
             None => self.next_uncoalesced().await,
@@ -132,6 +139,9 @@ where
         let AdapterEvent::Input(first) = self.next().await? else {
             return Ok(TurnInput::Wake);
         };
+        if matches!(first, Event::Resize(_)) {
+            return Ok(TurnInput::Events(vec![first]));
+        }
         let mut batch = vec![first];
         poll_fn(|cx| {
             self.drain_ready(cx, &mut batch);
@@ -156,6 +166,10 @@ where
                 Poll::Pending => return,
             };
             match next {
+                AdapterEvent::Input(Event::Resize(size)) => {
+                    self.held = Some(Held::Resize(size));
+                    return;
+                }
                 AdapterEvent::Input(event) => push_coalesced(batch, event),
                 AdapterEvent::Wake => {
                     self.held = Some(Held::Wake);
@@ -186,12 +200,16 @@ fn same_motion(last: &mouse::MouseEvent, next: &mouse::MouseEvent) -> bool {
         (mouse::Action::Moved, mouse::Action::Moved) | (mouse::Action::Drag, mouse::Action::Drag)
     ) && last.button == next.button
         && last.modifiers == next.modifiers
+        && last.offset.map(|o| (o.width, o.height)) == next.offset.map(|o| (o.width, o.height))
 }
 
 /// Translate one terminal stream item or report reader termination.
-fn terminal_event(event: Option<io::Result<cevent::Event>>) -> Result<Option<Event>> {
+fn terminal_event(
+    event: Option<io::Result<InputEvent>>,
+    pitch: Option<(u16, u16)>,
+) -> Result<Option<Event>> {
     match event {
-        Some(Ok(cevent::Event::Key(event)))
+        Some(Ok(InputEvent::Event(cevent::Event::Key(event))))
             if event.kind == cevent::KeyEventKind::Release
                 || matches!(
                     event.code,
@@ -200,7 +218,30 @@ fn terminal_event(event: Option<io::Result<cevent::Event>>) -> Result<Option<Eve
         {
             Ok(None)
         }
-        Some(Ok(event)) => Ok(Some(translate_event(event))),
+        Some(Ok(InputEvent::Event(event))) => Ok(Some(translate_event(event))),
+        Some(Ok(InputEvent::Pixels(m))) => {
+            let Some((width, height)) = pitch.filter(|&(w, h)| w != 0 && h != 0) else {
+                return Ok(None);
+            };
+            // Euclidean division keeps the remainder inside the cell even
+            // when a captured drag passes left or above the grid.
+            let location = PointI32 {
+                x: m.x.div_euclid(i32::from(width)),
+                y: m.y.div_euclid(i32::from(height)),
+            };
+            let offset = mouse::CellOffset {
+                x: m.x.rem_euclid(i32::from(width)) as u16,
+                y: m.y.rem_euclid(i32::from(height)) as u16,
+                width,
+                height,
+            };
+            Ok(Some(translate_mouse(
+                m.kind,
+                m.modifiers,
+                location,
+                Some(offset),
+            )))
+        }
         Some(Err(error)) => Err(error::Error::TerminalIo(error)),
         None => Err(error::Error::Driver("terminal event stream closed".into())),
     }
@@ -281,43 +322,56 @@ fn translate_event(e: cevent::Event) -> Event {
                 }
             },
         }),
-        cevent::Event::Mouse(m) => {
-            let mut button = mouse::Button::None;
-            let action = match m.kind {
-                cevent::MouseEventKind::Down(b) => {
-                    button = translate_button(b);
-                    mouse::Action::Down
-                }
-                cevent::MouseEventKind::Up(b) => {
-                    button = translate_button(b);
-                    mouse::Action::Up
-                }
-                cevent::MouseEventKind::Drag(b) => {
-                    button = translate_button(b);
-                    mouse::Action::Drag
-                }
-                cevent::MouseEventKind::Moved => mouse::Action::Moved,
-                cevent::MouseEventKind::ScrollDown => mouse::Action::ScrollDown,
-                cevent::MouseEventKind::ScrollUp => mouse::Action::ScrollUp,
-                cevent::MouseEventKind::ScrollLeft => mouse::Action::ScrollLeft,
-                cevent::MouseEventKind::ScrollRight => mouse::Action::ScrollRight,
-            };
-            Event::Mouse(mouse::MouseEvent {
-                offset: None,
-                button,
-                action,
-                location: PointI32 {
-                    x: m.column.into(),
-                    y: m.row.into(),
-                },
-                modifiers: translate_key_modifiers(m.modifiers),
-            })
-        }
+        cevent::Event::Mouse(m) => translate_mouse(
+            m.kind,
+            m.modifiers,
+            PointI32 {
+                x: m.column.into(),
+                y: m.row.into(),
+            },
+            None,
+        ),
         cevent::Event::Resize(x, y) => Event::Resize(Size::new(x.into(), y.into())),
         cevent::Event::FocusGained => Event::FocusGained,
         cevent::Event::FocusLost => Event::FocusLost,
         cevent::Event::Paste(s) => Event::paste(&s),
     }
+}
+
+/// Give cell and pixel reports the same button, motion and wheel semantics.
+fn translate_mouse(
+    kind: cevent::MouseEventKind,
+    modifiers: cevent::KeyModifiers,
+    location: PointI32,
+    offset: Option<mouse::CellOffset>,
+) -> Event {
+    let mut button = mouse::Button::None;
+    let action = match kind {
+        cevent::MouseEventKind::Down(b) => {
+            button = translate_button(b);
+            mouse::Action::Down
+        }
+        cevent::MouseEventKind::Up(b) => {
+            button = translate_button(b);
+            mouse::Action::Up
+        }
+        cevent::MouseEventKind::Drag(b) => {
+            button = translate_button(b);
+            mouse::Action::Drag
+        }
+        cevent::MouseEventKind::Moved => mouse::Action::Moved,
+        cevent::MouseEventKind::ScrollDown => mouse::Action::ScrollDown,
+        cevent::MouseEventKind::ScrollUp => mouse::Action::ScrollUp,
+        cevent::MouseEventKind::ScrollLeft => mouse::Action::ScrollLeft,
+        cevent::MouseEventKind::ScrollRight => mouse::Action::ScrollRight,
+    };
+    Event::Mouse(mouse::MouseEvent {
+        action,
+        button,
+        modifiers: translate_key_modifiers(modifiers),
+        location,
+        offset,
+    })
 }
 
 #[cfg(test)]
@@ -384,7 +438,9 @@ mod tests {
     #[test]
     fn event_source_surfaces_terminal_reader_failure() {
         let (_internal_tx, internal_rx) = mpsc::unbounded();
-        let terminal = stream::iter(vec![Err(io::Error::other("reader failed"))]);
+        let terminal = stream::iter(vec![Err::<cevent::Event, _>(io::Error::other(
+            "reader failed",
+        ))]);
         let mut events = EventSource::new(terminal, internal_rx);
 
         let error = block_on(events.next()).expect_err("reader failure should reach run loop");
@@ -430,6 +486,64 @@ mod tests {
             cevent::KeyModifiers::empty(),
             kind,
         ))
+    }
+
+    #[test]
+    fn signed_pixels_are_split_before_motion_is_coalesced() -> Result<()> {
+        let mut batch = Vec::new();
+        for (x, width, cell, remainder) in [
+            (-1, 9, -1, 8),
+            (0, 9, 0, 0),
+            (1, 9, 0, 1),
+            (179, 9, 19, 8),
+            (180, 9, 20, 0),
+            (181, 9, 20, 1),
+            (181, 18, 10, 1),
+        ] {
+            let event = InputEvent::Pixels(cevent::session::PixelMouse {
+                kind: cevent::MouseEventKind::Moved,
+                modifiers: cevent::KeyModifiers::empty(),
+                x,
+                y: -1,
+            });
+            let mouse = terminal_event(Some(Ok(event)), Some((width, 18)))?.unwrap();
+            let Event::Mouse(m) = mouse else {
+                panic!("mouse expected");
+            };
+            assert_eq!(m.location, PointI32 { x: cell, y: -1 });
+            assert_eq!(
+                m.offset,
+                Some(mouse::CellOffset {
+                    x: remainder,
+                    y: 17,
+                    width,
+                    height: 18
+                })
+            );
+            push_coalesced(&mut batch, mouse);
+        }
+        assert_eq!(batch.len(), 2, "different pitches end a motion");
+        assert!(matches!(&batch[0],Event::Mouse(m) if m.offset.unwrap().x == 1));
+        Ok(())
+    }
+
+    #[test]
+    fn resize_separates_batches_before_any_new_report_is_decoded() -> Result<()> {
+        let (_tx, rx) = mpsc::unbounded();
+        let stream = stream::iter([
+            Ok(terminal_move(1)),
+            Ok(cevent::Event::Resize(20, 8)),
+            Ok(terminal_move(2)),
+        ]);
+        let mut events = EventSource::new(stream, rx);
+        for resized in [false, true, false] {
+            let TurnInput::Events(batch) = block_on(events.next_input())? else {
+                panic!("expected input");
+            };
+            assert_eq!(batch.len(), 1);
+            assert_eq!(matches!(batch[0], Event::Resize(_)), resized);
+        }
+        Ok(())
     }
 
     fn terminal_drag(column: u16) -> cevent::Event {

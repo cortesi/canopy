@@ -1,6 +1,5 @@
 /// Crossterm backend implementation.
 pub mod crossterm;
-use std::fmt::Debug;
 
 use crate::error::Result;
 
@@ -8,7 +7,7 @@ use crate::error::Result;
 /// suspend and resume rendering to permit us to fork out to another process
 /// that wants to control the terminal - for example, spawning an external
 /// editor.
-pub trait BackendControl: Debug + Send {
+pub trait BackendControl: Send {
     /// Start the backend renderer.
     fn start(&mut self) -> Result<()>;
 
@@ -17,25 +16,35 @@ pub trait BackendControl: Debug + Send {
 }
 
 /// Guard that ensures backend start/stop are paired for a terminal session.
-pub struct TerminalSession {
+pub struct TerminalSession<B: BackendControl> {
     /// Backend controller owned for the complete session lifetime.
-    backend: Box<dyn BackendControl>,
+    backend: Box<B>,
     /// Whether the session has an active backend start.
     active: bool,
 }
 
-impl TerminalSession {
+impl<B: BackendControl> TerminalSession<B> {
     /// Start the backend and create a new session guard.
-    pub(crate) fn new(mut backend: Box<dyn BackendControl>) -> Result<Self> {
-        backend.start()?;
-        Ok(Self {
+    pub(crate) fn new(backend: Box<B>) -> Result<Self> {
+        let mut session = Self {
             backend,
-            active: true,
-        })
+            active: false,
+        };
+        session.resume()?;
+        Ok(session)
     }
 
-    /// Stop the backend if the session is active.
-    pub(crate) fn stop(&mut self) -> Result<()> {
+    /// Acquire the terminal and repeat discovery before accepting input.
+    pub(crate) fn resume(&mut self) -> Result<()> {
+        if !self.active {
+            self.backend.start()?;
+            self.active = true;
+        }
+        Ok(())
+    }
+
+    /// Release the terminal without dropping queued input.
+    pub(crate) fn suspend(&mut self) -> Result<()> {
         if self.active {
             self.backend.stop()?;
             self.active = false;
@@ -44,9 +53,9 @@ impl TerminalSession {
     }
 }
 
-impl Drop for TerminalSession {
+impl<B: BackendControl> Drop for TerminalSession<B> {
     fn drop(&mut self) {
-        drop(self.stop());
+        drop(self.suspend());
     }
 }
 
@@ -111,7 +120,7 @@ mod tests {
         });
         let mut session = TerminalSession::new(backend)?;
 
-        session.stop()?;
+        session.suspend()?;
         drop(session);
 
         assert_eq!(lifecycle.lock().unwrap().stops, 1);

@@ -2,25 +2,34 @@
 //! loop.
 
 mod input;
+mod modes;
 mod output;
 mod probe;
+#[cfg(test)]
+mod pty_tests;
 mod session;
 
-use std::io::{self, Write};
+use std::{
+    io::{self, Write},
+    time::Duration,
+};
 
 use tokio::runtime::Builder;
-use xterm::{event as cevent, terminal};
+#[cfg(test)]
+use xterm::event as cevent;
+use xterm::style;
 
 use self::input::EventSource;
 pub use self::{output::CrosstermRender, session::CrosstermControl};
 use crate::{
     Canopy,
-    backend::TerminalSession,
+    backend::{BackendControl, TerminalSession},
     core::{Core, canopy::TurnSelector, dump::dump},
     error,
     error::Result,
     geom::Size,
-    input::{Event, key},
+    input::{Event, key, mouse::FrameFeatures},
+    layout::FrameMode,
     runtime::TurnInput,
 };
 
@@ -48,6 +57,10 @@ pub struct RunOptions {
     /// Without it they go to the desktop log, as in a headless run. A host
     /// that owns the terminal, such as a test, turns it off.
     pub desktop: bool,
+    /// Always use glyph borders. Skip border and mouse-mode discovery.
+    pub force_glyphs: bool,
+    /// Time allowed per probe batch, including confirmation and resize.
+    pub probe_timeout: Duration,
 }
 
 impl Default for RunOptions {
@@ -57,6 +70,8 @@ impl Default for RunOptions {
             emergency_exit: None,
             interrupt_dump: true,
             desktop: true,
+            force_glyphs: true,
+            probe_timeout: Duration::from_millis(150),
         }
     }
 }
@@ -74,7 +89,7 @@ fn is_control_c(pressed: key::Key) -> bool {
 /// on the first one that the hook declines. A taken Ctrl+C leaves the batch.
 /// An exit restores the terminal before any event of the batch dispatches.
 fn intercept_interrupt(
-    session: &mut TerminalSession,
+    session: &mut TerminalSession<impl BackendControl>,
     canopy: &mut Canopy,
     work: TurnInput,
     options: RunOptions,
@@ -94,7 +109,7 @@ fn intercept_interrupt(
                 continue;
             }
             if emergency || interrupt {
-                session.stop()?;
+                session.suspend()?;
                 return Ok((TurnInput::Events(kept), Some(130)));
             }
         }
@@ -113,12 +128,12 @@ fn translate_result<T>(e: io::Result<T>) -> Result<T> {
 /// The order matters: what a program writes before the restore goes to the
 /// alternate screen, and is lost with it.
 fn stop_and_dump(
-    session: &mut TerminalSession,
+    session: &mut TerminalSession<impl BackendControl>,
     core: &Core,
     heading: &str,
     out: &mut impl Write,
 ) -> io::Result<()> {
-    if let Err(error) = session.stop() {
+    if let Err(error) = session.suspend() {
         writeln!(out, "terminal restore failed: {error}")?;
     }
     writeln!(out, "{heading}")?;
@@ -133,13 +148,40 @@ fn stop_and_dump(
 fn handle_render_error(
     error: error::Error,
     core: &Core,
-    session: &mut TerminalSession,
+    session: &mut TerminalSession<impl BackendControl>,
     out: &mut impl Write,
 ) -> error::Error {
     let heading = format!("Render error: {error}\n\nNode tree dump:");
     // The error of the frame counts more than a failure to report it.
     drop(stop_and_dump(session, core, &heading, out));
     error
+}
+
+/// Publish the geometry and rendering support as one session update. A
+/// resize or resume invalidates the previous output even on the same grid.
+fn apply_session(cnpy: &mut Canopy, backend: &mut CrosstermRender, session: &CrosstermControl) {
+    let probe = session.probe;
+    let mode = if probe.borders.is_none() {
+        FrameMode::Glyphs
+    } else if session.precise() {
+        FrameMode::Precise
+    } else {
+        FrameMode::Gutters
+    };
+    let features = probe.borders.unwrap_or_default();
+    cnpy.set_frame_features(FrameFeatures {
+        style: features.style,
+        priority: features.priority,
+        round: features.round,
+        outside: features.outside,
+        radius: features.radius,
+        color: !style::Colored::ansi_color_disabled_memoized(),
+        pitch: probe.pitch,
+    });
+    cnpy.set_frame_mode(mode);
+    cnpy.set_graphics(probe.capabilities);
+    cnpy.invalidate_output();
+    backend.borders = probe.borders;
 }
 
 /// Run the terminal adapter until the application requests an exit.
@@ -150,9 +192,8 @@ fn handle_render_error(
 /// interrupt hook (`Setup::on_interrupt`) can take a Ctrl+C instead.
 /// Keyboard enhancement flags are enabled so escape codes are unambiguous.
 pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
-    let mut session = TerminalSession::new(Box::new(CrosstermControl::new()))?;
-    let probed = probe::probe_terminal();
-    let mut graphics = probed.capabilities;
+    let session = TerminalSession::new(Box::new(CrosstermControl::new(options)))?;
+    let probed = session.backend.probe;
     let kitty_transport = if probed.kitty_shared_memory {
         output::KittyTransport::SharedMemory
     } else if probed.kitty_local_temp_file {
@@ -167,10 +208,11 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
         .take()
         .ok_or_else(|| error::Error::Invalid("event loop already initialized".into()))?;
 
-    let mut events = EventSource::new(cevent::EventStream::new(), rx);
-    let size = translate_result(terminal::size())?;
+    let size = session.backend.grid;
     cnpy.set_screen_size(Size::new(size.0.into(), size.1.into()))?;
-    cnpy.set_graphics(graphics);
+    apply_session(&mut cnpy, &mut be, &session.backend);
+    let mut events = EventSource::new(session, rx);
+    events.pitch = probed.pitch;
     cnpy.set_kitty_local_transfer(kitty_transport != output::KittyTransport::Direct);
     cnpy.set_motion_live(true);
     cnpy.attach_terminal();
@@ -189,22 +231,25 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
     let mut work = TurnInput::Prepare;
     loop {
         if let TurnInput::Events(ref batch) = work
-            && batch.iter().any(|ev| matches!(ev, Event::Resize(_)))
+            && let [Event::Resize(size)] = batch.as_slice()
         {
-            let cell_pixels = probe::window_cell_pixels().or(graphics.cell_pixels);
-            if graphics.cell_pixels != cell_pixels {
-                graphics.cell_pixels = cell_pixels;
-                cnpy.set_graphics(graphics);
-            }
+            let grid = (
+                u16::try_from(size.w).unwrap_or_default(),
+                u16::try_from(size.h).unwrap_or_default(),
+            );
+            let control = &mut events.terminal.backend;
+            translate_result(control.resize(grid))?;
+            events.pitch = control.probe.pitch;
+            apply_session(&mut cnpy, &mut be, control);
         }
-        let (rest, exit) = intercept_interrupt(&mut session, &mut cnpy, work, options)?;
+        let (rest, exit) = intercept_interrupt(&mut events.terminal, &mut cnpy, work, options)?;
         work = rest;
         if let Some(code) = exit {
             drop(be.clear_graphics());
             if options.interrupt_dump {
                 // The exit stands although the report of the tree fails.
                 drop(stop_and_dump(
-                    &mut session,
+                    &mut events.terminal,
                     &cnpy.core,
                     "\nTerminal interrupt - Node tree dump:",
                     &mut io::stderr(),
@@ -225,7 +270,7 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
         if outcome.frame.is_some() || outcome.motion {
             cnpy.emit_frame(&mut be).map_err(|error| {
                 drop(be.clear_graphics());
-                handle_render_error(error, &cnpy.core, &mut session, &mut io::stderr())
+                handle_render_error(error, &cnpy.core, &mut events.terminal, &mut io::stderr())
             })?;
         }
         // An APC string follows the frame of its turn, so a terminal that
@@ -250,7 +295,6 @@ mod tests {
     use super::*;
     use crate::{
         CanopyBuilder,
-        backend::BackendControl,
         input::key::Key,
         script::EvalRequest,
         testing::{backend::TestRender, contracts},

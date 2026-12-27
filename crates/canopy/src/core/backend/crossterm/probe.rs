@@ -1,10 +1,4 @@
-//! Non-blocking startup probe for Kitty graphics support and cell pixel size.
-//!
-//! Runs once right after raw mode and the alternate screen are acquired, before
-//! xterm starts its async input stream, so standard input belongs solely to
-//! this probe. Every terminal answers the trailing Primary Device Attributes
-//! (`CSI c`) query in order, so terminals without Kitty graphics return
-//! immediately instead of waiting out the safety timeout.
+//! Bounded discovery through the same ordered reader that delivers user input.
 
 use std::{
     env,
@@ -13,37 +7,32 @@ use std::{
     path::PathBuf,
     process,
     sync::atomic::{AtomicU64, Ordering},
-    time::{Duration, Instant},
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use rustix::{
-    event::{PollFd, PollFlags, Timespec, poll},
-    io::{Errno, read},
-    stdio::stdin,
+use itty_protocol::Features;
+use xterm::{
+    event::session::{Input, Probe, Replies},
+    style, terminal,
 };
-use xterm::{style, terminal};
 
+use super::RunOptions;
 use crate::render::GraphicsCapabilities;
 
-/// Image ID used for the Kitty 0.50+ feature query (`e=T,U=1`).
-const FEATURE_QUERY_ID: &str = "i=31337";
-/// Image ID used for the standard Kitty 1x1 transmission query (`a=q`).
-const CLASSIC_QUERY_ID: &str = "i=31338";
-/// Image ID used for the 1x1 local temporary-file (`t=t`) transfer probe.
-const TEMP_FILE_QUERY_ID: &str = "i=31339";
-/// Image ID used for the 1x1 POSIX shared-memory (`t=s`) transfer probe.
-const SHM_QUERY_ID: &str = "i=31340";
-/// Maximum total time spent waiting for terminal probe replies.
-const PROBE_TIMEOUT: Duration = Duration::from_millis(150);
-/// Maximum probe response bytes buffered before stopping.
-const MAX_PROBE_BYTES: usize = 4096;
 /// Monotonic suffix for temporary probe files and shm objects.
 static PROBE_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Capabilities discovered by the startup terminal probe.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct ProbeResult {
+    /// Initial mouse mode replies, retained across resize and confirmation.
+    pub(super) modes: MouseModes,
+    /// Version-one features confirmed before DA1.
+    pub(super) borders: Option<Features>,
+    /// Only a measured pitch is safe to decode mouse reports.
+    pub(super) pitch: Option<(u16, u16)>,
+    /// True for a discovery or resize batch completed by DA1.
+    pub(super) complete: bool,
     /// Graphics capabilities exposed to Canopy layouts and widgets.
     pub(super) capabilities: GraphicsCapabilities,
     /// True when the terminal verified local `t=t` temp-file transfers over
@@ -53,19 +42,13 @@ pub(super) struct ProbeResult {
     pub(super) kitty_shared_memory: bool,
 }
 
-/// Parsed result of the startup capability probe.
+/// Initial DECRPM replies for the two SGR encodings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct ProbeReply {
-    /// Whether the terminal acknowledged Kitty graphics support.
-    kitty_placeholders: bool,
-    /// Whether the terminal accepted the local `t=t` temporary-file probe.
-    kitty_local_temp_file: bool,
-    /// Whether the terminal accepted the POSIX shared-memory (`t=s`) probe.
-    kitty_shared_memory: bool,
-    /// Optional cell `(width, height)` in pixels reported by `CSI 16 t`.
-    cell_pixels: Option<(u16, u16)>,
-    /// Whether the trailing `DA1` sentinel response has arrived.
-    saw_da1: bool,
+pub(super) struct MouseModes {
+    /// Mode 1006.
+    pub(super) sgr: Option<u8>,
+    /// Mode 1016.
+    pub(super) pixels: Option<u8>,
 }
 
 /// Remove a probe temp file if the terminal did not consume and unlink it.
@@ -190,235 +173,160 @@ fn build_probe_sequence(temp_file_path: Option<&str>, shm_name: Option<&str>) ->
         seq.extend_from_slice(BASE64.encode(name.as_bytes()).as_bytes());
         seq.extend_from_slice(b"\x1b\\");
     }
-    seq.extend_from_slice(b"\x1b[16t\x1b[c");
     seq
 }
 
-/// Query cell pixel dimensions `(width, height)` from `TIOCGWINSZ`, returning
-/// `None` when the terminal does not populate pixel dimensions.
-pub(super) fn window_cell_pixels() -> Option<(u16, u16)> {
-    let ws = terminal::window_size().ok()?;
-    if ws.columns == 0 || ws.rows == 0 || ws.width == 0 || ws.height == 0 {
-        return None;
+/// Prefer an explicit pitch. TIOCGWINSZ may include padding, so a quotient
+/// with a remainder is only an image estimate. A resize can race the ioctl.
+fn cell_pixels(
+    grid: (u16, u16),
+    window: Option<terminal::WindowSize>,
+    measured: Option<(u16, u16)>,
+) -> (Option<(u16, u16)>, Option<(u16, u16)>) {
+    let (cols, rows) = grid;
+    if cols == 0 || rows == 0 {
+        return (None, None);
     }
-    let cell_w = ws.width / ws.columns;
-    let cell_h = ws.height / ws.rows;
-    (cell_w > 0 && cell_h > 0).then_some((cell_w, cell_h))
+    let window = window.filter(|ws| (ws.columns, ws.rows) == grid);
+    let quotient = window
+        .as_ref()
+        .map(|ws| (ws.width / cols, ws.height / rows))
+        .filter(|&(w, h)| w > 0 && h > 0);
+    let measured = measured.filter(|&(w, h)| w > 0 && h > 0);
+    let exact = measured.or_else(|| {
+        let ws = window?;
+        quotient.filter(|_| ws.width % cols == 0 && ws.height % rows == 0)
+    });
+    let pitch = exact.filter(|&(w, h)| {
+        i32::from(cols).checked_mul(i32::from(w)).is_some()
+            && i32::from(rows).checked_mul(i32::from(h)).is_some()
+    });
+    (measured.or(quotient), pitch)
 }
 
-/// Probe the live terminal for Kitty Unicode placeholder support, local `t=t`
-/// temp-file transfers, and cell pixel dimensions.
-///
-/// Under `NO_COLOR`, SGR foreground colors are suppressed so 24-bit RGB image
-/// IDs cannot be transmitted; Kitty graphics stay disabled in that mode.
-pub(super) fn probe_terminal() -> ProbeResult {
-    let ioctl_pixels = window_cell_pixels();
-    if style::Colored::ansi_color_disabled_memoized() {
-        return ProbeResult {
-            capabilities: GraphicsCapabilities {
-                kitty_placeholders: false,
-                cell_pixels: ioctl_pixels,
+impl ProbeResult {
+    /// Replace both pitch values. Discard the old pitch even when grid size
+    /// has not changed, since this can be a zoom notification.
+    pub(super) fn refresh(&mut self, grid: (u16, u16), replies: &Replies) {
+        self.complete = replies.da1;
+        (self.capabilities.cell_pixels, self.pitch) =
+            cell_pixels(grid, terminal::window_size().ok(), replies.cells);
+    }
+
+    /// Select only capabilities acknowledged by this batch.
+    fn from_replies(replies: &Replies) -> Self {
+        Self {
+            modes: MouseModes {
+                sgr: replies.sgr,
+                pixels: replies.pixels,
             },
-            kitty_local_temp_file: false,
-            kitty_shared_memory: false,
-        };
-    }
-
-    let reply = run_probe().unwrap_or_default();
-    ProbeResult {
-        capabilities: GraphicsCapabilities {
-            kitty_placeholders: reply.kitty_placeholders,
-            cell_pixels: ioctl_pixels.or(reply.cell_pixels),
-        },
-        kitty_local_temp_file: reply.kitty_local_temp_file,
-        kitty_shared_memory: reply.kitty_shared_memory,
+            borders: replies.borders.filter(|_| replies.da1),
+            complete: replies.da1,
+            pitch: replies.cells,
+            capabilities: GraphicsCapabilities {
+                kitty_placeholders: replies.kitty.iter().any(|id| matches!(id, 31337..=31340)),
+                cell_pixels: replies.cells,
+            },
+            kitty_local_temp_file: replies.kitty.contains(&31339),
+            kitty_shared_memory: replies.kitty.contains(&31340),
+        }
     }
 }
 
-/// Write the probe batch to standard error and read replies from standard
-/// input until `DA1` arrives or [`PROBE_TIMEOUT`] elapses.
-fn run_probe() -> io::Result<ProbeReply> {
-    let temp_guard = create_temp_file_probe();
+/// Discover graphics, cell dimensions and frame support in one transaction.
+/// NO_COLOR disables the Kitty transfers, whose image IDs need RGB, while
+/// preserving the frame and mouse probes.
+pub(super) fn probe_terminal(
+    input: &mut Input,
+    grid: (u16, u16),
+    options: RunOptions,
+) -> io::Result<ProbeResult> {
+    let color = !style::Colored::ansi_color_disabled_memoized();
+    let temp_guard = color.then(create_temp_file_probe).flatten();
     let temp_path = temp_guard.as_ref().and_then(|guard| guard.0.to_str());
-    let shm_guard = create_shm_probe();
+    let shm_guard = color.then(create_shm_probe).flatten();
     #[cfg(unix)]
     let shm_name = shm_guard.as_ref().map(|guard| guard.0.as_str());
     #[cfg(not(unix))]
     let shm_name: Option<&str> = None;
-    let sequence = build_probe_sequence(temp_path, shm_name);
-
-    let mut err = io::stderr().lock();
-    err.write_all(&sequence)?;
-    err.flush()?;
-    drop(err);
-
-    let deadline = Instant::now() + PROBE_TIMEOUT;
-    let mut buf = Vec::with_capacity(256);
-    let mut chunk = [0u8; 256];
-    let stdin_fd = stdin();
-
-    while buf.len() < MAX_PROBE_BYTES {
-        let now = Instant::now();
-        if now >= deadline {
-            break;
-        }
-        let remaining = deadline.saturating_duration_since(now);
-        let timeout = Timespec {
-            tv_sec: i64::try_from(remaining.as_secs()).unwrap_or(0),
-            tv_nsec: i64::from(remaining.subsec_nanos()),
-        };
-        let mut fds = [PollFd::new(&stdin_fd, PollFlags::IN)];
-        let ready = match poll(&mut fds, Some(&timeout)) {
-            Ok(count) => count,
-            Err(err) if err == Errno::INTR => continue,
-            Err(_) => break,
-        };
-        if ready == 0 {
-            break;
-        }
-        match read(stdin_fd, &mut chunk) {
-            Ok(0) => break,
-            Ok(count) => {
-                buf.extend_from_slice(&chunk[..count]);
-                let parsed = parse_probe_response(&buf);
-                if parsed.saw_da1 {
-                    return Ok(parsed);
-                }
-            }
-            Err(err) if err == Errno::INTR => continue,
-            Err(_) => break,
-        }
-    }
-
-    Ok(parse_probe_response(&buf))
-}
-
-/// Parse Kitty graphics replies, `CSI 6 ; <h> ; <w> t`, and `DA1` from `raw`.
-fn parse_probe_response(raw: &[u8]) -> ProbeReply {
-    let mut reply = ProbeReply::default();
-    let mut pos = 0;
-
-    while pos < raw.len() {
-        if raw[pos] != 0x1b || pos + 1 >= raw.len() {
-            pos += 1;
-            continue;
-        }
-        match raw[pos + 1] {
-            // APC: ESC _ G <meta>;<status> ESC \
-            b'_' => {
-                let start = pos + 2;
-                let Some(rel_end) = find_st(&raw[start..]) else {
-                    break;
-                };
-                let body = &raw[start..start + rel_end];
-                if let Some(rest) = body.strip_prefix(b"G") {
-                    match kitty_reply_kind(rest) {
-                        Some(KittyReplyKind::Placeholders) => {
-                            reply.kitty_placeholders = true;
-                        }
-                        Some(KittyReplyKind::LocalTempFile) => {
-                            reply.kitty_placeholders = true;
-                            reply.kitty_local_temp_file = true;
-                        }
-                        Some(KittyReplyKind::SharedMemory) => {
-                            reply.kitty_placeholders = true;
-                            reply.kitty_shared_memory = true;
-                        }
-                        None => {}
-                    }
-                }
-                pos = start + rel_end + 2;
-            }
-            // CSI: ESC [ <params> <final>
-            b'[' => {
-                let start = pos + 2;
-                let mut end = start;
-                while end < raw.len() && !(0x40..=0x7e).contains(&raw[end]) {
-                    end += 1;
-                }
-                if end >= raw.len() {
-                    break;
-                }
-                let params = &raw[start..end];
-                match raw[end] {
-                    b'c' if params.starts_with(b"?") => {
-                        reply.saw_da1 = true;
-                    }
-                    b't' => {
-                        if let Some(pixels) = parse_cell_size_reply(params) {
-                            reply.cell_pixels = Some(pixels);
-                        }
-                    }
-                    _ => {}
-                }
-                pos = end + 1;
-            }
-            _ => {
-                pos += 1;
-            }
-        }
-    }
-
-    reply
-}
-
-/// Locate the offset of `ST` (`ESC \`) inside `slice`.
-fn find_st(slice: &[u8]) -> Option<usize> {
-    slice.windows(2).position(|pair| pair == b"\x1b\\")
-}
-
-/// Which probe query an `OK` Kitty reply acknowledged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum KittyReplyKind {
-    /// Standard placeholder or direct-transmit probe (`i=31337` or `i=31338`).
-    Placeholders,
-    /// Local temporary-file transfer probe (`i=31339`).
-    LocalTempFile,
-    /// POSIX shared-memory transfer probe (`i=31340`).
-    SharedMemory,
-}
-
-/// Classify a Kitty graphics APC payload acknowledging one of our probe IDs
-/// with `OK`.
-fn kitty_reply_kind(body: &[u8]) -> Option<KittyReplyKind> {
-    let text = str::from_utf8(body).ok()?;
-    let (meta, status) = text.split_once(';')?;
-    if status != "OK" {
-        return None;
-    }
-    if meta.split(',').any(|part| part == SHM_QUERY_ID) {
-        return Some(KittyReplyKind::SharedMemory);
-    }
-    if meta.split(',').any(|part| part == TEMP_FILE_QUERY_ID) {
-        return Some(KittyReplyKind::LocalTempFile);
-    }
-    if meta.split(',').any(|part| part == FEATURE_QUERY_ID) {
-        return meta
-            .split(',')
-            .any(|part| part == "U=1")
-            .then_some(KittyReplyKind::Placeholders);
-    }
-    if meta.split(',').any(|part| part == CLASSIC_QUERY_ID) {
-        return Some(KittyReplyKind::Placeholders);
-    }
-    None
-}
-
-/// Parse `6;<height>;<width>` from a `CSI 16 t` reply into `(width, height)`.
-fn parse_cell_size_reply(params: &[u8]) -> Option<(u16, u16)> {
-    let text = str::from_utf8(params).ok()?;
-    let mut parts = text.split(';');
-    if parts.next()? != "6" {
-        return None;
-    }
-    let height: u16 = parts.next()?.parse().ok()?;
-    let width: u16 = parts.next()?.parse().ok()?;
-    (width > 0 && height > 0).then_some((width, height))
+    let sequence = if color {
+        build_probe_sequence(temp_path, shm_name)
+    } else {
+        Vec::new()
+    };
+    let extensions = !options.force_glyphs;
+    let requests = Probe {
+        kitty: &sequence,
+        cells: true,
+        sgr: extensions,
+        pixels: extensions,
+        borders: extensions,
+    };
+    let replies = input.probe(&mut io::stderr(), requests, options.probe_timeout)?;
+    let mut result = ProbeResult::from_replies(&replies);
+    result.refresh(grid, &replies);
+    Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_probe_response(raw: &[u8]) -> ProbeResult {
+        let sequence = build_probe_sequence(Some("probe"), Some("shm"));
+        let requests = Probe {
+            kitty: &sequence,
+            cells: true,
+            sgr: true,
+            pixels: true,
+            borders: true,
+        };
+        ProbeResult::from_replies(&requests.decode(raw))
+    }
+
+    #[test]
+    fn only_exact_or_explicit_pitch_can_drive_mouse_input() {
+        let window = |width| {
+            Some(terminal::WindowSize {
+                columns: 80,
+                rows: 24,
+                width,
+                height: 432,
+            })
+        };
+        assert_eq!(
+            cell_pixels((80, 24), window(720), None),
+            (Some((9, 18)), Some((9, 18)))
+        );
+        assert_eq!(
+            cell_pixels((80, 24), window(721), None),
+            (Some((9, 18)), None)
+        );
+        assert_eq!(
+            cell_pixels((80, 24), window(721), Some((10, 21))),
+            (Some((10, 21)), Some((10, 21)))
+        );
+        assert_eq!(cell_pixels((81, 24), window(720), None), (None, None));
+        assert_eq!(cell_pixels((0, 24), window(720), None), (None, None));
+        assert_eq!(cell_pixels((65535, 24), None, Some((65535, 20))).1, None);
+    }
+
+    #[test]
+    fn border_features_require_da1_and_unambiguous_base_support() {
+        let base = b"\x1bP1+bcell-border;ok;1;rect,pen,half,center,palette,future\x1b\\";
+        let unsupported = b"\x1bP1+bcell-border;ok;2;rect,pen,half,center,palette\x1b\\";
+        let da = b"\x1b[?6c";
+        let parse = |parts: &[&[u8]]| parse_probe_response(&parts.concat()).borders;
+        assert!(parse(&[base, da]).is_some_and(|f| !f.style && !f.round));
+        for result in [
+            parse(&[base]),
+            parse(&[da, base]),
+            parse(&[unsupported, da]),
+            parse(&[base, unsupported, da]),
+        ] {
+            assert_eq!(result, None);
+        }
+    }
 
     #[test]
     fn parses_pronk_feature_query_and_da1_reply() {
@@ -426,12 +334,16 @@ mod tests {
         let reply = parse_probe_response(raw);
         assert_eq!(
             reply,
-            ProbeReply {
-                kitty_placeholders: true,
+            ProbeResult {
+                capabilities: GraphicsCapabilities {
+                    kitty_placeholders: true,
+                    cell_pixels: Some((8, 16))
+                },
                 kitty_local_temp_file: true,
                 kitty_shared_memory: true,
-                cell_pixels: Some((8, 16)),
-                saw_da1: true,
+                pitch: Some((8, 16)),
+                complete: true,
+                ..ProbeResult::default()
             }
         );
     }
@@ -440,43 +352,43 @@ mod tests {
     fn rejected_temp_file_probe_falls_back_to_direct_uploads() {
         let raw = b"\x1b_Gi=31338;OK\x1b\\\x1b_Gi=31339;ENOENT:remote\x1b\\\x1b[?62;c";
         let reply = parse_probe_response(raw);
-        assert!(reply.kitty_placeholders);
+        assert!(reply.capabilities.kitty_placeholders);
         assert!(!reply.kitty_local_temp_file);
-        assert!(reply.saw_da1);
+        assert!(reply.complete);
     }
 
     #[test]
     fn parses_classic_kitty_reply_without_feature_query() {
         let raw = b"\x1b_Gi=31338;OK\x1b\\\x1b[?62;c";
         let reply = parse_probe_response(raw);
-        assert!(reply.kitty_placeholders);
-        assert!(reply.saw_da1);
-        assert_eq!(reply.cell_pixels, None);
+        assert!(reply.capabilities.kitty_placeholders);
+        assert!(reply.complete);
+        assert_eq!(reply.capabilities.cell_pixels, None);
     }
 
     #[test]
     fn parses_non_kitty_terminal_with_da1_only() {
         let raw = b"\x1b[?64;1;2;6;22c";
         let reply = parse_probe_response(raw);
-        assert!(!reply.kitty_placeholders);
-        assert!(reply.saw_da1);
-        assert_eq!(reply.cell_pixels, None);
+        assert!(!reply.capabilities.kitty_placeholders);
+        assert!(reply.complete);
+        assert_eq!(reply.capabilities.cell_pixels, None);
     }
 
     #[test]
     fn feature_query_without_u1_does_not_enable_placeholders() {
         let raw = b"\x1b_Gi=31337,e=T;OK\x1b\\\x1b[?6c";
         let reply = parse_probe_response(raw);
-        assert!(!reply.kitty_placeholders);
-        assert!(reply.saw_da1);
+        assert!(!reply.capabilities.kitty_placeholders);
+        assert!(reply.complete);
     }
 
     #[test]
     fn ignores_kitty_error_replies_and_zero_cell_sizes() {
         let raw = b"\x1b_Gi=31338;EINVAL:bad\x1b\\\x1b[6;0;8t\x1b[?6c";
         let reply = parse_probe_response(raw);
-        assert!(!reply.kitty_placeholders);
-        assert!(reply.saw_da1);
-        assert_eq!(reply.cell_pixels, None);
+        assert!(!reply.capabilities.kitty_placeholders);
+        assert!(reply.complete);
+        assert_eq!(reply.capabilities.cell_pixels, None);
     }
 }
