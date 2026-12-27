@@ -11,7 +11,7 @@ mod tests {
         geom::{Line, Size},
         input::mouse::ScrollTrack,
         layout::{FrameInsets, FrameMode, Layout, ScrollAxis},
-        render::Render,
+        render::{EdgeStroke, Pattern, Render, Side},
         runtime::{FrameInfo, WidgetSemantics},
     };
 
@@ -97,6 +97,24 @@ mod tests {
             })
         }
 
+        fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
+            let Some(layout) = ctx.view().frame else {
+                return Ok(());
+            };
+            render.text("text", Line::new(0, 1, 3), "abc")?;
+            let outline = render.outline(layout.outer, [Some(128); 4]);
+            let stroke = EdgeStroke {
+                style: "text",
+                width: 32,
+                pattern: Pattern::Solid,
+                priority: 7,
+                gutter: false,
+            };
+            render.edge(outline, Side::Top, 0..layout.outer.w, stroke);
+            render.edge(outline, Side::Left, 0..layout.outer.h, stroke);
+            Ok(())
+        }
+
         fn owns_scrollbars(&self) -> bool {
             true
         }
@@ -147,6 +165,23 @@ mod tests {
             canopy.eval_script(
                 r#"
                 local snapshot = assert(canopy.snapshot())
+                canopy.assert(canopy.shows("abc"))
+                local captured = assert(canopy.capture().borders)
+                canopy.assert(#captured == #snapshot.borders and #captured > 1)
+                local corner = false
+                for i, run in snapshot.borders do
+                    canopy.assert(run.x == captured[i].x and run.y == captured[i].y)
+                    canopy.assert(run.mask == captured[i].mask and run.len == captured[i].len)
+                    canopy.assert(run.vertical == captured[i].vertical)
+                    canopy.assert(run.stroke.width == 32 and run.stroke.style == "Solid")
+                    canopy.assert(run.stroke.priority == 7 and run.stroke.layer == captured[i].stroke.layer)
+                    if run.x == 0 and run.y == 0 then
+                        canopy.assert(run.joints == 1 and run.radius == 128)
+                        canopy.assert(run.outside ~= nil)
+                        corner = true
+                    end
+                end
+                canopy.assert(corner)
                 local node = snapshot.nodes[1]
                 local frame = node.semantics.frames[1]
                 canopy.assert(frame.mode == "gutters")
@@ -162,6 +197,9 @@ mod tests {
                 canopy.assert(track.start == 1 and track.len == 3)
                 canopy.assert(track.exposed_start == 2 and track.exposed_end == 8)
                 canopy.assert(track.thumb_start == 1 and track.thumb_len == 1)
+                for _, run in snapshot.borders do
+                    canopy.assert(run.stroke.layer == "Below", "an ordinary outline belongs below text")
+                end
                 return true
             "#
             )?,
