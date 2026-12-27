@@ -10,12 +10,13 @@ use std::{
     ops::Range,
 };
 
-use itty_protocol::{BorderSet, Outside, Placement, Stroke};
+use itty_protocol::{BorderSet, Color, Outside, Placement, Stroke, Style};
 
 use super::{MotionStyle, TermBuf};
 use crate::{
     NodeId,
     geom::{Point, Size},
+    input::mouse::FrameFeatures,
     render::PLACEHOLDER_CHAR,
     style::MotionClocks,
 };
@@ -410,6 +411,7 @@ fn joints<'a>(
     frames: &'a [Frame],
     arms: &[Winner],
     incidence: &Incidence,
+    color: bool,
 ) -> BTreeMap<usize, Joints<'a>> {
     let mut cells: BTreeMap<usize, Joints<'a>> = BTreeMap::new();
     for ends in incidence.values() {
@@ -422,7 +424,7 @@ fn joints<'a>(
         cells
             .entry(corner.index)
             .and_modify(|joint| {
-                if joint.mask == 0 || joint.sample != &corner.sample {
+                if joint.mask == 0 || (color && joint.sample != &corner.sample) {
                     joint.mask = 0;
                 } else {
                     joint.mask |= bit;
@@ -533,30 +535,57 @@ impl TermBuf {
 
     /// Finish the sparse surface after all opaque writes and before cursor
     /// overlays. The emitted buffer retains only resolved sets and motion.
-    pub(crate) fn compose_borders(&mut self, ancestor: impl Fn(NodeId, NodeId) -> bool) {
+    pub(crate) fn compose_borders(
+        &mut self,
+        features: FrameFeatures,
+        ancestor: impl Fn(NodeId, NodeId) -> bool,
+    ) {
         let mut scene = mem::take(&mut self.scene);
         if scene.claims.is_empty() {
             return;
         }
         let mut arms = scene.winners(ancestor);
         let incidence = place(&mut arms);
-        for (index, joint) in joints(&scene.frames, &arms, &incidence) {
-            if joint.mask == 0 {
-                continue;
-            }
-            let set = self.borders.entry(index).or_default();
-            set.joints = joint.mask;
-            set.radius = Some(joint.radius);
-            set.outside = Some(joint.sample.color);
-            if let Some(motion) = &joint.sample.motion {
-                self.border_motion
-                    .insert((index, Channel::Outside), motion.clone());
+        // Resolve priorities before dropping unsupported attributes. The
+        // resulting capture, motion schedule and diff all describe the same
+        // strokes. A cutout always needs a fill on a Canopy background.
+        if features.round && features.outside {
+            for (index, joint) in joints(&scene.frames, &arms, &incidence, features.color) {
+                if joint.mask == 0 {
+                    continue;
+                }
+                let set = self.borders.entry(index).or_default();
+                set.joints = joint.mask;
+                set.radius = features.radius.then_some(joint.radius);
+                set.outside = Some(if features.color {
+                    joint.sample.color
+                } else {
+                    Outside::Default
+                });
+                if features.color
+                    && let Some(motion) = &joint.sample.motion
+                {
+                    self.border_motion
+                        .insert((index, Channel::Outside), motion.clone());
+                }
             }
         }
         for arm in arms {
             let Slot { index, segment } = arm.target;
-            self.borders.entry(index).or_default().segments[segment] = Some(arm.ink.stroke);
-            if let Some(motion) = arm.ink.motion {
+            let mut stroke = arm.ink.stroke;
+            if !features.style {
+                stroke.style = Style::Solid;
+            }
+            if !features.priority {
+                stroke.priority = 0;
+            }
+            if !features.color {
+                stroke.color = Color::Foreground;
+            }
+            self.borders.entry(index).or_default().segments[segment] = Some(stroke);
+            if features.color
+                && let Some(motion) = arm.ink.motion
+            {
                 self.border_motion
                     .insert((index, Channel::Ink(segment)), motion);
             }

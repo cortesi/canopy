@@ -319,7 +319,9 @@ impl Canopy {
             icon_provider,
         };
         self.render_recursive(&mut traversal, self.core.root, screen_clip, 0, 0)?;
-        next.compose_borders(|parent, child| self.core.is_ancestor_or_self(parent, child));
+        next.compose_borders(self.core.frame_features, |parent, child| {
+            self.core.is_ancestor_or_self(parent, child)
+        });
         let cursors = self.paint_cursors(&mut next, cursors);
 
         Ok((next, cursors))

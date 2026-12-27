@@ -1565,7 +1565,7 @@ mod outlines {
                 draw(r, rect, if focus == i { FOCUS } else { BASIC }, gutter);
             }
         });
-        buf.compose_borders(|_, _| false);
+        buf.compose_borders(Default::default(), |_, _| false);
         buf
     }
 
@@ -1630,7 +1630,7 @@ mod outlines {
                 );
             }
         });
-        buf.compose_borders(|_, _| false);
+        buf.compose_borders(Default::default(), |_, _| false);
         for index in [44, 45, 54, 55] {
             assert!(buf.borders.get(&index).is_none_or(|set| set.joints == 0));
         }
@@ -1664,7 +1664,7 @@ mod outlines {
             draw(r, Rect::new(1, 2, 5, 4), BASIC, false);
             draw(r, Rect::new(u32::MAX - 1, u32::MAX - 1, 4, 4), BASIC, false);
         });
-        buf.compose_borders(|_, _| false);
+        buf.compose_borders(Default::default(), |_, _| false);
         // The left and top were cut off. Original bottom right is at (3,3).
         assert_eq!(buf.borders.len(), 5);
         assert_eq!(buf.borders[&27].joints, 4);
@@ -1698,7 +1698,7 @@ mod outlines {
         buf.begin_node(overlay, true);
         buf.fill(&def_style(), Rect::new(4, 1, 3, 1), ' ')?;
         buf.fill(&def_style(), Rect::new(3, 3, 3, 1), ' ')?;
-        buf.compose_borders(|a, b| a == pane && b == child);
+        buf.compose_borders(Default::default(), |a, b| a == pane && b == child);
         assert!(buf.borders.contains_key(&4));
         for y in [1, 3] {
             assert!(!buf.borders.contains_key(&(8 * y + 3)));
@@ -1741,7 +1741,7 @@ mod outlines {
             );
             r.mask_edge_half(left, Side::Right, 3, true);
         });
-        buf.compose_borders(|_, _| false);
+        buf.compose_borders(Default::default(), |_, _| false);
         let set = buf.borders[&19];
         assert_eq!(set.segments[2].unwrap().width, 48);
         assert_eq!(set.segments[3].unwrap().width, 64);
@@ -1780,7 +1780,7 @@ mod outlines {
             r.fill("", rect, ' ').unwrap();
             sides(r, outline, rect, FOCUS, false);
         });
-        buf.compose_borders(|_, _| false);
+        buf.compose_borders(Default::default(), |_, _| false);
         assert_eq!(buf.borders[&9].outside, Some(Outside::Palette(9)));
         assert_eq!(buf.borders[&12].outside, Some(Outside::Palette(71)));
         assert_eq!(buf.borders[&26].outside, Some(Outside::Rgb(32, 48, 64)));
@@ -1830,7 +1830,7 @@ mod outlines {
         paint(&mut buf, |r| {
             draw(r, Rect::new(0, 0, 5, 4), BASIC, false);
         });
-        buf.compose_borders(|_, _| false);
+        buf.compose_borders(Default::default(), |_, _| false);
         assert_eq!(buf.cells, saved);
         for (index, joint) in [(0, 0), (4, 2), (19, 4), (15, 8)] {
             assert_eq!(buf.borders[&index].joints, joint);
@@ -1847,7 +1847,7 @@ mod outlines {
             let outline = r.outline(rect, [Some(96), Some(80), Some(128), Some(192)]);
             sides(r, outline, rect, BASIC, false);
         });
-        buf.compose_borders(|_, _| false);
+        buf.compose_borders(Default::default(), |_, _| false);
         assert_eq!(buf.borders[&0].radius, Some(80));
         assert_eq!(buf.borders[&0].joints, 15);
 
@@ -1866,7 +1866,7 @@ mod outlines {
             r.edge(second, Side::Right, 0..1, BASIC);
             r.edge(second, Side::Bottom, 0..1, BASIC);
         });
-        mixed.compose_borders(|_, _| false);
+        mixed.compose_borders(Default::default(), |_, _| false);
         assert_eq!(mixed.borders[&0].joints, 0);
         assert!(mixed.borders[&0].outside.is_none());
     }
@@ -1898,7 +1898,7 @@ mod outlines {
         let outline = r.outline(rect, [None; 4]);
         r.edge(outline, Side::Top, 0..6, BASIC);
         r.edge(outline, Side::Bottom, 0..6, FOCUS);
-        buf.compose_borders(|_, _| false);
+        buf.compose_borders(Default::default(), |_, _| false);
         assert_ne!(
             buf.borders[&0].segments[0].unwrap().color,
             buf.borders[&5].segments[0].unwrap().color
@@ -1943,5 +1943,90 @@ mod outlines {
         assert_eq!(buf.cells[1].style.bg, Color::Blue);
         assert_eq!(buf.cells[2].style.bg, Color::Blue);
         buf.validate_canonical()
+    }
+
+    #[test]
+    fn border_capture_and_motion_follow_the_negotiated_features() {
+        use crate::input::mouse::FrameFeatures;
+
+        let mut scene = buf_from_rows(&["......"; 4]);
+        let mut styles = StyleMap::new();
+        let tick = Duration::from_millis(100);
+        let animated = Paint::animated(Animation::blink(Color::Blue, Color::Yellow, tick, tick));
+        styles
+            .rules()
+            .fg("focus", animated.clone())
+            .bg("moving", animated)
+            .apply();
+        let area = scene.rect();
+        let mut manager = StyleManager::new();
+        let mut r = Render::new(&styles, &mut manager, &mut scene, area, Point::ZERO);
+        r.fill("moving", area, 'x').unwrap();
+        let first = Rect::new(0, 0, 3, 4);
+        let second = Rect::new(3, 0, 3, 4);
+        let left = r.outline(first, [Some(96); 4]);
+        let right = r.outline(second, [Some(96); 4]);
+        r.fill("", area, ' ').unwrap();
+        sides(
+            &mut r,
+            left,
+            first,
+            EdgeStroke {
+                pattern: Pattern::Dotted,
+                ..FOCUS
+            },
+            false,
+        );
+        sides(
+            &mut r,
+            right,
+            second,
+            EdgeStroke { width: 64, ..BASIC },
+            false,
+        );
+        let limited = FrameFeatures {
+            color: false,
+            style: false,
+            priority: false,
+            radius: false,
+            ..Default::default()
+        };
+        let mut mono = scene.clone();
+        mono.compose_borders(limited, |_, _| false);
+        assert!(!mono.has_motion());
+        let divider = mono.borders[&9].segments[6].unwrap();
+        assert_eq!(divider.width, 48);
+        for run in mono.capture().borders {
+            assert_eq!(run.stroke.color, Ink::Foreground);
+            assert_eq!(run.stroke.style, itty_protocol::Style::Solid);
+            assert_eq!(run.stroke.priority, 0);
+            assert_eq!(run.radius, None);
+            if run.joints != 0 {
+                assert_eq!(run.outside, Some(Outside::Default));
+            }
+        }
+        assert_eq!(mono.borders[&0].joints, 1);
+        for features in [
+            FrameFeatures {
+                outside: false,
+                ..limited
+            },
+            FrameFeatures {
+                round: false,
+                ..limited
+            },
+        ] {
+            let mut square = scene.clone();
+            square.compose_borders(features, |_, _| false);
+            assert!(
+                square
+                    .borders
+                    .values()
+                    .all(|set| set.joints == 0 && set.outside.is_none() && set.radius.is_none())
+            );
+            assert!(!square.has_motion());
+        }
+        scene.compose_borders(Default::default(), |_, _| false);
+        assert!(scene.has_motion());
     }
 }
