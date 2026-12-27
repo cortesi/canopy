@@ -14,6 +14,8 @@ use std::{
 use self::focus::DeferredFocusRepair;
 use super::{
     desktop::DesktopState,
+    frame_session::FramePolicy,
+    frame_trace::TraceState,
     inputmap::InputMap,
     notice::NoticeLog,
     poll::{Clock, SystemClock},
@@ -78,6 +80,10 @@ pub(crate) use scope::CoreOwner;
 pub struct Core {
     /// Changes awaiting frame publication.
     pub(crate) changes: crate::ChangeSet,
+    /// Single pending cell observation and its last result.
+    pub(crate) trace: TraceState,
+    /// Collect additional glyph and overlay metadata for clearance tests.
+    pub(crate) frame_audit: bool,
     /// Node storage arena.
     pub(crate) nodes: NodeArena<Node>,
     /// The measurement cache of layout passes, kept empty between passes
@@ -97,6 +103,8 @@ pub struct Core {
     pub(crate) pending_theme: Option<Palette>,
     /// Color policy and pitch for the active terminal.
     pub(crate) frame_features: FrameFeatures,
+    /// Terminal measurements and the application's independent mode choice.
+    pub(crate) frame_policy: FramePolicy,
     /// A press or wheel being routed to a scrollbar.
     pub(crate) track_hit: Option<TrackHit>,
     /// Original geometry held for a scrollbar drag.
@@ -269,6 +277,8 @@ impl Core {
 
         Self {
             changes: crate::ChangeSet::default(),
+            trace: Default::default(),
+            frame_audit: false,
             nodes,
             measure_cache: layout_driver::MeasureCache::default(),
             semantic_keys: HashMap::new(),
@@ -278,6 +288,7 @@ impl Core {
             exit_requested: None,
             pending_theme: None,
             frame_features: FrameFeatures::default(),
+            frame_policy: FramePolicy::default(),
             track_hit: None,
             captured_track: None,
             mouse_capture: None,

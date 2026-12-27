@@ -14,6 +14,7 @@ use std::{
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
 use super::{
+    frame_session::{FrameRequest, FrameSession},
     inputmap,
     notice::{Notice, NoticeLog, NoticePost, NoticeSource},
     poll::{Clock, Poller, SystemClock},
@@ -22,6 +23,7 @@ use super::{
     world::CoreOwner,
 };
 
+mod audit;
 mod builder;
 pub use builder::{CanopyBuilder, ScriptTrust};
 #[cfg(test)]
@@ -73,7 +75,7 @@ use crate::{
     desktop::DesktopLog,
     error,
     error::Result,
-    geom::{PointI32, Size},
+    geom::{Point, PointI32, Size},
     icon::{IconProvider, IconStyle},
     input::{
         Event,
@@ -82,6 +84,7 @@ use crate::{
     },
     layout::FrameMode,
     render::{Glyphs, GraphicsCapabilities},
+    runtime::FrameCellTrace,
     style::{
         StyleMap, WidgetStyles,
         themes::{self, Palette},
@@ -417,9 +420,63 @@ impl Canopy {
         self.core.frame_mode
     }
 
-    /// Select the frame geometry for this session. A new mode changes
-    /// intrinsic sizes and the meaning of previously emitted cells.
+    /// Return the current frame selection without probing or painting.
+    pub fn frame_session(&self) -> FrameSession {
+        self.core.frame_policy.session(&self.core)
+    }
+
+    /// Replace live measurements while retaining the application's choice.
+    /// A new terminal or font can invalidate the screen even on the same grid.
+    pub(crate) fn install_frame_session(&mut self, host: FrameSession) -> Result<()> {
+        self.core.clear_mouse_capture()?;
+        self.core.frame_policy.host = Some(host);
+        self.set_frame_features(FrameFeatures {
+            color: host.color,
+            pitch: host.pitch,
+        });
+        self.apply_frame_mode(self.frame_session().mode);
+        self.set_graphics(host.graphics);
+        self.set_kitty_local_transfer(host.kitty_local_temp_file || host.kitty_shared_memory);
+        self.invalidate_output();
+        self.core.invalidate(crate::Invalidation::Paint);
+        Ok(())
+    }
+
+    /// Commit the final request for this turn. Report whether existing
+    /// layout must be recomputed before rendering the new mode.
+    fn apply_frame_request(&mut self) -> Result<bool> {
+        let Some(request) = self.core.frame_policy.pending.take() else {
+            return Ok(false);
+        };
+        let mode = match request {
+            FrameRequest::Live(preference) => {
+                self.core.frame_policy.preference = preference;
+                // The preference remains visible even on a glyph-only host.
+                self.core.invalidate(crate::Invalidation::Paint);
+                self.frame_session().mode
+            }
+            FrameRequest::Preview(mode) if self.core.frame_policy.host.is_none() => mode,
+            FrameRequest::Preview(_) => return Ok(false),
+        };
+        if mode != self.core.frame_mode {
+            self.core.clear_mouse_capture()?;
+            self.apply_frame_mode(mode);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Select the frame geometry of a headless host. A live terminal keeps
+    /// its negotiated mode and accepts preferences through the context.
     pub fn set_frame_mode(&mut self, mode: FrameMode) {
+        if self.core.frame_policy.host.is_none() {
+            self.apply_frame_mode(mode);
+        }
+    }
+
+    /// A new mode changes intrinsic sizes and the meaning of previously
+    /// emitted cells. Rewriting every cell also clears obsolete rules.
+    fn apply_frame_mode(&mut self, mode: FrameMode) {
         if self.core.frame_mode != mode {
             self.core.cancel_track_capture();
             self.core.frame_mode = mode;
@@ -588,6 +645,24 @@ impl Canopy {
             .snapshot
             .as_ref()
             .map(|snapshot| &*snapshot.buffer)
+    }
+
+    /// Schedule a single cell observation on the next paint, even when idle.
+    /// Coordinates are zero-based physical screen cells. A new request
+    /// supersedes the old one.
+    pub fn trace_frame_cell(&mut self, point: Point) -> Result<u64> {
+        let size = self.frame.screen_size.unwrap_or_default();
+        let request = self.core.trace.request(point, size, None)?;
+        self.core.invalidate(crate::Invalidation::Paint);
+        Ok(request)
+    }
+
+    /// Read a request without preparing a frame. A dirty or superseded
+    /// publication returns [`FrameCellTrace::Stale`].
+    pub fn frame_cell(&self, request: u64) -> FrameCellTrace {
+        self.core
+            .trace
+            .read(request, self.core.changes.is_pending())
     }
 
     /// Read the last publication without running widget hooks or refreshing

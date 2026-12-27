@@ -1,21 +1,23 @@
 //! Resolve perimeters first, then commit whole backdrop graphemes.
 
-use std::{array, collections::BTreeMap, iter};
+use std::{collections::BTreeMap, iter, ptr};
 
-use itty_protocol::{Color, Junction, Layer, Outside, Style, band_start, band_thickness};
+use itty_protocol::{
+    Color, Direction, Junction, Layer, Outside, Pitch, Quadrant, SnappedBand, Style, band_thickness,
+};
 
 use super::{
-    Channel, EdgeRole, Frame, FrameFeatures, Ground, Ink, NodeId, Pane, Pending, Rim, Scene, Side,
-    TermBuf,
+    super::observations::Sample, Channel, EdgeRole, Frame, FrameFeatures, Ground, Ink, NodeId,
+    Pane, Pending, Rim, Scene, Side, TermBuf,
 };
-use crate::render::PLACEHOLDER_CHAR;
+use crate::{
+    core::frame_session::REFERENCE_PITCH, render::PLACEHOLDER_CHAR, runtime::FrameContent,
+};
 
 /// Measured cell dimensions. Use the reference pitch for headless rendering.
-struct Pitch {
-    /// Cell width in device pixels.
-    column: i32,
-    /// Cell height in device pixels.
-    row: i32,
+struct Geometry {
+    /// Measured pitch or the headless reference.
+    pitch: Pitch,
     /// Can the terminal display colored fills?
     color: bool,
 }
@@ -35,18 +37,22 @@ struct Band<'a> {
     travel: i32,
 }
 
-impl Pitch {
+impl Geometry {
     /// Fit the largest safe track decoration. Ordinary frame sides have a
     /// fixed width, so omit the entire side when it cannot fit.
     fn fit<'a>(&self, ink: &'a Ink, vertical: bool, track: bool) -> Option<Band<'a>> {
-        let span = if vertical { self.column } else { self.row };
+        let span = if vertical {
+            self.pitch.column
+        } else {
+            self.pitch.row
+        };
         let min = if ink.role >= EdgeRole::Mark {
             1
         } else {
             ink.width
         };
         let mut band = (min..=ink.width).rev().find_map(|width| {
-            let thickness = band_thickness(self.column, width, ink.style);
+            let thickness = band_thickness(self.pitch.column, width, ink.style);
             let travel = span - thickness;
             (travel >= 2).then_some(Band {
                 ink,
@@ -57,12 +63,12 @@ impl Pitch {
             })
         })?;
         if !self.color {
-            let thumb = band_thickness(self.column, 64, Style::Solid).min(span - 2);
+            let thumb = band_thickness(self.pitch.column, 64, Style::Solid).min(span - 2);
             if ink.role == EdgeRole::Mark
                 || (track && ink.role <= EdgeRole::Track && band.thickness == thumb)
             {
                 band.style = Style::Dashed;
-                band.thickness = band_thickness(self.column, band.width, band.style);
+                band.thickness = band_thickness(self.pitch.column, band.width, band.style);
                 band.travel = span - band.thickness;
             }
         }
@@ -72,8 +78,8 @@ impl Pitch {
 
 impl Band<'_> {
     /// Keep at least one pixel on either side. Round clearance ties down.
-    fn position(&self, pitch: &Pitch, frame: &Frame, side: Side) -> u16 {
-        let desired = (i64::from(pitch.column) * i64::from(frame.clearance) + 127) / 256;
+    fn position(&self, geometry: &Geometry, frame: &Frame, side: Side) -> u16 {
+        let desired = (i64::from(geometry.pitch.column) * i64::from(frame.clearance) + 127) / 256;
         let gap = (desired as i32).clamp(1, self.travel - 1);
         let near =
             ((256 * (self.travel - gap) + self.travel / 2) / self.travel).clamp(1, 255) as u16;
@@ -150,7 +156,12 @@ impl Rim {
 
     /// Select one band along this axis. A marker or thumb can come from
     /// the unfocused pane without changing the panel backgrounds.
-    fn band(&self, frames: &[Frame], pitch: &Pitch, vertical: bool) -> Option<(Side, Band<'_>)> {
+    fn band(
+        &self,
+        frames: &[Frame],
+        geometry: &Geometry,
+        vertical: bool,
+    ) -> Option<(Side, Band<'_>)> {
         let sides = if vertical {
             [Side::Left, Side::Right]
         } else {
@@ -159,7 +170,11 @@ impl Rim {
         if vertical && self.first.east.is_some() && sides.iter().any(|s| self.masked[*s as usize]) {
             return None;
         }
-        let span = if vertical { pitch.column } else { pitch.row };
+        let span = if vertical {
+            geometry.pitch.column
+        } else {
+            geometry.pitch.row
+        };
         let mut track = false;
         let (side, ink, _) = self
             .panes()
@@ -173,7 +188,7 @@ impl Rim {
                     // Never leave a floating thumb on an omitted side.
                     if ink.role >= EdgeRole::Mark
                         && let Some((width, style)) = frame.sides[side as usize]
-                        && span - band_thickness(pitch.column, width, style) < 2
+                        && span - band_thickness(geometry.pitch.column, width, style) < 2
                     {
                         return None;
                     }
@@ -183,23 +198,23 @@ impl Rim {
             })
             .inspect(|(_, ink, _)| track |= ink.role == EdgeRole::Track)
             .max_by_key(|(_, _, rank)| *rank)?;
-        Some((side, pitch.fit(ink, vertical, track)?))
+        Some((side, geometry.fit(ink, vertical, track)?))
     }
 
     /// Build a straight, an elbow or a divider end from the two axes.
-    fn resolve(&self, frames: &[Frame], pitch: &Pitch) -> Option<Rule<'_>> {
+    fn resolve(&self, frames: &[Frame], geometry: &Geometry) -> Option<Rule<'_>> {
         let owner = self.owner(frames);
         let frame = &frames[owner.frame];
         let shared = owner.east.is_some();
-        let horizontal = self.band(frames, pitch, false);
-        let vertical = self.band(frames, pitch, true);
+        let horizontal = self.band(frames, geometry, false);
+        let vertical = self.band(frames, geometry, true);
         let (_, band) = horizontal.or(vertical)?;
         let x = vertical
             .filter(|_| !shared)
-            .map_or(128, |(s, v)| v.position(pitch, frame, s));
-        let y = horizontal.map_or(128, |(s, h)| h.position(pitch, frame, s));
+            .map_or(128, |(s, v)| v.position(geometry, frame, s));
+        let y = horizontal.map_or(128, |(s, h)| h.position(geometry, frame, s));
         let text = horizontal.and_then(|(side, h)| {
-            let start = band_start(pitch.row, h.thickness, y)?;
+            let start = geometry.pitch.horizontal(h.thickness, y)?.start;
             let outside = if side == Side::Top {
                 start
             } else {
@@ -223,8 +238,8 @@ impl Rim {
         };
         let panel = Some(&owner.ground);
         if let Some((side, h)) = horizontal {
-            for (arm, east) in [false, true].into_iter().enumerate() {
-                rule.arms[arm] = self
+            for (arm, east) in [(Direction::Left, false), (Direction::Right, true)] {
+                rule.arms[arm.index()] = self
                     .pane_at(east)
                     .and_then(|pane| pane.sides[side as usize].as_ref())
                     .or(Some(h.ink));
@@ -242,21 +257,31 @@ impl Rim {
             rule.divider(self, horizontal, v);
         } else if let Some((bar, h)) = horizontal {
             let corner = match (bar == Side::Top, side == Side::Left) {
-                (true, true) => 0,
-                (true, false) => 1,
-                (false, false) => 2,
-                (false, true) => 3,
+                (true, true) => Quadrant::NorthWest,
+                (true, false) => Quadrant::NorthEast,
+                (false, false) => Quadrant::SouthEast,
+                (false, true) => Quadrant::SouthWest,
             };
-            rule.arms[usize::from(side == Side::Right)] = None;
-            rule.arms[2 + usize::from(bar == Side::Top)] = Some(v.ink);
+            let outside = if side == Side::Right {
+                Direction::Right
+            } else {
+                Direction::Left
+            };
+            rule.arms[outside.index()] = None;
+            let stem = if bar == Side::Top {
+                Direction::Down
+            } else {
+                Direction::Up
+            };
+            rule.arms[stem.index()] = Some(v.ink);
             rule.fills = [None; 4];
-            rule.fills[(corner + 2) % 4] = panel;
+            rule.fills[corner.opposite().index()] = panel;
             if h.style == Style::Solid && h.ink.paint == v.ink.paint {
-                rule.radius = frame.radii[corner].unwrap_or_default().min(256);
+                rule.radius = frame.radii[corner.index()].unwrap_or_default().min(256);
             }
         } else {
-            rule.arms[2] = Some(v.ink);
-            rule.arms[3] = Some(v.ink);
+            rule.arms[Direction::Up.index()] = Some(v.ink);
+            rule.arms[Direction::Down.index()] = Some(v.ink);
             rule.fills = if side == Side::Left {
                 [None, panel, panel, None]
             } else {
@@ -278,23 +303,24 @@ impl<'a> Rule<'a> {
         if let Some((side, _)) = bar {
             self.band.ink = stem.ink;
             self.band.style = Style::Solid;
-            for (arm, pane) in [west, east].into_iter().enumerate() {
-                self.arms[arm] = pane.and_then(|p| p.sides[side as usize].as_ref());
+            for (arm, pane) in [(Direction::Left, west), (Direction::Right, east)] {
+                self.arms[arm.index()] = pane.and_then(|p| p.sides[side as usize].as_ref());
             }
             // If only one pane supplies a bar, it turns into an elbow.
             // A missing arm joins its panel region to the exterior.
-            let west_fill = self.arms[0].and(w);
-            let east_fill = self.arms[1].and(e);
+            let west_fill = self.arms[Direction::Left.index()].and(w);
+            let east_fill = self.arms[Direction::Right.index()].and(e);
             let top = side == Side::Top;
-            self.arms[2 + usize::from(top)] = Some(stem.ink);
+            let inward = if top { Direction::Down } else { Direction::Up };
+            self.arms[inward.index()] = Some(stem.ink);
             self.fills = if top {
                 [None, None, east_fill, west_fill]
             } else {
                 [west_fill, east_fill, None, None]
             };
         } else {
-            self.arms[2] = Some(stem.ink);
-            self.arms[3] = Some(stem.ink);
+            self.arms[Direction::Up.index()] = Some(stem.ink);
+            self.arms[Direction::Down.index()] = Some(stem.ink);
             self.fills = [w, e, e, w];
         }
     }
@@ -310,28 +336,29 @@ impl<'a> Rule<'a> {
         let vertical =
             |rule: &Self| rule.arms.map(|arm| arm.is_some()) == [false, false, true, true];
         let stem = match self.face {
-            Some(Side::Top) if horizontal(self) && vertical(lower) => 2,
-            Some(Side::Bottom) if horizontal(self) && vertical(lower) => 3,
-            Some(Side::Left) if vertical(self) && horizontal(lower) => 0,
-            Some(Side::Right) if vertical(self) && horizontal(lower) => 1,
+            Some(Side::Top) if horizontal(self) && vertical(lower) => Direction::Up,
+            Some(Side::Bottom) if horizontal(self) && vertical(lower) => Direction::Down,
+            Some(Side::Left) if vertical(self) && horizontal(lower) => Direction::Left,
+            Some(Side::Right) if vertical(self) && horizontal(lower) => Direction::Right,
             _ => return false,
         };
         // A thicker upper bar may consume all clearance on the other
         // axis at a very small pitch. In that case a T cannot fit.
         let span = lower.band.travel + lower.band.thickness;
-        let position = if stem >= 2 { lower.x } else { lower.y };
+        let vertical_stem = matches!(stem, Direction::Up | Direction::Down);
+        let position = if vertical_stem { lower.x } else { lower.y };
         let thickness = self.band.thickness;
-        if !band_start(span, thickness, position)
-            .is_some_and(|start| start > 0 && start + thickness < span)
+        if !SnappedBand::new(span, thickness, position)
+            .is_some_and(|band| band.start > 0 && band.start + band.thickness < span)
         {
             return false;
         }
-        if stem >= 2 {
+        if vertical_stem {
             self.x = position;
         } else {
             self.y = position;
         }
-        self.arms[stem] = lower.arms[stem];
+        self.arms[stem.index()] = lower.arms[stem.index()];
         for (fill, below) in self.fills.iter_mut().zip(lower.fills) {
             if fill.is_none() {
                 *fill = below;
@@ -391,16 +418,18 @@ impl<'a> Rule<'a> {
         let center = &self.band.ink.paint;
         paint(Channel::Junction, center);
         let mut arms = 0;
-        let arm_colors = array::from_fn(|i| {
+        let arm_colors = Direction::ALL.map(|dir| {
+            let i = dir.index();
             let arm = self.arms[i]?;
-            arms |= 256 << i;
+            arms |= dir.bit();
             if !color || arm.paint == *center {
                 return None;
             }
             paint(Channel::Arm(i), &arm.paint);
             Some(arm.paint.color.border_color())
         });
-        let fills = array::from_fn(|i| {
+        let fills = Quadrant::ALL.map(|quadrant| {
+            let i = quadrant.index();
             if !color {
                 return Some(Outside::Default);
             }
@@ -436,14 +465,6 @@ impl<'a> Rule<'a> {
     }
 }
 
-/// A placeholder can represent a picture tile or a column of an inline icon.
-fn icon(buf: &TermBuf, index: usize) -> bool {
-    buf.icon_text
-        .range(..=index)
-        .next_back()
-        .is_some_and(|(&start, (cols, _))| index - start < *cols)
-}
-
 /// A continuation is occupied even though its base is in another column.
 fn occupied(buf: &TermBuf, index: usize) -> bool {
     let cell = &buf.cells[index];
@@ -457,7 +478,7 @@ fn foreground(buf: &TermBuf, scene: &Scene, index: usize) -> bool {
         return false;
     }
     if buf.cells[index].ch == PLACEHOLDER_CHAR {
-        return icon(buf, index);
+        return buf.inline_icon_at(index);
     }
     !buf.grapheme_span(index).is_some_and(|span| {
         span.len() > 1 && scene.cells.range(span).any(|(_, p)| p.writer.is_none())
@@ -481,7 +502,7 @@ fn choose<'a>(
     scene: &'a Scene,
     index: usize,
     pending: &'a Pending,
-    pitch: &Pitch,
+    geometry: &Geometry,
     ancestor: &impl Fn(NodeId, NodeId) -> bool,
 ) -> Option<Decision<'a>> {
     let frames = &scene.frames;
@@ -501,7 +522,7 @@ fn choose<'a>(
     let mut rule = None;
     let mut previous = None;
     for rim in &pending.levels {
-        let mut upper = rim.resolve(frames, pitch);
+        let mut upper = rim.resolve(frames, geometry);
         if let (Some(line), Some(below)) = (&mut upper, previous) {
             line.over(rule.as_ref(), below, frames);
         }
@@ -545,7 +566,7 @@ impl Decision<'_> {
         let Some(rule) = self.exposed() else {
             return Backdrop::Blank;
         };
-        if buf.cells[index].ch == PLACEHOLDER_CHAR && !icon(buf, index) {
+        if buf.cells[index].ch == PLACEHOLDER_CHAR && !buf.inline_icon_at(index) {
             return Backdrop::Picture;
         }
         if buf.cells[index].ch != PLACEHOLDER_CHAR
@@ -583,6 +604,99 @@ impl Decision<'_> {
     }
 }
 
+/// Identify the selected inks from the winning decision, while their
+/// pane and level are still available. Only a traced cell pays this cost.
+fn explain(
+    sample: &mut Sample,
+    scene: &Scene,
+    geometry: &Geometry,
+    decision: Option<&Decision<'_>>,
+) {
+    let Some(pending) = scene.cells.get(&sample.index) else {
+        return;
+    };
+    let Some(top) = pending.levels.last() else {
+        return;
+    };
+    let owner = top.owner(&scene.frames);
+    let frame = scene.frames[owner.frame];
+    sample.clearance = Some(frame.clearance);
+    for (side, masked) in ["top", "right", "bottom", "left"]
+        .into_iter()
+        .zip(top.masked)
+    {
+        if masked {
+            sample.omissions.push(format!("masked_{side}"));
+        }
+    }
+    let Some(decision) = decision else {
+        sample.omissions.push("opaque_write".into());
+        sample.panel = pending.writer.and_then(|p| p.node).or(frame.owner.node);
+        return;
+    };
+    let owner_of = |pane: &Pane| {
+        sample
+            .targets
+            .get(&pane.frame)
+            .copied()
+            .or(scene.frames[pane.frame].owner.node)
+    };
+    sample.panel = owner_of(owner);
+    let mut available = false;
+    let mut claimed = false;
+    for (vertical, sides, reason) in [
+        (false, [Side::Top, Side::Bottom], "unsafe_horizontal_pitch"),
+        (true, [Side::Left, Side::Right], "unsafe_vertical_pitch"),
+    ] {
+        let present = top
+            .panes()
+            .any(|pane| sides.iter().any(|s| pane.sides[*s as usize].is_some()));
+        claimed |= present;
+        if top.band(&scene.frames, geometry, vertical).is_some() {
+            available = true;
+        } else if present && !sides.iter().any(|s| top.masked[*s as usize]) {
+            sample.omissions.push(reason.into());
+        }
+    }
+    let Some(rule) = &decision.rule else {
+        if available {
+            sample.omissions.push("open_end_beside_text".into());
+        }
+        if !claimed {
+            sample.omissions.push("no_stroke".into());
+        }
+        return;
+    };
+    let source = |ink: &Ink| {
+        pending
+            .levels
+            .iter()
+            .rev()
+            .flat_map(Rim::panes)
+            .find(|pane| {
+                pane.sides
+                    .iter()
+                    .flatten()
+                    .any(|source| ptr::eq(source, ink))
+            })
+            .and_then(owner_of)
+            .map(|node| (node, ink.role))
+    };
+    let [left, right, up, down] = rule.arms;
+    let horizontal = left.or(right).and_then(source);
+    let vertical = up.or(down).and_then(source);
+    if up.is_some() && down.is_some() && horizontal.is_some() {
+        sample.bar = vertical;
+        sample.stem = horizontal;
+    } else {
+        sample.bar = horizontal;
+        sample.stem = vertical;
+    }
+    if pending.levels.len() > 1 && rule.arms.iter().flatten().count() != 3 {
+        sample.omissions.push("higher_frame".into());
+    }
+}
+
 /// Freeze visible rules and check whole spans before replacing a single
 /// letter. Temporary storage is proportional to the reserved perimeters.
 pub(super) fn compose(
@@ -591,19 +705,29 @@ pub(super) fn compose(
     features: FrameFeatures,
     ancestor: impl Fn(NodeId, NodeId) -> bool,
 ) {
-    let (w, h) = features.pitch.unwrap_or((17, 37));
-    let pitch = Pitch {
-        column: i32::from(w),
-        row: i32::from(h),
+    let (w, h) = features.pitch.unwrap_or(REFERENCE_PITCH);
+    let geometry = Geometry {
+        pitch: Pitch {
+            column: i32::from(w),
+            row: i32::from(h),
+        },
         color: features.color,
     };
     let decisions: BTreeMap<_, _> = scene
         .cells
         .iter()
         .filter_map(|(&i, p)| {
-            choose(buf, scene, i, p, &pitch, &ancestor).map(|decision| (i, decision))
+            choose(buf, scene, i, p, &geometry, &ancestor).map(|decision| (i, decision))
         })
         .collect();
+    if let Some(sample) = buf
+        .observations
+        .as_mut()
+        .and_then(|obs| obs.sample.as_mut())
+    {
+        let decision = decisions.get(&sample.index);
+        explain(sample, scene, &geometry, decision);
+    }
     let backdrops: Vec<_> = decisions
         .iter()
         .map(|(&index, cell)| {
@@ -615,6 +739,21 @@ pub(super) fn compose(
         })
         .collect();
     for ((index, cell), backdrop) in decisions.into_iter().zip(backdrops) {
+        if let Some(obs) = &mut buf.observations {
+            if backdrop == Backdrop::Blank && cell.pending.writer.is_none() {
+                obs.glyphs.remove(&index);
+                obs.captions.remove(&index);
+            } else if obs.audit && backdrop != Backdrop::Blank {
+                let content = if backdrop == Backdrop::Picture {
+                    FrameContent::Picture
+                } else if buf.cells[index].continuation {
+                    FrameContent::Continuation
+                } else {
+                    FrameContent::Text
+                };
+                obs.overlay.insert(index, content);
+            }
+        }
         cell.commit(buf, index, backdrop, features.color);
     }
 }

@@ -61,6 +61,10 @@ pub struct ScriptEvalRequest {
     /// Frame layout for a headless evaluation. The default is precise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_mode: Option<FrameMode>,
+    /// Check content clearance against painted frame cells in headless
+    /// captures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit_frames: Option<bool>,
     /// Optional headless terminal graphics capabilities (for example Kitty
     /// `U=1` placeholders and cell pixel dimensions for screenshot rendering).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -77,6 +81,7 @@ impl ScriptEvalRequest {
             timeout_ms: None,
             screen: None,
             frame_mode: None,
+            audit_frames: None,
             graphics: None,
         }
     }
@@ -733,6 +738,11 @@ fn validate_live_request(
             "a live terminal selects its own frame mode".into(),
         ));
     }
+    if request.audit_frames == Some(true) {
+        return Err(CanopyError::Invalid(
+            "frame clearance checks require a headless evaluation".into(),
+        ));
+    }
     validate_live_screen(request.screen, metadata)
 }
 
@@ -888,6 +898,7 @@ fn build_headless(
     let mut canopy = factory.build()?;
     metadata.api_digest = Some(stable_digest(canopy.script_api()?));
     canopy.set_frame_mode(request.and_then(|r| r.frame_mode).unwrap_or_default());
+    canopy.set_frame_audit(request.and_then(|r| r.audit_frames).unwrap_or(false));
     if let Some(graphics) = request.and_then(|r| r.graphics) {
         canopy.set_graphics(graphics);
         let mut features = canopy.frame_features();

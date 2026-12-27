@@ -24,6 +24,7 @@ use crate::{
     error::{Error, Result},
     geom::Point,
     render::{GraphicPlacement, PLACEHOLDER_CHAR, RenderBackend},
+    runtime::{FrameProbe, FrameSession},
     style::{Color, ResolvedStyle},
 };
 
@@ -213,7 +214,22 @@ impl CrosstermRender {
         }
     }
 
+    /// Resume can switch hosts. The old uploads are no longer a baseline.
+    pub(super) fn configure_graphics(&mut self, host: FrameSession) {
+        if host.probe == FrameProbe::Resume {
+            self.uploaded.clear();
+        }
+        self.kitty_transport = if host.kitty_shared_memory {
+            KittyTransport::SharedMemory
+        } else if host.kitty_local_temp_file {
+            KittyTransport::LocalTempFile
+        } else {
+            KittyTransport::Direct
+        };
+    }
+
     /// Build a renderer with explicit Kitty upload transport policy.
+    #[cfg(test)]
     pub(super) fn with_kitty_transport(kitty_transport: KittyTransport) -> Self {
         let mut renderer = Self::default();
         renderer.kitty_transport = kitty_transport;

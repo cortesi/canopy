@@ -9,7 +9,7 @@ use canopy::{
     geom::{Line, Rect},
     input::{Event, mouse::ScrollTrack},
     layout::{Direction, Edges, FrameLayout, FrameMode, Layout, ScrollAxis},
-    render::{Outline, Render},
+    render::{Arms, EdgeRole, Outline, Render},
     runtime::WidgetSemantics,
     text::{self, Truncate},
     tree::FocusScope,
@@ -155,6 +155,18 @@ impl Columns {
         normal: FrameSpec,
         marked: FrameSpec,
     ) -> result::Result<Self, FrameError> {
+        self.set_frames(normal, marked)?;
+        Ok(self)
+    }
+
+    /// Replace the two looks on a mounted row. Preserve pane titles,
+    /// labels, focus preferences and scrollbars. An invalid pair leaves
+    /// the row unchanged.
+    pub fn set_frames(
+        &mut self,
+        normal: FrameSpec,
+        marked: FrameSpec,
+    ) -> result::Result<(), FrameError> {
         for spec in [&normal, &marked] {
             if spec.pattern != Pattern::Solid {
                 return Err(FrameError::PatternedColumns);
@@ -176,7 +188,7 @@ impl Columns {
         self.footer = normal.footer.is_some();
         self.stock = false;
         self.decoration = Decoration::Frames(Box::new([normal, marked]));
-        Ok(self)
+        Ok(())
     }
 
     /// Reserve or release the row of pane titles without losing any text.
@@ -518,12 +530,16 @@ impl Columns {
             && (self.captions.is_empty() || !row.header.is_empty())
         {
             for pane in &boxes {
+                render.frame_panel(pane.paint.layout.outer, FrameMode::Glyphs);
                 pane.paint.ground(render)?;
             }
             self.render_frame(render, ctx, panes, (looks[0].fallback, looks[1].fallback))?;
         } else {
             for pane in &mut boxes {
                 pane.outline = pane.paint.sample(render);
+                if let Some(outline) = pane.outline {
+                    render.frame_target(outline, pane.pane);
+                }
             }
             for pane in &boxes {
                 pane.paint.paint_sampled(render, pane.outline)?;
@@ -609,17 +625,30 @@ impl Columns {
                 return Ok(());
             }
             let (style, glyphs) = look(left == Some(true) || right == Some(true));
-            r.fill(style, Rect::new(x, top + 1, 1, area.h - 2), glyphs.vertical)?;
+            let vertical = Rect::new(x, top + 1, 1, area.h - 2);
+            r.fill(style, vertical, glyphs.vertical)?;
+            r.frame_glyphs(vertical, Arms::UP_DOWN, EdgeRole::Frame);
             let (high, low) = junctions(glyphs, left, right);
-            r.fill(style, Rect::new(x, top, 1, 1), high)?;
-            r.fill(style, Rect::new(x, bottom, 1, 1), low)
+            let (upper, lower) = match (left, right) {
+                (None, _) => (Arms::RIGHT_DOWN, Arms::RIGHT_UP),
+                (_, None) => (Arms::LEFT_DOWN, Arms::LEFT_UP),
+                _ => (Arms::LEFT_RIGHT_DOWN, Arms::LEFT_RIGHT_UP),
+            };
+            for (row, glyph, arms) in [(top, high, upper), (bottom, low, lower)] {
+                let cell = Rect::new(x, row, 1, 1);
+                r.fill(style, cell, glyph)?;
+                r.frame_glyphs(cell, arms, EdgeRole::Frame);
+            }
+            Ok(())
         };
         let mut previous = None;
         let mut end = area.tl.x;
         for (pane, lit) in panes {
             let (style, glyphs) = look(lit);
             for y in [top, bottom] {
-                rndr.fill(style, Rect::new(pane.tl.x, y, pane.w, 1), glyphs.horizontal)?;
+                let strip = Rect::new(pane.tl.x, y, pane.w, 1);
+                rndr.fill(style, strip, glyphs.horizontal)?;
+                rndr.frame_glyphs(strip, Arms::LEFT_RIGHT, EdgeRole::Frame);
             }
             side(rndr, pane.tl.x.saturating_sub(1), previous, Some(lit))?;
             previous = Some(lit);
@@ -658,6 +687,12 @@ impl Columns {
         }
         let start = end - 1 - width;
         rndr.text(style, Line::new(start, 0, width), &padded)?;
+        rndr.frame_caption(
+            Rect::new(start + 1, 0, width - 2, 1),
+            Some(Rect::new(start, 0, width, 1)),
+            "inline",
+            "inline",
+        );
         Ok(start)
     }
 
@@ -677,6 +712,12 @@ impl Columns {
         let padded = format!(" {} ", title.truncate.apply(&title.text, room));
         let width = text::width(&padded);
         rndr.text(&title.style, Line::new(x + 1, 0, width), &padded)?;
+        rndr.frame_caption(
+            Rect::new(x + 2, 0, width - 2, 1),
+            Some(Rect::new(x + 1, 0, width, 1)),
+            "inline",
+            "inline",
+        );
         Ok(())
     }
 }
@@ -715,16 +756,25 @@ fn join_boxes(render: &mut Render, left: &BoxPaint<'_>, right: &BoxPaint<'_>) ->
         Rect::new(x, r.outer.tl.y, 1, r.outer.h),
         spec.fallback.vertical,
     )?;
+    render.frame_glyphs(
+        Rect::new(x, r.outer.tl.y, 1, r.outer.h),
+        Arms::UP_DOWN,
+        EdgeRole::Frame,
+    );
     let (top, bottom) = if let Some(g) = spec.junctions {
         (g.tee_down, g.tee_up)
     } else {
         mixed_tee(left.spec.fallback, right.spec.fallback, spec.fallback)
     };
     if l.top && r.top {
-        render.fill(style, Rect::new(x, r.outer.tl.y, 1, 1), top)?;
+        let cell = Rect::new(x, r.outer.tl.y, 1, 1);
+        render.fill(style, cell, top)?;
+        render.frame_glyphs(cell, Arms::LEFT_RIGHT_DOWN, EdgeRole::Frame);
     }
     if l.bottom && r.bottom {
-        render.fill(style, Rect::new(x, r.outer.bottom() - 1, 1, 1), bottom)?;
+        let cell = Rect::new(x, r.outer.bottom() - 1, 1, 1);
+        render.fill(style, cell, bottom)?;
+        render.frame_glyphs(cell, Arms::LEFT_RIGHT_UP, EdgeRole::Frame);
     }
     Ok(())
 }

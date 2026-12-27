@@ -74,6 +74,11 @@ fn the_gallery_scripts_run() -> Result<()> {
 }
 
 #[test]
+fn the_box_gym_script_passes() -> Result<()> {
+    run_gym_script(Demo::Box, "box.luau")
+}
+
+#[test]
 fn the_cursor_gym_script_passes() -> Result<()> {
     run_gym_script(Demo::Cursor, "cursor.luau")
 }

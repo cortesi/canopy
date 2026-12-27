@@ -220,6 +220,9 @@ pub(super) fn screen_text(canopy: &mut Canopy, area: Option<ScreenArea>) -> Resu
 
 /// Prepare pending changes, and return the frame as styled text.
 pub(super) fn screen_capture(canopy: &mut Canopy) -> Result<ScreenCapture> {
-    let (buffer, _) = read_frame(canopy, None)?;
-    Ok(buffer.capture())
+    canopy.prepare()?;
+    if canopy.core.frame_audit {
+        canopy.check_frame_clearance()?;
+    }
+    Ok(published(canopy)?.capture())
 }

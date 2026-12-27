@@ -62,6 +62,23 @@ impl Frame {
         })
     }
 
+    /// Replace both looks, including captions and tracks, on a mounted
+    /// frame. Validation precedes any change. Scrollbar glyphs and any
+    /// drag whose track still fits are preserved.
+    pub fn set_spec(
+        &mut self,
+        normal: FrameSpec,
+        focused: FrameSpec,
+    ) -> result::Result<(), FrameError> {
+        normal.validate()?;
+        normal.validate_focus(&focused)?;
+        self.header = normal.header.as_ref().map(|_| true);
+        self.footer = normal.footer.is_some();
+        self.force_glyphs = false;
+        self.looks = [normal, focused];
+        Ok(())
+    }
+
     /// Change colors or glyphs on focus, keeping the same geometry and text.
     pub fn with_focus_spec(mut self, focused: FrameSpec) -> result::Result<Self, FrameError> {
         self.looks[0].validate_focus(&focused)?;

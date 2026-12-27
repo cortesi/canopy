@@ -61,6 +61,8 @@ mod defs;
 mod dispatch;
 /// Conversions between Luau host errors and canopy errors.
 mod errors;
+/// Frame diagnostics for native and glyph modes.
+mod frames;
 /// Detached script invocations and borrowed VM segments.
 mod invocation;
 /// Luau module roots and their on-disk sources.

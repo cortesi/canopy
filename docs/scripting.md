@@ -1068,6 +1068,39 @@ screen cells along its `axis`. The exposed interval `[exposed_start, exposed_end
 uses half cells from the top or left of the screen. Occlusion can split one
 track into several intervals.
 
+To explain a frame cell, use its zero-based screen coordinates. A request
+schedules a paint, even in an idle app. Read the result before changing
+the scene.
+
+```lua
+local host = canopy.frame_session()
+local id = canopy.trace_frame_cell(10, 0)
+canopy.prepare()
+local cell = canopy.frame_cell(id)
+if cell.status == "ready" then
+    return {host.mode, cell.frame_id, cell.content, cell.omissions}
+end
+return cell.status
+```
+
+`frame_session()` gives the last probe, pitch source, input units and
+available features. `fallback` distinguishes a request for glyphs, a
+startup override, an incomplete reply, a missing feature or an unusable
+pitch. A resize can refresh the pitch while retaining graphics support.
+Headless reports mark simulated capabilities.
+
+Only one request is current. It stays `pending` until publication.
+Invalidation, a later frame or another request makes it `stale`.
+Reading never triggers a paint. The ready record includes the effective
+mode, snapped bands, gap, panel, bar, stem and hit target. A widget can
+use glyphs within a native session.
+
+This record describes Canopy's intended output. To check reception, read
+the [terminal's border runs](agent-loop.md) after the same frame.
+Gallery runs set `audit_frames` on headless evaluations. Each capture
+checks the final rules against the content, including wide text and
+inline icons. A failure reports the cell, grid and pitch.
+
 `canopy.find_text(text, within?)` prepares pending changes, then returns the
 cells of the first match by rows from the top left as a `Rect`, or nil.
 `canopy.shows(text, within?)` returns whether there is a match. A match is whole

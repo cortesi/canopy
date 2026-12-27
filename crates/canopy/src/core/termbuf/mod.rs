@@ -24,12 +24,15 @@ mod capture;
 mod compose;
 /// Motion records and cursor painting.
 mod motion;
+/// Opt-in cell and whole-scene observations.
+mod observations;
 use border::BorderGrid;
 pub use capture::{
     BorderRun, CaptureGraphic, CaptureRun, CaptureStyle, CapturedJunction, ScreenCapture,
 };
 use compose::{BorderMotion, Scene};
 pub use motion::MotionStyle;
+pub(crate) use observations::FrameObservations;
 
 /// NULL character constant.
 const NULL: char = '\0';
@@ -231,6 +234,8 @@ pub struct TermBuf {
     borders: BorderGrid,
     /// Pending claims and opaque writes, discarded at the end of painting.
     scene: Scene,
+    /// Present only while tracing, or on an explicitly audited frame.
+    observations: Option<Box<FrameObservations>>,
     /// Motion attached to visible ink and cutouts, independent of graphemes.
     border_motion: BorderMotion,
     /// Moving graphemes, keyed by base cell index.
@@ -245,6 +250,11 @@ pub struct TermBuf {
 }
 
 impl TermBuf {
+    /// Visit the final native cells without merging them into capture strips.
+    pub(crate) fn frame_rules(&self) -> impl Iterator<Item = (usize, &itty_protocol::Junction)> {
+        self.borders.iter().map(|(&index, rule)| (index, rule))
+    }
+
     /// Return the cells in row-major order.
     pub fn cells(&self) -> &[Cell] {
         &self.cells
@@ -368,6 +378,7 @@ impl TermBuf {
             cells,
             borders: BorderGrid::new(),
             scene: Scene::default(),
+            observations: None,
             border_motion: BorderMotion::new(),
             motion: BTreeMap::new(),
             graphics: Vec::new(),
@@ -395,6 +406,7 @@ impl TermBuf {
                 buf.motion.clear();
                 buf.borders.clear();
                 buf.scene = Scene::default();
+                buf.observations = None;
                 buf.border_motion.clear();
                 buf.graphics.clear();
                 buf.graphic_index.clear();
@@ -455,14 +467,14 @@ impl TermBuf {
                 .get(index + 1)
                 .is_some_and(|cell| cell.continuation)
         {
-            self.scene.cover(index..index + 1);
+            self.cover(index..index + 1);
             self.clear_motion(index);
             return;
         }
         if let Some(range) = self.grapheme_span(index) {
             // The new writer owns only the column it actually paints.
             // Erasing the rest of the glyph must not hide a pending rule.
-            self.scene.cover(index..index + 1);
+            self.cover(index..index + 1);
             self.scene.invalidate(range.clone());
             if self.scene.intersects(range.clone()) {
                 self.blank_backdrop(range);
@@ -546,7 +558,7 @@ impl TermBuf {
             // the fill overwrites the rest.
             self.clear_for_write(start, *style);
             self.clear_for_write(end - 1, *style);
-            self.scene.cover(start..end);
+            self.cover(start..end);
             self.clear_motion_range(start..end);
             self.clear_icon_text_range(start..end);
             for cell in &mut self.cells[start..end] {

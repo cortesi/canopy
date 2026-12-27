@@ -505,6 +505,187 @@ fn panel(r: &mut Render<'_>, rect: Rect, ink: EdgeStroke<'_>) -> Result<Outline>
 }
 
 #[test]
+fn trace_distinguishes_the_modal_bar_from_a_pane_thumb_stem() -> Result<()> {
+    use crate::{
+        CanopyBuilder,
+        render::Arms,
+        runtime::{FrameContent, FrameId},
+    };
+
+    let mut arena = NodeArena::new();
+    let columns = arena.insert(());
+    let pane = arena.insert(());
+    let help = arena.insert(());
+    let mut buf = sized(7, |r| r.fill("under", Rect::new(0, 0, 9, 7), 'q'))?;
+    buf.observe_frames(Some(Point::new(4, 2)), true);
+    buf.begin_node(columns, false);
+    paint_on(&mut buf, |r| {
+        let [west, _] = pair(r, 7, [0, 1], Some(1))?;
+        r.frame_target(west, pane);
+        r.edge(
+            west,
+            Side::Right,
+            2..3,
+            EdgeStroke {
+                role: EdgeRole::Thumb,
+                width: 64,
+                style: "thumb",
+                ..LINE
+            },
+        );
+        Ok(())
+    })?;
+    buf.begin_node(help, true);
+    paint_on(&mut buf, |r| {
+        panel(r, Rect::new(2, 2, 5, 3), LINE)?;
+        Ok(())
+    })?;
+    buf.compose_borders(FrameFeatures::default(), |_, _| false);
+    let session = CanopyBuilder::new().build()?.frame_session();
+    let cell = buf.finish_trace(FrameId(7), session, Some(help)).unwrap();
+    assert_eq!(cell.rule.unwrap().directions(), Some(Arms::LEFT_RIGHT_UP));
+    assert_eq!(cell.panel, Some(help));
+    assert_eq!(
+        (cell.bar, cell.bar_role),
+        (Some(help), Some(EdgeRole::Frame))
+    );
+    assert_eq!(
+        (cell.stem, cell.stem_role),
+        (Some(pane), Some(EdgeRole::Thumb))
+    );
+    assert_eq!(cell.under, FrameContent::Text);
+    assert_eq!(cell.content, FrameContent::Blank);
+    assert_eq!(cell.clearance, Some(128));
+    assert_eq!(cell.gap, 0);
+    assert_eq!(cell.horizontal.unwrap().thickness, 2);
+    assert_eq!(cell.vertical.unwrap().thickness, 2);
+    assert!(buf.observations().is_some());
+    Ok(())
+}
+
+#[test]
+fn trace_reports_the_exterior_text_gap_or_why_a_rule_is_missing() -> Result<()> {
+    use crate::{
+        CanopyBuilder,
+        runtime::{FrameContent, FrameId},
+    };
+
+    let mut arena = NodeArena::new();
+    let mut session = CanopyBuilder::new().build()?.frame_session();
+    for (pitch, mask, reason) in [
+        ((17, 37), false, None),
+        ((17, 3), false, Some("unsafe_horizontal_pitch")),
+        ((17, 37), true, Some("masked_top")),
+    ] {
+        let mut buf = paint(|r| r.fill("under", Rect::new(0, 0, 9, 5), 'q'))?;
+        buf.observe_frames(Some(Point::new(4, 1)), false);
+        buf.begin_node(arena.insert(()), true);
+        paint_on(&mut buf, |r| {
+            let outline = panel(r, Rect::new(2, 1, 5, 3), LINE)?;
+            if mask {
+                r.mask_edge(outline, Side::Top, 4);
+            }
+            Ok(())
+        })?;
+        session.pitch = Some(pitch);
+        buf.compose_borders(
+            FrameFeatures {
+                pitch: Some(pitch),
+                color: true,
+            },
+            |_, _| false,
+        );
+        let cell = buf.finish_trace(FrameId(1), session, None).unwrap();
+        assert!(buf.observations().is_none());
+        assert_eq!(cell.under, FrameContent::Text);
+        if let Some(reason) = reason {
+            assert!(cell.omissions.iter().any(|s| s == reason), "{cell:?}");
+            assert!(cell.rule.is_none());
+            assert_eq!(cell.gap, 0);
+        } else {
+            assert!(cell.rule.unwrap().gap.is_some());
+            assert_eq!(cell.gap, 2);
+            assert_eq!(cell.content, FrameContent::Text);
+            assert_eq!(cell.text, "q");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn trace_explains_a_clipped_edge_without_claiming_the_hidden_pane() -> Result<()> {
+    use crate::{CanopyBuilder, runtime::FrameId};
+
+    let mut buf = paint(|_| Ok(()))?;
+    buf.observe_frames(Some(Point::new(6, 0)), false);
+    let mut arena = NodeArena::new();
+    buf.begin_node(arena.insert(()), false);
+    let styles = StyleMap::new();
+    let mut manager = StyleManager::new();
+    let mut render = Render::new(
+        &styles,
+        &mut manager,
+        &mut buf,
+        Rect::new(0, 0, 4, 3),
+        Point::new(2, 0),
+    );
+    panel(&mut render, Rect::new(0, 0, 7, 3), LINE)?;
+    buf.compose_borders(FrameFeatures::default(), |_, _| false);
+    let session = CanopyBuilder::new().build()?.frame_session();
+    let cell = buf.finish_trace(FrameId(1), session, None).unwrap();
+    assert_eq!(cell.omissions, ["clipped_top"]);
+    assert!(cell.rule.is_none());
+    assert!(cell.panel.is_none());
+    Ok(())
+}
+
+#[test]
+fn trace_keeps_glyph_decorations_distinct_from_text_and_overwriting_tabs() -> Result<()> {
+    use crate::{
+        CanopyBuilder,
+        layout::FrameMode,
+        render::Arms,
+        runtime::{FrameContent, FrameId},
+    };
+    let session = CanopyBuilder::new().build()?.frame_session();
+    let mut arena = NodeArena::new();
+    let owner = arena.insert(());
+    let mut buf = paint(|_| Ok(()))?;
+    buf.observe_frames(Some(Point::new(2, 1)), false);
+    buf.begin_node(owner, false);
+    paint_on(&mut buf, |r| {
+        let row = Rect::new(0, 1, 9, 1);
+        r.frame_panel(Rect::new(0, 1, 9, 3), FrameMode::Glyphs);
+        r.fill("line", row, '─')?;
+        r.frame_glyphs(row, Arms::LEFT_RIGHT, EdgeRole::Frame);
+        r.fill("line", Rect::new(2, 1, 3, 1), ' ')?;
+        let text = Rect::new(3, 1, 1, 1);
+        r.fill("line", text, 'A')?;
+        r.frame_caption(text, Some(Rect::new(2, 1, 3, 1)), "inline", "inline");
+        r.fill("line", Rect::new(1, 2, 1, 1), '─')
+    })?;
+    buf.compose_borders(FrameFeatures::default(), |_, _| false);
+    let cell = buf.finish_trace(FrameId(1), session, None).unwrap();
+    assert!(cell.local_fallback);
+    assert_eq!(cell.mode, FrameMode::Glyphs);
+    assert_eq!(cell.panel, Some(owner));
+    assert_eq!(cell.content, FrameContent::Blank);
+    assert!(cell.bar.is_none());
+    assert_eq!(cell.caption.unwrap().tab, Some(Rect::new(2, 1, 3, 1)));
+    let content = |point| {
+        cell.neighbors
+            .iter()
+            .find(|n| n.point == point)
+            .unwrap()
+            .content
+    };
+    assert_eq!(content(Point::new(1, 1)), FrameContent::Glyph);
+    assert_eq!(content(Point::new(3, 1)), FrameContent::Caption);
+    assert_eq!(content(Point::new(1, 2)), FrameContent::Text);
+    Ok(())
+}
+
+#[test]
 fn a_blank_panel_row_uses_one_style_from_edge_to_edge() -> Result<()> {
     let mut buf = paint(|r| panel(r, Rect::new(0, 0, 9, 5), LINE).map(|_| ()))?;
     buf.compose_borders(FrameFeatures::default(), |_, _| false);

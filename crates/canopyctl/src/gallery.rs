@@ -240,6 +240,7 @@ pub async fn run(
         for (label, screen) in &sizes {
             let mut request = script.request.clone();
             request.screen = Some(*screen);
+            request.audit_frames = Some(true);
             request.graphics = Some(GraphicsCapabilities {
                 kitty_placeholders: true,
                 cell_pixels: Some(run.shooter.cell_pixels()),

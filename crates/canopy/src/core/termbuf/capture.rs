@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
-use itty_protocol::{Junction, Layer, Outside, Style};
+use itty_protocol::{Arms, Direction, Junction, Layer, Outside, Quadrant, Style};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
@@ -113,8 +113,13 @@ pub struct CapturedJunction {
 impl BorderRun {
     /// Reconstruct the terminal rule for the cells of this run.
     pub fn junction(&self) -> Junction {
-        let point = self.junction;
-        Junction {
+        self.junction.into()
+    }
+}
+
+impl From<CapturedJunction> for Junction {
+    fn from(point: CapturedJunction) -> Self {
+        Self {
             arms: point.arms,
             x: point.x,
             y: point.y,
@@ -132,8 +137,23 @@ impl BorderRun {
 }
 
 impl CapturedJunction {
+    /// Decode the numeric arm mask. Reject zero and all unrelated bits.
+    pub const fn directions(&self) -> Option<Arms> {
+        Arms::from_bits(self.arms)
+    }
+
+    /// Ink override for one arm, if distinct from the center.
+    pub const fn arm_color(&self, direction: Direction) -> Option<itty_protocol::Color> {
+        [self.left, self.right, self.top, self.bottom][direction.index()]
+    }
+
+    /// Fill in the chosen quadrant. None preserves the underlying samples.
+    pub const fn fill(&self, quadrant: Quadrant) -> Option<Outside> {
+        [self.nw, self.ne, self.se, self.sw][quadrant.index()]
+    }
+
     /// Name the optional colors in a resolved rule for scripts and JSON.
-    fn from_rule(node: Junction) -> Self {
+    pub(super) fn from_rule(node: Junction) -> Self {
         let [nw, ne, se, sw] = node.fills;
         let [left, right, top, bottom] = node.arm_colors;
         Self {
@@ -512,6 +532,49 @@ mod tests {
         let back: ScreenCapture = serde_json::from_value(json).expect("capture");
         assert_eq!(back.borders[0].junction.left, Some(ink));
         assert_eq!(back.borders[0].junction(), buf.borders[&0]);
+    }
+
+    #[test]
+    fn captured_geometry_keeps_numeric_masks_and_distinct_color_orders() {
+        let colors = [4, 5, 6, 7].map(|n| Some(itty_protocol::Color::Palette(n)));
+        let fills = [8, 9, 10, 11].map(|n| Some(Outside::Palette(n)));
+        let mut rule = Junction {
+            arms: 3840,
+            x: 128,
+            y: 128,
+            width: 24,
+            color: itty_protocol::Color::Foreground,
+            style: Style::Solid,
+            layer: Layer::Above,
+            radius: 0,
+            overlay_fills: true,
+            gap: None,
+            arm_colors: colors,
+            fills,
+        };
+        let captured = CapturedJunction::from_rule(rule);
+        for direction in Direction::ALL {
+            assert_eq!(captured.arm_color(direction), colors[direction.index()]);
+        }
+        for quadrant in Quadrant::ALL {
+            assert_eq!(captured.fill(quadrant), fills[quadrant.index()]);
+        }
+        rule.arm_colors = [None; 4];
+        rule.fills = [None; 4];
+        for raw in 1..=15 {
+            rule.arms = raw << 8;
+            let captured = CapturedJunction::from_rule(rule);
+            let bits = captured.directions().unwrap().bits();
+            assert_eq!(bits, rule.arms);
+            let json = serde_json::to_value(captured).unwrap();
+            assert_eq!(json["arms"], bits);
+            let back: CapturedJunction = serde_json::from_value(json).unwrap();
+            assert_eq!(Junction::from(back), rule);
+        }
+        for bad in [0, 1, 255, 4096, 65535] {
+            rule.arms = bad;
+            assert!(CapturedJunction::from_rule(rule).directions().is_none());
+        }
     }
 
     #[test]

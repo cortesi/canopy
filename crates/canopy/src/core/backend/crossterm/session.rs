@@ -23,6 +23,8 @@ use super::{
 use crate::{
     backend::{BackendControl, TerminalSession},
     error::Result,
+    layout::FrameMode,
+    runtime::{FrameFallback, FrameMouse, FramePreference, FrameProbe, FrameSession, ProbeSource},
 };
 
 /// Terminal operations needed to acquire and restore a session.
@@ -272,6 +274,8 @@ pub struct CrosstermControl {
     pub(super) options: RunOptions,
     /// Current pitch, graphics and border capabilities.
     pub(super) probe: ProbeResult,
+    /// The most recent discovery transaction.
+    source: FrameProbe,
     /// Grid against which the pitch was measured.
     pub(super) grid: (u16, u16),
 }
@@ -285,6 +289,7 @@ impl CrosstermControl {
             input: None,
             options,
             probe: ProbeResult::default(),
+            source: FrameProbe::Activation,
             grid: (0, 0),
         }
     }
@@ -295,6 +300,7 @@ impl CrosstermControl {
         let input = match &mut self.input {
             Some(input) => {
                 input.resume()?;
+                self.source = FrameProbe::Resume;
                 input
             }
             None => self.input.insert(Input::new()?),
@@ -331,7 +337,9 @@ impl CrosstermControl {
             self.options.probe_timeout,
         )?;
         self.grid = grid;
-        self.probe.refresh(grid, &replies);
+        self.source = FrameProbe::Resize;
+        self.probe
+            .refresh(grid, terminal::window_size().ok(), &replies);
         mouse.activate(
             &mut self.terminal,
             input,
@@ -340,9 +348,66 @@ impl CrosstermControl {
         )
     }
 
-    /// Pixel routing requires a fresh confirmation.
+    /// Precise scrollbar hit targets require a fresh confirmation.
     pub(super) fn precise(&self) -> bool {
-        self.capabilities.mouse.precise
+        self.capabilities.mouse.confirmed == Some(true)
+    }
+
+    /// Automatic policy before any temporary application preference. Resize
+    /// keeps the original mode reports for restoration but selects the input
+    /// unit again, including a fresh pixel confirmation when possible.
+    pub(super) fn frame_session(&self, color: bool) -> FrameSession {
+        let probe = self.probe;
+        let forced_glyphs = self.options.force_glyphs;
+        let fallback = if forced_glyphs {
+            Some(FrameFallback::Startup)
+        } else {
+            probe.fallback()
+        };
+        let mode = if fallback.is_some() {
+            FrameMode::Glyphs
+        } else if self.precise() {
+            FrameMode::Precise
+        } else {
+            FrameMode::Gutters
+        };
+        let source = |queried: bool, refresh: bool| {
+            if !queried {
+                ProbeSource::Unprobed
+            } else if self.source == FrameProbe::Resize && !refresh {
+                ProbeSource::Retained
+            } else {
+                ProbeSource::Fresh
+            }
+        };
+        let mouse = &self.capabilities.mouse;
+        FrameSession {
+            mode,
+            headless: false,
+            preference: FramePreference::Auto,
+            forced_glyphs,
+            fallback,
+            pitch: probe.pitch,
+            pitch_source: probe.pitch_source,
+            probe: self.source,
+            complete: Some(probe.complete),
+            borders_probe: source(!forced_glyphs, true),
+            mouse_probe: source(!forced_glyphs, false),
+            graphics_probe: source(color, false),
+            features: probe.features,
+            mouse: match mouse.unit {
+                Some(MouseUnit::Cells) => FrameMouse::Cells,
+                Some(MouseUnit::Pixels) => FrameMouse::Pixels,
+                None => FrameMouse::Disabled,
+            },
+            sgr: probe.modes.sgr,
+            pixels: probe.modes.pixels,
+            pixel_confirmed: mouse.confirmed,
+            color,
+            graphics: probe.capabilities,
+            kitty_local_temp_file: probe.kitty_local_temp_file,
+            kitty_shared_memory: probe.kitty_shared_memory,
+        }
     }
 
     /// Finish all release steps even when an earlier one fails.
@@ -570,7 +635,7 @@ mod tests {
     /// Negotiable cell and pixel reporting with an exact cell pitch.
     fn adaptive(sgr: u8, pixels: u8) -> ProbeResult {
         ProbeResult {
-            rules: true,
+            features: Some(itty_protocol::Features::ALL),
             pitch: Some((9, 18)),
             complete: true,
             modes: probe::MouseModes {
@@ -596,7 +661,15 @@ mod tests {
                         probe,
                         Duration::ZERO,
                     )?;
-                    assert_eq!(capabilities.mouse.precise, confirm);
+                    assert_eq!(capabilities.mouse.confirmed, Some(confirm));
+                    assert_eq!(
+                        capabilities.mouse.unit,
+                        Some(if confirm {
+                            MouseUnit::Pixels
+                        } else {
+                            MouseUnit::Cells
+                        })
+                    );
                     release_terminal(&mut terminal, &mut capabilities, None)?;
                     let mut expected = vec!["1006+", "1016+"];
                     if !confirm {
@@ -663,7 +736,35 @@ mod tests {
         caps.mouse
             .activate(&mut terminal, &mut FakeInput(true), probe, Duration::ZERO)?;
         assert!(terminal.calls.is_empty());
-        assert!(!caps.mouse.precise);
+        assert_eq!(caps.mouse.confirmed, None);
+        assert_eq!(caps.mouse.unit, None);
+        Ok(())
+    }
+
+    #[test]
+    fn resize_reports_fixed_pixels_and_retained_graphics_separately() -> io::Result<()> {
+        let mut terminal = FakeTerminal::default();
+        let mut host = CrosstermControl::new(RunOptions::default());
+        host.probe = adaptive(2, 3);
+        host.probe.capabilities.kitty_placeholders = true;
+        host.probe.kitty_local_temp_file = true;
+        host.source = FrameProbe::Resize;
+        let mouse = &mut host.capabilities.mouse;
+        mouse.initial = host.probe.modes;
+        mouse.activate(
+            &mut terminal,
+            &mut FakeInput(false),
+            host.probe,
+            Duration::ZERO,
+        )?;
+        let session = host.frame_session(true);
+        host.capabilities.mouse.release(&mut terminal)?;
+        assert_eq!(session.mode, FrameMode::Gutters);
+        assert_eq!(session.mouse, FrameMouse::Pixels);
+        assert_eq!(session.pixel_confirmed, None);
+        assert_eq!(session.graphics_probe, ProbeSource::Retained);
+        assert!(session.graphics.kitty_placeholders);
+        assert!(session.kitty_local_temp_file);
         Ok(())
     }
 }

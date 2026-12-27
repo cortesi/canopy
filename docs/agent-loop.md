@@ -225,6 +225,28 @@ cargo run -p canopyctl -- eval --frame-mode precise \
   'local s = assert(canopy.snapshot()) return { s.frame_mode, #s.borders }'
 ```
 
+For interactive checks, run `cargo run -p gyms -- box` from the workspace
+root. Press **b** for the frame laboratory. Press **1** for Help and
+**2** for a second dialog. Use **a**, **d**, **Up** and **Down** to move
+the front dialog one cell. Hold **Shift** with an arrow to resize it.
+Press **i** to magnify the selected cell. The lens simulates the pixels.
+
+Use **m** to change the drawing mode. On a live terminal, Auto honors
+startup settings and the latest probe. A temporary switch to glyphs
+keeps the negotiated mouse units. Headless previews also offer gutters.
+Press **v** to step the video and **t** to move the thumb.
+
+To reproduce a Help crossing from a script, start the box gym and run
+the same named actions as the offscreen fixture.
+
+```lua
+local gym = assert(canopy.find_node("**/box_gym"))
+for _, action in {"base", "help", "thumb", "blank", "move"} do
+    canopy.run(command.box_gym.action(action), gym)
+    canopy.prepare()
+end
+```
+
 See [Testing](./scripting.md#testing) for the border runs, caption text,
 and track intervals in the snapshot. PNG screenshots and gallery images
 draw the runs with the same pixel geometry as Itty.

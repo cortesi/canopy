@@ -155,6 +155,10 @@ struct Args {
     #[clap(long, global = true)]
     headless: bool,
 
+    /// Use glyph frames for the entire live session, even in automatic mode.
+    #[clap(long, global = true, conflicts_with_all = ["headless", "api"])]
+    glyph_frames: bool,
+
     /// Serve live MCP automation over this Unix-domain socket.
     #[clap(long, global = true, conflicts_with = "headless")]
     mcp: Option<PathBuf>,
@@ -235,7 +239,10 @@ fn main() -> StdResult<ExitCode, Box<dyn StdError>> {
     } else {
         LaunchMode::Run {
             mcp_socket: args.mcp,
-            options: args.demo.run_options()?,
+            options: RunOptions {
+                force_glyphs: args.glyph_frames,
+                ..args.demo.run_options()?
+            },
         }
     };
     Ok(launch(args.demo.factory(args.inspector), mode)?)

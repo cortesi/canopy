@@ -1805,6 +1805,8 @@ dependencies = [
  "canopy-term",
  "canopy-widgets",
  "clap",
+ "itty-borders",
+ "itty-protocol",
  "serde_json",
  "tokio",
  "unicode-width",

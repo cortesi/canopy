@@ -36,6 +36,7 @@ use crate::{
         CommandError, CommandType, DeclRegistry, FromArgValue, ScriptEnum, ToArgValue, TypeNames,
     },
     core::{context::matching_nodes, inputmap::IntentCatalog},
+    geom::Point,
     input::{BindingId, BindingTarget, Event, KeyExpectation},
     render::Glyphs,
     style::themes::Theme,
@@ -393,6 +394,37 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
         ),
         signature: || FunctionSignature::new().param(("glyphs", glyphs_type())),
         handler: Handler::Sync(host_set_glyphs),
+    },
+    BaseFunction {
+        name: "frame_session",
+        docs: Some("Return the current session policy, pitch and probe results without painting."),
+        signature: || FunctionSignature::new().ret(Type::named("FrameSession")),
+        handler: Handler::Sync(host_frame_session),
+    },
+    BaseFunction {
+        name: "trace_frame_cell",
+        docs: Some(
+            "Request a normal paint and return the request number. Screen coordinates start at zero. Each new request replaces the previous one.",
+        ),
+        signature: || {
+            FunctionSignature::new()
+                .param(("x", Type::Number))
+                .param(("y", Type::Number))
+                .ret(Type::Number)
+        },
+        handler: Handler::Sync(host_trace_frame_cell),
+    },
+    BaseFunction {
+        name: "frame_cell",
+        docs: Some(
+            "Read without painting. The status is pending until publication, ready for the matching frame, and stale after invalidation or replacement.",
+        ),
+        signature: || {
+            FunctionSignature::new()
+                .param(("request", Type::Number))
+                .ret(Type::named("FrameCellTrace"))
+        },
+        handler: Handler::Sync(host_frame_cell),
     },
     BaseFunction {
         name: "snapshot",
@@ -2244,6 +2276,38 @@ fn host_clear_bindings<'s>(
     host_unit(scope, |canopy, _| {
         let _ = canopy.clear_bindings();
         Ok(())
+    })
+}
+
+/// Read session policy without triggering discovery.
+fn host_frame_session<'s>(
+    scope: &Scope<'s>,
+    _args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    host_value(scope, |canopy, _| {
+        Ok(commands::serde_to_arg_value(canopy.frame_session())?)
+    })
+}
+
+/// Request one physical cell for the next paint.
+fn host_trace_frame_cell<'s>(
+    scope: &Scope<'s>,
+    args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    let mut args = HostArgCursor::new(scope, args);
+    let x = decode_arg::<u32>(scope, &mut args, "x")?;
+    let y = decode_arg::<u32>(scope, &mut args, "y")?;
+    host_value(scope, |canopy, _| canopy.trace_frame_cell(Point::new(x, y)))
+}
+
+/// Inspect a trace without entering the paint pipeline.
+fn host_frame_cell<'s>(
+    scope: &Scope<'s>,
+    args: MultiValue<'s>,
+) -> StdResult<MultiValue<'s>, RuntimeError> {
+    let request = decode_arg::<u64>(scope, &mut HostArgCursor::new(scope, args), "request")?;
+    host_value(scope, |canopy, _| {
+        super::frames::cell(canopy.frame_cell(request))
     })
 }
 

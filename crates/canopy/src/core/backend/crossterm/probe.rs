@@ -10,13 +10,17 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use itty_protocol::Features;
 use xterm::{
     event::session::{Input, Probe, Replies},
     style, terminal,
 };
 
 use super::RunOptions;
-use crate::render::GraphicsCapabilities;
+use crate::{
+    render::GraphicsCapabilities,
+    runtime::{FrameFallback, FramePitchSource},
+};
 
 /// Monotonic suffix for temporary probe files and shm objects.
 static PROBE_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -26,10 +30,12 @@ static PROBE_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 pub(super) struct ProbeResult {
     /// Initial mouse mode replies, retained across resize and confirmation.
     pub(super) modes: MouseModes,
-    /// This DA1-fenced batch acknowledged the complete junction protocol.
-    pub(super) rules: bool,
+    /// Features verified before DA1, including partial support.
+    pub(super) features: Option<Features>,
     /// Only a measured pitch is safe to decode mouse reports.
     pub(super) pitch: Option<Pitch>,
+    /// How the exact cell dimensions were obtained.
+    pub(super) pitch_source: FramePitchSource,
     /// True for a discovery or resize batch completed by DA1.
     pub(super) complete: bool,
     /// Graphics capabilities exposed to Canopy layouts and widgets.
@@ -184,10 +190,10 @@ fn cell_pixels(
     grid: (u16, u16),
     window: Option<terminal::WindowSize>,
     measured: Option<Pitch>,
-) -> (Option<Pitch>, Option<Pitch>) {
+) -> (Option<Pitch>, Option<Pitch>, FramePitchSource) {
     let (cols, rows) = grid;
     if cols == 0 || rows == 0 {
-        return (None, None);
+        return (None, None, FramePitchSource::Unavailable);
     }
     let window = window.filter(|ws| (ws.columns, ws.rows) == grid);
     let quotient = window
@@ -203,60 +209,80 @@ fn cell_pixels(
         i32::from(cols).checked_mul(i32::from(w)).is_some()
             && i32::from(rows).checked_mul(i32::from(h)).is_some()
     });
-    (measured.or(quotient), pitch)
+    let source = match (pitch, measured) {
+        (None, _) => FramePitchSource::Unavailable,
+        (Some(_), Some(_)) => FramePitchSource::Report,
+        (Some(_), None) => FramePitchSource::Window,
+    };
+    (measured.or(quotient), pitch, source)
 }
 
 impl ProbeResult {
     /// Choose native rules independently of color, Kitty and mouse units.
     pub(super) fn native_frames(self) -> bool {
-        self.rules && self.pitch.is_some_and(|(w, h)| w > 0 && h > 0)
+        self.fallback().is_none()
+    }
+
+    /// Explain the negotiated choice without any application override.
+    pub(super) fn fallback(self) -> Option<FrameFallback> {
+        if !self.complete {
+            Some(FrameFallback::IncompleteProbe)
+        } else if !self.supports_rules() {
+            Some(FrameFallback::MissingFeature)
+        } else if !self.pitch.is_some_and(|(w, h)| w > 0 && h > 0) {
+            Some(FrameFallback::UnusablePitch)
+        } else {
+            None
+        }
     }
 
     /// The protocol parser verifies the prerequisites for each extension.
     /// Ordinary style support alone says nothing about patterned junctions.
-    fn supports_rules(replies: &Replies) -> bool {
-        replies.da1
-            && replies.borders.is_some_and(|features| {
-                features.junction
-                    && features.arm_colors
-                    && features.overlay_fills
-                    && features.overlay_gap
-                    && features.junction_style
-            })
+    fn supports_rules(self) -> bool {
+        self.features.is_some_and(|features| {
+            features.junction
+                && features.arm_colors
+                && features.overlay_fills
+                && features.overlay_gap
+                && features.junction_style
+        })
     }
 
     /// Refresh pitch and protocol together on a resize or zoom. Retire
     /// the previous values even if the dimensions have not changed.
-    pub(super) fn refresh(&mut self, grid: (u16, u16), replies: &Replies) {
+    pub(super) fn refresh(
+        &mut self,
+        grid: (u16, u16),
+        window: Option<terminal::WindowSize>,
+        replies: &Replies,
+    ) {
         self.complete = replies.da1;
-        self.rules = Self::supports_rules(replies);
-        self.measure_pitch(grid, replies.cells);
-    }
-
-    /// A window-size quotient is acceptable for images, but only an exact
-    /// pitch can place native rules or decode pixel coordinates.
-    fn measure_pitch(&mut self, grid: (u16, u16), measured: Option<Pitch>) {
-        (self.capabilities.cell_pixels, self.pitch) =
-            cell_pixels(grid, terminal::window_size().ok(), measured);
+        self.features = replies.borders.filter(|_| replies.da1);
+        (self.capabilities.cell_pixels, self.pitch, self.pitch_source) =
+            cell_pixels(grid, window, replies.cells);
     }
 
     /// Select only capabilities acknowledged by this batch.
-    fn from_replies(replies: &Replies) -> Self {
-        Self {
+    fn from_replies(
+        grid: (u16, u16),
+        window: Option<terminal::WindowSize>,
+        replies: &Replies,
+    ) -> Self {
+        let mut result = Self {
             modes: MouseModes {
                 sgr: replies.sgr,
                 pixels: replies.pixels,
             },
-            rules: Self::supports_rules(replies),
-            complete: replies.da1,
-            pitch: replies.cells,
             capabilities: GraphicsCapabilities {
                 kitty_placeholders: replies.kitty.iter().any(|id| matches!(id, 31337..=31340)),
-                cell_pixels: replies.cells,
+                cell_pixels: None,
             },
             kitty_local_temp_file: replies.kitty.contains(&31339),
             kitty_shared_memory: replies.kitty.contains(&31340),
-        }
+            ..Self::default()
+        };
+        result.refresh(grid, window, replies);
+        result
     }
 }
 
@@ -290,9 +316,11 @@ pub(super) fn probe_terminal(
         borders: extensions,
     };
     let replies = input.probe(&mut io::stderr(), requests, options.probe_timeout)?;
-    let mut result = ProbeResult::from_replies(&replies);
-    result.measure_pitch(grid, replies.cells);
-    Ok(result)
+    Ok(ProbeResult::from_replies(
+        grid,
+        terminal::window_size().ok(),
+        &replies,
+    ))
 }
 
 #[cfg(test)]
@@ -308,7 +336,7 @@ mod tests {
             pixels: true,
             borders: true,
         };
-        ProbeResult::from_replies(&requests.decode(raw))
+        ProbeResult::from_replies((80, 24), None, &requests.decode(raw))
     }
 
     #[test]
@@ -323,18 +351,19 @@ mod tests {
         };
         assert_eq!(
             cell_pixels((80, 24), window(720), None),
-            (Some((9, 18)), Some((9, 18)))
+            (Some((9, 18)), Some((9, 18)), FramePitchSource::Window)
         );
         assert_eq!(
             cell_pixels((80, 24), window(721), None),
-            (Some((9, 18)), None)
+            (Some((9, 18)), None, FramePitchSource::Unavailable)
         );
         assert_eq!(
             cell_pixels((80, 24), window(721), Some((10, 21))),
-            (Some((10, 21)), Some((10, 21)))
+            (Some((10, 21)), Some((10, 21)), FramePitchSource::Report)
         );
-        assert_eq!(cell_pixels((81, 24), window(720), None), (None, None));
-        assert_eq!(cell_pixels((0, 24), window(720), None), (None, None));
+        let unavailable = (None, None, FramePitchSource::Unavailable);
+        assert_eq!(cell_pixels((81, 24), window(720), None), unavailable);
+        assert_eq!(cell_pixels((0, 24), window(720), None), unavailable);
         assert_eq!(cell_pixels((65535, 24), None, Some((65535, 20))).1, None);
     }
 
@@ -344,7 +373,7 @@ mod tests {
         let base = itty_protocol::BASE_REPLY.as_bytes();
         let unsupported = b"\x1bP1+bcell-border;ok;2;rect,pen,half,center,palette\x1b\\";
         let da = b"\x1b[?6c";
-        let parse = |parts: &[&[u8]]| parse_probe_response(&parts.concat()).rules;
+        let parse = |parts: &[&[u8]]| parse_probe_response(&parts.concat()).supports_rules();
         assert!(parse(&[full, da]));
         for result in [
             parse(&[da]),
@@ -404,6 +433,7 @@ mod tests {
                 kitty_local_temp_file: true,
                 kitty_shared_memory: true,
                 pitch: Some((8, 16)),
+                pitch_source: FramePitchSource::Report,
                 complete: true,
                 ..ProbeResult::default()
             }

@@ -189,3 +189,115 @@ fn capture_distinguishes_attachment_visibility_and_accumulated_clipping() -> Res
     );
     Ok(())
 }
+
+#[test]
+fn one_trace_paints_an_idle_frame_and_reads_never_refresh_it() -> Result<()> {
+    use crate::{
+        geom::Point,
+        runtime::{FrameCellTrace, FrameContent},
+    };
+
+    let mut app = app()?;
+    app.prepare()?;
+    let first = app.snapshot().unwrap();
+    assert!(first.buffer.observations().is_none());
+    let a = app.trace_frame_cell(Point::ZERO)?;
+    let b = app.trace_frame_cell(Point::new(7, 3))?;
+    assert!(app.trace_frame_cell(Point::new(8, 0)).is_err());
+    assert!(matches!(app.frame_cell(a), FrameCellTrace::Stale));
+    assert!(matches!(app.frame_cell(b), FrameCellTrace::Pending));
+    assert_eq!(first.frame_id, app.snapshot().unwrap().frame_id);
+    app.prepare()?;
+    let FrameCellTrace::Ready(cell) = app.frame_cell(b) else {
+        panic!("missing published trace")
+    };
+    assert_eq!(cell.point, Point::new(7, 3));
+    assert_eq!(cell.frame_id.0, first.frame_id.0 + 1);
+    assert_eq!(cell.frame_id, app.snapshot().unwrap().frame_id);
+    assert_eq!(cell.content, FrameContent::Blank);
+    assert!(cell.rule.is_none());
+    assert_eq!(cell.neighbors.len(), 3);
+    assert_eq!(first.buffer, app.snapshot().unwrap().buffer);
+    app.prepare()?;
+    assert_eq!(cell.frame_id, app.snapshot().unwrap().frame_id);
+    app.core.invalidate(Invalidation::Paint);
+    assert!(matches!(app.frame_cell(b), FrameCellTrace::Stale));
+    app.prepare()?;
+    assert!(matches!(app.frame_cell(b), FrameCellTrace::Stale));
+    let request = app.trace_frame_cell(Point::new(7, 3))?;
+    app.set_screen_size(Size::new(6, 2))?;
+    assert!(matches!(app.frame_cell(request), FrameCellTrace::Stale));
+    Ok(())
+}
+
+#[test]
+fn failed_capture_does_not_publish_a_trace_or_wake_a_widget() -> Result<()> {
+    use crate::{geom::Point, runtime::FrameCellTrace};
+
+    let mut app = app()?;
+    let fail = Rc::new(Cell::new(false));
+    app.core.create_detached(Observed {
+        value: "observed".into(),
+        calls: Rc::new(Cell::new(0)),
+        fail: fail.clone(),
+    })?;
+    app.prepare()?;
+    let old = app.snapshot().unwrap();
+    fail.set(true);
+    let request = app.trace_frame_cell(Point::ZERO)?;
+    assert!(app.prepare().is_err());
+    assert!(matches!(app.frame_cell(request), FrameCellTrace::Pending));
+    assert_eq!(app.snapshot().unwrap().frame_id, old.frame_id);
+    let receiver = app.with_root_context(|ctx| ctx.watch_frame_cell(Point::new(1, 1)))?;
+    assert!(app.prepare().is_err());
+    assert!(receiver.try_recv().is_err());
+    fail.set(false);
+    app.prepare()?;
+    let copy = receiver.try_recv().unwrap();
+    assert_eq!(copy.frame_id, app.snapshot().unwrap().frame_id);
+    assert_eq!(copy.neighbors.len(), 8);
+    assert!(matches!(app.frame_cell(request), FrameCellTrace::Stale));
+    app.core.invalidate(Invalidation::Layout);
+    app.prepare()?;
+    assert_ne!(copy.frame_id, app.snapshot().unwrap().frame_id);
+    Ok(())
+}
+
+#[test]
+fn luau_traces_report_the_published_cell_and_synthetic_session() -> Result<()> {
+    let mut app = app()?;
+    app.prepare()?;
+    app.eval_script(
+        r#"
+        local session = canopy.frame_session()
+        assert(session.headless and session.pitch_source == "reference")
+        assert(session.preference == "auto" and session.mouse == "synthetic")
+        local features = assert(session.features)
+        assert(features.junction_style and features.overlay_gap)
+        assert(session.complete == nil and session.fallback == nil)
+        local pitch = assert(session.pitch)
+        assert(pitch.width == 17 and pitch.height == 37)
+        local a = canopy.trace_frame_cell(0, 0)
+        local b = canopy.trace_frame_cell(1, 1)
+        assert(canopy.frame_cell(a).status == "stale")
+        assert(canopy.frame_cell(b).status == "pending")
+        canopy.prepare()
+        local cell = canopy.frame_cell(b)
+        assert(cell.status == "ready")
+        assert(cell.frame_id == assert(canopy.snapshot()).frame_id)
+        assert(cell.content == "blank" and cell.rule == nil)
+        assert(cell.mode == session.mode and cell.session.mode == session.mode)
+        assert(not cell.local_fallback and cell.gap == 0 and #cell.omissions == 0)
+        assert(cell.point.x == 1 and cell.point.y == 1 and #cell.neighbors == 8)
+    "#,
+    )?;
+    assert!(
+        app.eval_script("return canopy.trace_frame_cell(0, 4)")
+            .is_err()
+    );
+    assert!(
+        app.eval_script("return canopy.trace_frame_cell(-1, 0)")
+            .is_err()
+    );
+    Ok(())
+}

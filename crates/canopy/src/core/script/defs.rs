@@ -190,6 +190,7 @@ pub(super) fn register_framework_declarations(
     ));
     register_capture(registry);
     register_records(registry);
+    super::frames::declarations(registry);
 }
 
 /// Declare each record that a function of the `canopy` table takes or returns,

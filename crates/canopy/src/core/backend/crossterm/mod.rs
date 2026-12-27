@@ -27,7 +27,7 @@ use crate::{
     error,
     error::Result,
     geom::Size,
-    input::{Event, key, mouse::FrameFeatures},
+    input::{Event, key},
     layout::FrameMode,
     runtime::TurnInput,
 };
@@ -158,23 +158,16 @@ fn handle_render_error(
 
 /// Publish the geometry and rendering support as one session update. A
 /// resize or resume invalidates the previous output even on the same grid.
-fn apply_session(cnpy: &mut Canopy, backend: &mut CrosstermRender, session: &CrosstermControl) {
-    let probe = session.probe;
-    backend.native_frames = !session.options.force_glyphs && probe.native_frames();
-    let mode = if !backend.native_frames {
-        FrameMode::Glyphs
-    } else if session.precise() {
-        FrameMode::Precise
-    } else {
-        FrameMode::Gutters
-    };
-    cnpy.set_frame_features(FrameFeatures {
-        color: backend.color,
-        pitch: probe.pitch,
-    });
-    cnpy.set_frame_mode(mode);
-    cnpy.set_graphics(probe.capabilities);
-    cnpy.invalidate_output();
+fn apply_session(
+    cnpy: &mut Canopy,
+    backend: &mut CrosstermRender,
+    session: &CrosstermControl,
+) -> Result<()> {
+    let host = session.frame_session(backend.color);
+    cnpy.install_frame_session(host)?;
+    backend.native_frames = cnpy.frame_mode() != FrameMode::Glyphs;
+    backend.configure_graphics(host);
+    Ok(())
 }
 
 /// Run the terminal adapter until the application requests an exit.
@@ -186,15 +179,7 @@ fn apply_session(cnpy: &mut Canopy, backend: &mut CrosstermRender, session: &Cro
 /// Keyboard enhancement flags are enabled so escape codes are unambiguous.
 pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
     let session = TerminalSession::new(Box::new(CrosstermControl::new(options)))?;
-    let probed = session.backend.probe;
-    let kitty_transport = if probed.kitty_shared_memory {
-        output::KittyTransport::SharedMemory
-    } else if probed.kitty_local_temp_file {
-        output::KittyTransport::LocalTempFile
-    } else {
-        output::KittyTransport::Direct
-    };
-    let mut be = CrosstermRender::with_kitty_transport(kitty_transport);
+    let mut be = CrosstermRender::default();
 
     let rx = cnpy
         .event_rx
@@ -203,10 +188,9 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
 
     let size = session.backend.grid;
     cnpy.set_screen_size(Size::new(size.0.into(), size.1.into()))?;
-    apply_session(&mut cnpy, &mut be, &session.backend);
+    apply_session(&mut cnpy, &mut be, &session.backend)?;
     let mut events = EventSource::new(session, rx);
-    events.pitch = probed.pitch;
-    cnpy.set_kitty_local_transfer(kitty_transport != output::KittyTransport::Direct);
+    events.pitch = cnpy.frame_features().pitch;
     cnpy.set_motion_live(true);
     cnpy.attach_terminal();
     if options.desktop {
@@ -233,7 +217,7 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
             let control = &mut events.terminal.backend;
             translate_result(control.resize(grid))?;
             events.pitch = control.probe.pitch;
-            apply_session(&mut cnpy, &mut be, control);
+            apply_session(&mut cnpy, &mut be, control)?;
         }
         let (rest, exit) = intercept_interrupt(&mut events.terminal, &mut cnpy, work, options)?;
         work = rest;
@@ -261,6 +245,9 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
             return Ok(code);
         }
         if outcome.frame.is_some() || outcome.motion {
+            // The turn may have changed the painting preference. Keep the
+            // input decoder on its actual, independently negotiated unit.
+            be.native_frames = cnpy.frame_mode() != FrameMode::Glyphs;
             cnpy.emit_frame(&mut be).map_err(|error| {
                 drop(be.clear_graphics());
                 handle_render_error(error, &cnpy.core, &mut events.terminal, &mut io::stderr())

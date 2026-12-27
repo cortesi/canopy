@@ -173,6 +173,11 @@ pub(super) struct Scene {
 }
 
 impl Scene {
+    /// Identity bound to this render pass.
+    pub(super) fn node(&self) -> Option<NodeId> {
+        self.painter.node
+    }
+
     /// Does a wide write cross a pending edge?
     pub(super) fn intersects(&self, range: Range<usize>) -> bool {
         !self.cells.is_empty() && self.cells.range(range).next().is_some()
@@ -291,6 +296,17 @@ impl TermBuf {
             return;
         };
         let owner = info.owner;
+        if self
+            .observations
+            .as_ref()
+            .and_then(|o| o.sample.as_ref())
+            .is_some_and(|s| s.index == index)
+        {
+            let under = self.frame_content(at);
+            if let Some(sample) = self.observations.as_mut().and_then(|o| o.sample.as_mut()) {
+                sample.under = under;
+            }
+        }
         let pending = self.scene.cells.get(&index).filter(|p| p.writer.is_none());
         let levels = pending.map_or(&[][..], |p| p.levels.as_slice());
         if let Some(top) = levels.last()

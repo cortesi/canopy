@@ -19,6 +19,7 @@ use crate::{
     error::Result,
     geom::{Point, Rect, Size},
     icon::IconProvider,
+    input::{key, mouse},
     render::{Render, RenderBackend},
     runtime::NodeWakeHandle,
     style::{AttrSet, Color, MotionClocks, Paint, Style, StyleManager, effects::Effect},
@@ -308,6 +309,7 @@ impl Canopy {
             self.frame.render_limits,
         )?;
 
+        next.observe_frames(self.core.trace.pending(), self.core.frame_audit);
         let mut effect_stack: Vec<Effect> = Vec::new();
         let mut cursors = Vec::new();
         let mut traversal = RenderTraversal {
@@ -411,11 +413,37 @@ impl Canopy {
         Ok(())
     }
 
+    /// Resolve a center-cell press with the same modal, capture and track
+    /// precedence as mouse routing, without dispatching a synthetic input.
+    fn trace_hit(&self, point: Point) -> Result<Option<NodeId>> {
+        let hit = self.core.locate_node(self.core.root, point)?;
+        if self.core.modal_region().is_some()
+            && !hit.is_some_and(|node| self.core.modal_admits(node))
+        {
+            return Ok(None);
+        }
+        if let Some(holder) = self.core.mouse_capture
+            && self.core.validate_attached_node(holder).is_ok()
+            && self.core.modal_admits(holder)
+        {
+            return Ok(Some(holder));
+        }
+        let track = self.core.track_at(mouse::MouseEvent {
+            location: point.try_into()?,
+            action: mouse::Action::Down,
+            button: mouse::Button::Left,
+            modifiers: key::Empty,
+            offset: None,
+        })?;
+        Ok(track.map(|t| t.track.owner).or(hit))
+    }
+
     /// Prepare and publish pending state without writing to a backend.
     pub(super) fn prepare_frame(&mut self, force: bool) -> Result<()> {
         if self.driver.startup == Startup::Pending {
             self.run_startup_scripts()?;
         }
+        self.apply_frame_request()?;
         if !force
             && !self.core.changes.is_pending()
             && !self.script.host.has_on_start_hooks()
@@ -439,6 +467,11 @@ impl Canopy {
             self.core.update_layout(screen_size)?;
         }
         self.poll_resized(screen_size)?;
+        // Mount, resize and startup callbacks may have selected a different
+        // geometry after the first layout.
+        if self.apply_frame_request()? {
+            self.core.update_layout(screen_size)?;
+        }
         // After the last callback of the frame, so a theme that a mount, a
         // poll, or a hook sets colors this frame.
         if let Some(palette) = self.core.pending_theme.take() {
@@ -456,7 +489,7 @@ impl Canopy {
         let render_result =
             self.render_pass(screen_size, clocks, spare, icon_provider.as_deref_mut());
         self.icon_provider = icon_provider;
-        let (next, cursors) = render_result?;
+        let (mut next, cursors) = render_result?;
         let frame_id = FrameId(self.driver.publication.generation() + 1);
         let primary = cursors
             .first()
@@ -466,6 +499,11 @@ impl Canopy {
                 location: cursor.location,
                 role: cursor.role.clone(),
             });
+        let sample = if let Some(point) = self.core.trace.pending() {
+            next.finish_trace(frame_id, self.frame_session(), self.trace_hit(point)?)
+        } else {
+            None
+        };
         let snapshot = snapshot::capture(&self.core, frame_id, Arc::new(next), cursors)?;
         if let Some(old) = self.frame.snapshot.replace(Arc::new(snapshot))
             && let Ok(old) = Arc::try_unwrap(old)
@@ -475,6 +513,7 @@ impl Canopy {
         self.motion.primary(primary, clocks.now);
         self.core.changes = crate::ChangeSet::default();
         self.driver.publication.publish();
+        self.core.trace.publish(sample);
         Ok(())
     }
 

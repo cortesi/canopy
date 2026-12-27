@@ -54,8 +54,10 @@ pub(super) struct MouseState {
     clear_pixels: bool,
     /// Restore an originally selected pixel encoding last.
     reselect_pixels: bool,
-    /// Precise layout is safe only after confirmation.
-    pub(super) precise: bool,
+    /// Current decoder unit, including fixed pixels without confirmation.
+    pub(super) unit: Option<MouseUnit>,
+    /// Whether a fresh confirmation succeeded, absent if not attempted.
+    pub(super) confirmed: Option<bool>,
 }
 
 impl MouseState {
@@ -94,7 +96,8 @@ impl MouseState {
         probe: ProbeResult,
         timeout: Duration,
     ) -> io::Result<()> {
-        self.precise = false;
+        self.confirmed = None;
+        self.unit = None;
         let mut unit = MouseUnit::Cells;
         let change_sgr = matches!(self.initial.sgr, Some(1 | 2));
         let change_pixels = matches!(self.initial.pixels, Some(1 | 2));
@@ -107,9 +110,9 @@ impl MouseState {
             if change_pixels && probe.native_frames() {
                 self.encode(terminal, MouseUnit::Cells, true)?;
                 self.encode(terminal, MouseUnit::Pixels, true)?;
-                self.precise = reader.confirm_pixels(timeout)?;
+                self.confirmed = Some(reader.confirm_pixels(timeout)?);
             }
-            if self.precise {
+            if self.confirmed == Some(true) {
                 unit = MouseUnit::Pixels;
             } else {
                 if change_pixels {
@@ -121,11 +124,13 @@ impl MouseState {
             reader.enable(unit);
             terminal.enable_mouse_capture()?;
             self.legacy = true;
+            self.unit = Some(unit);
             return Ok(());
         }
         reader.enable(unit);
         terminal.tracking(true)?;
         self.tracking = true;
+        self.unit = Some(unit);
         Ok(())
     }
 
@@ -139,7 +144,8 @@ impl MouseState {
             terminal.disable_mouse_capture()?;
             self.legacy = false;
         }
-        self.precise = false;
+        self.confirmed = None;
+        self.unit = None;
         Ok(())
     }
 

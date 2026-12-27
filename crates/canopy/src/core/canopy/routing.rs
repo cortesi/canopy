@@ -886,6 +886,7 @@ impl Canopy {
     pub fn set_screen_size(&mut self, size: Size) -> Result<()> {
         self.frame.render_limits.cell_count(size)?;
         if self.frame.screen_size != Some(size) {
+            self.core.trace.resize();
             self.core.cancel_track_capture();
         }
         self.frame.screen_size = Some(size);

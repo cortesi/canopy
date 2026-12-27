@@ -22,7 +22,15 @@ use rustix_openpty::{openpty, rustix::termios::Winsize};
 use xterm::event::{Event, KeyCode, session::InputEvent};
 
 use super::{CrosstermControl, CrosstermRender, RunOptions, TerminalSession, apply_session};
-use crate::{CanopyBuilder, layout::FrameMode};
+use crate::{
+    Canopy, CanopyBuilder,
+    geom::Size,
+    layout::FrameMode,
+    runtime::{
+        FrameFallback, FrameMouse, FramePitchSource, FramePreference, FrameProbe, FrameSession,
+        ProbeSource, TurnInput,
+    },
+};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -42,6 +50,46 @@ fn next(session: &mut TerminalSession<CrosstermControl>) -> io::Result<InputEven
     block_on(session.next()).ok_or_else(|| io::Error::other("terminal closed"))?
 }
 
+/// Apply the measurements just as the terminal loop does and check that the
+/// selected geometry and the output policy agree.
+fn publish(
+    canopy: &mut Canopy,
+    renderer: &mut CrosstermRender,
+    host: &CrosstermControl,
+    mode: FrameMode,
+) -> Result<FrameSession, Box<dyn Error>> {
+    apply_session(canopy, renderer, host)?;
+    let frame = canopy.frame_session();
+    assert_eq!(frame.mode, mode);
+    assert_eq!(canopy.frame_mode(), mode);
+    assert_eq!(renderer.native_frames, mode != FrameMode::Glyphs);
+    assert_eq!(frame.pitch, host.probe.pitch);
+    assert!(!frame.headless);
+    assert!(!frame.color);
+    assert_eq!(frame.graphics_probe, ProbeSource::Unprobed);
+    assert!(!canopy.graphics().kitty_placeholders);
+    Ok(frame)
+}
+
+/// An override takes effect only once all commands in the turn have run.
+fn prefer(
+    canopy: &mut Canopy,
+    preference: FramePreference,
+) -> Result<FrameSession, Box<dyn Error>> {
+    let before = canopy.frame_session();
+    canopy.with_root_context(|ctx| {
+        ctx.set_frame_preference(preference)?;
+        assert_eq!(ctx.frame_session(), before);
+        assert!(ctx.set_frame_preview(FrameMode::Precise).is_err());
+        Ok(())
+    })?;
+    assert!(canopy.turn(TurnInput::Prepare)?.frame.is_some());
+    let frame = canopy.frame_session();
+    assert_eq!(frame.preference, preference);
+    assert_eq!(frame.mouse, before.mouse);
+    Ok(frame)
+}
+
 /// Child-side assertions. Each resume repeats discovery on the original
 /// input stream. A fresh reply is required even when pixels start enabled.
 fn child() -> TestResult {
@@ -51,18 +99,32 @@ fn child() -> TestResult {
     };
     let mut session = TerminalSession::new(Box::new(CrosstermControl::new(options)))?;
     let mut canopy = CanopyBuilder::new().build()?;
+    canopy.set_screen_size(Size::new(80, 24))?;
     let mut renderer = CrosstermRender::default();
-    let mut check = |host: &CrosstermControl, mode| {
-        apply_session(&mut canopy, &mut renderer, host);
-        assert_eq!(canopy.frame_mode(), mode);
-        assert_eq!(renderer.native_frames, mode != FrameMode::Glyphs);
-        assert_eq!(canopy.frame_features().pitch, host.probe.pitch);
-        assert!(!canopy.frame_features().color);
-        assert!(!canopy.graphics().kitty_placeholders);
-    };
-    assert!(session.backend.precise());
-    check(&session.backend, FrameMode::Precise);
-    assert_eq!(session.backend.probe.pitch, Some((9, 18)));
+    let active = publish(
+        &mut canopy,
+        &mut renderer,
+        &session.backend,
+        FrameMode::Precise,
+    )?;
+    assert_eq!(active.probe, FrameProbe::Activation);
+    assert_eq!(active.pitch, Some((9, 18)));
+    assert_eq!(active.pitch_source, FramePitchSource::Report);
+    assert_eq!(active.features, Some(itty_protocol::Features::ALL));
+    assert_eq!(active.mouse, FrameMouse::Pixels);
+    assert_eq!(active.pixel_confirmed, Some(true));
+    assert_eq!(active.mouse_probe, ProbeSource::Fresh);
+    canopy.with_root_context(|ctx| {
+        ctx.capture_mouse()?;
+        Ok(())
+    })?;
+    let requested = prefer(&mut canopy, FramePreference::Glyphs)?;
+    assert_eq!(requested.mode, FrameMode::Glyphs);
+    assert_eq!(requested.fallback, Some(FrameFallback::Requested));
+    canopy.with_root_context(|ctx| {
+        assert!(!ctx.has_mouse_capture());
+        Ok(())
+    })?;
     for expected in ['a', 'b'] {
         assert!(
             matches!(next(&mut session)?,InputEvent::Event(Event::Key(k)) if k.code==KeyCode::Char(expected))
@@ -71,8 +133,18 @@ fn child() -> TestResult {
     assert!(matches!(next(&mut session)?,InputEvent::Event(Event::Paste(text)) if text==BORDERS));
     assert!(matches!(next(&mut session)?,InputEvent::Pixels(m) if m.x==179 && m.y==36));
     session.backend.resize((80, 24))?;
-    assert_eq!(session.backend.probe.pitch, Some((18, 36)));
-    check(&session.backend, FrameMode::Precise);
+    let zoom = publish(
+        &mut canopy,
+        &mut renderer,
+        &session.backend,
+        FrameMode::Glyphs,
+    )?;
+    assert_eq!(zoom.pitch, Some((18, 36)));
+    assert_eq!(zoom.probe, FrameProbe::Resize);
+    assert_eq!(zoom.borders_probe, ProbeSource::Fresh);
+    assert_eq!(zoom.mouse_probe, ProbeSource::Retained);
+    assert_eq!(zoom.mouse, FrameMouse::Pixels);
+    assert_eq!(zoom.pixel_confirmed, Some(true));
     assert!(
         matches!(next(&mut session)?,InputEvent::Event(Event::Key(k)) if k.code==KeyCode::Char('k'))
     );
@@ -80,22 +152,58 @@ fn child() -> TestResult {
 
     // Failure to confirm requires an explicit return to cells.
     session.resume()?;
-    assert!(!session.backend.precise());
-    check(&session.backend, FrameMode::Gutters);
+    let resumed = publish(
+        &mut canopy,
+        &mut renderer,
+        &session.backend,
+        FrameMode::Glyphs,
+    )?;
+    assert_eq!(resumed.probe, FrameProbe::Resume);
+    assert_eq!(resumed.mouse_probe, ProbeSource::Fresh);
+    assert_eq!(resumed.pixels, Some(1));
+    assert_eq!(resumed.mouse, FrameMouse::Cells);
+    assert_eq!(resumed.pixel_confirmed, Some(false));
+    assert_eq!(
+        prefer(&mut canopy, FramePreference::Auto)?.mode,
+        FrameMode::Gutters
+    );
     assert!(
         matches!(next(&mut session)?,InputEvent::Event(Event::Mouse(m)) if m.column==3 && m.row==1)
     );
     // A host change can leave both the screen size and pitch unchanged.
+    prefer(&mut canopy, FramePreference::Glyphs)?;
     session.backend.resize((80, 24))?;
-    assert_eq!(session.backend.probe.pitch, Some((9, 18)));
-    check(&session.backend, FrameMode::Glyphs);
+    let changed = publish(
+        &mut canopy,
+        &mut renderer,
+        &session.backend,
+        FrameMode::Glyphs,
+    )?;
+    assert_eq!(changed.pitch, Some((9, 18)));
+    assert_eq!(changed.pixel_confirmed, None);
+    assert_eq!(changed.pixels, Some(1));
+    assert!(
+        changed
+            .features
+            .is_some_and(|features| !features.junction_style && features.overlay_gap)
+    );
+    let auto = prefer(&mut canopy, FramePreference::Auto)?;
+    assert_eq!(auto.mode, FrameMode::Glyphs);
+    assert_eq!(auto.fallback, Some(FrameFallback::MissingFeature));
     session.suspend()?;
 
     // The ioctl says 721 pixels over 80 columns. It can size images but
     // cannot substitute for an exact reply.
     session.resume()?;
     assert_eq!(session.backend.probe.pitch, None);
-    check(&session.backend, FrameMode::Glyphs);
+    let unknown = publish(
+        &mut canopy,
+        &mut renderer,
+        &session.backend,
+        FrameMode::Glyphs,
+    )?;
+    assert_eq!(unknown.pitch_source, FramePitchSource::Unavailable);
+    assert_eq!(unknown.fallback, Some(FrameFallback::UnusablePitch));
     assert_eq!(
         session.backend.probe.capabilities.cell_pixels,
         Some((9, 18))
@@ -112,7 +220,9 @@ fn check_deadlines(mut session: TerminalSession<CrosstermControl>) -> TestResult
     // cannot activate borders, and a following key must still arrive once.
     session.backend.options.probe_timeout = RunOptions::default().probe_timeout;
     session.resume()?;
-    assert!(!session.backend.probe.rules);
+    let incomplete = session.backend.frame_session(false);
+    assert_eq!(incomplete.features, None);
+    assert_eq!(incomplete.fallback, Some(FrameFallback::IncompleteProbe));
     assert!(
         matches!(next(&mut session)?,InputEvent::Event(Event::Key(k)) if k.code==KeyCode::Char('z'))
     );
@@ -125,7 +235,11 @@ fn check_deadlines(mut session: TerminalSession<CrosstermControl>) -> TestResult
 
     session.backend.options.force_glyphs = true;
     session.resume()?;
-    assert!(!session.backend.probe.rules);
+    let forced = session.backend.frame_session(false);
+    assert_eq!(forced.borders_probe, ProbeSource::Unprobed);
+    assert_eq!(forced.mouse_probe, ProbeSource::Unprobed);
+    assert_eq!(forced.mouse, FrameMouse::Cells);
+    assert_eq!(forced.fallback, Some(FrameFallback::Startup));
     session.suspend()?;
     Ok(())
 }
@@ -269,7 +383,8 @@ fn discovery_and_rollback_in_a_pty() -> TestResult {
     );
     write!(peer.terminal, "\x1b[<0;4;2M")?;
     assert_eq!(peer.through("\x1b[c")?, format!("{STOP}{RESIZE}"));
-    write!(peer.terminal, "{PITCH}{}{DA1}", itty_protocol::BASE_REPLY)?;
+    let missing_style = BORDERS.replace(",junction-style", "");
+    write!(peer.terminal, "{PITCH}{missing_style}{DA1}")?;
     assert_eq!(
         peer.through(START)?,
         format!("\x1b[?1016l\x1b[?1006h{START}")

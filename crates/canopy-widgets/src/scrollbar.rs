@@ -15,7 +15,7 @@ use canopy::{
     geom::{Point, PointI32, Rect, RectI32, Size},
     input::mouse::{self, ScrollTrack},
     layout::{FrameLayout, ScrollAxis, ScrollMark, ScrollOp, View},
-    render::{EdgeRole, EdgeStroke, Outline, Pattern, Render, Side},
+    render::{Arms, EdgeRole, EdgeStroke, Outline, Pattern, Render, Side},
 };
 
 use crate::{FrameSpec, Track};
@@ -499,6 +499,14 @@ impl Scrollbar {
         }
     }
 
+    /// Direction of a text-mode track for frame inspection.
+    fn glyph_arms(&self) -> Arms {
+        match self.axis {
+            ScrollAxis::Horizontal => Arms::LEFT_RIGHT,
+            ScrollAxis::Vertical => Arms::UP_DOWN,
+        }
+    }
+
     /// Paint this axis of the frame, preserving the legacy glyph path.
     pub(crate) fn paint_tracks(
         &mut self,
@@ -522,6 +530,7 @@ impl Scrollbar {
                     && let Some(glyph) = rule.glyph
                 {
                     render.fill(&rule.style, p.local, glyph)?;
+                    render.frame_glyphs(p.local, self.glyph_arms(), EdgeRole::Track);
                 }
             }
         }
@@ -626,6 +635,8 @@ impl Scrollbar {
             if let Some((style, glyph)) = self.track {
                 render.fill(style, before, glyph)?;
                 render.fill(style, after, glyph)?;
+                render.frame_glyphs(before, self.glyph_arms(), EdgeRole::Track);
+                render.frame_glyphs(after, self.glyph_arms(), EdgeRole::Track);
             }
             let held = matches!(
                 self.drag,
@@ -637,6 +648,12 @@ impl Scrollbar {
             };
             render.fill(style, thumb, self.thumb.1)?;
             self.render_marks(render, ctx, target, &view, track, thumb)?;
+            let role = if held {
+                EdgeRole::HeldThumb
+            } else {
+                EdgeRole::Thumb
+            };
+            render.frame_glyphs(thumb, self.glyph_arms(), role);
         }
         Ok(())
     }
@@ -666,6 +683,7 @@ impl Scrollbar {
                 render.fill(mark.style, cell, self.thumb.1)?;
             } else {
                 render.fill(mark.style, cell, mark.glyph)?;
+                render.frame_glyphs(cell, self.glyph_arms(), EdgeRole::Mark);
             }
             Ok(())
         })

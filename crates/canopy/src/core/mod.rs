@@ -16,6 +16,9 @@ pub mod event;
 pub mod fixture;
 /// Adaptive cell and edge frame geometry.
 pub mod frame;
+pub mod frame_session;
+/// Per-cell frame diagnostics.
+pub mod frame_trace;
 /// Image icon descriptors and provider trait.
 pub mod icon;
 /// Node data and arena structures.

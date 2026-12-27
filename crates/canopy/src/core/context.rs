@@ -3,11 +3,13 @@ use std::{
     iter,
     ops::{Deref, DerefMut},
     result::Result as StdResult,
+    sync::{Arc, mpsc::Receiver},
     time::Instant,
 };
 
 use super::{
     commands,
+    frame_session::{FramePreference, FrameRequest, FrameSession},
     help::{AvailableBinding, BindingSnapshot},
     id::{NodeId, TypedId, WidgetStamp},
     style::effects::Effect,
@@ -31,7 +33,9 @@ use crate::{
     layout::{FrameMode, Layout, LayoutOverride},
     path::{Path, PathFilter},
     render::{Glyphs, GraphicsCapabilities},
-    runtime::{NodeWakeHandle, NoticeId, NoticeLog, NoticePost, PollLifetime},
+    runtime::{
+        FrameCell, NodeWakeHandle, NoticeId, NoticeLog, NoticePost, PollLifetime, wake_channel,
+    },
     status::StatusItem,
     style::themes::Palette,
     tree::NodeIdentity,
@@ -188,6 +192,13 @@ impl dyn ViewContext + '_ {
     /// custom glyphs can request a local fallback through its layout.
     pub fn frame_mode(&self) -> FrameMode {
         self.core().frame_mode
+    }
+
+    /// Return the active frame policy and the latest host measurements.
+    /// A request made during this turn takes effect before the next paint.
+    pub fn frame_session(&self) -> FrameSession {
+        let core = self.core();
+        core.frame_policy.session(core)
     }
 
     /// Color policy and exact cell pitch of the active host.
@@ -777,6 +788,36 @@ impl dyn Context + '_ {
         self.reborrow_mut().core
     }
 
+    /// Request glyphs or restore automatic selection on a live terminal.
+    /// The last request in a turn wins. Automatic selection always respects
+    /// startup flags and the latest probe. For a preview use
+    /// [`Self::set_frame_preview`] instead.
+    pub fn set_frame_preference(&mut self, preference: FramePreference) -> Result<()> {
+        let core = self.core_mut();
+        if core.frame_policy.host.is_none() {
+            return Err(Error::Invalid(
+                "frame preferences require a live terminal".into(),
+            ));
+        }
+        core.frame_policy.pending =
+            (preference != core.frame_policy.preference).then_some(FrameRequest::Live(preference));
+        Ok(())
+    }
+
+    /// Simulate a frame mode for the next paint. A live terminal rejects
+    /// previews because they could enable unsupported operations.
+    pub fn set_frame_preview(&mut self, mode: FrameMode) -> Result<()> {
+        let core = self.core_mut();
+        if core.frame_policy.host.is_some() {
+            return Err(Error::Invalid(
+                "frame previews require a headless host".into(),
+            ));
+        }
+        core.frame_policy.pending =
+            (mode != core.frame_mode).then_some(FrameRequest::Preview(mode));
+        Ok(())
+    }
+
     /// Assign a unique identity within a containing subtree scope.
     pub fn set_identity(
         &mut self,
@@ -1239,6 +1280,20 @@ impl dyn Context + '_ {
     /// Attachment handles require this node to be attached when acquired.
     pub fn wake_handle(&self, lifetime: PollLifetime) -> Result<NodeWakeHandle> {
         self.core().wake_handle(self.node_id(), lifetime)
+    }
+
+    /// Request one cell in screen coordinates. A successful publication
+    /// sends a detached copy before waking this widget to poll it. The
+    /// receiver disconnects if another request replaces this one.
+    pub fn watch_frame_cell(&mut self, point: Point) -> Result<Receiver<Arc<FrameCell>>> {
+        let wake = self.wake_handle(PollLifetime::Node)?;
+        let (sender, receiver) = wake_channel(wake, 1);
+        let core = self.core_mut();
+        let screen = core.nodes[core.root].view.outer;
+        core.trace
+            .request(point, Size::new(screen.w, screen.h), Some(sender))?;
+        core.invalidate(crate::Invalidation::Paint);
+        Ok(receiver)
     }
 
     /// Poll this widget once, soon, without waiting for its poll interval.

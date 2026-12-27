@@ -1,15 +1,26 @@
 mod logs;
+mod readout;
 
 use canopy::{
-    Context, NodeId, Register, Setup, ViewContext, Widget, error::Result, layout::Layout,
-    render::Render,
+    Context, NodeId, Register, Setup, TypedId, ViewContext, Widget, derive_commands, error::Result,
+    geom::Point, layout::Layout, render::Render,
 };
 use logs::Logs;
+use readout::Readout;
 
 use crate::frame;
 
 /// Default inspector bindings exposed through `inspector.default_bindings()`.
 const DEFAULT_BINDINGS: &str = r#"
+canopy.keymap({
+    path = "inspector",
+    { key = "i", description = "Cycle frame details", action = command.inspector.details() },
+    { key = "t", description = "Trace this cell", action = command.inspector.step(0, 0) },
+    { key = "Left", description = "Trace previous column", action = command.inspector.step(-1, 0) },
+    { key = "Right", description = "Trace next column", action = command.inspector.step(1, 0) },
+    { key = "shift-Up", description = "Trace previous row", action = command.inspector.step(0, -1) },
+    { key = "shift-Down", description = "Trace next row", action = command.inspector.step(0, 1) },
+})
 canopy.keymap({
     path = "logs",
     { key = "C", description = "Clear the log", action = command.logs.clear() },
@@ -34,21 +45,43 @@ canopy.keymap({
 /// Inspector overlay widget.
 ///
 /// Keeps the latest 1,000 log entries, truncating each to 4,096 UTF-8 bytes.
-pub struct Inspector;
+pub struct Inspector {
+    /// The frozen trace above the live log.
+    readout: TypedId<Readout>,
+}
 
+#[derive_commands]
 impl Inspector {
-    /// Construct a new inspector.
-    fn new() -> Self {
-        Self
+    /// Capture a physical cell on the next successful paint.
+    #[command]
+    pub fn inspect(&self, ctx: &mut dyn Context, x: u32, y: u32) -> Result<()> {
+        ctx.with_widget_mut(self.readout, |panel: &mut Readout, ctx| {
+            panel.trace(ctx, Point::new(x, y))
+        })
+    }
+
+    /// Move the physical cell selection, stopping at the screen edges.
+    #[command]
+    pub fn step(&self, ctx: &mut dyn Context, dx: i32, dy: i32) -> Result<()> {
+        ctx.with_widget_mut(self.readout, |panel: &mut Readout, ctx| {
+            panel.step(ctx, dx, dy)
+        })
+    }
+
+    /// Switch between the compact readout, probe details and logs.
+    #[command]
+    pub fn details(&self, ctx: &mut dyn Context) -> Result<()> {
+        ctx.update(self.readout, |panel: &mut Readout| panel.cycle())
     }
 
     /// Build the inspector subtree and return its node id.
     pub(crate) fn install(context: &mut dyn Context) -> Result<NodeId> {
         let logs_id = context.create_detached(Logs::new())?;
         let frame_id = context.create_detached(frame::Frame::new())?;
-        context.set_children(frame_id, vec![logs_id.into()])?;
+        let readout = context.create_detached(Readout::default())?;
+        context.set_children(frame_id, vec![readout.into(), logs_id.into()])?;
 
-        let inspector_id = context.create_detached(Self::new())?;
+        let inspector_id = context.create_detached(Self { readout })?;
         context.set_children(inspector_id, vec![frame_id.into()])?;
 
         Ok(inspector_id.into())
@@ -68,6 +101,7 @@ impl Widget for Inspector {
 
 impl Register for Inspector {
     fn register(setup: &mut Setup) -> Result<()> {
+        setup.add_commands::<Self>()?;
         setup.register_default_bindings("inspector", DEFAULT_BINDINGS)?;
         Logs::register(setup)?;
         Ok(())

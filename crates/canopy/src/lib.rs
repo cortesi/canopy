@@ -89,6 +89,11 @@ pub mod tree {
 pub mod runtime {
     pub use crate::core::{
         canopy::{FrameId, TurnError, TurnInput, TurnOutcome},
+        frame_session::{
+            FrameFallback, FrameMouse, FramePitchSource, FramePreference, FrameProbe, FrameSession,
+            ProbeSource,
+        },
+        frame_trace::{FrameCaption, FrameCell, FrameCellTrace, FrameContent, FrameNeighbor},
         notice::{
             Failure, Notice, NoticeId, NoticeLevel, NoticeLog, NoticePost, NoticeSource,
             TOAST_LIMIT,
@@ -104,6 +109,8 @@ pub mod runtime {
 /// Rendering: the widget renderer, frame buffers, backends, cursors, and
 /// motion.
 pub mod render {
+    pub use itty_protocol::{Arms, Direction, Pitch, Quadrant, SnappedBand};
+
     pub use crate::core::{
         canopy::MotionSettings,
         cursor,

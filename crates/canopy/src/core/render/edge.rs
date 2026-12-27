@@ -3,11 +3,15 @@
 
 use std::ops::Range;
 
+use itty_protocol::Arms;
+
 use super::Render;
 use crate::{
+    NodeId,
     core::termbuf::MotionStyle,
     error::Result,
     geom::{Point, Rect},
+    layout::FrameMode,
     style::{AttrSet, Color, Paint},
 };
 
@@ -38,7 +42,7 @@ pub enum Pattern {
 }
 
 /// The role of a stroke on a frame or a scroll track.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, crate::ScriptEnum)]
 pub enum EdgeRole {
     /// Ordinary side of a box.
     Frame,
@@ -113,6 +117,64 @@ impl Side {
 }
 
 impl Render<'_> {
+    /// Mark the local frame choice before painting a panel. The trace
+    /// keeps the uncovered content separately from the published cell.
+    pub fn frame_panel(&mut self, bounds: Rect, mode: FrameMode) {
+        if self.buf.observations().is_some()
+            && let Some(visible) = bounds.intersect(self.clip)
+        {
+            self.buf
+                .observe_panel(visible.translate(self.origin.x, self.origin.y), mode);
+        }
+    }
+
+    /// Associate a pane with its native outline for ownership diagnostics.
+    pub fn frame_target(&mut self, outline: Outline, target: NodeId) {
+        if self.buf.observations().is_some()
+            && let Some(visible) = outline.rect.intersect(self.clip)
+        {
+            self.buf.observe_target(
+                outline.slot,
+                visible.translate(self.origin.x, self.origin.y),
+                target,
+            );
+        }
+    }
+
+    /// Identify a painted glyph strip with its directions. This keeps box
+    /// drawing separate from ordinary text.
+    pub fn frame_glyphs(&mut self, rect: Rect, arms: Arms, role: EdgeRole) {
+        if self.buf.observations().is_some()
+            && let Some(visible) = rect.intersect(self.clip)
+        {
+            self.buf
+                .observe_glyphs(visible.translate(self.origin.x, self.origin.y), arms, role);
+        }
+    }
+
+    /// Record a fitted title and the tab that interrupts its rule, if any.
+    pub fn frame_caption(
+        &mut self,
+        text: Rect,
+        tab: Option<Rect>,
+        requested: &str,
+        effective: &str,
+    ) {
+        if self.buf.observations().is_none() {
+            return;
+        }
+        let clip = |r: Rect| {
+            r.intersect(self.clip)
+                .map(|v| v.translate(self.origin.x, self.origin.y))
+        };
+        self.buf.observe_caption(
+            clip(text).unwrap_or_default(),
+            tab.and_then(clip),
+            requested,
+            effective,
+        );
+    }
+
     /// Start a frame in dedicated cells. Radii run clockwise from top left.
     /// Radii and inner clearance use 1/256 of a column on both axes. Indicate
     /// which of the left and right edges share a divider column with a peer.
@@ -185,6 +247,15 @@ impl Render<'_> {
     /// Declare the stroke over an interval of columns (top or bottom) or
     /// rows (left or right). Clip in the original frame's coordinates.
     pub fn edge(&mut self, outline: Outline, side: Side, span: Range<u32>, stroke: EdgeStroke<'_>) {
+        self.buf.observe_clip(side, |screen| {
+            let p = screen.translate(-self.origin.x, -self.origin.y);
+            !self.clip.contains_point(p)
+                && p.translate(self.origin.x, self.origin.y) == screen
+                && side
+                    .cells(outline.rect, Rect::new(p.x, p.y, 1, 1), span.clone())
+                    .next()
+                    .is_some()
+        });
         let fg = self.resolve_style(stroke.style).fg;
         let moves = self.paint_moves(&fg);
         for point in side.cells(outline.rect, self.clip, span) {

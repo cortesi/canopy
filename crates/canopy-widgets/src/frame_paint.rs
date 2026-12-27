@@ -6,7 +6,7 @@ use canopy::{
     error::Result,
     geom::{Line, Rect},
     layout::{FrameLayout, FrameMode},
-    render::{EdgeRole, EdgeStroke, Outline, Render, Side},
+    render::{Arms, EdgeRole, EdgeStroke, Outline, Render, Side},
     runtime::{FrameInfo, WidgetSemantics},
     text,
 };
@@ -97,6 +97,7 @@ impl<'a> BoxPaint<'a> {
     /// Declare all pane perimeters before any body paint. This leaves
     /// lower text and images intact until each visible rule is known.
     pub(crate) fn sample(&self, render: &mut Render) -> Option<Outline> {
+        render.frame_panel(self.layout.outer, self.layout.mode);
         if self.layout.mode == FrameMode::Glyphs || self.layout.outer.is_empty() {
             return None;
         }
@@ -231,7 +232,9 @@ impl<'a> BoxPaint<'a> {
         let right_side = sides.right.as_ref().filter(|_| layout.right);
         for (side, at) in [(left, x), (right_side, right)] {
             if let Some(style) = side {
-                render.fill(style, Rect::new(at, y, 1, outer.h), glyphs.vertical)?;
+                let strip = Rect::new(at, y, 1, outer.h);
+                render.fill(style, strip, glyphs.vertical)?;
+                render.frame_glyphs(strip, Arms::UP_DOWN, EdgeRole::Frame);
             }
         }
         for (side, row, first, last) in [
@@ -249,12 +252,34 @@ impl<'a> BoxPaint<'a> {
             ),
         ] {
             let Some(style) = side else { continue };
-            render.fill(style, Rect::new(x, row, outer.w, 1), glyphs.horizontal)?;
+            let strip = Rect::new(x, row, outer.w, 1);
+            render.fill(style, strip, glyphs.horizontal)?;
+            render.frame_glyphs(strip, Arms::LEFT_RIGHT, EdgeRole::Frame);
             if left.is_some() {
-                render.fill(style, Rect::new(x, row, 1, 1), first)?;
+                let corner = Rect::new(x, row, 1, 1);
+                render.fill(style, corner, first)?;
+                render.frame_glyphs(
+                    corner,
+                    if row == y {
+                        Arms::RIGHT_DOWN
+                    } else {
+                        Arms::RIGHT_UP
+                    },
+                    EdgeRole::Frame,
+                );
             }
             if right_side.is_some() {
-                render.fill(style, Rect::new(right, row, 1, 1), last)?;
+                let corner = Rect::new(right, row, 1, 1);
+                render.fill(style, corner, last)?;
+                render.frame_glyphs(
+                    corner,
+                    if row == y {
+                        Arms::LEFT_DOWN
+                    } else {
+                        Arms::LEFT_UP
+                    },
+                    EdgeRole::Frame,
+                );
             }
         }
         Ok(())
@@ -272,6 +297,8 @@ impl<'a> BoxPaint<'a> {
         let x = rect.tl.x.saturating_add(rim);
         let y = rect.tl.y;
         let pad = u32::from(glyphs);
+        let inline = glyphs && self.layout.top && y == self.layout.outer.tl.y;
+        let placement = if inline { "inline" } else { "separate" };
         if let Some(end) = &band.end {
             let room = width.saturating_sub(2 * pad);
             let full = end.text.as_str();
@@ -293,6 +320,8 @@ impl<'a> BoxPaint<'a> {
                         render.text(&end.style, Line::new(x + start - 1, y, 1), " ")?;
                         render.text(&end.style, Line::new(x + start + used, y, 1), " ")?;
                     }
+                    let tab = inline.then(|| Rect::new(x + start - 1, y, used + 2, 1));
+                    render.frame_caption(line.rect(), tab, placement, placement);
                     width = start.saturating_sub(1 + pad);
                 }
             }
@@ -314,10 +343,13 @@ impl<'a> BoxPaint<'a> {
                 &start.style,
                 Line::new(x, y, used + 2),
                 &format!(" {text} "),
-            )
+            )?;
         } else {
-            render.text(&start.style, Line::new(x, y, used), &text)
+            render.text(&start.style, Line::new(x, y, used), &text)?;
         }
+        let tab = inline.then(|| Rect::new(x, y, used + 2, 1));
+        render.frame_caption(Rect::new(x + pad, y, used, 1), tab, placement, placement);
+        Ok(())
     }
 }
 
