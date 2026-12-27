@@ -12,8 +12,8 @@ use canopy::{
     geom::{Point, PointI32, Rect, Size},
     input::{Event, ModalOptions, key, mouse},
     layout::{
-        CanvasContext, Direction, Edges, Layout, LayoutOverride, MeasureConstraints, Measurement,
-        ScrollAxis, ScrollMark, ScrollOp,
+        CanvasContext, Direction, Edges, FrameMode, Layout, LayoutOverride, MeasureConstraints,
+        Measurement, ScrollAxis, ScrollMark, ScrollOp,
     },
     style::Color,
     testing::harness::Harness,
@@ -21,7 +21,8 @@ use canopy::{
 };
 
 use crate::{
-    BoxGlyphs, Columns, Container, Editor, Frame, List, Scroll, Selectable, TableView, Tabs, Text,
+    BoxGlyphs, Columns, Container, Editor, Frame, FrameSpec, List, Scroll, Selectable, TableView,
+    Tabs, Text, Track,
     editor::EditorConfig,
     scrollbar::{ScrollTarget, ScrollbarGlyphs, scroll_target},
     table::{TableColumn, TableData, TableLayoutOptions, TableRow, prepare},
@@ -1334,7 +1335,7 @@ fn focus_column_skips_a_pane_that_refuses_focus() -> Result<()> {
 }
 
 #[test]
-fn a_resize_during_a_drag_ends_it_at_the_next_event() -> Result<()> {
+fn a_resize_during_a_drag_releases_capture_before_the_next_paint() -> Result<()> {
     let (mut harness, nodes) = scene(20, 10, |c| framed_surface(c, Size::new(1, 64)))?;
     let (frame, body) = (nodes[0], nodes[1]);
     harness.mouse(pointer(mouse::Action::Down, 19, 8))?;
@@ -1342,11 +1343,12 @@ fn a_resize_during_a_drag_ends_it_at_the_next_event() -> Result<()> {
 
     // A shorter window changes the track the drag started on.
     harness.canopy.set_screen_size(Size::new(20, 6))?;
-    harness.render()?;
     assert!(
-        captured(&mut harness, frame)?,
-        "rendering cannot release capture"
+        !captured(&mut harness, frame)?,
+        "a resize retires the old hit geometry before a new paint"
     );
+    harness.render()?;
+    assert!(!captured(&mut harness, frame)?);
     let offset = scroll(&harness, body);
     harness.mouse(pointer(mouse::Action::Drag, 19, 1))?;
     assert!(!captured(&mut harness, frame)?);
@@ -1369,5 +1371,159 @@ fn a_sidebar_inside_a_pane_leaves_its_divider_plain() -> Result<()> {
         Ok(Vec::new())
     })?;
     assert_eq!(column_text(&harness, 10, 6), "││││││");
+    Ok(())
+}
+
+/// The two columns adjacent to an edge receive ordinary center clicks.
+/// Their shared boundary, measured on either side, belongs to the left pane.
+#[test]
+fn adaptive_divider_drag_uses_the_left_pane_even_when_the_right_is_marked() -> Result<()> {
+    let (mut harness, nodes) = scene(40, 10, |c| {
+        let root = c.node_id();
+        let row = c.add_child(
+            root,
+            Columns::new().with_frame(BoxGlyphs::SINGLE, BoxGlyphs::SINGLE_THICK),
+        )?;
+        let left = surface(c, row.into(), Size::new(10, 50))?;
+        let right = c.add_child(row, Focusable)?;
+        let right_body = surface(c, right.into(), Size::new(10, 50))?;
+        c.set_focus(right)?;
+        Ok(vec![row.into(), left, right_body])
+    })?;
+    let (row, left, right) = (nodes[0], nodes[1], nodes[2]);
+    harness.canopy.set_frame_mode(FrameMode::Precise);
+    harness.render()?;
+    let tracks = harness.canopy.scroll_tracks()?;
+    assert_eq!(tracks.len(), 2);
+    assert_eq!(
+        (tracks[0].target, tracks[0].edge, tracks[0].len),
+        (left, 20, 10)
+    );
+    let at = |action, pixel: i32, y| mouse::MouseEvent {
+        offset: Some(mouse::CellOffset {
+            x: pixel.rem_euclid(9) as u16,
+            y: 8,
+            width: 9,
+            height: 18,
+        }),
+        ..pointer(action, pixel.div_euclid(9), y)
+    };
+    for pixel in [175, 184] {
+        harness.mouse(at(mouse::Action::Down, pixel, 6))?;
+        assert!(!captured(&mut harness, row)?);
+        assert_eq!(scroll(&harness, left), Point::ZERO);
+        harness.mouse(at(mouse::Action::Up, pixel, 6))?;
+    }
+    for pixel in [179, 180] {
+        harness.mouse(at(mouse::Action::Down, pixel, 0))?;
+        assert!(captured(&mut harness, row)?);
+        assert!(
+            harness
+                .buf()
+                .borders()
+                .iter()
+                .any(|run| run.stroke.priority == 14 && run.stroke.width == 64)
+        );
+        harness.mouse(at(mouse::Action::Drag, 350, 12))?;
+        assert_eq!(scroll(&harness, left).y, 40);
+        assert_eq!(scroll(&harness, right), Point::ZERO);
+        harness.mouse(at(mouse::Action::Drag, 10, 0))?;
+        assert_eq!(scroll(&harness, left), Point::ZERO);
+        harness.mouse(at(mouse::Action::Up, pixel, 0))?;
+        assert!(!captured(&mut harness, row)?);
+    }
+    harness.canopy.set_frame_mode(FrameMode::Gutters);
+    harness.render()?;
+    let tracks = harness.canopy.scroll_tracks()?;
+    assert_eq!(tracks[0].gutter, Some(Rect::new(19, 0, 1, 10)));
+    harness.mouse(pointer(mouse::Action::ScrollDown, 19, 6))?;
+    assert_eq!(scroll(&harness, left).y, 3);
+    assert_eq!(scroll(&harness, right), Point::ZERO);
+    Ok(())
+}
+
+#[test]
+fn adaptive_marks_keep_the_thumb_width_and_leave_rounded_halves_alone() -> Result<()> {
+    let (mut harness, nodes) = scene(20, 10, |c| {
+        let root = c.node_id();
+        let frame = c.add_child(root, Frame::new())?;
+        let mark = |start, style| ScrollMark {
+            start,
+            end: start + 1,
+            style,
+            glyph: '─',
+        };
+        let body = c.add_child(
+            frame,
+            MarkedSurface {
+                canvas: Size::new(1, 100),
+                marks: vec![mark(0, "first"), mark(1, "last"), mark(99, "last")],
+            },
+        )?;
+        c.set_layout_override(body, LayoutOverride::fill())?;
+        Ok(vec![frame.into(), body.into()])
+    })?;
+    harness
+        .canopy
+        .style_mut()
+        .rules()
+        .fg("first", Color::Red)
+        .fg("last", Color::Blue)
+        .apply();
+    harness.canopy.set_frame_mode(FrameMode::Precise);
+    harness.render()?;
+    let track = harness.canopy.scroll_tracks()?[0];
+    assert_eq!((track.exposed_start, track.exposed_end), (1, 19));
+    let borders = harness.buf().borders();
+    let thumb = borders.iter().find(|r| r.stroke.priority == 13).unwrap();
+    let mark = borders.iter().find(|r| r.stroke.priority == 12).unwrap();
+    assert_eq!((thumb.y, thumb.mask, thumb.stroke.width), (0, 1 << 3, 64));
+    assert_eq!((mark.y, mark.mask, mark.stroke.width), (9, 1 << 2, 40));
+    assert_eq!(thumb.stroke.color, mark.stroke.color);
+    let corners = |h: &Harness| {
+        h.buf()
+            .borders()
+            .into_iter()
+            .filter(|r| r.joints != 0 && r.stroke.priority < 12)
+            .map(|r| (r.x, r.y, r.joints, r.radius, r.outside))
+            .collect::<Vec<_>>()
+    };
+    let first = corners(&harness);
+    assert_eq!(first.len(), 4);
+    harness.canopy.with_root_context(|c| {
+        c.scroll_node(nodes[1], ScrollOp::To(Point { x: 0, y: 90 }))
+            .map(drop)
+    })?;
+    harness.render()?;
+    assert_eq!(first, corners(&harness));
+    let mut features = harness.canopy.frame_features();
+    features.radius = false;
+    harness.canopy.set_frame_features(features);
+    harness.render()?;
+    let track = harness.canopy.scroll_tracks()?[0];
+    assert_eq!((track.exposed_start, track.exposed_end), (2, 18));
+    Ok(())
+}
+
+#[test]
+fn adaptive_thumb_only_ignores_a_press_on_the_bare_rule() -> Result<()> {
+    let (mut harness, nodes) = scene(20, 10, |c| {
+        let mut spec = FrameSpec::outline("frame");
+        spec.vertical = Track::Thumb;
+        let frame = c.add_child(c.node_id(), Frame::from_spec(spec)?)?;
+        let body = surface(c, frame.into(), Size::new(10, 100))?;
+        Ok(vec![frame.into(), body])
+    })?;
+    for mode in [FrameMode::Glyphs, FrameMode::Gutters] {
+        harness.canopy.set_frame_mode(mode);
+        harness.render()?;
+        harness.mouse(pointer(mouse::Action::Down, 19, 7))?;
+        assert!(!captured(&mut harness, nodes[0])?);
+        assert_eq!(scroll(&harness, nodes[1]), Point::ZERO);
+        let y = i32::try_from(harness.canopy.scroll_tracks()?[0].thumb_start).unwrap();
+        harness.mouse(pointer(mouse::Action::Down, 19, y))?;
+        assert!(captured(&mut harness, nodes[0])?);
+        harness.mouse(pointer(mouse::Action::Up, 19, y))?;
+    }
     Ok(())
 }
