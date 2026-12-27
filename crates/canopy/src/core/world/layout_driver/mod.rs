@@ -23,6 +23,12 @@ mod anchor;
 impl Core {
     /// Run layout computation and synchronize views.
     pub fn update_layout(&mut self, screen_size: Size) -> Result<()> {
+        self.layout_views(screen_size, true)
+    }
+
+    /// A pointer needs up-to-date geometry before dispatch. Leave pending
+    /// reveals for frame preparation so a wheel or drag can supersede them.
+    pub(crate) fn layout_views(&mut self, screen_size: Size, apply_reveals: bool) -> Result<()> {
         refresh_layouts(self)?;
         let root = self.root;
         let anchored_scrolls = self.anchored_scrolls();
@@ -62,7 +68,7 @@ impl Core {
         // the settled geometry, including the reveal of a recovered focus, and
         // the views they move are published again.
         self.ensure_focus_valid()?;
-        if self.apply_reveals()? {
+        if apply_reveals && self.apply_reveals()? {
             LayoutPass::new(self).update_views(root, screen_view)?;
         }
         self.layout_unobserved = true;

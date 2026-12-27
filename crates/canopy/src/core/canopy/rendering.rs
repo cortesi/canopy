@@ -381,7 +381,7 @@ impl Canopy {
 
     /// Bring geometry up to date without painting, so the input routed next
     /// hit-tests the current tree.
-    pub(super) fn settle_layout(&mut self) -> Result<()> {
+    pub(super) fn settle_layout(&mut self, apply_reveals: bool) -> Result<()> {
         let Some(screen_size) = self.frame.screen_size else {
             return Ok(());
         };
@@ -389,7 +389,7 @@ impl Canopy {
             return Ok(());
         }
         self.mount_pending()?;
-        self.core.update_layout(screen_size)
+        self.core.layout_views(screen_size, apply_reveals)
     }
 
     /// Poll the observers of the nodes that layout resized since the last

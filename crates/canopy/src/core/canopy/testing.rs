@@ -96,7 +96,7 @@ impl Canopy {
     /// before it paints. Benchmarks use this to time layout alone.
     pub fn layout_for_testing(&mut self) -> Result<()> {
         self.core.invalidate(crate::Invalidation::Layout);
-        self.settle_layout()
+        self.settle_layout(true)
     }
 
     /// Take the driver's event notifications so a test can step only when work

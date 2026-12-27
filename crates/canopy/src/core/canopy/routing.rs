@@ -675,7 +675,7 @@ impl Canopy {
         }
         // Native changes and script calls can move a divider even before
         // the first mouse event in a batch. Settle here for every source.
-        self.settle_layout()?;
+        self.settle_layout(false)?;
         let under = self.node_at(m.location)?;
         self.leave(under, m.location)?;
         let changed = {
