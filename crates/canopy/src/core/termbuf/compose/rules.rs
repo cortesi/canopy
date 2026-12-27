@@ -391,6 +391,32 @@ impl<'a> Rule<'a> {
         }
     }
 
+    /// When a title is directly beside a pane T, the bar still joins the
+    /// two panes. Remove just the stem. Its two regions now form a single
+    /// face, so both take the divider owner's ground, including motion.
+    fn clear_title_stem(&mut self, scene: &Scene, index: usize, width: usize, ground: &'a Ground) {
+        use Quadrant::{NorthEast, NorthWest, SouthEast, SouthWest};
+        let (stem, neighbor, face) = match self.arms.map(|arm| arm.is_some()) {
+            [true, true, true, false] => (
+                Direction::Up,
+                index.checked_sub(width),
+                [NorthWest, NorthEast],
+            ),
+            [true, true, false, true] => (
+                Direction::Down,
+                index.checked_add(width),
+                [SouthWest, SouthEast],
+            ),
+            _ => return,
+        };
+        if neighbor.is_some_and(|i| scene.title_at(i)) {
+            self.arms[stem.index()] = None;
+            for region in face {
+                self.fills[region.index()] = Some(ground);
+            }
+        }
+    }
+
     /// An arm runs all the way to its cell boundary. Drop only the open
     /// end that would touch foreground text, before revealing any letters.
     fn touches_text(&self, buf: &TermBuf, scene: &Scene, index: usize) -> bool {
@@ -542,6 +568,9 @@ fn choose<'a>(
         }
         rule = upper;
         previous = Some(rim);
+    }
+    if let Some(line) = &mut rule {
+        line.clear_title_stem(scene, index, buf.size.w as usize, &pane.ground);
     }
     let rule = rule.filter(|r| !r.touches_text(buf, scene, index));
     Some(Decision {

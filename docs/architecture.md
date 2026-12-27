@@ -777,7 +777,9 @@ An inline title centers the top stroke on the row, including the corners,
 shared junctions and untitled peers. Other edges keep their usual clearance.
 The end label fits first. Each title gets a space on either side, with
 one visible rule cell between tabs and beside each corner. A lower divider
-stops a cell short of the tab. The painter shortens titles at grapheme
+stops a cell short of the tab. If the adjacent cell is a T, its bar stays
+intact. The two regions on the title side join and take the divider
+owner's ground. The painter shortens titles at grapheme
 boundaries or hides them when space runs out. The inspector retains the full
 text. The tab and its spaces cover any text or video behind them.
 

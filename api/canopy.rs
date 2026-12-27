@@ -5208,6 +5208,16 @@ pub mod render {
         /// Associate a pane with its native outline for ownership diagnostics.
         pub fn frame_target(&mut self, outline: Outline, target: NodeId);
 
+        /// Identify a painted T junction with a horizontal bar. Pass the
+        /// frame's straight glyph so an adjacent title can remove only the
+        /// stem, preserving the bar's original ink.
+        pub fn frame_tee(
+            &mut self,
+            at: Point,
+            arms: Arms,
+            horizontal: char,
+        ) -> crate::error::Result<()>;
+
         /// Write one opaque inline caption, including both spaces, and keep
         /// perpendicular stems clear of its entire fitted span. A background
         /// from a non-root title rule takes precedence over the panel's fill.

@@ -60,6 +60,8 @@ fn paint_on(buf: &mut TermBuf, body: impl FnOnce(&mut Render<'_>) -> Result<()>)
         .fg("thumb", Color::DarkYellow)
         .fg("line", Color::White)
         .fg("focus", Color::Yellow)
+        .fg("flash", blink.clone())
+        .bg("flash", Color::Green)
         .fg("blink", blink.clone())
         .bg("blink", blink)
         .apply();
@@ -1687,6 +1689,58 @@ fn inline_title_clears_one_glyph_above_each_tab_column_and_restores_it_on_shrink
     }
     let short = draw(5, " A ")?;
     assert_eq!((short.cells[14].ch, short.cells[23].ch), ('│', '─'));
+    Ok(())
+}
+
+#[test]
+fn inline_title_keeps_the_custom_animated_glyph_bar_when_it_removes_a_tee_stem() -> Result<()> {
+    use crate::{
+        CanopyBuilder,
+        render::Arms,
+        runtime::{FrameContent, FrameId},
+    };
+
+    let mut arena = NodeArena::new();
+    let owner = arena.insert(());
+    for (row, arms) in [(1, Arms::LEFT_RIGHT_DOWN), (3, Arms::LEFT_RIGHT_UP)] {
+        let mut buf = paint(|_| Ok(()))?;
+        let at = Point::new(4, row);
+        buf.observe_frames(Some(at), true);
+        buf.begin_node(owner, false);
+        paint_on(&mut buf, |r| {
+            let bar = Rect::new(0, row, 9, 1);
+            r.fill("flash", bar, '~')?;
+            r.frame_glyphs(bar, Arms::LEFT_RIGHT, EdgeRole::Frame);
+            r.fill("flash", Rect::new(4, row, 1, 1), '+')?;
+            r.frame_tee(at, arms, '~')
+        })?;
+        buf.begin_node(arena.insert(()), true);
+        paint_on(&mut buf, |r| {
+            let tab = Line::new(2, 2, 6);
+            r.frame_title("focus", tab, " A  B ", tab.rect(), Some("panel"))
+        })?;
+        buf.compose_borders(FrameFeatures::default(), |_, _| false);
+        let index = buf.idx(at).unwrap();
+        assert_eq!(buf.observations().unwrap().glyphs[&index], Arms::LEFT_RIGHT);
+        let session = CanopyBuilder::new().build()?.frame_session();
+        let trace = buf.finish_trace(FrameId(1), session, None).unwrap();
+        assert_eq!(trace.content, FrameContent::Glyph);
+        assert_eq!(trace.bar, Some(owner));
+        assert_eq!(trace.stem, None);
+
+        let start = Instant::now();
+        for (ms, fg) in [(0, Color::Red), (100, Color::Yellow)] {
+            buf.apply_motion(&MotionClocks {
+                now: start + Duration::from_millis(ms),
+                ..MotionClocks::at(start)
+            });
+            let cell = &buf.cells[index];
+            assert_eq!(
+                (cell.ch, cell.style.fg, cell.style.bg),
+                ('~', fg, Color::Green)
+            );
+        }
+    }
     Ok(())
 }
 

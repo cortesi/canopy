@@ -150,6 +150,17 @@ impl Render<'_> {
         }
     }
 
+    /// Identify a painted T junction with a horizontal bar. Pass the
+    /// frame's straight glyph so an adjacent title can remove only the
+    /// stem, preserving the bar's original ink.
+    pub fn frame_tee(&mut self, at: Point, arms: Arms, horizontal: char) -> Result<()> {
+        if self.clip.contains_point(at) {
+            self.buf
+                .frame_tee(at.translate(self.origin.x, self.origin.y), arms, horizontal)?;
+        }
+        Ok(())
+    }
+
     /// Record a fitted title and the tab that interrupts its rule, if any.
     pub fn frame_caption(
         &mut self,

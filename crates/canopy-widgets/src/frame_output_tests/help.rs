@@ -389,6 +389,31 @@ fn sliding_a_tab_interrupts_the_divider_even_under_spaces() -> Result<()> {
         // spaces and finally a letter back across the same divider.
         h.canopy
             .with_root_context(|ctx| Dialog::set_title(ctx, dialog, "File browser"))?;
+        // At a one-row margin the next cell is the tee of the pane
+        // itself. Keep its bar continuous where the tab stops the stem.
+        h.canopy.with_root_context(|ctx| {
+            ctx.set_layout_override(
+                dialog,
+                LayoutOverride::fill().padding(Edges::new(1, 23, 10, 17)),
+            )
+        })?;
+        replay.draw(&mut h, "tab directly below pane tee", TurnInput::Prepare)?;
+        if mode == FrameMode::Glyphs {
+            assert_eq!(
+                h.buf().get(Point::new(27, 0)).unwrap().ch,
+                BoxGlyphs::ROUND.horizontal
+            );
+        } else {
+            let bar = replay
+                .peer
+                .visible_borders()
+                .into_iter()
+                .find(|c| (c.col, c.row) == (27, 0))
+                .and_then(|c| c.set.junction)
+                .expect("pane bar survives the masked stem");
+            assert_eq!(bar.directions(), Some(Arms::LEFT_RIGHT));
+            assert!(bar.is_valid());
+        }
         for x in [17, 20, 25, 12, 17] {
             h.canopy.with_root_context(|ctx| {
                 ctx.set_layout_override(

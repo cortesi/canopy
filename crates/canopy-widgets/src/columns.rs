@@ -595,7 +595,11 @@ impl Columns {
             for (row, glyph, arms) in [(top, high, upper), (bottom, low, lower)] {
                 let cell = Rect::new(x, row, 1, 1);
                 r.fill(style, cell, glyph)?;
-                r.frame_glyphs(cell, arms, EdgeRole::Frame);
+                if left.is_some() && right.is_some() {
+                    r.frame_tee(cell.tl, arms, glyphs.horizontal)?;
+                } else {
+                    r.frame_glyphs(cell, arms, EdgeRole::Frame);
+                }
             }
             Ok(())
         };
@@ -666,12 +670,12 @@ fn join_boxes(render: &mut Render, left: &BoxPaint<'_>, right: &BoxPaint<'_>) ->
     if l.top && r.top {
         let cell = Rect::new(x, r.outer.tl.y, 1, 1);
         render.fill(style, cell, top)?;
-        render.frame_glyphs(cell, Arms::LEFT_RIGHT_DOWN, EdgeRole::Frame);
+        render.frame_tee(cell.tl, Arms::LEFT_RIGHT_DOWN, spec.fallback.horizontal)?;
     }
     if l.bottom && r.bottom {
         let cell = Rect::new(x, r.outer.bottom() - 1, 1, 1);
         render.fill(style, cell, bottom)?;
-        render.frame_glyphs(cell, Arms::LEFT_RIGHT_UP, EdgeRole::Frame);
+        render.frame_tee(cell.tl, Arms::LEFT_RIGHT_UP, spec.fallback.horizontal)?;
     }
     Ok(())
 }

@@ -8,6 +8,7 @@ use itty_protocol::{Arms, Direction, Junction, Style};
 use super::{MotionStyle, TermBuf};
 use crate::{
     NodeId,
+    error::Result,
     geom::{Point, Rect},
     input::mouse::FrameFeatures,
     render::{EdgeRole, EdgeStroke, Pattern, Side},
@@ -169,7 +170,12 @@ struct Pending {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Glyph {
     /// A declared rule with an upward or downward arm.
-    Stem(Arms),
+    Stem {
+        /// Actual directions of the painted glyph.
+        arms: Arms,
+        /// Horizontal rule that survives if a title interrupts a T.
+        bar: Option<char>,
+    },
     /// Part of the fitted title, including its clear spaces.
     Tab,
 }
@@ -296,10 +302,25 @@ impl TermBuf {
             for y in area.tl.y..area.bottom() {
                 let start = y as usize * self.size.w as usize + area.tl.x as usize;
                 for i in start..start + area.w as usize {
-                    self.scene.glyphs.insert(i, Glyph::Stem(arms));
+                    self.scene.glyphs.insert(i, Glyph::Stem { arms, bar: None });
                 }
             }
         }
+    }
+
+    /// Keep the owning pane's straight glyph alongside the original T.
+    pub(crate) fn frame_tee(&mut self, at: Point, arms: Arms, horizontal: char) -> Result<()> {
+        let Some(i) = self.idx(at) else { return Ok(()) };
+        super::validate_cell_character(horizontal)?;
+        self.observe_glyphs(Rect::new(at.x, at.y, 1, 1), arms, EdgeRole::Frame);
+        self.scene.glyphs.insert(
+            i,
+            Glyph::Stem {
+                arms,
+                bar: Some(horizontal),
+            },
+        );
+        Ok(())
     }
 
     /// Protect the complete fitted span from perpendicular stems. The
@@ -503,22 +524,46 @@ impl TermBuf {
         });
     }
 
-    /// Leave one blank cell at a perpendicular glyph end, preserving its
-    /// own background. Wait until all overlays have had a chance to cover
-    /// the tab or replace the divider with ordinary content.
+    /// Preserve the owner's style and motion, including the sampled bar
+    /// owner in a trace. Only the glyph and its visible directions change.
+    fn retain_glyph_bar(&mut self, index: usize, horizontal: char) {
+        let cell = &mut self.cells[index];
+        cell.set(horizontal, cell.style);
+        let Some(obs) = &mut self.observations else {
+            return;
+        };
+        if let Some(arms) = obs.glyphs.get_mut(&index) {
+            *arms = Arms::LEFT_RIGHT;
+        }
+        if let Some(sample) = &mut obs.sample
+            && sample.index == index
+        {
+            sample.stem = None;
+        }
+    }
+
+    /// Stop a perpendicular glyph one cell short of the tab. A T keeps
+    /// its bar and paint. A straight divider leaves only its background.
+    /// Wait until later overlays can no longer replace either cell.
     fn clear_title_stems(&mut self, scene: &Scene) {
         let width = self.size.w as usize;
         for (&i, glyph) in &scene.glyphs {
-            let Glyph::Stem(arms) = glyph else { continue };
+            let Glyph::Stem { arms, bar } = *glyph else {
+                continue;
+            };
             if scene.cells.get(&i).is_some_and(|p| p.writer.is_none()) {
                 continue;
             }
             if (arms.contains(Direction::Up) && i >= width && scene.title_at(i - width))
                 || (arms.contains(Direction::Down) && scene.title_at(i + width))
             {
-                let ground = Ground::sample(self, i);
-                ground.blank(self, i, ground.color);
-                self.cover(i..i + 1);
+                if let Some(horizontal) = bar {
+                    self.retain_glyph_bar(i, horizontal);
+                } else {
+                    let ground = Ground::sample(self, i);
+                    ground.blank(self, i, ground.color);
+                    self.cover(i..i + 1);
+                }
             }
         }
     }
