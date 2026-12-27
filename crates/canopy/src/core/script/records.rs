@@ -88,6 +88,17 @@ impl From<geom::RectI32> for Rect {
     }
 }
 
+impl From<geom::Rect> for Rect {
+    fn from(rect: geom::Rect) -> Self {
+        Self {
+            x: i32::try_from(rect.tl.x).unwrap_or(i32::MAX),
+            y: i32::try_from(rect.tl.y).unwrap_or(i32::MAX),
+            w: rect.w,
+            h: rect.h,
+        }
+    }
+}
+
 /// How a bound command finds its node.
 #[derive(Clone, Copy, PartialEq, ScriptEnum)]
 pub(super) enum CommandTargetKind {
@@ -1026,6 +1037,55 @@ impl From<&commands::CommandStatus> for SemanticActionStatus {
     }
 }
 
+/// One pane. All rectangles start at the owning widget's outer origin.
+#[derive(ScriptRecord)]
+pub(super) struct FrameInfo {
+    /// Effective layout after local fallback.
+    mode: FrameMode,
+    /// Frame including its sides and padding.
+    outer: Rect,
+    /// Body inside the reservations and padding.
+    content: Rect,
+    /// Header band, empty when absent.
+    header: Rect,
+    /// Footer band, empty when absent.
+    footer: Rect,
+    /// Cells that support the vertical track, empty when absent.
+    vertical: Rect,
+    /// Cells that support the horizontal track, empty when absent.
+    horizontal: Rect,
+    /// Node inside this frame, if any.
+    target: Option<NodeId>,
+    /// Full header title before fitting.
+    header_start: String,
+    /// Full label at the end of the header.
+    header_end: String,
+    /// Full footer title before fitting.
+    footer_start: String,
+    /// Full label at the end of the footer.
+    footer_end: String,
+}
+
+impl From<&runtime::FrameInfo> for FrameInfo {
+    fn from(frame: &runtime::FrameInfo) -> Self {
+        let layout = frame.layout;
+        Self {
+            mode: layout.mode,
+            outer: layout.outer.into(),
+            content: layout.content.into(),
+            header: layout.header.into(),
+            footer: layout.footer.into(),
+            vertical: layout.vertical.into(),
+            horizontal: layout.horizontal.into(),
+            target: frame.target,
+            header_start: frame.header_start.clone(),
+            header_end: frame.header_end.clone(),
+            footer_start: frame.footer_start.clone(),
+            footer_end: frame.footer_end.clone(),
+        }
+    }
+}
+
 /// What a widget reports about itself.
 #[derive(ScriptRecord)]
 pub(super) struct WidgetSemantics {
@@ -1043,6 +1103,8 @@ pub(super) struct WidgetSemantics {
     /// Application keys that a collection has checked, in display order. The
     /// choice of a selector counts as checked.
     checked_keys: Vec<ArgValue>,
+    /// Frames in pane order with full captions.
+    frames: Vec<FrameInfo>,
     /// Whether the widget can activate now, when it has an activation command.
     activation_status: Option<SemanticActionStatus>,
 }
@@ -1056,6 +1118,7 @@ impl From<&runtime::WidgetSemantics> for WidgetSemantics {
             selected: semantics.selected,
             selected_keys: semantics.selected_keys.clone(),
             checked_keys: semantics.checked_keys.clone(),
+            frames: list(&semantics.frames),
             activation_status: semantics.activation_status.as_ref().map(Into::into),
         }
     }

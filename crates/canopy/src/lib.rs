@@ -94,7 +94,7 @@ pub mod runtime {
             TOAST_LIMIT,
         },
         slot::{CancelToken, Job, SlotClosed, SlotReceiver, SlotSender, request_slot},
-        snapshot::{FrameSnapshot, NodeSnapshot, WidgetSemantics},
+        snapshot::{FrameInfo, FrameSnapshot, NodeSnapshot, WidgetSemantics},
         wake::{NodeWakeHandle, PollLifetime, WakeOutcome, WakeSender, wake_channel},
         watch::Watch,
         worker::{Replies, WakeOnExit, Worker},

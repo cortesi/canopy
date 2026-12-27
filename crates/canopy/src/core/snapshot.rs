@@ -14,10 +14,27 @@ use crate::{
     commands::{ArgValue, CommandStatus},
     error::Result,
     geom::{Rect, Size},
-    layout::FrameMode,
+    layout::{FrameLayout, FrameMode},
     runtime::FrameId,
     tree::NodeIdentity,
 };
+
+/// One frame of a widget. A multi-pane container reports a frame per pane.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FrameInfo {
+    /// The resolved rectangles, relative to the widget's outer origin.
+    pub layout: FrameLayout,
+    /// The node inside this frame, when it has one.
+    pub target: Option<NodeId>,
+    /// Full header title before fitting.
+    pub header_start: String,
+    /// Full label at the end of the header.
+    pub header_end: String,
+    /// Full footer title before fitting.
+    pub footer_start: String,
+    /// Full label at the end of the footer.
+    pub footer_end: String,
+}
 
 /// Optional application observations, without arbitrary widget serialization.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -36,6 +53,8 @@ pub struct WidgetSemantics {
     /// Stable application keys a collection has checked, in display order. The
     /// choice of a selector counts as checked.
     pub checked_keys: Vec<ArgValue>,
+    /// Visible frames in pane order, with the full text of each caption.
+    pub frames: Vec<FrameInfo>,
     /// Availability of the widget's activation command.
     pub activation_status: Option<CommandStatus>,
 }

@@ -9,9 +9,9 @@ mod tests {
         derive_commands,
         error::Result,
         geom::{Line, Size},
-        layout::Layout,
+        layout::{FrameInsets, FrameMode, Layout},
         render::Render,
-        runtime::WidgetSemantics,
+        runtime::{FrameInfo, WidgetSemantics},
     };
 
     struct Label {
@@ -79,6 +79,59 @@ mod tests {
         "#
             )?,
             ArgValue::Bool(true)
+        );
+        Ok(())
+    }
+
+    struct Framed;
+
+    impl Widget for Framed {
+        fn layout(&self) -> Layout {
+            Layout::fill().frame(FrameInsets {
+                header: true,
+                vertical: true,
+                ..FrameInsets::outline()
+            })
+        }
+
+        fn semantics(&self, ctx: &dyn ViewContext) -> Result<WidgetSemantics> {
+            let frames = ctx.view().frame.map(|layout| FrameInfo {
+                layout,
+                target: Some(ctx.node_id()),
+                header_start: "long/path/to/file.txt".into(),
+                header_end: "● edited".into(),
+                ..FrameInfo::default()
+            });
+            Ok(WidgetSemantics {
+                frames: Vec::from_iter(frames),
+                ..WidgetSemantics::default()
+            })
+        }
+    }
+
+    #[test]
+    fn a_snapshot_keeps_the_full_captions_and_resolved_body() -> Result<()> {
+        let mut canopy = CanopyBuilder::new().build()?;
+        canopy.replace_root(Framed)?;
+        canopy.set_frame_mode(FrameMode::Gutters);
+        canopy.set_screen_size(Size::new(8, 4))?;
+        assert_eq!(
+            canopy.eval_script(
+                r#"
+                local snapshot = assert(canopy.snapshot())
+                local node = snapshot.nodes[1]
+                local frame = node.semantics.frames[1]
+                canopy.assert(frame.mode == "gutters")
+                canopy.assert(frame.outer.w == 8 and frame.outer.h == 4)
+                canopy.assert(frame.content.w == 7 and frame.content.h == 3)
+                canopy.assert(frame.content.w == assert(node.content_rect).w)
+                canopy.assert(frame.header_start == "long/path/to/file.txt")
+                canopy.assert(frame.header_end == "● edited")
+                canopy.assert(frame.target == node.id)
+                return true
+            "#
+            )?,
+            ArgValue::Bool(true),
         );
         Ok(())
     }
