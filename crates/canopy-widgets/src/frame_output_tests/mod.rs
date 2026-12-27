@@ -1,7 +1,10 @@
 //! Replay a mounted frame through pronk, checking every incremental write
 //! against a fresh full draw. Time the Canopy turn and encoding only.
 
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use canopy::{
     TypedId,
@@ -484,7 +487,7 @@ fn frame_replay_through_text_resize_and_immediate_modal_dim() -> Result<()> {
         "dim must reach the first frame"
     );
     assert!(h.canopy.next_deadline_for_testing().is_none());
-    clock.advance(std::time::Duration::from_secs(1))?;
+    clock.advance(Duration::from_secs(1))?;
     assert!(replay.draw(&mut h, "idle", TurnInput::Wake)?.is_empty());
     h.canopy.with_root_context(|ctx| {
         ctx.close_modal(token)?;
