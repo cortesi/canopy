@@ -3772,6 +3772,31 @@ pub mod layout {
         pub fn with_graphics(self, graphics: GraphicsCapabilities) -> Self;
     }
 
+    /// Where a frame puts a non-interactive title.
+#[derive(Clone, Copy, Debug, Default, Deserialize<'de>, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+    pub enum CaptionPlacement {
+        /// Interrupt the top rule with a padded title.
+        Inline,
+        /// Reserve a row inside the frame, clear of the rule.
+        #[default]
+        Separate,
+    }
+
+    impl<E> CommandType for CaptionPlacement where E: crate::ScriptEnum {}
+
+    impl<E> FromArgValue for CaptionPlacement where E: crate::ScriptEnum {}
+
+    impl JsonSchema for CaptionPlacement {}
+
+    impl<E> ToArgValue for CaptionPlacement where E: crate::ScriptEnum {}
+
+    impl crate::ScriptEnum for CaptionPlacement {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = "CaptionPlacement";
+        const VARIANTS: &'static [Variant] = _;
+    }
+
     /// Content-box measurement constraints.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
     pub enum Constraint {
@@ -3873,8 +3898,13 @@ pub mod layout {
         pub bottom: bool,
         /// Draw the left edge.
         pub left: bool,
-        /// Reserve a title row, shared with a top glyph rule.
+        /// Reserve a title row.
         pub header: bool,
+        /// Requested title placement. Controls always get a separate row.
+        pub caption_placement: CaptionPlacement,
+        /// Preferred width between the side rules for a measured header.
+        /// This never forces the frame beyond the available space.
+        pub header_width: u32,
         /// The header contains controls that need their own top and bottom
         /// rules, such as a bar of bordered tabs.
         pub bordered_header: bool,
@@ -3912,6 +3942,8 @@ pub mod layout {
         pub content: Rect,
         /// Header cells clear of vertical tracks and sides.
         pub header: Rect,
+        /// Effective placement after fitting rules, controls and tracks.
+        pub caption_placement: CaptionPlacement,
         /// Footer cells clear of vertical tracks and sides.
         pub footer: Rect,
         /// Cells supporting the vertical track.
@@ -3950,7 +3982,7 @@ pub mod layout {
         /// Rules occupy text cells when requested or when the terminal lacks
         /// borders.
         Glyphs,
-        /// Rules have dedicated cells. Mouse reports use cell coordinates.
+        /// Rules have dedicated cells. Scroll tracks have cell-sized hit targets.
         Gutters,
         /// Rules have dedicated cells. Reports can carry pixel offsets.
         /// The headless default.
@@ -5119,6 +5151,10 @@ pub mod render {
         /// inherited background. Suitable for empty captions and gutters.
         pub fn blank(&mut self, rect: Rect) -> crate::error::Result<()>;
 
+        /// Center this outline's top band in its supporting row. Apply to
+        /// every pane of a row with an inline title, including untitled panes.
+        pub fn center_top(&mut self, outline: Outline);
+
         /// Declare the stroke over an interval of columns (top or bottom) or
         /// rows (left or right). Clip in the original frame's coordinates.
         pub fn edge(
@@ -5171,6 +5207,19 @@ pub mod render {
 
         /// Associate a pane with its native outline for ownership diagnostics.
         pub fn frame_target(&mut self, outline: Outline, target: NodeId);
+
+        /// Write one opaque inline caption, including both spaces, and keep
+        /// perpendicular stems clear of its entire fitted span. A background
+        /// from a non-root title rule takes precedence over the panel's fill.
+        /// Without either, preserve the ground at each underlying column.
+        pub fn frame_title(
+            &mut self,
+            style: &str,
+            line: Line,
+            text: &str,
+            outer: Rect,
+            fill: Option<&str>,
+        ) -> crate::error::Result<()>;
 
         /// Omit an edge at one cell, including its peer on a shared divider.
         pub fn mask_edge(&mut self, outline: Outline, side: Side, cell: u32);

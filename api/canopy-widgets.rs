@@ -21,7 +21,6 @@ use std::{
     time::Duration,
 };
 
-pub use canopy::render::Pattern;
 use canopy::{
     Canopy, ChangeOutcome, Child, Context, EventOutcome, Line, NodeId, Point, Rect, Register,
     ScriptEnum, Setup, Size, TypedId, ViewContext, Widget,
@@ -42,6 +41,7 @@ use canopy::{
     text::{Span, SpanLine, Truncate, WrapOptions},
     tree::FocusDirection,
 };
+pub use canopy::{layout::CaptionPlacement, render::Pattern};
 /// The image types that image views draw, so a caller needs no `image`
 /// dependency of its own.
 pub use image;
@@ -496,7 +496,7 @@ impl Border {
     /// Use this frame without owning any scrollbars.
     pub fn from_spec(spec: FrameSpec) -> Result<Self, FrameError>;
 
-    /// Construct an unfilled outline in the border style.
+    /// Construct an unfilled square inset in the `frame/inset` style.
     pub fn new() -> Self;
 
     /// Fill the box with the default fill style.
@@ -975,7 +975,7 @@ impl Columns {
     /// Label `pane` with `text` in `style`, at the right end of its header,
     /// or take its label away with an empty `text`.
     ///
-    /// Glyph frames leave a space on each side and one rule cell before
+    /// Inline captions leave a space on each side and one rule cell before
     /// the corner. Hide the label when it would overflow or the row has
     /// no frame.
     pub fn set_label(
@@ -998,8 +998,8 @@ impl Columns {
     /// or take its title away with an empty `text`.
     ///
     /// The title takes the space left by the label with one cell between
-    /// them. Use [`Truncate::Start`] to preserve a path's tail. Glyph
-    /// frames keep one cell of rule and one space on each side. Unframed
+    /// them. Use [`Truncate::Start`] to preserve a path's tail. Inline
+    /// titles keep one cell of rule and one space on each side. Unframed
     /// panes hide their titles.
     pub fn set_title(
         &mut self,
@@ -1013,13 +1013,18 @@ impl Columns {
     #[must_use]
     pub fn title(&self, pane: impl Into<NodeId>) -> Option<&str>;
 
+    /// Put all pane titles in the top rule or in a row of their own.
+    /// Apply this after selecting the frame looks.
+    #[must_use]
+    pub fn with_caption_placement(self, placement: CaptionPlacement) -> Self;
+
     /// Build columns that box each pane in `light` and the pane with focus
     /// in `focused`.
     ///
     /// Adjacent panes share one column for their divider, including its
     /// track. Native rules use one fixed solid width and the corner shape
-    /// of `light`. Glyph fallback keeps both sets. Captions use their own
-    /// row or interrupt the top glyph rule.
+    /// of `light`. Glyph fallback keeps both sets. Titles interrupt the
+    /// upper rule by default.
     #[must_use]
     pub fn with_frame(self, light: BoxGlyphs, focused: BoxGlyphs) -> Self;
 
@@ -1372,6 +1377,10 @@ impl Dialog {
         dialog: impl Into<NodeId>,
         title: impl Into<String>,
     ) -> canopy::error::Result<()>;
+
+    /// Put the title in the top rule or in a row of its own.
+    #[must_use]
+    pub fn with_caption_placement(self, placement: CaptionPlacement) -> Self;
 
     /// Give the focused frame a look with the same geometry and captions.
     pub fn with_focus_spec(self, spec: FrameSpec) -> Result<Self, FrameError>;
@@ -2144,6 +2153,10 @@ impl Frame {
     /// Replace the left header caption, preserving explicit reservations.
     pub fn set_title(&mut self, title: impl Into<String>);
 
+    /// Put the title in the top rule or in a row of its own.
+    #[must_use]
+    pub fn with_caption_placement(self, placement: CaptionPlacement) -> Self;
+
     /// Change colors or glyphs on focus, keeping the same geometry and text.
     pub fn with_focus_spec(self, focused: FrameSpec) -> Result<Self, FrameError>;
 
@@ -2214,7 +2227,9 @@ pub struct FrameSpec {
     pub fill: Option<String>,
     /// Extra space between the frame and the body, in whole cells.
     pub padding: Edges,
-    /// Reserved top row.
+    /// Header placement. Titles interrupt the top rule by default.
+    pub caption_placement: CaptionPlacement,
+    /// Reserved title band.
     pub header: Option<Band>,
     /// Reserved bottom row.
     pub footer: Option<Band>,
@@ -2232,14 +2247,27 @@ impl FrameSpec {
     /// Force ASCII rules, corners and junctions even on a native terminal.
     pub fn ascii() -> Self;
 
+    /// An opaque, rounded dialog with tracks for either axis of overflow.
+    pub fn dialog() -> Self;
+
     /// The stock frame while it has focus.
     pub fn focused() -> Self;
 
     /// The rounded stock frame with a ground and both scrollbars.
     pub fn framed() -> Self;
 
+    /// A single top rule, optionally titled, above related controls.
+    pub fn group() -> Self;
+
+    /// A square inset for an editor or control on its parent's ground.
+    pub fn inset() -> Self;
+
     /// A thin square outline with no padding, ground, bands or tracks.
     pub fn outline(style: impl Into<String>) -> Self;
+
+    /// A main pane with rounded outside corners and a vertical track.
+    /// Put adjoining panels in [`crate::Columns`] to share their dividers.
+    pub fn panel() -> Self;
 
     /// Change the style of every present side and the width of the outline.
     /// Preserve the line pattern, corners and missing sides.
