@@ -8,19 +8,27 @@ use canopy::{
     error::Result,
     geom::{Point, PointI32, Size},
     input::{Event, ModalOptions, key, mouse},
-    layout::{Edges, FrameMode, LayoutOverride, ScrollOp},
+    layout::{FrameMode, LayoutOverride, ScrollOp},
     runtime::TurnInput,
-    style::{Color, GradientSpec, GradientStop, effects::MODAL_FADE},
+    style::{Color, effects::MODAL_FADE},
     testing::{ManualClock, backend::TerminalOutput, harness::Harness},
 };
 use itty_core::{Session, StreamInputReceiver, palette::builtin};
 
 use crate::{BoxGlyphs, Columns, Container, Dialog, Frame, FrameSpec, Text};
 
+mod help;
+mod layers;
+mod patterns;
+
+/// Reference pitch for native frames and Kitty image placement.
+const PITCH: (u16, u16) = (17, 37);
+
 /// Begin in the alternate screen just as a terminal app does.
 fn receiver(size: Size) -> (Session, StreamInputReceiver) {
-    let (session, input) =
+    let (mut session, input) =
         Session::new_stream(size.w as usize, size.h as usize, builtin::one_dark()).unwrap();
+    session.cache_cell_metrics(1.0, f32::from(PITCH.0), f32::from(PITCH.1));
     session.feed_stream_output(b"\x1b[?1049h").unwrap();
     (session, input)
 }
@@ -46,6 +54,27 @@ impl Replay {
         }
     }
 
+    /// Re-enter the application screen on a new backend. Keep the old
+    /// backend alive so both cannot occupy the same address.
+    fn resume(&self, h: &mut Harness) -> Result<()> {
+        self.peer
+            .feed_stream_output(b"\x1b[?1049lshell\x1b[?1049h")
+            .unwrap();
+        let mut resumed = TerminalOutput::default();
+        self.peer
+            .feed_stream_output(&resumed.emit(&mut h.canopy)?)
+            .unwrap();
+        self.check(h, "screen switch")
+    }
+
+    /// Change both ends before encoding the next frame.
+    fn resize(&mut self, h: &mut Harness, size: Size) -> Result<()> {
+        self.peer
+            .resize_grid_and_pty(size.w as usize, size.h as usize, 1.0)
+            .unwrap();
+        h.canopy.set_screen_size(size)
+    }
+
     /// Compare the resolved values of the cells. Border IDs are local to each
     /// grid.
     fn check(&self, h: &Harness, label: &str) -> Result<()> {
@@ -54,6 +83,12 @@ impl Replay {
         clean
             .feed_stream_output(&TerminalOutput::repaint(&h.canopy)?)
             .unwrap();
+        assert_eq!(
+            layers::placements(&self.peer, h),
+            layers::placements(&clean, h),
+            "{label}: Kitty placements"
+        );
+        let expected = h.buf().cells();
         self.peer.inspect_terminal(|a| {
             clean.inspect_terminal(|b| {
                 let mut cells = 0;
@@ -80,6 +115,25 @@ impl Replay {
                         ),
                         "{label}"
                     );
+                    // Match the emitted span against the application buffer,
+                    // too. A dropped combining mark or wide continuation
+                    // should fail even if both encoders made the same mistake.
+                    let cell = &expected[cells as usize];
+                    if cell.continuation {
+                        assert_eq!(left.c, ' ', "{label}: {:?}", left.point);
+                    } else if !cell.suffix.is_empty() || !cell.ch.is_ascii() {
+                        assert_eq!(left.c, cell.ch, "{label}: {:?}", left.point);
+                        assert!(
+                            left.zerowidth()
+                                .unwrap_or_default()
+                                .iter()
+                                .copied()
+                                .eq(cell.suffix.chars()),
+                            "{label}: {:?} missing marks in {:?}",
+                            left.point,
+                            cell.rendered_text()
+                        );
+                    }
                     cells += 1;
                     if let Some(set) = a.border(left.cell) {
                         let rule = set.junction.expect("native frames use only junctions");
@@ -239,7 +293,7 @@ fn connected_panes_keep_their_layout_and_fills_through_focus_and_fallback() -> R
             .frame_mode(mode)
             .build()?;
         let mut features = h.canopy.frame_features();
-        features.pitch = Some((17, 37));
+        features.pitch = Some(PITCH);
         h.canopy.set_frame_features(features);
         h.canopy
             .style_mut()
@@ -352,125 +406,6 @@ fn connected_panes_keep_their_layout_and_fills_through_focus_and_fallback() -> R
 }
 
 #[test]
-fn help_keeps_both_joins_when_a_wider_thumb_scrolls_behind_it() -> Result<()> {
-    let size = Size::new(80, 24);
-    let mut h = Harness::builder(Container::stack())
-        .size(size.w, size.h)
-        .frame_mode(FrameMode::Precise)
-        .build()?;
-    let mut features = h.canopy.frame_features();
-    features.pitch = Some((17, 37));
-    h.canopy.set_frame_features(features);
-    // Each pane starts blue and ends green. The divider has two distinct
-    // grounds even after the dialog takes focus from the columns.
-    let pane = GradientSpec::with_stops(
-        0.0,
-        vec![
-            GradientStop::new(0.0, Color::DarkBlue),
-            GradientStop::new(1.0, Color::DarkGreen),
-        ],
-    );
-    h.canopy
-        .style_mut()
-        .rules()
-        .bg("pane/background", pane)
-        .fg("columns/divider", Color::Grey)
-        .fg("columns/thumb", Color::Red)
-        .bg("dialog/background", Color::DarkMagenta)
-        .fg("dialog/frame/focused", Color::Yellow)
-        .apply();
-    let body = h.canopy.with_root_context(|ctx| {
-        let row = ctx.add_child(
-            ctx.node_id(),
-            Columns::new().with_frame(BoxGlyphs::ROUND, BoxGlyphs::ROUND),
-        )?;
-        ctx.add_child(row, Container::column())?;
-        let middle = ctx.add_child(row, Container::column())?;
-        ctx.add_child(row, Container::column())?;
-        let text = (0..65)
-            .map(|i| format!("line {i}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let body = ctx.add_child(middle, Text::new(text).with_focusable(true))?;
-        ctx.set_layout_override(body, LayoutOverride::fill())?;
-        ctx.set_focus(body)?;
-        Ok(body)
-    })?;
-    let mut replay = Replay::new(size);
-    replay.draw(&mut h, "panes", TurnInput::Prepare)?;
-    let (dialog, token) = h.canopy.with_root_context(|ctx| {
-        let root = ctx.node_id();
-        let (dialog, help) = Dialog::new()
-            .with_margin(Edges::new(5, 23, 6, 17))
-            .with_title("Help")
-            .add(
-                ctx,
-                root,
-                Text::new("Keyboard shortcuts").with_focusable(true),
-            )?;
-        let frame = Dialog::frame(ctx, dialog)?;
-        ctx.set_layout_override(frame, LayoutOverride::fill())?;
-        let token = ctx.open_modal(ModalOptions::new(root, dialog, help))?;
-        Ok((dialog, token))
-    })?;
-    replay.draw(&mut h, "open Help", TurnInput::Prepare)?;
-    // The middle pane's thumb crosses the upper bar, disappears behind
-    // Help, and then emerges through the lower bar.
-    for (scroll, upper, lower) in [(9, 64, 24), (23, 24, 24), (34, 24, 64)] {
-        h.canopy
-            .with_root_context(|ctx| ctx.scroll_node(body, ScrollOp::To(Point::new(0, scroll))))?;
-        replay.draw(&mut h, "scroll behind Help", TurnInput::Prepare)?;
-        replay.peer.inspect_terminal(|term| {
-            let at = |x, y| {
-                let cell = term
-                    .grid()
-                    .display_iter()
-                    .find(|c| c.point.column.0 == x && c.point.line.0 == y)
-                    .unwrap();
-                term.border(cell.cell)
-                    .and_then(|set| set.junction)
-                    .unwrap_or_else(|| panic!("missing rule at {x}, {y} after scroll to {scroll}"))
-            };
-            for (y, exterior, width) in [(5, 4, upper), (17, 18, lower)] {
-                let top = y == 5;
-                let join = at(53, y);
-                let stem = at(53, exterior);
-                let bar = at(52, y);
-                assert_eq!((stem.arms, stem.x, stem.width), (3072, 128, width));
-                assert_eq!(
-                    (join.arms, join.x, join.width),
-                    (if top { 1792 } else { 2816 }, 128, 24)
-                );
-                // The two-pixel bar travels 35 pixels. The arm reaches
-                // the outer edge through all 27 pixels beyond that bar.
-                let above = (35 * join.y + 128) / 256;
-                assert_eq!(if top { above } else { 35 - above }, 27);
-                assert_eq!((join.y, join.color), (bar.y, bar.color));
-                assert_eq!(join.color, at(54, y).color);
-                assert_eq!(join.arm_colors[if top { 2 } else { 3 }], Some(stem.color));
-                assert_eq!(join.gap, None);
-                let [west, east, _, _] = stem.fills;
-                assert_ne!(west, east);
-                let inside = bar.fills[if top { 2 } else { 0 }];
-                assert!(inside.is_some());
-                let expected = if top {
-                    [west, east, inside, inside]
-                } else {
-                    [inside, inside, east, west]
-                };
-                assert_eq!(join.fills, expected);
-            }
-        });
-    }
-    h.canopy.with_root_context(|ctx| {
-        ctx.close_modal(token)?;
-        ctx.remove_subtree(dialog)
-    })?;
-    replay.draw(&mut h, "dismiss Help", TurnInput::Prepare)?;
-    Ok(())
-}
-
-#[test]
 fn unframed_columns_reserve_a_centered_divider_and_keep_the_trailing_strip_clear() -> Result<()> {
     let size = Size::new(21, 6);
     let mut h = Harness::builder(Columns::new())
@@ -478,7 +413,7 @@ fn unframed_columns_reserve_a_centered_divider_and_keep_the_trailing_strip_clear
         .frame_mode(FrameMode::Precise)
         .build()?;
     let mut features = h.canopy.frame_features();
-    features.pitch = Some((17, 37));
+    features.pitch = Some(PITCH);
     h.canopy.set_frame_features(features);
     h.canopy.with_root_context(|ctx| {
         let root = ctx.node_id();
@@ -513,11 +448,7 @@ fn frame_replay_through_text_resize_and_modal_fade() -> Result<()> {
         replay.draw(&mut h, "text", TurnInput::Prepare)?;
     }
     for next in [Size::new(24, 8), size] {
-        replay
-            .peer
-            .resize_grid_and_pty(next.w as usize, next.h as usize, 1.0)
-            .unwrap();
-        h.canopy.set_screen_size(next)?;
+        replay.resize(&mut h, next)?;
         replay.draw(&mut h, "resize", TurnInput::Prepare)?;
     }
     let (dialog, token) = h.canopy.with_root_context(|ctx| {
@@ -575,14 +506,5 @@ fn frame_replay_recovers_from_interrupted_border_and_screen_switch() -> Result<(
         .unwrap();
     replay.check(&h, "retry")?;
 
-    replay
-        .peer
-        .feed_stream_output(b"\x1b[?1049lshell\x1b[?1049h")
-        .unwrap();
-    let mut resumed = TerminalOutput::default();
-    replay
-        .peer
-        .feed_stream_output(&resumed.emit(&mut h.canopy)?)
-        .unwrap();
-    replay.check(&h, "screen switch")
+    replay.resume(&mut h)
 }

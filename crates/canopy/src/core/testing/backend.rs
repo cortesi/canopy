@@ -43,12 +43,14 @@ impl TerminalOutput {
         }
     }
 
-    /// Encode the last emitted cells in full, including any live motion.
+    /// Encode the last emitted graphics and cells in full, including live
+    /// motion.
     pub fn repaint(app: &Canopy) -> Result<Vec<u8>> {
         let buf = app
             .last_emitted()
             .ok_or_else(|| Error::Invalid("no emitted frame".into()))?;
         let mut backend = CrosstermRender::capturing();
+        backend.sync_graphics(buf.graphics())?;
         buf.emit(&mut backend)?;
         RenderBackend::flush(&mut backend)?;
         Ok(mem::take(&mut backend.capture().bytes))

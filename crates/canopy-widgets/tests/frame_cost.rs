@@ -3,12 +3,14 @@
 
 #[cfg(test)]
 mod tests {
-    use std::{env, error::Error, fs::File, result, sync::Arc, time::Duration};
+    use std::{
+        collections::HashSet, env, error::Error, fs::File, result, sync::Arc, time::Duration,
+    };
 
     use canopy::{
         TypedId,
         error::Result,
-        geom::Point,
+        geom::{Point, Size},
         input::ModalOptions,
         layout::{Edges, FrameMode, LayoutOverride, ScrollOp, Sizing},
         render::GraphicsCapabilities,
@@ -18,8 +20,9 @@ mod tests {
     };
     use canopy_widgets::{BoxGlyphs, Columns, Container, Dialog, Frame, ImageView, Text};
     use image::{Rgba, RgbaImage};
+    use itty_core::{Session, StreamInputReceiver, error::Result as PeerResult, palette::builtin};
     use rustix::time::{ClockId, clock_gettime};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     /// The same cell pitch drives native rules and Kitty placement.
     const PITCH: (u16, u16) = (17, 37);
@@ -69,6 +72,32 @@ mod tests {
         wire.windows(prefix.len()).filter(|w| *w == prefix).count()
     }
 
+    /// Open the alternate screen with an empty history and no pen. Keep
+    /// the same stream and border store throughout this workload.
+    fn receiver(size: Size) -> PeerResult<(Session, StreamInputReceiver)> {
+        let (mut peer, input) =
+            Session::new_stream(size.w as usize, size.h as usize, builtin::one_dark())?;
+        peer.cache_cell_metrics(1.0, f32::from(PITCH.0), f32::from(PITCH.1));
+        peer.feed_stream_output(b"\x1b[?1049h")?;
+        Ok((peer, input))
+    }
+
+    /// These workloads have no offscreen references, so every live set
+    /// must be visible. Interned sets can also include stale entries.
+    fn storage(peer: &Session, h: &Harness, wire: &[u8]) -> PeerResult<Value> {
+        peer.feed_stream_output(wire)?;
+        let expected: HashSet<_> = h.buf().borders().iter().map(|run| run.junction()).collect();
+        let stats = peer.inspect_terminal(|term| term.border_stats());
+        assert_eq!(stats.live_sets, expected.len());
+        assert!(stats.live_sets > 0 && stats.live_sets <= stats.interned_sets);
+        assert!(stats.interned_sets <= stats.add_limit);
+        Ok(json!({
+            "live_sets": stats.live_sets,
+            "interned_sets": stats.interned_sets,
+            "add_limit": stats.add_limit,
+        }))
+    }
+
     /// Time only the action, turn and incremental encoding. Check every
     /// update, including warmup, and verify that its next wake is idle.
     fn trial(
@@ -76,10 +105,16 @@ mod tests {
         mut action: impl FnMut(&mut Harness, u32) -> Result<()>,
         mut check: impl FnMut(&Harness, u32, &[u8]),
     ) -> Trial {
-        let output = env::var_os("CANOPY_FRAME_COST_OUTPUT");
+        let timing = env::var_os("CANOPY_FRAME_COST_OUTPUT");
+        let storage_path = env::var_os("CANOPY_FRAME_STORAGE_OUTPUT");
+        let mut peer = None;
         let mut samples = Vec::new();
         let mut terminal = TerminalOutput::default();
-        let updates = if output.is_some() { 6 + 60 } else { 6 };
+        let updates = if timing.is_some() || storage_path.is_some() {
+            6 + 60
+        } else {
+            6
+        };
         for step in 0..=updates {
             let start = clock_gettime(ClockId::ProcessCPUTime);
             if step != 0 {
@@ -95,7 +130,15 @@ mod tests {
                 assert!(commands > 0, "expected a native frame");
             }
             check(&h, step, &wire);
-            if output.is_some() && (step == 0 || step > 6) {
+            // Keep receiver allocations and scans out of the timed process.
+            // Account for the initial paint and every warmup in storage peaks.
+            if timing.is_none() {
+                if step == 0 {
+                    peer = Some(receiver(h.buf().size())?);
+                }
+                let (session, _input) = peer.as_ref().unwrap();
+                samples.push(storage(session, &h, &wire)?);
+            } else if step == 0 || step > 6 {
                 samples.push(json!({
                     "cpu_us": cpu.as_secs_f64() * 1e6,
                     "bytes": wire.len(),
@@ -109,7 +152,7 @@ mod tests {
                 "idle after step {step}"
             );
         }
-        if let Some(path) = output {
+        if let Some(path) = timing.or(storage_path) {
             serde_json::to_writer(File::create(path)?, &samples)?;
         }
         Ok(())

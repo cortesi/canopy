@@ -79,7 +79,7 @@ required-features = ["syntax"]
 
 [[test]]
 name = "frame_cost"
-required-features = ["graphics"]
+required-features = ["graphics", "terminal-widget"]
 
 [[test]]
 name = "logs_subscriber"
