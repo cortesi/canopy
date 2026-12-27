@@ -1842,6 +1842,28 @@ mod outlines {
     }
 
     #[test]
+    fn centered_arcs_keep_their_image_side_visible_on_all_four_corners() -> Result<()> {
+        for (x, y, index, mask, segment) in [
+            (0, 1, 6, 1, 0),
+            (4, 1, 8, 2, 1),
+            (4, 3, 18, 4, 5),
+            (0, 3, 16, 8, 4),
+        ] {
+            let mut buf = buf_from_rows(&["....."; 5]);
+            paint(&mut buf, |r| {
+                draw(r, Rect::new(1, 1, 3, 3), BASIC, false);
+            });
+            buf.put_placeholder(Point::new(x, y), '\u{305}', '\u{305}', def_style())?;
+            buf.compose_borders(Default::default(), |_, _| false);
+            let set = &buf.borders[&index];
+            assert_eq!(set.joints, mask);
+            assert_eq!(set.segments[segment].unwrap().layer, Layer::Above);
+            assert_eq!(set.segments[segment ^ 1].unwrap().layer, Layer::Below);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn border_controls_and_shared_edges_above_images_preserve_the_text_layer_elsewhere()
     -> Result<()> {
         let mut buf = buf_from_rows(&["........"; 5]);

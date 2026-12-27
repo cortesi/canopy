@@ -599,5 +599,19 @@ impl TermBuf {
                     .insert((index, Channel::Ink(segment)), motion);
             }
         }
+        // A centered arc extends into the vertical arm's neighbor, but
+        // inherits its layer from the horizontal arm. Keep that arc above
+        // the same image without raising the rest of the horizontal edge.
+        for set in self.borders.values_mut().filter(|set| set.joints != 0) {
+            for (joint, horizontal, vertical) in [(1, 0, 6), (2, 1, 2), (4, 5, 3), (8, 4, 7)] {
+                if set.joints & joint != 0
+                    && set.segments[vertical].is_some_and(|stroke| stroke.layer == Layer::Above)
+                    && let Some(stroke) = &mut set.segments[horizontal]
+                    && stroke.placement == Placement::Centered
+                {
+                    stroke.layer = Layer::Above;
+                }
+            }
+        }
     }
 }
