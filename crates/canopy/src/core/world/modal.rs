@@ -203,6 +203,15 @@ impl Core {
         self.nodes.get(node).and_then(|entry| entry.parent) == Some(self.root)
     }
 
+    /// A modal's decorations and opaque writes are on their own surface,
+    /// including when the modal is nested inside its owner's subtree.
+    pub(crate) fn is_modal_root(&self, node: NodeId) -> bool {
+        self.modals
+            .scopes
+            .iter()
+            .any(|scope| scope.modal.node() == node)
+    }
+
     /// The children of `node` in paint order, bottom first.
     ///
     /// Open modals in the overlay layer trade places among themselves, so

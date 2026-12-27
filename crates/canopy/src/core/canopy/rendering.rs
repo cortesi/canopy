@@ -258,6 +258,10 @@ impl Canopy {
             traversal.styl.push_layer(layer);
         }
 
+        let surface = traversal.dest_buf.begin_node(
+            node_id,
+            node.overlay_owner.is_some() || self.core.is_modal_root(node_id),
+        );
         self.render_node(
             traversal,
             node_id,
@@ -273,6 +277,7 @@ impl Canopy {
             }
         }
 
+        traversal.dest_buf.end_node(surface);
         traversal.styl.pop();
         traversal.effect_stack.truncate(saved_len);
 
@@ -314,6 +319,7 @@ impl Canopy {
             icon_provider,
         };
         self.render_recursive(&mut traversal, self.core.root, screen_clip, 0, 0)?;
+        next.compose_borders(|parent, child| self.core.is_ancestor_or_self(parent, child));
         let cursors = self.paint_cursors(&mut next, cursors);
 
         Ok((next, cursors))

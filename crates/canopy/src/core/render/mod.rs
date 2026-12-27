@@ -1,5 +1,8 @@
 use std::borrow::{Borrow, Cow};
 
+/// Canvas edges and sampled corners.
+mod edge;
+pub use edge::{EdgeStroke, Outline, Pattern, Side};
 /// Native Kitty Unicode placeholder (`U=1`) graphics primitives.
 mod graphics;
 pub use graphics::{

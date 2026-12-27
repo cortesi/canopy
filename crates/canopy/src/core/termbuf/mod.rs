@@ -20,10 +20,13 @@ use crate::{
 mod border;
 /// A frame as styled text, for renderers outside the terminal.
 mod capture;
+/// Sparse outline claims for a single paint pass.
+mod compose;
 /// Motion records and cursor painting.
 mod motion;
 use border::BorderGrid;
 pub use capture::{BorderRun, CaptureGraphic, CaptureRun, CaptureStyle, ScreenCapture};
+use compose::{BorderMotion, Scene};
 pub use motion::MotionStyle;
 
 /// NULL character constant.
@@ -224,6 +227,10 @@ pub struct TermBuf {
     pub(crate) cells: Vec<Cell>,
     /// Resolved borders, keyed by physical cell (including continuations).
     borders: BorderGrid,
+    /// Pending claims and opaque writes, discarded at the end of painting.
+    scene: Scene,
+    /// Motion attached to visible ink and cutouts, independent of graphemes.
+    border_motion: BorderMotion,
     /// Moving graphemes, keyed by base cell index.
     motion: BTreeMap<usize, motion::MotionRecord>,
     /// Native terminal graphics referenced by placeholder cells in this frame.
@@ -340,6 +347,8 @@ impl TermBuf {
             size,
             cells,
             borders: BorderGrid::new(),
+            scene: Scene::default(),
+            border_motion: BorderMotion::new(),
             motion: BTreeMap::new(),
             graphics: Vec::new(),
             graphic_index: HashMap::new(),
@@ -365,6 +374,8 @@ impl TermBuf {
                 }
                 buf.motion.clear();
                 buf.borders.clear();
+                buf.scene = Scene::default();
+                buf.border_motion.clear();
                 buf.graphics.clear();
                 buf.graphic_index.clear();
                 buf.icon_text.clear();
@@ -424,10 +435,12 @@ impl TermBuf {
                 .get(index + 1)
                 .is_some_and(|cell| cell.continuation)
         {
+            self.scene.cover(index..index + 1);
             self.clear_motion(index);
             return;
         }
         if let Some(range) = self.grapheme_span(index) {
+            self.scene.cover(range.clone());
             self.clear_motion(range.start);
             for cell in &mut self.cells[range] {
                 cell.set(NULL, style);
@@ -505,6 +518,7 @@ impl TermBuf {
             // the fill overwrites the rest.
             self.clear_for_write(start, *style);
             self.clear_for_write(end - 1, *style);
+            self.scene.cover(start..end);
             self.clear_motion_range(start..end);
             self.clear_icon_text_range(start..end);
             for cell in &mut self.cells[start..end] {

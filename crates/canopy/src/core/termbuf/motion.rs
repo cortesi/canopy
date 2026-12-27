@@ -13,6 +13,7 @@ use std::{
 use super::TermBuf;
 use crate::{
     core::cursor::{CursorMotion, CursorShape},
+    error::Result,
     geom::{Point, Rect},
     render::PLACEHOLDER_CHAR,
     style::{Attr, AttrSet, Color, Coverage, Mix, MotionClocks, Paint, ResolvedStyle, Rest},
@@ -50,7 +51,7 @@ pub enum MotionStyle {
 
 impl MotionStyle {
     /// Resolve the style at the clocks' time.
-    fn resolve(&self, clocks: &MotionClocks) -> ResolvedStyle {
+    pub(super) fn resolve(&self, clocks: &MotionClocks) -> ResolvedStyle {
         match self {
             Self::Paint {
                 fg,
@@ -211,9 +212,56 @@ impl TermBuf {
         }
     }
 
-    /// Return whether any grapheme moves.
+    /// Preserve the animation of a sampled background. Foreground motion
+    /// affects it only where glyph coverage contributes to the background.
+    pub(super) fn background_motion(&self, base: usize) -> Option<MotionStyle> {
+        let mut motion = self.motion.get(&base)?.style.clone();
+        if let MotionStyle::Paint {
+            fg, bg, coverage, ..
+        } = &mut motion
+        {
+            if coverage.is_none_or(|c| c.bg == 0) {
+                *fg = Paint::Solid(Color::Black);
+            }
+            if !fg.moves() && !bg.moves() {
+                return None;
+            }
+        }
+        Some(motion)
+    }
+
+    /// Blank an inherited ground. Sample both halves of a wide grapheme
+    /// before erasing its base, and discard any placeholder foreground ID.
+    pub(crate) fn blank(&mut self, rect: Rect) -> Result<()> {
+        let Some(rect) = rect.intersect(self.rect()) else {
+            return Ok(());
+        };
+        for y in rect.tl.y..rect.bottom() {
+            let mut x = rect.tl.x;
+            while x < rect.right() {
+                let Some(index) = self.idx(Point::new(x, y)) else {
+                    break;
+                };
+                let Some(span) = self.grapheme_span(index) else {
+                    break;
+                };
+                let style = self.cells[span.start].style;
+                let motion = self.background_motion(span.start);
+                let end = (x + (span.end - index) as u32).min(rect.right());
+                let blank = ResolvedStyle::new(style.bg, style.bg, AttrSet::default());
+                self.fill(&blank, Rect::new(x, y, end - x, 1), ' ')?;
+                if let Some(motion) = motion {
+                    self.set_motion(Rect::new(x, y, end - x, 1), |_| motion.clone());
+                }
+                x = end;
+            }
+        }
+        Ok(())
+    }
+
+    /// Return whether any grapheme, edge or cutout moves.
     pub(crate) fn has_motion(&self) -> bool {
-        !self.motion.is_empty()
+        !self.motion.is_empty() || !self.border_motion.is_empty()
     }
 
     /// Return whether a cursor moves.
@@ -225,6 +273,11 @@ impl TermBuf {
 
     /// Write the current style of every moving grapheme.
     pub(crate) fn apply_motion(&mut self, clocks: &MotionClocks) {
+        for (&(index, channel), motion) in &self.border_motion {
+            if let Some(set) = self.borders.get_mut(&index) {
+                channel.apply(set, motion, clocks);
+            }
+        }
         let Self { motion, cells, .. } = self;
         for (&index, record) in motion.iter() {
             let style = record.style.resolve(clocks);
@@ -247,6 +300,20 @@ impl TermBuf {
         if emitted.size != self.size {
             return true;
         }
+        if self
+            .border_motion
+            .iter()
+            .any(|(&(index, channel), motion)| {
+                let Some(previous) = emitted.borders.get(&index) else {
+                    return true;
+                };
+                let mut current = *previous;
+                channel.apply(&mut current, motion, clocks);
+                current != *previous
+            })
+        {
+            return true;
+        }
         self.motion.iter().any(|(&index, record)| {
             emitted
                 .cells
@@ -264,6 +331,11 @@ impl TermBuf {
         self.motion
             .values()
             .filter_map(|record| record.style.next_change(clocks, sample))
+            .chain(
+                self.border_motion
+                    .values()
+                    .filter_map(|motion| motion.next_change(clocks, sample)),
+            )
             .min()
     }
 
@@ -330,7 +402,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
-    use crate::{error::Result, geom::Size, style::Animation};
+    use crate::{geom::Size, style::Animation};
 
     fn ground() -> ResolvedStyle {
         ResolvedStyle::new(Color::White, Color::Black, AttrSet::default())

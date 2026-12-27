@@ -113,23 +113,51 @@ impl Color {
     pub fn rgb(self) -> (u8, u8, u8) {
         match self {
             Self::Rgb { r, g, b } => (r, g, b),
-            Self::Black => ANSI16[0],
-            Self::DarkRed => ANSI16[1],
-            Self::DarkGreen => ANSI16[2],
-            Self::DarkYellow => ANSI16[3],
-            Self::DarkBlue => ANSI16[4],
-            Self::DarkMagenta => ANSI16[5],
-            Self::DarkCyan => ANSI16[6],
-            Self::Grey => ANSI16[7],
-            Self::DarkGrey => ANSI16[8],
-            Self::Red => ANSI16[9],
-            Self::Green => ANSI16[10],
-            Self::Yellow => ANSI16[11],
-            Self::Blue => ANSI16[12],
-            Self::Magenta => ANSI16[13],
-            Self::Cyan => ANSI16[14],
-            Self::White => ANSI16[15],
-            Self::AnsiValue(n) => ansi_to_rgb(n),
+            _ => ansi_to_rgb(self.palette_index().unwrap_or_default()),
+        }
+    }
+
+    /// Return the equivalent ANSI index of a named or indexed color.
+    pub(crate) fn palette_index(self) -> Option<u8> {
+        Some(match self {
+            Self::Rgb { .. } => return None,
+            Self::AnsiValue(n) => n,
+            Self::Black => 0,
+            Self::DarkRed => 1,
+            Self::DarkGreen => 2,
+            Self::DarkYellow => 3,
+            Self::DarkBlue => 4,
+            Self::DarkMagenta => 5,
+            Self::DarkCyan => 6,
+            Self::Grey => 7,
+            Self::DarkGrey => 8,
+            Self::Red => 9,
+            Self::Green => 10,
+            Self::Yellow => 11,
+            Self::Blue => 12,
+            Self::Magenta => 13,
+            Self::Cyan => 14,
+            Self::White => 15,
+        })
+    }
+
+    /// Resolve ink without losing a named color's terminal palette identity.
+    pub(crate) fn border_color(self) -> itty_protocol::Color {
+        if let Some(index) = self.palette_index() {
+            itty_protocol::Color::Palette(index)
+        } else {
+            let (r, g, b) = self.rgb();
+            itty_protocol::Color::Rgb(r, g, b)
+        }
+    }
+
+    /// A frame samples a concrete color even on the root background.
+    pub(crate) fn outside(self) -> itty_protocol::Outside {
+        if let Some(index) = self.palette_index() {
+            itty_protocol::Outside::Palette(index)
+        } else {
+            let (r, g, b) = self.rgb();
+            itty_protocol::Outside::Rgb(r, g, b)
         }
     }
 

@@ -108,9 +108,9 @@ pub mod render {
         canopy::MotionSettings,
         cursor,
         render::{
-            Glyphs, GraphicId, GraphicPlacement, GraphicsCapabilities, MAX_PLACEHOLDER_DIM,
-            NopBackend, PLACEHOLDER_CHAR, Render, RenderBackend, diacritic_to_index,
-            index_to_diacritic,
+            EdgeStroke, Glyphs, GraphicId, GraphicPlacement, GraphicsCapabilities,
+            MAX_PLACEHOLDER_DIM, NopBackend, Outline, PLACEHOLDER_CHAR, Pattern, Render,
+            RenderBackend, Side, diacritic_to_index, index_to_diacritic,
         },
         termbuf::{
             BorderRun, CaptureGraphic, CaptureRun, CaptureStyle, Cell, RenderLimits, ScreenCapture,
