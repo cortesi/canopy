@@ -14,6 +14,7 @@ use crate::{
     commands::{ArgValue, CommandStatus},
     error::Result,
     geom::{Rect, Size},
+    layout::FrameMode,
     runtime::FrameId,
     tree::NodeIdentity,
 };
@@ -71,6 +72,8 @@ pub struct NodeSnapshot {
 pub struct FrameSnapshot {
     /// Publication generation shared with turn outcomes.
     pub frame_id: FrameId,
+    /// Frame layout used to paint this publication.
+    pub frame_mode: FrameMode,
     /// The rendered frame buffer, shared with the backend emitter.
     pub buffer: Arc<TermBuf>,
     /// All live arena nodes, including detached trees.
@@ -142,6 +145,7 @@ pub(super) fn capture(
     }
     Ok(FrameSnapshot {
         frame_id,
+        frame_mode: core.frame_mode,
         buffer,
         nodes,
         focus: core.focus,

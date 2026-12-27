@@ -15,6 +15,7 @@ use crate::{
     commands::{CommandError, CommandParamKind, CommandRequirement},
     desktop, geom,
     input::{self, BindingActionKind, BindingId, BindingPhase, InputSpec},
+    layout::FrameMode,
     render::{MotionSettings, ScreenCapture, cursor},
     runtime::{self, NoticeLevel, NoticePost, NoticeSource},
     script::{self, ScriptShot},
@@ -1142,6 +1143,8 @@ pub(super) struct ScreenCell {
 pub(super) struct FrameSnapshot {
     /// Number of the frame, which grows with each frame.
     frame_id: u64,
+    /// Frame layout used to paint this publication.
+    frame_mode: FrameMode,
     /// Screen size in cells.
     size: Size,
     /// Node that owned focus.
@@ -1171,6 +1174,7 @@ impl From<&runtime::FrameSnapshot> for FrameSnapshot {
         };
         Self {
             frame_id: frame.frame_id.0,
+            frame_mode: frame.frame_mode,
             size: size.into(),
             focus: frame.focus,
             nodes: list(&frame.nodes),

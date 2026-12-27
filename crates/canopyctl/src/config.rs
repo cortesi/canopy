@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail};
+use canopy::layout::FrameMode;
 use canopy_term::{TermCommand, is_cargo_package_var};
 use serde::Deserialize;
 use tokio::process::Command;
@@ -97,6 +98,8 @@ pub struct GallerySettings {
     pub sizes: Vec<String>,
     /// Per-script timeout in milliseconds.
     pub timeout_ms: Option<u64>,
+    /// Frame layout for each script.
+    pub frame_mode: Option<FrameMode>,
     /// Font size in pixels, before the scale.
     pub font_size: f32,
     /// Image pixels for each pixel of the font size.
@@ -268,6 +271,7 @@ impl LoadedConfig {
             out: self.resolve_path(&section.out.unwrap_or_else(|| "tmp/gallery".into())),
             sizes: section.sizes.unwrap_or_else(|| vec!["100x30".to_owned()]),
             timeout_ms: section.timeout_ms,
+            frame_mode: None,
             font_size: section.font_size.unwrap_or(shot.font_size),
             scale: section.scale.unwrap_or(shot.scale),
             title,

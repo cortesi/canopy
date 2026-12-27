@@ -245,6 +245,7 @@ fn failed_output_repaints_even_when_the_next_frame_reverts() -> Result<()> {
 fn publish(canopy: &mut Canopy, buffer: TermBuf) {
     canopy.frame.snapshot = Some(Arc::new(FrameSnapshot {
         frame_id: FrameId(0),
+        frame_mode: canopy.frame_mode(),
         buffer: Arc::new(buffer),
         nodes: Vec::new(),
         focus: None,

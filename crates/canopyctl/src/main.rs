@@ -30,7 +30,11 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use canopy::render::{GraphicsCapabilities, ScreenCapture};
+use canopy::{
+    ScriptEnum,
+    layout::FrameMode,
+    render::{GraphicsCapabilities, ScreenCapture},
+};
 use canopy_mcp::{
     ApplyFixtureRequest, ApplyFixtureResponse, BootstrapRequest, EvalReport, READY_SOCKET_ENV,
     ScreenSize, ScriptErrorType, ScriptEvalRequest, SuiteConfig, plan_suite,
@@ -212,6 +216,9 @@ struct ApiArgs {
 /// Arguments for `canopyctl smoke`.
 #[derive(Args)]
 struct SmokeArgs {
+    /// Headless frame layout (glyphs, gutters, or precise). Defaults to glyphs.
+    #[arg(long, value_parser = parse_frame_mode, conflicts_with = "socket")]
+    frame_mode: Option<FrameMode>,
     /// Optional explicit script paths relative to the suite root.
     scripts: Vec<PathBuf>,
     /// Suite directory, in place of `[smoke].suite`.
@@ -231,6 +238,9 @@ struct SmokeArgs {
 /// Arguments for `canopyctl gallery`.
 #[derive(Args)]
 struct GalleryArgs {
+    /// Headless frame layout (glyphs, gutters, or precise). Defaults to glyphs.
+    #[arg(long, value_parser = parse_frame_mode)]
+    frame_mode: Option<FrameMode>,
     /// Scripts to run, relative to the suite. Every script runs by default.
     scripts: Vec<PathBuf>,
     /// Suite directory, in place of `[gallery].suite`.
@@ -275,6 +285,9 @@ struct ReplayArgs {
 /// Arguments for `canopyctl eval`.
 #[derive(Args)]
 struct EvalArgs {
+    /// Headless frame layout (glyphs, gutters, or precise). Defaults to glyphs.
+    #[arg(long, value_parser = parse_frame_mode, conflicts_with = "socket")]
+    frame_mode: Option<FrameMode>,
     /// Inline Luau source.
     script: Option<String>,
     /// Path to a Luau source file.
@@ -354,6 +367,8 @@ struct ScreenshotRequest {
     /// Screen size of a headless app, 120x40 by default. A live app is drawn
     /// at its own size, and refuses any other.
     screen: Option<ScreenSize>,
+    /// Headless frame layout. The default is glyphs.
+    frame_mode: Option<FrameMode>,
     /// Timeout of the source in milliseconds.
     timeout_ms: Option<u64>,
 }
@@ -374,6 +389,7 @@ impl ScreenshotRequest {
             screen: self.screen,
             timeout_ms: self.timeout_ms,
             graphics,
+            frame_mode: self.frame_mode,
             ..ScriptEvalRequest::new(match self.source {
                 Some(source) => format!("{TOOL_SOURCE_PREFIX}{source}\nend)()\n{capture}"),
                 None => capture.to_owned(),
@@ -817,6 +833,7 @@ async fn smoke_command(config: LoadedConfig, args: SmokeArgs) -> Result<()> {
     let suite_dir = named_dir(args.suite.as_deref(), config.smoke_suite_dir())?;
     let mut suite = SuiteConfig::new(&suite_dir);
     suite.scripts = args.scripts;
+    suite.frame_mode = args.frame_mode;
     suite.timeout_ms = config.smoke_timeout_ms(args.timeout_ms);
     suite.fail_fast = config.smoke_fail_fast(args.fail_fast);
 
@@ -875,6 +892,7 @@ async fn gallery_command(config: LoadedConfig, args: GalleryArgs) -> Result<()> 
         settings.sizes = args.sizes;
     }
     settings.timeout_ms = args.timeout_ms.or(settings.timeout_ms);
+    settings.frame_mode = args.frame_mode;
     let fixture = gallery_fixture(&config).await?;
     let command = config.gallery_command(&args.command, fixture.as_ref().map(TempDir::path))?;
     let session = Session::spawn_headless(&command).await?;
@@ -906,6 +924,11 @@ async fn gallery_fixture(config: &LoadedConfig) -> Result<Option<TempDir>> {
         bail!("the gallery setup failed ({status}): {setup}");
     }
     Ok(Some(directory))
+}
+
+/// Parse a frame mode with the same names as the script API.
+fn parse_frame_mode(text: &str) -> result::Result<FrameMode, String> {
+    FrameMode::from_name(text).ok_or_else(|| "expected glyphs, gutters, or precise".to_owned())
 }
 
 /// Validate a screen size and keep its text.
@@ -959,7 +982,16 @@ async fn replay_file(session: &Session, envelope: ReplayEnvelope, args: &ReplayA
     for difference in differences {
         eprintln!("OVERRIDE {difference}");
     }
-    replay_entries(session, envelope.steps, envelope.fixture, requested, args).await
+    let frame_mode = requested.and(envelope.frame_mode);
+    replay_entries(
+        session,
+        envelope.steps,
+        envelope.fixture,
+        requested,
+        frame_mode,
+        args,
+    )
+    .await
 }
 
 /// Execute selected steps and compare both successful and failed expectations.
@@ -970,6 +1002,7 @@ async fn replay_entries(
     steps: Vec<ReplayStep>,
     mut fixture: Option<String>,
     screen: Option<ScreenSize>,
+    frame_mode: Option<FrameMode>,
     args: &ReplayArgs,
 ) -> Result<()> {
     let mut failed = 0usize;
@@ -992,6 +1025,7 @@ async fn replay_entries(
                 fixture: step_fixture,
                 timeout_ms: args.timeout_ms,
                 screen,
+                frame_mode,
                 ..ScriptEvalRequest::new(step.source)
             })
             .await?;
@@ -1065,6 +1099,7 @@ async fn eval_command(config: LoadedConfig, args: EvalArgs) -> Result<()> {
             fixture: args.fixture.clone(),
             timeout_ms: args.timeout_ms,
             screen: args.screen,
+            frame_mode: args.frame_mode,
             ..ScriptEvalRequest::new(script.clone())
         })
         .await?;
@@ -1073,6 +1108,7 @@ async fn eval_command(config: LoadedConfig, args: EvalArgs) -> Result<()> {
         script,
         args.replay_out.as_deref(),
         args.fixture,
+        args.frame_mode,
         &mut io::stdout().lock(),
     )?;
     if !outcome.success() {
@@ -1088,12 +1124,16 @@ fn write_eval_output(
     script: String,
     replay_out: Option<&Path>,
     fixture: Option<String>,
+    frame_mode: Option<FrameMode>,
     output: &mut impl Write,
 ) -> Result<()> {
     serde_json::to_writer_pretty(&mut *output, outcome)?;
     writeln!(output)?;
     if let Some(path) = replay_out {
-        write_replay(path, &ReplayEnvelope::record(script, fixture, outcome)?)?;
+        write_replay(
+            path,
+            &ReplayEnvelope::record(script, fixture, frame_mode, outcome)?,
+        )?;
     }
     Ok(())
 }
@@ -1617,6 +1657,7 @@ mod tests {
                 api_digest: bootstrap.metadata.api_digest.expect("live digest"),
                 execution: ExecutionMode::LiveSession,
                 screen: bootstrap.metadata.screen.context("live screen")?,
+                frame_mode: None,
                 fixture: Some("seed".into()),
                 reset: ResetPolicy::External,
                 steps: [
@@ -1875,7 +1916,7 @@ mod tests {
             outcome.value(),
             Some(&contracts::expected().to_external_json_value()?)
         );
-        let envelope = ReplayEnvelope::record(contracts::SCRIPT.to_owned(), None, &outcome)?;
+        let envelope = ReplayEnvelope::record(contracts::SCRIPT.to_owned(), None, None, &outcome)?;
         let encoded = serde_json::to_string(&envelope)?;
         let replay = replay::parse_replay(&encoded)?;
         let (session, calls, replay_peer) = factory_session().await?;
@@ -1904,6 +1945,7 @@ mod tests {
             api_digest: "wrong digest".into(),
             execution: ExecutionMode::LiveSession,
             screen: target.metadata.screen.context("target screen")?,
+            frame_mode: None,
             fixture: None,
             reset: ResetPolicy::External,
             steps: vec![ReplayStep {
@@ -1940,13 +1982,21 @@ mod tests {
             source: "error(\"expected failure\")".into(),
             expect: ReplayExpectation { success: false },
         }];
-        replay_entries(&session, steps.clone(), None, None, &ReplayArgs::default()).await?;
+        replay_entries(
+            &session,
+            steps.clone(),
+            None,
+            None,
+            None,
+            &ReplayArgs::default(),
+        )
+        .await?;
         assert!(calls.lock().await.is_empty());
         let args = ReplayArgs {
             include_failed: true,
             ..ReplayArgs::default()
         };
-        replay_entries(&session, steps, None, None, &args).await?;
+        replay_entries(&session, steps, None, None, None, &args).await?;
         assert_eq!(calls.lock().await.len(), 1);
         let error = replay_entries(
             &session,
@@ -1954,6 +2004,7 @@ mod tests {
                 source: "return true".into(),
                 expect: ReplayExpectation { success: false },
             }],
+            None,
             None,
             None,
             &args,
@@ -2114,7 +2165,7 @@ mod tests {
                 fail_fast,
                 ..ReplayArgs::default()
             };
-            let error = replay_entries(&session, journal, None, None, &args)
+            let error = replay_entries(&session, journal, None, None, None, &args)
                 .await
                 .unwrap_err();
             assert_eq!(error.to_string(), "1 replay entries failed; 0 skipped");
@@ -2143,12 +2194,14 @@ mod tests {
             "failure".to_owned(),
             Some(&journal),
             None,
+            Some(FrameMode::Gutters),
             &mut output,
         )?;
         let decoded: EvalReport = serde_json::from_slice(&output)?;
         assert!(!decoded.success());
         assert_eq!(decoded, outcome);
         let envelope = load_replay(&journal)?;
+        assert_eq!(envelope.frame_mode, Some(FrameMode::Gutters));
         assert_eq!(envelope.steps.len(), 1);
         assert!(!envelope.steps[0].expect.success);
         assert_eq!(envelope.steps[0].source, "failure");

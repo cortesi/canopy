@@ -209,6 +209,7 @@ pub async fn run(
     let mut suite = SuiteConfig::new(&settings.suite);
     suite.scripts = scripts;
     suite.timeout_ms = settings.timeout_ms;
+    suite.frame_mode = settings.frame_mode;
     let plan = plan_suite(&suite)?;
     check_out(&settings.out)?;
     let staging = sibling(&settings.out, "staging")?;

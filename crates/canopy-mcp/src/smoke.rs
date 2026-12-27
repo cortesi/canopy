@@ -3,6 +3,8 @@ use std::{
     path::{Component, Path, PathBuf, absolute},
 };
 
+use canopy::layout::FrameMode;
+
 use crate::{
     AppFactory, Error, Result,
     script::{EvalReport, ScriptEvalRequest},
@@ -19,6 +21,8 @@ pub struct SuiteConfig {
     pub scripts: Vec<PathBuf>,
     /// Optional per-script timeout in milliseconds.
     pub timeout_ms: Option<u64>,
+    /// Frame layout for each headless script.
+    pub frame_mode: Option<FrameMode>,
     /// Stop after the first failed script.
     pub fail_fast: bool,
 }
@@ -30,6 +34,7 @@ impl SuiteConfig {
             suite_dir: suite_dir.into(),
             scripts: Vec::new(),
             timeout_ms: None,
+            frame_mode: None,
             fail_fast: false,
         }
     }
@@ -85,6 +90,7 @@ pub fn plan_suite(config: &SuiteConfig) -> Result<Vec<SuiteScript>> {
                 request: ScriptEvalRequest {
                     fixture,
                     timeout_ms: config.timeout_ms,
+                    frame_mode: config.frame_mode,
                     ..ScriptEvalRequest::new(source)
                 },
             })

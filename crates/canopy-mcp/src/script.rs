@@ -8,6 +8,7 @@ use canopy::{
     Canopy,
     commands::{CommandStatus, CommandTarget, ScriptEnum},
     error::{Error as CanopyError, Result as CanopyResult, ScriptErrorKind},
+    layout::FrameMode,
     render::{GraphicsCapabilities, NopBackend},
     script::{
         AutomationHandle, EvalOutcome, EvalRequest, FixtureInfo, ScriptAssertion,
@@ -57,6 +58,9 @@ pub struct ScriptEvalRequest {
     /// dimensions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen: Option<ScreenSize>,
+    /// Frame layout for a headless evaluation. The default is glyphs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_mode: Option<FrameMode>,
     /// Optional headless terminal graphics capabilities (for example Kitty
     /// `U=1` placeholders and cell pixel dimensions for screenshot rendering).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -72,6 +76,7 @@ impl ScriptEvalRequest {
             fixture: None,
             timeout_ms: None,
             screen: None,
+            frame_mode: None,
             graphics: None,
         }
     }
@@ -516,7 +521,7 @@ impl AppFactory {
         let screen = request.screen.unwrap_or_default();
         screen.validate()?;
         let mut metadata = ExecutionMetadata::fresh(self.metadata(), screen);
-        let canopy = build_headless(self, screen, None, None, &mut metadata)?;
+        let canopy = build_headless(self, screen, None, &mut metadata)?;
         Ok(bootstrap_for_canopy(&canopy, metadata)?)
     }
 
@@ -557,13 +562,7 @@ impl AppFactory {
                 );
             }
             let total_start = Instant::now();
-            let mut canopy = match build_headless(
-                self,
-                screen,
-                request.fixture.as_deref(),
-                request.graphics,
-                &mut metadata,
-            ) {
+            let mut canopy = match build_headless(self, screen, Some(request), &mut metadata) {
                 Ok(canopy) => canopy,
                 Err(error) => {
                     return EvalReport::error_only(
@@ -729,6 +728,11 @@ fn validate_live_request(
             "live sessions do not support eval(fixture=...); use apply_fixture instead".into(),
         ));
     }
+    if request.frame_mode.is_some() {
+        return Err(CanopyError::Invalid(
+            "a live terminal selects its own frame mode".into(),
+        ));
+    }
     validate_live_screen(request.screen, metadata)
 }
 
@@ -878,17 +882,17 @@ fn outcome_from(completion: EvalOutcome, timing: ScriptTiming) -> EvalReport {
 fn build_headless(
     factory: &AppFactory,
     screen: ScreenSize,
-    fixture: Option<&str>,
-    graphics: Option<GraphicsCapabilities>,
+    request: Option<&ScriptEvalRequest>,
     metadata: &mut ExecutionMetadata,
 ) -> Result<Canopy> {
     let mut canopy = factory.build()?;
     metadata.api_digest = Some(stable_digest(canopy.script_api()?));
-    if let Some(graphics) = graphics {
+    canopy.set_frame_mode(request.and_then(|r| r.frame_mode).unwrap_or_default());
+    if let Some(graphics) = request.and_then(|r| r.graphics) {
         canopy.set_graphics(graphics);
     }
     canopy.set_screen_size(screen.into())?;
-    if let Some(fixture) = fixture {
+    if let Some(fixture) = request.and_then(|r| r.fixture.as_deref()) {
         canopy.apply_fixture(fixture)?;
         metadata.fixture = Some(fixture.to_owned());
     }
@@ -1094,6 +1098,34 @@ mod tests {
     }
 
     #[test]
+    fn headless_frame_mode_is_per_evaluation() {
+        let factory = test_factory();
+        for (frame_mode, expected) in [
+            (Some(FrameMode::Precise), "precise"),
+            (Some(FrameMode::Gutters), "gutters"),
+            (Some(FrameMode::Glyphs), "glyphs"),
+            (None, "glyphs"),
+        ] {
+            let request = ScriptEvalRequest {
+                frame_mode,
+                screen: Some(ScreenSize {
+                    width: 20,
+                    height: 5,
+                }),
+                ..ScriptEvalRequest::new(
+                    "local frame = assert(canopy.snapshot()) return frame.frame_mode",
+                )
+            };
+            let report = factory.evaluate(&request);
+            assert_eq!(
+                report.value(),
+                Some(&JsonValue::from(expected)),
+                "{report:?}"
+            );
+        }
+    }
+
+    #[test]
     fn headless_metadata_preserves_reset_contract_and_independent_sessions() {
         let factory = test_factory_with(crate::AppMetadata {
             app: "persistent-test".into(),
@@ -1233,6 +1265,8 @@ mod tests {
         assert_eq!(canopy.snapshot().unwrap().size(), Size::new(20, 5));
         request.screen = None;
         assert!(validate_live_request(&request, &first).is_ok());
+        request.frame_mode = Some(FrameMode::Precise);
+        assert!(validate_live_request(&request, &first).is_err());
         Ok(())
     }
 

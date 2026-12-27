@@ -3,6 +3,7 @@
 use std::{fs, path::Path};
 
 use anyhow::{Context, Result, anyhow, bail};
+use canopy::layout::FrameMode;
 use canopy_mcp::{EvalReport, ExecutionMetadata, ExecutionMode, ResetPolicy, ScreenSize};
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +24,9 @@ pub struct ReplayEnvelope {
     pub execution: ExecutionMode,
     /// Screen size used for the recorded evaluation.
     pub screen: ScreenSize,
+    /// Frame layout requested for each headless evaluation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_mode: Option<FrameMode>,
     /// Explicit reset fixture, if any.
     pub fixture: Option<String>,
     /// Declared domain-state reset contract.
@@ -109,7 +113,12 @@ impl ReplayEnvelope {
     }
 
     /// Record one evaluation using its actual execution metadata.
-    pub fn record(source: String, fixture: Option<String>, outcome: &EvalReport) -> Result<Self> {
+    pub fn record(
+        source: String,
+        fixture: Option<String>,
+        frame_mode: Option<FrameMode>,
+        outcome: &EvalReport,
+    ) -> Result<Self> {
         let metadata = &outcome.metadata;
         let envelope = Self {
             schema: REPLAY_SCHEMA.into(),
@@ -123,6 +132,7 @@ impl ReplayEnvelope {
                 .screen
                 .ok_or_else(|| anyhow!("cannot record replay without a screen"))?,
             fixture,
+            frame_mode,
             reset: metadata.reset,
             steps: vec![ReplayStep {
                 source,
