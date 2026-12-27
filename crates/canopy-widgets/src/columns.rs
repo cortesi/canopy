@@ -1,20 +1,24 @@
 //! Panes side by side, with dividers that show their scroll positions, and
 //! an optional frame that marks the pane with focus.
 
+use std::result;
+
 use canopy::{
     Context, EventOutcome, NodeId, Register, Setup, ViewContext, Widget, derive_commands,
     error::Result,
     geom::{Line, Rect},
-    input::Event,
-    layout::{Direction, Edges, Layout, ScrollAxis},
-    render::Render,
+    input::{Event, mouse::ScrollTrack},
+    layout::{Direction, Edges, FrameMode, Layout, ScrollAxis},
+    render::{Outline, Render},
+    runtime::WidgetSemantics,
     text::{self, Truncate},
     tree::FocusScope,
 };
 
 use crate::{
-    border::BoxGlyphs,
-    scrollbar::{Scrollbar, ScrollbarGlyphs, edge_track, pane_target},
+    Band, BoxGlyphs, Caption, FrameError, FrameSpec, Track,
+    frame_paint::BoxPaint,
+    scrollbar::{Projection, Scrollbar, ScrollbarGlyphs, edge_track, pane_target},
 };
 
 /// Default bindings exposed through `columns.default_bindings()`.
@@ -59,25 +63,38 @@ pub struct Columns {
     glyphs: ScrollbarGlyphs,
     /// Thumbs drawn in the dividers.
     scrollbar: Scrollbar,
-    /// Glyphs of the frame around each pane, and of the box around the pane
-    /// with focus, or `None` for a row without a frame.
-    frame: Option<(BoxGlyphs, BoxGlyphs)>,
+    /// The two looks of a framed row. Unframed rows retain their divider.
+    frame: Option<Box<[FrameSpec; 2]>>,
+    /// The stock glyph constructor supports implicit title rows.
+    stock: bool,
+    /// Explicit band reservations shared by both looks.
+    header: Option<bool>,
+    /// Footer reservation shared by both looks.
+    footer: bool,
     /// Panes that stand for focus held by the columns or an ancestor.
     home: Vec<NodeId>,
-    /// The label of each labelled pane: its style and its text.
-    labels: Vec<(NodeId, String, String)>,
-    /// The title of each titled pane.
-    titles: Vec<(NodeId, Title)>,
+    /// The caption slots of each labelled pane.
+    captions: Vec<PaneCaptions>,
 }
 
-/// The title of a pane, at the left end of the rule above it.
-struct Title {
-    /// The style it draws in.
-    style: String,
-    /// Its text, which `truncate` shortens to fit the rule.
-    text: String,
-    /// The end of `text` that gives way.
-    truncate: Truncate,
+/// Captions belong to the pane, independently of which look is active.
+struct PaneCaptions {
+    /// The pane under this header.
+    pane: NodeId,
+    /// The full title and label.
+    header: Band,
+    /// A shorter spelling of the label to try in a narrow box.
+    short: Option<String>,
+}
+
+/// The resolved box of a visible pane.
+struct PaneBox<'a> {
+    /// Child whose content fills the box.
+    pane: NodeId,
+    /// Geometry and style of the box.
+    paint: BoxPaint<'a>,
+    /// Captured before any box is filled.
+    outline: Option<Outline>,
 }
 
 #[derive_commands]
@@ -89,8 +106,10 @@ impl Columns {
             scrollbar: Self::scrollbar(ScrollbarGlyphs::THIN, false),
             frame: None,
             home: Vec::new(),
-            labels: Vec::new(),
-            titles: Vec::new(),
+            captions: Vec::new(),
+            header: None,
+            footer: false,
+            stock: false,
         }
     }
 
@@ -100,13 +119,57 @@ impl Columns {
     /// The frame takes a row above and below the panes and a column left of
     /// the first. The dividers become the boxes' shared sides, and the
     /// trailing column the last box's right side. Where two light boxes meet,
-    /// the rules join in a tee; beside the focused box, the junction takes
-    /// that box's corner.
+    /// the rules join in a tee. A focused side keeps all three arms.
     #[must_use]
     pub fn with_frame(mut self, light: BoxGlyphs, focused: BoxGlyphs) -> Self {
-        self.frame = Some((light, focused));
+        self.frame = Some(Box::new([
+            FrameSpec::pane(light, false),
+            FrameSpec::pane(focused, true),
+        ]));
+        self.stock = true;
+        self.header = None;
+        self.footer = false;
         self.scrollbar = Self::scrollbar(self.glyphs, true);
         self
+    }
+
+    /// Use two looks with the same reservations and empty caption slots.
+    /// Set the title and label of each pane on the mounted row.
+    pub fn with_frames(
+        mut self,
+        normal: FrameSpec,
+        marked: FrameSpec,
+    ) -> result::Result<Self, FrameError> {
+        for spec in [&normal, &marked] {
+            if spec.horizontal != Track::Off {
+                return Err(FrameError::HorizontalTrack);
+            }
+            if [&spec.header, &spec.footer]
+                .into_iter()
+                .flatten()
+                .any(|b| b.start.is_some() || b.end.is_some())
+            {
+                return Err(FrameError::PaneCaption);
+            }
+        }
+        normal.validate()?;
+        normal.validate_focus(&marked)?;
+        self.header = Some(normal.header.is_some());
+        self.footer = normal.footer.is_some();
+        self.stock = false;
+        self.frame = Some(Box::new([normal, marked]));
+        self.scrollbar = Self::scrollbar(self.glyphs, true);
+        Ok(self)
+    }
+
+    /// Reserve or release the row of pane titles without losing any text.
+    pub fn set_header_reserved(&mut self, reserved: bool) {
+        self.header = Some(reserved);
+    }
+
+    /// Reserve or release the footer row in both looks.
+    pub fn set_footer_reserved(&mut self, reserved: bool) {
+        self.footer = reserved;
     }
 
     /// Set the panes that stand for focus held by the columns or an
@@ -131,22 +194,62 @@ impl Columns {
         style: impl Into<String>,
         text: impl Into<String>,
     ) {
-        let pane = pane.into();
-        let text = text.into();
-        self.labels.retain(|(labelled, ..)| *labelled != pane);
-        if !text.is_empty() {
-            self.labels.push((pane, style.into(), text));
-        }
+        self.set_label_with_fallback(pane, style, text, "");
     }
 
-    /// Return the label text of `pane`, or none.
+    /// Try a shorter label before omitting it. Inspection keeps the full text.
+    pub fn set_label_with_fallback(
+        &mut self,
+        pane: impl Into<NodeId>,
+        style: impl Into<String>,
+        text: impl Into<String>,
+        fallback: impl Into<String>,
+    ) {
+        let pane = pane.into();
+        let text = text.into();
+        let fallback = fallback.into();
+        let slot = self.caption_mut(pane);
+        slot.header.end = (!text.is_empty()).then(|| Caption {
+            text,
+            style: style.into(),
+            truncate: Truncate::End,
+        });
+        slot.short = (!fallback.is_empty() && slot.header.end.is_some()).then_some(fallback);
+        self.retain_captions();
+    }
+
+    /// Return the full label text of `pane`, or none.
     #[must_use]
     pub fn label(&self, pane: impl Into<NodeId>) -> Option<&str> {
-        let pane = pane.into();
-        self.labels
+        Some(&self.caption(pane.into())?.header.end.as_ref()?.text)
+    }
+
+    /// Look up the captions for one child.
+    fn caption(&self, pane: NodeId) -> Option<&PaneCaptions> {
+        self.captions.iter().find(|c| c.pane == pane)
+    }
+
+    /// Open a slot the first time either caption is supplied.
+    fn caption_mut(&mut self, pane: NodeId) -> &mut PaneCaptions {
+        let index = self
+            .captions
             .iter()
-            .find(|(labelled, ..)| *labelled == pane)
-            .map(|(_, _, text)| text.as_str())
+            .position(|c| c.pane == pane)
+            .unwrap_or_else(|| {
+                self.captions.push(PaneCaptions {
+                    pane,
+                    header: Band::default(),
+                    short: None,
+                });
+                self.captions.len() - 1
+            });
+        &mut self.captions[index]
+    }
+
+    /// Release an implicit header as soon as the final caption disappears.
+    fn retain_captions(&mut self) {
+        self.captions
+            .retain(|c| c.header.start.is_some() || c.header.end.is_some());
     }
 
     /// Title `pane` with `text` in `style`, at the left end of the frame's
@@ -165,31 +268,19 @@ impl Columns {
         text: impl Into<String>,
         truncate: Truncate,
     ) {
-        let pane = pane.into();
         let text = text.into();
-        self.titles.retain(|(titled, _)| *titled != pane);
-        if !text.is_empty() {
-            let style = style.into();
-            self.titles.push((
-                pane,
-                Title {
-                    style,
-                    text,
-                    truncate,
-                },
-            ));
-        }
+        self.caption_mut(pane.into()).header.start = (!text.is_empty()).then(|| Caption {
+            style: style.into(),
+            text,
+            truncate,
+        });
+        self.retain_captions();
     }
 
-    /// Return the title text of `pane`, as it stands before truncation, or
-    /// none.
+    /// Return the title text of `pane`, before truncation.
     #[must_use]
     pub fn title(&self, pane: impl Into<NodeId>) -> Option<&str> {
-        let pane = pane.into();
-        self.titles
-            .iter()
-            .find(|(titled, _)| *titled == pane)
-            .map(|(_, title)| title.text.as_str())
+        Some(&self.caption(pane.into())?.header.start.as_ref()?.text)
     }
 
     /// Build columns with replaced scrollbar glyphs.
@@ -287,6 +378,99 @@ impl Columns {
         self.home.iter().find(|pane| panes.contains(pane)).copied()
     }
 
+    /// Resolve mounted panes in the same coordinate space as frame paint.
+    fn boxes(&self, ctx: &dyn ViewContext, panes: &[NodeId]) -> Vec<PaneBox<'_>> {
+        let (Some(looks), Some(row)) = (&self.frame, ctx.view().frame) else {
+            return Vec::new();
+        };
+        let marked = self.marked(ctx, ctx.node_id(), panes);
+        let own = ctx.view().outer;
+        panes
+            .iter()
+            .filter_map(|&pane| {
+                let body = ctx.view_of(pane)?.outer;
+                let x = u32::try_from(body.left() - own.left()).ok()?;
+                let y = u32::try_from(body.top() - own.top()).ok()?;
+                let layout = row.pane(Rect::new(x, y, body.w, body.h));
+                if layout.outer.is_empty() {
+                    return None;
+                }
+                let mut paint = BoxPaint::new(&looks[usize::from(marked == Some(pane))], layout);
+                if let Some(caption) = self.caption(pane) {
+                    paint = paint.pane(&caption.header, caption.short.as_deref());
+                }
+                Some(PaneBox {
+                    pane,
+                    paint,
+                    outline: None,
+                })
+            })
+            .collect()
+    }
+
+    /// Only the pane on the left owns a shared vertical track.
+    fn projections(ctx: &dyn ViewContext, boxes: &[PaneBox<'_>]) -> Result<Vec<Projection>> {
+        let mut tracks = Vec::new();
+        for (i, pane) in boxes.iter().enumerate() {
+            let paint = &pane.paint;
+            if let Some(mut track) = Projection::resolve(
+                ctx,
+                paint.spec,
+                paint.layout,
+                Some(pane.pane),
+                ScrollAxis::Vertical,
+            )? {
+                if let Some(next) = boxes.get(i + 1)
+                    && next.paint.layout.outer.tl.x == paint.layout.outer.right()
+                {
+                    track.join(next.paint.spec);
+                }
+                track.outline = pane.outline;
+                tracks.push(track);
+            }
+        }
+        Ok(tracks)
+    }
+
+    /// Paint the boxes before their children. The stock glyph helper applies
+    /// only when all four sides and the one-cell shared gaps survived.
+    fn render_adaptive(
+        &self,
+        render: &mut Render,
+        ctx: &dyn ViewContext,
+        panes: &[NodeId],
+    ) -> Result<Vec<Projection>> {
+        let mut boxes = self.boxes(ctx, panes);
+        let (Some(looks), Some(row)) = (&self.frame, ctx.view().frame) else {
+            return Ok(Vec::new());
+        };
+        let stock = self.stock
+            && row.mode == FrameMode::Glyphs
+            && row.padding == Edges::all(1)
+            && row.gap == 1
+            && boxes.len() == panes.len()
+            && (self.captions.is_empty() || !row.header.is_empty());
+        if stock {
+            for pane in &boxes {
+                pane.paint.ground(render)?;
+            }
+            self.render_frame(render, ctx, panes, (looks[0].fallback, looks[1].fallback))?;
+        } else {
+            for pane in &mut boxes {
+                pane.outline = pane.paint.sample(render);
+            }
+            for pane in &boxes {
+                pane.paint.paint_sampled(render, pane.outline)?;
+            }
+        }
+        if row.mode == FrameMode::Glyphs {
+            for pair in boxes.windows(2) {
+                join_boxes(render, &pair[0].paint, &pair[1].paint)?;
+            }
+        }
+        Self::projections(ctx, &boxes)
+    }
+
     /// Draw the boxes around `panes` in `light`, and around the pane with
     /// focus in `focused`.
     fn render_frame(
@@ -359,11 +543,21 @@ impl Columns {
     /// end: the label's start, or the rule's end.
     fn render_label(&self, rndr: &mut Render, pane: NodeId, x: u32, w: u32) -> Result<u32> {
         let end = x + w;
-        let Some((_, style, label)) = self.labels.iter().find(|(labelled, ..)| *labelled == pane)
-        else {
+        let Some(captions) = self.caption(pane) else {
             return Ok(end);
         };
-        let padded = format!(" {label} ");
+        let Some(label) = &captions.header.end else {
+            return Ok(end);
+        };
+        let style = &label.style;
+        let text = if text::width(&label.text).saturating_add(4) <= w {
+            label.text.as_str()
+        } else if let Some(short) = &captions.short {
+            short
+        } else {
+            return Ok(end);
+        };
+        let padded = format!(" {text} ");
         let width = text::width(&padded);
         // A cell of the rule stays on each side of the label.
         if width.saturating_add(2) > w {
@@ -377,7 +571,7 @@ impl Columns {
     /// Draw the title of `pane` on its rule, in the cells from `x` to `end`,
     /// with a cell of the rule at each end.
     fn render_title(&self, rndr: &mut Render, pane: NodeId, x: u32, end: u32) -> Result<()> {
-        let Some((_, title)) = self.titles.iter().find(|(titled, _)| *titled == pane) else {
+        let Some(title) = self.caption(pane).and_then(|c| c.header.start.as_ref()) else {
             return Ok(());
         };
         // Two cells of the rule and the title's two spaces.
@@ -412,17 +606,82 @@ impl Columns {
     }
 }
 
+/// Reconnect the shared rule after individual glyph boxes have drawn.
+/// The winning side supplies the ink. Both arms run into its elbow.
+fn join_boxes(render: &mut Render, left: &BoxPaint<'_>, right: &BoxPaint<'_>) -> Result<()> {
+    let l = left.layout;
+    let r = right.layout;
+    let x = r.outer.tl.x;
+    if l.outer.right() != x.saturating_add(1) {
+        return Ok(());
+    }
+    let candidates = [
+        (
+            left.spec,
+            left.spec.sides.right.as_ref().filter(|_| l.right),
+        ),
+        (
+            right.spec,
+            right.spec.sides.left.as_ref().filter(|_| r.left),
+        ),
+    ];
+    let Some((spec, stroke)) = candidates
+        .into_iter()
+        .filter_map(|(s, side)| Some((s, side?)))
+        .max_by_key(|(_, side)| (side.priority, side.width))
+    else {
+        return Ok(());
+    };
+    let style = &stroke.style;
+    render.fill(
+        style,
+        Rect::new(x, r.outer.tl.y, 1, r.outer.h),
+        spec.fallback.vertical,
+    )?;
+    let (top, bottom) = if let Some(g) = spec.junctions {
+        (g.tee_down, g.tee_up)
+    } else {
+        mixed_tee(left.spec.fallback, right.spec.fallback, spec.fallback)
+    };
+    if l.top && r.top {
+        render.fill(style, Rect::new(x, r.outer.tl.y, 1, 1), top)?;
+    }
+    if l.bottom && r.bottom {
+        render.fill(style, Rect::new(x, r.outer.bottom() - 1, 1, 1), bottom)?;
+    }
+    Ok(())
+}
+
+/// Match the weight of the left arm, right arm and stem independently.
+fn mixed_tee(left: BoxGlyphs, right: BoxGlyphs, stem: BoxGlyphs) -> (char, char) {
+    match (left.horizontal, right.horizontal, stem.vertical) {
+        ('-', '-', '|') => ('+', '+'),
+        ('═', '═', '║') => ('╦', '╩'),
+        ('═', '═', _) => ('╤', '╧'),
+        (_, _, '║') => ('╥', '╨'),
+        ('━', '━', '┃') => ('┳', '┻'),
+        ('━', '━', _) => ('┯', '┷'),
+        ('━', _, '┃') => ('┱', '┹'),
+        (_, '━', '┃') => ('┲', '┺'),
+        ('━', _, _) => ('┭', '┵'),
+        (_, '━', _) => ('┮', '┶'),
+        (_, _, '┃') => ('┰', '┸'),
+        _ => ('┬', '┴'),
+    }
+}
+
 /// Return the glyphs where a side meets the top and bottom rules. `glyphs`
 /// draw the side, and `left` and `right` give whether the box on that side
 /// has focus, or `None` where no pane lies.
 ///
-/// Beside the focused box the junction takes that box's corner and drops
-/// the light rule's arm, which would draw in the box's colour.
+/// Preserve both horizontal arms beside a focused side.
 fn junctions(glyphs: BoxGlyphs, left: Option<bool>, right: Option<bool>) -> (char, char) {
     match (left, right) {
-        (Some(true), Some(true)) | (Some(false), Some(false)) => ('┬', '┴'),
-        (_, Some(true)) | (None, _) => (glyphs.topleft, glyphs.bottomleft),
-        (Some(true) | Some(false), _) => (glyphs.topright, glyphs.bottomright),
+        (Some(false), Some(true)) => mixed_tee(BoxGlyphs::SINGLE, glyphs, glyphs),
+        (Some(true), Some(false)) => mixed_tee(glyphs, BoxGlyphs::SINGLE, glyphs),
+        (Some(_), Some(_)) => mixed_tee(glyphs, glyphs, glyphs),
+        (None, _) => (glyphs.topleft, glyphs.bottomleft),
+        (Some(_), None) => (glyphs.topright, glyphs.bottomright),
     }
 }
 
@@ -441,22 +700,44 @@ impl Register for Columns {
 
 impl Widget for Columns {
     fn layout(&self) -> Layout {
-        let padding = if self.frame.is_some() {
-            Edges::all(1)
-        } else {
-            Edges::new(0, 1, 0, 0)
+        let layout = Layout::fill().direction(Direction::Row);
+        let Some(looks) = &self.frame else {
+            return layout.gap(1).padding(Edges::new(0, 1, 0, 0));
         };
-        Layout::fill()
-            .direction(Direction::Row)
-            .gap(1)
-            .padding(padding)
+        let mut insets = looks[0].insets();
+        insets.columns = true;
+        insets.header = self.header.unwrap_or(!self.captions.is_empty());
+        insets.footer = self.footer;
+        insets.force_glyphs |= self.stock && looks.iter().any(|look| look.fallback.custom());
+        layout.gap(0).padding(looks[0].padding).frame(insets)
+    }
+
+    fn semantics(&self, ctx: &dyn ViewContext) -> Result<WidgetSemantics> {
+        let panes = Self::panes(ctx, ctx.node_id());
+        let frames = self
+            .boxes(ctx, &panes)
+            .into_iter()
+            .map(|p| p.paint.info(Some(p.pane)))
+            .collect();
+        Ok(WidgetSemantics {
+            frames,
+            ..WidgetSemantics::default()
+        })
+    }
+
+    fn scroll_tracks(&self, ctx: &dyn ViewContext) -> Result<Vec<ScrollTrack>> {
+        let panes = Self::panes(ctx, ctx.node_id());
+        let tracks = Self::projections(ctx, &self.boxes(ctx, &panes))?;
+        Ok(tracks.into_iter().map(|p| p.region).collect())
     }
 
     fn render(&mut self, rndr: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
         let panes = Self::panes(ctx, ctx.node_id());
-        if let Some(frame) = self.frame {
-            self.render_frame(rndr, ctx, &panes, frame)?;
-        } else {
+        if self.frame.is_some() {
+            let tracks = self.render_adaptive(rndr, ctx, &panes)?;
+            return self.scrollbar.paint_tracks(rndr, ctx, &tracks);
+        }
+        {
             // The last pane's divider is the trailing column, which shows
             // only a track.
             for pane in panes.iter().take(panes.len().saturating_sub(1)) {
@@ -473,6 +754,11 @@ impl Widget for Columns {
         let Event::Mouse(mouse) = event else {
             return Ok(EventOutcome::Ignore);
         };
+        if self.frame.is_some() {
+            let panes = Self::panes(ctx, ctx.node_id());
+            let tracks = Self::projections(ctx, &self.boxes(ctx, &panes))?;
+            return self.scrollbar.handle_tracks(ctx, mouse, &tracks);
+        }
         let tracks = Self::tracks(ctx)?;
         self.scrollbar.handle_mouse(ctx, mouse, &tracks)
     }

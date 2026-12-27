@@ -6,17 +6,20 @@ use canopy::{
     commands::{Callback, ToArgValue},
     derive_commands,
     error::{Error, Result},
-    geom::{Line, Point, Rect},
+    geom::{Line, Point, Rect, Size},
     icon::Icon,
     input::Event,
-    layout::{Edges, Layout, LayoutOverride},
+    layout::{
+        Edges, FrameInsets, FrameMode, Layout, LayoutOverride, MeasureConstraints, Measurement,
+        Sizing,
+    },
     render::Render,
     runtime::WidgetSemantics,
     text::{self, SpanLine},
     tree::FocusScope,
 };
 
-use crate::{border::BoxGlyphs, rows::is_primary_click};
+use crate::{BoxGlyphs, FrameSpec, frame_paint::BoxPaint, rows::is_primary_click};
 
 /// Columns left blank between tab labels.
 const TAB_GAP: u32 = 1;
@@ -43,17 +46,22 @@ pub enum TabsLook {
     /// Each label on a filled run of cells, in a bar one row tall.
     #[default]
     Solid,
-    /// Each label inside a box border of these glyphs, in a bar three rows
-    /// tall.
+    /// Each label in an outline. The bar occupies one row on cell edges
+    /// and three with border glyphs.
     Bordered(BoxGlyphs),
 }
 
 impl TabsLook {
     /// Return the rows that the bar takes.
-    pub const fn rows(self) -> u32 {
+    pub fn rows(self, mode: FrameMode) -> u32 {
+        1 + self.columns(mode)
+    }
+
+    /// The glyph cells added around each tab's padded label.
+    fn columns(self, mode: FrameMode) -> u32 {
         match self {
-            Self::Solid => 1,
-            Self::Bordered(_) => 3,
+            Self::Bordered(glyphs) if mode == FrameMode::Glyphs || glyphs.custom() => 2,
+            _ => 0,
         }
     }
 }
@@ -117,15 +125,11 @@ struct Tab {
 /// Return each tab's index, padded label, optional active icon, first column,
 /// and width, border included.
 fn spans<'a>(
-    look: TabsLook,
+    border: u32,
     labels: impl IntoIterator<Item = &'a str>,
     icons: &'a [Option<Icon<'static>>],
     icons_active: bool,
 ) -> impl Iterator<Item = (usize, String, Option<&'a Icon<'static>>, u32, u32)> {
-    let border = match look {
-        TabsLook::Solid => 0,
-        TabsLook::Bordered(_) => 2,
-    };
     let mut next = 0u32;
     labels.into_iter().enumerate().map(move |(index, label)| {
         let icon = icons_active
@@ -133,7 +137,9 @@ fn spans<'a>(
             .flatten();
         let text = format!(" {label} ");
         let icon_w = icon.map_or(0, |ic| u32::from(ic.cols()));
-        let width = text::width(&text) + icon_w + border;
+        let width = text::width(&text)
+            .saturating_add(icon_w)
+            .saturating_add(border);
         let start = next;
         next = next.saturating_add(width).saturating_add(TAB_GAP);
         (index, text, icon, start, width)
@@ -149,7 +155,7 @@ fn spans<'a>(
 fn reveal<'a>(
     offset: u32,
     view: u32,
-    look: TabsLook,
+    border: u32,
     labels: impl IntoIterator<Item = &'a str>,
     icons: &'a [Option<Icon<'static>>],
     icons_active: bool,
@@ -157,7 +163,7 @@ fn reveal<'a>(
 ) -> u32 {
     let mut tab = 0..0;
     let mut end = 0u32;
-    for (index, _, _, start, width) in spans(look, labels, icons, icons_active) {
+    for (index, _, _, start, width) in spans(border, labels, icons, icons_active) {
         end = start.saturating_add(width);
         if index == active {
             tab = start..end;
@@ -179,6 +185,19 @@ struct Bar {
 }
 
 impl Bar {
+    /// Derive the same visible bar for painting and a newly routed click.
+    fn rect(&self, ctx: &dyn ViewContext, header: bool) -> Rect {
+        let view = ctx.view();
+        if let Some(frame) = view.frame
+            && header
+        {
+            return frame.header;
+        }
+        let mut area = view.outer_rect_local();
+        area.h = self.look.rows(ctx.frame_mode()).min(area.h);
+        area
+    }
+
     /// Draw the bar of `labels` across the top rows of `outer`, scrolled to
     /// the tab at `active`, which is marked, and lit while `focused`.
     fn draw<'a>(
@@ -194,17 +213,18 @@ impl Bar {
             return Ok(());
         }
         let look = self.look;
+        let border = look.columns(rndr.frame_mode());
         let icons_active = rndr.icons_active();
         self.offset = reveal(
             self.offset,
             outer.w,
-            look,
+            border,
             labels.clone(),
             icons,
             icons_active,
             active,
         );
-        let bar = Rect::new(outer.tl.x, outer.tl.y, outer.w, look.rows().min(outer.h));
+        let bar = outer;
         let state = |index| match (index == active, focused) {
             (false, _) => 0,
             (true, false) => 1,
@@ -213,30 +233,74 @@ impl Bar {
         match look {
             TabsLook::Solid => {
                 rndr.fill("tabs/bar", bar, ' ')?;
-                for (index, text, icon, start, _) in spans(look, labels, icons, icons_active) {
+                for (index, text, icon, start, _) in spans(border, labels, icons, icons_active) {
                     self.tab_label(rndr, SOLID[state(index)], bar, start, 0, &text, icon)?;
                 }
             }
             TabsLook::Bordered(glyphs) => {
                 rndr.fill("tabs/box", bar, ' ')?;
-                if bar.h < 3 {
-                    return Ok(());
-                }
-                for (index, text, icon, start, width) in spans(look, labels, icons, icons_active) {
-                    let (border, label) = (BORDER[state(index)], LABEL[state(index)]);
+                for (index, text, icon, start, width) in spans(border, labels, icons, icons_active)
+                {
+                    let (ink, label) = (BORDER[state(index)], LABEL[state(index)]);
+                    if border == 0 {
+                        self.edge_tab(rndr, bar, start, width, ink, glyphs)?;
+                        self.tab_label(rndr, label, bar, start, 0, &text, icon)?;
+                        continue;
+                    }
+                    if bar.h < 3 {
+                        self.tab_label(rndr, label, bar, start + 1, 0, &text, icon)?;
+                        continue;
+                    }
                     let rule = glyphs.horizontal.to_string().repeat(width as usize - 2);
                     let vertical = glyphs.vertical.to_string();
                     let top = format!("{}{rule}{}", glyphs.topleft, glyphs.topright);
                     let bottom = format!("{}{rule}{}", glyphs.bottomleft, glyphs.bottomright);
-                    self.text(rndr, border, bar, start, 0, &top)?;
-                    self.text(rndr, border, bar, start, 1, &vertical)?;
+                    self.text(rndr, ink, bar, start, 0, &top)?;
+                    self.text(rndr, ink, bar, start, 1, &vertical)?;
                     self.tab_label(rndr, label, bar, start + 1, 1, &text, icon)?;
-                    self.text(rndr, border, bar, start + width - 1, 1, &vertical)?;
-                    self.text(rndr, border, bar, start, 2, &bottom)?;
+                    self.text(rndr, ink, bar, start + width - 1, 1, &vertical)?;
+                    self.text(rndr, ink, bar, start, 2, &bottom)?;
                 }
             }
         }
         Ok(())
+    }
+
+    /// A clipped label has no new side at the cut. Keep its complete
+    /// horizontal rules and only the original left and right edges.
+    fn edge_tab(
+        &self,
+        render: &mut Render,
+        bar: Rect,
+        start: u32,
+        width: u32,
+        style: &str,
+        glyphs: BoxGlyphs,
+    ) -> Result<()> {
+        let end = start.saturating_add(width);
+        let left = start.max(self.offset);
+        let right = end.min(self.offset.saturating_add(bar.w));
+        if left >= right {
+            return Ok(());
+        }
+        let area = Rect::new(
+            bar.tl.x + (left - self.offset),
+            bar.tl.y,
+            right - left,
+            bar.h,
+        );
+        let mut spec = FrameSpec::outline(style);
+        spec.use_glyphs(glyphs);
+        if start != left {
+            spec.sides.left = None;
+        }
+        if end != right {
+            spec.sides.right = None;
+        }
+        let layout = spec
+            .insets()
+            .resolve(area, Edges::default(), render.frame_mode());
+        BoxPaint::new(&spec, layout).paint(render)
     }
 
     /// Draw a tab's label, optionally prefixed with an inline icon right after
@@ -310,8 +374,10 @@ impl Bar {
         &self,
         event: &Event,
         ctx: &dyn Context,
-        labels: impl IntoIterator<Item = &'a str>,
+        labels: impl Iterator<Item = &'a str> + Clone,
         icons: &'a [Option<Icon<'static>>],
+        active: usize,
+        header: bool,
     ) -> Option<usize> {
         let Event::Mouse(m) = event else {
             return None;
@@ -319,13 +385,26 @@ impl Bar {
         if !is_primary_click(*m) {
             return None;
         }
+        let area = self.rect(ctx, header);
         let point: Point = ctx
             .view()
             .outer_point(m.location)
-            .filter(|point| point.y < self.look.rows())?;
-        let column = point.x.saturating_add(self.offset);
-        spans(self.look, labels, icons, ctx.icons_active())
-            .find(|(_, _, _, start, width)| column >= *start && column < start + width)
+            .filter(|point| area.contains_point(*point))?;
+        let border = self.look.columns(ctx.frame_mode());
+        let offset = reveal(
+            self.offset,
+            area.w,
+            border,
+            labels.clone(),
+            icons,
+            ctx.icons_active(),
+            active,
+        );
+        let column = (point.x - area.tl.x).saturating_add(offset);
+        spans(border, labels, icons, ctx.icons_active())
+            .find(|(_, _, _, start, width)| {
+                column >= *start && column < start.saturating_add(*width)
+            })
             .map(|(index, ..)| index)
     }
 }
@@ -566,12 +645,20 @@ impl Widget for Tabs {
     }
 
     fn layout(&self) -> Layout {
-        Layout::fill().padding(Edges::new(self.bar.look.rows(), 0, 0, 0))
+        match self.bar.look {
+            TabsLook::Solid => Layout::fill().padding(Edges::new(1, 0, 0, 0)),
+            TabsLook::Bordered(glyphs) => Layout::fill().frame(FrameInsets {
+                header: true,
+                bordered_header: true,
+                force_glyphs: glyphs.custom(),
+                ..FrameInsets::default()
+            }),
+        }
     }
 
     fn render(&mut self, rndr: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
         let focused = ctx.is_on_focus_path(ctx.node_id());
-        let outer = ctx.view().outer_rect_local();
+        let outer = self.bar.rect(ctx, true);
         let labels = self.tabs.iter().map(|tab| tab.label.as_str());
         self.bar
             .draw(rndr, outer, labels, &[], self.active, focused)
@@ -579,7 +666,7 @@ impl Widget for Tabs {
 
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
         let labels = self.tabs.iter().map(|tab| tab.label.as_str());
-        match self.bar.clicked(event, ctx, labels, &[]) {
+        match self.bar.clicked(event, ctx, labels, &[], self.active, true) {
             Some(index) => {
                 self.select(ctx, index)?;
                 Ok(EventOutcome::Handle)
@@ -691,14 +778,25 @@ impl Widget for TabBar {
     }
 
     fn layout(&self) -> Layout {
-        Layout::row()
-            .flex_horizontal(1)
-            .fixed_height(self.bar.look.rows())
+        let bar = Layout::row().flex_horizontal(1).height(Sizing::Measure);
+        match self.bar.look {
+            TabsLook::Solid => bar,
+            TabsLook::Bordered(glyphs) => bar.frame(FrameInsets {
+                top: true,
+                bottom: true,
+                force_glyphs: glyphs.custom(),
+                ..FrameInsets::default()
+            }),
+        }
+    }
+
+    fn measure(&self, c: MeasureConstraints) -> Measurement {
+        c.clamp(Size::new(0, 1))
     }
 
     fn render(&mut self, rndr: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
         let focused = self.scope.is_some_and(|scope| ctx.is_on_focus_path(scope));
-        let outer = ctx.view().outer_rect_local();
+        let outer = self.bar.rect(ctx, false);
         let labels = self.labels.iter().map(String::as_str);
         self.bar
             .draw(rndr, outer, labels, &self.icons, self.active, focused)
@@ -706,7 +804,10 @@ impl Widget for TabBar {
 
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
         let labels = self.labels.iter().map(String::as_str);
-        let Some(index) = self.bar.clicked(event, ctx, labels, &self.icons) else {
+        let Some(index) = self
+            .bar
+            .clicked(event, ctx, labels, &self.icons, self.active, false)
+        else {
             return Ok(EventOutcome::Ignore);
         };
         if let Some(callback) = &self.on_select

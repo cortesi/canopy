@@ -7,11 +7,12 @@ use canopy::{
     commands::{CommandCall, CommandStatus, CommandTarget},
     derive_commands,
     error::{Error, Result},
+    geom::Size,
     input::{
         FrameworkBindingGroup,
         key::{Empty, Key, KeyCode},
     },
-    layout::{Align, Direction, Layout},
+    layout::{Align, Direction, FrameMode, Layout, MeasureConstraints, Measurement, Sizing},
     tree::{FocusDirection, FocusScope},
 };
 
@@ -251,7 +252,7 @@ impl Answers {
     }
 
     /// Return the columns that the buttons and the gaps between them take.
-    pub(crate) fn width(&self) -> u32 {
+    pub(crate) fn width(&self, mode: FrameMode) -> u32 {
         let gaps = GAP.saturating_mul(
             u32::try_from(self.answers.len().saturating_sub(1)).unwrap_or(u32::MAX),
         );
@@ -260,7 +261,7 @@ impl Answers {
             .map(|answer| {
                 Button::new(answer.label.as_str())
                     .with_look(self.look)
-                    .size()
+                    .size(mode)
                     .w
             })
             .fold(gaps, u32::saturating_add)
@@ -353,7 +354,14 @@ impl Widget for Answers {
             .direction(Direction::Row)
             .align_horizontal(Align::Center)
             .gap(GAP)
-            .fixed_height(self.look.rows())
+            .height(Sizing::Measure)
+    }
+
+    fn measure(&self, c: MeasureConstraints) -> Measurement {
+        c.clamp(Size::new(
+            self.width(c.frame_mode),
+            self.look.rows(c.frame_mode),
+        ))
     }
 
     fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {

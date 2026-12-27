@@ -1,101 +1,149 @@
+//! A scrollable frame with an optional title.
+
+use std::result;
+
 use canopy::{
-    Context, EventOutcome, NodeId, ViewContext, Widget,
+    Context, EventOutcome, ViewContext, Widget,
     error::Result,
-    geom,
-    geom::Rect,
-    input::Event,
-    layout::{Edges, Layout, ScrollAxis},
+    input::{Event, mouse::ScrollTrack},
+    layout::{Layout, ScrollAxis},
     render::Render,
-    style::roles,
-    text,
+    runtime::WidgetSemantics,
+    text::Truncate,
 };
 
-use super::border::BoxGlyphs;
-use crate::scrollbar::{Scrollbar, ScrollbarGlyphs, edge_track, scroll_target};
+use crate::{
+    Band, BoxGlyphs, Caption, FrameError, FrameSpec, Track,
+    frame_paint::{BoxPaint, describe},
+    scrollbar::{Projection, Scrollbar, ScrollbarGlyphs},
+};
 
-/// A frame around an element with an optional title and scroll positions.
+/// A frame around an element with optional captions and scroll positions.
 ///
-/// A frame owns the scrollbars of its subtree. On each axis it finds the one
-/// node beneath it whose canvas overflows, and draws that node's thumb on the
-/// right or bottom border beside the node's visible rows or columns. The
-/// border carries a track only where that node reaches it, so a sidebar,
-/// header, or footer keeps a plain border. Wheel input, presses, and drags on
-/// a track scroll the node. Thumbs use `frame/thumb`, and
-/// `frame/thumb/active` while a drag holds them.
+/// On each configured axis the frame finds the one node beneath it whose
+/// canvas overflows and draws a thumb beside that node's visible rows or
+/// columns. A sidebar, header or footer keeps a plain border. Wheel input,
+/// presses and drags on a track scroll the node. Thumbs use `frame/thumb`
+/// and `frame/thumb/active` while a drag holds them.
 pub struct Frame {
-    /// Glyph set for rendering the box border.
-    box_glyphs: BoxGlyphs,
-    /// Optional title string.
-    title: Option<String>,
-    /// Scrollbar on the right border.
-    vertical: Scrollbar,
-    /// Scrollbar on the bottom border.
-    horizontal: Scrollbar,
+    /// The usual look and the look on the focus path.
+    looks: [FrameSpec; 2],
+    /// Show a title automatically until the caller decides explicitly.
+    header: Option<bool>,
+    /// Reserve a footer even if it has no text yet.
+    footer: bool,
+    /// Convenience glyphs without an edge equivalent.
+    force_glyphs: bool,
+    /// Scrollbars on the right and bottom respectively.
+    bars: [Scrollbar; 2],
 }
 
 impl Frame {
-    /// Construct a frame.
+    /// Construct a rounded frame with two scrollbars.
     pub fn new() -> Self {
-        let (vertical, horizontal) = Self::scrollbars(ScrollbarGlyphs::THIN);
         Self {
-            box_glyphs: BoxGlyphs::ROUND,
-            title: None,
-            vertical,
-            horizontal,
+            looks: [FrameSpec::framed(), FrameSpec::focused()],
+            header: None,
+            footer: false,
+            force_glyphs: false,
+            bars: Self::scrollbars(ScrollbarGlyphs::THIN),
         }
     }
 
-    /// Build a frame with replaced scrollbar glyphs.
-    ///
-    /// Rebuilding the thumbs drops a drag in progress, so configure glyphs
-    /// before mounting.
+    /// Use the same appearance with and without focus.
+    pub fn from_spec(spec: FrameSpec) -> result::Result<Self, FrameError> {
+        spec.validate()?;
+        Ok(Self {
+            header: spec.header.as_ref().map(|_| true),
+            footer: spec.footer.is_some(),
+            looks: [spec.clone(), spec],
+            force_glyphs: false,
+            bars: Self::scrollbars(ScrollbarGlyphs::THIN),
+        })
+    }
+
+    /// Change ink, corners or ground on focus without changing layout or text.
+    pub fn with_focus_spec(mut self, focused: FrameSpec) -> result::Result<Self, FrameError> {
+        self.looks[0].validate_focus(&focused)?;
+        self.looks[1] = focused;
+        Ok(self)
+    }
+
+    /// Replace the glyphs of both scrollbars before mounting.
     #[must_use]
     pub fn with_scrollbar_glyphs(mut self, glyphs: ScrollbarGlyphs) -> Self {
-        (self.vertical, self.horizontal) = Self::scrollbars(glyphs);
+        self.bars = Self::scrollbars(glyphs);
         self
     }
 
     /// Build the vertical and horizontal thumbs for a glyph set.
-    fn scrollbars(glyphs: ScrollbarGlyphs) -> (Scrollbar, Scrollbar) {
-        (
+    fn scrollbars(glyphs: ScrollbarGlyphs) -> [Scrollbar; 2] {
+        [
             Scrollbar::vertical("frame/thumb", glyphs.thumb_vertical)
                 .with_active("frame/thumb/active"),
             Scrollbar::horizontal("frame/thumb", glyphs.thumb_horizontal)
                 .with_active("frame/thumb/active"),
-        )
+        ]
     }
 
-    /// Build a frame with a specified glyph set.
+    /// Use these glyphs and their matching edge style, if any.
     #[must_use]
     pub fn with_glyphs(mut self, glyphs: BoxGlyphs) -> Self {
-        self.box_glyphs = glyphs;
+        for look in &mut self.looks {
+            look.use_glyphs(glyphs);
+        }
+        self.force_glyphs = glyphs.custom();
         self
     }
 
-    /// Build a frame with a specified title.
+    /// Build a frame with a title.
     #[must_use]
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
-        self.title = Some(title.into());
+        self.set_title(title);
         self
     }
 
-    /// Replace the title.
+    /// Replace the left header caption, preserving explicit reservations.
     pub fn set_title(&mut self, title: impl Into<String>) {
-        self.title = Some(title.into());
+        let text = title.into();
+        for look in &mut self.looks {
+            let band = look.header.get_or_insert_with(Band::default);
+            band.start = (!text.is_empty()).then(|| Caption {
+                text: text.clone(),
+                style: "frame/title".into(),
+                truncate: Truncate::End,
+            });
+            if self.header.is_none() && band.start.is_none() && band.end.is_none() {
+                look.header = None;
+            }
+        }
     }
 
-    /// Return the border track on one axis and the node it scrolls.
-    fn track(ctx: &dyn ViewContext, axis: ScrollAxis) -> Result<Option<(NodeId, Rect)>> {
-        let frame = ctx.node_id();
-        let Some(target) = scroll_target(ctx, frame, axis)? else {
-            return Ok(None);
-        };
-        let border = geom::FrameRects::new(ctx.view().outer_rect_local(), 1);
-        let edge = match axis {
-            ScrollAxis::Vertical => border.right,
-            ScrollAxis::Horizontal => border.bottom,
-        };
-        Ok(edge_track(ctx, &target, frame, axis, edge).map(|track| (target.node, track)))
+    /// Show or hide the header in both looks without losing its captions.
+    pub fn set_header_reserved(&mut self, reserved: bool) {
+        self.header = Some(reserved);
+    }
+
+    /// Show or hide the footer in both looks without losing its captions.
+    pub fn set_footer_reserved(&mut self, reserved: bool) {
+        self.footer = reserved;
+    }
+
+    /// Focus changes only which set of strokes and ground to paint.
+    fn current(&self, ctx: &dyn ViewContext) -> &FrameSpec {
+        &self.looks[usize::from(ctx.is_on_focus_path(ctx.node_id()))]
+    }
+
+    /// Settle tracks for dispatch or inspection without using the last paint.
+    fn tracks(&self, ctx: &dyn ViewContext) -> Result<Vec<Projection>> {
+        let mut tracks = Vec::new();
+        if let Some(layout) = ctx.view().frame {
+            let spec = self.current(ctx);
+            for axis in [ScrollAxis::Vertical, ScrollAxis::Horizontal] {
+                tracks.extend(Projection::resolve(ctx, spec, layout, None, axis)?);
+            }
+        }
+        Ok(tracks)
     }
 }
 
@@ -106,58 +154,55 @@ impl Default for Frame {
 }
 
 impl Widget for Frame {
-    fn render(&mut self, rndr: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
-        let outer = ctx.view().outer_rect_local();
-        let f = geom::FrameRects::new(outer, 1);
-        let style = if ctx.is_on_focus_path(ctx.node_id()) {
-            "frame/focused"
-        } else {
-            "frame"
+    fn semantics(&self, ctx: &dyn ViewContext) -> Result<WidgetSemantics> {
+        Ok(describe(ctx, self.current(ctx)))
+    }
+
+    fn scroll_tracks(&self, ctx: &dyn ViewContext) -> Result<Vec<ScrollTrack>> {
+        Ok(self.tracks(ctx)?.into_iter().map(|p| p.region).collect())
+    }
+
+    fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
+        let Some(layout) = ctx.view().frame else {
+            return Ok(());
         };
-
-        self.box_glyphs.draw(rndr, style, f)?;
-
-        if let Some(title) = &self.title
-            && f.top.w > 0
-            && f.top.h > 0
-        {
-            let title_with_spaces = format!(" {title} ");
-            let title_len = text::width(&title_with_spaces).min(f.top.w);
-            rndr.text(
-                &format!("frame/{}", roles::TITLE),
-                geom::Line::new(f.top.tl.x, f.top.tl.y, title_len),
-                &title_with_spaces,
-            )?;
+        let mut tracks = self.tracks(ctx)?;
+        let paint = BoxPaint::new(self.current(ctx), layout);
+        let outline = paint.sample(render);
+        paint.paint_sampled(render, outline)?;
+        for track in &mut tracks {
+            track.outline = outline;
         }
-
-        let vertical = Self::track(ctx, ScrollAxis::Vertical)?;
-        self.vertical.render(rndr, ctx, vertical.as_slice())?;
-        let horizontal = Self::track(ctx, ScrollAxis::Horizontal)?;
-        self.horizontal.render(rndr, ctx, horizontal.as_slice())
+        for bar in &mut self.bars {
+            bar.paint_tracks(render, ctx, &tracks)?;
+        }
+        Ok(())
     }
 
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
         let Event::Mouse(mouse) = event else {
             return Ok(EventOutcome::Ignore);
         };
-        let vertical = Self::track(ctx, ScrollAxis::Vertical)?;
-        if self
-            .vertical
-            .handle_mouse(ctx, mouse, vertical.as_slice())?
-            == EventOutcome::Handle
-        {
-            return Ok(EventOutcome::Handle);
+        let tracks = self.tracks(ctx)?;
+        for bar in &mut self.bars {
+            if bar.handle_tracks(ctx, mouse, &tracks)? == EventOutcome::Handle {
+                return Ok(EventOutcome::Handle);
+            }
         }
-        let horizontal = Self::track(ctx, ScrollAxis::Horizontal)?;
-        self.horizontal
-            .handle_mouse(ctx, mouse, horizontal.as_slice())
+        Ok(EventOutcome::Ignore)
     }
 
     fn owns_scrollbars(&self) -> bool {
-        true
+        let spec = &self.looks[0];
+        spec.vertical != Track::Off || spec.horizontal != Track::Off
     }
 
     fn layout(&self) -> Layout {
-        Layout::fill().padding(Edges::all(1))
+        let spec = &self.looks[0];
+        let mut insets = spec.insets();
+        insets.header = self.header.unwrap_or(insets.header);
+        insets.footer = self.footer;
+        insets.force_glyphs |= self.force_glyphs;
+        Layout::fill().frame(insets).padding(spec.padding)
     }
 }

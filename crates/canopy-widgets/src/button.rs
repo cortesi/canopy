@@ -7,15 +7,15 @@ use canopy::{
     commands::{CommandCall, CommandStatus},
     derive_commands,
     error::Result,
-    geom::{FrameRects, Line, Rect, Size},
-    layout::{Layout, MeasureConstraints, Measurement},
+    geom::{Line, Rect, Size},
+    layout::{FrameInsets, FrameMode, Layout, MeasureConstraints, Measurement},
     render::Render,
     runtime::WidgetSemantics,
     style::{WidgetState, roles},
     text,
 };
 
-use crate::border::BoxGlyphs;
+use crate::{BoxGlyphs, FrameSpec, frame_paint::BoxPaint};
 
 /// Default activation bindings exposed through `button.default_bindings()`.
 ///
@@ -56,18 +56,37 @@ pub enum ButtonLook {
     /// A fill three rows tall, lit along its top edge and shaded along its
     /// bottom edge, as Textual draws its buttons.
     Bevel,
-    /// The label inside a box border of these glyphs, on the ground of the
-    /// view, three rows tall.
+    /// The label between two spaces, surrounded by a one-cell glyph box
+    /// or cell-edge strokes.
     Bordered(BoxGlyphs),
 }
 
 impl ButtonLook {
     /// Return the rows that a button of this look takes.
-    pub const fn rows(self) -> u32 {
+    pub fn rows(self, mode: FrameMode) -> u32 {
         match self {
             Self::Solid => 1,
-            Self::Inset | Self::Bevel | Self::Bordered(_) => 3,
+            Self::Inset | Self::Bevel => 3,
+            Self::Bordered(glyphs) if mode == FrameMode::Glyphs || glyphs.custom() => 3,
+            Self::Bordered(_) => 1,
         }
+    }
+
+    /// Spaces between the label and the inside of a box or face.
+    fn padding(self) -> u32 {
+        match self {
+            Self::Bordered(_) => PADDING - 1,
+            _ => PADDING,
+        }
+    }
+
+    /// Preferred label area before the driver reserves any glyph cells.
+    fn content(self, label: &str) -> Size {
+        let rows = match self {
+            Self::Solid | Self::Bordered(_) => 1,
+            Self::Inset | Self::Bevel => 3,
+        };
+        Size::new(text::width(label).saturating_add(self.padding() * 2), rows)
     }
 
     /// Return the style prefix of the label and its key: a filled look draws
@@ -179,11 +198,10 @@ impl Button {
 
     /// Return the size that the button takes: its label with padding, in the
     /// rows of its look.
-    pub fn size(&self) -> Size {
-        Size::new(
-            text::width(&self.label).saturating_add(PADDING * 2),
-            self.look.rows(),
-        )
+    pub fn size(&self, mode: FrameMode) -> Size {
+        let content = self.look.content(&self.label);
+        let rows = self.look.rows(mode);
+        Size::new(content.w.saturating_add(rows - content.h), rows)
     }
 
     /// Activate the button: post its action.
@@ -242,7 +260,11 @@ impl Button {
     /// padding, with its accelerator highlighted.
     fn draw_label(&self, render: &mut Render, area: Rect) -> Result<()> {
         let prefix = self.look.label_prefix();
-        let room = area.w.saturating_sub(PADDING * 2).max(1).min(area.w);
+        let room = area
+            .w
+            .saturating_sub(self.look.padding() * 2)
+            .max(1)
+            .min(area.w);
         let shown = text::truncate_end(&self.label, room as usize);
         let width = text::width(&shown);
         let line = area.centered(Size::new(width, 1)).line(0);
@@ -315,13 +337,20 @@ impl Widget for Button {
     }
 
     fn layout(&self) -> Layout {
-        Layout::column()
+        let layout = Layout::column();
+        match self.look {
+            ButtonLook::Bordered(glyphs) => layout.frame(FrameInsets {
+                force_glyphs: glyphs.custom(),
+                ..FrameInsets::outline()
+            }),
+            _ => layout,
+        }
     }
 
     fn measure(&self, c: MeasureConstraints) -> Measurement {
         // A button is a fixed shape around one line, so a narrower offer
         // clips the label rather than wrapping it.
-        c.clamp(self.size())
+        c.clamp(self.look.content(&self.label))
     }
 
     /// Take focus only when there is something to activate.
@@ -360,8 +389,12 @@ impl Widget for Button {
                 }
             }
             ButtonLook::Bordered(glyphs) => {
-                rndr.fill("fill", area, ' ')?;
-                glyphs.draw(rndr, roles::BORDER, FrameRects::new(area, 1))?;
+                if let Some(layout) = ctx.view().frame {
+                    let mut spec = FrameSpec::outline(roles::BORDER);
+                    spec.use_glyphs(glyphs);
+                    spec.fill = Some("fill".into());
+                    BoxPaint::new(&spec, layout).paint(rndr)?;
+                }
             }
         }
         self.draw_label(rndr, area)
@@ -603,7 +636,10 @@ mod tests {
 
     /// Return the rows of a button of `look`, drawn alone in its own size.
     fn drawn(look: ButtonLook) -> Result<Vec<String>> {
-        drawn_in(look, Button::new("Save").with_look(look).size())
+        drawn_in(
+            look,
+            Button::new("Save").with_look(look).size(FrameMode::Glyphs),
+        )
     }
 
     /// Return the rows of a button of `look`, drawn alone in `size`.

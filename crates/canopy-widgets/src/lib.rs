@@ -41,6 +41,7 @@ mod font_banner;
 pub mod format;
 /// Scrollable frame container.
 mod frame;
+mod frame_paint;
 mod frame_spec;
 pub mod fuzzy;
 /// Contextual key-binding help widgets.

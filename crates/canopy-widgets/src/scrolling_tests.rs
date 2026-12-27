@@ -1178,9 +1178,9 @@ fn a_framed_row_boxes_its_panes_and_marks_the_focused_one() -> Result<()> {
     assert_eq!(
         frame(&mut harness, middle_leaf)?,
         [
-            "┌───┏━━━┓───┐".to_string(),
-            "┏┃┃┗".to_string(),
-            "└───┗━━━┛───┘".to_string(),
+            "┌───┲━━━┱───┐".to_string(),
+            "┲┃┃┺".to_string(),
+            "└───┺━━━┹───┘".to_string(),
         ],
         "the pane on the focus path draws heavy"
     );
@@ -1197,7 +1197,7 @@ fn a_framed_row_boxes_its_panes_and_marks_the_focused_one() -> Result<()> {
     })?;
     assert_eq!(
         frame(&mut harness, holder)?[0],
-        "┏━━━┓───┬───┐",
+        "┏━━━┱───┬───┐",
         "focus above the row marks the home pane"
     );
     Ok(())

@@ -1,9 +1,12 @@
+use std::result;
+
 use canopy::{
-    ViewContext, Widget,
-    error::Result,
-    geom,
-    layout::{Edges, Layout},
-    render::Render,
+    ViewContext, Widget, error::Result, layout::Layout, render::Render, runtime::WidgetSemantics,
+};
+
+use crate::{
+    FrameError, FrameSpec, Track,
+    frame_paint::{BoxPaint, describe},
 };
 
 /// Defines the set of glyphs used to draw the box.
@@ -64,54 +67,65 @@ impl BoxGlyphs {
         vertical: '│',
     };
 
-    /// Draw a box border using these glyphs.
-    pub(crate) fn draw(
-        &self,
-        rndr: &mut Render,
-        style: &str,
-        frame: geom::FrameRects,
-    ) -> Result<()> {
-        rndr.fill(style, frame.topleft, self.topleft)?;
-        rndr.fill(style, frame.topright, self.topright)?;
-        rndr.fill(style, frame.bottomleft, self.bottomleft)?;
-        rndr.fill(style, frame.bottomright, self.bottomright)?;
-        rndr.fill(style, frame.top, self.horizontal)?;
-        rndr.fill(style, frame.bottom, self.horizontal)?;
-        rndr.fill(style, frame.left, self.vertical)?;
-        rndr.fill(style, frame.right, self.vertical)?;
-        Ok(())
+    /// All ASCII, including every junction.
+    pub(crate) const ASCII: Self = Self {
+        topleft: '+',
+        topright: '+',
+        bottomleft: '+',
+        bottomright: '+',
+        horizontal: '-',
+        vertical: '|',
+    };
+
+    /// A custom glyph set has no implicit cell-edge equivalent.
+    pub(crate) fn custom(self) -> bool {
+        !matches!(
+            self,
+            Self::SINGLE | Self::SINGLE_THICK | Self::DOUBLE | Self::ROUND
+        )
     }
 }
 
-/// A simple box container around its children. Its frame paints in the `border`
-/// style.
+/// A simple box container around its children.
 pub struct Border {
-    /// Glyph set for rendering.
-    glyphs: BoxGlyphs,
-    /// Optional style name for filling the box interior.
-    fill_style: Option<String>,
+    /// Ink, bands and padding.
+    spec: FrameSpec,
+    /// Custom glyphs chosen through the convenience API.
+    force_glyphs: bool,
 }
 
 impl Border {
-    /// Construct a box.
+    /// Construct an unfilled outline in the border style.
     pub fn new() -> Self {
         Self {
-            glyphs: BoxGlyphs::SINGLE,
-            fill_style: None,
+            spec: FrameSpec::outline("border"),
+            force_glyphs: false,
         }
+    }
+
+    /// Use this frame without owning any scrollbars.
+    pub fn from_spec(spec: FrameSpec) -> result::Result<Self, FrameError> {
+        if spec.vertical != Track::Off || spec.horizontal != Track::Off {
+            return Err(FrameError::BorderTrack);
+        }
+        Ok(Self {
+            spec,
+            force_glyphs: false,
+        })
     }
 
     /// Build a box with a specified glyph set.
     #[must_use]
     pub fn with_glyphs(mut self, glyphs: BoxGlyphs) -> Self {
-        self.glyphs = glyphs;
+        self.spec.use_glyphs(glyphs);
+        self.force_glyphs = glyphs.custom();
         self
     }
 
-    /// Enable interior fill using the default fill style name.
+    /// Fill the box with the default fill style.
     #[must_use]
     pub fn with_fill(mut self) -> Self {
-        self.fill_style = Some("fill".to_string());
+        self.spec.fill = Some("fill".to_string());
         self
     }
 }
@@ -123,27 +137,30 @@ impl Default for Border {
 }
 
 impl Widget for Border {
+    fn semantics(&self, ctx: &dyn ViewContext) -> Result<WidgetSemantics> {
+        Ok(describe(ctx, &self.spec))
+    }
+
     fn render(&mut self, rndr: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
-        let outer = ctx.view().outer_rect_local();
-        let frame = geom::FrameRects::new(outer, 1);
-        if let Some(style) = &self.fill_style {
-            let inner = frame.inner;
-            if inner.w > 0 && inner.h > 0 {
-                rndr.fill(style, inner, ' ')?;
-            }
+        if let Some(frame) = ctx.view().frame {
+            BoxPaint::new(&self.spec, frame).paint(rndr)?;
         }
-        self.glyphs.draw(rndr, "border", frame)?;
         Ok(())
     }
 
     fn layout(&self) -> Layout {
-        Layout::fill().padding(Edges::all(1))
+        let mut insets = self.spec.insets();
+        insets.force_glyphs |= self.force_glyphs;
+        Layout::fill().padding(self.spec.padding).frame(insets)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use canopy::testing::harness::Harness;
+    use canopy::{
+        layout::{Edges, FrameInsets},
+        testing::harness::Harness,
+    };
 
     use super::*;
 
@@ -170,6 +187,8 @@ mod tests {
 
     #[test]
     fn a_border_pads_its_children_by_one_cell() {
-        assert_eq!(Border::new().layout().padding, Edges::all(1));
+        let layout = Border::new().layout();
+        assert_eq!(layout.padding, Edges::all(0));
+        assert_eq!(layout.frame, Some(FrameInsets::outline()));
     }
 }

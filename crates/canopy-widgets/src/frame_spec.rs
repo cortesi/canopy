@@ -2,7 +2,11 @@
 
 use std::{error, fmt};
 
-use canopy::{error::Error, layout::Edges, text::Truncate};
+use canopy::{
+    error::Error,
+    layout::{Edges, FrameInsets},
+    text::Truncate,
+};
 
 use crate::BoxGlyphs;
 
@@ -296,14 +300,7 @@ impl FrameSpec {
     /// Force ASCII rules, corners and junctions even on an edge terminal.
     pub fn ascii() -> Self {
         Self {
-            fallback: BoxGlyphs {
-                topleft: '+',
-                topright: '+',
-                bottomleft: '+',
-                bottomright: '+',
-                horizontal: '-',
-                vertical: '|',
-            },
+            fallback: BoxGlyphs::ASCII,
             junctions: Some(JunctionGlyphs {
                 tee_up: '+',
                 tee_down: '+',
@@ -332,6 +329,92 @@ impl FrameSpec {
             stroke.priority = priority;
         }
         Ok(())
+    }
+
+    /// Map legacy box glyphs to the matching edge look.
+    pub(crate) fn use_glyphs(&mut self, glyphs: BoxGlyphs) {
+        self.fallback = glyphs;
+        self.corners = if glyphs == BoxGlyphs::ROUND {
+            Corners::all(Corner::Round(Radius(96)))
+        } else {
+            Corners::default()
+        };
+        let (width, pattern) = match glyphs {
+            BoxGlyphs::DOUBLE => (64, Pattern::Double),
+            BoxGlyphs::SINGLE_THICK => (48, Pattern::Solid),
+            _ => (24, Pattern::Solid),
+        };
+        for stroke in self.strokes_mut() {
+            stroke.width = Width(width);
+            stroke.pattern = pattern;
+        }
+    }
+
+    /// The look of a pane with stock style paths.
+    pub(crate) fn pane(glyphs: BoxGlyphs, marked: bool) -> Self {
+        let mut spec = Self::outline(if marked {
+            "columns/divider/focused"
+        } else {
+            "columns/divider"
+        });
+        spec.fill = Some(
+            if marked {
+                "pane/focused/background"
+            } else {
+                "pane/background"
+            }
+            .into(),
+        );
+        if marked {
+            for stroke in spec.strokes_mut() {
+                stroke.priority = Priority(8);
+            }
+        }
+        spec.vertical = Track::RuleAndThumb;
+        spec.use_glyphs(glyphs);
+        spec
+    }
+
+    /// Verify values which depend on the whole specification.
+    pub(crate) fn validate(&self) -> Result<(), FrameError> {
+        let Sides {
+            top,
+            right,
+            bottom,
+            left,
+        } = &self.sides;
+        for side in [top, right, bottom, left].into_iter().flatten() {
+            self.check_priority(side.priority)?;
+        }
+        Ok(())
+    }
+
+    /// Check that focus can change the ink without moving a child.
+    pub(crate) fn validate_focus(&self, focused: &Self) -> Result<(), FrameError> {
+        focused.validate()?;
+        if self.insets() != focused.insets() || self.padding != focused.padding {
+            return Err(FrameError::Geometry);
+        }
+        if self.header != focused.header || self.footer != focused.footer {
+            return Err(FrameError::Captions);
+        }
+        Ok(())
+    }
+
+    /// Pass only layout-affecting reservations into the layout driver.
+    pub(crate) fn insets(&self) -> FrameInsets {
+        FrameInsets {
+            top: self.sides.top.is_some(),
+            right: self.sides.right.is_some(),
+            bottom: self.sides.bottom.is_some(),
+            left: self.sides.left.is_some(),
+            header: self.header.is_some(),
+            footer: self.footer.is_some(),
+            vertical: self.vertical != Track::Off,
+            horizontal: self.horizontal != Track::Off,
+            force_glyphs: self.fallback == BoxGlyphs::ASCII,
+            ..FrameInsets::default()
+        }
     }
 
     /// Walk the present sides in clockwise order.

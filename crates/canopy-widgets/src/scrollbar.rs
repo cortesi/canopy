@@ -7,16 +7,18 @@
 //! input on a track scrolls the node. A press on the track centers the thumb on
 //! the pointer, and a drag keeps the thumb under the pointer.
 
-use std::mem;
+use std::{mem, ops::Range};
 
 use canopy::{
     Context, EventOutcome, NodeId, ViewContext,
     error::Result,
     geom::{Point, PointI32, Rect, RectI32, Size},
-    input::mouse,
-    layout::{ScrollAxis, ScrollOp, View},
-    render::Render,
+    input::mouse::{self, FrameFeatures, ScrollTrack},
+    layout::{FrameLayout, FrameMode, ScrollAxis, ScrollMark, ScrollOp, View},
+    render::{EdgeStroke, Outline, Pattern, Render, Side},
 };
+
+use crate::{FrameSpec, Track, frame_paint::radius};
 
 /// The glyphs drawn on scrollbar tracks, following the
 /// [`BoxGlyphs`](crate::BoxGlyphs) pattern.
@@ -239,6 +241,205 @@ pub(crate) fn edge_track(
     })
 }
 
+/// A logical track with a projection for each use. The scrollbar always
+/// measures and drags on the complete local interval. Only painting and
+/// precise hit testing omit the halves reserved for rounded corners.
+pub(crate) struct Projection {
+    /// The interval for routing, expressed in screen coordinates.
+    pub region: ScrollTrack,
+    /// Paint token of the frame that supports this track.
+    pub outline: Option<Outline>,
+    /// Full interval in the owner's outer coordinates.
+    local: Rect,
+    /// The layout selected for the container.
+    mode: FrameMode,
+    /// Exposed half cells relative to the track start.
+    exposed: Range<u32>,
+    /// A track needing its own rule, with the glyph to use on the text path.
+    rule: Option<(&'static str, char)>,
+    /// Width of the winning focused side, for monochrome rendering.
+    focused: Option<u8>,
+    /// A footer moves a horizontal track away from the perimeter.
+    inset: bool,
+}
+
+impl Projection {
+    /// Resolve a target only on a configured, surviving track.
+    pub(crate) fn resolve(
+        ctx: &dyn ViewContext,
+        spec: &FrameSpec,
+        layout: FrameLayout,
+        pane: Option<NodeId>,
+        axis: ScrollAxis,
+    ) -> Result<Option<Self>> {
+        let (policy, slot) = match axis {
+            ScrollAxis::Vertical => (spec.vertical, layout.vertical),
+            ScrollAxis::Horizontal => (spec.horizontal, layout.horizontal),
+        };
+        if policy == Track::Off || slot.is_empty() {
+            return Ok(None);
+        }
+        let owner = ctx.node_id();
+        let target = match pane {
+            Some(pane) => pane_target(ctx, owner, pane, axis)?,
+            None => scroll_target(ctx, owner, axis)?,
+        };
+        let Some(target) = target else {
+            return Ok(None);
+        };
+        let Some(local) = edge_track(ctx, &target, pane.unwrap_or(owner), axis, slot) else {
+            return Ok(None);
+        };
+        let Some(view) = ctx.view_of(target.node) else {
+            return Ok(None);
+        };
+        let outer = ctx.view().outer;
+        let rect = local.translate(outer.left(), outer.top());
+        let inset = axis == ScrollAxis::Horizontal && local.bottom() != layout.outer.bottom();
+        let (edge, start, len, parts, side, glyph) = match axis {
+            ScrollAxis::Vertical => (
+                rect.right(),
+                rect.tl.y,
+                rect.h,
+                view.vactive(rect),
+                spec.sides.right.as_ref(),
+                spec.fallback.vertical,
+            ),
+            ScrollAxis::Horizontal => (
+                rect.bottom(),
+                rect.tl.x,
+                rect.w,
+                view.hactive(rect),
+                spec.sides.bottom.as_ref().filter(|_| !inset),
+                spec.fallback.horizontal,
+            ),
+        };
+        let Some((_, thumb, _)) = parts else {
+            return Ok(None);
+        };
+        let (thumb_start, thumb_len) = match axis {
+            ScrollAxis::Vertical => (thumb.tl.y, thumb.h),
+            ScrollAxis::Horizontal => (thumb.tl.x, thumb.w),
+        };
+        let full = 0..len.saturating_mul(2);
+        let exposed = if layout.mode == FrameMode::Glyphs || inset || side.is_none() {
+            full.clone()
+        } else {
+            exposed_halves(spec, layout.outer, local, axis, ctx.frame_features())
+        };
+        if exposed.is_empty() {
+            return Ok(None);
+        }
+        let cells = layout.mode != FrameMode::Precise;
+        let hits = if cells { &full } else { &exposed };
+        let first = start.saturating_mul(2);
+        let region = ScrollTrack {
+            owner,
+            target: target.node,
+            axis,
+            edge,
+            start,
+            len,
+            thumb_start,
+            thumb_len,
+            thumb_only: policy == Track::Thumb,
+            gutter: cells.then_some(rect),
+            exposed_start: first.saturating_add(hits.start),
+            exposed_end: first.saturating_add(hits.end),
+        };
+        let style = if pane.is_some() {
+            "columns/divider"
+        } else {
+            "frame"
+        };
+        let rule = (policy == Track::RuleAndThumb && side.is_none()).then_some((style, glyph));
+        let focused = side
+            .filter(|s| s.priority.get() == 8)
+            .map(|s| s.width.get());
+        Ok(Some(Self {
+            local,
+            region,
+            outline: None,
+            mode: layout.mode,
+            rule,
+            exposed,
+            focused,
+            inset,
+        }))
+    }
+
+    /// A shared divider can carry the adjacent pane's focused ink. A tee
+    /// cancels the arc at each joined end.
+    pub(crate) fn join(&mut self, other: &FrameSpec) {
+        if let Some(side) = &other.sides.left
+            && side.priority.get() == 8
+        {
+            self.focused = Some(side.width.get());
+        }
+        if other.sides.top.is_some() {
+            self.exposed.start = 0;
+        }
+        if other.sides.bottom.is_some() {
+            self.exposed.end = self.region.len.saturating_mul(2);
+        }
+        self.region.exposed_start = self
+            .region
+            .start
+            .saturating_mul(2)
+            .saturating_add(self.exposed.start);
+        self.region.exposed_end = self
+            .region
+            .start
+            .saturating_mul(2)
+            .saturating_add(self.exposed.end);
+    }
+}
+
+/// Split the ink of a track away from the elbow on its supporting side.
+fn exposed_halves(
+    spec: &FrameSpec,
+    outer: Rect,
+    local: Rect,
+    axis: ScrollAxis,
+    features: FrameFeatures,
+) -> Range<u32> {
+    let c = spec.corners;
+    let ends = match axis {
+        ScrollAxis::Vertical => [
+            (
+                outer.tl.y == local.tl.y && spec.sides.top.is_some(),
+                c.top_right,
+            ),
+            (
+                outer.bottom() == local.bottom() && spec.sides.bottom.is_some(),
+                c.bottom_right,
+            ),
+        ],
+        ScrollAxis::Horizontal => [
+            (
+                outer.tl.x == local.tl.x && spec.sides.left.is_some(),
+                c.bottom_left,
+            ),
+            (
+                outer.right() == local.right() && spec.sides.right.is_some(),
+                c.bottom_right,
+            ),
+        ],
+    };
+    let [first, last] =
+        ends.map(|(present, corner)| match radius(corner) {
+            Some(r) if present && features.round && features.outside => {
+                if !features.radius || r > 128 { 2 } else { 1 }
+            }
+            _ => 0,
+        });
+    let len = match axis {
+        ScrollAxis::Vertical => local.h,
+        ScrollAxis::Horizontal => local.w,
+    };
+    first..len.saturating_mul(2).saturating_sub(last)
+}
+
 /// A drag that holds a thumb.
 #[derive(Clone, Copy, Debug)]
 struct Drag {
@@ -354,6 +555,152 @@ impl Scrollbar {
         }
     }
 
+    /// A capture may disappear between frames. If the geometry changes,
+    /// stop painting the held state until an event can release capture.
+    fn validate_drag(&mut self, ctx: &dyn ViewContext, tracks: &[(NodeId, Rect)]) {
+        if !ctx.has_mouse_capture() {
+            self.drag = DragState::Idle;
+        }
+        if let DragState::Held(drag) = self.drag
+            && !tracks.contains(&(drag.target, drag.track))
+        {
+            self.drag = DragState::Orphaned;
+        }
+    }
+
+    /// Paint this axis of the frame, preserving the legacy glyph path.
+    pub(crate) fn paint_tracks(
+        &mut self,
+        render: &mut Render,
+        ctx: &dyn ViewContext,
+        projections: &[Projection],
+    ) -> Result<()> {
+        let tracks: Vec<_> = projections
+            .iter()
+            .filter(|p| p.region.axis == self.axis)
+            .map(|p| (p.region.target, p.local))
+            .collect();
+        self.validate_drag(ctx, &tracks);
+        let mut glyphs = false;
+        for p in projections.iter().filter(|p| p.region.axis == self.axis) {
+            if p.mode == FrameMode::Glyphs {
+                glyphs = true;
+                if let Some((style, glyph)) = p.rule {
+                    render.fill(style, p.local, glyph)?;
+                }
+            } else {
+                self.paint_edge(render, ctx, p)?;
+            }
+        }
+        if glyphs {
+            self.render(render, ctx, &tracks)?;
+        }
+        Ok(())
+    }
+
+    /// Keep the thumb solid even when its foreground comes from the last
+    /// overlapping mark. Work is bounded by the visible interval.
+    fn paint_edge(&self, render: &mut Render, ctx: &dyn ViewContext, p: &Projection) -> Result<()> {
+        let region = p.region;
+        let Some(view) = ctx.view_of(region.target) else {
+            return Ok(());
+        };
+        let mut marks = vec![None; region.len as usize];
+        self.visit_marks(ctx, region.target, &view, p.local, |pos, mark| {
+            marks[pos as usize] = Some(mark.style);
+            Ok(())
+        })?;
+        let (side, start) = match self.axis {
+            ScrollAxis::Vertical => (Side::Right, p.local.tl.y),
+            ScrollAxis::Horizontal => (Side::Bottom, p.local.tl.x),
+        };
+        let outline = match p.outline {
+            Some(outline) if !p.inset => outline,
+            _ => render.outline(p.local, [None; 4]),
+        };
+        let gutter = p.mode == FrameMode::Gutters;
+        if let Some((style, _)) = p.rule {
+            render.edge(
+                outline,
+                side,
+                start..start.saturating_add(region.len),
+                EdgeStroke {
+                    style,
+                    width: 24,
+                    priority: 0,
+                    pattern: Pattern::Solid,
+                    gutter,
+                },
+            );
+        }
+        let held = matches!(self.drag, DragState::Held(drag)
+            if drag.target == region.target && drag.track == p.local);
+        let thumb_style = self.active.filter(|_| held).unwrap_or(self.thumb.0);
+        let features = ctx.frame_features();
+        let dash = !features.color
+            && p.focused.is_some_and(|width| {
+                let pixels = |width: u8| {
+                    let pitch = u32::from(features.pitch.map_or(1, |(w, _)| w));
+                    ((u32::from(width) * pitch + 128) / 256).max(1)
+                };
+                pixels(width) == pixels(64)
+            });
+        for half in p.exposed.clone() {
+            let cell = half / 2;
+            let at = start.saturating_add(cell);
+            let second = half % 2 == 1;
+            let thumb = region
+                .start
+                .saturating_add(cell)
+                .checked_sub(region.thumb_start)
+                .is_some_and(|pos| pos < region.thumb_len);
+            let mark = marks[cell as usize];
+            let (style, width, priority, pattern) = if thumb {
+                (
+                    mark.unwrap_or(thumb_style),
+                    64,
+                    if held { 14 } else { 13 },
+                    Pattern::Solid,
+                )
+            } else if let Some(style) = mark {
+                if !features.color && !features.style && second {
+                    render.mask_edge_half(outline, side, at, second);
+                    continue;
+                }
+                let pattern = if features.color || !features.style {
+                    Pattern::Solid
+                } else {
+                    Pattern::Dashed
+                };
+                (style, 40, 12, pattern)
+            } else if dash {
+                if !features.style {
+                    if second {
+                        render.mask_edge_half(outline, side, at, second);
+                    }
+                    continue;
+                }
+                (self.thumb.0, p.focused.unwrap_or(48), 11, Pattern::Dashed)
+            } else {
+                continue;
+            };
+            render.edge_half(
+                outline,
+                side,
+                at,
+                second,
+                EdgeStroke {
+                    style,
+                    width,
+                    priority,
+                    pattern,
+                    gutter,
+                },
+            );
+        }
+        Ok(())
+    }
+
     /// Draw the thumb of each track's node.
     ///
     /// `tracks` pairs each node with its track, in the outer coordinates of
@@ -369,14 +716,7 @@ impl Scrollbar {
         ctx: &dyn ViewContext,
         tracks: &[(NodeId, Rect)],
     ) -> Result<()> {
-        if !ctx.has_mouse_capture() {
-            self.drag = DragState::Idle;
-        }
-        if let DragState::Held(drag) = self.drag
-            && !tracks.contains(&(drag.target, drag.track))
-        {
-            self.drag = DragState::Orphaned;
-        }
+        self.validate_drag(ctx, tracks);
         for &(target, track) in tracks {
             let Some(view) = ctx.view_of(target) else {
                 continue;
@@ -418,6 +758,29 @@ impl Scrollbar {
         track: Rect,
         thumb: Rect,
     ) -> Result<()> {
+        self.visit_marks(ctx, target, view, track, |pos, mark| {
+            let cell = match self.axis {
+                ScrollAxis::Vertical => Rect::new(track.tl.x, track.tl.y + pos, track.w, 1),
+                ScrollAxis::Horizontal => Rect::new(track.tl.x + pos, track.tl.y, 1, track.h),
+            };
+            if thumb.contains_point(cell.tl) {
+                render.fill(mark.style, cell, self.thumb.1)?;
+            } else {
+                render.fill(mark.style, cell, mark.glyph)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Share proportional mark mapping and declaration order across modes.
+    fn visit_marks(
+        &self,
+        ctx: &dyn ViewContext,
+        target: NodeId,
+        view: &View,
+        track: Rect,
+        mut paint: impl FnMut(u32, ScrollMark) -> Result<()>,
+    ) -> Result<()> {
         let marks = ctx.with_widget_dyn(target, |widget| {
             Ok(widget.scroll_marks(self.axis, Size::new(view.content.w, view.content.h)))
         })?;
@@ -440,15 +803,7 @@ impl Scrollbar {
                 continue;
             };
             for pos in first..=last {
-                let cell = match self.axis {
-                    ScrollAxis::Vertical => Rect::new(track.tl.x, track.tl.y + pos, track.w, 1),
-                    ScrollAxis::Horizontal => Rect::new(track.tl.x + pos, track.tl.y, 1, track.h),
-                };
-                if thumb.contains_point(cell.tl) {
-                    render.fill(mark.style, cell, self.thumb.1)?;
-                } else {
-                    render.fill(mark.style, cell, mark.glyph)?;
-                }
+                paint(pos, mark)?;
             }
         }
         Ok(())
@@ -465,6 +820,45 @@ impl Scrollbar {
         }
         let cell = u64::from(offset) * u64::from(track_len) / u64::from(canvas_len);
         u32::try_from(cell.min(u64::from(track_len) - 1)).ok()
+    }
+
+    /// Accept only the track selected by routing. The pointing cell can be
+    /// on the other side of a precise divider, even outside this owner.
+    pub(crate) fn handle_tracks(
+        &mut self,
+        ctx: &mut dyn Context,
+        event: &mouse::MouseEvent,
+        projections: &[Projection],
+    ) -> Result<EventOutcome> {
+        let tracks: Vec<_> = projections
+            .iter()
+            .filter(|p| p.region.axis == self.axis)
+            .map(|p| (p.region.target, p.local))
+            .collect();
+        if let Some(hit) = ctx.track_hit() {
+            if hit.track.axis != self.axis {
+                return Ok(EventOutcome::Ignore);
+            }
+            let Some(&(_, track)) = tracks
+                .iter()
+                .find(|(target, _)| *target == hit.track.target)
+            else {
+                return Ok(EventOutcome::Ignore);
+            };
+            if let Some(outcome) = self.settle_drag(ctx, event, &tracks)? {
+                return Ok(outcome);
+            }
+            if let Some(delta) = event.action.scroll_delta() {
+                return self.wheel_target(ctx, hit.track.target, delta);
+            }
+            if event.action == mouse::Action::Down && event.button == mouse::Button::Left {
+                return self.press_target(ctx, hit.track.target, track, hit.position);
+            }
+        }
+        if matches!(event.action, mouse::Action::Drag | mouse::Action::Up) {
+            return self.handle_mouse(ctx, event, &tracks);
+        }
+        Ok(EventOutcome::Ignore)
     }
 
     /// Handle a mouse event for the scrollbars drawn in `tracks`.
@@ -548,19 +942,29 @@ impl Scrollbar {
         delta: PointI32,
         tracks: &[(NodeId, Rect)],
     ) -> Result<EventOutcome> {
-        let (dx, dy) = match self.axis {
-            ScrollAxis::Vertical => (0, delta.y),
-            ScrollAxis::Horizontal => (delta.x, 0),
-        };
-        let target = pointer.and_then(|pointer| {
+        let Some(&(target, _)) = pointer.and_then(|pointer| {
             tracks
                 .iter()
                 .find(|(_, track)| track.contains_point(pointer))
-        });
-        let Some((target, view)) =
-            target.and_then(|&(target, _)| Some((target, ctx.view_of(target)?)))
-        else {
+        }) else {
             return Ok(EventOutcome::Ignore);
+        };
+        self.wheel_target(ctx, target, delta)
+    }
+
+    /// Apply a wheel step to the resolved target.
+    fn wheel_target(
+        &self,
+        ctx: &mut dyn Context,
+        target: NodeId,
+        delta: PointI32,
+    ) -> Result<EventOutcome> {
+        let Some(view) = ctx.view_of(target) else {
+            return Ok(EventOutcome::Ignore);
+        };
+        let (dx, dy) = match self.axis {
+            ScrollAxis::Vertical => (0, delta.y),
+            ScrollAxis::Horizontal => (delta.x, 0),
         };
         let offset = view.clamp_scroll(view.scroll.translate(dx.into(), dy.into()));
         if offset == view.scroll {
@@ -583,19 +987,33 @@ impl Scrollbar {
         else {
             return Ok(EventOutcome::Ignore);
         };
+        let (position, _, _) = self.along(pointer, track, track);
+        self.press_target(ctx, target, track, position)
+    }
+
+    /// Start a drag at a logical cell without repeating a rectangular hit test.
+    fn press_target(
+        &mut self,
+        ctx: &mut dyn Context,
+        target: NodeId,
+        track: Rect,
+        position: u32,
+    ) -> Result<EventOutcome> {
         let Some(view) = ctx.view_of(target) else {
             return Ok(EventOutcome::Ignore);
         };
         let Some((_, thumb, _)) = self.parts(&view, track) else {
             return Ok(EventOutcome::Ignore);
         };
-        let (position, thumb_start, thumb_len) = self.along(pointer, track, thumb);
+        let (_, thumb_start, thumb_len) = self.along(track.tl, track, thumb);
         // A thumb that fills its track cannot travel, and a node that already
         // holds capture is running another drag.
         if thumb_len >= self.length(track) || ctx.has_mouse_capture() {
             return Ok(EventOutcome::Handle);
         }
-        let on_thumb = thumb.contains_point(pointer);
+        let on_thumb = position
+            .checked_sub(thumb_start)
+            .is_some_and(|at| at < thumb_len);
         let grip = if on_thumb {
             position.saturating_sub(thumb_start)
         } else {

@@ -9,7 +9,10 @@ use canopy::{
     error::{Error, Result},
     geom::{Point, Size},
     input::{FrameworkBindingGroup, ModalOptions, ModalSession, ModalToken},
-    layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement, ScrollOp},
+    layout::{
+        CanvasContext, Direction, Edges, FrameMode, Layout, MeasureConstraints, Measurement,
+        ScrollOp,
+    },
     render::Render,
     runtime::WidgetSemantics,
     text::{self, WrapOptions},
@@ -423,7 +426,10 @@ impl Confirm {
             message: text,
             row,
         } = self.parts.mounted()?;
-        let row_width = ctx.with_widget(row, |row: &Answers| Ok(row.width()))?;
+        // Keep both widths so a capability change can remeasure an open dialog.
+        let widths = ctx.with_widget(row, |row: &Answers| {
+            Ok([row.width(FrameMode::Glyphs), row.width(FrameMode::Precise)])
+        })?;
         let message = request.message.as_str();
         let width = request.message_width;
         ctx.update(frame, |frame: &mut Frame| {
@@ -436,7 +442,7 @@ impl Confirm {
         // The last message may stand scrolled, in a view too short for it.
         ctx.scroll_node(text, ScrollOp::To(Point::ZERO))?;
         ctx.update(body, |body: &mut ConfirmBody| {
-            body.show(message, width, row_width)
+            body.show(message, width, widths)
         })
     }
 }
@@ -494,7 +500,7 @@ impl Widget for Confirm {
         self.parts.mount(|&mut look| {
             // The dialog fits the question, so it is only as large as what it
             // asks.
-            let (dialog, body) = Dialog::new().add(ctx, root, ConfirmBody::new(look.rows()))?;
+            let (dialog, body) = Dialog::new().add(ctx, root, ConfirmBody::new(look))?;
             let frame = Dialog::frame(ctx, dialog)?;
             let message = ctx.add_child(
                 body,
@@ -529,37 +535,28 @@ struct ConfirmBody {
     message: String,
     /// Widest message, in columns.
     message_width: u32,
-    /// Columns the answers take.
-    row_width: u32,
-    /// Rows the answers take.
-    row_rows: u32,
+    /// Preferred columns of the row with glyphs and with edges.
+    widths: [u32; 2],
+    /// The look of the row's buttons.
+    look: ButtonLook,
 }
 
 impl ConfirmBody {
-    /// Build an empty body, above answers that take `row_rows` rows.
-    fn new(row_rows: u32) -> Self {
+    /// Build an empty body above answers drawn in `look`.
+    fn new(look: ButtonLook) -> Self {
         Self {
             message: String::new(),
             message_width: MESSAGE_WIDTH,
-            row_width: 0,
-            row_rows,
+            widths: [0; 2],
+            look,
         }
     }
 
-    /// Measure `message`, wrapped to `message_width`, above answers that take
-    /// `row_width` columns.
-    fn show(&mut self, message: &str, message_width: u32, row_width: u32) {
+    /// Set the message and the widths of its answers in both layouts.
+    fn show(&mut self, message: &str, message_width: u32, widths: [u32; 2]) {
         self.message = message.to_string();
         self.message_width = message_width;
-        self.row_width = row_width;
-    }
-
-    /// Return whether `width` leaves the answers a column off centre.
-    ///
-    /// The answers are centred as a group, so a remainder that will not halve
-    /// evenly puts one more column on one side than on the other.
-    fn off_centre(&self, width: u32) -> bool {
-        width.saturating_sub(self.row_width) % 2 == 1
+        self.widths = widths;
     }
 }
 
@@ -586,15 +583,17 @@ impl Widget for ConfirmBody {
         // Spending a column is better than taking one, because the width that
         // holds the answers holds the message too, and narrowing the body to
         // centre them would clip a message that fits.
-        let mut width = widest.max(self.row_width);
-        if self.off_centre(width) {
+        let row_width = self.widths[usize::from(c.frame_mode != FrameMode::Glyphs)];
+        let off_centre = |width: u32| width.saturating_sub(row_width) % 2 == 1;
+        let mut width = widest.max(row_width);
+        if off_centre(width) {
             width = width.saturating_add(1);
         }
         let width = c.clamp_size(Size::new(width, 0)).w;
         // A view too narrow to grow into has the last word, so an odd
         // remainder there gives a column up, and the message wraps to what is
         // left.
-        let width = if self.off_centre(width) {
+        let width = if off_centre(width) {
             width.saturating_sub(1)
         } else {
             width
@@ -605,7 +604,7 @@ impl Widget for ConfirmBody {
         let rows = u32::try_from(lines.len())
             .unwrap_or(u32::MAX)
             .saturating_add(MESSAGE_GAP_ROWS)
-            .saturating_add(self.row_rows);
+            .saturating_add(self.look.rows(c.frame_mode));
         Measurement::Fixed(Size::new(width, c.clamp_size(Size::new(width, rows)).h))
     }
 
@@ -954,7 +953,11 @@ mod tests {
             let yes = ctx.view_of(yes).expect("live node").outer;
             (frame.tl.y + i32::try_from(frame.h).unwrap_or(0), yes)
         });
-        assert_eq!(yes_outer.h, ButtonLook::Inset.rows(), "an inset answer");
+        assert_eq!(
+            yes_outer.h,
+            ButtonLook::Inset.rows(FrameMode::Glyphs),
+            "an inset answer"
+        );
         assert_eq!(
             yes_outer.tl.y + i32::try_from(yes_outer.h).unwrap_or(0),
             frame_bottom - 1,

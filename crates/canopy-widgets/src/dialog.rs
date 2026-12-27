@@ -1,5 +1,7 @@
 //! A framed panel centred over the view.
 
+use std::result;
+
 use canopy::{
     Child, Context, EventOutcome, NodeId, TypedId, ViewContext, Widget,
     error::Result,
@@ -8,7 +10,7 @@ use canopy::{
     render::Render,
 };
 
-use crate::frame::Frame;
+use crate::{Frame, FrameError, FrameSpec};
 
 canopy::slot!(FrameSlot: Frame);
 
@@ -26,6 +28,8 @@ const MARGIN: u32 = 1;
 /// `Dialog::new().with_title(..)` and mounts it with its body through
 /// [`Dialog::add`].
 pub struct Dialog {
+    /// Before mounting, this becomes the dialog's frame slot.
+    frame: Option<Box<Frame>>,
     /// Title drawn on the frame.
     title: Option<String>,
     /// Widest the frame gets, when capped.
@@ -44,10 +48,24 @@ impl Dialog {
     /// Construct an untitled dialog with a one-cell margin.
     pub fn new() -> Self {
         Self {
+            frame: None,
             title: None,
             max_width: None,
             margin: Edges::all(MARGIN),
         }
+    }
+
+    /// Use this specification in both focus states.
+    pub fn with_frame_spec(mut self, spec: FrameSpec) -> result::Result<Self, FrameError> {
+        self.frame = Some(Box::new(Frame::from_spec(spec)?));
+        Ok(self)
+    }
+
+    /// Give the focused frame a look with the same geometry and captions.
+    pub fn with_focus_spec(mut self, spec: FrameSpec) -> result::Result<Self, FrameError> {
+        let frame = self.frame.take().unwrap_or_default();
+        self.frame = Some(Box::new(frame.with_focus_spec(spec)?));
+        Ok(self)
     }
 
     /// Title the frame.
@@ -79,15 +97,15 @@ impl Dialog {
     /// The frame measures its body, so the dialog is only as large as what it
     /// shows; the margin caps a large body, which then scrolls.
     pub fn add<W: Widget + 'static>(
-        self,
+        mut self,
         ctx: &mut dyn Context,
         parent: impl Into<NodeId>,
         body: impl Into<Child<W>>,
     ) -> Result<(TypedId<Self>, TypedId<W>)> {
-        let frame = match &self.title {
-            Some(title) => Frame::new().with_title(title.clone()),
-            None => Frame::new(),
-        };
+        let mut frame = *self.frame.take().unwrap_or_default();
+        if let Some(title) = self.title.take() {
+            frame.set_title(title);
+        }
         let mut size = LayoutOverride::new()
             .width(Sizing::Measure)
             .height(Sizing::Measure);

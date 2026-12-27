@@ -1,0 +1,275 @@
+//! Paint a resolved frame before its descendants. Geometry comes from the
+//! layout driver for both glyph and cell-edge modes.
+
+use canopy::{
+    NodeId, ViewContext,
+    error::Result,
+    geom::{Line, Rect},
+    layout::{FrameLayout, FrameMode},
+    render::{EdgeStroke, Outline, Pattern as EdgePattern, Render, Side},
+    runtime::{FrameInfo, WidgetSemantics},
+    text,
+};
+
+use crate::{Band, Caption, Corner, FrameSpec, Pattern, Stroke};
+
+/// The frame of a single-child container, including unabridged captions.
+pub(crate) fn describe(ctx: &dyn ViewContext, spec: &FrameSpec) -> WidgetSemantics {
+    let frames = ctx.view().frame.map(|layout| {
+        let child = ctx.children_of(ctx.node_id()).first().copied();
+        BoxPaint::new(spec, layout).info(child)
+    });
+    WidgetSemantics {
+        frames: frames.into_iter().collect(),
+        ..WidgetSemantics::default()
+    }
+}
+
+/// Radius of a requested elbow, in 256ths of a cell width.
+pub(crate) fn radius(corner: Corner) -> Option<u16> {
+    match corner {
+        Corner::Square => None,
+        Corner::Round(r) => Some(r.get()),
+    }
+}
+
+/// A resolved box, optionally with the captions of a particular pane.
+pub(crate) struct BoxPaint<'a> {
+    /// Ink and fallback rules.
+    pub spec: &'a FrameSpec,
+    /// Owner-local geometry from the layout driver.
+    pub layout: FrameLayout,
+    /// Replacement header for a pane in a row.
+    pane: Option<&'a Band>,
+    /// A shorter spelling for a pane label that cannot fit.
+    short: Option<&'a str>,
+}
+
+impl<'a> BoxPaint<'a> {
+    /// Prepare a box for painting.
+    pub(crate) fn new(spec: &'a FrameSpec, layout: FrameLayout) -> Self {
+        Self {
+            spec,
+            layout,
+            pane: None,
+            short: None,
+        }
+    }
+
+    /// A pane owns its title and label independently of the row's looks.
+    pub(crate) fn pane(mut self, header: &'a Band, short: Option<&'a str>) -> Self {
+        self.pane = Some(header);
+        self.short = short;
+        self
+    }
+
+    /// Inspect the captions before any fitting or hiding.
+    pub(crate) fn info(&self, target: Option<NodeId>) -> FrameInfo {
+        let header = self.pane.or(self.spec.header.as_ref());
+        let footer = self.spec.footer.as_ref();
+        let full = |caption: Option<&Caption>| caption.map(|c| c.text.clone()).unwrap_or_default();
+        FrameInfo {
+            layout: self.layout,
+            target,
+            header_start: full(header.and_then(|b| b.start.as_ref())),
+            header_end: full(header.and_then(|b| b.end.as_ref())),
+            footer_start: full(footer.and_then(|b| b.start.as_ref())),
+            footer_end: full(footer.and_then(|b| b.end.as_ref())),
+        }
+    }
+
+    /// Sample all corner backgrounds at once, before any part of the box
+    /// overwrites the ground or the other half of a wide character.
+    pub(crate) fn sample(&self, render: &mut Render) -> Option<Outline> {
+        if self.layout.mode == FrameMode::Glyphs || self.layout.outer.is_empty() {
+            return None;
+        }
+        let c = self.spec.corners;
+        Some(render.outline(
+            self.layout.outer,
+            [c.top_left, c.top_right, c.bottom_right, c.bottom_left].map(radius),
+        ))
+    }
+
+    /// Paint one isolated box.
+    pub(crate) fn paint(&self, render: &mut Render) -> Result<()> {
+        let outline = self.sample(render);
+        self.paint_sampled(render, outline)
+    }
+
+    /// Fill the entire box or clear only the reserved slots over inherited
+    /// backgrounds. Tracks in precise mode are supported by body cells.
+    pub(crate) fn ground(&self, render: &mut Render) -> Result<()> {
+        let layout = self.layout;
+        if let Some(style) = &self.spec.fill {
+            return render.fill(style, layout.outer, ' ');
+        }
+        for slot in [layout.header, layout.footer] {
+            render.blank(slot)?;
+        }
+        if layout.mode != FrameMode::Precise {
+            render.blank(layout.vertical)?;
+            render.blank(layout.horizontal)?;
+        }
+        Ok(())
+    }
+
+    /// Paint the previously sampled outline and its captions.
+    pub(crate) fn paint_sampled(
+        &self,
+        render: &mut Render,
+        outline: Option<Outline>,
+    ) -> Result<()> {
+        let layout = self.layout;
+        if layout.outer.is_empty() {
+            return Ok(());
+        }
+        self.ground(render)?;
+        match outline {
+            Some(token) => self.edges(render, token),
+            None => self.glyphs(render)?,
+        }
+        if let Some(band) = self.pane.or(self.spec.header.as_ref()) {
+            self.captions(render, band, layout.header)?;
+        }
+        if let Some(band) = &self.spec.footer {
+            self.captions(render, band, layout.footer)?;
+        }
+        Ok(())
+    }
+
+    /// Emit each present side over the original, unclipped box.
+    fn edges(&self, render: &mut Render, outline: Outline) {
+        let layout = self.layout;
+        let outer = layout.outer;
+        let x = outer.tl.x..outer.right();
+        let y = outer.tl.y..outer.bottom();
+        let sides = &self.spec.sides;
+        for (side, stroke, span, track) in [
+            (Side::Top, &sides.top, x.clone(), Rect::ZERO),
+            (Side::Right, &sides.right, y.clone(), layout.vertical),
+            (Side::Bottom, &sides.bottom, x, layout.horizontal),
+            (Side::Left, &sides.left, y, Rect::ZERO),
+        ] {
+            if let Some(stroke) = stroke {
+                let gutter = layout.mode == FrameMode::Gutters && !track.is_empty();
+                render.edge(outline, side, span, edge_ink(stroke, gutter));
+            }
+        }
+    }
+
+    /// Draw only the sides that survived pressure. At an open corner the
+    /// remaining rule runs all the way to its end.
+    fn glyphs(&self, render: &mut Render) -> Result<()> {
+        let l = self.layout;
+        let r = l.outer;
+        let (x, y) = (r.tl.x, r.tl.y);
+        let (right, bottom) = (r.right() - 1, r.bottom() - 1);
+        let g = self.spec.fallback;
+        let s = &self.spec.sides;
+        let left = s.left.as_ref().filter(|_| l.left);
+        let right_side = s.right.as_ref().filter(|_| l.right);
+        for (side, at) in [(left, x), (right_side, right)] {
+            if let Some(stroke) = side {
+                render.fill(&stroke.style, Rect::new(at, y, 1, r.h), g.vertical)?;
+            }
+        }
+        for (side, row, first, last) in [
+            (s.top.as_ref().filter(|_| l.top), y, g.topleft, g.topright),
+            (
+                s.bottom.as_ref().filter(|_| l.bottom),
+                bottom,
+                g.bottomleft,
+                g.bottomright,
+            ),
+        ] {
+            let Some(stroke) = side else { continue };
+            render.fill(&stroke.style, Rect::new(x, row, r.w, 1), g.horizontal)?;
+            if left.is_some() {
+                render.fill(&stroke.style, Rect::new(x, row, 1, 1), first)?;
+            }
+            if right_side.is_some() {
+                render.fill(&stroke.style, Rect::new(right, row, 1, 1), last)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Fit the end caption first. A glyph pane retains a cell of its rule
+    /// between captions and at each corner.
+    fn captions(&self, render: &mut Render, band: &Band, rect: Rect) -> Result<()> {
+        if rect.is_empty() {
+            return Ok(());
+        }
+        let glyphs = self.layout.mode == FrameMode::Glyphs;
+        let rim = u32::from(glyphs && self.pane.is_some());
+        let mut width = rect.w.saturating_sub(rim * 2);
+        let x = rect.tl.x.saturating_add(rim);
+        let y = rect.tl.y;
+        if let Some(end) = &band.end {
+            let room = width.saturating_sub(2 * u32::from(glyphs));
+            let full = end.text.as_str();
+            let text = if self.pane.is_some() && text::width(full) > room {
+                self.short
+                    .filter(|short| text::width(short) <= room)
+                    .unwrap_or_default()
+            } else {
+                full
+            };
+            if !text.is_empty() && width > 0 {
+                let pad = u32::from(width >= 3 && (glyphs || width > text::width(text)));
+                let budget = width.saturating_sub(pad * (1 + u32::from(glyphs)));
+                let shown = end.truncate.apply(text, budget as usize);
+                let used = text::width(&shown);
+                if used > 0 {
+                    let start = width - pad - used;
+                    let line = Line::new(x + start, y, used);
+                    render.text(&end.style, line, &shown)?;
+                    if glyphs && pad > 0 {
+                        render.text(&end.style, Line::new(x + start - 1, y, 1), " ")?;
+                        render.text(&end.style, Line::new(x + start + used, y, 1), " ")?;
+                    }
+                    width = start.saturating_sub(1 + u32::from(glyphs));
+                }
+            }
+        }
+        let Some(start) = &band.start else {
+            return Ok(());
+        };
+        if width == 0 || start.text.is_empty() {
+            return Ok(());
+        }
+        let pad = u32::from(width >= 3);
+        let room = width.saturating_sub(2 * pad);
+        if rim > 0 && room < 3 && text::width(&start.text) > room {
+            return Ok(());
+        }
+        let text = start.truncate.apply(&start.text, room as usize);
+        let used = text::width(&text);
+        if glyphs && pad > 0 {
+            render.text(
+                &start.style,
+                Line::new(x, y, used + 2),
+                &format!(" {text} "),
+            )
+        } else {
+            render.text(&start.style, Line::new(x + pad, y, used), &text)
+        }
+    }
+}
+
+/// Project widget policy onto a core stroke with no text style side effects.
+fn edge_ink(stroke: &Stroke, gutter: bool) -> EdgeStroke<'_> {
+    EdgeStroke {
+        style: &stroke.style,
+        width: stroke.width.get(),
+        priority: stroke.priority.get(),
+        pattern: match stroke.pattern {
+            Pattern::Solid => EdgePattern::Solid,
+            Pattern::Double => EdgePattern::Double,
+            Pattern::Dashed => EdgePattern::Dashed,
+            Pattern::Dotted => EdgePattern::Dotted,
+        },
+        gutter,
+    }
+}
