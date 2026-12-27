@@ -59,7 +59,7 @@ use std::{
 
 pub use canopy_derive::{ScriptEnum, ScriptRecord, command, derive_commands};
 pub use canopy_geom as geom;
-use canopy_geom::{Line, Point, PointI32, Rect, RectI32, Size};
+use canopy_geom::{Line, LineSegment, Point, PointI32, Rect, RectI32, Size};
 use itty_protocol::{Change, Outside, Stroke};
 use ruau::{RuntimeError, Type};
 use ruau_declaration::{Alias, Text};
@@ -3751,6 +3751,89 @@ pub mod layout {
         pub fn of(self, whole: u32) -> u32;
     }
 
+    /// Frame features requested by a widget, independent of the terminal.
+    ///
+    /// A parent can override the widget's deliberate padding and gap through
+    /// its layout. The driver reserves these features in addition to that space.
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub struct FrameInsets {
+        /// Draw the top edge.
+        pub top: bool,
+        /// Draw the right edge.
+        pub right: bool,
+        /// Draw the bottom edge.
+        pub bottom: bool,
+        /// Draw the left edge.
+        pub left: bool,
+        /// Reserve a title row, shared with a top glyph rule.
+        pub header: bool,
+        /// The header contains controls that need their own top and bottom
+        /// glyph rules, such as a bar of bordered tabs.
+        pub bordered_header: bool,
+        /// Reserve a label row, shared with a bottom glyph rule.
+        pub footer: bool,
+        /// Reserve a track along the right side, even before overflow.
+        pub vertical: bool,
+        /// Reserve a track along the bottom side, even before overflow.
+        pub horizontal: bool,
+        /// Frame each visible child of a row, sharing adjacent boundaries.
+        pub columns: bool,
+        /// Keep a custom glyph set without an equivalent edge style.
+        pub force_glyphs: bool,
+    }
+
+    impl FrameInsets {
+        /// A complete outline with no bands or tracks.
+        pub fn outline() -> Self;
+
+        /// Lay out one frame in the coordinates of `outer`. Mounted widgets
+        /// read their settled geometry from [`crate::layout::View::frame`].
+        pub fn resolve(self, outer: Rect, padding: Edges, mode: FrameMode) -> FrameLayout;
+    }
+
+    /// The frame and all its slots in outer-local coordinates on a view.
+    /// Absent bands and tracks are empty rectangles. In precise mode track
+    /// rectangles identify the supporting cells on the inside of each edge.
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub struct FrameLayout {
+        /// The mode after applying the widget's glyph fallback.
+        pub mode: FrameMode,
+        /// The entire box, including its perimeter.
+        pub outer: Rect,
+        /// The body after reservations and deliberate padding.
+        pub content: Rect,
+        /// Header cells clear of vertical gutters and glyph sides.
+        pub header: Rect,
+        /// Footer cells clear of vertical gutters and glyph sides.
+        pub footer: Rect,
+        /// Cells supporting the vertical track at their right edge.
+        pub vertical: Rect,
+        /// Cells supporting the horizontal track at their bottom edge.
+        pub horizontal: Rect,
+        /// Whether to paint the top side.
+        pub top: bool,
+        /// Whether to paint the right side.
+        pub right: bool,
+        /// Whether to paint the bottom side.
+        pub bottom: bool,
+        /// Whether to paint the left side.
+        pub left: bool,
+        /// Total resolved insets, including deliberate padding.
+        pub padding: Edges,
+        /// Space between child bodies, including both pads and any divider.
+        pub gap: u32,
+    }
+
+    impl FrameLayout {
+        /// Half-open intervals along the top, right, bottom and left edges.
+        /// The perpendicular coordinate is the corresponding edge of `outer`.
+        pub fn edges(&self) -> [Option<LineSegment>; 4];
+
+        /// Project this row's aligned bands and tracks onto a child's body.
+        /// Supply the child's outer rectangle in the row's outer coordinates.
+        pub fn pane(&self, body: Rect) -> Self;
+    }
+
     /// How the session paints frames and accepts pointer input.
 #[derive(Clone, Copy, Debug, Default, Deserialize<'de>, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -3781,6 +3864,8 @@ pub mod layout {
     /// Layout configuration for a node.
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
     pub struct Layout {
+        /// Frame reservations the widget requests in addition to padding.
+        pub frame: Option<FrameInsets>,
         /// Stack direction for children.
         pub direction: Direction,
         /// Width sizing strategy (outer size).
@@ -3910,6 +3995,10 @@ pub mod layout {
         /// Set the field `direction`.
         #[must_use]
         pub fn direction(self, value: Direction) -> Self;
+
+        /// Reserve a frame according to the session's input and display capabilities.
+        #[must_use]
+        pub fn frame(self, frame: FrameInsets) -> Self;
 
         /// Set the field `gap`.
         #[must_use]
@@ -4301,6 +4390,8 @@ pub mod layout {
         pub scroll: Point,
         /// Canvas size in content coordinates.
         pub canvas: Size,
+        /// Frame geometry in outer-local coordinates, when the widget requests it.
+        pub frame: Option<FrameLayout>,
     }
 
     impl View {

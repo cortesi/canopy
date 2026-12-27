@@ -2324,6 +2324,7 @@ dependencies = [
  "bitflags",
  "flume",
  "home",
+ "itty-protocol",
  "libc",
  "parking_lot",
  "polling",
