@@ -499,7 +499,7 @@ impl FileSelect {
         label: impl Into<String>,
         path: PathBuf,
         footer: PaneFooter,
-        keys: PaneKeys,
+        keys: impl Into<PaneOptions>,
     ) -> canopy::error::Result<()>;
 
     /// Return the pane of the cover and the file it stands for, while one
@@ -528,7 +528,7 @@ impl FileSelect {
         pane: NodeId,
         path: PathBuf,
         footer: PaneFooter,
-        keys: PaneKeys,
+        keys: impl Into<PaneOptions>,
     ) -> canopy::error::Result<()>;
 
     /// Return the attached pane that shows in the view region: the pane of
@@ -566,7 +566,7 @@ impl FileSelect {
         view: View,
         pane: NodeId,
         footer: PaneFooter,
-        keys: PaneKeys,
+        keys: impl Into<PaneOptions>,
     ) -> canopy::error::Result<Option<NodeId>>;
 
     /// Remove the tab of `pane`, and return whether there was one.
@@ -627,6 +627,8 @@ impl FileSelect {
     /// The browser drops the index and the watchers of the roots it had.
     pub fn set_notes_roots(&mut self, roots: Option<NotesRoots>);
 
+    /// Use [`PaneKeys::with_edit_tracking`] when attaching an editor to keep
+    /// its height stable across the first edit and subsequent saves.
     /// Mark `pane`, an attached pane such as a tab or a cover, as holding
     /// unsaved changes, or clear the mark. Its tab's label ends with `●`,
     /// and while it shows, the frame of its column carries `● edited` at
@@ -3614,6 +3616,12 @@ pub enum PaneKeys {
     View,
 }
 
+impl PaneKeys {
+    /// Attach an editor without changing how its navigation keys are routed.
+    #[must_use]
+    pub fn with_edit_tracking(self) -> PaneOptions;
+}
+
 /// Which listings share the browser row with the view. Scripts name it in
 /// `snake_case`, such as `"three"`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -3642,6 +3650,18 @@ impl ScriptEnum for PaneLayout {
     const TYPE_NAME: &'static str = "PaneLayout";
     const VARIANTS: &'static [Variant] = _;
 }
+
+/// Navigation and edit reporting for one attachment. A pane which can
+/// report edits reserves its caption even before the first change.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PaneOptions {
+    /// Route navigation keys to the pane or to the view.
+    pub keys: PaneKeys,
+    /// Keep room for the unsaved changes label while the pane is visible.
+    pub reports_edits: bool,
+}
+
+impl From<PaneKeys> for PaneOptions {}
 
 /// Audio settings to apply before the first sample of a video plays.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

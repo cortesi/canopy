@@ -4,7 +4,7 @@
 // Publish: crates.io
 // Declared features: default, devtools, graphics, syntax, terminal-widget
 // Workspace dependencies: canopy, canopy-icons (optional), canopy-mosaic, canopy-xmark (optional)
-// Workspace dependents: canopy-fileselect, canopy-markdown, canopy-options, gyms, hello, reader, todo
+// Workspace dependents: canopy-fileselect, canopy-markdown, canopy-options, ghostty-fixture, gyms, hello, reader, todo
 
 //! Built-in widgets for canopy applications.
 //!
@@ -13,7 +13,6 @@
 
 use std::{
     borrow::{Borrow, Cow},
-    error::Error,
     fmt::{Debug, Display},
     hash::Hash,
     ops::Range,
@@ -22,6 +21,7 @@ use std::{
     time::Duration,
 };
 
+pub use canopy::render::Pattern;
 use canopy::{
     Canopy, ChangeOutcome, Child, Context, EventOutcome, Line, NodeId, Point, Rect, Register,
     ScriptEnum, Setup, Size, TypedId, ViewContext, Widget,
@@ -32,7 +32,8 @@ use canopy::{
     icon::Icon,
     input::{FrameworkBindingGroup, Intent, ModalToken, NavIntent, mouse::MouseEvent},
     layout::{
-        Align, Edges, Layout, RevealAlign, ScrollAxis, ScrollDirection, ScrollMark, ScrollOp, View,
+        Align, Edges, FrameMode, Layout, RevealAlign, ScrollAxis, ScrollDirection, ScrollMark,
+        ScrollOp, View,
     },
     render::{Glyphs, Render},
     runtime::NoticePost,
@@ -237,6 +238,15 @@ impl CommandNode for Answers {}
 impl Register for Answers {}
 
 impl Widget for Answers {}
+
+/// A reserved row with up to two captions.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Band {
+    /// Left caption, fitted in the remaining space.
+    pub start: Option<Caption>,
+    /// Right caption, fitted first.
+    pub end: Option<Caption>,
+}
 
 /// A face of the big text ladder, smallest first. A fit that ties takes the
 /// earlier face.
@@ -478,16 +488,18 @@ impl ScriptEnum for BigWeight {
     const VARIANTS: &'static [Variant] = _;
 }
 
-/// A simple box container around its children. Its frame paints in the `border`
-/// style.
+/// A simple box container around its children.
 #[derive(Default)]
 pub struct Border {/* private fields */}
 
 impl Border {
-    /// Construct a box.
+    /// Use this frame without owning any scrollbars.
+    pub fn from_spec(spec: FrameSpec) -> Result<Self, FrameError>;
+
+    /// Construct an unfilled outline in the border style.
     pub fn new() -> Self;
 
-    /// Enable interior fill using the default fill style name.
+    /// Fill the box with the default fill style.
     #[must_use]
     pub fn with_fill(self) -> Self;
 
@@ -572,7 +584,7 @@ impl Button {
 
     /// Return the size that the button takes: its label with padding, in the
     /// rows of its look.
-    pub fn size(&self) -> Size;
+    pub fn size(&self, mode: FrameMode) -> Size;
 
     /// Mark the label character that a key reaches this button by.
     ///
@@ -631,14 +643,14 @@ pub enum ButtonLook {
     /// A fill three rows tall, lit along its top edge and shaded along its
     /// bottom edge, as Textual draws its buttons.
     Bevel,
-    /// The label inside a box border of these glyphs, on the ground of the
-    /// view, three rows tall.
+    /// The label between two spaces, surrounded by a one-cell glyph box
+    /// or cell-edge strokes.
     Bordered(BoxGlyphs),
 }
 
 impl ButtonLook {
     /// Return the rows that a button of this look takes.
-    pub const fn rows(self) -> u32;
+    pub fn rows(self, mode: FrameMode) -> u32;
 }
 
 /// Canvas width behavior for text widgets.
@@ -650,6 +662,17 @@ pub enum CanvasWidth {
     Intrinsic,
     /// Use a fixed canvas width.
     Fixed(u32),
+}
+
+/// A selectable caption in a header or footer.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Caption {
+    /// Full text, before fitting.
+    pub text: String,
+    /// Style path for the caption.
+    pub style: String,
+    /// Which end to truncate.
+    pub truncate: Truncate,
 }
 
 /// Who closes the dialog when an answer is given.
@@ -855,8 +878,8 @@ impl !Sync for ColumnChart {}
 
 /// Panes side by side, each followed by a divider.
 ///
-/// Children are panes with normal child sizing. `Columns` places them in a
-/// row, with a one-cell gap after each displayed pane and one trailing column.
+/// Children are panes with normal child sizing. An unframed row leaves a
+/// one-cell gap after each displayed pane and one trailing column.
 /// That cell holds a divider across the pane's rows. When a node in a pane
 /// overflows vertically and reaches the pane's right edge, the divider beside
 /// the node's visible rows becomes a track that shows and controls its
@@ -906,7 +929,7 @@ impl Columns {
     /// @param delta Panes to move; negative values move left.
     pub fn focus_column(&mut self, c: &mut dyn Context, delta: i32) -> canopy::error::Result<()>;
 
-    /// Return the label text of `pane`, or none.
+    /// Return the full label text of `pane`, or none.
     #[must_use]
     pub fn label(&self, pane: impl Into<NodeId>) -> Option<&str>;
 
@@ -920,6 +943,12 @@ impl Columns {
 
     /// Construct columns with no panes.
     pub fn new() -> Self;
+
+    /// Reserve or release the footer row in both looks.
+    pub fn set_footer_reserved(&mut self, reserved: bool);
+
+    /// Reserve or release the row of pane titles without losing any text.
+    pub fn set_header_reserved(&mut self, reserved: bool);
 
     /// Set the panes that stand for focus held by the columns or an
     /// ancestor.
@@ -942,6 +971,15 @@ impl Columns {
         text: impl Into<String>,
     );
 
+    /// Try a shorter label before omitting it. Inspection keeps the full text.
+    pub fn set_label_with_fallback(
+        &mut self,
+        pane: impl Into<NodeId>,
+        style: impl Into<String>,
+        text: impl Into<String>,
+        fallback: impl Into<String>,
+    );
+
     /// Title `pane` with `text` in `style`, at the left end of the frame's
     /// rule above it, or take its title away with an empty `text`.
     ///
@@ -959,21 +997,22 @@ impl Columns {
         truncate: Truncate,
     );
 
-    /// Return the title text of `pane`, as it stands before truncation, or
-    /// none.
+    /// Return the title text of `pane`, before truncation.
     #[must_use]
     pub fn title(&self, pane: impl Into<NodeId>) -> Option<&str>;
 
     /// Build columns that box each pane in `light` and the pane with focus
     /// in `focused`.
     ///
-    /// The frame takes a row above and below the panes and a column left of
-    /// the first. The dividers become the boxes' shared sides, and the
-    /// trailing column the last box's right side. Where two light boxes meet,
-    /// the rules join in a tee; beside the focused box, the junction takes
-    /// that box's corner.
+    /// Panes share their dividers. With cell-edge support, only captions
+    /// and cell mouse targets occupy cells. Without it, the boxes share
+    /// one glyph column and each junction keeps all three arms.
     #[must_use]
     pub fn with_frame(self, light: BoxGlyphs, focused: BoxGlyphs) -> Self;
+
+    /// Use two looks with the same reservations and empty caption slots.
+    /// Set the title and label of each pane on the mounted row.
+    pub fn with_frames(self, normal: FrameSpec, marked: FrameSpec) -> Result<Self, FrameError>;
 
     /// Build columns with replaced scrollbar glyphs.
     ///
@@ -1219,6 +1258,34 @@ impl Container {
 
 impl Widget for Container {}
 
+/// Shape of an elbow between two strokes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Corner {
+    /// Right angle.
+    #[default]
+    Square,
+    /// Rounded elbow.
+    Round(Radius),
+}
+
+/// Requested shape of each corner.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Corners {
+    /// Upper left.
+    pub top_left: Corner,
+    /// Upper right.
+    pub top_right: Corner,
+    /// Lower right.
+    pub bottom_right: Corner,
+    /// Lower left.
+    pub bottom_left: Corner,
+}
+
+impl Corners {
+    /// Use the same corner at every elbow.
+    pub const fn all(corner: Corner) -> Self;
+}
+
 /// An image decoded under limits, before it is scaled for a preview or taken
 /// at full size.
 ///
@@ -1292,6 +1359,12 @@ impl Dialog {
         dialog: impl Into<NodeId>,
         title: impl Into<String>,
     ) -> canopy::error::Result<()>;
+
+    /// Give the focused frame a look with the same geometry and captions.
+    pub fn with_focus_spec(self, spec: FrameSpec) -> Result<Self, FrameError>;
+
+    /// Use this specification in both focus states.
+    pub fn with_frame_spec(self, spec: FrameSpec) -> Result<Self, FrameError>;
 
     /// Replace the space kept clear around the frame.
     #[must_use]
@@ -2027,42 +2100,121 @@ impl Widget for FontBanner {}
 
 impl !Sync for FontBanner {}
 
-/// A frame around an element with an optional title and scroll positions.
+/// A frame around an element with optional captions and scroll positions.
 ///
-/// A frame owns the scrollbars of its subtree. On each axis it finds the one
-/// node beneath it whose canvas overflows, and draws that node's thumb on the
-/// right or bottom border beside the node's visible rows or columns. The
-/// border carries a track only where that node reaches it, so a sidebar,
-/// header, or footer keeps a plain border. Wheel input, presses, and drags on
-/// a track scroll the node. Thumbs use `frame/thumb`, and
-/// `frame/thumb/active` while a drag holds them.
+/// On each configured axis the frame finds the one node beneath it whose
+/// canvas overflows and draws a thumb beside that node's visible rows or
+/// columns. A sidebar, header or footer keeps a plain border. Wheel input,
+/// presses and drags on a track scroll the node. Thumbs use `frame/thumb`
+/// and `frame/thumb/active` while a drag holds them.
 #[derive(Default)]
 pub struct Frame {/* private fields */}
 
 impl Frame {
-    /// Construct a frame.
+    /// Use the same appearance with and without focus.
+    pub fn from_spec(spec: FrameSpec) -> Result<Self, FrameError>;
+
+    /// Construct a rounded frame with two scrollbars.
     pub fn new() -> Self;
 
-    /// Replace the title.
+    /// Show or hide the footer in both looks without losing its captions.
+    pub fn set_footer_reserved(&mut self, reserved: bool);
+
+    /// Show or hide the header in both looks without losing its captions.
+    pub fn set_header_reserved(&mut self, reserved: bool);
+
+    /// Replace the left header caption, preserving explicit reservations.
     pub fn set_title(&mut self, title: impl Into<String>);
 
-    /// Build a frame with a specified glyph set.
+    /// Change ink, corners or ground on focus without changing layout or text.
+    pub fn with_focus_spec(self, focused: FrameSpec) -> Result<Self, FrameError>;
+
+    /// Use these glyphs and their matching edge style, if any.
     #[must_use]
     pub fn with_glyphs(self, glyphs: BoxGlyphs) -> Self;
 
-    /// Build a frame with replaced scrollbar glyphs.
-    ///
-    /// Rebuilding the thumbs drops a drag in progress, so configure glyphs
-    /// before mounting.
+    /// Replace the glyphs of both scrollbars before mounting.
     #[must_use]
     pub fn with_scrollbar_glyphs(self, glyphs: ScrollbarGlyphs) -> Self;
 
-    /// Build a frame with a specified title.
+    /// Build a frame with a title.
     #[must_use]
     pub fn with_title(self, title: impl Into<String>) -> Self;
 }
 
 impl Widget for Frame {}
+
+/// A rejected frame specification.
+#[derive(Clone, Copy, Debug, Display, Eq, PartialEq, std::error::Error)]
+pub enum FrameError {
+    /// Stroke widths run from 1 to 64.
+    Width(u8),
+    /// Priorities run from 0 to 15.
+    Priority(u8),
+    /// Corner radii run from 1 to 256.
+    Radius(u16),
+    /// A scrollbar reserves priorities 12 through 15.
+    TrackPriority(u8),
+    /// A plain border owns no scrollbar.
+    BorderTrack,
+    /// Columns owns only vertical scrollbars.
+    HorizontalTrack,
+    /// Columns supplies the captions for each pane separately.
+    PaneCaption,
+    /// Focus must preserve reservations.
+    Geometry,
+    /// Focus must preserve caption contents.
+    Captions,
+}
+
+impl From<FrameError> for canopy::error::Error {}
+
+/// A frame's strokes, ground, captions and scrollbars.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FrameSpec {
+    /// Present sides and their ink.
+    pub sides: Sides,
+    /// Elbow shapes.
+    pub corners: Corners,
+    /// Deliberate space inside the frame, in cells.
+    pub padding: Edges,
+    /// Style path for the ground throughout the box.
+    pub fill: Option<String>,
+    /// Reserved top row.
+    pub header: Option<Band>,
+    /// Reserved bottom row.
+    pub footer: Option<Band>,
+    /// Track on the right.
+    pub vertical: Track,
+    /// Track on the bottom, above any footer.
+    pub horizontal: Track,
+    /// Glyphs for terminals without borders.
+    pub fallback: BoxGlyphs,
+    /// Custom glyphs for branches only.
+    pub junctions: Option<JunctionGlyphs>,
+}
+
+impl FrameSpec {
+    /// Force ASCII rules, corners and junctions even on an edge terminal.
+    pub fn ascii() -> Self;
+
+    /// The stock frame while it has focus.
+    pub fn focused() -> Self;
+
+    /// The rounded stock frame with a ground and both scrollbars.
+    pub fn framed() -> Self;
+
+    /// A thin square outline with no padding, ground, bands or tracks.
+    pub fn outline(style: impl Into<String>) -> Self;
+
+    /// Replace the ink of every present side, preserving its pattern.
+    pub fn set_outline(
+        &mut self,
+        style: impl Into<String>,
+        width: u8,
+        priority: u8,
+    ) -> Result<(), FrameError>;
+}
 
 /// An image prepared for an image view, scaled or at full size, which
 /// [`ImageView::set_preview`] shows. Clones share the pixels, so a cache of
@@ -2449,6 +2601,21 @@ pub enum ItemVisibility {
     /// The item shows only while a filter matches it, such as an item that
     /// a search reaches from a list of summaries.
     WithFilter,
+}
+
+/// Glyphs at branches of a shared outline.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct JunctionGlyphs {
+    /// Tee with its stem up.
+    pub tee_up: char,
+    /// Tee with its stem right.
+    pub tee_right: char,
+    /// Tee with its stem down.
+    pub tee_down: char,
+    /// Tee with its stem left.
+    pub tee_left: char,
+    /// Four arms.
+    pub cross: char,
 }
 
 /// A key and what it does, drawn for a status bar.
@@ -3630,6 +3797,18 @@ where
     pub fn with_placeholder(self, text: impl Into<Cow<'static, str>>) -> Self;
 }
 
+/// Higher priority wins a shared edge, from 0 to 15.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Priority(_);
+
+impl Priority {
+    /// The checked value.
+    pub const fn get(self) -> u8;
+
+    /// Check and wrap a raw value.
+    pub fn new(value: u8) -> Result<Self, FrameError>;
+}
+
 /// A modal dialog that asks for one line of text.
 ///
 /// A host adds it with `ctx.add_modal(Prompt::new())`, and opens it with
@@ -3729,6 +3908,18 @@ impl PromptRequest {
     /// Start with `text` in the field, and the caret at its end.
     #[must_use]
     pub fn with_value(self, text: impl Into<String>) -> Self;
+}
+
+/// Corner radius in 256ths of a cell width, from 1 to 256.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Radius(_);
+
+impl Radius {
+    /// The checked value.
+    pub const fn get(self) -> u16;
+
+    /// Check and wrap a raw value.
+    pub fn new(value: u16) -> Result<Self, FrameError>;
 }
 
 /// A Root widget that lives at the base of a Canopy app.
@@ -4291,6 +4482,19 @@ impl<T> Widget for Selector<T> where T: 'static + ItemLabel {}
 impl !Send for Selector {}
 impl !Sync for Selector {}
 
+/// The sides to draw. A missing side claims no edge.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Sides {
+    /// Top edge.
+    pub top: Option<Stroke>,
+    /// Right edge.
+    pub right: Option<Stroke>,
+    /// Bottom edge.
+    pub bottom: Option<Stroke>,
+    /// Left edge.
+    pub left: Option<Stroke>,
+}
+
 /// One line of spans: spans from the left edge, spans that end at the right
 /// edge, and an optional glyph that fills the space between them.
 ///
@@ -4493,6 +4697,19 @@ impl StatusLine {
 }
 
 impl Widget for StatusLine {}
+
+/// One side of an outline.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Stroke {
+    /// Style path whose foreground colors the stroke.
+    pub style: String,
+    /// Requested width.
+    pub width: Width,
+    /// Line pattern.
+    pub pattern: crate::Pattern,
+    /// Precedence on overlapping edges.
+    pub priority: Priority,
+}
 
 /// A row of tabs with no pages of its own.
 ///
@@ -5210,14 +5427,14 @@ pub enum TabsLook {
     /// Each label on a filled run of cells, in a bar one row tall.
     #[default]
     Solid,
-    /// Each label inside a box border of these glyphs, in a bar three rows
-    /// tall.
+    /// Each label in an outline. The bar occupies one row on cell edges
+    /// and three with border glyphs.
     Bordered(BoxGlyphs),
 }
 
 impl TabsLook {
     /// Return the rows that the bar takes.
-    pub const fn rows(self) -> u32;
+    pub fn rows(self, mode: FrameMode) -> u32;
 }
 
 /// Terminal widget backed by `itty`.
@@ -5327,6 +5544,18 @@ pub enum Tone {
     Error,
 }
 
+/// What to show when one scrolling target reaches this edge.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Track {
+    /// No track reservation or pointer handling.
+    #[default]
+    Off,
+    /// Only presses on the thumb start a drag.
+    Thumb,
+    /// Show a rule and accept presses along the track.
+    RuleAndThumb,
+}
+
 /// Policy for publishing an input value in semantic snapshots.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ValueExposure {
@@ -5338,6 +5567,18 @@ pub enum ValueExposure {
     /// Mark the value as sensitive: always omit it from semantics, and draw
     /// a dot in place of each character on screen.
     Sensitive,
+}
+
+/// Stroke width in 256ths of a cell width, from 1 to 64.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Width(_);
+
+impl Width {
+    /// The checked value.
+    pub const fn get(self) -> u8;
+
+    /// Check and wrap a raw value.
+    pub fn new(value: u8) -> Result<Self, FrameError>;
 }
 
 /// Direction for zoom commands.
@@ -6299,7 +6540,7 @@ pub mod fuzzy {
     #[derive(Clone, Debug)]
     pub struct Pattern {/* private fields */}
 
-    impl Pattern {
+    impl crate::fuzzy::Pattern {
         /// Return whether the query has no terms, so every text matches it.
         pub fn is_empty(&self) -> bool;
 
@@ -6319,12 +6560,12 @@ pub mod fuzzy {
         ///
         /// Positions cost more than a score, so a caller asks for them only for
         /// the rows it shows.
-        pub fn positions(&mut self, pattern: &Pattern, text: &str) -> Vec<u32>;
+        pub fn positions(&mut self, pattern: &crate::fuzzy::Pattern, text: &str) -> Vec<u32>;
 
         /// Score `text` against `pattern`, or return `None` when it does not
         /// match. An empty pattern matches every text. The score's scale means
         /// nothing on its own: a higher score is a better match.
-        pub fn score(&mut self, pattern: &Pattern, text: &str) -> Option<u32>;
+        pub fn score(&mut self, pattern: &crate::fuzzy::Pattern, text: &str) -> Option<u32>;
     }
 
     /// Draw `text` in `style` from `at`, within `width` cells, with the graphemes
@@ -6651,7 +6892,7 @@ pub mod paged {
     }
 
     /// A reply violated the bounded, unique-key page contract.
-    #[derive(Clone, Copy, Debug, Display, Eq, Error, PartialEq)]
+    #[derive(Clone, Copy, Debug, Display, Eq, PartialEq, std::error::Error)]
     pub enum PageError {
         /// A page contained more items than its request permitted.
         TooLarge,
@@ -6917,7 +7158,7 @@ pub mod regex_search {
     }
 
     /// Why a query cannot run. It displays as the reason, in one line.
-    #[derive(Clone, Debug, Display, Eq, Error, PartialEq)]
+    #[derive(Clone, Debug, Display, Eq, PartialEq, std::error::Error)]
     pub enum SearchError {
         /// The text is no valid expression, for a reason such as `unclosed group`.
         Syntax(String),

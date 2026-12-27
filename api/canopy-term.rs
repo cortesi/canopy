@@ -2,7 +2,7 @@
 //
 // Package: canopy-term
 // Publish: crates.io
-// Workspace dependencies: canopy-mcp
+// Workspace dependencies: canopy, canopy-mcp
 // Workspace dependents: canopyctl, gyms (dev), reader (dev)
 
 //! Host an interactive Canopy app in a terminal and drive it as a person does.
@@ -38,7 +38,9 @@ use std::{
     time::Duration,
 };
 
+use canopy::layout::FrameMode;
 use canopy_mcp::ScreenSize;
+use itty_core::frame::BorderCell;
 use pronk::graphics::{GraphicPlacement, GraphicsStats};
 use serde_json::Value;
 use tmcp::Client;
@@ -87,6 +89,12 @@ impl TermCommand {
     #[must_use]
     pub fn env(self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self;
 
+    /// Select the capabilities this test terminal offers during discovery.
+    /// The default terminal offers neither extension. Edge modes use a 9 × 18
+    /// pixel cell. The child still negotiates and selects its own layout.
+    #[must_use]
+    pub fn frame_mode(self, mode: FrameMode) -> Self;
+
     /// Run `program`.
     pub fn new(program: impl Into<OsString>) -> Self;
 }
@@ -95,6 +103,10 @@ impl TermCommand {
 pub struct TermHost {/* private fields */}
 
 impl TermHost {
+    /// Return the decorated cells retained by the terminal after it has
+    /// read the latest frame. The application snapshot is independent.
+    pub async fn borders(&mut self) -> anyhow::Result<Vec<BorderCell>>;
+
     /// Click the left button on the cell at `column` and `row` of the screen,
     /// counted from zero at the top left, and wait until the app has taken the
     /// press.

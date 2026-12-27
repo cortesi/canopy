@@ -32,9 +32,9 @@ Canopy: A terminal UI library.
 - Publish: crates.io
 - Declared features: testing
 - Workspace dependencies: canopy-derive, canopy-geom
-- Workspace dependents: canopy (dev), canopy-derive (dev), canopy-fileselect, canopy-icons, canopy-markdown, canopy-mcp, canopy-options, canopy-widgets, canopyctl, ghostty-fixture, gyms, hello, mosaic-score, reader, todo
+- Workspace dependents: canopy (dev), canopy-derive (dev), canopy-fileselect, canopy-icons, canopy-markdown, canopy-mcp, canopy-options, canopy-term, canopy-widgets, canopyctl, ghostty-fixture, gyms, hello, mosaic-score, reader, todo
 - Unnameable: crate::core::commands::sealed::Inject, crate::core::context::sealed::Context, crate::core::context::sealed::ViewContext, crate::core::world::scope::CoreOwner
-- Items: 919
+- Items: 940
 - Exposes: canopy-geom, futures-channel, itty-protocol, ruau, ruau-declaration, schemars, serde_core, serde_json
 
 ## canopy-icons
@@ -83,10 +83,10 @@ Derive macros for `canopy-options`.
 Host an interactive Canopy app in a terminal and drive it as a person does.
 
 - Publish: crates.io
-- Workspace dependencies: canopy-mcp
+- Workspace dependencies: canopy, canopy-mcp
 - Workspace dependents: canopyctl, gyms (dev), reader (dev)
-- Items: 25
-- Exposes: anyhow, canopy-mcp, pronk, serde_json, tmcp
+- Items: 27
+- Exposes: anyhow, canopy, canopy-mcp, itty-core, pronk, serde_json, tmcp
 
 ## canopy-xmark
 
@@ -106,8 +106,8 @@ Built-in widgets for canopy applications.
 - Publish: crates.io
 - Declared features: default, devtools, graphics, syntax, terminal-widget
 - Workspace dependencies: canopy, canopy-icons (optional), canopy-mosaic, canopy-xmark (optional)
-- Workspace dependents: canopy-fileselect, canopy-markdown, canopy-options, gyms, hello, reader, todo
-- Items: 1372
+- Workspace dependents: canopy-fileselect, canopy-markdown, canopy-options, ghostty-fixture, gyms, hello, reader, todo
+- Items: 1408
 - Exposes: canopy, canopy-mosaic, grep-regex, image, syntect
 
 ## canopy-markdown
@@ -139,7 +139,7 @@ A three-pane filesystem browser widget for Canopy.
 - Workspace dependencies: canopy, canopy-markdown, canopy-options, canopy-widgets, canopy-xmark
 - Workspace dependents: canopy-media
 - Unnameable: crate::trail::Crossing
-- Items: 832
+- Items: 834
 - Exposes: canopy, canopy-markdown, canopy-options, canopy-widgets
 
 ## canopy-media
@@ -190,7 +190,7 @@ Todo application used as Canopy's end-to-end example and smoke-test target.
 
 - canopyctl: workspace dependencies: canopy, canopy-mcp, canopy-mosaic, canopy-term
 
-- ghostty-fixture: workspace dependencies: canopy
+- ghostty-fixture: workspace dependencies: canopy, canopy-widgets
 
 - gyms: workspace dependencies: canopy, canopy-markdown, canopy-mcp, canopy-widgets
 

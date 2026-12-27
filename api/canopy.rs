@@ -4,7 +4,7 @@
 // Publish: crates.io
 // Declared features: testing
 // Workspace dependencies: canopy-derive, canopy-geom
-// Workspace dependents: canopy (dev), canopy-derive (dev), canopy-fileselect, canopy-icons, canopy-markdown, canopy-mcp, canopy-options, canopy-widgets, canopyctl, ghostty-fixture, gyms, hello, mosaic-score, reader, todo
+// Workspace dependents: canopy (dev), canopy-derive (dev), canopy-fileselect, canopy-icons, canopy-markdown, canopy-mcp, canopy-options, canopy-term, canopy-widgets, canopyctl, ghostty-fixture, gyms, hello, mosaic-score, reader, todo
 // Unnameable: crate::core::commands::sealed::Inject, crate::core::context::sealed::Context, crate::core::context::sealed::ViewContext, crate::core::world::scope::CoreOwner
 
 //! Canopy: A terminal UI library.
@@ -35,7 +35,7 @@
 //! - [`path`] - Node names and path matching
 //! - [`status`] - Status items that a widget exposes for a status line
 //! - [`style`] - Styles, palettes, themes, and effects
-//! - [`terminal`] - The Crossterm run loop
+//! - [`terminal`] - The interactive terminal run loop
 //! - [`text`] - Text measurement, wrapping, and segmentation
 //! - [`geom`] - Geometry primitives (Rect, Point, Size, etc.)
 
@@ -45,7 +45,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     fmt::{Debug, Display},
     hash::Hash,
-    ops::Add,
+    ops::{Add, Range},
     path::PathBuf,
     str::FromStr,
     sync::{
@@ -337,6 +337,11 @@ pub trait Widget: Any {
     /// the target cannot move, the route offers the intent to the next node.
     fn scroll_target(&self, _nav: NavIntent, _ctx: &dyn ViewContext) -> Option<NodeId> {}
 
+    /// Return this owner's active scrollbars in screen coordinates, based
+    /// on the settled views of its descendants. The router calls this before
+    /// dispatch, even if a new layout has yet to paint.
+    fn scroll_tracks(&self, _ctx: &dyn ViewContext) -> crate::error::Result<Vec<ScrollTrack>> {}
+
     /// Describe application semantics for one publication through read-only
     /// access. Sensitive values must be omitted; this hook does not
     /// serialize widget state.
@@ -464,6 +469,9 @@ impl Canopy {
         key: Key,
     ) -> crate::error::Result<KeyRouteExplanation>;
 
+    /// Frame styles and exact cell pitch supported by the active host.
+    pub fn frame_features(&self) -> FrameFeatures;
+
     /// How this session lays out frames and scroll tracks.
     pub fn frame_mode(&self) -> FrameMode;
 
@@ -538,9 +546,16 @@ impl Canopy {
     /// Return the most recent key or mouse route trace.
     pub fn route_trace(&self) -> &[RouteTraceEntry];
 
+    /// Visible scrollbar intervals in the current layout, in paint order.
+    pub fn scroll_tracks(&self) -> crate::error::Result<Vec<ScrollTrack>>;
+
     /// Replace parts of a cursor role's look, in this theme and every later
     /// one.
     pub fn set_cursor_look(&mut self, role: &str, patch: CursorLookPatch);
+
+    /// Change the host's frame features. A different pitch ends any
+    /// scrollbar gesture based on the old geometry.
+    pub fn set_frame_features(&mut self, features: FrameFeatures);
 
     /// Select the frame geometry for this session. A new mode changes
     /// intrinsic sizes and the meaning of previously emitted cells.
@@ -3547,6 +3562,44 @@ pub mod input {
             None,
         }
 
+        /// Device-pixel position within the cell containing a mouse event.
+        ///
+        /// The origin is the upper left pixel. A terminal report carries the
+        /// cell pitch at the time of decoding, including on a captured drag.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct CellOffset {
+            /// Horizontal pixel, in `0..width`.
+            pub x: u16,
+            /// Vertical pixel, in `0..height`.
+            pub y: u16,
+            /// Width of a cell in pixels.
+            pub width: u16,
+            /// Height of a cell in pixels.
+            pub height: u16,
+        }
+
+        /// Rendering support reported by the terminal for edge frames.
+        ///
+        /// The host controls layout separately. A headless renderer can draw every
+        /// feature by default, with no known physical cell pitch.
+        #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+        pub struct FrameFeatures {
+            /// Palette and RGB colors are available.
+            pub color: bool,
+            /// Non-solid line styles are available.
+            pub style: bool,
+            /// The terminal honors explicit priority.
+            pub priority: bool,
+            /// Rounded corners are available.
+            pub round: bool,
+            /// Corners accept an explicit radius.
+            pub radius: bool,
+            /// Corners accept an explicit outside fill.
+            pub outside: bool,
+            /// Exact cell width and height in device pixels, when known.
+            pub pitch: Option<(u16, u16)>,
+        }
+
         /// An abstract specification for a mouse action.
         #[derive(Clone, Copy, Debug, Display, Eq, Hash, PartialEq)]
         pub struct Mouse {
@@ -3573,6 +3626,8 @@ pub mod input {
         /// specification, but also includes a location.
         #[derive(Clone, Copy, Debug)]
         pub struct MouseEvent {
+            /// Position within the cell, or its center for ordinary cell input.
+            pub offset: Option<CellOffset>,
             /// Mouse action type.
             pub action: Action,
             /// Mouse button.
@@ -3597,6 +3652,47 @@ pub mod input {
         impl Inject for MouseEvent {}
 
         impl Inject for MouseEvent {}
+
+        /// An interactive scrollbar interval in screen coordinates.
+        ///
+        /// A clipped or partially covered scrollbar may have several exposed
+        /// intervals. Each one keeps the full logical geometry for thumb math.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct ScrollTrack {
+            /// Widget that routes the gesture.
+            pub owner: NodeId,
+            /// Descendant whose canvas scrolls.
+            pub target: NodeId,
+            /// Direction of scrolling.
+            pub axis: ScrollAxis,
+            /// Column of a vertical edge or row of a horizontal edge.
+            pub edge: u32,
+            /// Full-cell hit area for a gutter or glyph track.
+            pub gutter: Option<Rect>,
+            /// First logical cell along the axis.
+            pub start: u32,
+            /// Logical length in cells.
+            pub len: u32,
+            /// First exposed half cell, measured from the top or left of the screen.
+            pub exposed_start: u32,
+            /// Exclusive end of the exposed interval in half cells.
+            pub exposed_end: u32,
+            /// First cell of the thumb, measured from the top or left of the screen.
+            pub thumb_start: u32,
+            /// Thumb length in cells.
+            pub thumb_len: u32,
+            /// Whether only the thumb takes a press.
+            pub thumb_only: bool,
+        }
+
+        /// The scrollbar selected before routing a mouse event to its owner.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct TrackHit {
+            /// Selected logical track and exposed interval.
+            pub track: ScrollTrack,
+            /// Cell along the full track, zero at its logical start.
+            pub position: u32,
+        }
     }
 }
 
@@ -3831,6 +3927,7 @@ pub mod layout {
 
         /// Project this row's aligned bands and tracks onto a child's body.
         /// Supply the child's outer rectangle in the row's outer coordinates.
+        #[must_use]
         pub fn pane(&self, body: Rect) -> Self;
     }
 
@@ -4292,6 +4389,18 @@ pub mod layout {
         Horizontal,
     }
 
+    impl<E> CommandType for ScrollAxis where E: crate::ScriptEnum {}
+
+    impl<E> FromArgValue for ScrollAxis where E: crate::ScriptEnum {}
+
+    impl<E> ToArgValue for ScrollAxis where E: crate::ScriptEnum {}
+
+    impl crate::ScriptEnum for ScrollAxis {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = "ScrollAxis";
+        const VARIANTS: &'static [Variant] = _;
+    }
+
     /// Direction of a line or page scroll.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub enum ScrollDirection {
@@ -4719,6 +4828,22 @@ pub mod render {
         pub fn rendered_text(&self) -> String;
     }
 
+    /// Ink for a canvas edge. Colors come from the foreground of the style
+    /// resolved at each supporting cell, independently of text rendition.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct EdgeStroke<'a> {
+        /// Theme path.
+        pub style: &'a str,
+        /// Thickness in 1/256 of the cell width, clamped to 1 through 64.
+        pub width: u8,
+        /// Line texture.
+        pub pattern: Pattern,
+        /// Shared-edge priority, clamped to 15.
+        pub priority: u8,
+        /// Place the stroke inside its gutter, even on a shared divider.
+        pub gutter: bool,
+    }
+
     /// The block mosaic characters that the terminal draws well.
     ///
     /// Which characters a terminal draws cleanly depends on the terminal and its
@@ -4858,9 +4983,63 @@ pub mod render {
 
     impl RenderBackend for NopBackend {}
 
+    /// A declaration in the current render pass. Keep the same token for the
+    /// sides and controls of a box, so its free corner joints can be identified.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct Outline {/* private fields */}
+
+    /// Line texture for an outline.
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub enum Pattern {
+        /// Continuous stroke.
+        Solid,
+        /// Two parallel lines.
+        Double,
+        /// A dash in each half cell.
+        Dashed,
+        /// A dot in each half cell.
+        Dotted,
+    }
+
     /// A renderer that only renders to a specific rectangle within the target
     /// terminal buffer.
     pub struct Render<'a> {/* private fields */}
+
+    impl Render<'_> {
+        /// Clear text and image placeholders while retaining each cell's
+        /// inherited background. Suitable for empty captions and gutters.
+        pub fn blank(&mut self, rect: Rect) -> crate::error::Result<()>;
+
+        /// Claim the edge over a half-open interval of canvas columns (top or
+        /// bottom) or rows (left or right). Spans use the same origin as the box.
+        pub fn edge(
+            &mut self,
+            outline: Outline,
+            side: Side,
+            span: Range<u32>,
+            stroke: EdgeStroke<'_>,
+        );
+
+        /// Claim only the leading or trailing half of one supporting cell.
+        /// The second half is on the right or bottom.
+        pub fn edge_half(
+            &mut self,
+            outline: Outline,
+            side: Side,
+            cell: u32,
+            second: bool,
+            stroke: EdgeStroke<'_>,
+        );
+
+        /// Leave a gap in a shared divider, even if the opposite side has ink.
+        /// This permits monochrome controls to vary a line without pattern support.
+        pub fn mask_edge_half(&mut self, outline: Outline, side: Side, cell: u32, second: bool);
+
+        /// Start an outline before filling the box. The four optional radii in
+        /// 1/256 of a cell width run clockwise from top left. Each corner samples
+        /// its own background now, while even a wide continuation is still present.
+        pub fn outline(&mut self, rect: Rect, radii: [Option<u16>; 4]) -> Outline;
+    }
 
     impl<'a> Render<'a> {
         /// Apply the current effect stack to a style.
@@ -5075,6 +5254,19 @@ pub mod render {
     }
 
     impl JsonSchema for ScreenCapture {}
+
+    /// A side of an outline. Segment order follows the border protocol.
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub enum Side {
+        /// Upper edge.
+        Top,
+        /// Right edge.
+        Right,
+        /// Lower edge.
+        Bottom,
+        /// Left edge.
+        Left,
+    }
 
     /// A 2D terminal buffer of styled cells.
     #[derive(Clone, Debug, PartialEq)]
@@ -5376,11 +5568,30 @@ pub mod runtime {
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub struct FrameId(pub u64);
 
+    /// One frame of a widget. A multi-pane container reports a frame per pane.
+    #[derive(Clone, Debug, Default, Eq, PartialEq)]
+    pub struct FrameInfo {
+        /// The resolved rectangles, relative to the widget's outer origin.
+        pub layout: FrameLayout,
+        /// The node inside this frame, when it has one.
+        pub target: Option<NodeId>,
+        /// Full header title before fitting.
+        pub header_start: String,
+        /// Full label at the end of the header.
+        pub header_end: String,
+        /// Full footer title before fitting.
+        pub footer_start: String,
+        /// Full label at the end of the footer.
+        pub footer_end: String,
+    }
+
     /// Immutable data from one successfully prepared frame.
     #[derive(Clone, Debug, PartialEq)]
     pub struct FrameSnapshot {
         /// Publication generation shared with turn outcomes.
         pub frame_id: FrameId,
+        /// Frame layout used to paint this publication.
+        pub frame_mode: FrameMode,
         /// The rendered frame buffer, shared with the backend emitter.
         pub buffer: Arc<TermBuf>,
         /// All live arena nodes, including detached trees.
@@ -5430,6 +5641,8 @@ pub mod runtime {
         pub view: Option<View>,
         /// Whether this node owns focus.
         pub focused: bool,
+        /// Exposed fragments of this node's scrollbars, in screen coordinates.
+        pub tracks: Vec<ScrollTrack>,
         /// Widget-provided observations captured after paint.
         pub semantics: WidgetSemantics,
     }
@@ -5801,6 +6014,8 @@ pub mod runtime {
         /// Stable application keys a collection has checked, in display order. The
         /// choice of a selector counts as checked.
         pub checked_keys: Vec<ArgValue>,
+        /// Visible frames in pane order, with the full text of each caption.
+        pub frames: Vec<FrameInfo>,
         /// Availability of the widget's activation command.
         pub activation_status: Option<CommandStatus>,
     }
@@ -7048,7 +7263,7 @@ pub mod style {
 }
 
 pub mod terminal {
-    //! Crossterm terminal run-loop integration.
+    //! Interactive terminal run-loop integration.
 
     /// Hook that takes a Ctrl+C before the terminal adapter exits on it. It runs
     /// against the root context and returns whether it took the interrupt.
@@ -7078,6 +7293,10 @@ pub mod terminal {
         /// Without it they go to the desktop log, as in a headless run. A host
         /// that owns the terminal, such as a test, turns it off.
         pub desktop: bool,
+        /// Always use glyph borders. Skip border and mouse-mode discovery.
+        pub force_glyphs: bool,
+        /// Time allowed per probe batch, including confirmation and resize.
+        pub probe_timeout: Duration,
     }
 
     /// Run the terminal adapter until the application requests an exit.

@@ -19,6 +19,7 @@ use canopy::{
     Canopy, CanopyBuilder,
     error::ScriptErrorKind,
     geom::Size,
+    layout::FrameMode,
     render::GraphicsCapabilities,
     runtime::TurnError,
     script::{AutomationHandle, FixtureInfo, ScriptAssertion, ScriptCheckDiagnostic, ScriptShot},
@@ -557,6 +558,9 @@ pub struct ScriptEvalRequest {
     /// dimensions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen: Option<ScreenSize>,
+    /// Frame layout for a headless evaluation. The default is glyphs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_mode: Option<FrameMode>,
     /// Optional headless terminal graphics capabilities (for example Kitty
     /// `U=1` placeholders and cell pixel dimensions for screenshot rendering).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -628,6 +632,8 @@ pub struct SuiteConfig {
     pub scripts: Vec<PathBuf>,
     /// Optional per-script timeout in milliseconds.
     pub timeout_ms: Option<u64>,
+    /// Frame layout for each headless script.
+    pub frame_mode: Option<FrameMode>,
     /// Stop after the first failed script.
     pub fail_fast: bool,
 }
