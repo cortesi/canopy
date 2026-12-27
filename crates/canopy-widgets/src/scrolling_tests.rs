@@ -638,6 +638,36 @@ fn a_drag_follows_range_changes_and_ends_when_its_target_leaves() -> Result<()> 
 }
 
 #[test]
+fn hiding_a_scroll_target_releases_capture_before_paint() -> Result<()> {
+    for paint_while_hidden in [false, true] {
+        let (mut harness, nodes) = scene(20, 10, |c| framed_surface(c, Size::new(1, 64)))?;
+        let (frame, body) = (nodes[0], nodes[1]);
+        harness.mouse(pointer(mouse::Action::Down, 19, 8))?;
+        assert!(captured(&mut harness, frame)?);
+        let dragged = scroll(&harness, body);
+        assert_ne!(dragged, Point::ZERO);
+
+        harness
+            .canopy
+            .with_root_context(|c| c.set_hidden(body, true))?;
+        assert!(!captured(&mut harness, frame)?);
+        if paint_while_hidden {
+            harness.render()?;
+            assert!(rows_with(&harness, 19, 10, '█').is_empty());
+            assert!(!captured(&mut harness, frame)?);
+        }
+        harness
+            .canopy
+            .with_root_context(|c| c.set_hidden(body, false))?;
+        harness.mouse(pointer(mouse::Action::Drag, 19, 5))?;
+        assert!(!captured(&mut harness, frame)?);
+        assert_eq!(scroll(&harness, body), dragged);
+        assert_eq!(color_at(&harness, 19, 8), Some(Color::Red));
+    }
+    Ok(())
+}
+
+#[test]
 fn rendering_a_stale_drag_keeps_capture_until_the_next_event() -> Result<()> {
     let (mut harness, nodes) = scene(20, 10, |c| framed_surface(c, Size::new(1, 64)))?;
     let (frame, body) = (nodes[0], nodes[1]);
@@ -645,20 +675,26 @@ fn rendering_a_stale_drag_keeps_capture_until_the_next_event() -> Result<()> {
     let dragged = scroll(&harness, body);
     assert_ne!(dragged, Point::ZERO, "the press on the track scrolls");
 
-    harness
-        .canopy
-        .with_root_context(|c| c.set_hidden(body, true).map(|_| ()))?;
+    // Move only the track. Hiding its target would already revoke capture
+    // during the tree edit, before rendering can discover a stale drag.
+    harness.canopy.with_root_context(|c| {
+        c.set_layout_override(
+            c.node_id(),
+            LayoutOverride::fill().padding(Edges::new(0, 1, 0, 0)),
+        )
+    })?;
     harness.render()?;
     assert!(rows_with(&harness, 19, 10, '█').is_empty());
+    assert_eq!(rows_with(&harness, 18, 10, '█'), [8]);
     assert!(
         captured(&mut harness, frame)?,
         "rendering cannot release capture"
     );
 
-    // A hidden node keeps its scroll, so the thumb returns where it was.
+    // Put the track back before dispatching the next event.
     harness
         .canopy
-        .with_root_context(|c| c.set_hidden(body, false).map(|_| ()))?;
+        .with_root_context(|c| c.set_layout_override(c.node_id(), LayoutOverride::fill()))?;
     harness.render()?;
     let place = scroll(&harness, body);
     assert_eq!(place, dragged);
