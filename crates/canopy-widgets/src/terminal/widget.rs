@@ -25,7 +25,7 @@ use canopy::{
     text,
 };
 use itty_core::{
-    SelectionSnapshot, SelectionSpec, Session,
+    HostCapabilities, SelectionSnapshot, SelectionSpec, Session,
     backend::event_loop::RepaintNotifier,
     clipboard::ClipboardHandler,
     config::{EguiTTYConfig, EguiTTYConfigBuilder, Hex, PaletteConfig, PaletteKind, PaletteMeta},
@@ -358,7 +358,10 @@ impl Terminal {
         }
 
         let cfg = terminal_config(&self.config, self.last_size);
-        let mut session = Session::from_config(&cfg).map_err(Error::app)?;
+        // Child coordinates are still cells. Install the policy before
+        // starting the process so its first probe sees the actual host.
+        let mut session =
+            Session::from_config_for_host(&cfg, child_capabilities()).map_err(Error::app)?;
         self.attach(&mut session);
 
         self.life = Life::Running(session);
@@ -824,6 +827,15 @@ fn canopy_hex(color: Color) -> Hex {
     Hex::from_rgb(itty_core::Rgb { r, g, b })
 }
 
+/// The embedded terminal cannot yet forward borders or pixel mouse reports.
+fn child_capabilities() -> HostCapabilities {
+    HostCapabilities {
+        cell_borders: false,
+        pixel_mouse: false,
+        ..HostCapabilities::default()
+    }
+}
+
 /// Build an `itty` config from Canopy's terminal config.
 fn terminal_config(config: &TerminalConfig, size: TerminalSize) -> EguiTTYConfig {
     let mut builder = EguiTTYConfigBuilder::new()
@@ -1126,7 +1138,7 @@ mod tests {
         },
         testing::harness::Harness,
     };
-    use itty_core::{clipboard::SystemClipboard, colors::Rgba8, palette::builtin};
+    use itty_core::{StreamInput, clipboard::SystemClipboard, colors::Rgba8, palette::builtin};
 
     use super::*;
     use crate::Container;
@@ -1148,6 +1160,22 @@ mod tests {
         assert_eq!(built.pty.working_dir.as_deref(), Some(Path::new("/work")));
         assert_eq!(built.pty.env.get("PWD").map(String::as_str), Some("/work"));
         assert_eq!(built.pty.env.get("OTHER").map(String::as_str), Some("1"));
+    }
+
+    #[test]
+    fn embedded_terminals_do_not_advertise_outer_geometry() {
+        let host = child_capabilities();
+        assert!(!host.cell_borders && !host.pixel_mouse);
+        let (terminal, input) = stream_terminal();
+        feed(
+            &terminal,
+            b"\x1bP1+bcell-border;q\x1b\\\x1b[?1016h\x1b[?1016$p",
+        );
+        assert_eq!(
+            input.try_recv(),
+            Some(StreamInput::Bytes(b"\x1b[?1016;0$y".to_vec()))
+        );
+        assert_eq!(input.try_recv(), None);
     }
 
     #[test]
