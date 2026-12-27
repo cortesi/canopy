@@ -169,17 +169,19 @@ mod tests {
 
     #[test]
     fn mounted_dialog_preserves_the_preview_and_reveals_the_changed_ground() -> Result<()> {
-        for (mode, movable) in [
-            (FrameMode::Glyphs, false),
-            (FrameMode::Gutters, true),
-            (FrameMode::Precise, true),
-            (FrameMode::Precise, false),
+        for (mode, movable, overlay) in [
+            (FrameMode::Glyphs, false, false),
+            (FrameMode::Gutters, true, true),
+            (FrameMode::Precise, true, true),
+            (FrameMode::Precise, true, false),
+            (FrameMode::Precise, false, false),
         ] {
             let mut app = scene::app(Case::Combined)?;
             app.set_frame_mode(mode);
             let mut features = app.frame_features();
             features.offset = movable;
             features.junction = movable;
+            features.overlay_fills = overlay;
             app.set_frame_features(features);
             app.set_graphics(GraphicsCapabilities {
                 kitty_placeholders: true,
@@ -190,6 +192,7 @@ mod tests {
             fixture.render()?;
             let image = fixture.buf().graphics()[0].clone();
             let mut last_edges = Vec::new();
+            let mut thumb_color = None;
             for action in ["open", "move", "focus", "thumb", "recolor", "dismiss"] {
                 scene::update(&mut fixture.canopy, action)?;
                 fixture.render()?;
@@ -198,13 +201,47 @@ mod tests {
                 let shown = action != "dismiss";
                 let overlap = shown && action != "open";
                 assert_eq!(buffer.graphics(), slice::from_ref(&image));
+                // The overlap is three columns by four rows. Its right
+                // and bottom strips retain six picture tiles with D.
+                let live = overlap && overlay;
+                let mut rim = BTreeSet::new();
+                for run in edges
+                    .iter()
+                    .filter(|run| run.junction().is_some_and(|j| j.overlay_fills))
+                {
+                    for n in 0..run.len {
+                        let x = run.x + if run.vertical { 0 } else { n };
+                        let y = run.y + if run.vertical { n } else { 0 };
+                        assert_eq!(buffer.get(Point::new(x, y)).unwrap().ch, PLACEHOLDER_CHAR);
+                        rim.insert((x, y, run.mask, run.radius));
+                    }
+                }
+                let expected_rim = if live {
+                    BTreeSet::from([
+                        (42, 9, 3072, None),
+                        (42, 10, 3072, None),
+                        (42, 11, 3072, None),
+                        (40, 12, 768, None),
+                        (41, 12, 768, None),
+                        (42, 12, 1280, Some(96)),
+                    ])
+                } else {
+                    BTreeSet::new()
+                };
+                assert_eq!(rim, expected_rim, "{mode:?} {action}");
                 assert_eq!(
                     buffer
                         .cells()
                         .iter()
                         .filter(|c| c.ch == PLACEHOLDER_CHAR)
                         .count(),
-                    if overlap { 84 } else { 96 },
+                    if live {
+                        90
+                    } else if overlap {
+                        84
+                    } else {
+                        96
+                    },
                     "{mode:?} {action}"
                 );
                 assert_eq!(fixture.tbuf().contains_text("Base"), !shown);
@@ -216,8 +253,23 @@ mod tests {
                 if mode != FrameMode::Glyphs && shown {
                     assert_ne!(edges, last_edges, "{mode:?} {action}");
                     assert_eq!(edges.iter().any(|r| r.stroke.offset != 0), movable);
+                    if action == "open" {
+                        thumb_color = Some(
+                            edges
+                                .iter()
+                                .find(|r| r.stroke.priority == 13)
+                                .expect("thumb")
+                                .stroke
+                                .color,
+                        );
+                    }
+                    // An overlay junction preserves the winning thumb
+                    // ink. Its wire format has no priority field.
                     assert!(
-                        edges.iter().any(|r| r.stroke.priority == 13),
+                        edges.iter().any(|r| r.stroke.priority == 13
+                            || (live
+                                && r.junction.is_some()
+                                && Some(r.stroke.color) == thumb_color)),
                         "missing thumb over the preview in {mode:?} at {action}, movable={movable}"
                     );
                     let expected = if overlap {

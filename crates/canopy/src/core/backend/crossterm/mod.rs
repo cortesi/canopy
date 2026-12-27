@@ -179,6 +179,7 @@ fn apply_session(cnpy: &mut Canopy, backend: &mut CrosstermRender, session: &Cro
         offset: features.offset,
         junction: features.junction,
         arm_colors: features.arm_colors,
+        overlay_fills: features.overlay_fills,
         color: !style::Colored::ansi_color_disabled_memoized(),
         pitch: probe.pitch,
     });

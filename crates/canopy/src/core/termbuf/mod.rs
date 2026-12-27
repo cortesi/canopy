@@ -280,7 +280,25 @@ impl TermBuf {
         self.icon_text.insert(index, (cols, fallback.to_owned()));
     }
 
-    /// Clear any icon fallback text overlapping cell `index`.
+    /// Like a wide glyph, an inline icon cannot survive a partial overwrite.
+    /// Leave the original ground on the part outside the new writer.
+    fn clear_icon(&mut self, start: usize) {
+        let Some((cols, _)) = self.icon_text.remove(&start) else {
+            return;
+        };
+        let end = start.saturating_add(cols).min(self.cells.len());
+        for index in start..end {
+            let cell = &mut self.cells[index];
+            if cell.ch == PLACEHOLDER_CHAR {
+                let bg = cell.style.bg;
+                cell.set(' ', ResolvedStyle::new(bg, bg, Default::default()));
+                self.scene.cover(index..index + 1);
+                self.clear_motion(index);
+            }
+        }
+    }
+
+    /// Clear any inline icon overlapping cell `index`.
     fn clear_icon_text_at(&mut self, index: usize) {
         if self.icon_text.is_empty() {
             return;
@@ -288,11 +306,11 @@ impl TermBuf {
         if let Some((&start, &(cols, _))) = self.icon_text.range(..=index).next_back()
             && start.saturating_add(cols) > index
         {
-            self.icon_text.remove(&start);
+            self.clear_icon(start);
         }
     }
 
-    /// Clear any icon fallback text overlapping `range`.
+    /// Clear any inline icons overlapping `range`.
     fn clear_icon_text_range(&mut self, range: Range<usize>) {
         if self.icon_text.is_empty() || range.is_empty() {
             return;
@@ -300,7 +318,7 @@ impl TermBuf {
         self.clear_icon_text_at(range.start);
         let inside: Vec<usize> = self.icon_text.range(range).map(|(&k, _)| k).collect();
         for key in inside {
-            self.icon_text.remove(&key);
+            self.clear_icon(key);
         }
     }
 

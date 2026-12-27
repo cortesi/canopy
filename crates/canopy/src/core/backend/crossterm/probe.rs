@@ -216,6 +216,7 @@ impl ProbeResult {
             features.offset &= self.complete && self.pitch.is_some_and(|(w, h)| w > 0 && h > 0);
             features.junction &= features.offset;
             features.arm_colors &= features.junction;
+            features.overlay_fills &= features.junction;
             features
         })
     }

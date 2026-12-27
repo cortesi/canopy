@@ -728,6 +728,7 @@ fn supported_change(features: Features, color: bool, mut change: Change) -> Opti
             if !features.junction {
                 return None;
             }
+            node.overlay_fills &= features.overlay_fills;
             if !features.arm_colors || !color {
                 node.arm_colors = [None; 4];
             }
@@ -946,6 +947,7 @@ mod tests {
         let east = Some(Outside::Rgb(32, 42, 52));
         let joined = Change::Junction(Junction {
             arms: 3072,
+            overlay_fills: false,
             arm_colors: [None, None, Some(Color::Palette(9)), None],
             x: 128,
             y: 128,
@@ -988,6 +990,45 @@ mod tests {
                 "\x1b[1;5Hok"
             ).as_bytes()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn overlay_fills_require_their_own_capability() -> Result<()> {
+        use itty_protocol::{Color, Junction, Layer, Outside};
+
+        let panel = Some(Outside::Rgb(24, 36, 48));
+        let edge = Change::Junction(Junction {
+            arms: 768,
+            x: 110,
+            y: 196,
+            width: 32,
+            color: Color::Foreground,
+            layer: Layer::Above,
+            radius: 0,
+            arm_colors: [None; 4],
+            fills: [None, None, panel, panel],
+            overlay_fills: true,
+        });
+        for arm_colors in [false, true] {
+            for overlay_fills in [false, true] {
+                let mut backend = CrosstermRender::capturing();
+                backend.borders = Some(Features {
+                    arm_colors,
+                    overlay_fills,
+                    ..Features::ALL
+                });
+                backend.border(Point::ZERO, edge, 1, 2)?;
+                let suffix = if overlay_fills { ";fills=over" } else { "" };
+                assert_eq!(
+                    backend.pending,
+                    format!(
+                        "\x1b[1;1H\x1bP1+bcell-border;junction;768;110;196;32;fg;1;0;cell;cell;182430;182430;1;2{suffix}\x1b\\"
+                    )
+                    .as_bytes()
+                );
+            }
+        }
         Ok(())
     }
 

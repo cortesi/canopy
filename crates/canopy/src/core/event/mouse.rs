@@ -199,6 +199,8 @@ pub struct FrameFeatures {
     pub junction: bool,
     /// Each arm of a square junction can use its own stroke color.
     pub arm_colors: bool,
+    /// Junction regions can cover an image while leaving the exterior visible.
+    pub overlay_fills: bool,
     /// Exact cell width and height in device pixels, when known.
     pub pitch: Option<(u16, u16)>,
 }
@@ -215,6 +217,7 @@ impl Default for FrameFeatures {
             offset: true,
             junction: true,
             arm_colors: true,
+            overlay_fills: true,
             pitch: None,
         }
     }

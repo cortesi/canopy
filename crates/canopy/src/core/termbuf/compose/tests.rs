@@ -2,13 +2,14 @@
 
 use std::time::{Duration, Instant};
 
-use itty_protocol::Placement;
+use itty_protocol::{Layer, Placement};
 
 use super::{FrameFeatures, TermBuf};
 use crate::{
+    core::id::NodeArena,
     error::Result,
     geom::{Line, Point, Rect, Size},
-    render::{EdgeStroke, Outline, Pattern, Render, Side},
+    render::{EdgeStroke, GraphicId, GraphicPlacement, Outline, Pattern, Render, Side},
     style::{Animation, Color, MotionClocks, Paint, ResolvedStyle, StyleManager, StyleMap},
 };
 
@@ -21,6 +22,20 @@ const LINE: EdgeStroke<'static> = EdgeStroke {
 };
 
 fn paint(body: impl FnOnce(&mut Render<'_>) -> Result<()>) -> Result<TermBuf> {
+    let mut buf = TermBuf::new(
+        Size::new(9, 5),
+        ' ',
+        ResolvedStyle {
+            fg: Color::White,
+            bg: Color::Black,
+            attrs: Default::default(),
+        },
+    )?;
+    paint_on(&mut buf, body)?;
+    Ok(buf)
+}
+
+fn paint_on(buf: &mut TermBuf, body: impl FnOnce(&mut Render<'_>) -> Result<()>) -> Result<()> {
     let mut styles = StyleMap::new();
     let tick = Duration::from_millis(100);
     let blink = Paint::animated(Animation::blink(Color::Red, Color::Yellow, tick, tick));
@@ -34,20 +49,15 @@ fn paint(body: impl FnOnce(&mut Render<'_>) -> Result<()>) -> Result<TermBuf> {
         .fg("blink", blink.clone())
         .bg("blink", blink)
         .apply();
-    let mut buf = TermBuf::new(
-        Size::new(9, 5),
-        ' ',
-        ResolvedStyle {
-            fg: Color::White,
-            bg: Color::Black,
-            attrs: Default::default(),
-        },
-    )?;
     let mut manager = StyleManager::new();
     let area = buf.rect();
-    let mut render = Render::new(&styles, &mut manager, &mut buf, area, Point::ZERO);
-    body(&mut render)?;
-    Ok(buf)
+    body(&mut Render::new(
+        &styles,
+        &mut manager,
+        buf,
+        area,
+        Point::ZERO,
+    ))
 }
 
 fn box_strokes(render: &mut Render<'_>, outline: Outline, rect: Rect, ink: EdgeStroke<'_>) {
@@ -412,5 +422,181 @@ fn exposed_text_suppresses_only_the_unsafe_side_on_base_hosts() -> Result<()> {
             assert_eq!(top.outside, Some(Color::Black.outside()));
         }
     }
+    Ok(())
+}
+
+/// A crop of a larger picture. Each rim tile must retain its own coordinates.
+fn picture() -> Result<TermBuf> {
+    paint(|render| {
+        render.put_image(
+            "under",
+            Rect::new(0, 0, 9, 5),
+            Point::new(3, 1),
+            GraphicPlacement {
+                id: GraphicId::allocate(),
+                revision: 1,
+                rgba: vec![255; 4].into(),
+                width: 1,
+                height: 1,
+                cols: 12,
+                rows: 6,
+                src_x: 0,
+                src_y: 0,
+                src_width: 1,
+                src_height: 1,
+            },
+        )
+    })
+}
+
+fn dialog(render: &mut Render<'_>) -> Result<()> {
+    let rect = Rect::new(2, 1, 5, 3);
+    let outline = render.frame_outline(rect, [Some(96); 4], 128, [false; 2]);
+    render.fill("blink", rect, ' ')?;
+    box_strokes(render, outline, rect, LINE);
+    render.edge(
+        outline,
+        Side::Right,
+        2..3,
+        EdgeStroke {
+            style: "blink",
+            priority: 13,
+            gutter: true,
+            ..LINE
+        },
+    );
+    Ok(())
+}
+
+#[test]
+fn picture_rim_keeps_the_crop_and_paints_the_panel_and_thumb_over_it() -> Result<()> {
+    let mut buf = picture()?;
+    let original = buf.clone();
+    paint_on(&mut buf, dialog)?;
+    buf.compose_borders(FrameFeatures::default(), |_, _| false);
+    assert_eq!(buf.graphics(), original.graphics());
+    assert_eq!(buf.borders.len(), 12);
+    for (i, tile) in original.cells.iter().enumerate() {
+        if (21..=23).contains(&i) {
+            assert_eq!(buf.cells[i].ch, ' ');
+        } else {
+            assert_eq!(&buf.cells[i], tile, "tile at {i}");
+        }
+    }
+    let start = Instant::now();
+    for (ms, color) in [(0, Color::Red), (100, Color::Yellow)] {
+        buf.apply_motion(&MotionClocks {
+            now: start + Duration::from_millis(ms),
+            ..MotionClocks::at(start)
+        });
+        let p = Some(color.outside());
+        let c = None;
+        for (index, arms, x, y, radius, fills) in [
+            (11, 2560, 119, 197, 96, [c, c, p, c]),
+            (12, 768, 128, 197, 0, [c, c, p, p]),
+            (15, 2304, 137, 197, 96, [c, c, c, p]),
+            (20, 3072, 119, 128, 0, [c, p, p, c]),
+            (24, 3072, 137, 128, 0, [p, c, c, p]),
+            (29, 1536, 119, 59, 96, [c, p, c, c]),
+            (30, 768, 128, 59, 0, [p, p, c, c]),
+            (33, 1280, 137, 59, 96, [p, c, c, c]),
+        ] {
+            let j = buf.borders[&index].junction.expect("picture overlay");
+            assert!(j.is_valid() && j.overlay_fills);
+            assert_eq!((j.layer, j.width), (Layer::Above, LINE.width));
+            assert_eq!((j.arms, j.x, j.y, j.radius), (arms, x, y, radius));
+            assert_eq!(j.fills, fills);
+            let ink = if index == 24 { color } else { Color::White };
+            assert_eq!(j.color, ink.border_color());
+            assert_eq!(buf.cells[index], original.cells[index]);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn picture_rim_requires_overlay_junctions_and_a_displaced_color_frame() -> Result<()> {
+    let mut scene = picture()?;
+    paint_on(&mut scene, dialog)?;
+    for features in [
+        FrameFeatures {
+            overlay_fills: false,
+            ..Default::default()
+        },
+        FrameFeatures {
+            junction: false,
+            ..Default::default()
+        },
+        FrameFeatures {
+            color: false,
+            ..Default::default()
+        },
+        FrameFeatures {
+            pitch: Some((2, 3)),
+            ..Default::default()
+        },
+    ] {
+        let mut buf = scene.clone();
+        buf.compose_borders(features, |_, _| false);
+        let corner = &buf.borders[&11];
+        assert_eq!((corner.junction, corner.joints), (None, 0));
+        for &i in buf.borders.keys() {
+            assert_eq!(buf.cells[i].ch, ' ');
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_later_surface_and_straddling_icons_never_reveal_a_picture_tile() -> Result<()> {
+    let mut arena = NodeArena::new();
+    let mut buf = picture()?;
+    buf.set_icon_text(Point::new(1, 2), 2, "ab");
+    buf.set_icon_text(Point::new(6, 2), 2, "cd");
+    buf.begin_node(arena.insert(()), true);
+    paint_on(&mut buf, dialog)?;
+    buf.begin_node(arena.insert(()), true);
+    let style = buf.cells[0].style;
+    buf.fill(&style, Rect::new(3, 1, 1, 1), ' ')?;
+    buf.compose_borders(FrameFeatures::default(), |_, _| false);
+    assert_eq!(buf.cells[12].ch, ' ');
+    assert!(!buf.borders.contains_key(&12));
+    assert!(buf.borders[&13].junction.unwrap().overlay_fills);
+    for i in [19, 20, 24, 25] {
+        assert_eq!(buf.cells[i].ch, ' ');
+        assert!(buf.borders.get(&i).is_none_or(|set| set.junction.is_none()));
+    }
+    Ok(())
+}
+
+#[test]
+fn picture_rim_continues_across_the_ends_of_a_shared_divider() -> Result<()> {
+    let mut buf = picture()?;
+    let before = buf.clone();
+    paint_on(&mut buf, |render| {
+        let a = Rect::new(0, 0, 5, 5);
+        let b = Rect::new(4, 0, 5, 5);
+        let left = render.frame_outline(a, [None; 4], 128, [false, true]);
+        let right = render.frame_outline(b, [None; 4], 128, [true, false]);
+        render.fill("west", a, ' ')?;
+        box_strokes(render, left, a, LINE);
+        render.fill("east", b, ' ')?;
+        box_strokes(render, right, b, LINE);
+        Ok(())
+    })?;
+    buf.compose_borders(FrameFeatures::default(), |_, _| false);
+    let west = Some(Color::Red.outside());
+    let east = Some(Color::Blue.outside());
+    for (i, fills) in [
+        (4, [None, None, east, west]),
+        (40, [west, east, None, None]),
+    ] {
+        let tee = buf.borders[&i].junction.unwrap();
+        assert!(tee.overlay_fills && tee.layer == Layer::Above);
+        assert_eq!(tee.fills, fills);
+        assert_eq!(buf.cells[i], before.cells[i]);
+    }
+    assert!(!buf.borders[&13].junction.unwrap().overlay_fills);
+    assert_eq!(buf.cells[13].ch, ' ');
     Ok(())
 }

@@ -70,6 +70,7 @@ fn drive(input: &mut BufReader<UnixStream>, app: &AutomationHandle, paint: Paint
                 "graphics":app.graphics(), "local":app.kitty_local_transfer(),
                 "offset":app.frame_features().offset, "junction":app.frame_features().junction,
                 "arm-colors":app.frame_features().arm_colors,
+                "overlay-fills":app.frame_features().overlay_fills,
                 "frame_mode":format!("{:?}",app.frame_mode())
             }))
         })?;

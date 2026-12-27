@@ -3603,6 +3603,8 @@ pub mod input {
             pub junction: bool,
             /// Each arm of a square junction can use its own stroke color.
             pub arm_colors: bool,
+            /// Junction regions can cover an image while leaving the exterior visible.
+            pub overlay_fills: bool,
             /// Exact cell width and height in device pixels, when known.
             pub pitch: Option<(u16, u16)>,
         }
@@ -4828,15 +4830,18 @@ pub mod render {
 
     impl JsonSchema for CaptureStyle {}
 
-    /// Extra attributes for an intersection. An absent region color preserves
-/// the cell background. Named regions keep every fill addressable from Luau
-/// even when one of the other regions has no color.
+    /// Extra attributes for an intersection. An absent color leaves the region
+/// untouched. Named regions keep each fill addressable from Luau even when
+/// one of the other regions has no color.
 #[derive(Clone, Copy, Debug, Deserialize<'de>, Eq, Hash, PartialEq, Serialize)]
     pub struct CapturedJunction {
         /// Position from the left in 1/256 of the available horizontal travel.
         pub x: u16,
         /// Position from the top in 1/256 of the available vertical travel.
         pub y: u16,
+        /// Paint the region colors above text and images with the upper stroke.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub overlay_fills: bool,
         /// Optional stroke color for the left arm.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(with = "Option<schema::Color>")]

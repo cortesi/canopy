@@ -341,6 +341,8 @@ fn register_borders(registry: &mut DeclRegistry<'_>) {
                     .doc("Position from the left in 1/256 of horizontal travel."),
                 Field::new("y", Type::Number)
                     .doc("Position from the top in 1/256 of vertical travel."),
+                Field::new("overlay_fills", Type::Boolean.optional())
+                    .doc("True when region colors paint above text and images."),
                 Field::new("left", color("Foreground").optional()),
                 Field::new("right", color("Foreground").optional()),
                 Field::new("top", color("Foreground").optional()),
@@ -351,7 +353,7 @@ fn register_borders(registry: &mut DeclRegistry<'_>) {
                 Field::new("sw", color("Default").optional()),
             ]),
         )
-        .doc("Absent arm colors inherit the stroke. An absent fill preserves the cell background."),
+        .doc("Absent arm colors inherit the stroke. An absent fill leaves the region untouched."),
     );
     registry.framework_alias(Alias::new(
         "BorderRun",

@@ -10,14 +10,63 @@ use std::{
 use itty_protocol::{BorderSet, Color, Junction, Layer, Outside, Placement, Stroke, Style};
 
 use super::{
-    Channel, Claim, Frame, FrameFeatures, PLACEHOLDER_CHAR, Painter, Point, Sample, Slot, TermBuf,
+    super::motion::MotionRecord, Channel, Claim, Frame, FrameFeatures, PLACEHOLDER_CHAR, Painter,
+    Point, Sample, Slot, TermBuf,
 };
+use crate::{render::diacritic_to_index, style::ResolvedStyle};
+
+/// Canopy emits two explicit diacritics and a 24-bit ID for each tile.
+/// Keep just that cell's data, independent of any pixels in the upload.
+#[derive(Clone, Debug, PartialEq)]
+struct Tile {
+    /// Image ID and original cell background.
+    style: ResolvedStyle,
+    /// Explicit row and column remain valid across a gap in the image.
+    coordinates: [char; 2],
+    /// Any background animation of the original placeholder.
+    motion: Option<Box<MotionRecord>>,
+}
+
+impl Tile {
+    /// Inline icons obey text clearance, even when made of Kitty tiles.
+    fn sample(buf: &TermBuf, index: usize) -> Option<Self> {
+        let cell = &buf.cells[index];
+        if cell.ch != PLACEHOLDER_CHAR || needs_gap(buf, index) {
+            return None;
+        }
+        let mut chars = cell.suffix.chars();
+        let coordinates = [chars.next()?, chars.next()?];
+        if chars.next().is_some() || coordinates.iter().any(|&c| diacritic_to_index(c).is_none()) {
+            return None;
+        }
+        Some(Self {
+            style: cell.style,
+            coordinates,
+            motion: buf.motion.get(&index).cloned().map(Box::new),
+        })
+    }
+
+    /// The frame's blank is now a junction fill. Reuse its cell for the
+    /// saved picture and replace the panel's motion with the tile's own.
+    fn restore(&self, buf: &mut TermBuf, index: usize) {
+        let cell = &mut buf.cells[index];
+        cell.set(PLACEHOLDER_CHAR, self.style);
+        cell.suffix.extend(self.coordinates);
+        if let Some(motion) = &self.motion {
+            buf.motion.insert(index, (**motion).clone());
+        } else {
+            buf.clear_motion(index);
+        }
+    }
+}
 
 /// One physical cell of a frame, sampled before filling any of its panes.
 #[derive(Clone, Debug, PartialEq)]
 struct Ground {
     /// Underlying surface at this position.
     outside: Sample,
+    /// Live picture behind a free edge, when present.
+    tile: Option<Tile>,
     /// Whether this frame is east of a shared column. None for free edges.
     east: Option<bool>,
     /// This pane's color just after its ground was painted.
@@ -57,6 +106,7 @@ impl Rim {
             if let Some(index) = buf.idx(at) {
                 cells.entry(index).or_insert_with(|| Ground {
                     outside: ground(buf, index),
+                    tile: Tile::sample(buf, index),
                     east,
                     inside: None,
                 });
@@ -406,6 +456,16 @@ impl Paint<'_> {
             set.junction = Some(self.junction(cell, stem, above));
             return set;
         }
+        if !cell.shared
+            && self.displaced
+            && self.features.color
+            && self.features.junction
+            && self.features.overlay_fills
+            && let Some(overlay) = self.overlay(cell)
+        {
+            set.junction = Some(overlay);
+            return set;
+        }
         for claim in cell.halves.iter().flatten() {
             let segment = claim.slot.segment;
             let vertical = claim.slot.vertical();
@@ -432,6 +492,59 @@ impl Paint<'_> {
         set
     }
 
+    /// Convert the complete sides of one displaced cell to a straight
+    /// junction or an elbow. Only the panel quadrants cover the image.
+    fn overlay(&mut self, cell: &SupportingCell) -> Option<Junction> {
+        let claim = cell.halves.iter().flatten().next()?;
+        let frame = &self.frames[claim.frame];
+        let rim = frame.rim.as_ref()?;
+        let tile = rim.cells.get(&self.index)?.tile.as_ref()?;
+        let [top, right, bottom, left] = [0, 2, 4, 6].map(|i| cell.halves[i].is_some());
+        // The mask uses NW, NE, SE, SW order, starting at the low bit.
+        let (arms, inside, corner) = match (top, right, bottom, left) {
+            (true, false, false, false) => (768, 0b1100, None),
+            (false, true, false, false) => (3072, 0b1001, None),
+            (false, false, true, false) => (768, 0b0011, None),
+            (false, false, false, true) => (3072, 0b0110, None),
+            (true, false, false, true) => (2560, 0b0100, Some(0)),
+            (true, true, false, false) => (2304, 0b1000, Some(1)),
+            (false, true, true, false) => (1280, 0b0001, Some(2)),
+            (false, false, true, true) => (1536, 0b0010, Some(3)),
+            _ => return None,
+        };
+        let radius = corner
+            .and_then(|i: usize| frame.corners[i].as_ref())
+            .filter(|corner| corner.index == self.index)
+            .map_or(0, |corner| corner.radius);
+        let position = |vertical, near: bool, far: bool| {
+            if !near && !far {
+                return Some(128);
+            }
+            let n = offset(self.pitch, claim.stroke.width, vertical, rim.clearance)?;
+            Some(if near { n } else { 256 - n })
+        };
+        let x = position(true, left, right)?;
+        let y = position(false, top, bottom)?;
+        let panel = ground(self.buf, self.index);
+        let stroke = self.stroke(Channel::Junction, claim, true);
+        let fills = array::from_fn(|i| {
+            (inside & (1 << i) != 0).then(|| self.fill(Channel::Fill(i), &panel))
+        });
+        tile.restore(self.buf, self.index);
+        Some(Junction {
+            arms,
+            x,
+            y,
+            width: stroke.width,
+            layer: stroke.layer,
+            color: stroke.color,
+            arm_colors: [None; 4],
+            radius,
+            fills,
+            overlay_fills: true,
+        })
+    }
+
     /// Only a free, continuous elbow can carry its original rounding.
     fn corners(&mut self, cell: &SupportingCell, set: &mut BorderSet) {
         let Some(first) = cell.halves.iter().flatten().next() else {
@@ -444,6 +557,7 @@ impl Paint<'_> {
                 [(0, 6), (1, 2), (5, 3), (4, 7)].into_iter().enumerate()
             {
                 if let Some(corner) = &frame.corners[i]
+                    && corner.sample.is_some()
                     && corner.index == self.index
                     && set.segments[horizontal].is_some()
                     && set.segments[vertical].is_some()
@@ -470,6 +584,7 @@ impl Paint<'_> {
     fn junction(&mut self, cell: &SupportingCell, stem: &Claim, above: bool) -> Junction {
         let frames = self.frames;
         let mut panes = [None; 2];
+        let mut tiles = [None; 2];
         let mut outside = None;
         for claim in cell.halves.iter().flatten() {
             if let Some(rim) = &frames[claim.frame].rim
@@ -477,6 +592,7 @@ impl Paint<'_> {
                 && let Some(east) = sample.east
             {
                 panes[usize::from(east)] = sample.inside.as_ref();
+                tiles[usize::from(east)] = sample.tile.as_ref();
                 outside = Some(&sample.outside);
             }
         }
@@ -487,6 +603,23 @@ impl Paint<'_> {
             .flatten()
             .filter(|claim| !claim.slot.vertical())
             .max_by_key(|claim| claim.rank());
+        // At the ends of a divider, preserve the picture above or below
+        // the T only if both panes sampled the same tile and cover their
+        // own interiors. The rest of the divider has no exterior.
+        let overlay = tiles[0].filter(|_| {
+            bar.is_some()
+                && self.features.color
+                && self.features.overlay_fills
+                && west.is_some()
+                && east.is_some()
+                && tiles[0] == tiles[1]
+        });
+        if let Some(tile) = overlay {
+            tile.restore(self.buf, self.index);
+            outside = None;
+        }
+        let overlay_fills = overlay.is_some();
+        let above = above || overlay_fills;
         // The divider owns the center. Each pane keeps its horizontal
         // half even when the other pane wins the divider.
         let stroke = self.stroke(Channel::Junction, stem, above);
@@ -527,6 +660,7 @@ impl Paint<'_> {
             layer: stroke.layer,
             color: stroke.color,
             arm_colors,
+            overlay_fills,
             radius: 0,
             fills: array::from_fn(|i| regions[i].map(|sample| self.fill(Channel::Fill(i), sample))),
         }

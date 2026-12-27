@@ -1492,6 +1492,7 @@ fn divider() -> itty_protocol::BorderSet {
     BorderSet {
         junction: Some(Junction {
             arms: 3072,
+            overlay_fills: false,
             arm_colors: [None, None, Some(Color::Palette(7)), None],
             x: 128,
             y: 128,
@@ -1536,6 +1537,7 @@ fn junction_strips_replace_rounded_edges_and_clear_atomically() -> Result<()> {
     let capture = joined.capture();
     let json = serde_json::to_value(&capture).unwrap();
     let point = &json["borders"][0]["junction"];
+    assert!(point.get("overlay_fills").is_none());
     assert_eq!(point["top"]["Palette"], 7);
     assert!(point.get("bottom").is_none());
     assert!(point.get("nw").is_none());
@@ -1600,6 +1602,43 @@ fn junction_strips_replace_rounded_edges_and_clear_atomically() -> Result<()> {
         )]
     );
     assert!(grid.text_runs.is_empty());
+    Ok(())
+}
+
+#[test]
+fn overlay_fills_survive_capture_and_image_id_replacement() -> Result<()> {
+    let tile = |id| {
+        ResolvedStyle::new(
+            Color::Rgb { r: 0, g: 0, b: id },
+            Color::Black,
+            AttrSet::default(),
+        )
+    };
+    let mut previous = buf_from_rows(&[" "]);
+    previous.put_placeholder(Point::ZERO, '\u{305}', '\u{30d}', tile(42))?;
+    let mut set = divider();
+    let node = set.junction.as_mut().unwrap();
+    node.layer = itty_protocol::Layer::Above;
+    node.overlay_fills = true;
+    previous.borders.insert(0, set);
+
+    let mut next = previous.clone();
+    next.put_placeholder(Point::ZERO, '\u{305}', '\u{30d}', tile(43))?;
+    let captured = serde_json::to_value(next.capture()).unwrap();
+    assert_eq!(captured["borders"][0]["junction"]["overlay_fills"], true);
+    let decoded: ScreenCapture = serde_json::from_value(captured).unwrap();
+    assert_eq!(decoded.borders[0].junction(), set.junction);
+
+    // Printing a new image ID resets the border, even if its geometry and
+    // colors stay identical. Repair it inside the same synchronized update.
+    let mut backend = CrosstermRender::capturing();
+    next.emit_diff(&previous, &mut backend)?;
+    RenderBackend::flush(&mut backend)?;
+    let wire = str::from_utf8(&backend.capture().bytes).unwrap();
+    let (before, after) = wire.split_once("\u{10eeee}\u{305}\u{30d}").unwrap();
+    assert!(before.starts_with("\x1b[?2026h"));
+    assert!(after.contains("cell-border;junction;3072;"));
+    assert!(after.ends_with(";fills=over\x1b\\\x1b[?2026l"));
     Ok(())
 }
 

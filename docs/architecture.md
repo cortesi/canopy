@@ -697,8 +697,8 @@ also requires a confirmed pixel encoding and a usable cell pitch. A
 multiplexer or embedded shell that cannot relay attributes must leave the
 query unanswered.
 
-The terminal negotiates `offset`, `junction` and `arm-colors` separately from pixel
-mouse input. An offset moves an inside stroke through a reserved cell.
+The terminal negotiates `offset`, `junction`, `arm-colors` and
+`overlay-fills` separately from pixel mouse input. An offset moves an inside stroke through a reserved cell.
 A junction connects a divider to a horizontal stroke and fills the
 regions on each side independently. With `arm-colors`, the divider owns
 the center of the T and the adjoining panes each own their horizontal
@@ -716,6 +716,13 @@ them explicitly with `--glyph-frames` in apps using `LaunchArgs`, or set
 `canopy::terminal::RunOptions::force_glyphs`. For tests, select the initial
 layout with `Harness::builder(root).frame_mode(mode)`. Change it later
 with `harness.canopy.set_frame_mode(mode)` before rendering.
+
+When a dialog overlaps a photo or video, Canopy automatically keeps
+live Kitty tiles on the rim if the terminal supports `overlay-fills`.
+The terminal paints the panel and stroke over the picture. The exterior
+stays clear, including the rounded corners. The panel interior replaces
+whole cells as usual. This preserves padding and mouse targets. Text,
+inline icons and older terminals use the solid exterior fallback.
 
 ### A padded dialog
 

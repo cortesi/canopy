@@ -68,15 +68,18 @@ pub struct BorderRun {
     pub junction: Option<CapturedJunction>,
 }
 
-/// Extra attributes for an intersection. An absent region color preserves
-/// the cell background. Named regions keep every fill addressable from Luau
-/// even when one of the other regions has no color.
+/// Extra attributes for an intersection. An absent color leaves the region
+/// untouched. Named regions keep each fill addressable from Luau even when
+/// one of the other regions has no color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub struct CapturedJunction {
     /// Position from the left in 1/256 of the available horizontal travel.
     pub x: u16,
     /// Position from the top in 1/256 of the available vertical travel.
     pub y: u16,
+    /// Paint the region colors above text and images with the upper stroke.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub overlay_fills: bool,
     /// Optional stroke color for the left arm.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<schema::Color>")]
@@ -122,6 +125,7 @@ impl BorderRun {
             color: self.stroke.color,
             arm_colors: [point.left, point.right, point.top, point.bottom],
             layer: self.stroke.layer,
+            overlay_fills: point.overlay_fills,
             radius: self.radius.unwrap_or(0),
             fills: [point.nw, point.ne, point.se, point.sw],
         })
@@ -367,6 +371,7 @@ impl TermBuf {
                     bottom,
                     x: node.x,
                     y: node.y,
+                    overlay_fills: node.overlay_fills,
                     nw,
                     ne,
                     se,

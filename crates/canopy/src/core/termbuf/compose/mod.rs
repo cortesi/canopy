@@ -99,8 +99,9 @@ struct Corner {
     index: usize,
     /// Requested radius.
     radius: u16,
-    /// The lower surface's color at frame entry.
-    sample: Sample,
+    /// A flat cutout is unavailable over an image. A reserved rim can
+    /// still round the corner by retaining the original tile.
+    sample: Option<Sample>,
 }
 
 /// Shared provenance and saved colors for one outline.
@@ -496,10 +497,13 @@ fn joints<'a>(
         let Some((bit, corner)) = elbow(frames, &arms[*a], &arms[*b]) else {
             continue;
         };
+        let Some(sample) = &corner.sample else {
+            continue;
+        };
         cells
             .entry(corner.index)
             .and_modify(|joint| {
-                if joint.mask == 0 || (color && joint.sample != &corner.sample) {
+                if joint.mask == 0 || (color && joint.sample != sample) {
                     joint.mask = 0;
                 } else {
                     joint.mask |= bit;
@@ -509,7 +513,7 @@ fn joints<'a>(
             .or_insert(Joints {
                 mask: bit,
                 radius: corner.radius,
-                sample: &corner.sample,
+                sample,
             });
     }
     cells
@@ -534,21 +538,14 @@ impl TermBuf {
         self.scene.painter.surface = surface;
     }
 
-    /// Sample all visible corners together before the first fill. A Kitty
-    /// placeholder covers actual image pixels, so omit its cutout.
+    /// Preserve each requested radius even when the corner covers an image
+    /// and the terminal needs overlay fills to draw it.
     pub(crate) fn sample_outline(&mut self, points: [Option<(Point, u16)>; 4]) -> usize {
         let corners = points.map(|point| {
             let (at, radius) = point?;
             let index = self.idx(at)?;
-            let base = self.grapheme_span(index)?.start;
-            let cell = &self.cells[base];
-            if cell.ch == PLACEHOLDER_CHAR {
-                return None;
-            }
-            let sample = Sample {
-                color: cell.style.bg.outside(),
-                motion: self.background_motion(base).map(Box::new),
-            };
+            let sample =
+                (self.cells[index].ch != PLACEHOLDER_CHAR).then(|| reserved::ground(self, index));
             Some(Corner {
                 index,
                 radius,

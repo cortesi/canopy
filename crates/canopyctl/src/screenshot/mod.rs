@@ -746,6 +746,7 @@ mod tests {
             radius: None,
             outside: None,
             junction: Some(CapturedJunction {
+                overlay_fills: false,
                 left: Some(Ink::Rgb(60, 60, 60)),
                 right: None,
                 top: None,
@@ -867,6 +868,8 @@ mod tests {
         let mut displaced_arm = run;
         displaced_arm.mask = 256;
         displaced_arm.stroke.offset = 1;
+        let mut lower_overlay = divider();
+        lower_overlay.junction.as_mut().unwrap().overlay_fills = true;
         let mut shot = Screenshot::new(ScreenshotOptions::default())?;
         for invalid in [
             vec![BorderRun {
@@ -880,6 +883,7 @@ mod tests {
             }],
             vec![BorderRun { mask: 0, ..run }],
             vec![displaced_arm],
+            vec![lower_overlay],
             vec![run, run],
             vec![run, divider()],
             vec![divider(), run],
@@ -971,6 +975,87 @@ mod tests {
             .map(|cell| (cell.grapheme, cell.rect.x / shot.cell_w as i32))
             .collect();
         assert_eq!(placed, [("a", 0), ("b", 1), ("x", 2), ("y", 3)]);
+    }
+
+    #[test]
+    fn overlay_fills_cover_live_tiles_only_inside_the_rounded_frame() -> Result<()> {
+        use std::sync::Arc;
+
+        use canopy::render::{CaptureGraphic, GraphicId, GraphicPlacement};
+
+        let style = ResolvedStyle::new(
+            Color::Rgb { r: 0, g: 0, b: 42 },
+            Color::Black,
+            AttrSet::default(),
+        );
+        let mut capture = TermBuf::new(Size::new(2, 1), ' ', style)?.capture();
+        capture.rows[0][0].text =
+            format!("{PLACEHOLDER_CHAR}\u{0305}\u{0305}{PLACEHOLDER_CHAR}\u{0305}\u{030D}");
+        let mut shot = Screenshot::new(ScreenshotOptions::default())?;
+        [shot.cell_w, shot.cell_h] = [16, 36];
+
+        // Addendum D's elbow and straight edge with one primary color
+        // per region to expose any bleeding through the inner curve.
+        let panel = Some(Outside::Rgb(0, 0, 255));
+        let mut corner = divider();
+        corner.mask = 2560;
+        corner.radius = Some(96);
+        corner.stroke.layer = Layer::Above;
+        corner.stroke.color = Ink::Rgb(255, 0, 0);
+        corner.stroke.width = 32;
+        corner.junction = Some(CapturedJunction {
+            x: 110,
+            y: 196,
+            overlay_fills: true,
+            left: None,
+            right: None,
+            top: None,
+            bottom: None,
+            nw: None,
+            ne: None,
+            se: panel,
+            sw: None,
+        });
+        let mut edge = BorderRun {
+            x: 1,
+            mask: 768,
+            radius: None,
+            ..corner
+        };
+        edge.junction.as_mut().unwrap().sw = panel;
+        capture.borders = vec![corner, edge];
+        // The outer test pixel takes 41 of 64 samples from the live image.
+        for (green, exposed) in [(255, 163), (128, 82)] {
+            capture.graphics = vec![CaptureGraphic::from_placement(&GraphicPlacement {
+                id: GraphicId::new(42).unwrap(),
+                revision: 1,
+                rgba: Arc::new([0, green, 0, 255].repeat(8 * 9)),
+                width: 8,
+                height: 9,
+                cols: 2,
+                rows: 1,
+                src_x: 0,
+                src_y: 0,
+                src_width: 0,
+                src_height: 0,
+            })];
+            let canvas = shot.draw(&capture)?;
+            assert_eq!(pixel(&canvas, 7, 28), [92, exposed, 0]);
+            assert_eq!(pixel(&canvas, 9, 29), [112, 0, 143]);
+            for y in 0..36 {
+                let expected = match y {
+                    0..26 => [0, green, 0],
+                    26..28 => [255, 0, 0],
+                    _ => [0, 0, 255],
+                };
+                assert_eq!(pixel(&canvas, 16, y), expected);
+            }
+            capture.borders[1].junction.as_mut().unwrap().overlay_fills = false;
+            let early = shot.draw(&capture)?;
+            assert_eq!(pixel(&early, 16, 35), [0, green, 0]);
+            capture.borders[1] = edge;
+        }
+        Ok(())
     }
 
     #[test]

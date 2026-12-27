@@ -13,8 +13,8 @@ use itty_protocol::{BorderSet, Change, Color, Layer, Outside, Placement, Style};
 
 use super::Canvas;
 
-/// Paint the outside fills over the grounds, before any strokes or glyphs.
-/// Return the two ordered stroke lists for the caller to draw around the text.
+/// Paint background fills immediately. Preserve the order of overlay fills
+/// and strokes in the upper layer, which the caller draws after images.
 pub(super) fn prepare(
     canvas: &mut Canvas,
     capture: &ScreenCapture,
@@ -39,6 +39,7 @@ pub(super) fn prepare(
         cells.iter().map(|(&(x, y), set)| (x, y, set)),
         |rect| match rect.paint {
             Paint::Outside(_) => paint(canvas, rect),
+            Paint::Overlay(_) => above.push(rect),
             Paint::Stroke(stroke) => match stroke.layer {
                 Layer::Below => below.push(rect),
                 Layer::Above => above.push(rect),
@@ -136,7 +137,7 @@ fn expand(capture: &ScreenCapture) -> Result<HashMap<(usize, usize), BorderSet>>
 pub(super) fn paint(canvas: &mut Canvas, rect: Rect) {
     let palette = |index| Ansi::AnsiValue(index).rgb().into();
     let color = match rect.paint {
-        Paint::Outside(outside) => match outside {
+        Paint::Outside(outside) | Paint::Overlay(outside) => match outside {
             Outside::Rgb(r, g, b) => [r, g, b],
             Outside::Palette(index) => palette(index),
             Outside::Default => Ansi::Black.rgb().into(),
