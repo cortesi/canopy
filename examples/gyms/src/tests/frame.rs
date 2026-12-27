@@ -74,6 +74,35 @@ fn inline_frame_keeps_the_same_body_and_scrollbars_in_every_mode() -> Result<()>
 }
 
 #[test]
+fn an_inline_dialog_saves_one_row_at_the_same_body_size() -> anyhow::Result<()> {
+    use canopy_widgets::{CaptionPlacement, Dialog};
+
+    let compact = Dialog::new().with_title("Settings");
+    let separate = Dialog::new()
+        .with_title("Settings")
+        .with_caption_placement(CaptionPlacement::Separate);
+
+    let measure = |dialog: Dialog| -> Result<(u32, u32)> {
+        let mut harness = framegym_harness()?;
+        let (frame, body) = harness.canopy.with_root_context(|ctx| {
+            let root = ctx.node_id();
+            let (id, body) = dialog.add(ctx, root, canopy_widgets::Text::new("main"))?;
+            Ok((Dialog::frame(ctx, id)?, body))
+        })?;
+        harness.render()?;
+        harness.canopy.with_root_context(|ctx| {
+            let outer = ctx.view_of(frame).unwrap().outer;
+            let inner = ctx.view_of(body).unwrap().outer;
+            Ok((outer.h, inner.h))
+        })
+    };
+    let (short, body) = measure(compact)?;
+    assert_eq!(body, 1);
+    assert_eq!(measure(separate)?, (short + 1, body));
+    Ok(())
+}
+
+#[test]
 fn a_padded_dialog_in_a_precise_view() -> anyhow::Result<()> {
     use canopy::layout::Edges;
     use canopy_widgets::{Dialog, FrameSpec, Track};

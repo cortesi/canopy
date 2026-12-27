@@ -2537,9 +2537,9 @@ mod tests {
                     })?,
                 )
             };
-            // Only a glyph caption shares the top rule. A dedicated
-            // caption remains reserved across changes to its marker.
-            let reserved = (if mode == FrameMode::Glyphs { 1 } else { 2 }, 1);
+            // The edit marker shares the top rule in every mode. Reserving
+            // it keeps the rule centered before the first edit and after save.
+            let reserved = (1, 1);
             assert_eq!(header(&mut harness)?, reserved);
             for edited in [true, false] {
                 on_browser(&mut harness, |browser, context| {

@@ -995,7 +995,7 @@ fn the_panel_is_as_tall_as_its_rows() {
         .iter()
         .position(|line| line.contains("hidden"))
         .unwrap();
-    assert!(lines[row - 1].contains("╭ Options"), "{text}");
+    assert!(lines[row - 1].contains("╭─ Options"), "{text}");
     assert!(
         lines[row + 1].contains('╰'),
         "the row ends the panel:\n{text}"
@@ -1367,7 +1367,7 @@ fn h_and_l_move_between_levels_and_step_options() {
     let title = |harness: &mut Harness| {
         screen(harness)
             .lines()
-            .find(|line| line.contains("╭ Options"))
+            .find(|line| line.contains("╭─ Options"))
             .unwrap()
             .to_string()
     };
