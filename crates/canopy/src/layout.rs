@@ -11,7 +11,7 @@ use crate::{
 pub use crate::{
     core::{
         context::{RevealAlign, ScrollDirection, ScrollOp},
-        frame::FrameMode,
+        frame::{FrameInsets, FrameLayout, FrameMode},
         view::View,
     },
     widget::{ScrollAxis, ScrollMark},
@@ -249,11 +249,20 @@ macro_rules! layout_fields {
         /// Layout configuration for a node.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub struct Layout {
+            /// Frame reservations the widget requests in addition to padding.
+            pub frame: Option<FrameInsets>,
             $($(#[$value_doc])* pub $value: $value_type,)*
             $($(#[$bound_doc])* pub $bound: Option<$bound_type>,)*
         }
 
         impl Layout {
+            /// Reserve a frame according to the session's input and display capabilities.
+            #[must_use]
+            pub fn frame(mut self, frame: FrameInsets) -> Self {
+                self.frame = Some(frame);
+                self
+            }
+
             $(
                 #[doc = concat!("Set the field `", stringify!($value), "`.")]
                 #[must_use]
@@ -500,6 +509,7 @@ impl Layout {
     /// Column layout with measured sizing on both axes.
     pub fn column() -> Self {
         Self {
+            frame: None,
             direction: Direction::Column,
             width: Sizing::Measure,
             height: Sizing::Measure,

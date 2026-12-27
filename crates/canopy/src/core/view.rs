@@ -1,4 +1,7 @@
-use crate::geom::{LineSegment, Point, PointI32, Rect, RectI32, Size};
+use crate::{
+    geom::{LineSegment, Point, PointI32, Rect, RectI32, Size},
+    layout::FrameLayout,
+};
 
 /// Render-time view information for a node.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -11,6 +14,8 @@ pub struct View {
     pub scroll: Point,
     /// Canvas size in content coordinates.
     pub canvas: Size,
+    /// Frame geometry in outer-local coordinates, when the widget requests it.
+    pub frame: Option<FrameLayout>,
 }
 
 impl View {
@@ -119,6 +124,7 @@ impl View {
             content,
             scroll,
             canvas,
+            frame: None,
         }
     }
 
