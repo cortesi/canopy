@@ -442,7 +442,7 @@ const CANOPY_FUNCTIONS: &[BaseFunction] = &[
     BaseFunction {
         name: "capture",
         docs: Some(
-            "Prepare pending changes, then return the published frame as styled text: its \
+            "Prepare pending changes, then return the frame with its border runs, \
              size, its styles, and the runs of each row. Moving cells show their rest colors. \
              A screenshot renderer draws a capture as an image.",
         ),
@@ -2253,9 +2253,11 @@ fn host_snapshot<'s>(
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     host_value(scope, |canopy, _| {
-        Ok(canopy
+        canopy
             .snapshot()
-            .map(|frame| records::FrameSnapshot::from(&*frame)))
+            .as_deref()
+            .map(records::FrameSnapshot::try_from)
+            .transpose()
     })
 }
 

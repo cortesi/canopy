@@ -57,6 +57,8 @@ mod tests {
                 r#"
             local old = canopy.snapshot()
             if old == nil then error("first eval must prepare") end
+            canopy.assert(old.frame_mode == "glyphs" and #old.borders == 0)
+            canopy.assert(canopy.capture().borders == nil)
             canopy.assert(old.nodes[1].semantics.label == "old")
             canopy.run(command.label.rename("new"), canopy.root())
             local pending = canopy.snapshot()

@@ -7,7 +7,7 @@
 
 use std::{result::Result as StdResult, time::Duration};
 
-use ruau::vm::Scope;
+use ruau::{declaration::Type, vm::Scope};
 
 use super::{ArgValue, Canopy, CoreViewContext, NodeId, Result, commands, error, inputmap};
 use crate::{
@@ -1249,6 +1249,29 @@ pub(super) struct ScreenCell {
     continuation: bool,
 }
 
+/// The same serialized runs as in a screen capture. The border protocol
+/// carries tagged color values, declared by `register_capture`.
+struct BorderRuns(ArgValue);
+
+impl commands::CommandType for BorderRuns {
+    fn luau_ty() -> Type {
+        Type::named("BorderRun").array()
+    }
+}
+
+impl commands::ToArgValue for BorderRuns {
+    fn to_arg_value(self) -> ArgValue {
+        self.0
+    }
+}
+
+impl commands::FromArgValue for BorderRuns {
+    fn from_arg_value(value: &ArgValue) -> StdResult<Self, CommandError> {
+        let runs = Vec::<ArgValue>::from_arg_value(value)?;
+        Ok(Self(ArgValue::Array(runs)))
+    }
+}
+
 /// The last published frame.
 #[derive(ScriptRecord)]
 pub(super) struct FrameSnapshot {
@@ -1262,14 +1285,18 @@ pub(super) struct FrameSnapshot {
     focus: Option<NodeId>,
     /// Every live node, the detached ones included.
     nodes: Vec<NodeSnapshot>,
+    /// Resolved decorations in screen coordinates, separate from the text.
+    borders: BorderRuns,
     /// The cells of each row, top to bottom.
     cells: Vec<Vec<ScreenCell>>,
     /// Cursors the frame painted, the primary cursor first.
     cursors: Vec<CursorInfo>,
 }
 
-impl From<&runtime::FrameSnapshot> for FrameSnapshot {
-    fn from(frame: &runtime::FrameSnapshot) -> Self {
+impl TryFrom<&runtime::FrameSnapshot> for FrameSnapshot {
+    type Error = error::Error;
+
+    fn try_from(frame: &runtime::FrameSnapshot) -> Result<Self> {
         let size = frame.size();
         let cell = |x, y| {
             let cell = frame.buffer.get(geom::Point { x, y })?;
@@ -1283,17 +1310,18 @@ impl From<&runtime::FrameSnapshot> for FrameSnapshot {
                 continuation: cell.continuation,
             })
         };
-        Self {
+        Ok(Self {
             frame_id: frame.frame_id.0,
             frame_mode: frame.frame_mode,
             size: size.into(),
             focus: frame.focus,
             nodes: list(&frame.nodes),
+            borders: BorderRuns(commands::serde_to_arg_value(frame.buffer.borders())?),
             cells: (0..size.h)
                 .map(|y| (0..size.w).filter_map(|x| cell(x, y)).collect())
                 .collect(),
             cursors: list(&frame.cursors),
-        }
+        })
     }
 }
 

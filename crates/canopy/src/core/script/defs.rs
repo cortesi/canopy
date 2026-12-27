@@ -306,8 +306,52 @@ fn register_action_type(
     ])
 }
 
+/// Declare the serde form of the decorations shared by captures and snapshots.
+fn register_borders(registry: &mut DeclRegistry<'_>) {
+    use declaration::{Alias, Field, Type};
+
+    let color = |default| {
+        Type::union([
+            Type::literals([default]),
+            Type::table([Field::new("Rgb", Type::Number.array())]),
+            Type::table([Field::new("Palette", Type::Number)]),
+        ])
+    };
+    registry.framework_alias(Alias::new(
+        "BorderStroke",
+        Type::table([
+            Field::new("width", Type::Number).doc("Thickness in 1/256 of the cell width."),
+            Field::new("color", color("Foreground")),
+            Field::new("placement", Type::literals(["Inside", "Centered"])),
+            Field::new("layer", Type::literals(["Below", "Above"])),
+            Field::new(
+                "style",
+                Type::literals(["Solid", "Double", "Dashed", "Dotted"]),
+            ),
+            Field::new("priority", Type::Number),
+        ]),
+    ));
+    registry.framework_alias(Alias::new(
+        "BorderRun",
+        Type::table([
+            Field::new("x", Type::Number).doc("First screen column, from zero."),
+            Field::new("y", Type::Number).doc("First screen row, from zero."),
+            Field::new("vertical", Type::Boolean)
+                .doc("True for a run down the column, false for a run to the right."),
+            Field::new("len", Type::Number).doc("Length in physical cells."),
+            Field::new("mask", Type::Number).doc("Version 1 cell-border segment bits."),
+            Field::new("stroke", Type::named("BorderStroke")),
+            Field::new("joints", Type::Number).doc("Rounded joint bits."),
+            Field::new("radius", Type::Number.optional()).doc("Radius in 1/256 of the cell width."),
+            Field::new("outside", color("Default").optional())
+                .doc("Fill outside a rounded corner."),
+        ]),
+    ));
+}
+
 /// Declare the styled text of a frame that `canopy.capture` returns.
 fn register_capture(registry: &mut DeclRegistry<'_>) {
+    register_borders(registry);
     registry.framework_alias(declaration::Alias::new(
         "CaptureStyle",
         declaration::Type::table([
@@ -341,6 +385,11 @@ fn register_capture(registry: &mut DeclRegistry<'_>) {
                 declaration::Type::named("CaptureRun").array().array(),
             )
             .doc("The runs of each row, top to bottom. The runs of a row fill its width."),
+            declaration::Field::new(
+                "borders",
+                declaration::Type::named("BorderRun").array().optional(),
+            )
+            .doc("Resolved border runs, absent when the screen has none."),
         ]),
     ));
 }
