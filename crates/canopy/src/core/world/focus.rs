@@ -454,7 +454,10 @@ impl Core {
     pub fn ensure_mouse_capture_valid(&mut self) -> Result<ChangeOutcome> {
         // `is_attached_to_root` is already false for a missing id.
         if let Some(capture) = self.mouse_capture
-            && !self.is_attached_to_root(capture)
+            && (!self.is_attached_to_root(capture)
+                || self
+                    .captured_track
+                    .is_some_and(|track| !is_shown(self, track.target)))
         {
             self.clear_mouse_capture()
         } else {

@@ -26,7 +26,7 @@
 //! - [`path`] - Node names and path matching
 //! - [`status`] - Status items that a widget exposes for a status line
 //! - [`style`] - Styles, palettes, themes, and effects
-//! - [`terminal`] - The Crossterm run loop
+//! - [`terminal`] - The interactive terminal run loop
 //! - [`text`] - Text measurement, wrapping, and segmentation
 //! - [`geom`] - Geometry primitives (Rect, Point, Size, etc.)
 
@@ -119,7 +119,7 @@ pub mod render {
     };
 }
 
-/// Crossterm terminal run-loop integration.
+/// Interactive terminal run-loop integration.
 pub mod terminal {
     pub use crate::core::{
         backend::crossterm::{InterruptPolicy, RunOptions, runloop},

@@ -10,7 +10,7 @@ use crate::{
     core::{context::ViewContext, path::short_type_name},
     error::{Error, Result},
     geom::{Rect, Size},
-    input::{Event, Intent, NavIntent, key::Key},
+    input::{Event, Intent, NavIntent, key::Key, mouse::ScrollTrack},
     layout::{CanvasContext, Layout, MeasureConstraints, Measurement},
     render::Render,
     runtime::{PollLifetime, WidgetSemantics},
@@ -242,10 +242,7 @@ pub trait Widget: Any {
     /// Return this owner's active scrollbars in screen coordinates, based
     /// on the settled views of its descendants. The router calls this before
     /// dispatch, even if a new layout has yet to paint.
-    fn scroll_tracks(
-        &self,
-        _ctx: &dyn ViewContext,
-    ) -> Result<Vec<crate::input::mouse::ScrollTrack>> {
+    fn scroll_tracks(&self, _ctx: &dyn ViewContext) -> Result<Vec<ScrollTrack>> {
         Ok(Vec::new())
     }
 

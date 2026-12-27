@@ -26,7 +26,10 @@ use crate::{
     core::{context::CoreContext, id::NodeArena, node::Node, path::Path},
     error::{Error, NodeOperationError, NodeOperationKind, Result},
     icon::{IconProvider, IconStyle},
-    input::Event,
+    input::{
+        Event,
+        mouse::{FrameFeatures, ScrollTrack, TrackHit},
+    },
     layout::{FrameMode, Layout},
     render::{Glyphs, GraphicsCapabilities},
     style::themes::Palette,
@@ -93,11 +96,11 @@ pub struct Core {
     /// Theme to switch to before the next render.
     pub(crate) pending_theme: Option<Palette>,
     /// Style support and pitch for the active terminal.
-    pub(crate) frame_features: crate::input::mouse::FrameFeatures,
+    pub(crate) frame_features: FrameFeatures,
     /// A press or wheel being routed to a scrollbar.
-    pub(crate) track_hit: Option<crate::input::mouse::TrackHit>,
+    pub(crate) track_hit: Option<TrackHit>,
     /// Original geometry held for a scrollbar drag.
-    pub(crate) captured_track: Option<crate::input::mouse::ScrollTrack>,
+    pub(crate) captured_track: Option<ScrollTrack>,
     /// Node that captures mouse events regardless of cursor position.
     pub(crate) mouse_capture: Option<NodeId>,
     /// Focus repair waiting for mutable callbacks to return their widget
@@ -216,7 +219,7 @@ struct TreeStateSnapshot {
     /// Mouse capture target.
     mouse_capture: Option<NodeId>,
     /// Geometry of any active scrollbar gesture.
-    captured_track: Option<crate::input::mouse::ScrollTrack>,
+    captured_track: Option<ScrollTrack>,
     /// Deferred focus repair.
     deferred_focus_repair: Option<DeferredFocusRepair>,
 }
@@ -274,7 +277,7 @@ impl Core {
             focus: None,
             exit_requested: None,
             pending_theme: None,
-            frame_features: crate::input::mouse::FrameFeatures::default(),
+            frame_features: FrameFeatures::default(),
             track_hit: None,
             captured_track: None,
             mouse_capture: None,

@@ -168,6 +168,10 @@ impl MouseState {
                 &mut first,
             );
         }
+        // A retry of an earlier encoding transition may invalidate the
+        // later ones. Keep the rest of that sequence pending as well.
+        self.restore_sgr |= self.clear_pixels;
+        self.reselect_pixels |= self.restore_sgr && self.initial.pixels == Some(1);
         first.map_or(Ok(()), Err)
     }
 }

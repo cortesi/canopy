@@ -30,7 +30,7 @@ pub(super) struct ProbeResult {
     /// Version-one features confirmed before DA1.
     pub(super) borders: Option<Features>,
     /// Only a measured pitch is safe to decode mouse reports.
-    pub(super) pitch: Option<(u16, u16)>,
+    pub(super) pitch: Option<Pitch>,
     /// True for a discovery or resize batch completed by DA1.
     pub(super) complete: bool,
     /// Graphics capabilities exposed to Canopy layouts and widgets.
@@ -176,13 +176,16 @@ fn build_probe_sequence(temp_file_path: Option<&str>, shm_name: Option<&str>) ->
     seq
 }
 
+/// Cell width and height in device pixels.
+type Pitch = (u16, u16);
+
 /// Prefer an explicit pitch. TIOCGWINSZ may include padding, so a quotient
 /// with a remainder is only an image estimate. A resize can race the ioctl.
 fn cell_pixels(
     grid: (u16, u16),
     window: Option<terminal::WindowSize>,
-    measured: Option<(u16, u16)>,
-) -> (Option<(u16, u16)>, Option<(u16, u16)>) {
+    measured: Option<Pitch>,
+) -> (Option<Pitch>, Option<Pitch>) {
     let (cols, rows) = grid;
     if cols == 0 || rows == 0 {
         return (None, None);

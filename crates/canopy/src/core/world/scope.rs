@@ -19,7 +19,7 @@ use super::{Core, TreeEditJournal, TreeStateSnapshot, completion::DrainError};
 use crate::{
     core::{canopy::Canopy, notice::NoticeSource},
     error::{Error, Result},
-    input::Event,
+    input::{Event, mouse::TrackHit},
 };
 
 /// An owner of the core whose state a [`Scope`] restores.
@@ -166,7 +166,7 @@ enum Exit {
     /// A handler kind leaves scope, with the depth to restore.
     Notice(usize),
     /// The hit inside an enclosing mouse route.
-    Track(Option<crate::input::mouse::TrackHit>),
+    Track(Option<TrackHit>),
     /// An event leaves scope, with the depth to restore.
     Event(usize),
     /// A delivery's events leave scope, with the outer events to restore.

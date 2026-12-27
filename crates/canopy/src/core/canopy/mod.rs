@@ -75,7 +75,11 @@ use crate::{
     error::Result,
     geom::{PointI32, Size},
     icon::{IconProvider, IconStyle},
-    input::{Event, key::Key},
+    input::{
+        Event,
+        key::Key,
+        mouse::{FrameFeatures, ScrollTrack},
+    },
     layout::FrameMode,
     render::{Glyphs, GraphicsCapabilities},
     style::{
@@ -419,29 +423,29 @@ impl Canopy {
         if self.core.frame_mode != mode {
             self.core.cancel_track_capture();
             self.core.frame_mode = mode;
-            self.frame.emitted_buf = None;
+            self.invalidate_output();
             self.core.invalidate(crate::Invalidation::Layout);
         }
     }
 
     /// Frame styles and exact cell pitch supported by the active host.
-    pub fn frame_features(&self) -> crate::input::mouse::FrameFeatures {
+    pub fn frame_features(&self) -> FrameFeatures {
         self.core.frame_features
     }
 
     /// Change the host's frame features. A different pitch ends any
     /// scrollbar gesture based on the old geometry.
-    pub fn set_frame_features(&mut self, features: crate::input::mouse::FrameFeatures) {
+    pub fn set_frame_features(&mut self, features: FrameFeatures) {
         if self.core.frame_features != features {
             self.core.cancel_track_capture();
             self.core.frame_features = features;
-            self.frame.emitted_buf = None;
+            self.invalidate_output();
             self.core.invalidate(crate::Invalidation::Layout);
         }
     }
 
     /// Visible scrollbar intervals in the current layout, in paint order.
-    pub fn scroll_tracks(&self) -> Result<Vec<crate::input::mouse::ScrollTrack>> {
+    pub fn scroll_tracks(&self) -> Result<Vec<ScrollTrack>> {
         self.core.scroll_tracks()
     }
 

@@ -23,7 +23,11 @@ use crate::{
     error::{Error, Result},
     geom::{Point, Rect, Size},
     icon::{IconProvider, IconStyle},
-    input::{BindingTarget, Event, ModalOptions, ModalToken, key::Key, mouse::MouseEvent},
+    input::{
+        BindingTarget, Event, ModalOptions, ModalToken,
+        key::Key,
+        mouse::{FrameFeatures, MouseEvent, TrackHit},
+    },
     layout::{FrameMode, Layout, LayoutOverride},
     path::{Path, PathFilter},
     render::{Glyphs, GraphicsCapabilities},
@@ -187,7 +191,7 @@ impl dyn ViewContext + '_ {
     }
 
     /// Frame styles and exact cell pitch supported by the active host.
-    pub fn frame_features(&self) -> crate::input::mouse::FrameFeatures {
+    pub fn frame_features(&self) -> FrameFeatures {
         self.core().frame_features
     }
 
@@ -1086,7 +1090,7 @@ impl dyn Context + '_ {
 
     /// Return the scrollbar hit that started this mouse route. A captured
     /// drag keeps using its original target and offset outside the track.
-    pub fn track_hit(&self) -> Option<crate::input::mouse::TrackHit> {
+    pub fn track_hit(&self) -> Option<TrackHit> {
         self.core()
             .track_hit
             .filter(|hit| hit.track.owner == self.node_id())

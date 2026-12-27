@@ -393,13 +393,15 @@ impl Drop for CrosstermControl {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     /// Confirmation supplied by the test peer.
     struct FakeInput(bool);
 
     impl super::super::modes::MouseInput for FakeInput {
-        fn confirm_pixels(&mut self, _: std::time::Duration) -> io::Result<bool> {
+        fn confirm_pixels(&mut self, _: Duration) -> io::Result<bool> {
             Ok(self.0)
         }
         fn enable(&mut self, _: MouseUnit) {}
@@ -511,7 +513,7 @@ mod tests {
             &mut terminal,
             &mut FakeInput(false),
             ProbeResult::default(),
-            std::time::Duration::ZERO,
+            Duration::ZERO,
         )?;
         release_terminal(&mut terminal, &mut capabilities, None)?;
 
@@ -553,7 +555,7 @@ mod tests {
                         &mut terminal,
                         &mut FakeInput(false),
                         ProbeResult::default(),
-                        std::time::Duration::ZERO,
+                        Duration::ZERO,
                     )
                 })
                 .expect_err("configured acquisition should fail");
@@ -591,7 +593,7 @@ mod tests {
                         &mut terminal,
                         &mut FakeInput(confirm),
                         probe,
-                        std::time::Duration::ZERO,
+                        Duration::ZERO,
                     )?;
                     assert_eq!(capabilities.mouse.precise, confirm);
                     release_terminal(&mut terminal, &mut capabilities, None)?;
@@ -633,7 +635,7 @@ mod tests {
                             &mut terminal,
                             &mut FakeInput(confirm),
                             probe,
-                            std::time::Duration::ZERO,
+                            Duration::ZERO,
                         )
                     })
                     .expect_err("acquisition should fail");
@@ -657,12 +659,8 @@ mod tests {
         probe.pitch = None;
         let mut caps = TerminalCapabilities::default();
         caps.mouse.initial = probe.modes;
-        caps.mouse.activate(
-            &mut terminal,
-            &mut FakeInput(true),
-            probe,
-            std::time::Duration::ZERO,
-        )?;
+        caps.mouse
+            .activate(&mut terminal, &mut FakeInput(true), probe, Duration::ZERO)?;
         assert!(terminal.calls.is_empty());
         assert!(!caps.mouse.precise);
         Ok(())

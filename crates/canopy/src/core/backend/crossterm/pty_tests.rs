@@ -4,6 +4,7 @@
 
 use std::{
     env,
+    error::Error,
     fs::File,
     io::{self, Read, Write},
     os::unix::process::CommandExt,
@@ -13,13 +14,16 @@ use std::{
 };
 
 use futures::{StreamExt, executor::block_on};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    process::setsid,
+};
 use rustix_openpty::{openpty, rustix::termios::Winsize};
 use xterm::event::{Event, KeyCode, session::InputEvent};
 
 use super::{CrosstermControl, RunOptions, TerminalSession};
 
-type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+type TestResult = Result<(), Box<dyn Error>>;
 
 const CHILD: &str = "CANOPY_TEST_SESSION_PTY";
 const DA1: &str = "\x1b[?6c";
@@ -80,6 +84,11 @@ fn child() -> TestResult {
     assert!(!session.backend.precise());
     session.suspend()?;
 
+    check_deadlines(session)
+}
+
+/// Compare the same delay against the two discovery deadlines.
+fn check_deadlines(mut session: TerminalSession<CrosstermControl>) -> TestResult {
     // A 300 ms DA1 fence misses the default deadline. The delayed reply
     // cannot activate borders, and a following key must still arrive once.
     session.backend.options.probe_timeout = RunOptions::default().probe_timeout;
@@ -140,7 +149,7 @@ impl Peer {
         // SAFETY: setsid is async-signal-safe. The child must not inherit a
         // controlling tty, since window_size probes /dev/tty before stdout.
         unsafe {
-            command.pre_exec(|| rustix::process::setsid().map(drop).map_err(Into::into));
+            command.pre_exec(|| setsid().map(drop).map_err(Into::into));
         }
         Ok(Self {
             child: command.spawn()?,
@@ -171,7 +180,12 @@ impl Peer {
                 )));
             }
             let mut bytes = [0; 1024];
-            let n = self.terminal.read(&mut bytes).unwrap_or_default();
+            let n = self.terminal.read(&mut bytes).map_err(|error| {
+                io::Error::other(format!(
+                    "read failed before {marker:?}: {error}, got {:?}",
+                    self.buffered
+                ))
+            })?;
             if n == 0 {
                 return Err(io::Error::other(format!(
                     "child stopped before {marker:?}, got {:?}",

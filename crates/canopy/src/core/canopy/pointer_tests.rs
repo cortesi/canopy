@@ -8,7 +8,7 @@ use crate::{
     error::Result,
     geom::{Point, PointI32},
     input::{Event, ModalOptions, key, mouse},
-    layout::{Align, Direction, Edges, Layout},
+    layout::{Align, Direction, Edges, Layout, ScrollAxis},
     testing::backend::TestRender,
     widget::{EventOutcome, Widget},
 };
@@ -345,7 +345,7 @@ impl Widget for FrameProbe {
         Ok(vec![mouse::ScrollTrack {
             owner: ctx.node_id(),
             target,
-            axis: crate::layout::ScrollAxis::Vertical,
+            axis: ScrollAxis::Vertical,
             edge: outer.w / 2,
             gutter: None,
             start: 0,
@@ -448,7 +448,7 @@ fn track_uses_settled_geometry_before_paint_and_drops_a_stale_drag() -> Result<(
     let down = mouse::Action::Down;
     canopy.event(&pixel(180, 18, down))?;
     assert_eq!(canopy.core.mouse_capture, Some(owner));
-    canopy.turn(crate::runtime::TurnInput::Events(vec![
+    canopy.turn(TurnInput::Events(vec![
         Event::Resize(Size::new(50, 6)),
         pixel(180, 18, down),
         pixel(224, 18, down),
@@ -456,11 +456,7 @@ fn track_uses_settled_geometry_before_paint_and_drops_a_stale_drag() -> Result<(
     assert_eq!(routed(), [("track", down), ("text", down), ("track", down)]);
     assert_eq!(canopy.core.mouse_capture, Some(owner));
     canopy.core.set_hidden(target, true)?;
-    canopy.turn(crate::runtime::TurnInput::Events(vec![pixel(
-        -9,
-        15,
-        mouse::Action::Drag,
-    )]))?;
+    canopy.turn(TurnInput::Events(vec![pixel(-9, 15, mouse::Action::Drag)]))?;
     assert_eq!(canopy.core.mouse_capture, None);
     Ok(())
 }
