@@ -20,6 +20,8 @@ pub enum Case {
     Direct,
     /// A small square letterboxed inside a tall placeholder rectangle.
     Layout,
+    /// The pixel crop used by ImageView for manual zoom and pan.
+    Source,
     /// Let the probe pick the fastest verified medium for a large upload.
     Auto,
 }
@@ -30,6 +32,7 @@ impl Case {
         match name {
             "kitty-direct" => Ok(Self::Direct),
             "kitty-layout" => Ok(Self::Layout),
+            "kitty-source" => Ok(Self::Source),
             "kitty-auto" => Ok(Self::Auto),
             _ => Err(Error::Invalid(format!("unknown comparison case {name}"))),
         }
@@ -39,7 +42,7 @@ impl Case {
     fn side(self) -> u32 {
         match self {
             Self::Direct => 60,
-            Self::Layout => 32,
+            Self::Layout | Self::Source => 32,
             Self::Auto => 128,
         }
     }
@@ -48,7 +51,7 @@ impl Case {
     fn grid(self) -> (u32, u32) {
         match self {
             Self::Direct => (20, 10),
-            Self::Layout | Self::Auto => (16, 16),
+            Self::Layout | Self::Source | Self::Auto => (16, 16),
         }
     }
 
@@ -122,6 +125,14 @@ impl Preview {
     fn change(&mut self, action: &str) -> Result<()> {
         match (self.case, action) {
             (Case::Direct, "place") => self.visible = Some(Rect::new(4, 3, 9, 10)),
+            (Case::Source, "place") => {
+                self.visible = Some(Rect::new(4, 1, 16, 16));
+                self.image.src_x = 16;
+                self.image.src_y = 16;
+                self.image.src_width = 16;
+                self.image.src_height = 16;
+            }
+            (Case::Source, "pan") => self.image.src_x = 0,
             (_, "place") => self.visible = Some(Rect::new(4, 1, 16, 16)),
             (Case::Layout, "crop") => {
                 self.visible = Some(Rect::new(4, 5, 8, 8));
@@ -200,6 +211,34 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn source_pan_only_moves_the_crop() -> Result<()> {
+        let mut fixture = Harness::from_canopy(app(Case::Source)?, Size::new(80, 24))?;
+        fixture.canopy.set_graphics(GraphicsCapabilities {
+            kitty_placeholders: true,
+            cell_pixels: Some((18, 36)),
+        });
+        update(&mut fixture.canopy, "place")?;
+        fixture.render()?;
+        let mut expected = fixture.buf().graphics()[0].clone();
+        let cells = fixture.buf().cells().to_vec();
+        assert_eq!(
+            (
+                expected.src_x,
+                expected.src_y,
+                expected.src_width,
+                expected.src_height
+            ),
+            (16, 16, 16, 16)
+        );
+        update(&mut fixture.canopy, "pan")?;
+        fixture.render()?;
+        expected.src_x = 0;
+        assert_eq!(fixture.buf().graphics()[0], expected);
+        assert_eq!(fixture.buf().cells(), cells);
+        Ok(())
+    }
 
     #[test]
     fn observed_tiles_and_upload_identity_follow_the_mounted_widget() -> Result<()> {
