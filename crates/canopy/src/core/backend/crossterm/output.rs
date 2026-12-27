@@ -13,8 +13,8 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use flate2::{Compression, write::ZlibEncoder};
-use itty_protocol::{BorderCommand, Change, Features};
-use xterm::{QueueableCommand as _, clipboard::CopyToClipboard, style};
+use itty_protocol::{Change, Features};
+use xterm::{QueueableCommand as _, clipboard::CopyToClipboard, style, terminal::BorderCommand};
 
 use super::translate_result;
 #[cfg(any(test, feature = "testing"))]
