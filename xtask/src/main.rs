@@ -195,22 +195,13 @@ fn run_gallery(workspace_root: &Path) -> bool {
     }
     let mut ok = true;
     for (script, gym) in GALLERY {
-        let mut args = vec![
-            "run",
-            "--quiet",
-            "-p",
-            "canopyctl",
-            "--",
-            "gallery",
-            script,
-            "--",
-            "cargo",
-            "run",
-            "--quiet",
-            "-p",
-            "gyms",
-            "--",
-        ];
+        let mut args = vec!["run", "--quiet", "-p", "canopyctl", "--", "gallery", script];
+        // Include the compact three-pane layout as well as the usual gallery
+        // size.
+        if script == "box.luau" {
+            args.extend(["--size", "110x36", "--size", "80x24"]);
+        }
+        args.extend(["--", "cargo", "run", "--quiet", "-p", "gyms", "--"]);
         args.extend_from_slice(gym);
         args.push("--headless");
         ok &= run_cargo_command(&gyms, &args);

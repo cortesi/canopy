@@ -346,11 +346,12 @@
 <script>
 const GALLERY = {
   "title": "Canopy widgets",
-  "generated": 1798013399,
+  "generated": 1798346261,
   "font_size": 14.0,
   "scale": 2.0,
   "sizes": [
-    "110x36"
+    "110x36",
+    "80x24"
   ],
   "pages": [
     {
@@ -589,6 +590,126 @@ const GALLERY = {
           "file": "block-cursor-tall-paged-110x36.png",
           "width": 1870,
           "height": 1332
+        }
+      ]
+    },
+    {
+      "id": "box-middle",
+      "title": "Connected boxes",
+      "caption": "Follow the middle frame into the two shared dividers. Each label gives the available content size in cells.",
+      "script": "box.luau",
+      "shots": [
+        {
+          "size": "110x36",
+          "file": "box-middle-110x36.png",
+          "width": 1870,
+          "height": 1332
+        },
+        {
+          "size": "80x24",
+          "file": "box-middle-80x24.png",
+          "width": 1360,
+          "height": 888
+        }
+      ]
+    },
+    {
+      "id": "box-left",
+      "title": "Left pane",
+      "caption": "The left pane owns one arm at each end of the first divider.",
+      "script": "box.luau",
+      "shots": [
+        {
+          "size": "110x36",
+          "file": "box-left-110x36.png",
+          "width": 1870,
+          "height": 1332
+        },
+        {
+          "size": "80x24",
+          "file": "box-left-80x24.png",
+          "width": 1360,
+          "height": 888
+        }
+      ]
+    },
+    {
+      "id": "box-right",
+      "title": "Right pane",
+      "caption": "The second divider follows focus. The first divider returns to its resting color.",
+      "script": "box.luau",
+      "shots": [
+        {
+          "size": "110x36",
+          "file": "box-right-110x36.png",
+          "width": 1870,
+          "height": 1332
+        },
+        {
+          "size": "80x24",
+          "file": "box-right-80x24.png",
+          "width": 1360,
+          "height": 888
+        }
+      ]
+    },
+    {
+      "id": "box-wide",
+      "title": "Wide lines",
+      "caption": "Greater clearance and a larger corner radius leave the same number of content cells.",
+      "script": "box.luau",
+      "shots": [
+        {
+          "size": "110x36",
+          "file": "box-wide-110x36.png",
+          "width": 1870,
+          "height": 1332
+        },
+        {
+          "size": "80x24",
+          "file": "box-wide-80x24.png",
+          "width": 1360,
+          "height": 888
+        }
+      ]
+    },
+    {
+      "id": "box-lines",
+      "title": "Line styles",
+      "caption": "The lower samples have just two horizontal rules. Plus signs mark the four corners of each pane’s content area.",
+      "script": "box.luau",
+      "shots": [
+        {
+          "size": "110x36",
+          "file": "box-lines-110x36.png",
+          "width": 1870,
+          "height": 1332
+        },
+        {
+          "size": "80x24",
+          "file": "box-lines-80x24.png",
+          "width": 1360,
+          "height": 888
+        }
+      ]
+    },
+    {
+      "id": "box-padding",
+      "title": "Padded boxes",
+      "caption": "A cell of padding on every side makes the bodies two columns narrower and two rows shorter.",
+      "script": "box.luau",
+      "shots": [
+        {
+          "size": "110x36",
+          "file": "box-padding-110x36.png",
+          "width": 1870,
+          "height": 1332
+        },
+        {
+          "size": "80x24",
+          "file": "box-padding-80x24.png",
+          "width": 1360,
+          "height": 888
         }
       ]
     },
@@ -1299,6 +1420,11 @@ const GALLERY = {
       "script": "blocks.luau",
       "title": "Blocks",
       "summary": "The block cursor: the Markdown gym's reader, resting in Interact."
+    },
+    {
+      "script": "box.luau",
+      "title": "Box",
+      "summary": "Focus moves without remounting the Columns widget."
     },
     {
       "script": "cedit.luau",
