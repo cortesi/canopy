@@ -343,6 +343,8 @@ fn register_borders(registry: &mut DeclRegistry<'_>) {
                     .doc("Position from the top in 1/256 of vertical travel."),
                 Field::new("overlay_fills", Type::Boolean.optional())
                     .doc("True when region colors paint above text and images."),
+                Field::new("gap", color("Default").optional())
+                    .doc("Color of one stroke width of clearance over background text."),
                 Field::new("left", color("Foreground").optional()),
                 Field::new("right", color("Foreground").optional()),
                 Field::new("top", color("Foreground").optional()),

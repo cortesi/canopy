@@ -5,13 +5,14 @@
 use std::{
     array,
     collections::{BTreeMap, BTreeSet},
+    ops::Range,
 };
 
 use itty_protocol::{BorderSet, Color, Junction, Layer, Outside, Placement, Stroke, Style};
 
 use super::{
-    super::motion::MotionRecord, Channel, Claim, Frame, FrameFeatures, PLACEHOLDER_CHAR, Painter,
-    Point, Sample, Slot, TermBuf,
+    super::{Cell, motion::MotionRecord},
+    Channel, Claim, Frame, FrameFeatures, PLACEHOLDER_CHAR, Painter, Point, Sample, Slot, TermBuf,
 };
 use crate::{render::diacritic_to_index, style::ResolvedStyle};
 
@@ -60,6 +61,43 @@ impl Tile {
     }
 }
 
+/// Keep the original glyph and style only for a surface under a dialog.
+/// The complete span must survive occlusion before any part is restored.
+#[derive(Clone, Debug, PartialEq)]
+struct Letter {
+    /// Original character, combining marks and paint at this column.
+    cell: Cell,
+    /// All columns needed to display this character.
+    span: Range<usize>,
+    /// Animation of the letter or its background before the frame was filled.
+    motion: Option<MotionRecord>,
+}
+
+impl Letter {
+    /// Save text underneath an overlay, leaving image tiles to their own path.
+    fn sample(buf: &TermBuf, index: usize) -> Option<Box<Self>> {
+        let cell = &buf.cells[index];
+        if buf.scene.painter.surface == 0 || cell.ch == PLACEHOLDER_CHAR || !occupied(buf, index) {
+            return None;
+        }
+        Some(Box::new(Self {
+            cell: cell.clone(),
+            span: buf.grapheme_span(index)?,
+            motion: buf.motion.get(&index).cloned(),
+        }))
+    }
+
+    /// Restore one column of a span whose entire width survived composition.
+    fn restore(&self, buf: &mut TermBuf, index: usize) {
+        buf.cells[index].clone_from(&self.cell);
+        if let Some(motion) = &self.motion {
+            buf.motion.insert(index, motion.clone());
+        } else {
+            buf.clear_motion(index);
+        }
+    }
+}
+
 /// One physical cell of a frame, sampled before filling any of its panes.
 #[derive(Clone, Debug, PartialEq)]
 struct Ground {
@@ -67,6 +105,8 @@ struct Ground {
     outside: Sample,
     /// Live picture behind a free edge, when present.
     tile: Option<Tile>,
+    /// Backdrop text for a horizontal overlay.
+    letter: Option<Box<Letter>>,
     /// Whether this frame is east of a shared column. None for free edges.
     east: Option<bool>,
     /// This pane's color just after its ground was painted.
@@ -107,6 +147,7 @@ impl Rim {
                 cells.entry(index).or_insert_with(|| Ground {
                     outside: ground(buf, index),
                     tile: Tile::sample(buf, index),
+                    letter: Letter::sample(buf, index),
                     east,
                     inside: None,
                 });
@@ -247,7 +288,7 @@ impl Rims {
     /// Keep connected contours on a single rendering profile. If an
     /// undisplaced side would touch exterior text, drop the whole side
     /// including its end cells instead of cutting a notch at every glyph.
-    pub(super) fn paint(self, buf: &mut TermBuf, frames: &[Frame], features: FrameFeatures) {
+    pub(super) fn paint(mut self, buf: &mut TermBuf, frames: &[Frame], features: FrameFeatures) {
         let pitch = features.pitch.unwrap_or((17, 37));
         let mut base = BTreeSet::new();
         for cell in self.0.values() {
@@ -271,9 +312,11 @@ impl Rims {
                 }
             }
         }
-        for (index, cell) in self.0 {
+        // Clearances are properties of the assembled surface. Restoring
+        // one letter must not suppress a stroke in the next cell.
+        self.0.retain(|&index, cell| {
             let displaced = !base.contains(&cell.contour);
-            if occupied(buf, index)
+            !(occupied(buf, index)
                 || cell.abuts_text(buf, displaced)
                 || !displaced
                     && cell.halves.iter().flatten().any(|claim| {
@@ -284,10 +327,27 @@ impl Rims {
                         } else {
                             space == 0 || omit.contains(&(cell.contour, claim.slot.side()))
                         }
+                    }))
+        });
+        let retain =
+            features.color && features.junction && features.overlay_fills && features.overlay_gap;
+        for (&index, cell) in &self.0 {
+            let displaced = !base.contains(&cell.contour);
+            let text = if retain && displaced {
+                cell.text(frames, pitch).filter(|(letter, _)| {
+                    letter.span.clone().all(|i| {
+                        i == index
+                            || self.0.get(&i).is_some_and(|other| {
+                                other.contour == cell.contour
+                                    && other
+                                        .text(frames, pitch)
+                                        .is_some_and(|(part, _)| part.span == letter.span)
+                            })
                     })
-            {
-                continue;
-            }
+                })
+            } else {
+                None
+            };
             let mut paint = Paint {
                 buf,
                 frames,
@@ -295,14 +355,61 @@ impl Rims {
                 index,
                 pitch,
                 displaced,
+                text: text.is_some(),
             };
-            let set = paint.compose(&cell);
+            let mut set = paint.compose(cell);
+            if let Some((letter, background)) = text
+                && let Some(junction) = &mut set.junction
+                && junction.overlay_fills
+            {
+                junction.gap = Some(paint.fill(Channel::Gap, background));
+                letter.restore(paint.buf, index);
+            }
             paint.buf.borders.insert(index, set);
         }
     }
 }
 
 impl SupportingCell {
+    /// Narrow vertical strips retain their usual blank cell. A horizontal
+    /// strip, including an elbow or T, has room to reveal part of a letter
+    /// when its exterior is wider than the snapped gap.
+    fn text<'a>(&self, frames: &'a [Frame], pitch: (u16, u16)) -> Option<(&'a Letter, &'a Sample)> {
+        let horizontal = self
+            .halves
+            .iter()
+            .flatten()
+            .find(|claim| !claim.slot.vertical())?;
+        let index = horizontal.slot.index;
+        let rim = frames[horizontal.frame].rim.as_ref()?;
+        let width = horizontal.stroke.width;
+        let distance = offset(pitch, width, false, rim.clearance)?;
+        let sample = rim.cells.get(&index)?;
+        let letter = sample.letter.as_deref()?;
+        // B snaps ties toward the top, including for the reflected band.
+        let travel = travel(pitch, width, false);
+        let snap = |y: u16| (travel * u32::from(y) + 127) / 256;
+        let outside = if horizontal.slot.segment < 2 {
+            snap(distance)
+        } else {
+            travel - snap(256 - distance)
+        };
+        if outside <= thickness(pitch.0, width) {
+            return None;
+        }
+        if self.shared {
+            // Only the two independently sampled panes of a complete T
+            // can agree on a backdrop. An internal seam has no exterior.
+            for claim in self.halves.iter().flatten() {
+                let peer = frames[claim.frame].rim.as_ref()?.cells.get(&index)?;
+                if peer.letter.as_deref() != Some(letter) || peer.inside.is_none() {
+                    return None;
+                }
+            }
+        }
+        Some((letter, &sample.outside))
+    }
+
     /// An open end runs all the way to the next cell even when the line is
     /// inset. An elbow stops it short, except across the bar of a shared T.
     fn abuts_text(&self, buf: &TermBuf, displaced: bool) -> bool {
@@ -406,6 +513,8 @@ struct Paint<'a> {
     pitch: (u16, u16),
     /// All cells of the connected frame support the extensions.
     displaced: bool,
+    /// This horizontal rim can retain its complete backdrop grapheme.
+    text: bool,
 }
 
 impl Paint<'_> {
@@ -498,7 +607,10 @@ impl Paint<'_> {
         let claim = cell.halves.iter().flatten().next()?;
         let frame = &self.frames[claim.frame];
         let rim = frame.rim.as_ref()?;
-        let tile = rim.cells.get(&self.index)?.tile.as_ref()?;
+        let tile = rim.cells.get(&self.index)?.tile.as_ref();
+        if tile.is_none() && !self.text {
+            return None;
+        }
         let [top, right, bottom, left] = [0, 2, 4, 6].map(|i| cell.halves[i].is_some());
         // The mask uses NW, NE, SE, SW order, starting at the low bit.
         let (arms, inside, corner) = match (top, right, bottom, left) {
@@ -530,8 +642,11 @@ impl Paint<'_> {
         let fills = array::from_fn(|i| {
             (inside & (1 << i) != 0).then(|| self.fill(Channel::Fill(i), &panel))
         });
-        tile.restore(self.buf, self.index);
+        if let Some(tile) = tile {
+            tile.restore(self.buf, self.index);
+        }
         Some(Junction {
+            gap: None,
             arms,
             x,
             y,
@@ -618,7 +733,10 @@ impl Paint<'_> {
             tile.restore(self.buf, self.index);
             outside = None;
         }
-        let overlay_fills = overlay.is_some();
+        let overlay_fills = overlay.is_some() || self.text;
+        if self.text {
+            outside = None;
+        }
         let above = above || overlay_fills;
         // The divider owns the center. Each pane keeps its horizontal
         // half even when the other pane wins the divider.
@@ -661,6 +779,7 @@ impl Paint<'_> {
             color: stroke.color,
             arm_colors,
             overlay_fills,
+            gap: None,
             radius: 0,
             fills: array::from_fn(|i| regions[i].map(|sample| self.fill(Channel::Fill(i), sample))),
         }

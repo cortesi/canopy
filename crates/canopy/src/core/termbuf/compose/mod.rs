@@ -37,6 +37,8 @@ pub(super) enum Channel {
     Arm(usize),
     /// One quadrant of a junction background in clockwise wire order.
     Fill(usize),
+    /// Clearance around a stroke that clips backdrop letters.
+    Gap,
 }
 
 impl Channel {
@@ -58,6 +60,11 @@ impl Channel {
             Self::Arm(i) => {
                 if let Some(point) = &mut set.junction {
                     point.arm_colors[i] = Some(style.fg.border_color());
+                }
+            }
+            Self::Gap => {
+                if let Some(point) = &mut set.junction {
+                    point.gap = Some(style.bg.outside());
                 }
             }
             Self::Fill(quadrant) => {

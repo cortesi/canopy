@@ -503,6 +503,7 @@ fn picture_rim_keeps_the_crop_and_paints_the_panel_and_thumb_over_it() -> Result
         ] {
             let j = buf.borders[&index].junction.expect("picture overlay");
             assert!(j.is_valid() && j.overlay_fills);
+            assert_eq!(j.gap, None);
             assert_eq!((j.layer, j.width), (Layer::Above, LINE.width));
             assert_eq!((j.arms, j.x, j.y, j.radius), (arms, x, y, radius));
             assert_eq!(j.fills, fills);
@@ -598,5 +599,142 @@ fn picture_rim_continues_across_the_ends_of_a_shared_divider() -> Result<()> {
     }
     assert!(!buf.borders[&13].junction.unwrap().overlay_fills);
     assert_eq!(buf.cells[13].ch, ' ');
+    Ok(())
+}
+
+#[test]
+fn modal_edges_keep_backdrop_letters_only_on_the_horizontal_rim() -> Result<()> {
+    let mut buf = paint(|render| render.fill("under", Rect::new(0, 0, 9, 5), 'q'))?;
+    let mut arena = NodeArena::new();
+    buf.begin_node(arena.insert(()), true);
+    paint_on(&mut buf, dialog)?;
+    buf.compose_borders(FrameFeatures::default(), |_, _| false);
+    for index in 11..=15 {
+        for edge in [index, index + 18] {
+            assert_eq!(buf.cells[edge].ch, 'q');
+            let j = buf.borders[&edge].junction.expect("text overlay");
+            assert_eq!(j.gap, Some(Color::Green.outside()));
+            assert!(j.overlay_fills && j.layer == Layer::Above);
+        }
+    }
+    for cell in &buf.cells[20..=24] {
+        assert_eq!(cell.ch, ' ');
+    }
+    Ok(())
+}
+
+#[test]
+fn text_overlay_requires_a_dialog_a_negotiated_gap_and_room_for_it() -> Result<()> {
+    let original = paint(|r| r.fill("under", Rect::new(0, 0, 9, 5), 'q'))?;
+    let mut arena = NodeArena::new();
+    let mut ordinary = original.clone();
+    paint_on(&mut ordinary, dialog)?;
+    ordinary.compose_borders(FrameFeatures::default(), |_, _| false);
+    assert_eq!(ordinary.cells[13].ch, ' ');
+    let mut scene = original;
+    scene.begin_node(arena.insert(()), true);
+    paint_on(&mut scene, dialog)?;
+    for features in [
+        FrameFeatures {
+            overlay_gap: false,
+            ..Default::default()
+        },
+        FrameFeatures {
+            overlay_fills: false,
+            ..Default::default()
+        },
+        FrameFeatures {
+            color: false,
+            ..Default::default()
+        },
+        FrameFeatures {
+            pitch: Some((17, 11)),
+            ..Default::default()
+        },
+    ] {
+        let mut buf = scene.clone();
+        buf.compose_borders(features, |_, _| false);
+        assert_eq!(buf.cells[13].ch, ' ');
+        assert!(buf.borders[&13].junction.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn modal_retains_complete_graphemes_and_drops_spans_cut_by_a_corner_or_later_writer() -> Result<()>
+{
+    let mut arena = NodeArena::new();
+    let mut scene = paint(|r| {
+        r.text("under", Line::new(2, 1, 5), "界e\u{301}界")?;
+        r.text("under", Line::new(1, 3, 7), "界abc界")?;
+        r.text("under", Line::new(1, 2, 2), "界")?;
+        Ok(())
+    })?;
+    let original = scene.clone();
+    scene.begin_node(arena.insert(()), true);
+    paint_on(&mut scene, dialog)?;
+    let mut visible = scene.clone();
+    visible.compose_borders(FrameFeatures::default(), |_, _| false);
+    for i in 11..=15 {
+        assert_eq!(visible.cells[i], original.cells[i]);
+        let j = visible.borders[&i].junction.unwrap();
+        assert!(j.gap.is_some());
+        assert_eq!(j.radius > 0, i == 11 || i == 15);
+    }
+    for i in [19, 20, 28, 29, 33, 34] {
+        assert!(!visible.cells[i].continuation);
+        assert_eq!(visible.cells[i].rendered_text(), " ");
+    }
+    for ch in [' ', 'x'] {
+        let mut covered = scene.clone();
+        covered.begin_node(arena.insert(()), true);
+        paint_on(&mut covered, |r| r.fill("west", Rect::new(3, 1, 1, 1), ch))?;
+        covered.compose_borders(FrameFeatures::default(), |_, _| false);
+        assert_eq!(covered.cells[11].ch, ' ');
+        assert_eq!(covered.cells[12].ch, ch);
+        if ch == ' ' {
+            assert!(covered.borders[&11].junction.is_none());
+            assert_eq!(covered.cells[13], original.cells[13]);
+        } else {
+            // An open stroke would touch the new letter at its end.
+            assert!(!covered.borders.contains_key(&11));
+            assert!(!covered.borders.contains_key(&13));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn overlay_gap_tracks_animated_text_across_a_shared_tee() -> Result<()> {
+    let mut arena = NodeArena::new();
+    let mut buf = paint(|r| r.fill("blink", Rect::new(0, 0, 9, 5), 'W'))?;
+    buf.begin_node(arena.insert(()), true);
+    paint_on(&mut buf, |r| {
+        let left = Rect::new(0, 0, 5, 5);
+        let right = Rect::new(4, 0, 5, 5);
+        let a = r.frame_outline(left, [None; 4], 128, [false, true]);
+        let b = r.frame_outline(right, [None; 4], 128, [true, false]);
+        for (style, rect, outline) in [("west", left, a), ("east", right, b)] {
+            r.fill(style, rect, ' ')?;
+            box_strokes(r, outline, rect, LINE);
+        }
+        Ok(())
+    })?;
+    buf.compose_borders(FrameFeatures::default(), |_, _| false);
+    let start = Instant::now();
+    for (ms, color) in [(0, Color::Red), (100, Color::Yellow)] {
+        buf.apply_motion(&MotionClocks {
+            now: start + Duration::from_millis(ms),
+            ..MotionClocks::at(start)
+        });
+        for i in [3, 4, 5, 39, 40, 41] {
+            let j = buf.borders[&i].junction.unwrap();
+            assert_eq!(j.gap, Some(color.outside()));
+            assert_eq!(buf.cells[i].ch, 'W');
+            assert_eq!(buf.cells[i].style.bg, color);
+        }
+        assert_eq!(buf.cells[13].ch, ' ');
+        assert_eq!(buf.borders[&13].junction.unwrap().gap, None);
+    }
     Ok(())
 }

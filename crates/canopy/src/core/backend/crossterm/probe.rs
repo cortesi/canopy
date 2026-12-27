@@ -217,6 +217,7 @@ impl ProbeResult {
             features.junction &= features.offset;
             features.arm_colors &= features.junction;
             features.overlay_fills &= features.junction;
+            features.overlay_gap &= features.overlay_fills;
             features
         })
     }

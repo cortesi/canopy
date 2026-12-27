@@ -80,6 +80,10 @@ pub struct CapturedJunction {
     /// Paint the region colors above text and images with the upper stroke.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub overlay_fills: bool,
+    /// Color of one stroke width of clearance over backdrop text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<schema::Outside>")]
+    pub gap: Option<Outside>,
     /// Optional stroke color for the left arm.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<schema::Color>")]
@@ -126,6 +130,7 @@ impl BorderRun {
             arm_colors: [point.left, point.right, point.top, point.bottom],
             layer: self.stroke.layer,
             overlay_fills: point.overlay_fills,
+            gap: point.gap,
             radius: self.radius.unwrap_or(0),
             fills: [point.nw, point.ne, point.se, point.sw],
         })
@@ -372,6 +377,7 @@ impl TermBuf {
                     x: node.x,
                     y: node.y,
                     overlay_fills: node.overlay_fills,
+                    gap: node.gap,
                     nw,
                     ne,
                     se,

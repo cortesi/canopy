@@ -747,6 +747,7 @@ mod tests {
             outside: None,
             junction: Some(CapturedJunction {
                 overlay_fills: false,
+                gap: None,
                 left: Some(Ink::Rgb(60, 60, 60)),
                 right: None,
                 top: None,
@@ -978,6 +979,47 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_text_overlay_leaves_two_clean_pixels_between_ink_and_rule() -> Result<()> {
+        let style = ResolvedStyle::new(Color::White, Color::Black, AttrSet::default());
+        let mut capture = TermBuf::new(Size::new(1, 1), '█', style)?.capture();
+        let mut shot = Screenshot::new(ScreenshotOptions::default())?;
+        [shot.cell_w, shot.cell_h] = [17, 37];
+        let original = shot.draw(&capture)?;
+        for top in [true, false] {
+            let mut edge = divider();
+            edge.mask = 768;
+            edge.stroke.width = 24;
+            edge.stroke.layer = Layer::Above;
+            let panel = Some(Outside::Rgb(26, 26, 26));
+            let j = edge.junction.as_mut().unwrap();
+            j.overlay_fills = true;
+            j.left = None;
+            j.y = if top { 197 } else { 59 };
+            [j.nw, j.ne, j.se, j.sw] = if top {
+                [None, None, panel, panel]
+            } else {
+                [panel, panel, None, None]
+            };
+            j.gap = Some(Outside::Rgb(5, 5, 5));
+            capture.borders = vec![edge];
+            let canvas = shot.draw(&capture)?;
+            for row in 0..37 {
+                let y = if top { row } else { 36 - row };
+                for x in 0..17 {
+                    let expected = match row {
+                        0..25 => pixel(&original, x, y),
+                        25..27 => [5; 3],
+                        27..29 => [128, 160, 192],
+                        _ => [26; 3],
+                    };
+                    assert_eq!(pixel(&canvas, x, y), expected, "at {x},{y}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn overlay_fills_cover_live_tiles_only_inside_the_rounded_frame() -> Result<()> {
         use std::sync::Arc;
 
@@ -1007,6 +1049,7 @@ mod tests {
             x: 110,
             y: 196,
             overlay_fills: true,
+            gap: None,
             left: None,
             right: None,
             top: None,

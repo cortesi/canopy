@@ -729,6 +729,9 @@ fn supported_change(features: Features, color: bool, mut change: Change) -> Opti
                 return None;
             }
             node.overlay_fills &= features.overlay_fills;
+            if !node.overlay_fills || !features.overlay_gap || !color {
+                node.gap = None;
+            }
             if !features.arm_colors || !color {
                 node.arm_colors = [None; 4];
             }
@@ -948,6 +951,7 @@ mod tests {
         let joined = Change::Junction(Junction {
             arms: 3072,
             overlay_fills: false,
+            gap: None,
             arm_colors: [None, None, Some(Color::Palette(9)), None],
             x: 128,
             y: 128,
@@ -1009,17 +1013,23 @@ mod tests {
             arm_colors: [None; 4],
             fills: [None, None, panel, panel],
             overlay_fills: true,
+            gap: Some(Outside::Palette(3)),
         });
         for arm_colors in [false, true] {
-            for overlay_fills in [false, true] {
+            for (overlay_fills, overlay_gap, suffix) in [
+                (false, false, ""),
+                (false, true, ""),
+                (true, false, ";fills=over"),
+                (true, true, ";fills=over;gap=p3"),
+            ] {
                 let mut backend = CrosstermRender::capturing();
                 backend.borders = Some(Features {
                     arm_colors,
                     overlay_fills,
+                    overlay_gap,
                     ..Features::ALL
                 });
                 backend.border(Point::ZERO, edge, 1, 2)?;
-                let suffix = if overlay_fills { ";fills=over" } else { "" };
                 assert_eq!(
                     backend.pending,
                     format!(

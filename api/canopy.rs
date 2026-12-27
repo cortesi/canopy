@@ -3605,6 +3605,8 @@ pub mod input {
             pub arm_colors: bool,
             /// Junction regions can cover an image while leaving the exterior visible.
             pub overlay_fills: bool,
+            /// Overlay strokes can leave a gap over the text behind a dialog.
+            pub overlay_gap: bool,
             /// Exact cell width and height in device pixels, when known.
             pub pitch: Option<(u16, u16)>,
         }
@@ -4842,6 +4844,10 @@ pub mod render {
         /// Paint the region colors above text and images with the upper stroke.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub overlay_fills: bool,
+        /// Color of one stroke width of clearance over backdrop text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<schema::Outside>")]
+        pub gap: Option<Outside>,
         /// Optional stroke color for the left arm.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(with = "Option<schema::Color>")]

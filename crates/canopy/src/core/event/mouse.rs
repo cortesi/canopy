@@ -201,6 +201,8 @@ pub struct FrameFeatures {
     pub arm_colors: bool,
     /// Junction regions can cover an image while leaving the exterior visible.
     pub overlay_fills: bool,
+    /// Overlay strokes can leave a gap over the text behind a dialog.
+    pub overlay_gap: bool,
     /// Exact cell width and height in device pixels, when known.
     pub pitch: Option<(u16, u16)>,
 }
@@ -218,6 +220,7 @@ impl Default for FrameFeatures {
             junction: true,
             arm_colors: true,
             overlay_fills: true,
+            overlay_gap: true,
             pitch: None,
         }
     }

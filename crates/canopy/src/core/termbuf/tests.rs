@@ -1493,6 +1493,7 @@ fn divider() -> itty_protocol::BorderSet {
         junction: Some(Junction {
             arms: 3072,
             overlay_fills: false,
+            gap: None,
             arm_colors: [None, None, Some(Color::Palette(7)), None],
             x: 128,
             y: 128,

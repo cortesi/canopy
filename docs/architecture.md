@@ -718,11 +718,16 @@ layout with `Harness::builder(root).frame_mode(mode)`. Change it later
 with `harness.canopy.set_frame_mode(mode)` before rendering.
 
 When a dialog overlaps a photo or video, Canopy automatically keeps
-live Kitty tiles on the rim if the terminal supports `overlay-fills`.
-The terminal paints the panel and stroke over the picture. The exterior
-stays clear, including the rounded corners. The panel interior replaces
-whole cells as usual. This preserves padding and mouse targets. Text,
-inline icons and older terminals use the solid exterior fallback.
+live Kitty tiles on every side if the terminal supports `overlay-fills`.
+The picture reaches the outer curve. With `overlay-gap`, a dialog also
+retains the text behind the top and bottom strokes, including corners
+and T ends. The terminal clips each letter one stroke width from the
+line. It uses the letter's background color for this gap.
+
+Keep vertical sides clear of letters. Erase a wide character if its cells
+cannot stay together on one visible rim. Use solid exteriors for inline
+icons and on peers that lack the corresponding feature. The interior
+still replaces whole cells. Padding and mouse targets stay the same.
 
 ### A padded dialog
 
@@ -749,9 +754,9 @@ let dialog = Dialog::new()
 ```
 
 The frame samples the surface under each perimeter cell before painting
-the dialog. It uses each sample for the outside fill. An image
-under one corner, or a missing outside-fill capability, can require a
-square corner. The terminal does not recover occluded text or pixels.
+the dialog. It uses the sample for the outside fill or the gap behind
+a letter. Without an overlay, a picture under one corner can require a
+square corner. Canopy redraws the original surface on dismissal.
 
 A title normally reserves a band while it has text. Use
 `set_header_reserved(true)` to keep space for changing captions.
