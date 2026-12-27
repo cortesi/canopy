@@ -678,6 +678,74 @@ selected already. In a `PickerList`, a `Menu`, and the options panel, a click on
 the selected row does what Enter does. In a `Selector`, each click on a row
 chooses it.
 
+## Adaptive frames
+
+A cell border is a drawing attribute. It leaves text, cursor positions,
+selection, and character widths on the ordinary grid. The session negotiates
+one of three modes before measuring the first view.
+
+| `FrameMode` | Outline | Scrollbar hit area |
+| --- | --- | --- |
+| `Glyphs` | Box drawing characters in reserved rows and columns | The corresponding border cells |
+| `Gutters` | Strokes on the cell edges | A reserved column or row inside the pane |
+| `Precise` | Strokes on the cell edges | The strip next to the edge, measured in device pixels |
+
+The terminal backend queries Kitty, mouse modes, cell pitch and the version
+one cell-border protocol on the same input stream. Primary device attributes
+end the batch. Only a complete border reply enables strokes. Precise mode
+also requires a confirmed pixel encoding and a usable cell pitch. A
+multiplexer or embedded shell that cannot relay attributes must leave the
+query unanswered.
+
+Use the usual constructors for frames, framed columns, dialogs, bordered
+buttons and bordered tabs. Headless sessions start in glyph mode.
+`canopy::terminal::RunOptions::force_glyphs` keeps that mode in a real
+terminal. To exercise alternate layouts in a test, call
+`harness.canopy.set_frame_mode(mode)` before rendering.
+
+### A padded dialog
+
+The body receives the space left after the title, tracks and padding.
+Margins surround the dialog. Padding belongs to its ground.
+
+```rust
+use canopy::layout::Edges;
+use canopy_widgets::{Dialog, FrameSpec, Track};
+
+let mut spec = FrameSpec::framed();
+spec.padding = Edges::new(1, 2, 1, 2);
+spec.vertical = Track::Off;
+spec.horizontal = Track::Off;
+let dialog = Dialog::new()
+    .with_frame_spec(spec)?
+    .with_title("Choose a checkout");
+```
+
+The frame samples the surface under each corner before painting the
+dialog. It uses each sample for that corner's outside fill. An image
+under one corner, or a missing outside-fill capability, can require a
+square corner. The terminal does not recover occluded text or pixels.
+
+A title normally reserves a band while it has text. Use
+`set_header_reserved(true)` to keep space for changing captions.
+FileSelect reserves that band for visible split paths and for panes
+attached with `PaneKeys::Own.with_edit_tracking()`. The first edit
+and a subsequent save only change the label.
+
+### Measuring and drawing
+
+Measure a control with the same mode that paints it. For example, use
+`button.size(ctx.frame_mode())`. Use `MeasureConstraints::frame_mode` in a
+measurement callback. The layout driver records the resolved geometry
+in `View::frame`. Its rectangles are local to the outer box. Follow the
+resolved geometry when a parent overrides padding or clips the widget.
+
+The compositor resolves shared halves after painting the tree. It chooses
+by priority, width and finally the right or lower cell. A gutter owns its
+divider even as focus moves. Custom glyphs can keep a local glyph layout.
+Screen captures store resolved runs separately from text. Inspect
+`canopy.snapshot().frame_mode` and `canopy.snapshot().borders` in Luau.
+
 ## Scrollbars
 
 Each node owns its canvas and scroll offset. Layout allocates the viewport, the
@@ -706,15 +774,12 @@ A thumb covers whole cells. Both of its ends round to the nearest cell, and a
 thumb is at least one cell long. A drag inverts the same rounding, so the thumb
 stays under the pointer and its last position reaches the final offset.
 
-`Columns` also owns scrollbars. It places panes in a row with a one-cell gap
-after each pane and one trailing column, and draws a divider in each of those
-cells. Each divider displays the vertical target in the pane on its left: the
-pane itself when it overflows, or the node that target resolution finds within
-the pane. The adjacency and projection rules above apply to the divider, so a
-pane's header and footer rows keep plain divider lines. `Columns` draws no
-horizontal tracks; horizontal overflow scrolls through wheel input. A framed
-row also takes a row above and below the panes and a column left of the first,
-and the trailing column becomes the last box's right side.
+`Columns` owns the vertical track on each pane’s right side. A framed
+row in glyph mode keeps a one-cell rim and shared dividers. In gutter
+mode each pane supplies one trailing column. With precise input the
+panes can touch with no reserved columns. The left pane owns each
+divider and its track. Headers and footers keep plain rules. Horizontal
+overflow scrolls through wheel input.
 
 Layout-only grouping uses `Container`, which supplies a row, column, stack, or
 any other layout and has no other behavior. A parent sets each child's sizing
