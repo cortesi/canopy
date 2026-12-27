@@ -3,6 +3,8 @@
 //! are drawn from geometry, as terminals draw them, so that lines join across
 //! cells and shapes fill their cells exactly.
 
+/// Sparse edge decorations drawn around the text layer.
+mod borders;
 /// Box drawing, block elements, braille, and triangles, drawn from geometry.
 mod glyphs;
 
@@ -181,6 +183,10 @@ impl Screenshot {
         for cell in &cells {
             canvas.fill(cell.rect, cell.bg);
         }
+        let (below, above) = borders::prepare(&mut canvas, capture, self.cell_w, self.cell_h)?;
+        for rect in below {
+            borders::paint(&mut canvas, rect);
+        }
         let decoded: HashMap<u32, (&CaptureGraphic, Vec<u8>)> = capture
             .graphics
             .iter()
@@ -193,6 +199,9 @@ impl Screenshot {
             } else {
                 self.draw_cell(&mut canvas, cell);
             }
+        }
+        for rect in above {
+            borders::paint(&mut canvas, rect);
         }
         Ok(canvas)
     }
@@ -571,9 +580,11 @@ fn sample_rgba_bilinear(rgba: &[u8], width: u32, height: u32, sx: f32, sy: f32) 
 mod tests {
     use canopy::{
         geom::{Line, Size},
-        render::TermBuf,
+        render::{BorderRun, TermBuf},
         style::{AttrSet, Color, ResolvedStyle},
     };
+    use itty_borders::fixtures;
+    use itty_protocol::{BorderSet, Color as Ink, Layer, Outside};
 
     use super::*;
 
@@ -697,6 +708,110 @@ mod tests {
         ]
     }
 
+    /// The shared fixture has the same stroke on all eight perimeter arms.
+    fn outline(set: BorderSet) -> BorderRun {
+        BorderRun {
+            x: 0,
+            y: 0,
+            vertical: false,
+            len: 1,
+            mask: 255,
+            stroke: set.segments[0].expect("fixture stroke"),
+            joints: set.joints,
+            radius: set.radius,
+            outside: set.outside,
+        }
+    }
+
+    #[test]
+    fn the_png_matches_the_terminal_border_fixtures() -> Result<()> {
+        let style = ResolvedStyle::new(Color::White, Color::Black, AttrSet::default());
+        let mut capture = TermBuf::new(Size::new(1, 1), ' ', style)?.capture();
+        let mut shot = Screenshot::new(ScreenshotOptions {
+            font_size: 14.,
+            scale: 1.25,
+        })?;
+        for case in fixtures::cases() {
+            [shot.cell_w, shot.cell_h] = case.pitch;
+            capture.borders = vec![outline(case.set)];
+            let png = shot.png(&capture)?;
+            let actual = image::load_from_memory(&png.data).expect("PNG").into_rgb8();
+            assert_eq!([png.width, png.height], case.pitch);
+            for (points, expected) in [(case.on, [255, 0, 0]), (case.off, [0, 0, 0])] {
+                for &(x, y) in points {
+                    assert_eq!(
+                        actual.get_pixel(x, y).0,
+                        expected,
+                        "{x},{y} at {:?}",
+                        case.pitch
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn borders_cross_text_and_turn_at_a_joint() -> Result<()> {
+        let style = ResolvedStyle::new(Color::White, Color::Black, AttrSet::default());
+        let mut buffer = TermBuf::new(Size::new(3, 2), ' ', style)?;
+        buffer.text(&style, Line::new(1, 0, 1), "█")?;
+        let mut capture = buffer.capture();
+        let mut top = outline(fixtures::cases()[0].set);
+        top.mask = 3;
+        top.len = 3;
+        top.outside = Some(Outside::Rgb(0, 255, 0));
+        let left = BorderRun {
+            mask: 192,
+            vertical: true,
+            len: 2,
+            ..top
+        };
+        capture.borders = vec![top, left];
+        let mut shot = Screenshot::new(ScreenshotOptions {
+            font_size: 14.,
+            scale: 1.25,
+        })?;
+        let w = shot.cell_w as i32;
+        let h = shot.cell_h as i32;
+        let canvas = shot.draw(&capture)?;
+        assert_eq!(pixel(&canvas, 0, 0), [0, 255, 0]);
+        assert_eq!(pixel(&canvas, w, 0), [255; 3]);
+        assert_eq!(pixel(&canvas, 3 * w - 1, 0), [255, 0, 0]);
+        assert_eq!(pixel(&canvas, 0, 2 * h - 1), [255, 0, 0]);
+        capture.borders[0].stroke.layer = Layer::Above;
+        let canvas = shot.draw(&capture)?;
+        for x in w..3 * w {
+            assert_eq!(pixel(&canvas, x, 0), [255, 0, 0]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn capture_border_expansion_is_bounded_by_the_grid() -> Result<()> {
+        let style = ResolvedStyle::new(Color::White, Color::Black, AttrSet::default());
+        let mut capture = TermBuf::new(Size::new(1, 1), ' ', style)?.capture();
+        let run = outline(fixtures::cases()[0].set);
+        let mut shot = Screenshot::new(ScreenshotOptions::default())?;
+        for invalid in [
+            vec![BorderRun {
+                len: u32::MAX,
+                ..run
+            }],
+            vec![BorderRun {
+                y: u32::MAX,
+                vertical: true,
+                ..run
+            }],
+            vec![BorderRun { mask: 0, ..run }],
+            vec![run, run],
+        ] {
+            capture.borders = invalid;
+            assert!(shot.draw(&capture).is_err());
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_frame_draws_its_grounds_glyphs_and_lines() {
         let ground = ResolvedStyle::new(Color::White, Color::Black, AttrSet::default());
@@ -811,5 +926,18 @@ mod tests {
         let (w, h) = (shot.cell_w as i32, shot.cell_h as i32);
         assert_eq!(pixel(&canvas, w / 4, h / 2), [255, 0, 0]);
         assert_eq!(pixel(&canvas, w + (3 * w) / 4, h / 2), [0, 0, 255]);
+
+        // A foreground color of 42 still addresses the image. Only the
+        // stroke layer determines whether the image covers the border.
+        let mut line = outline(fixtures::cases()[0].set);
+        line.mask = 192;
+        line.stroke.color = Ink::Palette(10);
+        capture.borders.push(line);
+        let under = shot.draw(&capture).expect("under the image");
+        assert_eq!(pixel(&under, 0, h / 2), [255, 0, 0]);
+        capture.borders[0].stroke.layer = Layer::Above;
+        let over = shot.draw(&capture).expect("over the image");
+        assert_eq!(pixel(&over, 0, h / 2), [0, 255, 0]);
+        assert_eq!(pixel(&over, w / 4, h / 2), [255, 0, 0]);
     }
 }

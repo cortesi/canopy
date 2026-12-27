@@ -16,6 +16,8 @@ canopy-term.workspace = true
 clap.workspace = true
 fontdue.workspace = true
 image = { workspace = true, features = ["png"] }
+itty-borders.workspace = true
+itty-protocol.workspace = true
 ruau-script-api = { workspace = true, features = ["schema"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -32,5 +34,6 @@ async-trait.workspace = true
 canopy = { workspace = true, features = ["testing"] }
 futures.workspace = true
 image = { workspace = true, features = ["jpeg"] }
+itty-borders = { workspace = true, features = ["fixtures"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "test-util"] }
