@@ -2043,6 +2043,28 @@ mod tests {
     }
 
     #[test]
+    fn frame_mode_selection_is_local_to_a_headless_run() {
+        for mode in FrameMode::ALL {
+            for subcommand in ["eval", "gallery", "smoke"] {
+                let command = ["canopyctl", subcommand, "--frame-mode", mode.name()];
+                let args = Cli::try_parse_from(command).expect("headless arguments");
+                let selected = match args.command {
+                    Commands::Eval(args) => args.frame_mode,
+                    Commands::Gallery(args) => args.frame_mode,
+                    Commands::Smoke(args) => args.frame_mode,
+                    _ => unreachable!(),
+                };
+                assert_eq!(selected, Some(*mode));
+                if subcommand != "gallery" {
+                    let live = [&command[..], &["--socket", "app.sock"]].concat();
+                    assert!(Cli::try_parse_from(live).is_err());
+                }
+            }
+        }
+        assert!(Cli::try_parse_from(["canopyctl", "eval", "--frame-mode", "other"]).is_err());
+    }
+
+    #[test]
     fn a_screen_has_both_dimensions() {
         assert!(parse_screen("0x3").is_err());
         assert!(parse_screen("12x0").is_err());

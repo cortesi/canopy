@@ -890,6 +890,11 @@ fn build_headless(
     canopy.set_frame_mode(request.and_then(|r| r.frame_mode).unwrap_or_default());
     if let Some(graphics) = request.and_then(|r| r.graphics) {
         canopy.set_graphics(graphics);
+        let mut features = canopy.frame_features();
+        features.pitch = graphics
+            .cell_pixels
+            .filter(|&(width, height)| width > 0 && height > 0);
+        canopy.set_frame_features(features);
     }
     canopy.set_screen_size(screen.into())?;
     if let Some(fixture) = request.and_then(|r| r.fixture.as_deref()) {
@@ -1123,6 +1128,33 @@ mod tests {
                 "{report:?}"
             );
         }
+    }
+
+    #[test]
+    fn headless_edges_share_the_capture_pitch() -> crate::Result<()> {
+        let factory = test_factory();
+        let screen = ScreenSize {
+            width: 12,
+            height: 3,
+        };
+        let mut metadata = ExecutionMetadata::fresh(factory.metadata(), screen);
+        for (pitch, expected) in [
+            (Some((9, 18)), Some((9, 18))),
+            (Some((18, 36)), Some((18, 36))),
+            (Some((0, 18)), None),
+        ] {
+            let request = ScriptEvalRequest {
+                frame_mode: Some(FrameMode::Precise),
+                graphics: Some(GraphicsCapabilities {
+                    kitty_placeholders: false,
+                    cell_pixels: pitch,
+                }),
+                ..ScriptEvalRequest::new("")
+            };
+            let canopy = build_headless(&factory, screen, Some(&request), &mut metadata)?;
+            assert_eq!(canopy.frame_features().pitch, expected);
+        }
+        Ok(())
     }
 
     #[test]
