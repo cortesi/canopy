@@ -6703,6 +6703,9 @@ pub mod style {
         #[must_use]
         pub fn mix(self, other: Self, t: f32, space: Mix) -> Self;
 
+        /// Return the equivalent ANSI index of a named or indexed color.
+        pub fn palette_index(self) -> Option<u8>;
+
         /// Return the WCAG relative luminance, from 0.0 for black to 1.0 for
         /// white.
         pub fn relative_luminance(self) -> f32;

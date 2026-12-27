@@ -1697,6 +1697,7 @@ dependencies = [
  "anyhow",
  "canopy",
  "canopy-widgets",
+ "futures",
  "serde",
  "serde_json",
 ]

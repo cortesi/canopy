@@ -182,15 +182,24 @@ mod tests {
             let mut fixture = Harness::from_canopy(app, Size::new(82, 29))?;
             scene::update(&mut fixture.canopy, "preview")?;
             fixture.render()?;
-            let image = fixture.buf().graphics()[0].clone();
+            let mut image = fixture.buf().graphics()[0].clone();
             let mut last_edges = Vec::new();
-            for action in ["open", "move", "focus", "thumb", "recolor", "dismiss"] {
+            let mut prior = Vec::new();
+            for action in [
+                "open", "move", "focus", "thumb", "recolor", "video", "dismiss",
+            ] {
                 scene::update(&mut fixture.canopy, action)?;
                 fixture.render()?;
                 let buffer = fixture.buf();
                 let edges = buffer.borders();
                 let shown = action != "dismiss";
                 let overlap = shown && action != "open";
+                if action == "video" {
+                    image.revision += 1;
+                    image.rgba = [224, 64, 48, 255].repeat(32 * 32).into();
+                    assert_eq!(buffer.cells(), prior);
+                    assert_eq!(edges, last_edges);
+                }
                 assert_eq!(buffer.graphics(), slice::from_ref(&image));
                 // The overlap is three columns by four rows. Its right
                 // and bottom strips retain six picture tiles with D.
@@ -240,7 +249,9 @@ mod tests {
                     mode == FrameMode::Glyphs && shown
                 );
                 if mode != FrameMode::Glyphs && shown {
-                    assert_ne!(edges, last_edges, "{mode:?} {action}");
+                    if action != "video" {
+                        assert_ne!(edges, last_edges, "{mode:?} {action}");
+                    }
                     assert!(
                         edges
                             .iter()
@@ -287,6 +298,7 @@ mod tests {
                         }
                     );
                 }
+                prior = buffer.cells().to_vec();
                 last_edges = edges;
             }
         }

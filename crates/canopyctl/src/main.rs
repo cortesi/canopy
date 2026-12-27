@@ -103,6 +103,8 @@ enum Commands {
     /// Capture the shots of the gallery scripts as PNG images, and write a
     /// viewer beside them.
     Gallery(GalleryArgs),
+    /// Render a calibrated frame saved by the terminal fixture.
+    RenderCapture(screenshot::RenderCapture),
     /// Replay a versioned envelope against an explicit live or headless target.
     Replay(ReplayArgs),
     /// Print the MCP bootstrap information of an app.
@@ -650,6 +652,7 @@ async fn main() -> Result<()> {
         Commands::Mcp => mcp_command(config).await,
         Commands::Smoke(args) => smoke_command(config, args).await,
         Commands::Gallery(args) => gallery_command(config, args).await,
+        Commands::RenderCapture(args) => args.run(),
         Commands::Replay(args) => replay_command(config, args).await,
         Commands::Bootstrap(args) => bootstrap_command(config, &args, &mut io::stdout()).await,
         Commands::Fixtures(args) => fixtures_command(config, &args, &mut io::stdout()).await,

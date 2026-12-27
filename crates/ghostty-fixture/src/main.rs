@@ -4,7 +4,10 @@
 //! exactly which output precedes a checkpoint, even when the socket wins a
 //! race.
 
+#[cfg(unix)]
+mod capture;
 mod columns;
+mod help;
 mod modal;
 mod scene;
 

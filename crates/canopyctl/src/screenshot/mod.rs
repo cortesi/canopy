@@ -5,6 +5,8 @@
 
 /// Sparse rules drawn above text and images.
 mod borders;
+/// Replay a frame using the measured terminal profile.
+mod capture;
 /// Box drawing, block elements, braille, and triangles, drawn from geometry.
 mod glyphs;
 
@@ -20,6 +22,7 @@ use canopy::{
     render::{CaptureGraphic, PLACEHOLDER_CHAR, ScreenCapture, diacritic_to_index},
     text,
 };
+pub use capture::RenderCapture;
 use fontdue::{Font, FontSettings, Metrics};
 use image::{ImageFormat, RgbImage};
 
@@ -76,6 +79,8 @@ pub struct Png {
 /// Bold and italic text take the faces of their own. A character that the
 /// font lacks shows as a box.
 pub struct Screenshot {
+    /// Terminal palette, or the existing screenshot defaults.
+    receiver: capture::Receiver,
     /// The faces of the font, in the order of [`FACES`].
     faces: Vec<Font>,
     /// Font size in image pixels.
@@ -125,6 +130,7 @@ impl Screenshot {
         let baseline = ((cell_h - height) / 2.0 + lines.ascent).round();
         let cell_w = font.metrics('M', px).advance_width.round();
         Ok(Self {
+            receiver: capture::Receiver::default(),
             faces,
             px,
             cell_w: cell_w as u32,
@@ -134,6 +140,26 @@ impl Screenshot {
             glyphs: HashMap::new(),
             missing: BTreeSet::new(),
         })
+    }
+
+    /// Fit the font to the measured cell, leaving the pitch unchanged.
+    /// Gallery screenshots retain their font-derived pitch.
+    fn fit(&mut self, [width, height]: [u16; 2]) -> Result<()> {
+        let font = &self.faces[0];
+        let metrics = font
+            .horizontal_line_metrics(1.0)
+            .ok_or_else(|| Error::Invalid("missing line metrics".into()))?;
+        let fit_width = f32::from(width) / font.metrics('M', 1.0).advance_width;
+        let fit_height = f32::from(height) / (metrics.ascent - metrics.descent + metrics.line_gap);
+        self.px = fit_width.min(fit_height);
+        self.cell_w = u32::from(width);
+        self.cell_h = u32::from(height);
+        let line_height = (metrics.ascent - metrics.descent) * self.px;
+        let baseline = (f32::from(height) - line_height) / 2.0 + metrics.ascent * self.px;
+        self.baseline = (baseline.round() as i32).clamp(0, i32::from(height) - 1);
+        self.stroke = (self.px / 14.0).round().max(1.0) as u32;
+        self.glyphs.clear();
+        Ok(())
     }
 
     /// Return the pixel dimensions `(width, height)` of one rendered cell.
@@ -147,10 +173,8 @@ impl Screenshot {
     /// Draw a capture as a PNG image. A capture whose image would exceed
     /// 64 megapixels fails.
     pub fn png(&mut self, capture: &ScreenCapture) -> Result<Png> {
-        let canvas = self.draw(capture)?;
-        let (width, height) = (canvas.width, canvas.height);
-        let image = RgbImage::from_raw(width, height, canvas.pixels)
-            .ok_or_else(|| Error::Internal("screenshot canvas size".into()))?;
+        let image = self.image(capture)?;
+        let (width, height) = image.dimensions();
         let mut data = Vec::new();
         image
             .write_to(&mut Cursor::new(&mut data), ImageFormat::Png)
@@ -161,6 +185,13 @@ impl Screenshot {
             height,
             missing: mem::take(&mut self.missing).into_iter().collect(),
         })
+    }
+
+    /// Render once for both compressed and raw output.
+    fn image(&mut self, capture: &ScreenCapture) -> Result<RgbImage> {
+        let canvas = self.draw(capture)?;
+        RgbImage::from_raw(canvas.width, canvas.height, canvas.pixels)
+            .ok_or_else(|| Error::Internal("screenshot canvas size".into()))
     }
 
     /// Draw a capture on a canvas: every ground first, so that no glyph that
@@ -196,7 +227,13 @@ impl Screenshot {
                 self.draw_cell(&mut canvas, cell);
             }
         }
-        borders::draw(&mut canvas, capture, self.cell_w, self.cell_h)?;
+        borders::draw(
+            &mut canvas,
+            capture,
+            self.cell_w,
+            self.cell_h,
+            &self.receiver.palette,
+        )?;
         Ok(canvas)
     }
 
@@ -214,16 +251,18 @@ impl Screenshot {
                 // next run starts after them, whatever the text measures.
                 let start = column;
                 let end = start.saturating_add(run.cells).min(capture.width);
-                let fg = if attrs.dim {
-                    mix(style.fg, style.bg, DIM)
-                } else {
-                    style.fg
-                };
                 for grapheme in text::graphemes(&run.text) {
                     let width = text::grapheme_width(grapheme).max(1) as u32;
                     if column >= end {
                         break;
                     }
+                    let index = row * capture.width as usize + column as usize;
+                    let (fg, bg) = self.receiver.text(index, style.fg, style.bg);
+                    let fg = if attrs.dim && !grapheme.starts_with(PLACEHOLDER_CHAR) {
+                        mix(fg, bg, DIM)
+                    } else {
+                        fg
+                    };
                     cells.push(CellDraw {
                         grapheme,
                         rect: Rect {
@@ -233,7 +272,7 @@ impl Screenshot {
                             h: self.cell_h,
                         },
                         fg,
-                        bg: style.bg,
+                        bg,
                         bold: attrs.bold,
                         italic: attrs.italic,
                         underline: attrs.underline,
@@ -702,7 +741,7 @@ mod tests {
     }
 
     /// A single rule cell with a transparent backdrop.
-    fn rule(arms: u16) -> BorderRun {
+    pub(super) fn rule(arms: u16) -> BorderRun {
         BorderRun {
             x: 0,
             y: 0,

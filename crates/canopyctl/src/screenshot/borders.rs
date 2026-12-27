@@ -6,16 +6,21 @@ use canopy::{
     error::{Error, Result},
     geom::Size,
     render::{BorderRun, RenderLimits, ScreenCapture},
-    style::Color as Ansi,
 };
 use itty_borders::{Paint, Rect, tessellate};
 use itty_protocol::{BorderSet, Color, Outside};
 
-use super::Canvas;
+use super::{Canvas, capture::Palette};
 
 /// Each captured rule paints its regions, clearance and ink after the
 /// backdrop text and image tiles have been drawn.
-pub(super) fn draw(canvas: &mut Canvas, capture: &ScreenCapture, w: u32, h: u32) -> Result<()> {
+pub(super) fn draw(
+    canvas: &mut Canvas,
+    capture: &ScreenCapture,
+    w: u32,
+    h: u32,
+    palette: &Palette,
+) -> Result<()> {
     if capture.borders.is_empty() {
         return Ok(());
     }
@@ -35,7 +40,7 @@ pub(super) fn draw(canvas: &mut Canvas, capture: &ScreenCapture, w: u32, h: u32)
         &boundaries(capture.width, w),
         &boundaries(capture.height, h),
         cells,
-        |rect| paint(canvas, rect),
+        |rect| paint(canvas, rect, palette),
     );
     Ok(())
 }
@@ -83,18 +88,17 @@ fn validate(capture: &ScreenCapture) -> Result<Vec<BorderSet>> {
 
 /// Both defaults belong to the terminal. The cell's foreground can hold a
 /// Kitty image ID and does not determine the color of a stroke.
-fn paint(canvas: &mut Canvas, rect: Rect) {
-    let palette = |index| Ansi::AnsiValue(index).rgb().into();
+fn paint(canvas: &mut Canvas, rect: Rect, palette: &Palette) {
     let color = match rect.paint {
         Paint::Outside(outside) | Paint::Overlay(outside) => match outside {
             Outside::Rgb(r, g, b) => [r, g, b],
-            Outside::Palette(index) => palette(index),
-            Outside::Default => Ansi::Black.rgb().into(),
+            Outside::Palette(index) => palette.indexed(index),
+            Outside::Default => palette.background(),
         },
         Paint::Stroke(stroke) => match stroke.color {
             Color::Rgb(r, g, b) => [r, g, b],
-            Color::Palette(index) => palette(index),
-            Color::Foreground => Ansi::White.rgb().into(),
+            Color::Palette(index) => palette.indexed(index),
+            Color::Foreground => palette.foreground(),
         },
     };
     for y in rect.y..rect.y + rect.h {

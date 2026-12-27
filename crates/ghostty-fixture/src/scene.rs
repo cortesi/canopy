@@ -69,7 +69,11 @@ impl Case {
         for y in 0..side {
             for x in 0..side {
                 let pixel = if self == Self::Combined {
-                    [32, 192, 96, 255]
+                    if replaced {
+                        [224, 64, 48, 255]
+                    } else {
+                        [32, 192, 96, 255]
+                    }
                 } else if replaced {
                     [208, 64, 192, 255]
                 } else if self == Self::Direct && x >= 34 {
@@ -136,6 +140,10 @@ impl Preview {
     fn change(&mut self, action: &str, ctx: &mut dyn Context) -> Result<()> {
         match (self.case, action) {
             (Case::Combined, "preview") => self.visible = Some(Rect::new(40, 9, 12, 8)),
+            (Case::Combined, "video") | (Case::Layout, "replace") => {
+                self.image.revision += 1;
+                self.image.rgba = self.case.texture(true);
+            }
             (Case::Combined, _) => self.modal.change(action, ctx)?,
             (Case::Direct, "place") => self.visible = Some(Rect::new(4, 3, 9, 10)),
             (Case::Source, "place") => {
@@ -155,10 +163,6 @@ impl Preview {
             (Case::Layout, "scroll") => {
                 self.visible = Some(Rect::new(4, 5, 8, 4));
                 self.origin = Point::new(8, 8);
-            }
-            (Case::Layout, "replace") => {
-                self.image.revision += 1;
-                self.image.rgba = self.case.texture(true);
             }
             (_, "delete") => self.visible = None,
             _ => return Err(Error::Invalid(format!("unknown preview action {action}"))),

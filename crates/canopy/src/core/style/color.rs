@@ -118,7 +118,7 @@ impl Color {
     }
 
     /// Return the equivalent ANSI index of a named or indexed color.
-    pub(crate) fn palette_index(self) -> Option<u8> {
+    pub fn palette_index(self) -> Option<u8> {
         Some(match self {
             Self::Rgb { .. } => return None,
             Self::AnsiValue(n) => n,
