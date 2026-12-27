@@ -17,6 +17,7 @@ use crate::{
     error::Result,
     geom,
     icon::{Icon, IconProvider, IconRaster, IconRequest, IconStyle},
+    layout::FrameMode,
     style::{
         AttrSet, Coverage, MotionClocks, Paint, ResolvedStyle, Style, StyleManager, StyleMap,
         effects::Effect,
@@ -177,6 +178,8 @@ pub struct Render<'a> {
     effects: &'a [Effect],
     /// The block mosaic characters that the terminal draws well.
     glyphs: Glyphs,
+    /// Frame geometry negotiated for the session.
+    frame_mode: FrameMode,
     /// Native terminal graphics capabilities for the active session.
     graphics: GraphicsCapabilities,
     /// Session-wide icon rasterization defaults.
@@ -209,6 +212,7 @@ impl<'a> Render<'a> {
             origin: Offset::between(screen_origin, clip.tl),
             effects: &[],
             glyphs: Glyphs::default(),
+            frame_mode: FrameMode::default(),
             graphics: GraphicsCapabilities::default(),
             icon_style: IconStyle::default(),
             icons_enabled: true,
@@ -227,6 +231,17 @@ impl<'a> Render<'a> {
     /// application set them.
     pub fn glyphs(&self) -> Glyphs {
         self.glyphs
+    }
+
+    /// Set the frame geometry for this session.
+    pub(crate) fn with_frame_mode(mut self, mode: FrameMode) -> Self {
+        self.frame_mode = mode;
+        self
+    }
+
+    /// How the session lays out frames and scroll tracks.
+    pub fn frame_mode(&self) -> FrameMode {
+        self.frame_mode
     }
 
     /// Set the native terminal graphics capabilities for this frame.
@@ -401,6 +416,7 @@ impl<'a> Render<'a> {
             origin: to_buffer,
             effects,
             glyphs: self.glyphs,
+            frame_mode: self.frame_mode,
             graphics: self.graphics,
             icon_style: self.icon_style,
             icons_enabled: self.icons_enabled,

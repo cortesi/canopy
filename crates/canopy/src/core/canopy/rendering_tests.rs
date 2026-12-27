@@ -8,7 +8,7 @@ use crate::{
     commands::ArgValue,
     error::{Error, Result},
     geom::{Line, Point, Rect, Size},
-    layout::Layout,
+    layout::{FrameMode, Layout, MeasureConstraints, Measurement},
     render::{Render, RenderBackend, TermBuf},
     runtime::{FrameId, FrameSnapshot},
     style::{AttrSet, Color, GradientSpec, GradientStop, Paint as StylePaint, ResolvedStyle},
@@ -39,6 +39,49 @@ fn paint(canopy: &mut Canopy, character: char) -> Result<()> {
         let root = ctx.node_id();
         ctx.update(root, |widget: &mut Paint| widget.0 = character)
     })
+}
+
+#[test]
+fn frame_mode_controls_measurement_paint_and_emission() -> Result<()> {
+    struct Mode;
+    impl Widget for Mode {
+        fn layout(&self) -> Layout {
+            Layout::column()
+        }
+
+        fn measure(&self, constraints: MeasureConstraints) -> Measurement {
+            let width = match constraints.frame_mode {
+                FrameMode::Glyphs => 1,
+                FrameMode::Gutters => 2,
+                FrameMode::Precise => 3,
+            };
+            constraints.clamp(Size::new(width, 1))
+        }
+
+        fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
+            assert_eq!(ctx.frame_mode(), render.frame_mode());
+            render.fill("", ctx.view().outer_rect_local(), 'a')
+        }
+    }
+
+    let mut canopy = CanopyBuilder::new().build()?;
+    canopy.replace_root(Mode)?;
+    canopy.set_screen_size(Size::new(3, 1))?;
+    let mut backend = TestRender::new();
+    assert_eq!(canopy.frame_mode(), FrameMode::Glyphs);
+    for (mode, width) in [
+        (FrameMode::Glyphs, 1),
+        (FrameMode::Gutters, 2),
+        (FrameMode::Precise, 3),
+    ] {
+        canopy.set_frame_mode(mode);
+        assert!(canopy.frame.emitted_buf.is_none());
+        canopy.render(&mut backend)?;
+        assert_eq!(canopy.core.nodes[canopy.root_id()].rect.w, width);
+        canopy.set_frame_mode(mode);
+        assert!(canopy.frame.emitted_buf.is_some());
+    }
+    Ok(())
 }
 
 #[test]

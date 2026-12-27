@@ -463,6 +463,9 @@ impl Canopy {
         key: Key,
     ) -> crate::error::Result<KeyRouteExplanation>;
 
+    /// How this session lays out frames and scroll tracks.
+    pub fn frame_mode(&self) -> FrameMode;
+
     /// Return the block mosaic characters that the terminal draws well.
     pub fn glyphs(&self) -> Glyphs;
 
@@ -537,6 +540,10 @@ impl Canopy {
     /// Replace parts of a cursor role's look, in this theme and every later
     /// one.
     pub fn set_cursor_look(&mut self, role: &str, patch: CursorLookPatch);
+
+    /// Select the frame geometry for this session. A new mode changes
+    /// intrinsic sizes and the meaning of previously emitted cells.
+    pub fn set_frame_mode(&mut self, mode: FrameMode);
 
     /// Set the block mosaic characters that the terminal draws well. Sizes
     /// can depend on them, so a change lays the frame out again.
@@ -3743,6 +3750,33 @@ pub mod layout {
         pub fn of(self, whole: u32) -> u32;
     }
 
+    /// How the session paints frames and accepts pointer input.
+#[derive(Clone, Copy, Debug, Default, Deserialize<'de>, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+    pub enum FrameMode {
+        /// Rules occupy text cells. This is the default for headless sessions.
+        #[default]
+        Glyphs,
+        /// Rules lie on cell edges. A track reserves a cell for pointer input.
+        Gutters,
+        /// Rules and track targets both lie on cell edges.
+        Precise,
+    }
+
+    impl<E> CommandType for FrameMode where E: crate::ScriptEnum {}
+
+    impl<E> FromArgValue for FrameMode where E: crate::ScriptEnum {}
+
+    impl JsonSchema for FrameMode {}
+
+    impl<E> ToArgValue for FrameMode where E: crate::ScriptEnum {}
+
+    impl crate::ScriptEnum for FrameMode {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = "FrameMode";
+        const VARIANTS: &'static [Variant] = _;
+    }
+
     /// Layout configuration for a node.
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
     pub struct Layout {
@@ -4096,6 +4130,8 @@ pub mod layout {
         /// whose size depends on its symbols, such as big text, reads them here,
         /// so that it measures as it renders.
         pub glyphs: Glyphs,
+        /// How the session lays out frames and scroll tracks.
+        pub frame_mode: FrameMode,
     }
 
     impl MeasureConstraints {
@@ -4705,6 +4741,9 @@ pub mod render {
         /// Fill a rectangle with a specified character. Writes out of bounds will
         /// be clipped.
         pub fn fill(&mut self, style: &str, r: Rect, c: char) -> crate::error::Result<()>;
+
+        /// How the session lays out frames and scroll tracks.
+        pub fn frame_mode(&self) -> FrameMode;
 
         /// The block mosaic characters that the terminal draws well, as the
         /// application set them.

@@ -157,6 +157,7 @@ impl Core {
                 width: Constraint::AtMost(area.w),
                 height: Constraint::AtMost(area.h),
                 glyphs: self.glyphs,
+                frame_mode: self.frame_mode,
             };
             let content =
                 LayoutPass::new(self).measure_content(node_id, layout, constraints, area.size())?;
@@ -408,6 +409,7 @@ impl<'a> LayoutPass<'a> {
                 layout.overflow_y == MeasureOverflow::Unbounded,
             ),
             glyphs: self.core.glyphs,
+            frame_mode: self.core.frame_mode,
         };
 
         let did_measure =
@@ -743,6 +745,7 @@ impl<'a> LayoutPass<'a> {
             width: Constraint::Unbounded,
             height: Constraint::Exact(available.h.saturating_sub(layout.padding.vertical())),
             glyphs: self.core.glyphs,
+            frame_mode: self.core.frame_mode,
         };
         let content = self.measure_content(child, layout, constraints, available)?;
         if content.w == 0 {

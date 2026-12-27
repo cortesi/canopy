@@ -24,7 +24,7 @@ use crate::{
     geom::{Point, Rect, Size},
     icon::{IconProvider, IconStyle},
     input::{BindingTarget, Event, ModalOptions, ModalToken, key::Key, mouse::MouseEvent},
-    layout::{Layout, LayoutOverride},
+    layout::{FrameMode, Layout, LayoutOverride},
     path::{Path, PathFilter},
     render::{Glyphs, GraphicsCapabilities},
     runtime::{NodeWakeHandle, NoticeId, NoticeLog, NoticePost, PollLifetime},
@@ -178,6 +178,12 @@ impl dyn ViewContext + '_ {
     /// sizes can depend on.
     pub fn glyphs(&self) -> Glyphs {
         self.core().glyphs
+    }
+
+    /// How the session lays out frames and scroll tracks. A widget with
+    /// custom glyphs can request a local fallback through its layout.
+    pub fn frame_mode(&self) -> FrameMode {
+        self.core().frame_mode
     }
 
     /// Return the native terminal graphics capabilities discovered at startup.

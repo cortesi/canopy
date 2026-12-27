@@ -112,9 +112,8 @@ mod tests {
     /// Measure `text` for `width`, with no bound on the height.
     fn measure(text: &MarkdownText, width: Constraint, glyphs: Glyphs) -> Size {
         let constraints = MeasureConstraints {
-            width,
-            height: Constraint::Unbounded,
             glyphs,
+            ..MeasureConstraints::new(width, Constraint::Unbounded)
         };
         match text.measure(constraints) {
             Measurement::Fixed(size) => size,

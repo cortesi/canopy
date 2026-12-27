@@ -76,6 +76,7 @@ use crate::{
     geom::{PointI32, Size},
     icon::{IconProvider, IconStyle},
     input::{Event, key::Key},
+    layout::FrameMode,
     render::{Glyphs, GraphicsCapabilities},
     style::{
         StyleMap, WidgetStyles,
@@ -401,6 +402,21 @@ impl Canopy {
     pub fn set_glyphs(&mut self, glyphs: Glyphs) {
         if self.core.glyphs != glyphs {
             self.core.glyphs = glyphs;
+            self.core.invalidate(crate::Invalidation::Layout);
+        }
+    }
+
+    /// How this session lays out frames and scroll tracks.
+    pub fn frame_mode(&self) -> FrameMode {
+        self.core.frame_mode
+    }
+
+    /// Select the frame geometry for this session. A new mode changes
+    /// intrinsic sizes and the meaning of previously emitted cells.
+    pub fn set_frame_mode(&mut self, mode: FrameMode) {
+        if self.core.frame_mode != mode {
+            self.core.frame_mode = mode;
+            self.frame.emitted_buf = None;
             self.core.invalidate(crate::Invalidation::Layout);
         }
     }

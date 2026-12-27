@@ -27,7 +27,7 @@ use crate::{
     error::{Error, NodeOperationError, NodeOperationKind, Result},
     icon::{IconProvider, IconStyle},
     input::Event,
-    layout::Layout,
+    layout::{FrameMode, Layout},
     render::{Glyphs, GraphicsCapabilities},
     style::themes::Palette,
     widget::Widget,
@@ -134,6 +134,8 @@ pub struct Core {
     pub(crate) motion_read: Cell<bool>,
     /// The block mosaic characters that the terminal draws well.
     pub(crate) glyphs: Glyphs,
+    /// How the session lays out frames and scroll tracks.
+    pub(crate) frame_mode: FrameMode,
     /// Native terminal graphics capabilities for the active session.
     pub(crate) graphics: GraphicsCapabilities,
     /// Whether the connected terminal verified a fast local Kitty upload
@@ -282,6 +284,7 @@ impl Core {
             motion_active: false,
             motion_read: Cell::new(false),
             glyphs: Glyphs::default(),
+            frame_mode: FrameMode::default(),
             graphics: GraphicsCapabilities::default(),
             kitty_local_transfer: false,
             icon_style: IconStyle::default(),

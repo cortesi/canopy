@@ -203,6 +203,7 @@ impl Canopy {
         )
         .with_effects(effect_slice)
         .with_glyphs(self.core.glyphs)
+        .with_frame_mode(self.core.frame_mode)
         .with_graphics(self.core.graphics)
         .with_icons(
             self.core.icon_style,

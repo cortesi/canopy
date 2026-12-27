@@ -14,6 +14,8 @@ pub mod error;
 pub mod event;
 /// Named, reproducible application fixtures.
 pub mod fixture;
+/// Adaptive cell and edge frame geometry.
+pub mod frame;
 /// Image icon descriptors and provider trait.
 pub mod icon;
 /// Node data and arena structures.

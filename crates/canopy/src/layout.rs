@@ -11,6 +11,7 @@ use crate::{
 pub use crate::{
     core::{
         context::{RevealAlign, ScrollDirection, ScrollOp},
+        frame::FrameMode,
         view::View,
     },
     widget::{ScrollAxis, ScrollMark},
@@ -657,6 +658,8 @@ pub struct MeasureConstraints {
     /// whose size depends on its symbols, such as big text, reads them here,
     /// so that it measures as it renders.
     pub glyphs: Glyphs,
+    /// How the session lays out frames and scroll tracks.
+    pub frame_mode: FrameMode,
 }
 
 impl MeasureConstraints {
@@ -666,6 +669,7 @@ impl MeasureConstraints {
             width,
             height,
             glyphs: Glyphs::default(),
+            frame_mode: FrameMode::default(),
         }
     }
 
