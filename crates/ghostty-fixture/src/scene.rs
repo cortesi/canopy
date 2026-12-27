@@ -62,7 +62,7 @@ impl Case {
     }
 
     /// Build all four patches once per upload, retaining the buffer on pan.
-    fn texture(self, replaced: bool) -> Arc<Vec<u8>> {
+    pub fn texture(self, replaced: bool) -> Arc<Vec<u8>> {
         let side = self.side();
         let mut bytes = Vec::new();
         let mut seed = 17_u32;
@@ -93,6 +93,24 @@ impl Case {
         }
         Arc::new(bytes)
     }
+
+    /// One uncropped texture at a caller-selected cell size.
+    pub fn placement(self, id: GraphicId, cols: u32, rows: u32) -> GraphicPlacement {
+        let side = self.side();
+        GraphicPlacement {
+            id,
+            revision: 1,
+            rgba: self.texture(false),
+            width: side,
+            height: side,
+            cols,
+            rows,
+            src_x: 0,
+            src_y: 0,
+            src_width: side,
+            src_height: side,
+        }
+    }
 }
 
 /// A mounted preview with one stable image ID throughout the session.
@@ -113,22 +131,9 @@ impl Preview {
     /// Begin with a blank screen until the first socket command.
     fn new(case: Case) -> Self {
         let (cols, rows) = case.grid();
-        let side = case.side();
         Self {
             case,
-            image: GraphicPlacement {
-                id: GraphicId::allocate(),
-                revision: 1,
-                rgba: case.texture(false),
-                width: side,
-                height: side,
-                cols,
-                rows,
-                src_x: 0,
-                src_y: 0,
-                src_width: side,
-                src_height: side,
-            },
+            image: case.placement(GraphicId::allocate(), cols, rows),
             visible: None,
             origin: Point::ZERO,
             modal: modal::Scene::default(),

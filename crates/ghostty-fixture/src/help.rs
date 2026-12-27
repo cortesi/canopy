@@ -4,20 +4,25 @@
 use canopy::{
     Canopy, CanopyBuilder, Context, ViewContext, Widget,
     error::{Error, Result},
-    geom::{Point, Rect, Size},
-    layout::{CanvasContext, Direction, Edges, Layout, LayoutOverride, ScrollOp},
+    geom::{Line, Point, Rect, Size},
+    layout::{CanvasContext, Direction, Edges, FrameMode, Layout, LayoutOverride, ScrollOp},
     render::{
-        Render,
+        GraphicId, GraphicPlacement, Render,
         cursor::{self, CursorMotion, CursorRequest},
     },
     runtime::{FrameSnapshot, WidgetSemantics},
     text,
 };
-use canopy_widgets::{Columns, Container, Dialog, FrameSpec, Track};
+use canopy_widgets::{CaptionPlacement, Columns, Container, Dialog, FrameSpec, Track};
+
+use crate::scene::Case;
 
 /// Paint the two unmarked panes under the row. Each inherits its own
 /// background at the shared seam. The middle pane has an explicit fill.
-struct Stage;
+struct Stage {
+    /// Only the inline case carries text and a live preview below the tab.
+    preview: Option<GraphicId>,
+}
 
 impl Widget for Stage {
     fn layout(&self) -> Layout {
@@ -45,7 +50,12 @@ impl Widget for Stage {
                     .view_of(pane)
                     .and_then(|view| view.outer.intersect_rect(screen))
                 {
-                    render.fill(path, layout.pane(body).outer, ' ')?;
+                    let outer = layout.pane(body).outer;
+                    render.fill(path, outer, ' ')?;
+                    if pane == *west && self.preview.is_some() {
+                        // Four columns before the shared rule.
+                        render.text(path, Line::new(outer.right().saturating_sub(5), 5, 2), "AB")?;
+                    }
                 }
             }
         }
@@ -53,8 +63,11 @@ impl Widget for Stage {
     }
 }
 
-/// An empty, scrollable middle pane. Only its thumb moves.
-struct Middle;
+/// The preview sits in viewport coordinates. Only the thumb moves on scroll.
+struct Middle {
+    /// Keep the Kitty placement, including its ID, between video frames.
+    image: Option<GraphicPlacement>,
+}
 
 impl Widget for Middle {
     fn layout(&self) -> Layout {
@@ -67,6 +80,13 @@ impl Widget for Middle {
 
     fn canvas(&self, view: Size, _ctx: &CanvasContext) -> Size {
         Size::new(view.w, 120)
+    }
+
+    fn render(&mut self, render: &mut Render, _ctx: &dyn ViewContext) -> Result<()> {
+        if let Some(image) = &self.image {
+            render.put_image("marked", Rect::new(1, 3, 6, 4), Point::ZERO, image.clone())?;
+        }
+        Ok(())
     }
 }
 
@@ -91,29 +111,31 @@ impl Widget for Blank {
 }
 
 /// Use literal colors so palette and text rasterization cannot affect a join.
-pub fn app() -> Result<Canopy> {
+pub fn app(inline: bool) -> Result<Canopy> {
     let mut app = CanopyBuilder::new().build()?;
+    let title = if inline { canopy::rgb!("613c76") } else { canopy::rgb!("482854") };
     app.style_mut()
         .rules()
         .bg("", canopy::rgb!("282c34"))
         .bg("west", canopy::rgb!("314658"))
+        .fg("west", canopy::rgb!("ffffff"))
         .bg("marked", canopy::rgb!("465578"))
         .bg("east", canopy::rgb!("284860"))
         .fg("rule", canopy::rgb!("aab8c8"))
         .fg("active", canopy::rgb!("78baff"))
         .fg("columns/thumb", canopy::rgb!("e5c07b"))
         .bg("dialog/background", canopy::rgb!("482854"))
-        .bg("dialog/frame/title", canopy::rgb!("482854"))
+        .bg("dialog/frame/title", title)
         .fg("dialog/frame/title", canopy::rgb!("ffffff"))
         .fg("dialog/rule", canopy::rgb!("aab8c8"))
         .bg("cover", canopy::rgb!("482854"))
         .apply();
-    app.replace_root(Stage)?;
+    app.replace_root(Stage { preview: inline.then(GraphicId::allocate) })?;
     Ok(app)
 }
 
 /// Leave two rows clear for the cursor and relay stamp.
-fn panes(ctx: &mut dyn Context) -> Result<()> {
+fn panes(ctx: &mut dyn Context, preview: Option<GraphicId>) -> Result<()> {
     let root = ctx.node_id();
     let mut normal = FrameSpec::outline("rule");
     normal.vertical = Track::RuleAndThumb;
@@ -123,7 +145,8 @@ fn panes(ctx: &mut dyn Context) -> Result<()> {
     let row = ctx.add_child(root, Columns::new().with_frames(normal, marked)?)?;
     ctx.set_layout_override(row, LayoutOverride::fill().max_width(80).max_height(22))?;
     ctx.add_child(row, Container::column())?;
-    let middle = ctx.add_child(row, Middle)?;
+    let image = preview.map(|id| Case::Combined.placement(id, 6, 4));
+    let middle = ctx.add_child(row, Middle { image })?;
     ctx.add_child(row, Container::column())?;
     ctx.set_focus(middle)?;
     Ok(())
@@ -139,16 +162,21 @@ fn place(area: Rect) -> LayoutOverride {
 
 /// Apply one deterministic edit. Retain focus on the middle pane while its
 /// owned popup is present so both stems retain their focused color.
-pub fn update(app: &mut Canopy, action: &str) -> Result<()> {
-    if action == "idle" {
-        return Ok(());
+pub fn update(app: &mut Canopy, action: &str) -> Result<Option<u32>> {
+    let preview = app.with_root_view(|ctx| ctx.with_widget(ctx.node_id(), |stage: &Stage| Ok(stage.preview)))?;
+    let inline = preview.is_some();
+    if inline && !app.graphics().kitty_placeholders {
+        return Err(Error::Invalid("inline Help requires Kitty placeholders".into()));
     }
-    let before = app.snapshot();
+    if action == "idle" {
+        return Ok(preview.map(GraphicId::get));
+    }
+    let before = app.snapshot().as_deref().map(geometry);
     app.with_root_context(|ctx| {
         let root = ctx.node_id();
         let children = ctx.children_of(root);
         if action == "base" && children.is_empty() {
-            return panes(ctx);
+            return panes(ctx, preview);
         }
         let &row = children
             .first()
@@ -162,11 +190,19 @@ pub fn update(app: &mut Canopy, action: &str) -> Result<()> {
             .ok_or_else(|| Error::Invalid("missing viewport".into()))?
             .outer
             .w;
-        let area = Rect::new(width.saturating_sub(40) / 2, 5, 40, 13);
+        let left = || before.as_ref().and_then(|layout| layout.dividers.first().copied())
+            .ok_or_else(|| Error::Invalid("missing left stem".into()));
+        // Anchor the trailing pad one column before the divider. Moving by
+        // one cell then tests a pad, an internal space and finally a letter.
+        let x = if inline { left()?.saturating_sub(8) } else { width.saturating_sub(40) / 2 };
+        let area = Rect::new(x, 5, 40, 13);
         match (action, children.as_slice()) {
             ("help", [_]) => {
                 let mut spec = FrameSpec::outline("rule");
                 spec.fill = Some("background".into());
+                if !inline && ctx.frame_mode() != FrameMode::Glyphs {
+                    spec.caption_placement = CaptionPlacement::Separate;
+                }
                 let (dialog, _) = Dialog::new()
                     .with_title("Help")
                     .with_margin(Edges::all(0))
@@ -181,17 +217,8 @@ pub fn update(app: &mut Canopy, action: &str) -> Result<()> {
                 ctx.scroll_node(middle, ScrollOp::To(Point::new(0, 18)))?;
             }
             ("blank", [_, _]) => {
-                let joins = geometry(
-                    before
-                        .as_deref()
-                        .ok_or_else(|| Error::Invalid("missing open dialog".into()))?,
-                );
-                let x = *joins
-                    .dividers
-                    .first()
-                    .ok_or_else(|| Error::Invalid("missing left stem".into()))?;
-                let y = joins
-                    .help
+                let x = left()?;
+                let y = before.as_ref().and_then(|layout| layout.help)
                     .ok_or_else(|| Error::Invalid("missing Help".into()))?[1];
                 let cover = ctx.add_child(root, Blank)?;
                 ctx.with_widget_mut(middle, |_: &mut Middle, ctx| ctx.own_overlay(cover))?;
@@ -202,11 +229,27 @@ pub fn update(app: &mut Canopy, action: &str) -> Result<()> {
                 ctx.scroll_node(middle, ScrollOp::To(Point::ZERO))?;
                 ctx.set_layout_override(*dialog, place(area.translate(1, 0)))?;
             }
+            ("expand", [_, dialog]) if inline => Dialog::set_title(ctx, *dialog, "Help words")?,
+            ("slide", [_, dialog]) if inline => {
+                ctx.set_layout_override(*dialog, place(area.translate(2, 0)))?;
+            }
+            ("video" | "shrink", [_, dialog]) if inline => {
+                ctx.with_widget_mut(middle, |pane: &mut Middle, _| {
+                    let image = pane.image.as_mut().ok_or_else(|| Error::Invalid("missing preview".into()))?;
+                    image.revision += 1;
+                    image.rgba = Case::Combined.texture(action == "video");
+                    Ok(())
+                })?;
+                if action == "shrink" {
+                    Dialog::set_title(ctx, *dialog, "Hi")?;
+                }
+            }
             ("dismiss", [_, dialog]) => ctx.remove_subtree(*dialog)?,
             _ => return Err(Error::Invalid(format!("invalid Help action {action}"))),
         }
         Ok(())
-    })
+    })?;
+    Ok(preview.map(GraphicId::get))
 }
 
 /// Screen-space measurements, independent of the captured rules.
@@ -286,14 +329,90 @@ pub fn geometry(frame: &FrameSnapshot) -> Geometry {
 
 #[cfg(test)]
 mod tests {
-    use canopy::{input::mouse::FrameFeatures, layout::FrameMode, runtime::TurnInput};
+    use canopy::{input::mouse::FrameFeatures, render::{GraphicsCapabilities, PLACEHOLDER_CHAR}, runtime::TurnInput};
 
     use super::*;
 
     #[test]
+    fn inline_help_crosses_text_a_divider_and_a_live_picture() -> Result<()> {
+        for mode in [FrameMode::Glyphs, FrameMode::Precise] {
+            let mut app = app(true)?;
+            app.set_frame_mode(mode);
+            app.set_frame_features(FrameFeatures {
+                color: true,
+                pitch: Some((17, 37)),
+            });
+            app.set_graphics(GraphicsCapabilities {
+                kitty_placeholders: true,
+                cell_pixels: Some((17, 37)),
+            });
+            app.set_screen_size(Size::new(80, 24))?;
+            app.turn(TurnInput::Prepare)?;
+            let id = update(&mut app, "base")?.expect("live picture");
+            app.turn(TurnInput::Prepare)?;
+            let base = app.snapshot().expect("base");
+            let left = geometry(&base).dividers[0];
+            assert_eq!(base.buffer.get(Point::new(left - 4, 5)).unwrap().ch, 'A');
+            assert_eq!(base.buffer.get(Point::new(left - 3, 5)).unwrap().ch, 'B');
+            let mut prior = base.clone();
+            for action in [
+                "help", "thumb", "blank", "move", "expand", "video", "slide", "shrink", "dismiss", "idle",
+            ] {
+                assert_eq!(update(&mut app, action)?, Some(id));
+                app.turn(TurnInput::Prepare)?;
+                let frame = app.snapshot().expect("after action");
+                let buf = &frame.buffer;
+                assert_eq!(frame.frame_id.0, prior.frame_id.0 + u64::from(action != "idle"));
+                let image = &buf.graphics()[0];
+                assert_eq!((image.id.get(), image.cols, image.rows), (id, 6, 4));
+                assert_eq!(image.rgba, Case::Combined.texture(matches!(action, "video" | "slide")));
+                for x in left + 2..left + 8 {
+                    assert_eq!(buf.get(Point::new(x, 4)).unwrap().ch, PLACEHOLDER_CHAR, "{mode:?} {action}");
+                }
+                if action == "video" {
+                    assert_eq!(buf.cells(), prior.buffer.cells());
+                    assert_eq!(buf.borders(), prior.buffer.borders());
+                }
+                prior = frame.clone();
+                if matches!(action, "dismiss" | "idle") {
+                    assert_eq!(buf.capture(), base.buffer.capture());
+                    continue;
+                }
+                let layout = geometry(&frame);
+                let (x, title) = match action {
+                    "move" => (left - 7, "Help"),
+                    "expand" | "video" => (left - 7, "Help words"),
+                    "slide" => (left - 6, "Help words"),
+                    "shrink" => (left - 6, "Hi"),
+                    _ => (left - 8, "Help"),
+                };
+                let len = text::width(title);
+                assert_eq!(layout.caption, Some([x + 3, 5, len, 1]), "{mode:?} {action}");
+                assert_eq!(layout.tab, Some([x + 2, 5, len + 2, 1]));
+                for (i, ch) in format!(" {title} ").chars().enumerate() {
+                    let cell = buf.get(Point::new(x + 2 + i as u32, 5)).unwrap();
+                    assert_eq!(cell.ch, ch, "{mode:?} {action}");
+                    assert_eq!(cell.style.bg, canopy::rgb!("613c76"));
+                }
+                if mode == FrameMode::Precise {
+                    let rules = buf.borders();
+                    let joined = rules.iter().find(|r| r.x == left && r.y == 5);
+                    if matches!(action, "move" | "expand" | "video" | "slide") {
+                        assert!(joined.is_none());
+                    } else {
+                        let t = joined.expect("left T").junction();
+                        assert_eq!((t.arms, t.y), (1792, 128));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn the_four_joins_follow_the_thumb_and_restore_the_base() -> Result<()> {
         for (width, height) in [(80, 24), (79, 24), (82, 29)] {
-            let mut app = app()?;
+            let mut app = app(false)?;
             app.set_frame_mode(FrameMode::Precise);
             app.set_frame_features(FrameFeatures {
                 color: true,

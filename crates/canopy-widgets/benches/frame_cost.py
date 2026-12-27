@@ -9,6 +9,9 @@ root, save a build on each revision in the same checkout, then compare.
     python3 crates/canopy-widgets/benches/frame_cost.py run tmp/base tmp/candidate
     python3 crates/canopy-widgets/benches/frame_cost.py storage tmp/candidate
 
+Compare help_separate across revisions. The help_inline results appear
+only for builds that also exercise the default inline title.
+
 Storage peaks are sampled after the first paint and each of 66 updates,
 including the six warmups. This separate pass includes the receiver.
 Run with one directory for a baseline alone. The test profile is unoptimized.

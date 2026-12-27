@@ -133,9 +133,10 @@ impl Window {
             ("Details", "box/detail")
         };
         spec.fill = Some(style.into());
+        spec.caption_placement = s.placement();
         spec.header = Some(Band {
             start: Some(Caption {
-                style: style.into(),
+                style: super::TABS[s.tab].1.unwrap_or(style).into(),
                 text: title.into(),
                 truncate: Truncate::End,
             }),
@@ -175,6 +176,7 @@ impl Widget for Body {
                     " 2 Details · x close · i magnify",
                     " g gap · w width · p padding",
                     " r radius · s pattern (square only)",
+                    " c title row · k title colors",
                     " f pane fill · m mode · b gallery",
                     &dims,
                 ][..],

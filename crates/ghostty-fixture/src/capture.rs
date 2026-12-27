@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn reading_the_acknowledged_layout_does_not_prepare_another_frame() -> Result<()> {
-        let mut app = help::app()?;
+        let mut app = help::app(false)?;
         app.set_frame_mode(FrameMode::Precise);
         app.set_frame_features(FrameFeatures {
             color: true,

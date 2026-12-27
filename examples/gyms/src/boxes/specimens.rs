@@ -14,7 +14,7 @@ use canopy::{
 };
 use canopy_widgets::Frame;
 
-use super::{BoxGym, GAPS, PATTERNS, RADII, Settings, WIDTHS, Window};
+use super::{BoxGym, GAPS, PATTERNS, RADII, Settings, TABS, WIDTHS, Window};
 
 /// Backgrounds on either side of a seam.
 pub(super) const GROUND: [&str; 3] = ["box/left", "box/middle", "box/right"];
@@ -228,7 +228,7 @@ impl Widget for Specimen {
 
 /// Button text and action name, both keyboard and pointer targets.
 const BUTTONS: [(&str, &str); 8] = [
-    (" b Switch ", "lab"),
+    (" b Gallery ", "lab"),
     (" 1 Help ", "toggle"),
     (" 2 Nest ", "nested"),
     (" t Thumb ", "scroll"),
@@ -254,6 +254,24 @@ impl Toolbar {
         self.window = depth
             .checked_sub(1)
             .map(|i| (windows[i].requested, windows[i].frame));
+    }
+
+    /// Derive click targets and displayed values from the same labels.
+    fn controls(&self) -> [(&'static str, String); 8] {
+        let s = self.settings;
+        [
+            ("gap", format!(" g gap {} ", GAPS[s.gap])),
+            ("padding", format!(" p pad {} ", s.padding)),
+            ("radius", format!(" r rad {} ", RADII[s.radius])),
+            ("width", format!(" w {} ", WIDTHS[s.width])),
+            (
+                "fill",
+                format!(" f {} ", if s.unfilled { "clear" } else { "fill" }),
+            ),
+            ("pattern", format!(" s {} ", PATTERNS[s.pattern].0)),
+            ("caption", format!(" c {:?} ", s.placement())),
+            ("tab", format!(" k {} ", TABS[s.tab].0)),
+        ]
     }
 }
 
@@ -281,35 +299,38 @@ impl Widget for Toolbar {
         r.spans_over(
             Line::new(0, 0, view.w),
             "",
-            BUTTONS.iter().enumerate().map(|(i, (label, _))| {
-                Span::new(
-                    if i % 2 == 0 {
-                        "box/active"
-                    } else {
-                        "box/label"
-                    },
-                    *label,
-                )
-            }),
+            BUTTONS
+                .iter()
+                .enumerate()
+                .map(|(i, (label, _))| {
+                    Span::new(
+                        if i % 2 == 0 {
+                            "box/active"
+                        } else {
+                            "box/label"
+                        },
+                        *label,
+                    )
+                })
+                .chain(std::iter::once(Span::new(
+                    "box/active",
+                    format!(" {:?}", session.mode),
+                ))),
         )?;
         let s = self.settings;
-        let summary = format!(
-            " {:?}  g gap {}  p pad {}  r radius {}  w width {}  f fill {}  s {}",
-            session.mode,
-            GAPS[s.gap],
-            s.padding,
-            RADII[s.radius],
-            WIDTHS[s.width],
-            if s.unfilled { "off" } else { "on" },
-            PATTERNS[s.pattern].0
-        );
-        r.text("box/label", Line::new(0, 1, view.w), &summary)?;
+        r.spans_over(
+            Line::new(0, 1, view.w),
+            "",
+            self.controls()
+                .into_iter()
+                .map(|(_, label)| Span::new("box/label", label)),
+        )?;
         let status = if let Some((want, id)) = self.window
             && let Some(fit) = c.view_of(id)
         {
             let actual = fit.outer;
             format!(
-                " Requested {},{} {}×{}   fitted {},{} {}×{}   body {}×{}",
+                " Requested {},{} {}×{}  fitted {},{} {}×{}  {:?} → {:?}  body {} rows",
                 want.tl.x,
                 want.tl.y,
                 want.w,
@@ -318,7 +339,9 @@ impl Widget for Toolbar {
                 actual.tl.y,
                 actual.w,
                 actual.h,
-                fit.content.w,
+                s.placement(),
+                fit.frame
+                    .map_or(s.placement(), |layout| layout.caption_placement),
                 fit.content.h
             )
         } else {
@@ -341,18 +364,21 @@ impl Widget for Toolbar {
             && let Some(parent) = c.parent_of(c.node_id())
         {
             let mut right = 0;
-            let action = if self.settings.lab {
-                BUTTONS.iter().find_map(|(label, action)| {
+            let call = if !self.settings.lab {
+                Some(BoxGym::call_action("lab".to_owned()))
+            } else if p.y == 1 {
+                self.controls().into_iter().find_map(|(setting, label)| {
                     right += label.len() as u32;
-                    (p.y == 0 && p.x < right).then_some(*action)
+                    (p.x < right).then(|| BoxGym::call_adjust(setting.to_owned()))
                 })
             } else {
-                Some("lab")
+                BUTTONS.iter().find_map(|(label, action)| {
+                    right += label.len() as u32;
+                    (p.y == 0 && p.x < right).then(|| BoxGym::call_action((*action).to_owned()))
+                })
             };
-            if let Some(action) = action {
-                let call = BoxGym::call_action(action.to_owned())
-                    .with_target(CommandTarget::Exact(parent));
-                c.post(&call)?;
+            if let Some(call) = call {
+                c.post(&call.with_target(CommandTarget::Exact(parent)))?;
                 return Ok(EventOutcome::Handle);
             }
         }

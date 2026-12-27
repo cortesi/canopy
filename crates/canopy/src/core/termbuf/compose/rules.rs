@@ -401,15 +401,15 @@ impl<'a> Rule<'a> {
             index.checked_sub(width),
             (index + width < buf.cells.len()).then_some(index + width),
         ];
-        self.arms
-            .iter()
+        Direction::ALL
+            .into_iter()
             .zip(next)
-            .enumerate()
-            .any(|(direction, (arm, neighbor))| {
-                arm.is_some()
+            .any(|(direction, neighbor)| {
+                self.arms[direction.index()].is_some()
                     && neighbor.is_some_and(|i| {
                         foreground(buf, scene, i)
-                            || direction >= 2 && scene.cells.get(&i).is_some_and(|p| p.title)
+                            || matches!(direction, Direction::Up | Direction::Down)
+                                && scene.title_at(i)
                     })
             })
     }

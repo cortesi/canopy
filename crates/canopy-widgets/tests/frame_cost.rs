@@ -18,7 +18,9 @@ mod tests {
         style::Color,
         testing::{ManualClock, backend::TerminalOutput, harness::Harness},
     };
-    use canopy_widgets::{BoxGlyphs, Columns, Container, Dialog, Frame, ImageView, Text};
+    use canopy_widgets::{
+        BoxGlyphs, CaptionPlacement, Columns, Container, Dialog, Frame, ImageView, Text,
+    };
     use image::{Rgba, RgbaImage};
     use itty_core::{Session, StreamInputReceiver, error::Result as PeerResult, palette::builtin};
     use rustix::time::{ClockId, clock_gettime};
@@ -234,6 +236,19 @@ mod tests {
 
     #[test]
     fn help_separate() -> Trial {
+        move_help(
+            Dialog::new().with_caption_placement(CaptionPlacement::Separate),
+            CaptionPlacement::Separate,
+        )
+    }
+
+    #[test]
+    fn help_inline() -> Trial {
+        move_help(Dialog::new(), CaptionPlacement::Inline)
+    }
+
+    /// Measure the default title and the separate header over the same panes.
+    fn move_help(dialog: Dialog, placement: CaptionPlacement) -> Trial {
         let mut h = scene(80, 24)?;
         let (row, _) = panes(&mut h)?;
         let margin = |step: u32| Edges::new(1, step % 2, 1, 1 - step % 2);
@@ -241,10 +256,11 @@ mod tests {
             let root = ctx.node_id();
             let text =
                 "Keyboard shortcuts and help\nTab    Next pane\nEsc    Close\nF1     Toggle help";
-            let (dialog, body) = Dialog::new()
-                .with_title("Help")
-                .with_margin(margin(0))
-                .add(ctx, root, Text::new(text).with_focusable(true))?;
+            let (dialog, body) = dialog.with_title("Help").with_margin(margin(0)).add(
+                ctx,
+                root,
+                Text::new(text).with_focusable(true),
+            )?;
             let frame = Dialog::frame(ctx, dialog)?;
             ctx.set_layout_override(
                 frame,
@@ -266,7 +282,10 @@ mod tests {
             |h, step, _| {
                 let view = h.canopy.with_root_view(|ctx| ctx.view_of(frame).unwrap());
                 let layout = view.frame.unwrap();
-                assert_eq!(layout.header.tl.y, layout.outer.tl.y + 1);
+                let offset = u32::from(placement == CaptionPlacement::Separate);
+                assert_eq!(layout.caption_placement, placement);
+                assert!(!layout.header.is_empty());
+                assert_eq!(layout.header.tl.y, layout.outer.tl.y + offset);
                 let mut bounds = view.outer;
                 assert_eq!(bounds.w, 32);
                 // Odd turns moved left one column. Nothing else may move or

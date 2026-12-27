@@ -126,10 +126,8 @@ pub fn run() -> Result<()> {
     let socket = UnixStream::connect(env::var("PARITY_SOCKET")?)?;
     let mut input = BufReader::new(socket);
     let (mut app, paint): (_, Paint) = match env::var("PARITY_CASE")?.as_str() {
-        "borders-help" => (help::app()?, |app, action| {
-            help::update(app, action)?;
-            Ok(None)
-        }),
+        "borders-help" => (help::app(false)?, help::update),
+        "borders-inline" => (help::app(true)?, help::update),
         "borders-columns" => (columns::app()?, |app, action| {
             columns::update(app, action)?;
             Ok(None)

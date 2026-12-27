@@ -25,3 +25,14 @@ for _, mode in { "glyphs", "gutters", "precise" } do
     canopy.assert(canopy.focused() == middle, "the same pane retains focus")
     canopy.assert(canopy.screen_text() == before, "all covered cells reappear")
 end
+
+-- The fixture keeps a separate header. The interactive lab starts inline.
+canopy.run(command.box_gym.adjust("reset"), gym)
+action("toggle")
+canopy.assert(canopy.shows("body 11 rows"), "inline Help gains a row")
+canopy.run(command.box_gym.adjust("caption"), gym)
+canopy.prepare()
+canopy.assert(canopy.shows("body 10 rows"), "the separate title reserves its own row")
+canopy.run(command.box_gym.adjust("tab"), gym)
+canopy.prepare()
+canopy.assert(canopy.shows("k Amber"), "a second style is active")

@@ -5,11 +5,11 @@ use canopy::{
     error::{Error, Result},
     geom::{Line, Rect, Size},
     input::{ModalOptions, ModalToken},
-    layout::{CanvasContext, Direction, Edges, Layout, LayoutOverride, ScrollOp},
+    layout::{CanvasContext, Direction, Edges, FrameMode, Layout, LayoutOverride, ScrollOp},
     render::Render,
     style::Color,
 };
-use canopy_widgets::{Dialog, FrameSpec};
+use canopy_widgets::{CaptionPlacement, Dialog, FrameSpec};
 
 /// Make the paint independent of any installed theme or user configuration.
 pub fn styles(app: &mut Canopy) {
@@ -106,6 +106,10 @@ impl Scene {
     /// Use the normal dialog and modal lifetime, including focus admission.
     fn show(&mut self, ctx: &mut dyn Context) -> Result<()> {
         let mut normal = FrameSpec::framed();
+        // Preserve the reference measurements in both terminal modes.
+        if ctx.frame_mode() != FrameMode::Glyphs {
+            normal.caption_placement = CaptionPlacement::Separate;
+        }
         normal.padding = Edges::new(1, 2, 1, 2);
         let mut focused = normal.clone();
         focused.set_outline("frame/focused", 24)?;
@@ -159,7 +163,6 @@ mod tests {
 
     use canopy::{
         geom::Point,
-        layout::FrameMode,
         render::{GraphicsCapabilities, PLACEHOLDER_CHAR},
         testing::harness::Harness,
     };

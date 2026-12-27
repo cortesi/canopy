@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeMap, mem, ops::Range};
 
-use itty_protocol::{Junction, Style};
+use itty_protocol::{Arms, Direction, Junction, Style};
 
 use super::{MotionStyle, TermBuf};
 use crate::{
@@ -165,6 +165,15 @@ struct Pending {
     title: bool,
 }
 
+/// Only these glyph-mode writes affect perpendicular title clearance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Glyph {
+    /// A declared rule with an upward or downward arm.
+    Stem(Arms),
+    /// Part of the fitted title, including its clear spaces.
+    Tab,
+}
+
 /// Temporary storage scales with the declared perimeter.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Scene {
@@ -174,6 +183,8 @@ pub(super) struct Scene {
     frames: Vec<Frame>,
     /// Only visible supporting cells.
     cells: BTreeMap<usize, Pending>,
+    /// Vertical glyphs and tabs outside the native perimeter.
+    glyphs: BTreeMap<usize, Glyph>,
 }
 
 impl Scene {
@@ -187,8 +198,28 @@ impl Scene {
         !self.cells.is_empty() && self.cells.range(range).next().is_some()
     }
 
+    /// Forget overwritten roles even when the replacement looks identical.
+    fn clear_glyphs(&mut self, range: Range<usize>) {
+        if !self.glyphs.is_empty() {
+            if range.len() == 1 {
+                self.glyphs.remove(&range.start);
+            } else {
+                self.glyphs.extract_if(range, |_, _| true).for_each(drop);
+            }
+        }
+    }
+
+    /// A visible tab can belong to a native frame or its glyph fallback.
+    fn title_at(&self, index: usize) -> bool {
+        match self.cells.get(&index) {
+            Some(pending) => pending.title,
+            None => self.glyphs.get(&index) == Some(&Glyph::Tab),
+        }
+    }
+
     /// Record actual writes, including empty fills.
     pub(super) fn cover(&mut self, range: Range<usize>) {
+        self.clear_glyphs(range.clone());
         if !self.cells.is_empty() {
             for (_, pending) in self.cells.range_mut(range) {
                 pending.writer = Some(self.painter);
@@ -200,6 +231,7 @@ impl Scene {
     /// An erased continuation loses its old letter, but the writer only
     /// owns the columns that it explicitly wrote.
     pub(super) fn invalidate(&mut self, range: Range<usize>) {
+        self.clear_glyphs(range.clone());
         if !self.cells.is_empty() {
             for (_, pending) in self.cells.range_mut(range) {
                 pending.invalidated = true;
@@ -254,6 +286,22 @@ impl TermBuf {
         }
     }
 
+    /// Remember only vertical glyphs for composition. The optional trace
+    /// separately records all glyph roles within its requested region.
+    pub(crate) fn frame_glyphs(&mut self, rect: Rect, arms: Arms, role: EdgeRole) {
+        self.observe_glyphs(rect, arms, role);
+        if (arms.contains(Direction::Up) || arms.contains(Direction::Down))
+            && let Some(area) = self.rect().intersect(rect)
+        {
+            for y in area.tl.y..area.bottom() {
+                let start = y as usize * self.size.w as usize + area.tl.x as usize;
+                for i in start..start + area.w as usize {
+                    self.scene.glyphs.insert(i, Glyph::Stem(arms));
+                }
+            }
+        }
+    }
+
     /// Protect the complete fitted span from perpendicular stems. The
     /// ordinary text write already took ownership of the supporting cells.
     pub(crate) fn title_span(&mut self, area: Rect) {
@@ -263,8 +311,12 @@ impl TermBuf {
         let Some(start) = self.idx(area.tl) else {
             return;
         };
-        for (_, pending) in self.scene.cells.range_mut(start..start + area.w as usize) {
-            pending.title = true;
+        for i in start..start + area.w as usize {
+            if let Some(pending) = self.scene.cells.get_mut(&i) {
+                pending.title = true;
+            } else {
+                self.scene.glyphs.insert(i, Glyph::Tab);
+            }
         }
     }
 
@@ -451,6 +503,26 @@ impl TermBuf {
         });
     }
 
+    /// Leave one blank cell at a perpendicular glyph end, preserving its
+    /// own background. Wait until all overlays have had a chance to cover
+    /// the tab or replace the divider with ordinary content.
+    fn clear_title_stems(&mut self, scene: &Scene) {
+        let width = self.size.w as usize;
+        for (&i, glyph) in &scene.glyphs {
+            let Glyph::Stem(arms) = glyph else { continue };
+            if scene.cells.get(&i).is_some_and(|p| p.writer.is_none()) {
+                continue;
+            }
+            if (arms.contains(Direction::Up) && i >= width && scene.title_at(i - width))
+                || (arms.contains(Direction::Down) && scene.title_at(i + width))
+            {
+                let ground = Ground::sample(self, i);
+                ground.blank(self, i, ground.color);
+                self.cover(i..i + 1);
+            }
+        }
+    }
+
     /// Resolve every visible cell before retaining any backdrop text.
     pub(crate) fn compose_borders(
         &mut self,
@@ -458,6 +530,7 @@ impl TermBuf {
         ancestor: impl Fn(NodeId, NodeId) -> bool,
     ) {
         let scene = mem::take(&mut self.scene);
+        self.clear_title_stems(&scene);
         rules::compose(self, &scene, features, ancestor);
     }
 

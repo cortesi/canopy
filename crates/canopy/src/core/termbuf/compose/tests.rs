@@ -1650,6 +1650,78 @@ fn inline_title_stops_the_stem_at_every_letter_and_space_without_shortening_the_
 }
 
 #[test]
+fn inline_title_clears_one_glyph_above_each_tab_column_and_restores_it_on_shrink() -> Result<()> {
+    use crate::render::Arms;
+
+    let draw = |x, title: &str| -> Result<TermBuf> {
+        let mut buf = paint(|r| {
+            let divider = Rect::new(x, 0, 1, 5);
+            r.fill("under", divider, '│')?;
+            r.frame_glyphs(divider, Arms::UP_DOWN, EdgeRole::Frame);
+            let outer = Rect::new(0, 2, 9, 3);
+            r.fill("panel", outer, ' ')?;
+            let bar = Rect::new(0, 2, 9, 1);
+            r.fill("line", bar, '─')?;
+            r.frame_glyphs(bar, Arms::LEFT_RIGHT, EdgeRole::Frame);
+            r.frame_title(
+                "focus",
+                Line::new(1, 2, title.len() as u32),
+                title,
+                outer,
+                Some("panel"),
+            )
+        })?;
+        assert!(buf.observations().is_none());
+        buf.compose_borders(FrameFeatures::default(), |_, _| false);
+        Ok(buf)
+    };
+    let title = " A  B ";
+    for (i, ch) in title.chars().enumerate() {
+        let x = i + 1;
+        let buf = draw(x as u32, title)?;
+        assert_eq!(buf.cells[x].ch, '│');
+        assert_eq!(buf.cells[9 + x].ch, ' ', "stem at {x}");
+        assert_eq!(buf.cells[9 + x].style.bg, Color::Green);
+        assert_eq!(buf.cells[18 + x].ch, ch);
+        assert_eq!((buf.cells[18].ch, buf.cells[25].ch), ('─', '─'));
+    }
+    let short = draw(5, " A ")?;
+    assert_eq!((short.cells[14].ch, short.cells[23].ch), ('│', '─'));
+    Ok(())
+}
+
+#[test]
+fn inline_title_clears_only_visible_glyph_arms_and_updates_the_audit() -> Result<()> {
+    use crate::{render::Arms, runtime::FrameContent};
+
+    let mut buf = paint(|_| Ok(()))?;
+    buf.observe_frames(None, true);
+    paint_on(&mut buf, |r| {
+        let ends = Rect::new(1, 1, 6, 1);
+        r.fill("under", ends, '│')?;
+        r.frame_glyphs(ends, Arms::UP_DOWN, EdgeRole::Frame);
+        let tab = Line::new(1, 2, 6);
+        r.frame_title("focus", tab, " A  B ", tab.rect(), None)?;
+        // Same characters, but a later writer owns both cells as content.
+        r.fill("under", Rect::new(2, 1, 1, 1), '│')?;
+        r.fill("panel", Rect::new(3, 2, 1, 1), ' ')?;
+        let away = Rect::new(4, 1, 1, 1);
+        r.fill("under", away, '┘')?;
+        r.frame_glyphs(away, Arms::LEFT_UP, EdgeRole::Frame);
+        Ok(())
+    })?;
+    buf.compose_borders(FrameFeatures::default(), |_, _| false);
+    let content = |x| buf.frame_content(Point::new(x, 1));
+    assert_eq!(content(1), Some(FrameContent::Blank));
+    assert_eq!(content(2), Some(FrameContent::Text));
+    assert_eq!(content(3), Some(FrameContent::Glyph));
+    assert_eq!(content(4), Some(FrameContent::Glyph));
+    assert_eq!(content(5), Some(FrameContent::Blank));
+    assert_eq!(content(6), Some(FrameContent::Blank));
+    Ok(())
+}
+
+#[test]
 fn inline_title_shrink_restores_the_full_tee_and_a_later_blank_replaces_the_tab() -> Result<()> {
     let short = inline_modal(6, " A ", false)?;
     let tee = short.borders[&36];

@@ -7,10 +7,11 @@ use itty_protocol::Arms;
 
 use super::Render;
 use crate::{
-    NodeId, layout::FrameMode,
+    NodeId,
     core::{termbuf::MotionStyle, text},
     error::Result,
     geom::{Line, Point, Rect},
+    layout::FrameMode,
     style::{AttrSet, Color, Paint, ResolvedStyle},
 };
 
@@ -143,11 +144,9 @@ impl Render<'_> {
     /// Identify a painted glyph strip with its directions. This keeps box
     /// drawing separate from ordinary text.
     pub fn frame_glyphs(&mut self, rect: Rect, arms: Arms, role: EdgeRole) {
-        if self.buf.observations().is_some()
-            && let Some(visible) = rect.intersect(self.clip)
-        {
+        if let Some(visible) = rect.intersect(self.clip) {
             self.buf
-                .observe_glyphs(visible.translate(self.origin.x, self.origin.y), arms, role);
+                .frame_glyphs(visible.translate(self.origin.x, self.origin.y), arms, role);
         }
     }
 

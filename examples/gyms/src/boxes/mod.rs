@@ -19,8 +19,8 @@ use canopy::{
     style::{Animation, Color, StyleRules, themes::Palette},
 };
 use canopy_widgets::{
-    BoxGlyphs, Columns, Container, Corner, Corners, Frame, FrameSpec, Pattern, Radius, Text, Track,
-    Width,
+    BoxGlyphs, CaptionPlacement, Columns, Container, Corner, Corners, Frame, FrameSpec, Pattern,
+    Radius, Text, Track, Width,
 };
 
 use crate::{fixed_row, flex_row};
@@ -57,6 +57,8 @@ canopy.keymap({
     { key = "m", description = "Cycle frame mode", action = command.box_gym.action("mode") },
     { key = "t", description = "Advance thumb", action = command.box_gym.action("scroll") },
     { key = "s", description = "Cycle dialog pattern", action = command.box_gym.adjust("pattern") },
+    { key = "c", description = "Inline or separate title", action = command.box_gym.adjust("caption") },
+    { key = "k", description = "Cycle title colors", action = command.box_gym.adjust("tab") },
     { key = "v", description = "Advance video", action = command.box_gym.action("video") },
     { key = "i", description = "Toggle magnifier", action = command.box_gym.action("inspect") },
     { key = "x", description = "Dismiss top dialog", action = command.box_gym.action("close") },
@@ -77,6 +79,12 @@ const GAPS: [u16; 5] = [128, 192, 256, 0, 64];
 const WIDTHS: [u8; 4] = [24, 40, 64, 12];
 /// A radius of zero selects square corners.
 const RADII: [u16; 4] = [96, 160, 256, 0];
+/// Follow the panel or choose a contrasting foreground and ground.
+const TABS: [(&str, Option<&str>); 3] = [
+    ("Panel", None),
+    ("Amber", Some("box/amber")),
+    ("Ocean", Some("box/ocean")),
+];
 /// Only independent frames can select a pattern.
 const PATTERNS: [(&str, Pattern); 4] = [
     ("Solid", Pattern::Solid),
@@ -102,11 +110,25 @@ struct Settings {
     lines: bool,
     /// Index in PATTERNS for the dialogs.
     pattern: usize,
+    /// Reserve a dedicated row inside the outline instead of an inline tab.
+    separate: bool,
+    /// Index in TABS for both dialogs.
+    tab: usize,
     /// Show the interactive laboratory instead of the compact samples.
     lab: bool,
 }
 
 impl Settings {
+    /// Most runs use the stock inline title. The borders-help replay pins
+    /// the older dedicated header row, matching the fixture.
+    fn placement(self) -> CaptionPlacement {
+        if self.separate {
+            CaptionPlacement::Separate
+        } else {
+            CaptionPlacement::Inline
+        }
+    }
+
     /// Focus may recolor a pane, never move a rule.
     fn look(self, focused: bool) -> Result<FrameSpec> {
         let mut spec = FrameSpec::outline(if focused { "box/active" } else { "box/rule" });
@@ -230,13 +252,19 @@ impl BoxGym {
             "lines" => next.lines = !next.lines,
             "fill" => next.unfilled = !next.unfilled,
             "pattern" => next.pattern = (next.pattern + 1) % PATTERNS.len(),
-            "reset" => return self.reset(c, false),
+            "caption" => next.separate = !next.separate,
+            "tab" => next.tab = (next.tab + 1) % TABS.len(),
+            "reset" => return self.reset(c, Settings::default()),
             _ => return Err(Error::Invalid(format!("unknown box control {setting}"))),
         }
         if next.pattern != 0 && RADII[next.radius] != 0 {
             return Err(Error::Invalid(
                 "Patterns need square corners. Set radius to zero or choose Solid.".into(),
             ));
+        }
+        if matches!(setting.as_str(), "caption" | "tab" | "pattern") {
+            next.lab = true;
+            self.depth = self.depth.max(1);
         }
         self.settings = next;
         self.apply(c)
@@ -270,8 +298,25 @@ impl BoxGym {
     )]
     pub fn action(&mut self, c: &mut dyn Context, action: String) -> Result<()> {
         match action.as_str() {
-            "base" => return self.reset(c, true),
-            "lab" => return self.reset(c, !self.settings.lab),
+            "base" => {
+                return self.reset(
+                    c,
+                    Settings {
+                        lab: true,
+                        separate: true,
+                        ..Settings::default()
+                    },
+                );
+            }
+            "lab" => {
+                return self.reset(
+                    c,
+                    Settings {
+                        lab: !self.settings.lab,
+                        ..Settings::default()
+                    },
+                );
+            }
             "mode" => {
                 let s = c.frame_session();
                 let next = if s.headless {
@@ -385,11 +430,8 @@ impl BoxGym {
     }
 
     /// The laboratory and gallery share the same mounted frames.
-    fn reset(&mut self, c: &mut dyn Context, lab: bool) -> Result<()> {
-        self.settings = Settings {
-            lab,
-            ..Settings::default()
-        };
+    fn reset(&mut self, c: &mut dyn Context, settings: Settings) -> Result<()> {
+        self.settings = settings;
         self.depth = 0;
         self.blank = false;
         self.hide_lens(c)?;
@@ -550,7 +592,7 @@ impl Widget for BoxGym {
             lens: c.add_modal(Lens::default())?,
         });
         c.observe_layout(root)?;
-        self.reset(c, false)
+        self.reset(c, Settings::default())
     }
 
     fn poll(&mut self, c: &mut dyn Context) -> Result<Option<Duration>> {
@@ -638,6 +680,10 @@ fn styles(palette: &Palette, rules: StyleRules<'_>) {
         .fg("box/label", palette.fg)
         .bg("box/ground", palette.panel_bg)
         .bg("box/selected", palette.element_bg)
+        .fg("box/amber", canopy::rgb!("3b240a"))
+        .bg("box/amber", canopy::rgb!("ffce72"))
+        .fg("box/ocean", canopy::rgb!("d9f9ff"))
+        .bg("box/ocean", canopy::rgb!("096379"))
         .bg(
             "box/left",
             Color::Rgb {
