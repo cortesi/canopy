@@ -57,7 +57,7 @@ mod tests {
         Ok(())
     }
 
-    /// Match every physical segment, including those on cells with no text.
+    /// Match every physical junction, including those on cells with no text.
     async fn check(app: &mut TermHost, mode: FrameMode) -> Result<()> {
         check_layout(app, mode).await?;
         let capture: ScreenCapture =
@@ -82,36 +82,20 @@ mod tests {
             serde_json::from_value(app.eval("return assert(canopy.snapshot()).borders").await?)?;
         assert_eq!(capture.borders, published);
         assert!(
-            published.iter().any(|run| run.stroke.offset != 0),
-            "pitched terminal did not receive a displaced frame in {mode:?}"
+            published.iter().any(|run| {
+                let j = run.junction();
+                j.arms == 768 && j.y != 128
+            }),
+            "pitched terminal did not receive a displaced bar in {mode:?}"
         );
         for run in published {
             for (x, y) in positions(&run) {
                 let at = (x as usize, y as usize);
-                let cell = cells
-                    .get_mut(&at)
-                    .with_context(|| format!("missing decorations at {x},{y} in {mode:?}"))?;
-                if let Some(junction) = run.junction() {
-                    assert_eq!(cell.junction.take(), Some(junction), "{x},{y} junction");
-                    assert!(
-                        cell.is_empty(),
-                        "{x},{y} junction mixed with other attributes"
-                    );
-                    cells.remove(&at);
-                    continue;
-                }
-                assert!(cell.junction.is_none());
-                assert_eq!(cell.joints, run.joints);
-                assert_eq!(cell.radius, run.radius);
-                assert_eq!(cell.outside, run.outside);
-                for (bit, slot) in cell.segments.iter_mut().enumerate() {
-                    if run.mask & (1 << bit) != 0 {
-                        assert_eq!(slot.take(), Some(run.stroke), "{x},{y} segment {bit}");
-                    }
-                }
-                if cell.segments.iter().all(Option::is_none) {
-                    cells.remove(&at);
-                }
+                let mut cell = cells
+                    .remove(&at)
+                    .with_context(|| format!("missing or repeated rule at {x},{y} in {mode:?}"))?;
+                assert_eq!(cell.junction.take(), Some(run.junction()), "{x},{y}");
+                assert!(cell.is_empty(), "extra attributes at {x},{y}");
             }
         }
         assert!(cells.is_empty(), "extra attributes at {:?}", cells.keys());

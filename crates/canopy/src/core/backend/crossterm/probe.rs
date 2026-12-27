@@ -10,7 +10,6 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use itty_protocol::Features;
 use xterm::{
     event::session::{Input, Probe, Replies},
     style, terminal,
@@ -27,8 +26,8 @@ static PROBE_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 pub(super) struct ProbeResult {
     /// Initial mouse mode replies, retained across resize and confirmation.
     pub(super) modes: MouseModes,
-    /// Version-one features confirmed before DA1.
-    pub(super) borders: Option<Features>,
+    /// This DA1-fenced batch acknowledged the complete junction protocol.
+    pub(super) rules: bool,
     /// Only a measured pitch is safe to decode mouse reports.
     pub(super) pitch: Option<Pitch>,
     /// True for a discovery or resize batch completed by DA1.
@@ -208,26 +207,37 @@ fn cell_pixels(
 }
 
 impl ProbeResult {
-    /// Displaced contours need a measured pitch even when the terminal
-    /// reports mouse positions in cells. A later resize can recover a
-    /// missing pitch without a second capability negotiation.
-    pub(super) fn frame_borders(self) -> Option<Features> {
-        self.borders.map(|mut features| {
-            features.offset &= self.complete && self.pitch.is_some_and(|(w, h)| w > 0 && h > 0);
-            features.junction &= features.offset;
-            features.arm_colors &= features.junction;
-            features.overlay_fills &= features.junction;
-            features.overlay_gap &= features.overlay_fills;
-            features
-        })
+    /// Choose native rules independently of color, Kitty and mouse units.
+    pub(super) fn native_frames(self) -> bool {
+        self.rules && self.pitch.is_some_and(|(w, h)| w > 0 && h > 0)
     }
 
-    /// Replace both pitch values. Discard the old pitch even when grid size
-    /// has not changed, since this can be a zoom notification.
+    /// The protocol parser verifies the prerequisites for each extension.
+    /// Ordinary style support alone says nothing about patterned junctions.
+    fn supports_rules(replies: &Replies) -> bool {
+        replies.da1
+            && replies.borders.is_some_and(|features| {
+                features.junction
+                    && features.arm_colors
+                    && features.overlay_fills
+                    && features.overlay_gap
+                    && features.junction_style
+            })
+    }
+
+    /// Refresh pitch and protocol together on a resize or zoom. Retire
+    /// the previous values even if the dimensions have not changed.
     pub(super) fn refresh(&mut self, grid: (u16, u16), replies: &Replies) {
         self.complete = replies.da1;
+        self.rules = Self::supports_rules(replies);
+        self.measure_pitch(grid, replies.cells);
+    }
+
+    /// A window-size quotient is acceptable for images, but only an exact
+    /// pitch can place native rules or decode pixel coordinates.
+    fn measure_pitch(&mut self, grid: (u16, u16), measured: Option<Pitch>) {
         (self.capabilities.cell_pixels, self.pitch) =
-            cell_pixels(grid, terminal::window_size().ok(), replies.cells);
+            cell_pixels(grid, terminal::window_size().ok(), measured);
     }
 
     /// Select only capabilities acknowledged by this batch.
@@ -237,7 +247,7 @@ impl ProbeResult {
                 sgr: replies.sgr,
                 pixels: replies.pixels,
             },
-            borders: replies.borders.filter(|_| replies.da1),
+            rules: Self::supports_rules(replies),
             complete: replies.da1,
             pitch: replies.cells,
             capabilities: GraphicsCapabilities {
@@ -281,7 +291,7 @@ pub(super) fn probe_terminal(
     };
     let replies = input.probe(&mut io::stderr(), requests, options.probe_timeout)?;
     let mut result = ProbeResult::from_replies(&replies);
-    result.refresh(grid, &replies);
+    result.measure_pitch(grid, replies.cells);
     Ok(result)
 }
 
@@ -329,42 +339,55 @@ mod tests {
     }
 
     #[test]
-    fn border_features_require_da1_and_unambiguous_base_support() {
-        let base = b"\x1bP1+bcell-border;ok;1;rect,pen,half,center,palette,future\x1b\\";
+    fn native_frames_require_a_complete_unambiguous_reply_before_da1() {
+        let full = itty_protocol::REPLY.as_bytes();
+        let base = itty_protocol::BASE_REPLY.as_bytes();
         let unsupported = b"\x1bP1+bcell-border;ok;2;rect,pen,half,center,palette\x1b\\";
         let da = b"\x1b[?6c";
-        let parse = |parts: &[&[u8]]| parse_probe_response(&parts.concat()).borders;
-        assert!(parse(&[base, da]).is_some_and(|f| !f.style && !f.round));
+        let parse = |parts: &[&[u8]]| parse_probe_response(&parts.concat()).rules;
+        assert!(parse(&[full, da]));
         for result in [
-            parse(&[base]),
-            parse(&[da, base]),
+            parse(&[da]),
+            parse(&[base, da]),
+            parse(&[full]),
+            parse(&[da, full]),
             parse(&[unsupported, da]),
-            parse(&[base, unsupported, da]),
+            parse(&[full, unsupported, da]),
+            parse(&[full, base, da]),
         ] {
-            assert_eq!(result, None);
+            assert!(!result);
         }
+        for feature in [
+            "style",
+            "round",
+            "radius",
+            "outside",
+            "offset",
+            "junction",
+            "arm-colors",
+            "overlay-fills",
+            "overlay-gap",
+            "junction-style",
+        ] {
+            let partial = itty_protocol::REPLY.replacen(&format!(",{feature}"), "", 1);
+            assert!(!parse(&[partial.as_bytes(), da]), "missing {feature}");
+        }
+        // Canopy never sends ordinary stroke priorities.
+        let no_priority = itty_protocol::REPLY.replace(",priority", "");
+        assert!(parse(&[no_priority.as_bytes(), da]));
     }
 
     #[test]
-    fn extended_borders_require_pitch_but_not_pixel_mouse_reports() {
+    fn native_frames_require_pitch_but_not_pixel_mouse_reports_or_kitty() {
         let mut probe =
             parse_probe_response(&[itty_protocol::REPLY.as_bytes(), b"\x1b[?6c"].concat());
-        assert_eq!(probe.frame_borders(), Some(Features::BASE));
+        assert!(!probe.native_frames());
         probe.pitch = Some((17, 0));
-        assert_eq!(probe.frame_borders(), Some(Features::BASE));
+        assert!(!probe.native_frames());
         probe.pitch = Some((17, 37));
-        assert_eq!(probe.frame_borders(), Some(Features::ALL));
+        assert!(probe.native_frames());
         assert_eq!(probe.modes.pixels, None);
-        probe.complete = false;
-        assert_eq!(probe.frame_borders(), Some(Features::BASE));
-        probe.complete = true;
-        probe.borders = Some(Features {
-            offset: true,
-            ..Features::BASE
-        });
-        assert_eq!(probe.frame_borders(), probe.borders);
-        probe.borders = Some(Features::BASE);
-        assert_eq!(probe.frame_borders(), Some(Features::BASE));
+        assert!(!probe.capabilities.kitty_placeholders);
     }
 
     #[test]

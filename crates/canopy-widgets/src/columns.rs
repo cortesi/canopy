@@ -16,7 +16,7 @@ use canopy::{
 };
 
 use crate::{
-    Band, BoxGlyphs, Caption, FrameError, FrameSpec, Track,
+    Band, BoxGlyphs, Caption, FrameError, FrameSpec, Pattern, Track,
     frame_paint::BoxPaint,
     scrollbar::{Projection, Scrollbar, ScrollbarGlyphs},
 };
@@ -136,20 +136,19 @@ impl Columns {
     /// in `focused`.
     ///
     /// Adjacent panes share one column for their divider, including its
-    /// track. Captions use their own row or interrupt the top glyph rule.
+    /// track. Native rules use one fixed solid width and the corner shape
+    /// of `light`. Glyph fallback keeps both sets. Captions use their own
+    /// row or interrupt the top glyph rule.
     #[must_use]
     pub fn with_frame(mut self, light: BoxGlyphs, focused: BoxGlyphs) -> Self {
-        self.decoration = Decoration::Frames(Box::new([
-            FrameSpec::pane(light, false),
-            FrameSpec::pane(focused, true),
-        ]));
+        self.decoration = Decoration::Frames(Box::new(pane_looks(light, focused)));
         self.stock = true;
         self.header = None;
         self.footer = false;
         self
     }
 
-    /// Use two looks with the same reservations and empty caption slots.
+    /// Use two solid looks with the same geometry and empty caption slots.
     /// Set the title and label of each pane on the mounted row.
     pub fn with_frames(
         mut self,
@@ -157,6 +156,9 @@ impl Columns {
         marked: FrameSpec,
     ) -> result::Result<Self, FrameError> {
         for spec in [&normal, &marked] {
+            if spec.pattern != Pattern::Solid {
+                return Err(FrameError::PatternedColumns);
+            }
             if spec.horizontal != Track::Off {
                 return Err(FrameError::HorizontalTrack);
             }
@@ -452,7 +454,9 @@ impl Columns {
                 if layout.outer.is_empty() {
                     return None;
                 }
-                let mut paint = BoxPaint::new(&looks[usize::from(marked == Some(pane))], layout);
+                let focused = marked == Some(pane);
+                let mut paint =
+                    BoxPaint::new(&looks[usize::from(focused)], layout).focused(focused);
                 if let Some(caption) = self.caption(pane) {
                     paint = paint.pane(&caption.header, caption.short.as_deref());
                 }
@@ -479,7 +483,7 @@ impl Columns {
     /// Only the pane on the left owns a shared vertical track.
     fn projections(ctx: &dyn ViewContext, boxes: &[PaneBox<'_>]) -> Result<Vec<Projection>> {
         let mut tracks = Vec::new();
-        for (i, pane) in boxes.iter().enumerate() {
+        for pane in boxes {
             let paint = &pane.paint;
             if let Some(mut track) = Projection::resolve(
                 ctx,
@@ -488,11 +492,6 @@ impl Columns {
                 Some(pane.pane),
                 ScrollAxis::Vertical,
             )? {
-                if paint.shared[1]
-                    && let Some(next) = boxes.get(i + 1)
-                {
-                    track.join(next.paint.spec);
-                }
                 track.outline = pane.outline;
                 tracks.push(track);
             }
@@ -581,7 +580,7 @@ impl Columns {
         Ok(())
     }
 
-    /// Draw the same shared borders as [`Self::with_frame`] for panes that
+    /// Draw the shared glyph borders of [`Self::with_frame`] for panes
     /// a host lays out and paints itself. Pass the outer frame and each
     /// visible interior with its focus flag, in order from left to right.
     /// Leave one cell around the interiors and one cell between them.
@@ -682,6 +681,14 @@ impl Columns {
     }
 }
 
+/// Preserve both fallback glyph sets while keeping native geometry fixed.
+fn pane_looks(light: BoxGlyphs, focused: BoxGlyphs) -> [FrameSpec; 2] {
+    let normal = FrameSpec::pane(light, false);
+    let mut marked = FrameSpec::pane(focused, true);
+    marked.corners = normal.corners;
+    [normal, marked]
+}
+
 /// Reconnect the shared rule after individual glyph boxes have drawn.
 /// The winning side supplies the ink. Both arms run into its elbow.
 fn join_boxes(render: &mut Render, left: &BoxPaint<'_>, right: &BoxPaint<'_>) -> Result<()> {
@@ -692,23 +699,17 @@ fn join_boxes(render: &mut Render, left: &BoxPaint<'_>, right: &BoxPaint<'_>) ->
         return Ok(());
     }
     let candidates = [
-        (
-            left.spec,
-            left.spec.sides.right.as_ref().filter(|_| l.right),
-        ),
-        (
-            right.spec,
-            right.spec.sides.left.as_ref().filter(|_| r.left),
-        ),
+        (left, left.spec.sides.right.as_ref().filter(|_| l.right)),
+        (right, right.spec.sides.left.as_ref().filter(|_| r.left)),
     ];
-    let Some((spec, stroke)) = candidates
+    let Some((owner, style)) = candidates
         .into_iter()
-        .filter_map(|(s, side)| Some((s, side?)))
-        .max_by_key(|(_, side)| (side.priority, side.width))
+        .filter_map(|(paint, side)| Some((paint, side?)))
+        .max_by_key(|(paint, _)| paint.focused)
     else {
         return Ok(());
     };
-    let style = &stroke.style;
+    let spec = owner.spec;
     render.fill(
         style,
         Rect::new(x, r.outer.tl.y, 1, r.outer.h),
@@ -827,5 +828,46 @@ impl Widget for Columns {
 
     fn owns_scrollbars(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use canopy::testing::harness::Harness;
+    use itty_protocol::Style;
+
+    use super::*;
+    use crate::Container;
+
+    #[test]
+    fn double_and_round_glyphs_share_one_fixed_native_geometry() -> Result<()> {
+        let row = Columns::new().with_frame(BoxGlyphs::DOUBLE, BoxGlyphs::ROUND);
+        let mut harness = Harness::builder(row).size(17, 6).build()?;
+        let panes = harness.canopy.with_root_context(|ctx| {
+            let root = ctx.node_id();
+            Ok([
+                ctx.add_child(root, Container::column().with_focusable(true))?,
+                ctx.add_child(root, Container::column().with_focusable(true))?,
+            ])
+        })?;
+        for (pane, first, last) in [(panes[0], '╭', '╗'), (panes[1], '╔', '╮')] {
+            harness
+                .canopy
+                .with_root_context(|ctx| ctx.set_focus(pane))?;
+            harness.canopy.set_frame_mode(FrameMode::Precise);
+            harness.render()?;
+            let rules = harness.buf().borders();
+            assert_eq!(rules.iter().map(|r| r.len).sum::<u32>(), 46);
+            for run in rules {
+                let rule = run.junction;
+                assert_eq!((rule.width, rule.style, rule.radius), (24, Style::Solid, 0));
+            }
+            harness.canopy.set_frame_mode(FrameMode::Glyphs);
+            harness.render()?;
+            assert!(harness.buf().borders().is_empty());
+            let top = &harness.tbuf().lines()[0];
+            assert!(top.starts_with(first) && top.ends_with(last), "{top}");
+        }
+        Ok(())
     }
 }

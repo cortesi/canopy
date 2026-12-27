@@ -1038,22 +1038,22 @@ attachment, ancestor visibility, and clipping decisions.
 A snapshot's `frame_mode` is `glyphs`, `gutters`, or `precise`. Its `borders`
 array describes the resolved edges separately from text and image IDs.
 A run starts at screen cell `x`, `y`, counted from zero. It covers `len` cells
-to the right or, when `vertical` is true, down. The `mask` selects the
-half-segments that share the `stroke` in each cell.
+to the right or, when `vertical` is true, down. Runs never overlap.
+Every cell of a run carries the same `junction`.
 
-Several runs can apply to one cell. Each repeats the cell's rounded `joints`
-bits, optional `radius`, and optional `outside` fill. Stroke width and radius
-use units of 1/256 of the cell width. A stroke's `layer` is `Below` or `Above`
-the text and images. Its `placement` is `Inside` the cell or `Centered` on the
-boundary. For inside strokes, `stroke.offset` ranges from 0 at the original
-edge to 256 at the opposite limit of the stroke's travel.
+The junction’s `arms` field adds 256 for left, 512 for right, 1024 for
+top and 2048 for bottom. Its `x` and `y` locate the intersection from
+the left and top in 256ths of the travel available to the stroke.
+`width` and `radius` use 256ths of a column width on both axes. Zero
+radius gives a square join. The pattern is in `style`. The center takes
+`color`. Optional `left`, `right`, `top` and `bottom` colors override it
+on individual arms.
 
-A run with a `junction` occupies its cells exclusively. Its `mask` selects
-arms. The junction's `x` and `y` locate the intersection from the left
-and top in 256ths of the available travel. The optional `nw`, `ne`, `se`
-and `sw` fills describe the four regions around it. The center uses the
-stroke color. The optional `left`, `right`, `top` and `bottom` arm colors
-override it on the corresponding arms of a square junction.
+The optional `nw`, `ne`, `se` and `sw` fills cover the corresponding
+regions above text and images. A missing fill preserves the backdrop.
+An optional `gap` paints one stroke width beside the line in preserved
+regions. A letter partially visible behind a dialog is still a complete
+grapheme in `screen_text()`. Inspect its rule to tell which part shows.
 
 Use `node.semantics.frames` to inspect each pane. The `outer`, `content`,
 `header`, `footer`, `vertical`, and `horizontal` rectangles are relative to the

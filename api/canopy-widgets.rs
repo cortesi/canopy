@@ -915,7 +915,7 @@ impl Columns {
 }
 
 impl Columns {
-    /// Draw the same shared borders as [`Self::with_frame`] for panes that
+    /// Draw the shared glyph borders of [`Self::with_frame`] for panes
     /// a host lays out and paints itself. Pass the outer frame and each
     /// visible interior with its focus flag, in order from left to right.
     /// Leave one cell around the interiors and one cell between them.
@@ -1012,11 +1012,13 @@ impl Columns {
     /// in `focused`.
     ///
     /// Adjacent panes share one column for their divider, including its
-    /// track. Captions use their own row or interrupt the top glyph rule.
+    /// track. Native rules use one fixed solid width and the corner shape
+    /// of `light`. Glyph fallback keeps both sets. Captions use their own
+    /// row or interrupt the top glyph rule.
     #[must_use]
     pub fn with_frame(self, light: BoxGlyphs, focused: BoxGlyphs) -> Self;
 
-    /// Use two looks with the same reservations and empty caption slots.
+    /// Use two solid looks with the same geometry and empty caption slots.
     /// Set the title and label of each pane on the mounted row.
     pub fn with_frames(self, normal: FrameSpec, marked: FrameSpec) -> Result<Self, FrameError>;
 
@@ -2132,10 +2134,11 @@ impl Frame {
     /// Replace the left header caption, preserving explicit reservations.
     pub fn set_title(&mut self, title: impl Into<String>);
 
-    /// Change ink, corners or ground on focus without changing layout or text.
+    /// Change colors or glyphs on focus, keeping the same geometry and text.
     pub fn with_focus_spec(self, focused: FrameSpec) -> Result<Self, FrameError>;
 
-    /// Use these glyphs and their matching edge style, if any.
+    /// Use these glyphs and their matching edge style, if any. Round a
+    /// native elbow only when its arms share a color source in both looks.
     #[must_use]
     pub fn with_glyphs(self, glyphs: BoxGlyphs) -> Self;
 
@@ -2155,19 +2158,19 @@ impl Widget for Frame {}
 pub enum FrameError {
     /// Stroke widths run from 1 to 64.
     Width(u8),
-    /// Priorities run from 0 to 15.
-    Priority(u8),
     /// Corner radii run from 1 to 256.
     Radius(u16),
-    /// A scrollbar reserves priorities 12 through 15.
-    TrackPriority(u8),
+    /// Rounded elbows require a solid line.
+    PatternedCorners,
+    /// A connected row needs solid bars and dividers.
+    PatternedColumns,
     /// A plain border owns no scrollbar.
     BorderTrack,
     /// Columns owns only vertical scrollbars.
     HorizontalTrack,
     /// Columns supplies the captions for each pane separately.
     PaneCaption,
-    /// Focus must preserve reservations.
+    /// Focus must preserve both cell reservations and stroke geometry.
     Geometry,
     /// Focus must preserve caption contents.
     Captions,
@@ -2176,14 +2179,21 @@ pub enum FrameError {
 impl From<FrameError> for canopy::error::Error {}
 
 /// A frame's strokes, ground, captions and scrollbars.
+///
+/// Every side shares one width and pattern. Rounded corners and connected
+/// panes require a solid line. Use square corners on an independent frame
+/// for double, dashed or dotted lines. Focus can recolor the frame while
+/// its geometry stays fixed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FrameSpec {
-    /// Present sides and their ink.
+    /// Width shared by all present sides.
+    pub width: Width,
+    /// One line pattern throughout the outline.
+    pub pattern: crate::Pattern,
+    /// Present sides and their individual colors.
     pub sides: Sides,
-    /// Elbow shapes.
+    /// Elbow shapes. Different adjacent style paths produce a square join.
     pub corners: Corners,
-    /// Extra space between the frame and the body, in whole cells.
-    pub padding: Edges,
     /// Requested space from the body side of each rule cell to the ink,
     /// in 256ths of a cell width on both axes. The default is 128. The
     /// renderer clamps this to leave at least one pixel on both sides
@@ -2192,6 +2202,8 @@ pub struct FrameSpec {
     pub clearance: u16,
     /// Style path for the ground throughout the box.
     pub fill: Option<String>,
+    /// Extra space between the frame and the body, in whole cells.
+    pub padding: Edges,
     /// Reserved top row.
     pub header: Option<Band>,
     /// Reserved bottom row.
@@ -2207,7 +2219,7 @@ pub struct FrameSpec {
 }
 
 impl FrameSpec {
-    /// Force ASCII rules, corners and junctions even on an edge terminal.
+    /// Force ASCII rules, corners and junctions even on a native terminal.
     pub fn ascii() -> Self;
 
     /// The stock frame while it has focus.
@@ -2219,13 +2231,9 @@ impl FrameSpec {
     /// A thin square outline with no padding, ground, bands or tracks.
     pub fn outline(style: impl Into<String>) -> Self;
 
-    /// Replace the ink of every present side, preserving its pattern.
-    pub fn set_outline(
-        &mut self,
-        style: impl Into<String>,
-        width: u8,
-        priority: u8,
-    ) -> Result<(), FrameError>;
+    /// Change the style of every present side and the width of the outline.
+    /// Preserve the line pattern, corners and missing sides.
+    pub fn set_outline(&mut self, style: impl AsRef<str>, width: u8) -> Result<(), FrameError>;
 }
 
 /// An image prepared for an image view, scaled or at full size, which
@@ -3809,18 +3817,6 @@ where
     pub fn with_placeholder(self, text: impl Into<Cow<'static, str>>) -> Self;
 }
 
-/// Higher priority wins a shared edge, from 0 to 15.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct Priority(_);
-
-impl Priority {
-    /// The checked value.
-    pub const fn get(self) -> u8;
-
-    /// Check and wrap a raw value.
-    pub fn new(value: u8) -> Result<Self, FrameError>;
-}
-
 /// A modal dialog that asks for one line of text.
 ///
 /// A host adds it with `ctx.add_modal(Prompt::new())`, and opens it with
@@ -4494,17 +4490,18 @@ impl<T> Widget for Selector<T> where T: 'static + ItemLabel {}
 impl !Send for Selector {}
 impl !Sync for Selector {}
 
-/// The sides to draw. A missing side claims no edge.
+/// Foreground style paths for an outline. A missing side claims no edge.
+/// Width and pattern belong to the entire frame.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Sides {
     /// Top edge.
-    pub top: Option<Stroke>,
+    pub top: Option<String>,
     /// Right edge.
-    pub right: Option<Stroke>,
+    pub right: Option<String>,
     /// Bottom edge.
-    pub bottom: Option<Stroke>,
+    pub bottom: Option<String>,
     /// Left edge.
-    pub left: Option<Stroke>,
+    pub left: Option<String>,
 }
 
 /// One line of spans: spans from the left edge, spans that end at the right
@@ -4709,19 +4706,6 @@ impl StatusLine {
 }
 
 impl Widget for StatusLine {}
-
-/// One side of an outline.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Stroke {
-    /// Style path whose foreground colors the stroke.
-    pub style: String,
-    /// Requested width.
-    pub width: Width,
-    /// Line pattern.
-    pub pattern: crate::Pattern,
-    /// Precedence on overlapping edges.
-    pub priority: Priority,
-}
 
 /// A row of tabs with no pages of its own.
 ///

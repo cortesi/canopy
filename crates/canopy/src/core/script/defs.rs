@@ -317,32 +317,24 @@ fn register_borders(registry: &mut DeclRegistry<'_>) {
             Type::table([Field::new("Palette", Type::Number)]),
         ])
     };
-    registry.framework_alias(Alias::new(
-        "BorderStroke",
-        Type::table([
-            Field::new("width", Type::Number).doc("Thickness in 1/256 of the cell width."),
-            Field::new("color", color("Foreground")),
-            Field::new("placement", Type::literals(["Inside", "Centered"])),
-            Field::new("layer", Type::literals(["Below", "Above"])),
-            Field::new(
-                "style",
-                Type::literals(["Solid", "Double", "Dashed", "Dotted"]),
-            ),
-            Field::new("priority", Type::Number),
-            Field::new("offset", Type::Number)
-                .doc("Inward displacement in 1/256 of the available travel."),
-        ]),
-    ));
     registry.framework_alias(
         Alias::new(
             "CapturedJunction",
             Type::table([
+                Field::new("arms", Type::Number)
+                    .doc("Left, right, top and bottom in bits 8 through 11."),
+                Field::new("width", Type::Number).doc("Thickness in 1/256 of the cell width."),
+                Field::new("color", color("Foreground")),
+                Field::new(
+                    "style",
+                    Type::literals(["Solid", "Double", "Dashed", "Dotted"]),
+                ),
+                Field::new("radius", Type::Number)
+                    .doc("Radius in 1/256 of the cell width, zero for square corners."),
                 Field::new("x", Type::Number)
                     .doc("Position from the left in 1/256 of horizontal travel."),
                 Field::new("y", Type::Number)
                     .doc("Position from the top in 1/256 of vertical travel."),
-                Field::new("overlay_fills", Type::Boolean.optional())
-                    .doc("True when region colors paint above text and images."),
                 Field::new("gap", color("Default").optional())
                     .doc("Color of one stroke width of clearance over background text."),
                 Field::new("left", color("Foreground").optional()),
@@ -365,14 +357,8 @@ fn register_borders(registry: &mut DeclRegistry<'_>) {
             Field::new("vertical", Type::Boolean)
                 .doc("True for a run down the column, false for a run to the right."),
             Field::new("len", Type::Number).doc("Length in physical cells."),
-            Field::new("mask", Type::Number).doc("Version 1 cell-border segment bits."),
-            Field::new("stroke", Type::named("BorderStroke")),
-            Field::new("joints", Type::Number).doc("Rounded joint bits."),
-            Field::new("radius", Type::Number.optional()).doc("Radius in 1/256 of the cell width."),
-            Field::new("outside", color("Default").optional())
-                .doc("Fill outside a rounded corner or a displaced edge."),
-            Field::new("junction", Type::named("CapturedJunction").optional())
-                .doc("Movable intersection. The run mask selects its arms."),
+            Field::new("junction", Type::named("CapturedJunction"))
+                .doc("Rule above text and images, repeated in every cell of the run."),
         ]),
     ));
 }

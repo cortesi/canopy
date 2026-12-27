@@ -1,9 +1,7 @@
-//! Declarative half-cell strokes. Sampling and clipping happen in canvas
+//! Frame grounds and rules. Sampling and clipping happen in canvas
 //! coordinates, before the compositor sees any physical cells.
 
-use std::{array, ops::Range};
-
-use itty_protocol::{Layer, Placement, Stroke, Style as LineStyle};
+use std::ops::Range;
 
 use super::Render;
 use crate::{
@@ -39,6 +37,21 @@ pub enum Pattern {
     Dotted,
 }
 
+/// The role of a stroke on a frame or a scroll track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EdgeRole {
+    /// Ordinary side of a box.
+    Frame,
+    /// Active track, including tracks on an ordinary side.
+    Track,
+    /// Marker along the track.
+    Mark,
+    /// Scroll thumb.
+    Thumb,
+    /// Thumb held by a pointer.
+    HeldThumb,
+}
+
 /// Ink for a canvas edge. Colors come from the foreground of the style
 /// resolved at each supporting cell, independently of text rendition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,10 +62,8 @@ pub struct EdgeStroke<'a> {
     pub width: u8,
     /// Line texture.
     pub pattern: Pattern,
-    /// Shared-edge priority, clamped to 15.
-    pub priority: u8,
-    /// Place the stroke inside its gutter, even on a shared divider.
-    pub gutter: bool,
+    /// Ownership and interaction state of this stroke.
+    pub role: EdgeRole,
 }
 
 /// A declaration in the current render pass. Keep the same token for the
@@ -61,7 +72,7 @@ pub struct EdgeStroke<'a> {
 pub struct Outline {
     /// Unclipped bounds in the enclosing canvas.
     rect: Rect,
-    /// Slot in this pass's table of corner samples.
+    /// Slot in the current pass's frame table.
     slot: usize,
 }
 
@@ -102,37 +113,9 @@ impl Side {
 }
 
 impl Render<'_> {
-    /// Start an outline before filling the box. The four optional radii in
-    /// 1/256 of a cell width run clockwise from top left. Each corner samples
-    /// its own background now, while even a wide continuation is still present.
-    pub fn outline(&mut self, rect: Rect, radii: [Option<u16>; 4]) -> Outline {
-        let corners = array::from_fn(|i| {
-            let radius = radii[i]?.clamp(1, 256);
-            if rect.is_empty() {
-                return None;
-            }
-            let mut p = rect.tl;
-            if matches!(i, 1 | 2) {
-                p.x = p.x.checked_add(rect.w - 1)?;
-            }
-            if matches!(i, 2 | 3) {
-                p.y = p.y.checked_add(rect.h - 1)?;
-            }
-            self.clip
-                .contains_point(p)
-                .then(|| (p.translate(self.origin.x, self.origin.y), radius))
-        });
-        Outline {
-            rect,
-            slot: self.buf.sample_outline(corners),
-        }
-    }
-
-    /// Start a frame whose rules have dedicated cells. Sample the visible
-    /// perimeter before painting its background. `clearance` measures the
-    /// gap to the inner edge of the stroke in 1/256 of a column on both axes.
-    /// Set the left and right flags in `shared` where two pane rectangles
-    /// overlap by one divider column. Sample all panes before filling any.
+    /// Start a frame in dedicated cells. Radii run clockwise from top left.
+    /// Radii and inner clearance use 1/256 of a column on both axes. Indicate
+    /// which of the left and right edges share a divider column with a peer.
     pub fn frame_outline(
         &mut self,
         rect: Rect,
@@ -140,11 +123,32 @@ impl Render<'_> {
         clearance: u16,
         shared: [bool; 2],
     ) -> Outline {
-        let outline = self.outline(rect, radii);
-        let (clip, origin) = (self.clip, self.origin);
-        let sides = [Side::Top, Side::Right, Side::Bottom, Side::Left];
-        let points = sides.into_iter().flat_map(|side| {
-            side.cells(rect, clip, 0..u32::MAX).map(move |point| {
+        let slot = self.buf.start_frame(radii, clearance, shared);
+        Outline { rect, slot }
+    }
+
+    /// Declare the top, right, bottom and left strips that layout reserved,
+    /// including tracks. An absent fill inherits the underlying ground.
+    /// Declare all panes before painting their interiors. Only the interior
+    /// receives ordinary writes. The rim remains pending until composition.
+    pub fn frame_ground(
+        &mut self,
+        outline: Outline,
+        sides: [bool; 4],
+        fill: Option<&str>,
+        focused: bool,
+    ) {
+        let rect = outline.rect;
+        let paint = fill.map(|path| self.resolve_style(path));
+        let moves = paint
+            .as_ref()
+            .is_some_and(|style| self.paint_moves(&style.bg));
+        let shared = self.buf.focus_frame(outline.slot, focused);
+        for side in [Side::Top, Side::Right, Side::Bottom, Side::Left] {
+            if !sides[side as usize] {
+                continue;
+            }
+            for point in side.cells(rect, self.clip, 0..u32::MAX) {
                 let east = if shared[0] && point.x == rect.tl.x {
                     Some(true)
                 } else if shared[1] && point.x == rect.right() - 1 {
@@ -152,105 +156,65 @@ impl Render<'_> {
                 } else {
                     None
                 };
-                (point.translate(origin.x, origin.y), east)
-            })
-        });
-        self.buf
-            .reserve_frame(outline.slot, clearance, shared.contains(&true), points);
-        outline
+                let ground = paint.as_ref().map(|style| {
+                    let motion = moves.then(|| {
+                        Box::new(MotionStyle::Paint {
+                            fg: style.fg.clone(),
+                            bg: style.bg.clone(),
+                            attrs: AttrSet::default(),
+                            rect,
+                            point,
+                            coverage: None,
+                        })
+                    });
+                    (style.resolve_at(rect, point), motion)
+                });
+                let at = point.translate(self.origin.x, self.origin.y);
+                self.buf.reserve_cell(outline.slot, at, east, ground);
+            }
+        }
     }
 
-    /// Claim the edge over a half-open interval of canvas columns (top or
-    /// bottom) or rows (left or right). Spans use the same origin as the box.
+    /// Bind the paint's clock when it becomes visible.
+    fn paint_moves(&self, paint: &Paint) -> bool {
+        self.frame
+            .as_ref()
+            .map_or_else(|| paint.moves(), |frame| paint.show(&frame.clocks))
+    }
+
+    /// Declare the stroke over an interval of columns (top or bottom) or
+    /// rows (left or right). Clip in the original frame's coordinates.
     pub fn edge(&mut self, outline: Outline, side: Side, span: Range<u32>, stroke: EdgeStroke<'_>) {
-        self.paint_edge(outline, side, span, None, stroke);
-    }
-
-    /// Claim only the leading or trailing half of one supporting cell.
-    /// The second half is on the right or bottom.
-    pub fn edge_half(
-        &mut self,
-        outline: Outline,
-        side: Side,
-        cell: u32,
-        second: bool,
-        stroke: EdgeStroke<'_>,
-    ) {
-        self.paint_edge(
-            outline,
-            side,
-            cell..cell.saturating_add(1),
-            Some(second),
-            stroke,
-        );
-    }
-
-    /// Leave a gap in a shared divider, even if the opposite side has ink.
-    /// This permits monochrome controls to vary a line without pattern support.
-    pub fn mask_edge_half(&mut self, outline: Outline, side: Side, cell: u32, second: bool) {
-        for p in side.cells(outline.rect, self.clip, cell..cell.saturating_add(1)) {
-            self.buf.mask_edge(
+        let fg = self.resolve_style(stroke.style).fg;
+        let moves = self.paint_moves(&fg);
+        for point in side.cells(outline.rect, self.clip, span) {
+            let at = point.translate(self.origin.x, self.origin.y);
+            let motion = moves.then(|| {
+                Box::new(MotionStyle::Paint {
+                    fg: fg.clone(),
+                    bg: Paint::Solid(Color::Black),
+                    attrs: AttrSet::default(),
+                    rect: outline.rect,
+                    point,
+                    coverage: None,
+                })
+            });
+            self.buf.claim_edge(
                 outline.slot,
-                p.translate(self.origin.x, self.origin.y),
-                2 * side as usize + usize::from(second),
+                at,
+                side,
+                stroke,
+                fg.resolve(outline.rect, point),
+                motion,
             );
         }
     }
 
-    /// Resolve the foreground at each visible cell of the original outline.
-    fn paint_edge(
-        &mut self,
-        outline: Outline,
-        side: Side,
-        span: Range<u32>,
-        second: Option<bool>,
-        ink: EdgeStroke<'_>,
-    ) {
-        let fg = self.resolve_style(ink.style).fg;
-        let moves = self
-            .frame
-            .as_ref()
-            .map_or_else(|| fg.moves(), |frame| fg.show(&frame.clocks));
-        let style = match ink.pattern {
-            Pattern::Solid => LineStyle::Solid,
-            Pattern::Double => LineStyle::Double,
-            Pattern::Dashed => LineStyle::Dashed,
-            Pattern::Dotted => LineStyle::Dotted,
-        };
-        for point in side.cells(outline.rect, self.clip, span) {
-            let stroke = Stroke {
-                width: ink.width.clamp(1, 64),
-                color: fg.resolve(outline.rect, point).border_color(),
-                placement: Placement::Centered,
-                layer: Layer::Below,
-                style,
-                priority: ink.priority.min(15),
-                offset: 0,
-            };
-            let location = point.translate(self.origin.x, self.origin.y);
-            for half in [false, true] {
-                if second.is_some_and(|only| only != half) {
-                    continue;
-                }
-                let motion = moves.then(|| {
-                    Box::new(MotionStyle::Paint {
-                        fg: fg.clone(),
-                        bg: Paint::Solid(Color::Black),
-                        attrs: AttrSet::default(),
-                        rect: outline.rect,
-                        point,
-                        coverage: None,
-                    })
-                });
-                self.buf.claim_edge(
-                    outline.slot,
-                    location,
-                    2 * side as usize + usize::from(half),
-                    stroke,
-                    ink.gutter,
-                    motion,
-                );
-            }
+    /// Omit an edge at one cell, including its peer on a shared divider.
+    pub fn mask_edge(&mut self, outline: Outline, side: Side, cell: u32) {
+        for point in side.cells(outline.rect, self.clip, cell..cell.saturating_add(1)) {
+            let at = point.translate(self.origin.x, self.origin.y);
+            self.buf.mask_edge(outline.slot, at, side);
         }
     }
 

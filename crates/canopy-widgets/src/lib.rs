@@ -137,8 +137,8 @@ pub use editor::widget::Editor;
 pub use font_banner::FontBanner;
 pub use frame::Frame;
 pub use frame_spec::{
-    Band, Caption, Corner, Corners, FrameError, FrameSpec, JunctionGlyphs, Pattern, Priority,
-    Radius, Sides, Stroke, Track, Width,
+    Band, Caption, Corner, Corners, FrameError, FrameSpec, JunctionGlyphs, Pattern, Radius, Sides,
+    Track, Width,
 };
 /// The image types that image views draw, so a caller needs no `image`
 /// dependency of its own.

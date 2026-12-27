@@ -90,8 +90,9 @@ impl TermCommand {
     pub fn env(self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self;
 
     /// Select the capabilities this test terminal offers during discovery.
-    /// By default offer cell borders and pixel input. Edge modes use 9 × 18
-    /// pixel cells. The child still negotiates and selects its own layout.
+    /// By default offer full junction support and pixel input. Native modes use
+    /// 9 × 18 pixel cells. The child still negotiates and selects its own
+    /// layout.
     #[must_use]
     pub fn frame_mode(self, mode: FrameMode) -> Self;
 

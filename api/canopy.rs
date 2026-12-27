@@ -60,7 +60,7 @@ use std::{
 pub use canopy_derive::{ScriptEnum, ScriptRecord, command, derive_commands};
 pub use canopy_geom as geom;
 use canopy_geom::{Line, LineSegment, Point, PointI32, Rect, RectI32, Size};
-use itty_protocol::{Change, Junction, Outside, Stroke};
+use itty_protocol::{Junction, Outside};
 use ruau::{RuntimeError, Type};
 use ruau_declaration::{Alias, Text};
 use schemars::JsonSchema;
@@ -469,7 +469,7 @@ impl Canopy {
         key: Key,
     ) -> crate::error::Result<KeyRouteExplanation>;
 
-    /// Frame styles and exact cell pitch supported by the active host.
+    /// Color policy and exact cell pitch of the active host.
     pub fn frame_features(&self) -> FrameFeatures;
 
     /// How this session lays out frames and scroll tracks.
@@ -3578,35 +3578,14 @@ pub mod input {
             pub height: u16,
         }
 
-        /// Rendering support reported by the terminal for edge frames.
+        /// Host color policy and cell dimensions for frame rendering.
         ///
-        /// The host controls layout separately. A headless renderer can draw every
-        /// feature by default. With no measured pitch it uses 17 × 37 pixels for
-        /// frame clearance. Live terminals require a known pitch for displacement.
+        /// Headless sessions use the 17 × 37 reference pitch when no dimensions
+        /// are supplied. A live session without a measured pitch uses glyphs.
         #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
         pub struct FrameFeatures {
             /// Palette and RGB colors are available.
             pub color: bool,
-            /// Non-solid line styles are available.
-            pub style: bool,
-            /// The terminal honors explicit priority.
-            pub priority: bool,
-            /// Rounded corners are available.
-            pub round: bool,
-            /// Corners accept an explicit radius.
-            pub radius: bool,
-            /// Corners accept an explicit outside fill.
-            pub outside: bool,
-            /// Solid inside edges can move through their supporting cells.
-            pub offset: bool,
-            /// Independently filled arms can meet at a movable point.
-            pub junction: bool,
-            /// Each arm of a square junction can use its own stroke color.
-            pub arm_colors: bool,
-            /// Junction regions can cover an image while leaving the exterior visible.
-            pub overlay_fills: bool,
-            /// Overlay strokes can leave a gap over the text behind a dialog.
-            pub overlay_gap: bool,
             /// Exact cell width and height in device pixels, when known.
             pub pitch: Option<(u16, u16)>,
         }
@@ -4655,12 +4634,12 @@ pub mod render {
         /// Start a full repaint with an empty border pen and reset rendition.
         fn begin_repaint(&mut self) -> crate::error::Result<()> {}
 
-        /// Apply one border change to a rectangle of physical terminal cells.
+        /// Replace the rule in each physical cell of a rectangle. None clears it.
         /// Text rewrites clear decorations, so these follow all text in a frame.
         fn border(
             &mut self,
             _loc: Point,
-            _change: Change,
+            _rule: Option<Junction>,
             _rows: u16,
             _cols: u16,
         ) -> crate::error::Result<()> {
@@ -4713,9 +4692,6 @@ pub mod render {
     }
 
     /// A horizontal or vertical strip of identical cell-border attributes.
-/// Masks use version-one segment order. Multiple runs may contribute
-/// different strokes to the same cell and repeat its joint attributes.
-/// A junction occupies the cell by itself and uses the mask for its arms.
 #[derive(Clone, Copy, Debug, Deserialize<'de>, Eq, PartialEq, Serialize)]
     pub struct BorderRun {
         /// Zero-based column of the first cell.
@@ -4726,26 +4702,13 @@ pub mod render {
         pub vertical: bool,
         /// Number of cells in the run.
         pub len: u32,
-        /// Segments drawn with this stroke in each cell.
-        pub mask: u16,
-        /// Resolved stroke, including displacement for inside edges.
-        #[schemars(with = "schema::Stroke")]
-        pub stroke: Stroke,
-        /// Rounded joint bits for the cell.
-        pub joints: u8,
-        /// Radius in 1/256 of the cell width.
-        pub radius: Option<u16>,
-        /// Background outside a rounded corner or displaced edge.
-        #[schemars(with = "Option<schema::Outside>")]
-        pub outside: Option<Outside>,
-        /// Position and region colors of a movable junction.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub junction: Option<CapturedJunction>,
+        /// Rule repeated in every cell of this strip.
+        pub junction: CapturedJunction,
     }
 
     impl BorderRun {
-        /// Reconstruct the movable junction from a captured stroke and its regions.
-        pub fn junction(&self) -> Option<Junction>;
+        /// Reconstruct the terminal rule for the cells of this run.
+        pub fn junction(&self) -> Junction;
     }
 
     impl JsonSchema for BorderRun {}
@@ -4832,18 +4795,26 @@ pub mod render {
 
     impl JsonSchema for CaptureStyle {}
 
-    /// Extra attributes for an intersection. An absent color leaves the region
-/// untouched. Named regions keep each fill addressable from Luau even when
-/// one of the other regions has no color.
+    /// A resolved rule above text and images. Named colors keep each arm and
+/// region addressable from Luau even when other colors are absent.
 #[derive(Clone, Copy, Debug, Deserialize<'de>, Eq, Hash, PartialEq, Serialize)]
     pub struct CapturedJunction {
+        /// Left, right, top and bottom arms in bits 8 through 11.
+        pub arms: u16,
+        /// Thickness in 1/256 of the cell width.
+        pub width: u8,
+        /// Color at the intersection and on arms without an override.
+        #[schemars(with = "schema::Color")]
+        pub color: itty_protocol::Color,
+        /// Line pattern.
+        #[schemars(with = "schema::Style")]
+        pub style: itty_protocol::Style,
+        /// Radius in 1/256 of the cell width, zero for a square corner.
+        pub radius: u16,
         /// Position from the left in 1/256 of the available horizontal travel.
         pub x: u16,
         /// Position from the top in 1/256 of the available vertical travel.
         pub y: u16,
-        /// Paint the region colors above text and images with the upper stroke.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        pub overlay_fills: bool,
         /// Color of one stroke width of clearance over backdrop text.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(with = "Option<schema::Outside>")]
@@ -4902,6 +4873,21 @@ pub mod render {
         pub fn rendered_text(&self) -> String;
     }
 
+    /// The role of a stroke on a frame or a scroll track.
+    #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+    pub enum EdgeRole {
+        /// Ordinary side of a box.
+        Frame,
+        /// Active track, including tracks on an ordinary side.
+        Track,
+        /// Marker along the track.
+        Mark,
+        /// Scroll thumb.
+        Thumb,
+        /// Thumb held by a pointer.
+        HeldThumb,
+    }
+
     /// Ink for a canvas edge. Colors come from the foreground of the style
     /// resolved at each supporting cell, independently of text rendition.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -4912,10 +4898,8 @@ pub mod render {
         pub width: u8,
         /// Line texture.
         pub pattern: Pattern,
-        /// Shared-edge priority, clamped to 15.
-        pub priority: u8,
-        /// Place the stroke inside its gutter, even on a shared divider.
-        pub gutter: bool,
+        /// Ownership and interaction state of this stroke.
+        pub role: EdgeRole,
     }
 
     /// The block mosaic characters that the terminal draws well.
@@ -5084,8 +5068,8 @@ pub mod render {
         /// inherited background. Suitable for empty captions and gutters.
         pub fn blank(&mut self, rect: Rect) -> crate::error::Result<()>;
 
-        /// Claim the edge over a half-open interval of canvas columns (top or
-        /// bottom) or rows (left or right). Spans use the same origin as the box.
+        /// Declare the stroke over an interval of columns (top or bottom) or
+        /// rows (left or right). Clip in the original frame's coordinates.
         pub fn edge(
             &mut self,
             outline: Outline,
@@ -5094,22 +5078,21 @@ pub mod render {
             stroke: EdgeStroke<'_>,
         );
 
-        /// Claim only the leading or trailing half of one supporting cell.
-        /// The second half is on the right or bottom.
-        pub fn edge_half(
+        /// Declare the top, right, bottom and left strips that layout reserved,
+        /// including tracks. An absent fill inherits the underlying ground.
+        /// Declare all panes before painting their interiors. Only the interior
+        /// receives ordinary writes. The rim remains pending until composition.
+        pub fn frame_ground(
             &mut self,
             outline: Outline,
-            side: Side,
-            cell: u32,
-            second: bool,
-            stroke: EdgeStroke<'_>,
+            sides: [bool; 4],
+            fill: Option<&str>,
+            focused: bool,
         );
 
-        /// Start a frame whose rules have dedicated cells. Sample the visible
-        /// perimeter before painting its background. `clearance` measures the
-        /// gap to the inner edge of the stroke in 1/256 of a column on both axes.
-        /// Set the left and right flags in `shared` where two pane rectangles
-        /// overlap by one divider column. Sample all panes before filling any.
+        /// Start a frame in dedicated cells. Radii run clockwise from top left.
+        /// Radii and inner clearance use 1/256 of a column on both axes. Indicate
+        /// which of the left and right edges share a divider column with a peer.
         pub fn frame_outline(
             &mut self,
             rect: Rect,
@@ -5118,14 +5101,8 @@ pub mod render {
             shared: [bool; 2],
         ) -> Outline;
 
-        /// Leave a gap in a shared divider, even if the opposite side has ink.
-        /// This permits monochrome controls to vary a line without pattern support.
-        pub fn mask_edge_half(&mut self, outline: Outline, side: Side, cell: u32, second: bool);
-
-        /// Start an outline before filling the box. The four optional radii in
-        /// 1/256 of a cell width run clockwise from top left. Each corner samples
-        /// its own background now, while even a wide continuation is still present.
-        pub fn outline(&mut self, rect: Rect, radii: [Option<u16>; 4]) -> Outline;
+        /// Omit an edge at one cell, including its peer on a shared divider.
+        pub fn mask_edge(&mut self, outline: Outline, side: Side, cell: u32);
     }
 
     impl<'a> Render<'a> {
@@ -5146,6 +5123,16 @@ pub mod render {
         /// Fill a rectangle with a specified character. Writes out of bounds will
         /// be clipped.
         pub fn fill(&mut self, style: &str, r: Rect, c: char) -> crate::error::Result<()>;
+
+        /// Fill a region using the paint coordinates of the full box. A gradient
+        /// across the body and its pending perimeter uses one common rectangle.
+        pub fn fill_region(
+            &mut self,
+            style: &str,
+            r: Rect,
+            region: Rect,
+            c: char,
+        ) -> crate::error::Result<()>;
 
         /// How the session lays out frames and scroll tracks.
         pub fn frame_mode(&self) -> FrameMode;

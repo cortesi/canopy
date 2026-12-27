@@ -3,7 +3,7 @@
 //! are drawn from geometry, as terminals draw them, so that lines join across
 //! cells and shapes fill their cells exactly.
 
-/// Sparse edge decorations drawn around the text layer.
+/// Sparse rules drawn above text and images.
 mod borders;
 /// Box drawing, block elements, braille, and triangles, drawn from geometry.
 mod glyphs;
@@ -183,10 +183,6 @@ impl Screenshot {
         for cell in &cells {
             canvas.fill(cell.rect, cell.bg);
         }
-        let (below, above) = borders::prepare(&mut canvas, capture, self.cell_w, self.cell_h)?;
-        for rect in below {
-            borders::paint(&mut canvas, rect);
-        }
         let decoded: HashMap<u32, (&CaptureGraphic, Vec<u8>)> = capture
             .graphics
             .iter()
@@ -200,9 +196,7 @@ impl Screenshot {
                 self.draw_cell(&mut canvas, cell);
             }
         }
-        for rect in above {
-            borders::paint(&mut canvas, rect);
-        }
+        borders::draw(&mut canvas, capture, self.cell_w, self.cell_h)?;
         Ok(canvas)
     }
 
@@ -583,8 +577,7 @@ mod tests {
         render::{BorderRun, CapturedJunction, TermBuf},
         style::{AttrSet, Color, ResolvedStyle},
     };
-    use itty_borders::fixtures;
-    use itty_protocol::{BorderSet, Color as Ink, Layer, Outside};
+    use itty_protocol::{Color as Ink, Outside, Style};
 
     use super::*;
 
@@ -708,71 +701,51 @@ mod tests {
         ]
     }
 
-    /// The shared fixture has the same stroke on all eight perimeter arms.
-    fn outline(set: BorderSet) -> BorderRun {
+    /// A single rule cell with a transparent backdrop.
+    fn rule(arms: u16) -> BorderRun {
         BorderRun {
             x: 0,
             y: 0,
             vertical: false,
             len: 1,
-            mask: 255,
-            stroke: set.segments[0].expect("fixture stroke"),
-            joints: set.joints,
-            radius: set.radius,
-            outside: set.outside,
-            junction: None,
-        }
-    }
-
-    /// Top of a divider in the standard's three-pane example.
-    fn divider() -> BorderRun {
-        let exterior = Some(Outside::Rgb(16, 24, 32));
-        BorderRun {
-            x: 0,
-            y: 0,
-            vertical: false,
-            len: 1,
-            mask: 2816,
-            stroke: itty_protocol::Stroke {
+            junction: CapturedJunction {
+                arms,
                 width: 30,
                 color: Ink::Rgb(128, 160, 192),
-                placement: itty_protocol::Placement::Inside,
-                layer: Layer::Below,
-                style: itty_protocol::Style::Solid,
-                priority: 0,
-                offset: 0,
-            },
-            joints: 0,
-            radius: None,
-            outside: None,
-            junction: Some(CapturedJunction {
-                overlay_fills: false,
+                style: Style::Solid,
+                radius: 0,
                 gap: None,
-                left: Some(Ink::Rgb(60, 60, 60)),
+                left: None,
                 right: None,
                 top: None,
                 bottom: None,
                 x: 128,
                 y: 197,
-                nw: exterior,
-                ne: exterior,
-                se: Some(Outside::Rgb(32, 42, 52)),
-                sw: Some(Outside::Rgb(24, 36, 48)),
-            }),
+                nw: None,
+                ne: None,
+                se: None,
+                sw: None,
+            },
         }
     }
 
     #[test]
-    fn displaced_edge_meets_a_junction_without_an_exterior_stem() -> Result<()> {
+    fn a_line_meets_a_junction_without_an_exterior_stem() -> Result<()> {
         let style = ResolvedStyle::new(Color::White, Color::Black, AttrSet::default());
         let mut capture = TermBuf::new(Size::new(2, 1), ' ', style)?.capture();
-        let mut edge = divider();
-        edge.mask = 3;
-        edge.junction = None;
-        edge.outside = Some(Outside::Rgb(16, 24, 32));
-        edge.stroke.offset = 197;
-        edge.stroke.color = Ink::Rgb(60, 60, 60);
-        capture.borders = vec![edge, BorderRun { x: 1, ..divider() }];
+        let exterior = Some(Outside::Rgb(16, 24, 32));
+        let mut edge = rule(768);
+        edge.junction.nw = exterior;
+        edge.junction.ne = exterior;
+        edge.junction.color = Ink::Rgb(60, 60, 60);
+        let mut divider = rule(2816);
+        divider.x = 1;
+        divider.junction.nw = exterior;
+        divider.junction.ne = exterior;
+        divider.junction.left = Some(edge.junction.color);
+        divider.junction.se = Some(Outside::Rgb(32, 42, 52));
+        divider.junction.sw = Some(Outside::Rgb(24, 36, 48));
+        capture.borders = vec![edge, divider];
         let mut shot = Screenshot::new(ScreenshotOptions::default())?;
         [shot.cell_w, shot.cell_h] = [17, 37];
         let canvas = shot.draw(&capture)?;
@@ -798,30 +771,62 @@ mod tests {
     }
 
     #[test]
-    fn the_png_matches_the_terminal_border_fixtures() -> Result<()> {
+    fn the_png_matches_the_junction_style_reference_cases() -> Result<()> {
         let style = ResolvedStyle::new(Color::White, Color::Black, AttrSet::default());
         let mut capture = TermBuf::new(Size::new(1, 1), ' ', style)?.capture();
-        let mut shot = Screenshot::new(ScreenshotOptions {
-            font_size: 14.,
-            scale: 1.25,
-        })?;
-        for case in fixtures::cases() {
-            [shot.cell_w, shot.cell_h] = case.pitch;
-            capture.borders = vec![outline(case.set)];
+        let mut shot = Screenshot::new(ScreenshotOptions::default())?;
+        [shot.cell_w, shot.cell_h] = [17, 37];
+        // Addendum E, section 4. The channel and holes show either the
+        // upper panel or the lower gap depending on the row.
+        let mut line = rule(768);
+        line.junction.y = 59;
+        line.junction.width = 24;
+        line.junction.color = Ink::Rgb(128, 128, 128);
+        line.junction.nw = Some(Outside::Rgb(27, 27, 27));
+        line.junction.ne = line.junction.nw;
+        line.junction.gap = Some(Outside::Rgb(5, 5, 5));
+        for pattern in [Style::Solid, Style::Dashed, Style::Dotted, Style::Double] {
+            line.junction.style = pattern;
+            capture.borders = vec![line];
             let png = shot.png(&capture)?;
             let actual = image::load_from_memory(&png.data).expect("PNG").into_rgb8();
-            assert_eq!([png.width, png.height], case.pitch);
-            for (points, expected) in [(case.on, [255, 0, 0]), (case.off, [0, 0, 0])] {
-                for &(x, y) in points {
+            assert_eq!([png.width, png.height], [17, 37]);
+            for x in 0..17 {
+                let on = match pattern {
+                    Style::Solid | Style::Double => true,
+                    Style::Dashed => matches!(x, 2..=5 | 10..=14),
+                    Style::Dotted => matches!(x, 3..=4 | 11..=12),
+                };
+                let double = pattern == Style::Double;
+                for y in 0..37 {
+                    let expected = match y {
+                        8 if on => 128,
+                        0..=8 => 27,
+                        9 if on && !double => 128,
+                        10 if double => 128,
+                        9..=11 => 5,
+                        12..=13 if double => 5,
+                        _ => 0,
+                    };
                     assert_eq!(
                         actual.get_pixel(x, y).0,
-                        expected,
-                        "{x},{y} at {:?}",
-                        case.pitch
+                        [expected; 3],
+                        "{pattern:?} {x},{y}"
                     );
                 }
             }
         }
+        let mut bend = rule(2560);
+        bend.junction.width = 24;
+        bend.junction.y = 128;
+        bend.junction.style = Style::Double;
+        bend.junction.se = Some(Outside::Rgb(27, 27, 27));
+        capture.borders = vec![bend];
+        let canvas = shot.draw(&capture)?;
+        for (x, y) in [(7, 17), (8, 17), (9, 17), (7, 18), (7, 19), (9, 19)] {
+            assert_eq!(pixel(&canvas, x, y), [128, 160, 192]);
+        }
+        assert_eq!(pixel(&canvas, 8, 18), [27; 3]);
         Ok(())
     }
 
@@ -831,33 +836,27 @@ mod tests {
         let mut buffer = TermBuf::new(Size::new(3, 2), ' ', style)?;
         buffer.text(&style, Line::new(1, 0, 1), "█")?;
         let mut capture = buffer.capture();
-        let mut top = outline(fixtures::cases()[0].set);
-        top.mask = 3;
-        top.len = 3;
-        top.outside = Some(Outside::Rgb(0, 255, 0));
-        let left = BorderRun {
-            mask: 192,
-            vertical: true,
-            len: 2,
-            ..top
-        };
-        capture.borders = vec![top, left];
-        let mut shot = Screenshot::new(ScreenshotOptions {
-            font_size: 14.,
-            scale: 1.25,
-        })?;
-        let w = shot.cell_w as i32;
-        let h = shot.cell_h as i32;
+        let mut shot = Screenshot::new(ScreenshotOptions::default())?;
+        [shot.cell_w, shot.cell_h] = [17, 37];
+        let mut turn = rule(2560);
+        turn.junction.x = 0;
+        turn.junction.y = 0;
+        let mut top = rule(768);
+        top.x = 1;
+        top.len = 2;
+        top.junction.y = 0;
+        let mut left = rule(3072);
+        left.y = 1;
+        left.junction.x = 0;
+        capture.borders = vec![turn, top, left];
         let canvas = shot.draw(&capture)?;
-        assert_eq!(pixel(&canvas, 0, 0), [0, 255, 0]);
-        assert_eq!(pixel(&canvas, w, 0), [255; 3]);
-        assert_eq!(pixel(&canvas, 3 * w - 1, 0), [255, 0, 0]);
-        assert_eq!(pixel(&canvas, 0, 2 * h - 1), [255, 0, 0]);
-        capture.borders[0].stroke.layer = Layer::Above;
-        let canvas = shot.draw(&capture)?;
-        for x in w..3 * w {
-            assert_eq!(pixel(&canvas, x, 0), [255, 0, 0]);
+        for x in 0..51 {
+            assert_eq!(pixel(&canvas, x, 0), [128, 160, 192]);
         }
+        for y in 0..74 {
+            assert_eq!(pixel(&canvas, 0, y), [128, 160, 192]);
+        }
+        assert_eq!(pixel(&canvas, 17, 2), [255; 3]);
         Ok(())
     }
 
@@ -865,12 +864,15 @@ mod tests {
     fn capture_border_expansion_is_bounded_by_the_grid() -> Result<()> {
         let style = ResolvedStyle::new(Color::White, Color::Black, AttrSet::default());
         let mut capture = TermBuf::new(Size::new(1, 1), ' ', style)?.capture();
-        let run = outline(fixtures::cases()[0].set);
-        let mut displaced_arm = run;
-        displaced_arm.mask = 256;
-        displaced_arm.stroke.offset = 1;
-        let mut lower_overlay = divider();
-        lower_overlay.junction.as_mut().unwrap().overlay_fills = true;
+        let run = rule(2816);
+        let mut rounded = run;
+        rounded.junction.radius = 8;
+        let mut patterned = run;
+        patterned.junction.style = Style::Double;
+        let mut disconnected = run;
+        disconnected.junction.nw = Some(Outside::Default);
+        let mut thick = run;
+        thick.junction.width = 65;
         let mut shot = Screenshot::new(ScreenshotOptions::default())?;
         for invalid in [
             vec![BorderRun {
@@ -882,21 +884,14 @@ mod tests {
                 vertical: true,
                 ..run
             }],
-            vec![BorderRun { mask: 0, ..run }],
-            vec![displaced_arm],
-            vec![lower_overlay],
+            vec![rule(0)],
+            vec![rule(0xfff)],
+            vec![rounded],
+            vec![patterned],
+            vec![disconnected],
+            vec![thick],
             vec![run, run],
-            vec![run, divider()],
-            vec![divider(), run],
-            vec![divider(), divider()],
-            vec![BorderRun {
-                mask: 0xfff,
-                ..divider()
-            }],
-            vec![BorderRun {
-                radius: Some(8),
-                ..divider()
-            }],
+            vec![run, rule(768)],
         ] {
             capture.borders = invalid;
             assert!(shot.draw(&capture).is_err());
@@ -986,14 +981,10 @@ mod tests {
         [shot.cell_w, shot.cell_h] = [17, 37];
         let original = shot.draw(&capture)?;
         for top in [true, false] {
-            let mut edge = divider();
-            edge.mask = 768;
-            edge.stroke.width = 24;
-            edge.stroke.layer = Layer::Above;
+            let mut edge = rule(768);
             let panel = Some(Outside::Rgb(26, 26, 26));
-            let j = edge.junction.as_mut().unwrap();
-            j.overlay_fills = true;
-            j.left = None;
+            let j = &mut edge.junction;
+            j.width = 24;
             j.y = if top { 197 } else { 59 };
             [j.nw, j.ne, j.se, j.sw] = if top {
                 [None, None, panel, panel]
@@ -1039,33 +1030,17 @@ mod tests {
         // Addendum D's elbow and straight edge with one primary color
         // per region to expose any bleeding through the inner curve.
         let panel = Some(Outside::Rgb(0, 0, 255));
-        let mut corner = divider();
-        corner.mask = 2560;
-        corner.radius = Some(96);
-        corner.stroke.layer = Layer::Above;
-        corner.stroke.color = Ink::Rgb(255, 0, 0);
-        corner.stroke.width = 32;
-        corner.junction = Some(CapturedJunction {
-            x: 110,
-            y: 196,
-            overlay_fills: true,
-            gap: None,
-            left: None,
-            right: None,
-            top: None,
-            bottom: None,
-            nw: None,
-            ne: None,
-            se: panel,
-            sw: None,
-        });
-        let mut edge = BorderRun {
-            x: 1,
-            mask: 768,
-            radius: None,
-            ..corner
-        };
-        edge.junction.as_mut().unwrap().sw = panel;
+        let mut corner = rule(2560);
+        corner.junction.radius = 96;
+        corner.junction.color = Ink::Rgb(255, 0, 0);
+        corner.junction.width = 32;
+        corner.junction.x = 110;
+        corner.junction.y = 196;
+        corner.junction.se = panel;
+        let mut edge = BorderRun { x: 1, ..corner };
+        edge.junction.arms = 768;
+        edge.junction.radius = 0;
+        edge.junction.sw = panel;
         capture.borders = vec![corner, edge];
         // The outer test pixel takes 41 of 64 samples from the live image.
         for (green, exposed) in [(255, 163), (128, 82)] {
@@ -1093,10 +1068,10 @@ mod tests {
                 };
                 assert_eq!(pixel(&canvas, 16, y), expected);
             }
-            capture.borders[1].junction.as_mut().unwrap().overlay_fills = false;
-            let early = shot.draw(&capture)?;
-            assert_eq!(pixel(&early, 16, 35), [0, green, 0]);
-            capture.borders[1] = edge;
+            capture.borders.pop();
+            let uncovered = shot.draw(&capture)?;
+            assert_eq!(pixel(&uncovered, 16, 35), [0, green, 0]);
+            capture.borders.push(edge);
         }
         Ok(())
     }
@@ -1142,15 +1117,11 @@ mod tests {
         assert_eq!(pixel(&canvas, w / 4, h / 2), [255, 0, 0]);
         assert_eq!(pixel(&canvas, w + (3 * w) / 4, h / 2), [0, 0, 255]);
 
-        // A foreground color of 42 still addresses the image. Only the
-        // stroke layer determines whether the image covers the border.
-        let mut line = outline(fixtures::cases()[0].set);
-        line.mask = 192;
-        line.stroke.color = Ink::Palette(10);
+        // The foreground still addresses the image under the palette rule.
+        let mut line = rule(3072);
+        line.junction.x = 0;
+        line.junction.color = Ink::Palette(10);
         capture.borders.push(line);
-        let under = shot.draw(&capture).expect("under the image");
-        assert_eq!(pixel(&under, 0, h / 2), [255, 0, 0]);
-        capture.borders[0].stroke.layer = Layer::Above;
         let over = shot.draw(&capture).expect("over the image");
         assert_eq!(pixel(&over, 0, h / 2), [0, 255, 0]);
         assert_eq!(pixel(&over, w / 4, h / 2), [255, 0, 0]);

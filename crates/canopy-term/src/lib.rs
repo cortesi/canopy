@@ -107,8 +107,9 @@ impl TermCommand {
     }
 
     /// Select the capabilities this test terminal offers during discovery.
-    /// By default offer cell borders and pixel input. Edge modes use 9 × 18
-    /// pixel cells. The child still negotiates and selects its own layout.
+    /// By default offer full junction support and pixel input. Native modes use
+    /// 9 × 18 pixel cells. The child still negotiates and selects its own
+    /// layout.
     #[must_use]
     pub fn frame_mode(mut self, mode: FrameMode) -> Self {
         self.host = Self::capabilities(mode);
@@ -954,6 +955,7 @@ mod tests {
         for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
             let request = terminal_request(&command.clone().frame_mode(mode), size);
             assert_eq!(request.host.cell_borders, mode != FrameMode::Glyphs);
+            assert!(!request.host.base_cell_borders);
             assert_eq!(request.host.pixel_mouse, mode == FrameMode::Precise);
             if mode != FrameMode::Glyphs {
                 assert_eq!(request.host.cell_pixels, (9, 18));

@@ -16,19 +16,19 @@ use crate::BoxGlyphs;
 pub enum FrameError {
     /// Stroke widths run from 1 to 64.
     Width(u8),
-    /// Priorities run from 0 to 15.
-    Priority(u8),
     /// Corner radii run from 1 to 256.
     Radius(u16),
-    /// A scrollbar reserves priorities 12 through 15.
-    TrackPriority(u8),
+    /// Rounded elbows require a solid line.
+    PatternedCorners,
+    /// A connected row needs solid bars and dividers.
+    PatternedColumns,
     /// A plain border owns no scrollbar.
     BorderTrack,
     /// Columns owns only vertical scrollbars.
     HorizontalTrack,
     /// Columns supplies the captions for each pane separately.
     PaneCaption,
-    /// Focus must preserve reservations.
+    /// Focus must preserve both cell reservations and stroke geometry.
     Geometry,
     /// Focus must preserve caption contents.
     Captions,
@@ -38,13 +38,13 @@ impl fmt::Display for FrameError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Width(v) => write!(f, "frame width {v} outside 1..=64"),
-            Self::Priority(v) => write!(f, "frame priority {v} outside 0..=15"),
             Self::Radius(v) => write!(f, "frame radius {v} outside 1..=256"),
-            Self::TrackPriority(v) => write!(f, "priority {v} reserved by scrollbar"),
+            Self::PatternedCorners => f.write_str("rounded corners require a solid frame"),
+            Self::PatternedColumns => f.write_str("columns require solid frames"),
             Self::BorderTrack => f.write_str("a border cannot have a scrollbar"),
             Self::HorizontalTrack => f.write_str("columns cannot have horizontal scrollbars"),
             Self::PaneCaption => f.write_str("set columns captions on individual panes"),
-            Self::Geometry => f.write_str("focused frame changes layout"),
+            Self::Geometry => f.write_str("focused frame changes geometry"),
             Self::Captions => f.write_str("focused frame changes captions"),
         }
     }
@@ -95,37 +95,19 @@ bounded!(
     u16,
     1..=256
 );
-bounded!(
-    /// Higher priority wins a shared edge, from 0 to 15.
-    Priority,
-    u8,
-    0..=15
-);
 
-/// One side of an outline.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Stroke {
-    /// Style path whose foreground colors the stroke.
-    pub style: String,
-    /// Requested width.
-    pub width: Width,
-    /// Line pattern.
-    pub pattern: Pattern,
-    /// Precedence on overlapping edges.
-    pub priority: Priority,
-}
-
-/// The sides to draw. A missing side claims no edge.
+/// Foreground style paths for an outline. A missing side claims no edge.
+/// Width and pattern belong to the entire frame.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sides {
     /// Top edge.
-    pub top: Option<Stroke>,
+    pub top: Option<String>,
     /// Right edge.
-    pub right: Option<Stroke>,
+    pub right: Option<String>,
     /// Bottom edge.
-    pub bottom: Option<Stroke>,
+    pub bottom: Option<String>,
     /// Left edge.
-    pub left: Option<Stroke>,
+    pub left: Option<String>,
 }
 
 /// Shape of an elbow between two strokes.
@@ -211,14 +193,21 @@ pub struct JunctionGlyphs {
 }
 
 /// A frame's strokes, ground, captions and scrollbars.
+///
+/// Every side shares one width and pattern. Rounded corners and connected
+/// panes require a solid line. Use square corners on an independent frame
+/// for double, dashed or dotted lines. Focus can recolor the frame while
+/// its geometry stays fixed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameSpec {
-    /// Present sides and their ink.
+    /// Width shared by all present sides.
+    pub width: Width,
+    /// One line pattern throughout the outline.
+    pub pattern: Pattern,
+    /// Present sides and their individual colors.
     pub sides: Sides,
-    /// Elbow shapes.
+    /// Elbow shapes. Different adjacent style paths produce a square join.
     pub corners: Corners,
-    /// Extra space between the frame and the body, in whole cells.
-    pub padding: Edges,
     /// Requested space from the body side of each rule cell to the ink,
     /// in 256ths of a cell width on both axes. The default is 128. The
     /// renderer clamps this to leave at least one pixel on both sides
@@ -227,6 +216,8 @@ pub struct FrameSpec {
     pub clearance: u16,
     /// Style path for the ground throughout the box.
     pub fill: Option<String>,
+    /// Extra space between the frame and the body, in whole cells.
+    pub padding: Edges,
     /// Reserved top row.
     pub header: Option<Band>,
     /// Reserved bottom row.
@@ -244,23 +235,20 @@ pub struct FrameSpec {
 impl FrameSpec {
     /// A thin square outline with no padding, ground, bands or tracks.
     pub fn outline(style: impl Into<String>) -> Self {
-        let stroke = Stroke {
-            style: style.into(),
+        let style = style.into();
+        Self {
             width: Width(24),
             pattern: Pattern::Solid,
-            priority: Priority(0),
-        };
-        Self {
             sides: Sides {
-                top: Some(stroke.clone()),
-                right: Some(stroke.clone()),
-                bottom: Some(stroke.clone()),
-                left: Some(stroke),
+                top: Some(style.clone()),
+                right: Some(style.clone()),
+                bottom: Some(style.clone()),
+                left: Some(style),
             },
             corners: Corners::default(),
-            padding: Edges::default(),
             clearance: 128,
             fill: None,
+            padding: Edges::default(),
             header: None,
             footer: None,
             vertical: Track::Off,
@@ -285,14 +273,11 @@ impl FrameSpec {
     /// The stock frame while it has focus.
     pub fn focused() -> Self {
         let mut spec = Self::framed();
-        for stroke in spec.strokes_mut() {
-            stroke.style = "frame/focused".into();
-            stroke.priority = Priority(8);
-        }
+        spec.recolor("frame/focused");
         spec
     }
 
-    /// Force ASCII rules, corners and junctions even on an edge terminal.
+    /// Force ASCII rules, corners and junctions even on a native terminal.
     pub fn ascii() -> Self {
         Self {
             fallback: BoxGlyphs::ASCII,
@@ -307,26 +292,28 @@ impl FrameSpec {
         }
     }
 
-    /// Replace the ink of every present side, preserving its pattern.
-    pub fn set_outline(
-        &mut self,
-        style: impl Into<String>,
-        width: u8,
-        priority: u8,
-    ) -> Result<(), FrameError> {
-        let width = Width::new(width)?;
-        let priority = Priority::new(priority)?;
-        self.check_priority(priority)?;
-        let style = style.into();
-        for stroke in self.strokes_mut() {
-            stroke.style.clone_from(&style);
-            stroke.width = width;
-            stroke.priority = priority;
-        }
+    /// Change the style of every present side and the width of the outline.
+    /// Preserve the line pattern, corners and missing sides.
+    pub fn set_outline(&mut self, style: impl AsRef<str>, width: u8) -> Result<(), FrameError> {
+        self.width = Width::new(width)?;
+        self.recolor(style.as_ref());
         Ok(())
     }
 
-    /// Map legacy box glyphs to the matching edge look.
+    /// Replace the color source without adding missing sides.
+    fn recolor(&mut self, style: &str) {
+        let Sides {
+            top,
+            right,
+            bottom,
+            left,
+        } = &mut self.sides;
+        for source in [top, right, bottom, left].into_iter().flatten() {
+            style.clone_into(source);
+        }
+    }
+
+    /// Map legacy glyphs to the corresponding independent outline.
     pub(crate) fn use_glyphs(&mut self, glyphs: BoxGlyphs) {
         self.fallback = glyphs;
         self.corners = if glyphs == BoxGlyphs::ROUND {
@@ -339,10 +326,8 @@ impl FrameSpec {
             BoxGlyphs::SINGLE_THICK => (48, Pattern::Solid),
             _ => (24, Pattern::Solid),
         };
-        for stroke in self.strokes_mut() {
-            stroke.width = Width(width);
-            stroke.pattern = pattern;
-        }
+        self.width = Width(width);
+        self.pattern = pattern;
     }
 
     /// The look of a pane with stock style paths.
@@ -360,36 +345,58 @@ impl FrameSpec {
             }
             .into(),
         );
-        if marked {
-            for stroke in spec.strokes_mut() {
-                stroke.priority = Priority(8);
-            }
-        }
         spec.vertical = Track::RuleAndThumb;
-        spec.use_glyphs(glyphs);
+        // A double or heavy glyph is a fallback choice. Connected dividers
+        // always meet a solid bar of the same width, even on focus changes.
+        spec.fallback = glyphs;
+        if glyphs == BoxGlyphs::ROUND {
+            spec.corners = Corners::all(Corner::Round(Radius(96)));
+        }
         spec
     }
 
-    /// Verify values which depend on the whole specification.
-    pub(crate) fn validate(&self) -> Result<(), FrameError> {
+    /// Clockwise, starting at the upper left. The two arms of a round
+    /// corner must share a color source throughout an animation.
+    pub(crate) fn radii(&self) -> [Option<u16>; 4] {
         let Sides {
             top,
             right,
             bottom,
             left,
         } = &self.sides;
-        for side in [top, right, bottom, left].into_iter().flatten() {
-            self.check_priority(side.priority)?;
+        let c = self.corners;
+        [
+            (c.top_left, left, top),
+            (c.top_right, top, right),
+            (c.bottom_right, right, bottom),
+            (c.bottom_left, bottom, left),
+        ]
+        .map(|(corner, a, b)| match corner {
+            Corner::Round(r) if a.is_some() && a == b => Some(r.get()),
+            _ => None,
+        })
+    }
+
+    /// Verify values which depend on the whole specification.
+    pub(crate) fn validate(&self) -> Result<(), FrameError> {
+        if self.pattern != Pattern::Solid && self.corners != Corners::default() {
+            return Err(FrameError::PatternedCorners);
         }
         Ok(())
     }
 
-    /// Check that focus can change the ink without moving a child.
+    /// Focus can recolor a frame without changing geometry or track behavior.
     pub(crate) fn validate_focus(&self, focused: &Self) -> Result<(), FrameError> {
         focused.validate()?;
         if self.insets() != focused.insets()
             || self.padding != focused.padding
             || self.clearance != focused.clearance
+            || self.width != focused.width
+            || self.pattern != focused.pattern
+            || self.corners != focused.corners
+            || self.radii() != focused.radii()
+            || self.vertical != focused.vertical
+            || self.horizontal != focused.horizontal
         {
             return Err(FrameError::Geometry);
         }
@@ -414,25 +421,6 @@ impl FrameSpec {
             ..FrameInsets::default()
         }
     }
-
-    /// Walk the present sides in clockwise order.
-    fn strokes_mut(&mut self) -> impl Iterator<Item = &mut Stroke> {
-        let Sides {
-            top,
-            right,
-            bottom,
-            left,
-        } = &mut self.sides;
-        [top, right, bottom, left].into_iter().flatten()
-    }
-
-    /// Scrollbar ink sits above all of the frame's sides.
-    fn check_priority(&self, priority: Priority) -> Result<(), FrameError> {
-        if priority.get() > 11 && (self.vertical != Track::Off || self.horizontal != Track::Off) {
-            return Err(FrameError::TrackPriority(priority.get()));
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -447,8 +435,6 @@ mod tests {
         assert_eq!(Radius::new(0), Err(FrameError::Radius(0)));
         assert_eq!(Radius::new(257), Err(FrameError::Radius(257)));
         assert_eq!(Radius::new(256).unwrap().get(), 256);
-        assert_eq!(Priority::new(16), Err(FrameError::Priority(16)));
-        assert_eq!(Priority::new(0).unwrap().get(), 0);
     }
 
     #[test]
@@ -463,16 +449,64 @@ mod tests {
     }
 
     #[test]
+    fn focus_rejects_new_widths_even_when_they_snap_to_the_same_pixels() {
+        let mut resting = FrameSpec::outline("resting");
+        resting.width = Width::new(30).unwrap();
+        let marked = FrameSpec::outline("marked");
+        assert!(matches!(
+            crate::Columns::new().with_frames(resting.clone(), marked.clone()),
+            Err(FrameError::Geometry)
+        ));
+        assert!(matches!(
+            crate::Frame::from_spec(resting)
+                .unwrap()
+                .with_focus_spec(marked),
+            Err(FrameError::Geometry)
+        ));
+    }
+
+    #[test]
+    fn rounded_elbows_require_one_color_source_even_before_animation() {
+        let mut resting = FrameSpec::framed();
+        let mut marked = FrameSpec::focused();
+        assert_eq!(resting.radii(), [Some(96); 4]);
+        marked.sides.left = Some("contrast".into());
+        assert_eq!(marked.radii(), [None, Some(96), Some(96), None]);
+        assert_eq!(resting.validate_focus(&marked), Err(FrameError::Geometry));
+        resting.sides.left = Some("muted".into());
+        assert_eq!(resting.validate_focus(&marked), Ok(()));
+        marked.corners.top_right = Corner::Square;
+        assert_eq!(resting.validate_focus(&marked), Err(FrameError::Geometry));
+    }
+
+    #[test]
+    fn patterns_are_uniform_and_only_fit_square_independent_frames() {
+        for pattern in [Pattern::Double, Pattern::Dashed, Pattern::Dotted] {
+            let mut spec = FrameSpec::outline("pattern");
+            spec.pattern = pattern;
+            spec.set_outline("ink", 40).unwrap();
+            assert_eq!(spec.pattern, pattern);
+            assert_eq!(spec.validate(), Ok(()));
+            let mut other = spec.clone();
+            other.pattern = Pattern::Solid;
+            assert_eq!(spec.validate_focus(&other), Err(FrameError::Geometry));
+            assert!(matches!(
+                crate::Columns::new().with_frames(spec.clone(), spec.clone()),
+                Err(FrameError::PatternedColumns)
+            ));
+            spec.corners.top_left = Corner::Round(Radius(96));
+            assert_eq!(spec.validate(), Err(FrameError::PatternedCorners));
+        }
+    }
+
+    #[test]
     fn outline_changes_are_atomic_and_preserve_missing_sides() {
         let mut frame = FrameSpec::framed();
         frame.sides.bottom = None;
         let original = frame.clone();
-        assert_eq!(
-            frame.set_outline("other", 48, 12),
-            Err(FrameError::TrackPriority(12))
-        );
+        assert_eq!(frame.set_outline("other", 65), Err(FrameError::Width(65)));
         assert_eq!(frame, original);
-        frame.set_outline("frame/focused", 24, 8).unwrap();
+        frame.set_outline("frame/focused", 24).unwrap();
         let mut expected = FrameSpec::focused();
         expected.sides.bottom = None;
         assert_eq!(frame, expected);

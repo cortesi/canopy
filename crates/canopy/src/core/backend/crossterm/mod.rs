@@ -17,7 +17,6 @@ use std::{
 use tokio::runtime::Builder;
 #[cfg(test)]
 use xterm::event as cevent;
-use xterm::style;
 
 use self::input::EventSource;
 pub use self::{output::CrosstermRender, session::CrosstermControl};
@@ -161,33 +160,21 @@ fn handle_render_error(
 /// resize or resume invalidates the previous output even on the same grid.
 fn apply_session(cnpy: &mut Canopy, backend: &mut CrosstermRender, session: &CrosstermControl) {
     let probe = session.probe;
-    let mode = if probe.borders.is_none() {
+    backend.native_frames = !session.options.force_glyphs && probe.native_frames();
+    let mode = if !backend.native_frames {
         FrameMode::Glyphs
     } else if session.precise() {
         FrameMode::Precise
     } else {
         FrameMode::Gutters
     };
-    let borders = probe.frame_borders();
-    let features = borders.unwrap_or_default();
     cnpy.set_frame_features(FrameFeatures {
-        style: features.style,
-        priority: features.priority,
-        round: features.round,
-        outside: features.outside,
-        radius: features.radius,
-        offset: features.offset,
-        junction: features.junction,
-        arm_colors: features.arm_colors,
-        overlay_fills: features.overlay_fills,
-        overlay_gap: features.overlay_gap,
-        color: !style::Colored::ansi_color_disabled_memoized(),
+        color: backend.color,
         pitch: probe.pitch,
     });
     cnpy.set_frame_mode(mode);
     cnpy.set_graphics(probe.capabilities);
     cnpy.invalidate_output();
-    backend.borders = borders;
 }
 
 /// Run the terminal adapter until the application requests an exit.

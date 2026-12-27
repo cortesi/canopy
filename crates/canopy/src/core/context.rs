@@ -190,7 +190,7 @@ impl dyn ViewContext + '_ {
         self.core().frame_mode
     }
 
-    /// Frame styles and exact cell pitch supported by the active host.
+    /// Color policy and exact cell pitch of the active host.
     pub fn frame_features(&self) -> FrameFeatures {
         self.core().frame_features
     }

@@ -11,7 +11,7 @@ mod tests {
         geom::{Line, Rect, Size},
         input::mouse::ScrollTrack,
         layout::{FrameInsets, FrameMode, Layout, ScrollAxis},
-        render::{EdgeStroke, Pattern, Render, Side},
+        render::{EdgeRole, EdgeStroke, Pattern, Render, Side},
         runtime::{FrameInfo, WidgetSemantics},
     };
 
@@ -102,14 +102,14 @@ mod tests {
                 return Ok(());
             };
             let body = layout.content.tl;
-            render.text("text", Line::new(body.x, body.y, 3), "abc")?;
             let outline = render.frame_outline(layout.outer, [Some(128); 4], 128, [false; 2]);
+            render.frame_ground(outline, [true, false, false, true], Some("text"), false);
+            render.text("text", Line::new(body.x, body.y, 3), "abc")?;
             let stroke = EdgeStroke {
                 style: "text",
                 width: 32,
                 pattern: Pattern::Solid,
-                priority: 7,
-                gutter: false,
+                role: EdgeRole::Frame,
             };
             render.edge(outline, Side::Top, 0..layout.outer.w, stroke);
             render.edge(outline, Side::Left, 0..layout.outer.h, stroke);
@@ -172,14 +172,14 @@ mod tests {
                 local corner = false
                 for i, run in snapshot.borders do
                     canopy.assert(run.x == captured[i].x and run.y == captured[i].y)
-                    canopy.assert(run.mask == captured[i].mask and run.len == captured[i].len)
+                    local rule, saved = run.junction, captured[i].junction
+                    canopy.assert(rule.arms == saved.arms and run.len == captured[i].len)
                     canopy.assert(run.vertical == captured[i].vertical)
-                    canopy.assert(run.stroke.width == 32 and run.stroke.style == "Solid")
-                    canopy.assert(run.stroke.priority == 7 and run.stroke.layer == captured[i].stroke.layer)
-                    canopy.assert(run.stroke.offset > 0 and run.stroke.offset == captured[i].stroke.offset)
+                    canopy.assert(rule.width == 32 and rule.style == "Solid")
+                    canopy.assert(rule.x == saved.x and rule.y == saved.y)
                     if run.x == 0 and run.y == 0 then
-                        canopy.assert(run.joints == 1 and run.radius == 128)
-                        canopy.assert(run.outside ~= nil)
+                        canopy.assert(rule.arms == 2560 and rule.radius == 128)
+                        canopy.assert(rule.se ~= nil)
                         corner = true
                     end
                 end
@@ -200,9 +200,6 @@ mod tests {
                 canopy.assert(track.start == 2 and track.len == 1)
                 canopy.assert(track.exposed_start == 4 and track.exposed_end == 6)
                 canopy.assert(track.thumb_start == 2 and track.thumb_len == 1)
-                for _, run in snapshot.borders do
-                    canopy.assert(run.stroke.layer == "Below", "an ordinary outline belongs below text")
-                end
                 return true
             "#
             )?,
@@ -225,13 +222,14 @@ mod tests {
                     style: "text",
                     width: 30,
                     pattern: Pattern::Solid,
-                    priority: 0,
-                    gutter: false,
+                    role: EdgeRole::Frame,
                 };
                 let left =
                     render.frame_outline(Rect::new(0, 0, 4, 4), [None; 4], 128, [false, true]);
                 let right =
                     render.frame_outline(Rect::new(3, 0, 4, 4), [None; 4], 128, [true, false]);
+                render.frame_ground(left, [true, true, true, false], Some("text"), false);
+                render.frame_ground(right, [true, false, true, true], Some("text"), false);
                 for (outline, side) in [(left, Side::Right), (right, Side::Left)] {
                     render.edge(outline, Side::Top, 0..7, stroke);
                     render.edge(outline, Side::Bottom, 0..7, stroke);
@@ -251,13 +249,13 @@ mod tests {
                 local masks = {}
                 for i, run in assert(canopy.snapshot()).borders do
                     if run.x == 3 then
-                        local node = assert(run.junction)
-                        local saved = assert(captured[i].junction)
+                        local node = run.junction
+                        local saved = captured[i].junction
                         canopy.assert(node.x == 128 and node.y == saved.y)
                         canopy.assert(node.nw ~= nil and node.ne ~= nil)
                         canopy.assert(node.se ~= nil and node.sw ~= nil)
-                        canopy.assert(run.stroke.offset == 0)
-                        table.insert(masks, run.mask)
+                        canopy.assert(node.arms == saved.arms)
+                        table.insert(masks, node.arms)
                     end
                 end
                 return masks[1] == 2816 and masks[2] == 3072 and masks[3] == 1792

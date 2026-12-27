@@ -10,7 +10,7 @@ use canopy::{
     text::Span,
 };
 use canopy_widgets::{
-    BoxGlyphs, Columns, Container, Corner, Corners, Frame, FrameSpec, Pattern, Radius, Text,
+    BoxGlyphs, Columns, Container, Corner, Corners, Frame, FrameSpec, Pattern, Radius, Text, Width,
 };
 
 use crate::{fixed_row, flex_row};
@@ -147,13 +147,13 @@ impl BoxGym {
 
     /// Equal widths keep the shared horizontal runs connected at any pitch.
     fn look(&self, focused: bool) -> Result<FrameSpec> {
-        let mut spec = FrameSpec::outline("box/rule");
-        let (ink, fill, priority) = if focused {
-            ("box/active", "box/selected", 8)
+        let (ink, fill) = if focused {
+            ("box/active", "box/selected")
         } else {
-            ("box/rule", "box/ground", 0)
+            ("box/rule", "box/ground")
         };
-        spec.set_outline(ink, WIDTHS[self.width], priority)?;
+        let mut spec = FrameSpec::outline(ink);
+        spec.width = Width::new(WIDTHS[self.width])?;
         spec.fill = (!self.unfilled).then(|| fill.into());
         spec.clearance = GAPS[self.gap];
         spec.padding = Edges::all(self.padding);
@@ -209,7 +209,7 @@ impl BoxGym {
         ] {
             let mut spec = normal.clone();
             spec.padding = Edges::default();
-            spec.set_outline("box/sample", WIDTHS[self.width], 0)?;
+            spec.set_outline("box/sample", WIDTHS[self.width])?;
             if pattern != Pattern::Solid {
                 spec.corners = Corners::default();
                 spec.fallback = if pattern == Pattern::Double {
@@ -218,18 +218,7 @@ impl BoxGym {
                     BoxGlyphs::SINGLE
                 };
             }
-            let sides = &mut spec.sides;
-            for stroke in [
-                &mut sides.left,
-                &mut sides.right,
-                &mut sides.top,
-                &mut sides.bottom,
-            ]
-            .into_iter()
-            .flatten()
-            {
-                stroke.pattern = pattern;
-            }
+            spec.pattern = pattern;
             if self.lines {
                 spec.sides.left = None;
                 spec.sides.right = None;

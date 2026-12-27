@@ -312,7 +312,7 @@ impl CrosstermControl {
     }
 
     /// Retire stale mouse reports and negotiate again before routing against
-    /// the new layout. A size query and DA1 fence the change of units.
+    /// the new layout. Recheck the host and pitch in one DA1 batch.
     pub(super) fn resize(&mut self, grid: (u16, u16)) -> io::Result<()> {
         let input = self
             .input
@@ -325,6 +325,7 @@ impl CrosstermControl {
             &mut self.terminal,
             Probe {
                 cells: true,
+                borders: !self.options.force_glyphs,
                 ..Probe::default()
             },
             self.options.probe_timeout,
@@ -339,7 +340,7 @@ impl CrosstermControl {
         )
     }
 
-    /// A fresh confirmation is required for zero-gutter layout.
+    /// Pixel routing requires a fresh confirmation.
     pub(super) fn precise(&self) -> bool {
         self.capabilities.mouse.precise
     }
@@ -569,7 +570,7 @@ mod tests {
     /// Negotiable cell and pixel reporting with an exact cell pitch.
     fn adaptive(sgr: u8, pixels: u8) -> ProbeResult {
         ProbeResult {
-            borders: Some(itty_protocol::Features::ALL),
+            rules: true,
             pitch: Some((9, 18)),
             complete: true,
             modes: probe::MouseModes {

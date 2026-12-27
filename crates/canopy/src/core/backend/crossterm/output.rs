@@ -13,7 +13,7 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use flate2::{Compression, write::ZlibEncoder};
-use itty_protocol::{Change, Features};
+use itty_protocol::{Change, Junction, Layer, Outside};
 use xterm::{QueueableCommand as _, clipboard::CopyToClipboard, style, terminal::BorderCommand};
 
 use super::translate_result;
@@ -21,7 +21,7 @@ use super::translate_result;
 use crate::testing::backend::FrameCapture;
 use crate::{
     core::text,
-    error::Result,
+    error::{Error, Result},
     geom::Point,
     render::{GraphicPlacement, PLACEHOLDER_CHAR, RenderBackend},
     style::{Color, ResolvedStyle},
@@ -167,9 +167,9 @@ enum Output {
 /// xterm-backed render backend.
 pub struct CrosstermRender {
     /// Color policy for both SGR and border commands in this session.
-    color: bool,
-    /// Capabilities explicitly acknowledged by this terminal.
-    pub(super) borders: Option<Features>,
+    pub(super) color: bool,
+    /// The session selected the native rule renderer.
+    pub(super) native_frames: bool,
     /// Destination for synchronized frames and recovery writes.
     fp: Output,
     /// Encoded commands for the current frame, discarded if emission fails.
@@ -199,7 +199,7 @@ impl CrosstermRender {
     pub(crate) fn capturing() -> Self {
         let mut renderer = Self::default();
         renderer.color = true;
-        renderer.borders = Some(Features::ALL);
+        renderer.native_frames = true;
         renderer.fp = Output::Capture(FrameCapture::default());
         renderer
     }
@@ -710,7 +710,7 @@ impl Default for CrosstermRender {
         Self {
             fp: Output::Terminal(io::stderr()),
             color: !style::Colored::ansi_color_disabled_memoized(),
-            borders: None,
+            native_frames: false,
             pending: Vec::with_capacity(64 * 1024),
             cursor: None,
             style: None,
@@ -721,71 +721,6 @@ impl Default for CrosstermRender {
     }
 }
 
-/// Degrade to the peer's advertised features without changing text SGR.
-fn supported_change(features: Features, color: bool, mut change: Change) -> Option<Change> {
-    match &mut change {
-        Change::Junction(node) => {
-            if !features.junction {
-                return None;
-            }
-            node.overlay_fills &= features.overlay_fills;
-            if !node.overlay_fills || !features.overlay_gap || !color {
-                node.gap = None;
-            }
-            if !features.arm_colors || !color {
-                node.arm_colors = [None; 4];
-            }
-            if !color {
-                node.color = itty_protocol::Color::Foreground;
-                for fill in node.fills.iter_mut().flatten() {
-                    *fill = itty_protocol::Outside::Default;
-                }
-            }
-        }
-        Change::Segments {
-            stroke: Some(ink), ..
-        } => {
-            if !features.offset {
-                ink.offset = 0;
-            }
-            if !features.style {
-                ink.style = itty_protocol::Style::Solid;
-            }
-            if !features.priority {
-                ink.priority = 0;
-            }
-            if !color {
-                ink.color = itty_protocol::Color::Foreground;
-            }
-        }
-        Change::Segments { stroke: None, .. } => {}
-        Change::Joints {
-            round,
-            radius,
-            outside,
-            ..
-        } => {
-            if !features.round {
-                return None;
-            }
-            if !features.radius {
-                *radius = None;
-            }
-            if !color && outside.is_some() {
-                *outside = Some(itty_protocol::Outside::Default);
-            }
-            if !features.outside {
-                if outside.is_some() {
-                    *round = false;
-                    *radius = None;
-                }
-                *outside = None;
-            }
-        }
-    }
-    Some(change)
-}
-
 impl RenderBackend for CrosstermRender {
     fn begin_repaint(&mut self) -> Result<()> {
         self.pending.extend_from_slice(b"\x1b[0m");
@@ -793,12 +728,31 @@ impl RenderBackend for CrosstermRender {
         Ok(())
     }
 
-    fn border(&mut self, loc: Point, change: Change, rows: u16, cols: u16) -> Result<()> {
-        let Some(features) = self.borders else {
+    fn border(&mut self, loc: Point, rule: Option<Junction>, rows: u16, cols: u16) -> Result<()> {
+        if !self.native_frames {
             return Ok(());
-        };
-        let Some(change) = supported_change(features, self.color, change) else {
-            return Ok(());
+        }
+        let change = match rule {
+            Some(mut node) => {
+                if !node.overlay_fills || node.layer != Layer::Above {
+                    return Err(Error::Invalid(
+                        "frame rules require upper-layer fills".into(),
+                    ));
+                }
+                if !self.color {
+                    node.color = itty_protocol::Color::Foreground;
+                    node.arm_colors = [None; 4];
+                    node.gap = None;
+                    for fill in node.fills.iter_mut().flatten() {
+                        *fill = Outside::Default;
+                    }
+                }
+                Change::Junction(node)
+            }
+            None => Change::Segments {
+                mask: 4095,
+                stroke: None,
+            },
         };
         let x = translate_result(cell_coord(loc.x))?;
         let y = translate_result(cell_coord(loc.y))?;
@@ -829,7 +783,8 @@ impl RenderBackend for CrosstermRender {
     }
 
     fn sync_graphics(&mut self, graphics: &[GraphicPlacement]) -> Result<()> {
-        translate_result(self.encode_graphics_sync(graphics))
+        // Kitty placeholders carry their IDs in the foreground color.
+        translate_result(self.encode_graphics_sync(if self.color { graphics } else { &[] }))
     }
 
     fn flush(&mut self) -> Result<()> {
@@ -901,179 +856,96 @@ impl RenderBackend for CrosstermRender {
 mod tests {
     use super::*;
 
-    #[test]
-    fn border_writes_are_gated_and_reposition_following_text() -> Result<()> {
-        let mut backend = CrosstermRender::default();
-        let ink = itty_protocol::Stroke {
+    /// The bottom edge of Help at the 17 × 37 reference pitch.
+    fn edge() -> Junction {
+        let panel = Some(Outside::Rgb(27, 27, 27));
+        Junction {
+            arms: 768,
+            x: 128,
+            y: 59,
             width: 24,
-            color: itty_protocol::Color::Foreground,
-            placement: itty_protocol::Placement::Centered,
-            layer: itty_protocol::Layer::Below,
-            style: itty_protocol::Style::Dashed,
-            priority: 8,
-            offset: 0,
-        };
-        let change = Change::Segments {
-            mask: 3,
-            stroke: Some(ink),
-        };
-        let start = Point { x: 2, y: 1 };
-        backend.border(start, change, 1, 6)?;
-        assert!(backend.pending.is_empty());
-        backend.borders = Some(Features::default());
-        backend.begin_repaint()?;
-        backend.border(start, change, 1, 6)?;
-        RenderBackend::text(&mut backend, start, "ok")?;
-        assert_eq!(
-            backend.pending,
-            b"\x1b[0m\x1b[2;3H\x1bP1+bcell-border;set;3;24;fg;1;0;1;6\x1b\\ok"
-        );
-        Ok(())
+            color: itty_protocol::Color::Rgb(128, 128, 128),
+            style: itty_protocol::Style::Solid,
+            arm_colors: [None; 4],
+            layer: Layer::Above,
+            radius: 0,
+            overlay_fills: true,
+            gap: Some(Outside::Rgb(0, 0, 0)),
+            fills: [panel, panel, None, None],
+        }
     }
 
     #[test]
-    fn extended_border_commands_require_negotiation_and_keep_cursor_state() -> Result<()> {
-        use itty_protocol::{Color, Junction, Layer, Outside, Placement, Stroke, Style};
-
-        let displaced = Change::Segments {
-            mask: 3,
-            stroke: Some(Stroke {
-                width: 30,
-                color: Color::Foreground,
-                placement: Placement::Inside,
-                layer: Layer::Below,
-                style: Style::Solid,
-                priority: 0,
-                offset: 197,
-            }),
-        };
-        let east = Some(Outside::Rgb(32, 42, 52));
-        let joined = Change::Junction(Junction {
-            arms: 3072,
-            overlay_fills: false,
-            gap: None,
-            arm_colors: [None, None, Some(Color::Palette(9)), None],
-            x: 128,
-            y: 128,
-            width: 30,
-            color: Color::Palette(3),
-            layer: Layer::Below,
-            radius: 0,
-            fills: [None, east, east, None],
-        });
-        let old = Features {
-            arm_colors: false,
-            ..Features::ALL
-        };
-        let Some(Change::Junction(uniform)) = supported_change(old, true, joined) else {
-            panic!("a B peer still supports uniform junctions")
-        };
-        assert_eq!(uniform.arm_colors, [None; 4]);
-        assert_eq!(uniform.color, Color::Palette(3));
-        assert_eq!(supported_change(Features::ALL, true, joined), Some(joined));
+    fn border_writes_are_gated_and_reposition_following_text() -> Result<()> {
         let mut backend = CrosstermRender::capturing();
-        backend.borders = Some(Features::BASE);
-        backend.border(Point::ZERO, displaced, 1, 3)?;
-        backend.border(Point::new(3, 0), joined, 4, 1)?;
-        assert_eq!(
-            backend.pending,
-            b"\x1b[1;1H\x1bP1+bcell-border;set;3;30;fg;0;0;1;3\x1b\\"
-        );
+        let start = Point { x: 2, y: 1 };
+        backend.native_frames = false;
+        backend.border(start, Some(edge()), 1, 1)?;
+        backend.border(start, None, 2, 1)?;
+        assert!(backend.pending.is_empty());
 
-        backend.pending.clear();
-        backend.borders = Some(Features::ALL);
-        backend.border(Point::ZERO, displaced, 1, 3)?;
-        backend.color = false;
-        backend.border(Point::new(3, 0), joined, 4, 1)?;
-        RenderBackend::text(&mut backend, Point::new(4, 0), "ok")?;
+        backend.native_frames = true;
+        backend.begin_repaint()?;
+        backend.border(start, Some(edge()), 1, 1)?;
+        RenderBackend::text(&mut backend, start, "ok")?;
+        backend.border(Point::ZERO, None, 2, 1)?;
+        RenderBackend::text(&mut backend, Point::new(4, 1), "x")?;
         assert_eq!(
             backend.pending,
             concat!(
-                "\x1b[1;1H\x1bP1+bcell-border;set;3;30;fg;0;0;1;3;offset=197\x1b\\",
-                "\x1b[1;4H\x1bP1+bcell-border;junction;3072;128;128;30;fg;0;0;cell;default;default;cell;4;1\x1b\\",
-                "\x1b[1;5Hok"
-            ).as_bytes()
+                "\x1b[0m\x1b[2;3H\x1bP1+bcell-border;junction;768;128;59;24;808080;1;0;",
+                "1b1b1b;1b1b1b;cell;cell;1;1;fills=over;gap=000000\x1b\\ok",
+                "\x1b[1;1H\x1bP1+bcell-border;clear;4095;2;1\x1b\\\x1b[2;5Hx"
+            )
+            .as_bytes()
         );
         Ok(())
     }
 
     #[test]
-    fn overlay_fills_require_their_own_capability() -> Result<()> {
-        use itty_protocol::{Color, Junction, Layer, Outside};
-
-        let panel = Some(Outside::Rgb(24, 36, 48));
-        let edge = Change::Junction(Junction {
-            arms: 768,
-            x: 110,
-            y: 196,
-            width: 32,
-            color: Color::Foreground,
-            layer: Layer::Above,
-            radius: 0,
-            arm_colors: [None; 4],
-            fills: [None, None, panel, panel],
-            overlay_fills: true,
-            gap: Some(Outside::Palette(3)),
-        });
-        for arm_colors in [false, true] {
-            for (overlay_fills, overlay_gap, suffix) in [
-                (false, false, ""),
-                (false, true, ""),
-                (true, false, ";fills=over"),
-                (true, true, ";fills=over;gap=p3"),
-            ] {
-                let mut backend = CrosstermRender::capturing();
-                backend.borders = Some(Features {
-                    arm_colors,
-                    overlay_fills,
-                    overlay_gap,
-                    ..Features::ALL
-                });
-                backend.border(Point::ZERO, edge, 1, 2)?;
-                assert_eq!(
-                    backend.pending,
-                    format!(
-                        "\x1b[1;1H\x1bP1+bcell-border;junction;768;110;196;32;fg;1;0;cell;cell;182430;182430;1;2{suffix}\x1b\\"
-                    )
-                    .as_bytes()
-                );
-            }
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn unsupported_fills_square_the_joint_and_no_color_masks_theme_ink() {
-        let change = Change::Joints {
-            mask: 3,
-            round: true,
-            radius: Some(96),
-            outside: Some(itty_protocol::Outside::Rgb(1, 2, 3)),
-        };
-        assert!(supported_change(Features::default(), true, change).is_none());
+    fn monochrome_preserves_patterns_and_fill_regions_without_theme_colors() -> Result<()> {
+        let mut backend = CrosstermRender::capturing();
+        let mut rule = edge();
+        rule.style = itty_protocol::Style::Dashed;
+        rule.arm_colors[0] = Some(itty_protocol::Color::Palette(3));
+        backend.border(Point::ZERO, Some(rule), 1, 2)?;
         assert_eq!(
-            supported_change(
-                Features {
-                    round: true,
-                    ..Features::default()
-                },
-                true,
-                change
-            ),
-            Some(Change::Joints {
-                mask: 3,
-                round: false,
-                radius: None,
-                outside: None,
-            })
+            backend.pending,
+            concat!(
+                "\x1b[1;1H\x1bP1+bcell-border;junction;768;128;59;24;808080;1;0;",
+                "1b1b1b;1b1b1b;cell;cell;1;2;left=p3;fills=over;gap=000000;style=dashed\x1b\\"
+            )
+            .as_bytes()
         );
-        assert!(matches!(
-            supported_change(Features::ALL, false, change),
-            Some(Change::Joints {
-                outside: Some(itty_protocol::Outside::Default),
-                ..
-            })
-        ));
+        backend.reset()?;
+        backend.color = false;
+        backend.border(Point::ZERO, Some(rule), 1, 2)?;
+        assert_eq!(
+            backend.pending,
+            concat!(
+                "\x1b[1;1H\x1bP1+bcell-border;junction;768;128;59;24;fg;1;0;",
+                "default;default;cell;cell;1;2;fills=over;style=dashed\x1b\\"
+            )
+            .as_bytes()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_interrupted_write_cancels_control_strings_and_empties_the_pen() -> Result<()> {
+        let mut backend = CrosstermRender::capturing();
+        backend.border(Point::ZERO, Some(edge()), 1, 2)?;
+        let prefix = b"\x1b[?2026h\x1b[1;1H\x1bP1+bcell-border;junction;".as_slice();
+        backend.capture().fail_after = Some(prefix.len());
+        assert!(RenderBackend::flush(&mut backend).is_err());
+        backend.recover()?;
+        assert_eq!(
+            backend.capture().bytes,
+            [prefix, b"\x18\x1b[?2026l\x1b[r\x1b[0m"].concat()
+        );
+        assert_eq!(backend.cursor, None);
+        assert_eq!(backend.style, None);
+        Ok(())
     }
 
     #[test]
@@ -1298,7 +1170,13 @@ mod tests {
             src_height: 0,
         };
 
-        let mut backend = CrosstermRender::default();
+        let mut backend = CrosstermRender::capturing();
+        backend.color = false;
+        backend.sync_graphics(from_ref(&placement))?;
+        assert!(backend.pending.is_empty());
+        assert!(backend.uploaded.is_empty());
+
+        backend.color = true;
         backend.sync_graphics(from_ref(&placement))?;
         let first = String::from_utf8(backend.pending.clone()).expect("utf8 wire bytes");
         assert!(first.contains("\x1b_Ga=t,f=32,o=z,s=4,v=4,i=77,q=2,m=0;"));
@@ -1421,6 +1299,7 @@ mod tests {
 
         // Without local transport, large uploads stay chunked zlib t=d.
         let mut direct_backend = CrosstermRender::with_kitty_transport(KittyTransport::Direct);
+        direct_backend.color = true;
         direct_backend.sync_graphics(from_ref(&placement))?;
         let direct_wire = String::from_utf8(direct_backend.pending.clone()).expect("utf8 wire");
         assert!(direct_wire.contains("\x1b_Ga=t,f=32,o=z,s=64,v=64,i=91,q=2,m="));
@@ -1429,6 +1308,7 @@ mod tests {
         // With local temp file support, large uploads emit a single t=t APC
         // pointing to a private temp file containing the exact raw RGBA8 bytes.
         let mut temp_backend = CrosstermRender::with_kitty_transport(KittyTransport::LocalTempFile);
+        temp_backend.color = true;
         temp_backend.sync_graphics(from_ref(&placement))?;
         let wire = String::from_utf8(temp_backend.pending.clone()).expect("utf8 wire");
         let prefix = "\x1b_Ga=t,f=32,t=t,s=64,v=64,i=91,q=2;";
@@ -1456,6 +1336,7 @@ mod tests {
         {
             let mut shm_backend =
                 CrosstermRender::with_kitty_transport(KittyTransport::SharedMemory);
+            shm_backend.color = true;
             shm_backend.sync_graphics(from_ref(&placement))?;
             let shm_wire = String::from_utf8(shm_backend.pending.clone()).expect("utf8 wire");
             let shm_prefix = "\x1b_Ga=t,f=32,t=s,s=64,v=64,i=91,q=2;";

@@ -266,9 +266,9 @@ cargo run -p canopyctl -- stop --socket "$SOCK"
 
 `screen --borders` reads the terminal grid after it receives the frame.
 It prints a JSON array of decorated cells. Each entry contains the zero-based
-column `x`, row `y`, twelve `segments` in protocol order, `joints`, `radius`,
-and `outside`. An absent segment is `null`. Each present segment contains
-the resolved stroke. In Rust, use `TermCommand::frame_mode` before startup
+column `x`, row `y` and the terminal’s border attributes. A native Canopy
+frame uses one `junction` per decorated cell. The ordinary `segments`
+are empty. Compare the result with the runs in `canopy.capture().borders`. In Rust, use `TermCommand::frame_mode` before startup
 and inspect the terminal grid with `TermHost::borders`.
 
 `keys` presses its input in order, through the terminal. Each entry is a key,

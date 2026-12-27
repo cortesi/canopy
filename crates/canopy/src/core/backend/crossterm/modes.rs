@@ -104,7 +104,7 @@ impl MouseState {
             }
             unit = MouseUnit::Pixels;
         } else if change_sgr {
-            if change_pixels && probe.complete && probe.borders.is_some() && probe.pitch.is_some() {
+            if change_pixels && probe.native_frames() {
                 self.encode(terminal, MouseUnit::Cells, true)?;
                 self.encode(terminal, MouseUnit::Pixels, true)?;
                 self.precise = reader.confirm_pixels(timeout)?;

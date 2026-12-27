@@ -14,8 +14,8 @@ use canopy::{
     error::Result,
     geom::{Point, PointI32, Rect, RectI32, Size},
     input::mouse::{self, ScrollTrack},
-    layout::{FrameLayout, FrameMode, ScrollAxis, ScrollMark, ScrollOp, View},
-    render::{EdgeStroke, Outline, Pattern, Render, Side},
+    layout::{FrameLayout, ScrollAxis, ScrollMark, ScrollOp, View},
+    render::{EdgeRole, EdgeStroke, Outline, Pattern, Render, Side},
 };
 
 use crate::{FrameSpec, Track};
@@ -241,6 +241,19 @@ pub(crate) fn edge_track(
     })
 }
 
+/// A native track announces where the frame doubles as a scrollbar.
+/// A standalone rule also supplies a glyph when the frame has no side.
+struct TrackRule {
+    /// Style of the supporting side or the standalone rule.
+    style: String,
+    /// Width in 1/256 of a column.
+    width: u8,
+    /// The supporting outline's line texture.
+    pattern: Pattern,
+    /// Glyph to draw only when the frame has not drawn its own.
+    glyph: Option<char>,
+}
+
 /// One dedicated strip for painting and pointer routing. The layout
 /// excludes corners and captions, so the whole interval is available.
 pub(crate) struct Projection {
@@ -250,12 +263,8 @@ pub(crate) struct Projection {
     pub outline: Option<Outline>,
     /// Full interval in the owner's outer coordinates.
     local: Rect,
-    /// The layout selected for the container.
-    mode: FrameMode,
-    /// A track needing its own rule, with the glyph to use on the text path.
-    rule: Option<(&'static str, char)>,
-    /// Width of the winning focused side, for monochrome rendering.
-    focused: Option<u8>,
+    /// No rule for an isolated thumb without an underlying side.
+    rule: Option<TrackRule>,
 }
 
 impl Projection {
@@ -333,32 +342,32 @@ impl Projection {
             exposed_start: start.saturating_mul(2),
             exposed_end: start.saturating_add(len).saturating_mul(2),
         };
-        let style = if pane.is_some() {
-            "columns/divider"
-        } else {
-            "frame"
+        let rule = match side {
+            Some(style) => Some(TrackRule {
+                style: style.clone(),
+                width: spec.width.get(),
+                pattern: spec.pattern,
+                glyph: None,
+            }),
+            None if policy == Track::RuleAndThumb => Some(TrackRule {
+                style: if pane.is_some() {
+                    "columns/divider"
+                } else {
+                    "frame"
+                }
+                .into(),
+                width: 24,
+                pattern: Pattern::Solid,
+                glyph: Some(glyph),
+            }),
+            None => None,
         };
-        let rule = (policy == Track::RuleAndThumb && side.is_none()).then_some((style, glyph));
-        let focused = side
-            .filter(|s| s.priority.get() == 8)
-            .map(|s| s.width.get());
         Ok(Some(Self {
             local,
             region,
             outline: None,
-            mode: layout.mode,
             rule,
-            focused,
         }))
-    }
-
-    /// A shared divider can carry the adjacent pane's focused ink.
-    pub(crate) fn join(&mut self, other: &FrameSpec) {
-        if let Some(side) = &other.sides.left
-            && side.priority.get() == 8
-        {
-            self.focused = Some(side.width.get());
-        }
     }
 }
 
@@ -509,8 +518,10 @@ impl Scrollbar {
                 self.paint_edge(render, ctx, p, outline)?;
             } else {
                 glyphs = true;
-                if let Some((style, glyph)) = p.rule {
-                    render.fill(style, p.local, glyph)?;
+                if let Some(rule) = &p.rule
+                    && let Some(glyph) = rule.glyph
+                {
+                    render.fill(&rule.style, p.local, glyph)?;
                 }
             }
         }
@@ -542,33 +553,27 @@ impl Scrollbar {
             ScrollAxis::Vertical => (Side::Right, p.local.tl.y),
             ScrollAxis::Horizontal => (Side::Bottom, p.local.tl.x),
         };
-        let gutter = p.mode == FrameMode::Gutters;
-        if let Some((style, _)) = p.rule {
+        if let Some(rule) = &p.rule {
             render.edge(
                 outline,
                 side,
                 start..start.saturating_add(region.len),
                 EdgeStroke {
-                    style,
-                    width: 24,
-                    priority: 0,
-                    pattern: Pattern::Solid,
-                    gutter,
+                    style: &rule.style,
+                    width: rule.width,
+                    pattern: rule.pattern,
+                    role: EdgeRole::Track,
                 },
             );
         }
         let held = matches!(self.drag, DragState::Held(drag)
             if drag.target == region.target && drag.track == p.local);
         let thumb_style = self.active.filter(|_| held).unwrap_or(self.thumb.0);
-        let features = ctx.frame_features();
-        let dash = !features.color
-            && p.focused.is_some_and(|width| {
-                let pixels = |width: u8| {
-                    let pitch = u32::from(features.pitch.map_or(1, |(w, _)| w));
-                    ((u32::from(width) * pitch + 128) / 256).max(1)
-                };
-                pixels(width) == pixels(64)
-            });
+        let thumb_role = if held {
+            EdgeRole::HeldThumb
+        } else {
+            EdgeRole::Thumb
+        };
         for cell in 0..region.len {
             let at = start.saturating_add(cell);
             let thumb = region
@@ -577,42 +582,20 @@ impl Scrollbar {
                 .checked_sub(region.thumb_start)
                 .is_some_and(|pos| pos < region.thumb_len);
             let mark = marks[cell as usize];
-            let (style, width, priority, pattern) = if thumb {
-                (
-                    mark.unwrap_or(thumb_style),
-                    64,
-                    if held { 14 } else { 13 },
-                    Pattern::Solid,
-                )
+            let (style, width, role) = if thumb {
+                (mark.unwrap_or(thumb_style), 64, thumb_role)
             } else if let Some(style) = mark {
-                let pattern = if features.color || !features.style {
-                    Pattern::Solid
-                } else {
-                    Pattern::Dashed
-                };
-                (style, 40, 12, pattern)
-            } else if dash {
-                if !features.style {
-                    render.mask_edge_half(outline, side, at, true);
-                    continue;
-                }
-                (self.thumb.0, p.focused.unwrap_or(48), 11, Pattern::Dashed)
+                (style, 40, EdgeRole::Mark)
             } else {
                 continue;
             };
             let ink = EdgeStroke {
                 style,
                 width,
-                priority,
-                pattern,
-                gutter,
+                role,
+                pattern: Pattern::Solid,
             };
-            if !thumb && !features.color && !features.style {
-                render.mask_edge_half(outline, side, at, true);
-                render.edge_half(outline, side, at, false, ink);
-            } else {
-                render.edge(outline, side, at..at.saturating_add(1), ink);
-            }
+            render.edge(outline, side, at..at.saturating_add(1), ink);
         }
         Ok(())
     }

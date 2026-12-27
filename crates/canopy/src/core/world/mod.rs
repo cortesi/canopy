@@ -95,7 +95,7 @@ pub struct Core {
     pub(crate) exit_requested: Option<i32>,
     /// Theme to switch to before the next render.
     pub(crate) pending_theme: Option<Palette>,
-    /// Style support and pitch for the active terminal.
+    /// Color policy and pitch for the active terminal.
     pub(crate) frame_features: FrameFeatures,
     /// A press or wheel being routed to a scrollbar.
     pub(crate) track_hit: Option<TrackHit>,

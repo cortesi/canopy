@@ -1,534 +1,205 @@
-//! Resolve visible physical half-segments once the tree has painted.
-//!
-//! Only cells supporting a claim or its opposite need an opaque writer.
-//! Geometry uses doubled coordinates so that connectivity distinguishes
-//! the two ends and the midpoint of each cell edge.
+//! One pending perimeter per frame. The ordinary cell remains the backdrop
+//! until every writer, track and overlapping frame has had its turn.
 
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry},
-    mem,
-    ops::Range,
-};
+use std::{collections::BTreeMap, mem, ops::Range};
 
-use itty_protocol::{BorderSet, Color, Layer, Outside, Placement, Stroke, Style};
+use itty_protocol::{Junction, Style};
 
 use super::{MotionStyle, TermBuf};
 use crate::{
     NodeId,
-    geom::{Point, Size},
+    geom::{Point, Rect},
     input::mouse::FrameFeatures,
-    render::PLACEHOLDER_CHAR,
-    style::MotionClocks,
+    render::{EdgeRole, EdgeStroke, Pattern, Side},
+    style::{Color, MotionClocks, ResolvedStyle},
 };
 
-/// Displaced strokes in dedicated cells and shared pane junctions.
-mod reserved;
+/// Choose the visible arms and backgrounds of each physical cell.
+mod rules;
 
-/// One animated component of a cell's border set.
+/// One independently animated component of a final rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Channel {
-    /// Foreground of this half-segment.
-    Ink(usize),
-    /// Original background behind the cutout.
-    Outside,
-    /// Center and all arms without overrides.
+    /// Center and arms with the same paint source.
     Junction,
-    /// Independent foreground in mask order.
+    /// Independently colored arm in protocol mask order.
     Arm(usize),
-    /// One quadrant of a junction background in clockwise wire order.
+    /// One quadrant of the panel or exterior.
     Fill(usize),
-    /// Clearance around a stroke that clips backdrop letters.
+    /// Clearance around a stroke over backdrop text.
     Gap,
 }
 
 impl Channel {
-    /// Apply just the selected paint to the cell's current border set.
-    pub(super) fn apply(self, set: &mut BorderSet, motion: &MotionStyle, clocks: &MotionClocks) {
+    /// The terminal ignores glyph rendition when painting a rule.
+    pub(super) fn apply(self, rule: &mut Junction, motion: &MotionStyle, clocks: &MotionClocks) {
         let style = motion.resolve(clocks);
         match self {
-            Self::Ink(segment) => {
-                if let Some(stroke) = &mut set.segments[segment] {
-                    stroke.color = style.fg.border_color();
-                }
-            }
-            Self::Outside => set.outside = Some(style.bg.outside()),
-            Self::Junction => {
-                if let Some(point) = &mut set.junction {
-                    point.color = style.fg.border_color();
-                }
-            }
-            Self::Arm(i) => {
-                if let Some(point) = &mut set.junction {
-                    point.arm_colors[i] = Some(style.fg.border_color());
-                }
-            }
-            Self::Gap => {
-                if let Some(point) = &mut set.junction {
-                    point.gap = Some(style.bg.outside());
-                }
-            }
-            Self::Fill(quadrant) => {
-                if let Some(point) = &mut set.junction {
-                    point.fills[quadrant] = Some(style.bg.outside());
-                }
-            }
+            Self::Junction => rule.color = style.fg.border_color(),
+            Self::Arm(i) => rule.arm_colors[i] = Some(style.fg.border_color()),
+            Self::Fill(i) => rule.fills[i] = Some(style.bg.outside()),
+            Self::Gap => rule.gap = Some(style.bg.outside()),
         }
     }
 }
 
-/// Animated components by supporting physical cell.
+/// Animated components by physical cell.
 pub(super) type BorderMotion = BTreeMap<(usize, Channel), Box<MotionStyle>>;
 
 /// A node's place in the current paint traversal.
-#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Painter {
-    /// Node declaring a claim or covering a cell.
+    /// Widget declaring a frame or painting a cell.
     node: Option<NodeId>,
-    /// Preorder index, unique even when the tree recycles node slots.
+    /// Monotonic visit number.
     order: usize,
-    /// Paint order of the root of this overlay or modal. Zero for the base.
+    /// Visit number of the enclosing overlay, zero for the base surface.
     surface: usize,
 }
 
-/// A background sample saved before the outline's own fill.
+/// Background at rest and its optional animated paint.
 #[derive(Clone, Debug, PartialEq)]
-struct Sample {
-    /// Resolved background at rest.
-    color: Outside,
-    /// Underlying motion retained independently of subsequent text writes.
+struct Ground {
+    /// Preserve the original color for the ordinary cell.
+    color: Color,
+    /// A later write cannot change a declared ground.
     motion: Option<Box<MotionStyle>>,
 }
 
-/// A rounded corner request.
-#[derive(Clone, Debug, PartialEq)]
-struct Corner {
-    /// Supporting physical cell.
-    index: usize,
-    /// Requested radius.
-    radius: u16,
-    /// A flat cutout is unavailable over an image. A reserved rim can
-    /// still round the corner by retaining the original tile.
-    sample: Option<Sample>,
-}
-
-/// Shared provenance and saved colors for one outline.
-#[derive(Clone, Debug, PartialEq)]
-struct Frame {
-    /// The node and surface that declared this frame.
-    owner: Painter,
-    /// Clockwise from top left.
-    corners: [Option<Corner>; 4],
-    /// Additional samples for an outline with dedicated supporting cells.
-    rim: Option<reserved::Rim>,
-}
-
-/// The physical place where two claims for a monochrome track meet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Mask {
-    /// Ordinary claims touch on the boundary between neighboring cells.
-    Edge(Half),
-    /// Both panes use the same physical column for their common divider.
-    Divider(usize, bool),
-}
-
-impl Frame {
-    /// The east and west names of a shared divider refer to one stroke.
-    fn mask(&self, slot: Slot, half: Half) -> Mask {
-        if half.vertical && self.rim.as_ref().is_some_and(|rim| rim.divider(slot.index)) {
-            Mask::Divider(slot.index, half.second)
-        } else {
-            Mask::Edge(half)
-        }
-    }
-}
-
-/// One candidate supporting cell and its protocol segment number.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Slot {
-    /// Row-major cell index.
-    index: usize,
-    /// Segment in protocol order, including the half.
-    segment: usize,
-}
-
-impl Slot {
-    /// Physical side in clockwise order, starting at the top.
-    fn side(self) -> usize {
-        self.segment / 2
-    }
-
-    /// The right and left sides support vertical strokes.
-    fn vertical(self) -> bool {
-        self.side() % 2 == 1
-    }
-
-    /// Physical boundary and index of the opposite supporting cell if any.
-    fn edge(self, size: Size) -> (Half, Option<usize>) {
-        let width = size.w as usize;
-        let x = (self.index % width) as u32;
-        let y = (self.index / width) as u32;
-        let side = self.side();
-        let opposite = match side {
-            0 => self.index.checked_sub(width),
-            1 => (x + 1 < size.w).then_some(self.index + 1),
-            2 => (y + 1 < size.h).then_some(self.index + width),
-            _ => (x > 0).then(|| self.index - 1),
-        };
-        (
-            Half {
-                vertical: self.vertical(),
-                x: x + u32::from(side == 1),
-                y: y + u32::from(side == 2),
-                second: self.segment % 2 == 1,
-            },
-            opposite,
-        )
-    }
-
-    /// The lower or right cell supports the top or left edge.
-    fn preferred(self) -> bool {
-        matches!(self.side(), 0 | 3)
-    }
-}
-
-/// A physical half, independent of which side declared it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Half {
-    /// Column of the full edge's start vertex.
-    x: u32,
-    /// Row of the full edge's start vertex.
-    y: u32,
-    /// Vertical when true, horizontal otherwise.
-    vertical: bool,
-    /// Right or bottom half.
-    second: bool,
-}
-
-/// A full vertex or a midpoint, on one surface only.
-type Vertex = (usize, u64, u64);
-
-impl Half {
-    /// The full vertex first, then the midpoint.
-    fn endpoints(self, surface: usize) -> [Vertex; 2] {
-        let x = u64::from(self.x) * 2;
-        let y = u64::from(self.y) * 2;
-        let dx = u64::from(!self.vertical);
-        let dy = u64::from(self.vertical);
-        let end = u64::from(self.second) * 2;
-        [
-            (surface, x + dx * end, y + dy * end),
-            (surface, x + dx, y + dy),
-        ]
-    }
-}
-
-/// One declared half-stroke.
-#[derive(Debug, Clone, PartialEq)]
-struct Claim {
-    /// Index of the enclosing outline.
-    frame: usize,
-    /// Cell and segment in the unclipped frame.
-    slot: Slot,
-    /// The other supporting cell, absent only at a physical screen rim.
-    opposite: Option<usize>,
-    /// Ink at rest after resolving effects and gradients.
-    stroke: Stroke,
-    /// Optional animated ink.
-    motion: Option<Box<MotionStyle>>,
-    /// This slot is a physical scrollbar gutter.
-    gutter: bool,
-}
-
-impl Claim {
-    /// Matching colors can diverge on a later animation tick.
-    fn same_ink(&self, other: &Self) -> bool {
-        self.stroke.color == other.stroke.color && self.motion == other.motion
-    }
-
-    /// Later declarations win a tie on the same side. The caller visits
-    /// them in order and replaces a winner on equality.
-    fn rank(&self) -> (u8, u8, bool) {
-        (
-            self.stroke.priority,
-            self.stroke.width,
-            self.slot.preferred(),
-        )
-    }
-}
-
-/// Visible declarations for one physical half after occlusion.
-struct Winner {
-    /// Winning ink and provenance.
-    ink: Claim,
-    /// Surface containing the winning declarations.
-    surface: usize,
-    /// Both eligible supporting slots, right or lower last.
-    slots: [Option<Slot>; 2],
-    /// The scrolling pane retains its gutter even if the neighbor wins.
-    gutter: Option<Slot>,
-    /// Connectivity endpoints on the surface.
-    ends: [Vertex; 2],
-    /// Final slot, fixed once the component's placement is known.
-    target: Slot,
-}
-
-impl Winner {
-    /// Start a physical half with its first visible candidate.
-    fn new(half: Half, surface: usize, claim: Claim) -> Self {
-        let mut slots = [None; 2];
-        slots[usize::from(claim.slot.preferred())] = Some(claim.slot);
+impl Ground {
+    /// Capture only the background. The glyph and any image placement stay
+    /// in the buffer, including the partner of a wide character.
+    fn sample(buf: &TermBuf, index: usize) -> Self {
+        let base = buf.grapheme_span(index).map_or(index, |span| span.start);
         Self {
-            surface,
-            slots,
-            gutter: claim.gutter.then_some(claim.slot),
-            ends: half.endpoints(surface),
-            target: claim.slot,
-            ink: claim,
+            color: buf.cells[index].style.bg,
+            motion: buf.background_motion(base).map(Box::new),
         }
     }
 
-    /// Preserve both possible placements while selecting just one ink.
-    fn accept(&mut self, claim: Claim) {
-        self.slots[usize::from(claim.slot.preferred())] = Some(claim.slot);
-        if claim.gutter {
-            self.gutter = Some(claim.slot);
+    /// Make one blank after a wide span, if any, has been split.
+    fn blank(&self, buf: &mut TermBuf, index: usize, fg: Color) {
+        let style = ResolvedStyle::new(fg, self.color, Default::default());
+        buf.cells[index].set(' ', style);
+        if let Some(motion) = &self.motion {
+            let width = buf.size.w as usize;
+            let rect = Rect::new((index % width) as u32, (index / width) as u32, 1, 1);
+            buf.set_motion(rect, |_| (**motion).clone());
+        } else {
+            buf.clear_motion(index);
         }
-        if claim.rank() >= self.ink.rank() {
-            self.target = claim.slot;
-            self.ink = claim;
-        }
-    }
-
-    /// A rim or gutter forces inside strokes on the entire component.
-    fn needs_inside(&self) -> bool {
-        self.gutter.is_some() || self.ink.opposite.is_none()
-    }
-
-    /// Never move to a cell that has no visible candidate.
-    fn place_inside(&mut self) {
-        self.ink.stroke.placement = Placement::Inside;
-        self.target = self.gutter.or(self.slots[1]).unwrap_or(self.ink.slot);
     }
 }
 
-/// Accumulated sparse paint state. No plain text cell stores an outline,
-/// owner, timestamp or pointer.
-#[derive(Default, Clone, Debug, PartialEq)]
+/// Properties shared by every supporting cell of one outline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Frame {
+    /// Node and surface declaring the frame.
+    owner: Painter,
+    /// Top left, top right, bottom right, bottom left.
+    radii: [Option<u16>; 4],
+    /// Desired inside distance in 1/256 columns.
+    clearance: u16,
+    /// Left and right divider columns.
+    shared: [bool; 2],
+    /// Owns the stem of a shared divider.
+    focused: bool,
+    /// Width and pattern of each supporting side, before track decoration.
+    sides: [Option<(u8, Style)>; 4],
+}
+
+/// Paint on one side, after controls have declared their preferences.
+#[derive(Clone, Debug, PartialEq)]
+struct Ink {
+    /// Wire width in 1/256 of a column.
+    width: u8,
+    /// Independent pattern for a straight track or mark.
+    style: Style,
+    /// Resolved foreground and animation.
+    paint: Ground,
+    /// Interaction state, independent of pane ownership.
+    role: EdgeRole,
+}
+
+/// A pane's contribution to a cell. A divider has two contributions.
+#[derive(Clone, Debug, PartialEq)]
+struct Pane {
+    /// Index into this scene's frame table.
+    frame: usize,
+    /// True for the east pane at a seam, absent away from seams.
+    east: Option<bool>,
+    /// The panel's declared fill, including inherited backgrounds.
+    ground: Ground,
+    /// Match ordinary panel blanks so each row can use one SGR run.
+    foreground: Color,
+    /// Clockwise from the top.
+    sides: [Option<Ink>; 4],
+}
+
+/// One physical cell of a frame, including a possible pane seam.
+#[derive(Clone, Debug, PartialEq)]
+struct Rim {
+    /// First declaration.
+    first: Pane,
+    /// Opposite pane when both share this column.
+    peer: Option<Box<Pane>>,
+    /// Sides explicitly removed at this position.
+    masked: [bool; 4],
+}
+
+/// All frame declarations above one original cell. A real write separates
+/// successive stacks. Opaque panel bodies need no representation here.
+#[derive(Clone, Debug, PartialEq)]
+struct Pending {
+    /// The surface behind the bottom rim.
+    outside: Ground,
+    /// Declaration order from the lowest visible perimeter up.
+    levels: Vec<Rim>,
+    /// Last actual write to this position, including a blank.
+    writer: Option<Painter>,
+    /// A write to another column destroyed the old grapheme.
+    invalidated: bool,
+}
+
+/// Temporary storage scales with the declared perimeter.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Scene {
-    /// Current node, ordering and surface.
+    /// Current point in the widget traversal.
     painter: Painter,
-    /// One record per outline declaration.
+    /// One entry per outline.
     frames: Vec<Frame>,
-    /// Candidates in declaration order.
-    claims: Vec<(Half, Claim)>,
-    /// Latest actual writes at cells watched by pending claims.
-    writers: BTreeMap<usize, Painter>,
-    /// Explicit gaps in monochrome track markings, by surface.
-    masks: BTreeSet<(usize, Mask)>,
+    /// Only visible supporting cells.
+    cells: BTreeMap<usize, Pending>,
 }
 
 impl Scene {
-    /// Record actual opaque writes, including blank fills and both partners
-    /// when a write clears a wide grapheme.
+    /// Does a wide write cross a pending edge?
+    pub(super) fn intersects(&self, range: Range<usize>) -> bool {
+        !self.cells.is_empty() && self.cells.range(range).next().is_some()
+    }
+
+    /// Record actual writes, including empty fills.
     pub(super) fn cover(&mut self, range: Range<usize>) {
-        if !self.writers.is_empty() {
-            for (_, writer) in self.writers.range_mut(range) {
-                *writer = self.painter;
+        if !self.cells.is_empty() {
+            for (_, pending) in self.cells.range_mut(range) {
+                pending.writer = Some(self.painter);
             }
         }
     }
 
-    /// Descendants preserve their frame on the same surface. An opaque
-    /// overlay also hides a lower claim just across its perimeter.
-    fn visible(
-        &self,
-        half: Half,
-        claim: &Claim,
-        ancestor: &impl Fn(NodeId, NodeId) -> bool,
-    ) -> bool {
-        let frame = &self.frames[claim.frame];
-        let owner = frame.owner;
-        if !self.masks.is_empty()
-            && self
-                .masks
-                .contains(&(owner.surface, frame.mask(claim.slot, half)))
-        {
-            return false;
-        }
-        if let Some(writer) = self.writers.get(&claim.slot.index)
-            && writer.order > owner.order
-            && (writer.surface != owner.surface
-                || !owner
-                    .node
-                    .zip(writer.node)
-                    .is_some_and(|(a, b)| ancestor(a, b)))
-        {
-            return false;
-        }
-        !claim
-            .opposite
-            .and_then(|index| self.writers.get(&index))
-            .is_some_and(|writer| {
-                writer.order > owner.order && writer.surface != owner.surface && writer.surface != 0
-            })
-    }
-
-    /// Resolve competing declarations. A later independent surface owns a
-    /// coincident edge without inheriting the lower surface's connectivity.
-    fn winners(
-        &mut self,
-        ancestor: impl Fn(NodeId, NodeId) -> bool,
-    ) -> (Vec<Winner>, reserved::Rims) {
-        let mut winners = BTreeMap::new();
-        let mut rims = reserved::Rims::default();
-        for (half, claim) in mem::take(&mut self.claims) {
-            if !self.visible(half, &claim, &ancestor) {
-                continue;
-            }
-            let frame = &self.frames[claim.frame];
-            if let Some(rim) = &frame.rim {
-                rims.accept(frame.owner, rim, claim);
-                continue;
-            }
-            let surface = frame.owner.surface;
-            match winners.entry(half) {
-                Entry::Vacant(entry) => {
-                    entry.insert(Winner::new(half, surface, claim));
-                }
-                Entry::Occupied(mut entry) => {
-                    let winner = entry.get_mut();
-                    if winner.surface == surface {
-                        winner.accept(claim);
-                    } else {
-                        *winner = Winner::new(half, surface, claim);
-                    }
-                }
-            }
-        }
-        (winners.into_values().collect(), rims)
-    }
-}
-
-/// Incident half-segments at each vertex and edge midpoint.
-type Incidence = HashMap<Vertex, Vec<usize>>;
-
-/// Walk each component once and propagate its placement before emitting
-/// any strokes. Midpoints connect only contiguous halves.
-fn place(arms: &mut [Winner]) -> Incidence {
-    let mut incidence = Incidence::new();
-    for (index, arm) in arms.iter().enumerate() {
-        for vertex in arm.ends {
-            incidence.entry(vertex).or_default().push(index);
-        }
-    }
-    let mut visited = vec![false; arms.len()];
-    let mut component = Vec::new();
-    for start in 0..arms.len() {
-        if visited[start] {
-            continue;
-        }
-        component.clear();
-        component.push(start);
-        visited[start] = true;
-        let mut next = 0;
-        let mut inside = false;
-        while next < component.len() {
-            let arm = &arms[component[next]];
-            next += 1;
-            inside |= arm.needs_inside();
-            for end in arm.ends {
-                for &other in &incidence[&end] {
-                    if !visited[other] {
-                        visited[other] = true;
-                        component.push(other);
-                    }
-                }
-            }
-        }
-        if inside {
-            for &index in &component {
-                arms[index].place_inside();
+    /// An erased continuation loses its old letter, but the writer only
+    /// owns the columns that it explicitly wrote.
+    pub(super) fn invalidate(&mut self, range: Range<usize>) {
+        if !self.cells.is_empty() {
+            for (_, pending) in self.cells.range_mut(range) {
+                pending.invalidated = true;
             }
         }
     }
-    incidence
-}
-
-/// A cell can store only one outside color and radius. Keep the smallest
-/// radius and square the cell if unrelated samples conflict.
-struct Joints<'a> {
-    /// Shared lower background, including its independent motion.
-    sample: &'a Sample,
-    /// Smallest requested radius.
-    radius: u16,
-    /// Zero permanently disqualifies a conflicting set.
-    mask: u8,
-}
-
-/// A free elbow must still be supported by both of its original winners
-/// in its own cell. No branch, midpoint, relocated or mixed-frame joint
-/// can qualify.
-fn elbow<'a>(frames: &'a [Frame], a: &Winner, b: &Winner) -> Option<(u8, &'a Corner)> {
-    if a.ink.frame != b.ink.frame
-        || a.target.index != b.target.index
-        || a.target != a.ink.slot
-        || b.target != b.ink.slot
-    {
-        return None;
-    }
-    let pair = (1 << a.target.segment) | (1 << b.target.segment);
-    let number = match pair {
-        65 => 0,  // top left, left top
-        6 => 1,   // top right, right top
-        40 => 2,  // bottom right, right bottom
-        144 => 3, // bottom left, left bottom
-        _ => return None,
-    };
-    let corner = frames[a.ink.frame].corners[number].as_ref()?;
-    (corner.index == a.target.index).then_some((1 << number, corner))
-}
-
-/// Resolve rounded corners only after the incident arms and placement
-/// are final. Shared joints in one cell receive the same attributes.
-fn joints<'a>(
-    frames: &'a [Frame],
-    arms: &[Winner],
-    incidence: &Incidence,
-    color: bool,
-) -> BTreeMap<usize, Joints<'a>> {
-    let mut cells: BTreeMap<usize, Joints<'a>> = BTreeMap::new();
-    for ends in incidence.values() {
-        let [a, b] = ends.as_slice() else {
-            continue;
-        };
-        let Some((bit, corner)) = elbow(frames, &arms[*a], &arms[*b]) else {
-            continue;
-        };
-        let Some(sample) = &corner.sample else {
-            continue;
-        };
-        cells
-            .entry(corner.index)
-            .and_modify(|joint| {
-                if joint.mask == 0 || (color && joint.sample != sample) {
-                    joint.mask = 0;
-                } else {
-                    joint.mask |= bit;
-                    joint.radius = joint.radius.min(corner.radius);
-                }
-            })
-            .or_insert(Joints {
-                mask: bit,
-                radius: corner.radius,
-                sample,
-            });
-    }
-    cells
 }
 
 impl TermBuf {
-    /// Enter one widget's paint pass. Preserve the caller's surface across
-    /// recursion; the order counter is monotonic across the whole scene.
+    /// Enter a node, starting a new surface at each modal or overlay.
     pub(crate) fn begin_node(&mut self, node: NodeId, overlay: bool) -> usize {
         let painter = &mut self.scene.painter;
         let previous = painter.surface;
@@ -540,188 +211,223 @@ impl TermBuf {
         previous
     }
 
-    /// Leave a subtree, returning subsequent siblings to their own surface.
+    /// Restore the caller's surface while retaining monotonic paint order.
     pub(crate) fn end_node(&mut self, surface: usize) {
         self.scene.painter.surface = surface;
     }
 
-    /// Preserve each requested radius even when the corner covers an image
-    /// and the terminal needs overlay fills to draw it.
-    pub(crate) fn sample_outline(&mut self, points: [Option<(Point, u16)>; 4]) -> usize {
-        let corners = points.map(|point| {
-            let (at, radius) = point?;
-            let index = self.idx(at)?;
-            let sample =
-                (self.cells[index].ch != PLACEHOLDER_CHAR).then(|| reserved::ground(self, index));
-            Some(Corner {
-                index,
-                radius,
-                sample,
-            })
-        });
+    /// Record geometry separately from the paint on each side.
+    pub(crate) fn start_frame(
+        &mut self,
+        radii: [Option<u16>; 4],
+        clearance: u16,
+        shared: [bool; 2],
+    ) -> usize {
         let slot = self.scene.frames.len();
         self.scene.frames.push(Frame {
             owner: self.scene.painter,
-            corners,
-            rim: None,
+            radii,
+            clearance,
+            shared,
+            focused: false,
+            sides: [None; 4],
         });
         slot
     }
 
-    /// Record the exposed background along each displaced side.
-    pub(crate) fn reserve_frame(
-        &mut self,
-        frame: usize,
-        clearance: u16,
-        shared: bool,
-        points: impl Iterator<Item = (Point, Option<bool>)>,
-    ) {
-        let rim = reserved::Rim::sample(self, clearance, shared, points);
-        if let Some(frame) = self.scene.frames.get_mut(frame) {
-            frame.rim = Some(rim);
+    /// Set ownership before either pane starts painting.
+    pub(crate) fn focus_frame(&mut self, frame: usize, focused: bool) -> [bool; 2] {
+        let Some(frame) = self.scene.frames.get_mut(frame) else {
+            return [false; 2];
+        };
+        frame.focused = focused;
+        frame.shared
+    }
+
+    /// A nested blank or unfilled box sees the declared panel color.
+    pub(super) fn pending_ground(&self, index: usize) -> Option<(Color, Option<MotionStyle>)> {
+        let pending = self.scene.cells.get(&index)?;
+        if pending.writer.is_some() {
+            return None;
+        }
+        let ground = &pending.levels.last()?.owner(&self.scene.frames).ground;
+        Some((ground.color, ground.motion.as_deref().cloned()))
+    }
+
+    /// Split a blanked wide span into individual backgrounds. Save motion
+    /// before replacing its base. The surviving columns keep their own color.
+    pub(super) fn blank_backdrop(&mut self, span: Range<usize>) {
+        let motion = self.background_motion(span.start);
+        for i in span.clone() {
+            let bg = self.cells[i].style.bg;
+            self.cells[i].set(' ', ResolvedStyle::new(bg, bg, Default::default()));
+        }
+        self.clear_motion_range(span.clone());
+        if let Some(motion) = motion {
+            let width = self.size.w as usize;
+            self.set_motion(
+                Rect::new(
+                    (span.start % width) as u32,
+                    (span.start / width) as u32,
+                    span.len() as u32,
+                    1,
+                ),
+                |_| motion.clone(),
+            );
         }
     }
 
-    /// Suppress the same physical half regardless of which side would win.
-    pub(crate) fn mask_edge(&mut self, frame: usize, at: Point, segment: usize) {
-        let (Some(frame), Some(index)) = (self.scene.frames.get(frame), self.idx(at)) else {
+    /// Add one pending cell. Sample all shared panes against the same
+    /// exterior, even when only the second pane has an explicit fill.
+    pub(crate) fn reserve_cell(
+        &mut self,
+        frame: usize,
+        at: Point,
+        east: Option<bool>,
+        fill: Option<(ResolvedStyle, Option<Box<MotionStyle>>)>,
+    ) {
+        let Some(index) = self.idx(at) else { return };
+        let Some(info) = self.scene.frames.get(frame) else {
             return;
         };
-        let slot = Slot { index, segment };
-        let (half, _) = slot.edge(self.size);
-        self.scene
-            .masks
-            .insert((frame.owner.surface, frame.mask(slot, half)));
+        let owner = info.owner;
+        let pending = self.scene.cells.get(&index).filter(|p| p.writer.is_none());
+        let levels = pending.map_or(&[][..], |p| p.levels.as_slice());
+        if let Some(top) = levels.last()
+            && (top.first.frame == frame || top.peer.as_ref().is_some_and(|p| p.frame == frame))
+        {
+            return;
+        }
+        let shared = levels.last().is_some_and(|top| {
+            east.is_some()
+                && top.first.east == east.map(|e| !e)
+                && top.peer.is_none()
+                && self.scene.frames[top.first.frame].owner == owner
+        });
+        let exterior = pending.is_none().then(|| Ground::sample(self, index));
+        let foreground = fill.as_ref().map(|(style, _)| style.fg);
+        let ground = match fill {
+            Some((style, motion)) => Ground {
+                color: style.bg,
+                motion,
+            },
+            None => {
+                let below = levels.iter().rev().nth(usize::from(shared));
+                if let Some(below) = below {
+                    below.owner(&self.scene.frames).ground.clone()
+                } else if let Some(pending) = pending {
+                    pending.outside.clone()
+                } else {
+                    Ground::sample(self, index)
+                }
+            }
+        };
+        let pane = Pane {
+            frame,
+            east,
+            foreground: foreground.unwrap_or(ground.color),
+            ground,
+            sides: Default::default(),
+        };
+        if let Some(outside) = exterior {
+            self.scene.cells.insert(
+                index,
+                Pending {
+                    outside,
+                    levels: Vec::with_capacity(1),
+                    writer: None,
+                    invalidated: false,
+                },
+            );
+        }
+        if let Some(pending) = self.scene.cells.get_mut(&index) {
+            if shared && let Some(top) = pending.levels.last_mut() {
+                top.peer = Some(Box::new(pane));
+            } else {
+                pending.levels.push(Rim {
+                    first: pane,
+                    peer: None,
+                    masked: [false; 4],
+                });
+            }
+        }
     }
 
-    /// Store a clipped claim and watch for subsequent opaque writes on
-    /// this edge. Unrelated text cells need no extra storage.
+    /// Select one decoration per side. A plain track signals the need for
+    /// a monochrome cue but keeps the underlying frame's ink.
     pub(crate) fn claim_edge(
         &mut self,
         frame: usize,
         at: Point,
-        segment: usize,
-        stroke: Stroke,
-        gutter: bool,
+        side: Side,
+        stroke: EdgeStroke<'_>,
+        color: Color,
         motion: Option<Box<MotionStyle>>,
     ) {
-        let Some(index) = self.idx(at) else {
+        let Some(index) = self.idx(at) else { return };
+        let Some(pane) = self
+            .scene
+            .cells
+            .get_mut(&index)
+            .and_then(|pending| pending.levels.last_mut())
+            .and_then(|rim| rim.pane(frame))
+        else {
             return;
         };
-        let Some(outline) = self.scene.frames.get(frame) else {
-            return;
+        let width = stroke.width.clamp(1, 64);
+        let style = match stroke.pattern {
+            Pattern::Solid => Style::Solid,
+            Pattern::Double => Style::Double,
+            Pattern::Dashed => Style::Dashed,
+            Pattern::Dotted => Style::Dotted,
         };
-        let slot = Slot { index, segment };
-        let (half, mut opposite) = slot.edge(self.size);
-        if let Some(rim) = &outline.rim {
-            // This stroke is wholly within its own cell. An overlay on
-            // the far side cannot cover it.
-            opposite = None;
-            if rim.needs_ground(index) {
-                let sample = reserved::ground(self, index);
-                if let Some(rim) = &mut self.scene.frames[frame].rim {
-                    rim.set_ground(index, sample);
-                }
+        let support = &mut self.scene.frames[frame].sides[side as usize];
+        if stroke.role == EdgeRole::Frame || (stroke.role == EdgeRole::Track && support.is_none()) {
+            *support = Some((width, style));
+        }
+        let slot = &mut pane.sides[side as usize];
+        let mut role = stroke.role;
+        if let Some(existing) = slot {
+            if role == EdgeRole::Track && existing.role == EdgeRole::Frame {
+                existing.role = EdgeRole::Track;
+                return;
+            }
+            if role == EdgeRole::Frame && existing.role == EdgeRole::Track {
+                role = EdgeRole::Track;
+            } else if existing.role > role {
+                return;
             }
         }
-        self.scene.writers.entry(index).or_default();
-        if let Some(neighbor) = opposite {
-            self.scene.writers.entry(neighbor).or_default();
-        }
-        self.scene.claims.push((
-            half,
-            Claim {
-                frame,
-                slot,
-                opposite,
-                stroke,
-                motion,
-                gutter,
-            },
-        ));
+        *slot = Some(Ink {
+            width,
+            style,
+            paint: Ground { color, motion },
+            role,
+        });
     }
 
-    /// Finish the sparse surface after all opaque writes and before cursor
-    /// overlays. The emitted buffer retains only resolved sets and motion.
+    /// Resolve every visible cell before retaining any backdrop text.
     pub(crate) fn compose_borders(
         &mut self,
         features: FrameFeatures,
         ancestor: impl Fn(NodeId, NodeId) -> bool,
     ) {
-        let mut scene = mem::take(&mut self.scene);
-        if scene.claims.is_empty() {
-            return;
+        let scene = mem::take(&mut self.scene);
+        rules::compose(self, &scene, features, ancestor);
+    }
+
+    /// A shared divider's mask belongs to both panes.
+    pub(crate) fn mask_edge(&mut self, frame: usize, at: Point, side: Side) {
+        let Some(index) = self.idx(at) else { return };
+        if let Some(rim) = self
+            .scene
+            .cells
+            .get_mut(&index)
+            .and_then(|pending| pending.levels.last_mut())
+            && rim.pane(frame).is_some()
+        {
+            rim.masked[side as usize] = true;
         }
-        let (mut arms, rims) = scene.winners(ancestor);
-        let incidence = place(&mut arms);
-        // Resolve priorities before dropping unsupported attributes. The
-        // resulting capture, motion schedule and diff all describe the same
-        // strokes. A cutout always needs a fill on a Canopy background.
-        if features.round && features.outside {
-            for (index, joint) in joints(&scene.frames, &arms, &incidence, features.color) {
-                if joint.mask == 0 {
-                    continue;
-                }
-                let set = self.borders.entry(index).or_default();
-                set.joints = joint.mask;
-                set.radius = features.radius.then_some(joint.radius);
-                set.outside = Some(if features.color {
-                    joint.sample.color
-                } else {
-                    Outside::Default
-                });
-                if features.color
-                    && let Some(motion) = &joint.sample.motion
-                {
-                    self.border_motion
-                        .insert((index, Channel::Outside), motion.clone());
-                }
-            }
-        }
-        for arm in arms {
-            let Slot { index, segment } = arm.target;
-            let mut stroke = arm.ink.stroke;
-            // A child may have installed an image since the parent declared
-            // the frame. Either supporting cell can cover a centered stroke.
-            let image = |at: usize| self.cells[at].ch == PLACEHOLDER_CHAR;
-            if arm.gutter.is_some()
-                || image(arm.ink.slot.index)
-                || arm.ink.opposite.is_some_and(image)
-            {
-                stroke.layer = Layer::Above;
-            }
-            if !features.style {
-                stroke.style = Style::Solid;
-            }
-            if !features.priority {
-                stroke.priority = 0;
-            }
-            if !features.color {
-                stroke.color = Color::Foreground;
-            }
-            self.borders.entry(index).or_default().segments[segment] = Some(stroke);
-            if features.color
-                && let Some(motion) = arm.ink.motion
-            {
-                self.border_motion
-                    .insert((index, Channel::Ink(segment)), motion);
-            }
-        }
-        // A centered arc extends into the vertical arm's neighbor, but
-        // inherits its layer from the horizontal arm. Keep that arc above
-        // the same image without raising the rest of the horizontal edge.
-        for set in self.borders.values_mut().filter(|set| set.joints != 0) {
-            for (joint, horizontal, vertical) in [(1, 0, 6), (2, 1, 2), (4, 5, 3), (8, 4, 7)] {
-                if set.joints & joint != 0
-                    && set.segments[vertical].is_some_and(|stroke| stroke.layer == Layer::Above)
-                    && let Some(stroke) = &mut set.segments[horizontal]
-                    && stroke.placement == Placement::Centered
-                {
-                    stroke.layer = Layer::Above;
-                }
-            }
-        }
-        rims.paint(self, &scene.frames, features);
     }
 }
 

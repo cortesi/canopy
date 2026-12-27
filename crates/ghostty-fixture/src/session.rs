@@ -68,10 +68,6 @@ fn drive(input: &mut BufReader<UnixStream>, app: &AutomationHandle, paint: Paint
             Ok(json!({
                 "checkpoint":action, "marker":marker, "image_id":id,
                 "graphics":app.graphics(), "local":app.kitty_local_transfer(),
-                "offset":app.frame_features().offset, "junction":app.frame_features().junction,
-                "arm-colors":app.frame_features().arm_colors,
-                "overlay-fills":app.frame_features().overlay_fills,
-                "overlay-gap":app.frame_features().overlay_gap,
                 "frame_mode":format!("{:?}",app.frame_mode())
             }))
         })?;

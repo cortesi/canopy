@@ -245,10 +245,20 @@ impl TermBuf {
                 let Some(span) = self.grapheme_span(index) else {
                     break;
                 };
-                let style = self.cells[span.start].style;
-                let motion = self.background_motion(span.start);
-                let end = (x + (span.end - index) as u32).min(rect.right());
-                let blank = ResolvedStyle::new(style.bg, style.bg, AttrSet::default());
+                // A pending perimeter can give the two columns of a wide
+                // letter different grounds. Resolve those columns separately.
+                let (bg, motion) = self.pending_ground(index).unwrap_or_else(|| {
+                    (
+                        self.cells[span.start].style.bg,
+                        self.background_motion(span.start),
+                    )
+                });
+                let end = if self.scene.intersects(span.clone()) {
+                    x + 1
+                } else {
+                    (x + (span.end - index) as u32).min(rect.right())
+                };
+                let blank = ResolvedStyle::new(bg, bg, AttrSet::default());
                 self.fill(&blank, Rect::new(x, y, end - x, 1), ' ')?;
                 if let Some(motion) = motion {
                     self.set_motion(Rect::new(x, y, end - x, 1), |_| motion.clone());

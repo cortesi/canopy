@@ -21,14 +21,16 @@ use rustix::{
 use rustix_openpty::{openpty, rustix::termios::Winsize};
 use xterm::event::{Event, KeyCode, session::InputEvent};
 
-use super::{CrosstermControl, RunOptions, TerminalSession};
+use super::{CrosstermControl, CrosstermRender, RunOptions, TerminalSession, apply_session};
+use crate::{CanopyBuilder, layout::FrameMode};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 const CHILD: &str = "CANOPY_TEST_SESSION_PTY";
 const DA1: &str = "\x1b[?6c";
 const END: &str = "\x1b[?1049l";
-const BORDERS: &str = "\x1bP1+bcell-border;ok;1;pen,rect,half,center,palette,style,round,priority,outside,radius\x1b\\";
+const BORDERS: &str = itty_protocol::REPLY;
+const RESIZE: &str = "\x1b[16t\x1bP1+bcell-border;q\x1b\\\x1b[c";
 const MODES: &str = "\x1b[?1006;2$y\x1b[?1016;2$y";
 const PITCH: &str = "\x1b[6;18;9t";
 const CONFIRM: &str = "\x1b[?1006h\x1b[?1016h\x1b[?1016$p\x1b[c";
@@ -48,7 +50,18 @@ fn child() -> TestResult {
         ..RunOptions::default()
     };
     let mut session = TerminalSession::new(Box::new(CrosstermControl::new(options)))?;
+    let mut canopy = CanopyBuilder::new().build()?;
+    let mut renderer = CrosstermRender::default();
+    let mut check = |host: &CrosstermControl, mode| {
+        apply_session(&mut canopy, &mut renderer, host);
+        assert_eq!(canopy.frame_mode(), mode);
+        assert_eq!(renderer.native_frames, mode != FrameMode::Glyphs);
+        assert_eq!(canopy.frame_features().pitch, host.probe.pitch);
+        assert!(!canopy.frame_features().color);
+        assert!(!canopy.graphics().kitty_placeholders);
+    };
     assert!(session.backend.precise());
+    check(&session.backend, FrameMode::Precise);
     assert_eq!(session.backend.probe.pitch, Some((9, 18)));
     for expected in ['a', 'b'] {
         assert!(
@@ -59,6 +72,7 @@ fn child() -> TestResult {
     assert!(matches!(next(&mut session)?,InputEvent::Pixels(m) if m.x==179 && m.y==36));
     session.backend.resize((80, 24))?;
     assert_eq!(session.backend.probe.pitch, Some((18, 36)));
+    check(&session.backend, FrameMode::Precise);
     assert!(
         matches!(next(&mut session)?,InputEvent::Event(Event::Key(k)) if k.code==KeyCode::Char('k'))
     );
@@ -67,15 +81,21 @@ fn child() -> TestResult {
     // Failure to confirm requires an explicit return to cells.
     session.resume()?;
     assert!(!session.backend.precise());
+    check(&session.backend, FrameMode::Gutters);
     assert!(
         matches!(next(&mut session)?,InputEvent::Event(Event::Mouse(m)) if m.column==3 && m.row==1)
     );
+    // A host change can leave both the screen size and pitch unchanged.
+    session.backend.resize((80, 24))?;
+    assert_eq!(session.backend.probe.pitch, Some((9, 18)));
+    check(&session.backend, FrameMode::Glyphs);
     session.suspend()?;
 
     // The ioctl says 721 pixels over 80 columns. It can size images but
     // cannot substitute for an exact reply.
     session.resume()?;
     assert_eq!(session.backend.probe.pitch, None);
+    check(&session.backend, FrameMode::Glyphs);
     assert_eq!(
         session.backend.probe.capabilities.cell_pixels,
         Some((9, 18))
@@ -92,7 +112,7 @@ fn check_deadlines(mut session: TerminalSession<CrosstermControl>) -> TestResult
     // cannot activate borders, and a following key must still arrive once.
     session.backend.options.probe_timeout = RunOptions::default().probe_timeout;
     session.resume()?;
-    assert_eq!(session.backend.probe.borders, None);
+    assert!(!session.backend.probe.rules);
     assert!(
         matches!(next(&mut session)?,InputEvent::Event(Event::Key(k)) if k.code==KeyCode::Char('z'))
     );
@@ -105,7 +125,7 @@ fn check_deadlines(mut session: TerminalSession<CrosstermControl>) -> TestResult
 
     session.backend.options.force_glyphs = true;
     session.resume()?;
-    assert_eq!(session.backend.probe.borders, None);
+    assert!(!session.backend.probe.rules);
     session.suspend()?;
     Ok(())
 }
@@ -228,8 +248,8 @@ fn discovery_and_rollback_in_a_pty() -> TestResult {
     peer.confirm(1)?;
     assert_eq!(peer.through(START)?, START);
     write!(peer.terminal, "\x1b[<0;179;36M")?;
-    assert_eq!(peer.through("\x1b[c")?, format!("{STOP}\x1b[16t\x1b[c"));
-    write!(peer.terminal, "\x1b[<0;88;8M\x1b[6;36;18t{DA1}k")?;
+    assert_eq!(peer.through("\x1b[c")?, format!("{STOP}{RESIZE}"));
+    write!(peer.terminal, "\x1b[<0;88;8M\x1b[6;36;18t{BORDERS}{DA1}k")?;
     peer.confirm(1)?;
     let sent = peer.through(END)?;
     assert!(
@@ -248,6 +268,12 @@ fn discovery_and_rollback_in_a_pty() -> TestResult {
         format!("\x1b[?1016l\x1b[?1006h{START}")
     );
     write!(peer.terminal, "\x1b[<0;4;2M")?;
+    assert_eq!(peer.through("\x1b[c")?, format!("{STOP}{RESIZE}"));
+    write!(peer.terminal, "{PITCH}{}{DA1}", itty_protocol::BASE_REPLY)?;
+    assert_eq!(
+        peer.through(START)?,
+        format!("\x1b[?1016l\x1b[?1006h{START}")
+    );
     let sent = peer.through(END)?;
     assert!(
         sent.starts_with(&format!("{STOP}\x1b[?1006l\x1b[?1016h")),

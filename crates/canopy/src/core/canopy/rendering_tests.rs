@@ -141,13 +141,15 @@ impl FailingBackend {
 }
 
 impl RenderBackend for FailingBackend {
-    fn border(&mut self, _: Point, change: itty_protocol::Change, _: u16, _: u16) -> Result<()> {
-        if let itty_protocol::Change::Segments {
-            stroke: Some(stroke),
-            ..
-        } = change
-        {
-            self.borders.push(stroke.width);
+    fn border(
+        &mut self,
+        _: Point,
+        rule: Option<itty_protocol::Junction>,
+        _: u16,
+        _: u16,
+    ) -> Result<()> {
+        if let Some(rule) = rule {
+            self.borders.push(rule.width);
         }
         self.check_failure(Failure::Border)
     }
@@ -335,11 +337,12 @@ impl Widget for Underline {
     }
 
     fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
-        use crate::render::{EdgeStroke, Pattern, Side};
+        use crate::render::{EdgeRole, EdgeStroke, Pattern, Side};
 
         let rect = ctx.view().outer_rect_local();
-        let outline = render.outline(rect, [None; 4]);
-        render.fill("", rect, 'x')?;
+        let outline = render.frame_outline(rect, [None; 4], 128, [false; 2]);
+        render.frame_ground(outline, [false, false, true, false], None, false);
+        render.fill("", Rect::new(0, 0, rect.w, rect.h.saturating_sub(1)), 'x')?;
         render.edge(
             outline,
             Side::Bottom,
@@ -347,9 +350,8 @@ impl Widget for Underline {
             EdgeStroke {
                 width: self.0,
                 style: "",
-                priority: 0,
+                role: EdgeRole::Frame,
                 pattern: Pattern::Solid,
-                gutter: false,
             },
         );
         Ok(())
@@ -359,7 +361,7 @@ impl Widget for Underline {
 #[test]
 fn border_snapshot_and_failed_repair_do_not_advance_the_terminal() -> Result<()> {
     let mut canopy = app()?;
-    canopy.set_screen_size(Size::new(5, 1))?;
+    canopy.set_screen_size(Size::new(5, 2))?;
     canopy.replace_root(Underline(24))?;
     let mut backend = FailingBackend::default();
     canopy.render(&mut backend)?;
@@ -369,12 +371,12 @@ fn border_snapshot_and_failed_repair_do_not_advance_the_terminal() -> Result<()>
         .with_root_context(|ctx| ctx.update(ctx.node_id(), |line: &mut Underline| line.0 = 48))?;
     canopy.prepare()?;
     assert_eq!(
-        canopy.published_buf().unwrap().borders()[0].stroke.width,
+        canopy.published_buf().unwrap().borders()[0].junction.width,
         48
     );
     assert_eq!(
         canopy.frame.emitted_buf.as_ref().unwrap().borders()[0]
-            .stroke
+            .junction
             .width,
         24
     );
@@ -390,5 +392,34 @@ fn border_snapshot_and_failed_repair_do_not_advance_the_terminal() -> Result<()>
     canopy.emit_frame(&mut backend)?;
     assert!(backend.capture.text.is_empty());
     assert_eq!(backend.borders, [24, 48, 48]);
+    Ok(())
+}
+
+#[test]
+fn pitch_and_screen_changes_rebuild_the_border_baseline() -> Result<()> {
+    let mut canopy = app()?;
+    canopy.set_screen_size(Size::new(5, 2))?;
+    canopy.replace_root(Underline(24))?;
+    let mut backend = FailingBackend::default();
+    canopy.render(&mut backend)?;
+    let first = canopy.published_buf().unwrap().borders()[0];
+    assert_eq!((first.y, first.len, first.junction.y), (1, 5, 59));
+    let mut features = canopy.frame_features();
+    features.pitch = Some((10, 20));
+    canopy.set_frame_features(features);
+    assert!(canopy.frame.emitted_buf.is_none());
+    canopy.render(&mut backend)?;
+    let changed = canopy.published_buf().unwrap().borders()[0];
+    assert_eq!((changed.y, changed.len, changed.junction.y), (1, 5, 67));
+    assert_eq!(backend.borders, [24, 24]);
+    canopy.set_frame_features(features);
+    canopy.emit_frame(&mut backend)?;
+    assert!(backend.capture.text.is_empty());
+    assert_eq!(backend.borders, [24, 24]);
+    canopy.set_screen_size(Size::new(8, 3))?;
+    canopy.render(&mut backend)?;
+    let resized = canopy.published_buf().unwrap().borders()[0];
+    assert_eq!((resized.y, resized.len, resized.junction.y), (2, 8, 67));
+    assert_eq!(backend.borders, [24, 24, 24]);
     Ok(())
 }

@@ -108,7 +108,7 @@ impl Scene {
         let mut normal = FrameSpec::framed();
         normal.padding = Edges::new(1, 2, 1, 2);
         let mut focused = normal.clone();
-        focused.set_outline("frame/focused", 24, 8)?;
+        focused.set_outline("frame/focused", 24)?;
         let dialog = Dialog::new()
             .with_title("Worktrees")
             .with_margin(Edges::all(0))
@@ -169,19 +169,11 @@ mod tests {
 
     #[test]
     fn mounted_dialog_preserves_the_preview_and_reveals_the_changed_ground() -> Result<()> {
-        for (mode, movable, overlay) in [
-            (FrameMode::Glyphs, false, false),
-            (FrameMode::Gutters, true, true),
-            (FrameMode::Precise, true, true),
-            (FrameMode::Precise, true, false),
-            (FrameMode::Precise, false, false),
-        ] {
+        for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
             let mut app = scene::app(Case::Combined)?;
             app.set_frame_mode(mode);
             let mut features = app.frame_features();
-            features.offset = movable;
-            features.junction = movable;
-            features.overlay_fills = overlay;
+            features.pitch = Some((19, 36));
             app.set_frame_features(features);
             app.set_graphics(GraphicsCapabilities {
                 kitty_placeholders: true,
@@ -192,7 +184,6 @@ mod tests {
             fixture.render()?;
             let image = fixture.buf().graphics()[0].clone();
             let mut last_edges = Vec::new();
-            let mut thumb_color = None;
             for action in ["open", "move", "focus", "thumb", "recolor", "dismiss"] {
                 scene::update(&mut fixture.canopy, action)?;
                 fixture.render()?;
@@ -203,27 +194,25 @@ mod tests {
                 assert_eq!(buffer.graphics(), slice::from_ref(&image));
                 // The overlap is three columns by four rows. Its right
                 // and bottom strips retain six picture tiles with D.
-                let live = overlap && overlay;
+                let live = overlap && mode != FrameMode::Glyphs;
                 let mut rim = BTreeSet::new();
-                for run in edges
-                    .iter()
-                    .filter(|run| run.junction().is_some_and(|j| j.overlay_fills))
-                {
+                for run in &edges {
                     for n in 0..run.len {
                         let x = run.x + if run.vertical { 0 } else { n };
                         let y = run.y + if run.vertical { n } else { 0 };
-                        assert_eq!(buffer.get(Point::new(x, y)).unwrap().ch, PLACEHOLDER_CHAR);
-                        rim.insert((x, y, run.mask, run.radius));
+                        if buffer.get(Point::new(x, y)).unwrap().ch == PLACEHOLDER_CHAR {
+                            rim.insert((x, y, run.junction.arms, run.junction.radius));
+                        }
                     }
                 }
                 let expected_rim = if live {
                     BTreeSet::from([
-                        (42, 9, 3072, None),
-                        (42, 10, 3072, None),
-                        (42, 11, 3072, None),
-                        (40, 12, 768, None),
-                        (41, 12, 768, None),
-                        (42, 12, 1280, Some(96)),
+                        (42, 9, 3072, 0),
+                        (42, 10, 3072, 0),
+                        (42, 11, 3072, 0),
+                        (40, 12, 768, 0),
+                        (41, 12, 768, 0),
+                        (42, 12, 1280, 96),
                     ])
                 } else {
                     BTreeSet::new()
@@ -252,36 +241,20 @@ mod tests {
                 );
                 if mode != FrameMode::Glyphs && shown {
                     assert_ne!(edges, last_edges, "{mode:?} {action}");
-                    assert_eq!(edges.iter().any(|r| r.stroke.offset != 0), movable);
-                    if action == "open" {
-                        thumb_color = Some(
-                            edges
-                                .iter()
-                                .find(|r| r.stroke.priority == 13)
-                                .expect("thumb")
-                                .stroke
-                                .color,
-                        );
-                    }
-                    // An overlay junction preserves the winning thumb
-                    // ink. Its wire format has no priority field.
                     assert!(
-                        edges.iter().any(|r| r.stroke.priority == 13
-                            || (live
-                                && r.junction.is_some()
-                                && Some(r.stroke.color) == thumb_color)),
-                        "missing thumb over the preview in {mode:?} at {action}, movable={movable}"
+                        edges
+                            .iter()
+                            .any(|r| r.junction.color.to_string() == "e5c07b"),
+                        "missing thumb in {mode:?} at {action}"
                     );
                     let expected = if overlap {
-                        BTreeSet::from([(13, 4), (42, 4), (13, 12)])
+                        BTreeSet::from([(13, 4), (42, 4), (13, 12), (42, 12)])
                     } else {
                         BTreeSet::from([(10, 4), (39, 4), (10, 12), (39, 12)])
                     };
-                    // Each stroke at a joint carries its attributes.
                     let mut observed = BTreeSet::new();
-                    for run in edges.iter().filter(|run| run.joints != 0) {
-                        assert_eq!(run.radius, Some(96));
-                        assert!(run.outside.is_some());
+                    for run in edges.iter().filter(|run| run.junction.radius != 0) {
+                        assert_eq!(run.junction.radius, 96);
                         observed.insert((run.x, run.y));
                     }
                     assert_eq!(observed, expected, "{mode:?} {action}");

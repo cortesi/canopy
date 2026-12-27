@@ -1,17 +1,17 @@
 //! Paint a resolved frame before its descendants. Geometry comes from the
-//! layout driver for both glyph and cell-edge modes.
+//! layout driver for both glyphs and native rules.
 
 use canopy::{
     NodeId, ViewContext,
     error::Result,
     geom::{Line, Rect},
     layout::{FrameLayout, FrameMode},
-    render::{EdgeStroke, Outline, Render, Side},
+    render::{EdgeRole, EdgeStroke, Outline, Render, Side},
     runtime::{FrameInfo, WidgetSemantics},
     text,
 };
 
-use crate::{Band, Caption, Corner, FrameSpec, Stroke};
+use crate::{Band, Caption, FrameSpec};
 
 /// The frame of a single-child container, including unabridged captions.
 pub fn describe(ctx: &dyn ViewContext, spec: &FrameSpec) -> WidgetSemantics {
@@ -25,14 +25,6 @@ pub fn describe(ctx: &dyn ViewContext, spec: &FrameSpec) -> WidgetSemantics {
     }
 }
 
-/// Radius of a requested elbow, in 256ths of a cell width.
-fn radius(corner: Corner) -> Option<u16> {
-    match corner {
-        Corner::Square => None,
-        Corner::Round(r) => Some(r.get()),
-    }
-}
-
 /// A resolved box, optionally with the captions of a particular pane.
 pub struct BoxPaint<'a> {
     /// Ink and fallback rules.
@@ -41,6 +33,8 @@ pub struct BoxPaint<'a> {
     pub layout: FrameLayout,
     /// Left and right sides occupying the same column as a neighbor.
     pub shared: [bool; 2],
+    /// This pane owns the shared divider while marked.
+    pub focused: bool,
     /// Replacement header for a pane in a row.
     pane: Option<&'a Band>,
     /// A shorter spelling for a pane label that cannot fit.
@@ -54,9 +48,16 @@ impl<'a> BoxPaint<'a> {
             spec,
             layout,
             shared: [false; 2],
+            focused: false,
             pane: None,
             short: None,
         }
+    }
+
+    /// Mark the owner of a shared divider without changing its geometry.
+    pub(crate) fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
+        self
     }
 
     /// A pane owns its title and label independently of the row's looks.
@@ -81,19 +82,37 @@ impl<'a> BoxPaint<'a> {
         }
     }
 
-    /// Sample all corner backgrounds at once, before any part of the box
-    /// overwrites the ground or the other half of a wide character.
+    /// Reserved top, right, bottom and left strips, including a track
+    /// without a rule. A missing side can leave a caption on the perimeter.
+    fn reserved(&self) -> [bool; 4] {
+        let layout = self.layout;
+        [
+            layout.top,
+            layout.right || !layout.vertical.is_empty(),
+            layout.bottom || !layout.horizontal.is_empty(),
+            layout.left,
+        ]
+    }
+
+    /// Declare all pane perimeters before any body paint. This leaves
+    /// lower text and images intact until each visible rule is known.
     pub(crate) fn sample(&self, render: &mut Render) -> Option<Outline> {
         if self.layout.mode == FrameMode::Glyphs || self.layout.outer.is_empty() {
             return None;
         }
-        let c = self.spec.corners;
-        Some(render.frame_outline(
+        let outline = render.frame_outline(
             self.layout.outer,
-            [c.top_left, c.top_right, c.bottom_right, c.bottom_left].map(radius),
+            self.spec.radii(),
             self.spec.clearance,
             self.shared,
-        ))
+        );
+        render.frame_ground(
+            outline,
+            self.reserved(),
+            self.spec.fill.as_deref(),
+            self.focused,
+        );
+        Some(outline)
     }
 
     /// Paint one isolated box.
@@ -102,9 +121,9 @@ impl<'a> BoxPaint<'a> {
         self.paint_sampled(render, outline)
     }
 
-    /// Fill the entire box or clear only the reserved slots over inherited
-    /// backgrounds. A track's supporting strip extends past its hit target
-    /// through the captions and corners.
+    /// A native box paints its interior, including deliberate padding,
+    /// in the coordinate system of the whole box. The renderer owns the
+    /// reserved strips. Glyphs paint their backing cells immediately.
     pub(crate) fn ground(&self, render: &mut Render) -> Result<()> {
         let layout = self.layout;
         let outer = layout.outer;
@@ -112,11 +131,24 @@ impl<'a> BoxPaint<'a> {
             return Ok(());
         }
         if let Some(style) = &self.spec.fill {
-            return render.fill(style, outer, ' ');
+            if layout.mode == FrameMode::Glyphs {
+                return render.fill(style, outer, ' ');
+            }
+            let [top, right, bottom, left] = self.reserved().map(u32::from);
+            let inner = Rect::new(
+                outer.tl.x + left,
+                outer.tl.y + top,
+                outer.w.saturating_sub(left + right),
+                outer.h.saturating_sub(top + bottom),
+            );
+            return render.fill_region(style, outer, inner, ' ');
         }
-        for slot in [layout.header, layout.footer, layout.horizontal] {
-            render.blank(slot)?;
+        render.blank(layout.header)?;
+        render.blank(layout.footer)?;
+        if layout.mode != FrameMode::Glyphs {
+            return Ok(());
         }
+        render.blank(layout.horizontal)?;
         let (x, y) = (outer.tl.x, outer.tl.y);
         if layout.top {
             render.blank(Rect::new(x, y, outer.w, 1))?;
@@ -164,27 +196,24 @@ impl<'a> BoxPaint<'a> {
         let x = outer.tl.x..outer.right();
         let y = outer.tl.y..outer.bottom();
         let sides = &self.spec.sides;
-        for (side, present, stroke, span, track) in [
-            (Side::Top, layout.top, &sides.top, x.clone(), Rect::ZERO),
-            (
-                Side::Right,
-                layout.right,
-                &sides.right,
-                y.clone(),
-                layout.vertical,
-            ),
-            (
-                Side::Bottom,
-                layout.bottom,
-                &sides.bottom,
-                x,
-                layout.horizontal,
-            ),
-            (Side::Left, layout.left, &sides.left, y, Rect::ZERO),
+        for (side, present, source, span) in [
+            (Side::Top, layout.top, &sides.top, x.clone()),
+            (Side::Right, layout.right, &sides.right, y.clone()),
+            (Side::Bottom, layout.bottom, &sides.bottom, x),
+            (Side::Left, layout.left, &sides.left, y),
         ] {
-            if present && let Some(stroke) = stroke {
-                let gutter = layout.mode == FrameMode::Gutters && !track.is_empty();
-                render.edge(outline, side, span, edge_ink(stroke, gutter));
+            if present && let Some(style) = source {
+                render.edge(
+                    outline,
+                    side,
+                    span,
+                    EdgeStroke {
+                        style,
+                        width: self.spec.width.get(),
+                        pattern: self.spec.pattern,
+                        role: EdgeRole::Frame,
+                    },
+                );
             }
         }
     }
@@ -201,8 +230,8 @@ impl<'a> BoxPaint<'a> {
         let left = sides.left.as_ref().filter(|_| layout.left);
         let right_side = sides.right.as_ref().filter(|_| layout.right);
         for (side, at) in [(left, x), (right_side, right)] {
-            if let Some(stroke) = side {
-                render.fill(&stroke.style, Rect::new(at, y, 1, outer.h), glyphs.vertical)?;
+            if let Some(style) = side {
+                render.fill(style, Rect::new(at, y, 1, outer.h), glyphs.vertical)?;
             }
         }
         for (side, row, first, last) in [
@@ -219,17 +248,13 @@ impl<'a> BoxPaint<'a> {
                 glyphs.bottomright,
             ),
         ] {
-            let Some(stroke) = side else { continue };
-            render.fill(
-                &stroke.style,
-                Rect::new(x, row, outer.w, 1),
-                glyphs.horizontal,
-            )?;
+            let Some(style) = side else { continue };
+            render.fill(style, Rect::new(x, row, outer.w, 1), glyphs.horizontal)?;
             if left.is_some() {
-                render.fill(&stroke.style, Rect::new(x, row, 1, 1), first)?;
+                render.fill(style, Rect::new(x, row, 1, 1), first)?;
             }
             if right_side.is_some() {
-                render.fill(&stroke.style, Rect::new(right, row, 1, 1), last)?;
+                render.fill(style, Rect::new(right, row, 1, 1), last)?;
             }
         }
         Ok(())
@@ -296,13 +321,77 @@ impl<'a> BoxPaint<'a> {
     }
 }
 
-/// Project widget policy onto a core stroke with no text style side effects.
-fn edge_ink(stroke: &Stroke, gutter: bool) -> EdgeStroke<'_> {
-    EdgeStroke {
-        style: &stroke.style,
-        width: stroke.width.get(),
-        priority: stroke.priority.get(),
-        pattern: stroke.pattern,
-        gutter,
+#[cfg(test)]
+mod tests {
+    use canopy::{style::Color, testing::harness::Harness};
+    use itty_protocol::Style;
+
+    use super::*;
+    use crate::{Border, BoxGlyphs, Frame};
+
+    #[test]
+    fn a_double_frame_uses_the_same_pattern_at_each_corner() -> Result<()> {
+        let frame = Frame::new().with_glyphs(BoxGlyphs::DOUBLE);
+        let mut harness = Harness::builder(frame).size(7, 5).build()?;
+        harness.render()?;
+        let rules = harness.buf().borders();
+        assert_eq!(rules.iter().map(|r| r.len).sum::<u32>(), 20);
+        for run in rules {
+            let rule = run.junction;
+            assert_eq!(
+                (rule.width, rule.style, rule.radius),
+                (64, Style::Double, 0)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn matching_colors_from_different_sources_still_make_a_square_turn() -> Result<()> {
+        let mut spec = FrameSpec::framed();
+        spec.sides.left = Some("alternate".into());
+        let mut harness = Harness::builder(Frame::from_spec(spec)?)
+            .size(7, 5)
+            .build()?;
+        harness
+            .canopy
+            .style_mut()
+            .rules()
+            .fg("frame", Color::Red)
+            .fg("alternate", Color::Red)
+            .apply();
+        harness.render()?;
+        let rules = harness.buf().borders();
+        for y in [0, 4] {
+            let corner = |x| {
+                rules
+                    .iter()
+                    .find(|r| (r.x, r.y) == (x, y))
+                    .unwrap()
+                    .junction
+            };
+            assert_eq!(corner(0).color, corner(6).color);
+            assert_eq!((corner(0).radius, corner(6).radius), (0, 96));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unsafe_pitch_removes_a_whole_side_without_reflowing_the_body() -> Result<()> {
+        let mut harness = Harness::builder(Border::new()).size(7, 5).build()?;
+        for (pitch, arms, cells) in [((2, 37), 768, 14), ((17, 3), 3072, 10), ((2, 2), 0, 0)] {
+            let mut features = harness.canopy.frame_features();
+            features.pitch = Some(pitch);
+            harness.canopy.set_frame_features(features);
+            harness.render()?;
+            let content = harness
+                .canopy
+                .with_root_view(|ctx| ctx.view().frame.unwrap().content);
+            assert_eq!(content, Rect::new(1, 1, 5, 3));
+            let rules = harness.buf().borders();
+            assert_eq!(rules.iter().map(|r| r.len).sum::<u32>(), cells, "{pitch:?}");
+            assert!(rules.iter().all(|r| r.junction.arms == arms));
+        }
+        Ok(())
     }
 }

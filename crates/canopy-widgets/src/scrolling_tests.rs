@@ -19,10 +19,11 @@ use canopy::{
     testing::harness::Harness,
     text::Truncate,
 };
+use itty_protocol::{Color as Ink, Junction, Style};
 
 use crate::{
-    BoxGlyphs, Columns, Container, Editor, Frame, FrameSpec, List, Scroll, Selectable, TableView,
-    Tabs, Text, Track,
+    BoxGlyphs, Columns, Container, Editor, Frame, FrameSpec, List, Scroll, Selectable, Sides,
+    TableView, Tabs, Text, Track,
     editor::EditorConfig,
     scrollbar::{ScrollTarget, ScrollbarGlyphs, scroll_target},
     table::{TableColumn, TableData, TableLayoutOptions, TableRow, prepare},
@@ -1423,7 +1424,25 @@ fn adaptive_divider_drag_uses_the_left_pane_even_when_the_right_is_marked() -> R
     Ok(())
 }
 
-/// Mixed thickness requires a base divider. The input region stays put.
+/// Return the resolved junction at one cell, even inside a coalesced run.
+fn junction(harness: &Harness, x: u32, y: u32) -> Junction {
+    harness
+        .buf()
+        .borders()
+        .iter()
+        .find(|run| {
+            let (w, h) = if run.vertical {
+                (1, run.len)
+            } else {
+                (run.len, 1)
+            };
+            Rect::new(run.x, run.y, w, h).contains_point(Point::new(x, y))
+        })
+        .unwrap_or_else(|| panic!("missing junction at ({x}, {y})"))
+        .junction()
+}
+
+/// A different focused glyph leaves native geometry and input unchanged.
 fn drag_divider(marked: BoxGlyphs) -> Result<()> {
     let (mut harness, nodes) = scene(40, 10, move |c| {
         let root = c.node_id();
@@ -1435,6 +1454,19 @@ fn drag_divider(marked: BoxGlyphs) -> Result<()> {
         Ok(vec![row.into(), left, right_body])
     })?;
     let (row, left, right) = (nodes[0], nodes[1], nodes[2]);
+    harness
+        .canopy
+        .style_mut()
+        .rules()
+        .fg(
+            "columns/thumb/active",
+            Color::Rgb {
+                r: 17,
+                g: 85,
+                b: 119,
+            },
+        )
+        .apply();
     harness.canopy.set_frame_mode(FrameMode::Precise);
     harness.render()?;
     let tracks = harness.canopy.scroll_tracks()?;
@@ -1462,19 +1494,26 @@ fn drag_divider(marked: BoxGlyphs) -> Result<()> {
     for pixel in [180, 188] {
         harness.mouse(at(mouse::Action::Down, pixel, 1))?;
         assert!(captured(&mut harness, row)?);
-        assert!(harness.buf().borders().iter().any(|run| {
-            run.x == 20
-                && run.mask == 3072
-                && run.stroke.width == 64
-                && if marked == BoxGlyphs::SINGLE {
-                    run.junction().is_some()
-                } else {
-                    run.junction().is_none() && run.stroke.priority == 14
-                }
-        }));
+        let held = junction(&harness, 20, 1);
+        assert_eq!(
+            (held.arms, held.width, held.style),
+            (0b1100 << 8, 64, Style::Solid)
+        );
+        assert_eq!(held.color, Ink::Rgb(17, 85, 119));
+        let tee = junction(&harness, 20, 0);
+        assert_eq!(
+            (tee.arms, tee.width, tee.style),
+            (0b1011 << 8, 24, Style::Solid)
+        );
         harness.mouse(at(mouse::Action::Drag, 350, 12))?;
         assert_eq!(scroll(&harness, left).y, 42);
         assert_eq!(scroll(&harness, right), Point::ZERO);
+        assert_eq!(junction(&harness, 20, 8).color, held.color);
+        let bottom = junction(&harness, 20, 9);
+        assert_eq!(
+            (bottom.arms, bottom.width, bottom.style),
+            (0b0111 << 8, 24, Style::Solid)
+        );
         harness.mouse(at(mouse::Action::Drag, 10, 0))?;
         assert_eq!(scroll(&harness, left), Point::ZERO);
         harness.mouse(at(mouse::Action::Up, pixel, 0))?;
@@ -1516,44 +1555,120 @@ fn adaptive_marks_keep_the_thumb_width_and_leave_corner_cells_alone() -> Result<
         .style_mut()
         .rules()
         .fg("first", Color::Red)
-        .fg("last", Color::Blue)
+        .fg("last", Color::Rgb { r: 7, g: 8, b: 9 })
         .apply();
     harness.canopy.set_frame_mode(FrameMode::Precise);
     harness.render()?;
     let track = harness.canopy.scroll_tracks()?[0];
     assert_eq!((track.exposed_start, track.exposed_end), (2, 18));
-    let borders = harness.buf().borders();
-    let thumb = borders.iter().find(|r| r.stroke.priority == 13).unwrap();
-    let mark = borders.iter().find(|r| r.stroke.priority == 12).unwrap();
-    assert_eq!((thumb.y, thumb.mask, thumb.stroke.width), (1, 12, 64));
-    assert_eq!((mark.y, mark.mask, mark.stroke.width), (8, 12, 40));
-    assert_eq!(thumb.stroke.color, mark.stroke.color);
-    let corners = |h: &Harness| {
-        h.buf()
-            .borders()
-            .into_iter()
-            .filter(|r| r.joints != 0 && r.stroke.priority < 12)
-            .map(|r| (r.x, r.y, r.joints, r.radius, r.outside))
-            .collect::<Vec<_>>()
-    };
+    let thumb = junction(&harness, 19, 1);
+    let mark = junction(&harness, 19, 8);
+    assert_eq!((thumb.arms, thumb.width), (0b1100 << 8, 64));
+    assert_eq!((mark.arms, mark.width), (0b1100 << 8, 40));
+    assert_eq!(thumb.color, Ink::Rgb(7, 8, 9));
+    assert_eq!(thumb.color, mark.color);
+    let corners = |h: &Harness| [(0, 0), (0, 9), (19, 0), (19, 9)].map(|(x, y)| junction(h, x, y));
     let first = corners(&harness);
-    // A corner can require two runs when the axes use different offsets.
-    let mut cells: Vec<_> = first.iter().map(|&(x, y, ..)| (x, y)).collect();
-    cells.sort_unstable();
-    cells.dedup();
-    assert_eq!(cells, [(0, 0), (0, 9), (19, 0), (19, 9)]);
+    assert!(first.iter().all(|rule| rule.radius > 0 && rule.width == 24));
     harness.canopy.with_root_context(|c| {
-        c.scroll_node(nodes[1], ScrollOp::To(Point { x: 0, y: 90 }))
+        c.scroll_node(nodes[1], ScrollOp::To(Point { x: 0, y: 92 }))
             .map(drop)
     })?;
     harness.render()?;
     assert_eq!(first, corners(&harness));
-    let mut features = harness.canopy.frame_features();
-    features.radius = false;
-    harness.canopy.set_frame_features(features);
-    harness.render()?;
+    assert_eq!(junction(&harness, 19, 1).width, 40);
+    assert_eq!(junction(&harness, 19, 8).width, 64);
     let track = harness.canopy.scroll_tracks()?[0];
     assert_eq!((track.exposed_start, track.exposed_end), (2, 18));
+    Ok(())
+}
+
+#[test]
+fn monochrome_distinguishes_equal_width_tracks_marks_and_thumbs() -> Result<()> {
+    let (mut harness, _) = scene(20, 10, |ctx| {
+        let mut spec = FrameSpec::framed();
+        spec.set_outline("frame", 64)?;
+        let frame = ctx.add_child(ctx.node_id(), Frame::from_spec(spec)?)?;
+        let body = ctx.add_child(
+            frame,
+            MarkedSurface {
+                canvas: Size::new(100, 100),
+                marks: vec![ScrollMark {
+                    start: 99,
+                    end: 100,
+                    style: "mark",
+                    glyph: '*',
+                }],
+            },
+        )?;
+        ctx.set_layout_override(body, LayoutOverride::fill())?;
+        Ok(Vec::new())
+    })?;
+    // Explicit glyph mode retains the mark and both thumbs.
+    assert_eq!(column_text(&harness, 19, 10), "╮█││││││*╯");
+    assert!(harness.tbuf().lines()[9].contains('▄'));
+    for mode in [FrameMode::Gutters, FrameMode::Precise] {
+        harness.canopy.set_frame_mode(mode);
+        let mut features = harness.canopy.frame_features();
+        features.color = false;
+        harness.canopy.set_frame_features(features);
+        harness.render()?;
+        for (x, y, width, style) in [
+            // The top side has no track. Only the active intervals change ink.
+            (10, 0, 64, Style::Solid),
+            (19, 1, 64, Style::Solid),
+            (19, 4, 64, Style::Dashed),
+            (19, 8, 40, Style::Dashed),
+            (1, 9, 64, Style::Solid),
+            (10, 9, 64, Style::Dashed),
+        ] {
+            let rule = junction(&harness, x, y);
+            assert_eq!(
+                (rule.width, rule.style, rule.color),
+                (width, style, Ink::Foreground)
+            );
+        }
+        features.color = true;
+        harness.canopy.set_frame_features(features);
+        harness.render()?;
+        assert_eq!(junction(&harness, 19, 4).style, Style::Solid);
+        assert_eq!(junction(&harness, 19, 8).style, Style::Solid);
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unframed_track_draws_a_rule_only_when_requested() -> Result<()> {
+    for policy in [Track::RuleAndThumb, Track::Thumb] {
+        let (mut harness, _) = scene(20, 10, move |ctx| {
+            let mut spec = FrameSpec::outline("frame");
+            spec.sides = Sides::default();
+            spec.vertical = policy;
+            let frame = ctx.add_child(ctx.node_id(), Frame::from_spec(spec)?)?;
+            surface(ctx, frame.into(), Size::new(1, 100))?;
+            Ok(Vec::new())
+        })?;
+        let rule = policy == Track::RuleAndThumb;
+        assert_eq!(
+            trimmed_column_text(&harness, 19, 10),
+            if rule {
+                "█│││││││││"
+            } else {
+                "█         "
+            }
+        );
+        harness.canopy.set_frame_mode(FrameMode::Precise);
+        harness.render()?;
+        let runs = harness.buf().borders();
+        assert_eq!(
+            runs.iter().map(|run| run.len).sum::<u32>(),
+            if rule { 10 } else { 1 }
+        );
+        assert_eq!(junction(&harness, 19, 0).width, 64);
+        if rule {
+            assert_eq!(junction(&harness, 19, 4).width, 24);
+        }
+    }
     Ok(())
 }
 

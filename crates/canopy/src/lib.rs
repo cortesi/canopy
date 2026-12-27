@@ -108,7 +108,7 @@ pub mod render {
         canopy::MotionSettings,
         cursor,
         render::{
-            EdgeStroke, Glyphs, GraphicId, GraphicPlacement, GraphicsCapabilities,
+            EdgeRole, EdgeStroke, Glyphs, GraphicId, GraphicPlacement, GraphicsCapabilities,
             MAX_PLACEHOLDER_DIM, NopBackend, Outline, PLACEHOLDER_CHAR, Pattern, Render,
             RenderBackend, Side, diacritic_to_index, index_to_diacritic,
         },

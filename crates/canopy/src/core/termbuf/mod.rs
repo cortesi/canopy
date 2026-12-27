@@ -292,7 +292,7 @@ impl TermBuf {
             if cell.ch == PLACEHOLDER_CHAR {
                 let bg = cell.style.bg;
                 cell.set(' ', ResolvedStyle::new(bg, bg, Default::default()));
-                self.scene.cover(index..index + 1);
+                self.scene.invalidate(index..index + 1);
                 self.clear_motion(index);
             }
         }
@@ -460,7 +460,15 @@ impl TermBuf {
             return;
         }
         if let Some(range) = self.grapheme_span(index) {
-            self.scene.cover(range.clone());
+            // The new writer owns only the column it actually paints.
+            // Erasing the rest of the glyph must not hide a pending rule.
+            self.scene.cover(index..index + 1);
+            self.scene.invalidate(range.clone());
+            if self.scene.intersects(range.clone()) {
+                self.blank_backdrop(range);
+                self.clear_motion(index);
+                return;
+            }
             self.clear_motion(range.start);
             for cell in &mut self.cells[range] {
                 cell.set(NULL, style);
@@ -834,7 +842,7 @@ impl TermBuf {
         let mut dirty: Vec<bool> = (0..self.size.h)
             .map(|y| self.row(y) != prev.row(y))
             .collect();
-        if !dirty.contains(&true) && border::resets(&prev.borders, &self.borders).is_empty() {
+        if !dirty.contains(&true) {
             return border::repair(backend, self.size.w, &prev.borders, &self.borders);
         }
         let scroll = backend
@@ -917,15 +925,6 @@ impl TermBuf {
 
                 render_line_range(backend, current_row, y, start_x, end_x - start_x, &mut out)?;
                 x = end_x;
-            }
-        }
-        // A reset of an implicit joint attribute requires rewriting the
-        // owning grapheme. This can also erase its wide partner's borders.
-        for index in border::resets(&out.predicted, &self.borders) {
-            if out.predicted.contains_key(&index) {
-                let y = (index / width) as u32;
-                out.previous = &[];
-                render_line_range(backend, self.row(y), y, index % width, 1, &mut out)?;
             }
         }
         border::repair(backend, self.size.w, &out.predicted, &self.borders)

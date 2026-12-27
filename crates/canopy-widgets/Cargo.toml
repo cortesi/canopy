@@ -65,6 +65,7 @@ two-face = { version = "0.5.2", default-features = false, features = ["syntect-o
 base64.workspace = true
 canopy = { workspace = true, features = ["testing"] }
 criterion.workspace = true
+itty-protocol.workspace = true
 proptest.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

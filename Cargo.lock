@@ -597,6 +597,7 @@ dependencies = [
  "image",
  "imara-diff",
  "itty-core",
+ "itty-protocol",
  "nucleo-matcher",
  "proptest",
  "resvg",

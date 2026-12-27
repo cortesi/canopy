@@ -13,7 +13,7 @@ use canopy::{
 
 use crate::{
     Band, Border, BoxGlyphs, Button, ButtonLook, Caption, Columns, Container, Dialog, Frame,
-    FrameError, FrameSpec, Track,
+    FrameError, FrameSpec, Pattern, Track,
 };
 
 /// A body larger than its enclosing dialog in both dimensions.
@@ -31,12 +31,23 @@ impl Widget for Large {
 
 #[test]
 fn constructors_validate_the_complete_spec_and_its_focus_pair() {
-    let mut tracked = FrameSpec::outline("field");
-    tracked.set_outline("field", 64, 12).unwrap();
-    tracked.vertical = Track::Thumb;
+    let mut patterned = FrameSpec::framed();
+    patterned.pattern = Pattern::Dashed;
     assert!(matches!(
-        Frame::from_spec(tracked),
-        Err(FrameError::TrackPriority(12))
+        Frame::from_spec(patterned.clone()),
+        Err(FrameError::PatternedCorners)
+    ));
+    patterned.vertical = Track::Off;
+    patterned.horizontal = Track::Off;
+    assert!(matches!(
+        Border::from_spec(patterned),
+        Err(FrameError::PatternedCorners)
+    ));
+    let mut column = FrameSpec::outline("pane");
+    column.pattern = Pattern::Dotted;
+    assert!(matches!(
+        Columns::new().with_frames(column.clone(), column),
+        Err(FrameError::PatternedColumns)
     ));
     let spec = FrameSpec::framed();
     assert!(matches!(
@@ -90,7 +101,7 @@ fn a_titled_dialog_reserves_one_header_while_modes_and_sizes_change() -> Result<
             normal.horizontal = Track::Off;
         }
         let mut focused = normal.clone();
-        focused.set_outline("frame/focused", 24, 8)?;
+        focused.set_outline("frame/focused", 24)?;
         let (dialog, body) = harness.canopy.with_root_context(|ctx| {
             let root = ctx.node_id();
             Dialog::new()
@@ -160,7 +171,7 @@ fn a_single_rule_uses_the_bottom_edge_and_no_other_slots() -> Result<()> {
         harness.render()?;
         let runs = harness.buf().borders();
         assert_eq!(runs.len(), 1);
-        assert_eq!((runs[0].mask, runs[0].len), (0b11 << 4, 9));
+        assert_eq!((runs[0].junction.arms, runs[0].len), (0b11 << 8, 9));
     }
     Ok(())
 }

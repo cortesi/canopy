@@ -697,17 +697,12 @@ also requires a confirmed pixel encoding and a usable cell pitch. A
 multiplexer or embedded shell that cannot relay attributes must leave the
 query unanswered.
 
-The terminal negotiates `offset`, `junction`, `arm-colors` and
-`overlay-fills` separately from pixel mouse input. An offset moves an inside stroke through a reserved cell.
-A junction connects a divider to a horizontal stroke and fills the
-regions on each side independently. With `arm-colors`, the divider owns
-the center of the T and the adjoining panes each own their horizontal
-arm. A mixed-color join on an older peer uses the base layout for the
-whole connected row. Live sessions need a known cell
-pitch for this geometry. Without it or the required features, Canopy
-uses the base protocol for the whole connected frame. It centers
-dividers and omits an outer rule if it would touch adjacent text.
-Headless captures use 17 × 37 as the reference pitch.
+Both graphical modes require a measured cell pitch and the complete
+itty junction profile. Look for `junction`, `arm-colors`, `overlay-fills`,
+`overlay-gap`, `junction-style` and their prerequisites, including
+`offset`. A host advertising only the original cell border draft gets
+glyphs. Headless sessions use 17 × 37 pixels as the reference pitch.
+Color, Kitty images and pixel input are independent of this choice.
 
 Use the usual constructors for frames, framed columns, dialogs, bordered
 buttons and bordered tabs. Headless sessions start in precise mode.
@@ -717,17 +712,18 @@ them explicitly with `--glyph-frames` in apps using `LaunchArgs`, or set
 layout with `Harness::builder(root).frame_mode(mode)`. Change it later
 with `harness.canopy.set_frame_mode(mode)` before rendering.
 
-When a dialog overlaps a photo or video, Canopy automatically keeps
-live Kitty tiles on every side if the terminal supports `overlay-fills`.
-The picture reaches the outer curve. With `overlay-gap`, a dialog also
-retains the text behind the top and bottom strokes, including corners
-and T ends. The terminal clips each letter one stroke width from the
-line. It uses the letter's background color for this gap.
+Every graphical line is a junction in a reserved cell. Two opposite
+arms draw a straight line. Two adjacent arms turn a corner. Three form a
+T. Each region either has an opaque fill or shows the pixel underneath.
+The terminal paints the rule after the character and images.
 
-Keep vertical sides clear of letters. Erase a wide character if its cells
-cannot stay together on one visible rim. Use solid exteriors for inline
-icons and on peers that lack the corresponding feature. The interior
-still replaces whole cells. Padding and mouse targets stay the same.
+A photo or video reaches the outer curve of a dialog on all sides.
+Letters behind a horizontal edge can show through with one stroke width
+of their own background between them and the ink. Vertical sides stay
+clear of letters. A wide glyph must fit entirely on one visible edge.
+Covering part of an inline icon clears the entire icon. The dialog keeps
+the full hit target, including the strip where the backdrop shows.
+In monochrome mode Canopy uses the terminal colors and blanks the rim.
 
 ### A padded dialog
 
@@ -753,10 +749,12 @@ let dialog = Dialog::new()
     .with_title("Choose a checkout");
 ```
 
-The frame samples the surface under each perimeter cell before painting
-the dialog. It uses the sample for the outside fill or the gap behind
-a letter. Without an overlay, a picture under one corner can require a
-square corner. Canopy redraws the original surface on dismissal.
+`FrameSpec.width` and `FrameSpec.pattern` apply to the whole outline.
+Each entry in `sides` gives a style path or omits that side. A rounded
+elbow needs a solid line with one ink source. Corners between distinct
+sources stay square even when both colors happen to match. Use square
+corners for double, dashed and dotted outlines. Connected columns need
+solid outlines and matching geometry for their normal and focused looks.
 
 A title normally reserves a band while it has text. Use
 `set_header_reserved(true)` to keep space for changing captions.
@@ -772,11 +770,25 @@ measurement callback. The layout driver records the resolved geometry
 in `View::frame`. Its rectangles are local to the outer box. Follow the
 resolved geometry when a parent overrides padding or clips the widget.
 
-The compositor resolves shared halves after painting the tree. It chooses
-by priority, width and finally the right or lower cell. A gutter owns its
-divider even as focus moves. Custom glyphs can keep a local glyph layout.
-Screen captures store resolved runs separately from text. Inspect
-`canopy.snapshot().frame_mode` and `canopy.snapshot().borders` in Luau.
+Declare a frame with `Render::frame_outline` and `Render::frame_ground`.
+Declare all the panes of a row before painting their interiors. Canopy
+defers perimeter cells until the widget tree has painted. It first
+resolves visible rules using ownership, later writes, masks and foreground
+occupancy. Then it checks complete backdrop graphemes against those
+rules. A retained letter cannot change the shape of a neighboring line.
+
+On a shared divider the focused pane supplies the center ink. Ties go
+to the right or lower pane. Each pane colors its own arm. A thumb takes
+precedence over a mark, and a mark takes precedence over the track.
+Where a straight solid dialog edge crosses a divider, the dialog owns
+the bar and center. The exposed stem keeps its own color and meets the
+bar at the bar’s width. At a rounded corner or patterned bar the upper
+rule wins and the facing lower pane supplies the exterior ground.
+
+Canopy sends rectangles of complete junctions after text and images.
+It clears a removed rule with a full border clear. A rule change alone
+does not rewrite text. Inspect `canopy.snapshot().frame_mode` and
+`canopy.snapshot().borders` in Luau.
 
 ## Scrollbars
 
@@ -809,8 +821,7 @@ stays under the pointer and its last position reaches the final offset.
 `Columns` owns the vertical track on each pane’s right side. A framed
 row reserves a one-cell rim and one column per shared divider in every
 mode. Three panes across 80 columns share 76 columns for their bodies.
-The left pane owns each divider and its track, even if the pane on
-the right has focus. Headers and footers keep plain rules. Horizontal
+The track scrolls the left pane even when the right pane has focus. Headers and footers keep plain rules. Horizontal
 overflow scrolls through wheel input.
 
 Layout-only grouping uses `Container`, which supplies a row, column, stack, or

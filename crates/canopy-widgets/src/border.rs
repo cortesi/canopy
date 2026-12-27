@@ -105,6 +105,7 @@ impl Border {
 
     /// Use this frame without owning any scrollbars.
     pub fn from_spec(spec: FrameSpec) -> result::Result<Self, FrameError> {
+        spec.validate()?;
         if spec.vertical != Track::Off || spec.horizontal != Track::Off {
             return Err(FrameError::BorderTrack);
         }
@@ -210,12 +211,11 @@ mod tests {
             let borders = harness.buf().borders();
             // The default two-pixel line can travel 15 pixels horizontally
             // or 35 vertically. Measure from its inside edge to the body.
-            let gap = |mask, travel: u32| {
-                let run = borders.iter().find(|run| run.mask == mask).unwrap();
-                travel - (u32::from(run.stroke.offset) * travel + 128) / 256
-            };
-            assert_eq!(gap(3 << 6, 15), across);
-            assert_eq!(gap(3, 35), down);
+            let left = borders.iter().find(|run| run.x == 0 && run.y == 1).unwrap();
+            let top = borders.iter().find(|run| run.x == 1 && run.y == 0).unwrap();
+            let gap = |offset: u16, travel: u32| travel - (u32::from(offset) * travel + 128) / 256;
+            assert_eq!(gap(left.junction.x, 15), across);
+            assert_eq!(gap(top.junction.y, 35), down);
         }
         Ok(())
     }

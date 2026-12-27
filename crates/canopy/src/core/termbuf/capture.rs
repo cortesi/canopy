@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
-use itty_protocol::{BorderSet, Junction, Outside, Placement, Stroke, Style};
+use itty_protocol::{Junction, Layer, Outside, Style};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
@@ -38,9 +38,6 @@ pub struct ScreenCapture {
 }
 
 /// A horizontal or vertical strip of identical cell-border attributes.
-/// Masks use version-one segment order. Multiple runs may contribute
-/// different strokes to the same cell and repeat its joint attributes.
-/// A junction occupies the cell by itself and uses the mask for its arms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BorderRun {
     /// Zero-based column of the first cell.
@@ -51,35 +48,30 @@ pub struct BorderRun {
     pub vertical: bool,
     /// Number of cells in the run.
     pub len: u32,
-    /// Segments drawn with this stroke in each cell.
-    pub mask: u16,
-    /// Resolved stroke, including displacement for inside edges.
-    #[schemars(with = "schema::Stroke")]
-    pub stroke: Stroke,
-    /// Rounded joint bits for the cell.
-    pub joints: u8,
-    /// Radius in 1/256 of the cell width.
-    pub radius: Option<u16>,
-    /// Background outside a rounded corner or displaced edge.
-    #[schemars(with = "Option<schema::Outside>")]
-    pub outside: Option<Outside>,
-    /// Position and region colors of a movable junction.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub junction: Option<CapturedJunction>,
+    /// Rule repeated in every cell of this strip.
+    pub junction: CapturedJunction,
 }
 
-/// Extra attributes for an intersection. An absent color leaves the region
-/// untouched. Named regions keep each fill addressable from Luau even when
-/// one of the other regions has no color.
+/// A resolved rule above text and images. Named colors keep each arm and
+/// region addressable from Luau even when other colors are absent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub struct CapturedJunction {
+    /// Left, right, top and bottom arms in bits 8 through 11.
+    pub arms: u16,
+    /// Thickness in 1/256 of the cell width.
+    pub width: u8,
+    /// Color at the intersection and on arms without an override.
+    #[schemars(with = "schema::Color")]
+    pub color: itty_protocol::Color,
+    /// Line pattern.
+    #[schemars(with = "schema::Style")]
+    pub style: Style,
+    /// Radius in 1/256 of the cell width, zero for a square corner.
+    pub radius: u16,
     /// Position from the left in 1/256 of the available horizontal travel.
     pub x: u16,
     /// Position from the top in 1/256 of the available vertical travel.
     pub y: u16,
-    /// Paint the region colors above text and images with the upper stroke.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub overlay_fills: bool,
     /// Color of one stroke width of clearance over backdrop text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<schema::Outside>")]
@@ -119,21 +111,49 @@ pub struct CapturedJunction {
 }
 
 impl BorderRun {
-    /// Reconstruct the movable junction from a captured stroke and its regions.
-    pub fn junction(&self) -> Option<Junction> {
-        self.junction.map(|point| Junction {
-            arms: self.mask,
+    /// Reconstruct the terminal rule for the cells of this run.
+    pub fn junction(&self) -> Junction {
+        let point = self.junction;
+        Junction {
+            arms: point.arms,
             x: point.x,
             y: point.y,
-            width: self.stroke.width,
-            color: self.stroke.color,
+            width: point.width,
+            color: point.color,
+            style: point.style,
             arm_colors: [point.left, point.right, point.top, point.bottom],
-            layer: self.stroke.layer,
-            overlay_fills: point.overlay_fills,
+            layer: Layer::Above,
+            overlay_fills: true,
             gap: point.gap,
-            radius: self.radius.unwrap_or(0),
+            radius: point.radius,
             fills: [point.nw, point.ne, point.se, point.sw],
-        })
+        }
+    }
+}
+
+impl CapturedJunction {
+    /// Name the optional colors in a resolved rule for scripts and JSON.
+    fn from_rule(node: Junction) -> Self {
+        let [nw, ne, se, sw] = node.fills;
+        let [left, right, top, bottom] = node.arm_colors;
+        Self {
+            arms: node.arms,
+            width: node.width,
+            color: node.color,
+            style: node.style,
+            radius: node.radius,
+            x: node.x,
+            y: node.y,
+            gap: node.gap,
+            left,
+            right,
+            top,
+            bottom,
+            nw,
+            ne,
+            se,
+            sw,
+        }
     }
 }
 
@@ -167,27 +187,9 @@ mod schema {
         Foreground,
     }
 
-    /// Alignment at the edge.
-    #[derive(JsonSchema)]
-    enum Placement {
-        /// Inside the cell.
-        Inside,
-        /// Centered on the boundary.
-        Centered,
-    }
-
-    /// Paint order relative to the text.
-    #[derive(JsonSchema)]
-    enum Layer {
-        /// Under glyphs.
-        Below,
-        /// Over glyphs.
-        Above,
-    }
-
     /// Line pattern.
     #[derive(JsonSchema)]
-    enum Style {
+    pub(super) enum Style {
         /// Continuous.
         Solid,
         /// Two parallel strokes.
@@ -196,26 +198,6 @@ mod schema {
         Dashed,
         /// Dots.
         Dotted,
-    }
-
-    /// Wire stroke.
-    #[derive(JsonSchema)]
-    pub(super) struct Stroke {
-        /// Thickness in 1/256 of the cell width.
-        width: u8,
-        /// Line color.
-        color: Color,
-        /// Edge alignment.
-        placement: Placement,
-        /// Paint layer.
-        layer: Layer,
-        /// Line pattern.
-        style: Style,
-        /// Shared-edge priority.
-        priority: u8,
-        /// Inward displacement in 1/256 of available travel.
-        #[schemars(default)]
-        offset: u16,
     }
 }
 
@@ -355,60 +337,18 @@ impl CaptureStyle {
 impl TermBuf {
     /// Return the resolved border runs without copying any text or graphics.
     pub fn borders(&self) -> Vec<BorderRun> {
-        let mut cells = Vec::new();
-        for (&index, set) in &self.borders {
-            if let Some(node) = set.junction {
-                let stroke = Stroke {
-                    width: node.width,
-                    color: node.color,
-                    layer: node.layer,
-                    style: Style::Solid,
-                    placement: Placement::Inside,
-                    priority: 0,
-                    offset: 0,
-                };
-                let [nw, ne, se, sw] = node.fills;
-                let [left, right, top, bottom] = node.arm_colors;
-                let point = CapturedJunction {
-                    left,
-                    right,
-                    top,
-                    bottom,
-                    x: node.x,
-                    y: node.y,
-                    overlay_fills: node.overlay_fills,
-                    gap: node.gap,
-                    nw,
-                    ne,
-                    se,
-                    sw,
-                };
-                let radius = (node.radius != 0).then_some(node.radius);
-                cells.push((index, (node.arms, stroke, 0, radius, None, Some(point))));
-                continue;
-            }
-            border::strokes(set, &BorderSet::default(), |stroke, mask| {
-                cells.push((
-                    index,
-                    (mask, stroke, set.joints, set.radius, set.outside, None),
-                ));
-            });
-        }
+        let cells = self
+            .borders
+            .iter()
+            .map(|(&index, &rule)| (index, border::canonical(rule)))
+            .collect();
         border::strips(self.size.w, cells)
-            .map(|strip| {
-                let (mask, stroke, joints, radius, outside, junction) = strip.value;
-                BorderRun {
-                    x: strip.start.x,
-                    y: strip.start.y,
-                    vertical: strip.rows > 1,
-                    len: u32::from(strip.rows.max(strip.cols)),
-                    mask,
-                    stroke,
-                    joints,
-                    radius,
-                    outside,
-                    junction,
-                }
+            .map(|strip| BorderRun {
+                x: strip.start.x,
+                y: strip.start.y,
+                vertical: strip.rows > 1,
+                len: u32::from(strip.rows.max(strip.cols)),
+                junction: CapturedJunction::from_rule(strip.value),
             })
             .collect()
     }
@@ -542,6 +482,36 @@ mod tests {
         let mut unknown = json;
         unknown["styles"][1]["attrs"] = serde_json::json!(["Bold"]);
         assert!(serde_json::from_value::<ScreenCapture>(unknown).is_err());
+    }
+
+    #[test]
+    fn capturing_a_matching_arm_does_not_lose_its_color_when_the_center_changes() {
+        let plain = ResolvedStyle::new(Color::White, Color::Black, AttrSet::default());
+        let mut buf = TermBuf::new(Size::new(1, 1), ' ', plain).expect("buffer");
+        let ink = itty_protocol::Color::Palette(12);
+        buf.borders.insert(
+            0,
+            Junction {
+                arms: 768,
+                x: 128,
+                y: 128,
+                width: 24,
+                color: ink,
+                style: Style::Dashed,
+                arm_colors: [Some(ink), None, None, None],
+                layer: Layer::Above,
+                overlay_fills: true,
+                radius: 0,
+                gap: Some(Outside::Default),
+                fills: [None; 4],
+            },
+        );
+        assert_eq!(buf.borders()[0].junction.left, None);
+        buf.borders.get_mut(&0).expect("rule").color = itty_protocol::Color::Foreground;
+        let json = serde_json::to_value(buf.capture()).expect("json");
+        let back: ScreenCapture = serde_json::from_value(json).expect("capture");
+        assert_eq!(back.borders[0].junction.left, Some(ink));
+        assert_eq!(back.borders[0].junction(), buf.borders[&0]);
     }
 
     #[test]

@@ -13,7 +13,7 @@ use canopy::{
 };
 
 use crate::{
-    Band, BoxGlyphs, Caption, FrameError, FrameSpec, Track,
+    Band, BoxGlyphs, Caption, Corner, FrameError, FrameSpec, Track,
     frame_paint::{BoxPaint, describe},
     scrollbar::{Projection, Scrollbar, ScrollbarGlyphs},
 };
@@ -62,7 +62,7 @@ impl Frame {
         })
     }
 
-    /// Change ink, corners or ground on focus without changing layout or text.
+    /// Change colors or glyphs on focus, keeping the same geometry and text.
     pub fn with_focus_spec(mut self, focused: FrameSpec) -> result::Result<Self, FrameError> {
         self.looks[0].validate_focus(&focused)?;
         self.looks[1] = focused;
@@ -86,11 +86,31 @@ impl Frame {
         ]
     }
 
-    /// Use these glyphs and their matching edge style, if any.
+    /// Use these glyphs and their matching edge style, if any. Round a
+    /// native elbow only when its arms share a color source in both looks.
     #[must_use]
     pub fn with_glyphs(mut self, glyphs: BoxGlyphs) -> Self {
         for look in &mut self.looks {
             look.use_glyphs(glyphs);
+        }
+        // A pair validated as square can acquire radii here. Keep each
+        // affected corner square across focus changes.
+        if glyphs == BoxGlyphs::ROUND {
+            let [normal, focused] = self.looks.each_ref().map(FrameSpec::radii);
+            for look in &mut self.looks {
+                let c = &mut look.corners;
+                let corners = [
+                    &mut c.top_left,
+                    &mut c.top_right,
+                    &mut c.bottom_right,
+                    &mut c.bottom_left,
+                ];
+                for (i, corner) in corners.into_iter().enumerate() {
+                    if normal[i] != focused[i] {
+                        *corner = Corner::Square;
+                    }
+                }
+            }
         }
         self.force_glyphs = glyphs.custom();
         self
@@ -167,7 +187,8 @@ impl Widget for Frame {
             return Ok(());
         };
         let mut tracks = self.tracks(ctx)?;
-        let paint = BoxPaint::new(self.current(ctx), layout);
+        let paint =
+            BoxPaint::new(self.current(ctx), layout).focused(ctx.is_on_focus_path(ctx.node_id()));
         let outline = paint.sample(render);
         paint.paint_sampled(render, outline)?;
         for track in &mut tracks {
@@ -204,5 +225,24 @@ impl Widget for Frame {
         insets.footer = self.footer;
         insets.force_glyphs |= self.force_glyphs;
         Layout::fill().frame(insets).padding(spec.padding)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounding_an_existing_focus_pair_keeps_each_elbow_stable() -> Result<()> {
+        let regular = FrameSpec::outline("frame");
+        let mut focused = regular.clone();
+        focused.sides.left = Some("highlight".into());
+        let frame = Frame::from_spec(regular)?
+            .with_focus_spec(focused)?
+            .with_glyphs(BoxGlyphs::ROUND);
+        for look in &frame.looks {
+            assert_eq!(look.radii(), [None, Some(96), Some(96), None]);
+        }
+        Ok(())
     }
 }

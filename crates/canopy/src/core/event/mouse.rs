@@ -174,35 +174,14 @@ impl fmt::Display for Mouse {
     }
 }
 
-/// Rendering support reported by the terminal for edge frames.
+/// Host color policy and cell dimensions for frame rendering.
 ///
-/// The host controls layout separately. A headless renderer can draw every
-/// feature by default. With no measured pitch it uses 17 × 37 pixels for
-/// frame clearance. Live terminals require a known pitch for displacement.
+/// Headless sessions use the 17 × 37 reference pitch when no dimensions
+/// are supplied. A live session without a measured pitch uses glyphs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FrameFeatures {
     /// Palette and RGB colors are available.
     pub color: bool,
-    /// Non-solid line styles are available.
-    pub style: bool,
-    /// The terminal honors explicit priority.
-    pub priority: bool,
-    /// Rounded corners are available.
-    pub round: bool,
-    /// Corners accept an explicit radius.
-    pub radius: bool,
-    /// Corners accept an explicit outside fill.
-    pub outside: bool,
-    /// Solid inside edges can move through their supporting cells.
-    pub offset: bool,
-    /// Independently filled arms can meet at a movable point.
-    pub junction: bool,
-    /// Each arm of a square junction can use its own stroke color.
-    pub arm_colors: bool,
-    /// Junction regions can cover an image while leaving the exterior visible.
-    pub overlay_fills: bool,
-    /// Overlay strokes can leave a gap over the text behind a dialog.
-    pub overlay_gap: bool,
     /// Exact cell width and height in device pixels, when known.
     pub pitch: Option<(u16, u16)>,
 }
@@ -211,16 +190,6 @@ impl Default for FrameFeatures {
     fn default() -> Self {
         Self {
             color: true,
-            style: true,
-            priority: true,
-            round: true,
-            radius: true,
-            outside: true,
-            offset: true,
-            junction: true,
-            arm_colors: true,
-            overlay_fills: true,
-            overlay_gap: true,
             pitch: None,
         }
     }

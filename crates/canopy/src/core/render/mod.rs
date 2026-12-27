@@ -2,14 +2,14 @@ use std::borrow::{Borrow, Cow};
 
 /// Canvas edges and sampled corners.
 mod edge;
-pub use edge::{EdgeStroke, Outline, Pattern, Side};
+pub use edge::{EdgeRole, EdgeStroke, Outline, Pattern, Side};
 /// Native Kitty Unicode placeholder (`U=1`) graphics primitives.
 mod graphics;
 pub use graphics::{
     GraphicId, GraphicPlacement, GraphicsCapabilities, MAX_PLACEHOLDER_DIM, PLACEHOLDER_CHAR,
     diacritic_to_index, index_to_diacritic,
 };
-use itty_protocol::Change;
+use itty_protocol::Junction;
 
 use super::termbuf::{MotionStyle, TermBuf};
 use crate::{
@@ -76,9 +76,15 @@ pub trait RenderBackend {
     fn begin_repaint(&mut self) -> Result<()> {
         Ok(())
     }
-    /// Apply one border change to a rectangle of physical terminal cells.
+    /// Replace the rule in each physical cell of a rectangle. None clears it.
     /// Text rewrites clear decorations, so these follow all text in a frame.
-    fn border(&mut self, _loc: geom::Point, _change: Change, _rows: u16, _cols: u16) -> Result<()> {
+    fn border(
+        &mut self,
+        _loc: geom::Point,
+        _rule: Option<Junction>,
+        _rows: u16,
+        _cols: u16,
+    ) -> Result<()> {
         Ok(())
     }
     /// Cancel interrupted control strings and restore the session's modes
@@ -478,7 +484,22 @@ impl<'a> Render<'a> {
     /// Fill a rectangle with a specified character. Writes out of bounds will
     /// be clipped.
     pub fn fill(&mut self, style: &str, r: geom::Rect, c: char) -> Result<()> {
-        let Some(intersection) = r.intersect(self.clip) else {
+        self.fill_region(style, r, r, c)
+    }
+
+    /// Fill a region using the paint coordinates of the full box. A gradient
+    /// across the body and its pending perimeter uses one common rectangle.
+    pub fn fill_region(
+        &mut self,
+        style: &str,
+        r: geom::Rect,
+        region: geom::Rect,
+        c: char,
+    ) -> Result<()> {
+        let Some(intersection) = region
+            .intersect(self.clip)
+            .and_then(|clip| r.intersect(clip))
+        else {
             return Ok(());
         };
         let style = self.resolve_style(style);
