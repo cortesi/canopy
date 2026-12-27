@@ -41,6 +41,7 @@ mod font_banner;
 pub mod format;
 /// Scrollable frame container.
 mod frame;
+mod frame_spec;
 pub mod fuzzy;
 /// Contextual key-binding help widgets.
 mod help;
@@ -134,6 +135,10 @@ pub use editor::widget::Editor;
 #[cfg(feature = "graphics")]
 pub use font_banner::FontBanner;
 pub use frame::Frame;
+pub use frame_spec::{
+    Band, Caption, Corner, Corners, FrameError, FrameSpec, JunctionGlyphs, Pattern, Priority,
+    Radius, Sides, Stroke, Track, Width,
+};
 /// The image types that image views draw, so a caller needs no `image`
 /// dependency of its own.
 #[cfg(feature = "graphics")]
