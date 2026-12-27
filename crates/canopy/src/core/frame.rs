@@ -25,9 +25,10 @@ pub enum FrameMode {
     /// Rules occupy text cells when requested or when the terminal lacks
     /// borders.
     Glyphs,
-    /// Rules lie on cell edges. A track reserves a cell for pointer input.
+    /// Rules have dedicated cells. Mouse reports use cell coordinates.
     Gutters,
-    /// Rules and track targets lie on cell edges. The headless default.
+    /// Rules have dedicated cells. Reports can carry pixel offsets.
+    /// The headless default.
     #[default]
     Precise,
 }
@@ -49,7 +50,7 @@ pub struct FrameInsets {
     /// Reserve a title row, shared with a top glyph rule.
     pub header: bool,
     /// The header contains controls that need their own top and bottom
-    /// glyph rules, such as a bar of bordered tabs.
+    /// rules, such as a bar of bordered tabs.
     pub bordered_header: bool,
     /// Reserve a label row, shared with a bottom glyph rule.
     pub footer: bool,
@@ -112,8 +113,7 @@ impl FrameInsets {
             };
         }
         let panes = if self.columns { panes.max(1) } else { 1 };
-        let (left, right, gap, pad_left, pad_right) =
-            self.fit_width(mode, outer.w, panes, gap, padding);
+        let (left, right, gap, pad_left, pad_right) = self.fit_width(outer.w, panes, gap, padding);
         let (top, bottom) = self.fit_height(mode, outer.h);
         let (pad_top, pad_bottom) =
             fit_padding(padding.top, padding.bottom, outer.h - 1 - top - bottom);
@@ -143,11 +143,14 @@ impl FrameInsets {
             left: self.left,
             ..FrameLayout::default()
         };
+        let glyphs = mode == FrameMode::Glyphs;
         if self.header {
-            frame.header = strip(outer.tl.y, top);
+            let rim = u32::from(self.top && !glyphs);
+            frame.header = strip(outer.tl.y + rim, top - rim);
         }
         if self.footer {
-            frame.footer = strip(outer.bottom() - 1, 1);
+            let rim = u32::from(!glyphs && (self.bottom || self.horizontal));
+            frame.footer = strip(outer.bottom() - 1 - rim, 1);
         }
         if self.vertical {
             frame.vertical = Rect::new(
@@ -158,7 +161,7 @@ impl FrameInsets {
             );
         }
         if self.horizontal {
-            frame.horizontal = strip(outer.bottom() - 1 - u32::from(self.footer), 1);
+            frame.horizontal = strip(outer.bottom() - 1 - u32::from(glyphs && self.footer), 1);
         }
         frame
     }
@@ -167,24 +170,21 @@ impl FrameInsets {
     /// A host gap separates boxes, so both adjacent sides then need room.
     fn fit_width(
         &mut self,
-        mode: FrameMode,
         width: u32,
         panes: u32,
         gap: u32,
         padding: Edges,
     ) -> (u32, u32, u32, u32, u32) {
-        let glyphs = mode == FrameMode::Glyphs;
-        let cells = mode != FrameMode::Precise;
-        let mut left = u32::from(glyphs && self.left);
-        let mut right = u32::from(glyphs && self.right || cells && self.vertical);
+        let mut left = u32::from(self.left);
+        let mut right = u32::from(self.right || self.vertical);
         let available = width.saturating_sub(panes);
         let gaps = panes - 1;
         let shared_cost = |left: u32, right: u32| {
             (left + right).saturating_add(gaps.saturating_mul(left.max(right)))
         };
-        if shared_cost(left, right) > available && cells {
+        if shared_cost(left, right) > available {
             self.vertical = false;
-            right = u32::from(glyphs && self.right);
+            right = u32::from(self.right);
         }
         if shared_cost(left, right) > available {
             self.left = false;
@@ -210,20 +210,17 @@ impl FrameInsets {
         (left, right, gap, pad_left, pad_right)
     }
 
-    /// Omit bands and cell tracks before sacrificing a pair of glyph sides.
-    /// A footer and horizontal cell track cannot occupy the same strip.
+    /// Reserve one strip per rule and keep captions out of the stroke.
+    /// Glyph captions can interrupt the rule. A horizontal track still
+    /// needs a separate strip from the footer.
     fn fit_height(&mut self, mode: FrameMode, height: u32) -> (u32, u32) {
         let glyphs = mode == FrameMode::Glyphs;
-        let cells = mode != FrameMode::Precise;
         let rows = |spec: &Self| {
-            let top = if spec.header && spec.bordered_header && glyphs {
-                3
-            } else {
-                u32::from(spec.header || glyphs && spec.top)
-            };
-            let bottom =
-                u32::from(spec.footer || glyphs && spec.bottom || cells && spec.horizontal)
-                    + u32::from(spec.footer && cells && spec.horizontal);
+            let top = u32::from(spec.top && !(glyphs && spec.header))
+                + u32::from(spec.header)
+                + 2 * u32::from(spec.header && spec.bordered_header);
+            let bottom = u32::from(spec.horizontal || spec.bottom && !(glyphs && spec.footer))
+                + u32::from(spec.footer);
             (top, bottom)
         };
         let fits = |spec: &Self| {
@@ -234,9 +231,12 @@ impl FrameInsets {
             self.footer = false;
         }
         if !fits(self) {
+            self.bordered_header = false;
+        }
+        if !fits(self) {
             self.header = false;
         }
-        if !fits(self) && cells {
+        if !fits(self) {
             self.horizontal = false;
         }
         if !fits(self) {
@@ -255,8 +255,8 @@ fn fit_padding(start: u32, end: u32, room: u32) -> (u32, u32) {
 }
 
 /// The frame and all its slots in outer-local coordinates on a view.
-/// Absent bands and tracks are empty rectangles. In precise mode track
-/// rectangles identify the supporting cells on the inside of each edge.
+/// Absent bands and tracks are empty rectangles. Track rectangles
+/// identify the dedicated cells on each edge in all modes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FrameLayout {
     /// The mode after applying the widget's glyph fallback.
@@ -265,13 +265,13 @@ pub struct FrameLayout {
     pub outer: Rect,
     /// The body after reservations and deliberate padding.
     pub content: Rect,
-    /// Header cells clear of vertical gutters and glyph sides.
+    /// Header cells clear of vertical tracks and sides.
     pub header: Rect,
-    /// Footer cells clear of vertical gutters and glyph sides.
+    /// Footer cells clear of vertical tracks and sides.
     pub footer: Rect,
-    /// Cells supporting the vertical track at their right edge.
+    /// Cells supporting the vertical track.
     pub vertical: Rect,
-    /// Cells supporting the horizontal track at their bottom edge.
+    /// Cells supporting the horizontal track.
     pub horizontal: Rect,
     /// Whether to paint the top side.
     pub top: bool,
@@ -364,8 +364,8 @@ mod tests {
         let outer = Rect::new(7, 2, 30, 9);
         for (mode, expected) in [
             (FrameMode::Glyphs, Rect::new(10, 4, 24, 5)),
-            (FrameMode::Gutters, Rect::new(9, 4, 25, 5)),
-            (FrameMode::Precise, Rect::new(9, 4, 26, 6)),
+            (FrameMode::Gutters, Rect::new(10, 5, 24, 4)),
+            (FrameMode::Precise, Rect::new(10, 5, 24, 4)),
         ] {
             let padding = Edges::symmetric(1, 2);
             let frame = tracked().resolve(outer, padding, mode);
@@ -376,19 +376,22 @@ mod tests {
                 ..tracked()
             }
             .resolve(outer, padding, mode);
-            assert_eq!(both.horizontal.bottom(), both.footer.tl.y);
-            assert_eq!(both.footer.bottom(), outer.bottom());
+            if mode == FrameMode::Glyphs {
+                assert_eq!(both.horizontal.bottom(), both.footer.tl.y);
+                assert_eq!(both.footer.bottom(), outer.bottom());
+            } else {
+                assert_eq!(both.header.tl.y, outer.tl.y + 1);
+                assert_eq!(both.footer.bottom(), both.horizontal.tl.y);
+                assert_eq!(both.horizontal.bottom(), outer.bottom());
+            }
             assert_eq!(both.content.h, expected.h - 1);
             assert_eq!(both.vertical.tl.y, both.header.bottom());
-            assert_eq!(
-                both.vertical.intersect(both.horizontal).is_some(),
-                mode == FrameMode::Precise
-            );
+            assert!(both.vertical.intersect(both.horizontal).is_none());
         }
     }
 
     #[test]
-    fn narrow_boxes_drop_opposite_glyphs_together_and_keep_precise_sides() {
+    fn narrow_boxes_drop_opposite_rules_together_and_keep_a_body_cell() {
         for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
             for width in 1..7 {
                 for height in 1..7 {
@@ -400,20 +403,21 @@ mod tests {
                     .resolve(outer, Edges::all(u32::MAX), mode);
                     assert!(!frame.content.is_empty());
                     assert!(outer.contains_rect(frame.content));
-                    assert_eq!(frame.left, mode != FrameMode::Glyphs || width >= 3);
+                    assert_eq!(frame.left, width >= 3);
                     assert_eq!(frame.left, frame.right);
-                    assert_eq!(frame.top, mode != FrameMode::Glyphs || height >= 3);
+                    assert_eq!(frame.top, height >= 3);
                     assert_eq!(frame.top, frame.bottom);
-                    if mode == FrameMode::Precise {
-                        assert_eq!(
-                            frame.edges(),
-                            [
-                                Some(outer.hextent()),
-                                Some(outer.vextent()),
-                                Some(outer.hextent()),
-                                Some(outer.vextent())
-                            ]
-                        );
+                    assert_eq!(
+                        frame.edges(),
+                        [
+                            (height >= 3).then_some(outer.hextent()),
+                            (width >= 3).then_some(outer.vextent()),
+                            (height >= 3).then_some(outer.hextent()),
+                            (width >= 3).then_some(outer.vextent())
+                        ]
+                    );
+                    for strip in [frame.horizontal, frame.vertical, frame.header, frame.footer] {
+                        assert!(frame.content.intersect(strip).is_none());
                     }
                 }
             }
@@ -433,16 +437,12 @@ mod tests {
             columns: true,
             ..tracked()
         };
-        for (mode, cost, gap) in [
-            (FrameMode::Glyphs, 4, 1),
-            (FrameMode::Gutters, 3, 1),
-            (FrameMode::Precise, 0, 0),
-        ] {
+        for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
             let outer = Rect::new(0, 0, 60, 10);
             let pad = Edges::new(0, 2, 0, 1);
             let row = insets.resolve_row(outer, pad, mode, 3, 0);
-            assert_eq!(row.content.w - 2 * row.gap, 60 - cost - 9);
-            assert_eq!(row.gap, gap + 3);
+            assert_eq!(row.content.w - 2 * row.gap, 60 - 4 - 9);
+            assert_eq!(row.gap, 1 + 3);
             let pane = row.pane(Rect::new(row.content.tl.x + 10 + row.gap, 1, 10, 5));
             assert_eq!(pane.content.w, 10);
             assert_eq!(pane.outer.w, 10 + row.padding.horizontal());
@@ -455,6 +455,25 @@ mod tests {
     }
 
     #[test]
+    fn three_panes_share_one_support_column_at_each_divider() {
+        let insets = FrameInsets {
+            columns: true,
+            vertical: true,
+            ..FrameInsets::outline()
+        };
+        for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
+            let row = insets.resolve_row(Rect::new(0, 0, 80, 24), Edges::default(), mode, 3, 0);
+            assert_eq!(row.gap, 1);
+            assert_eq!(row.content.w - 2 * row.gap, 76);
+            let first = row.pane(Rect::new(1, 1, 25, 22));
+            let second = row.pane(Rect::new(27, 1, 26, 22));
+            assert_eq!(first.vertical, Rect::new(26, 1, 1, 22));
+            assert_eq!(first.outer.right(), second.outer.tl.x + 1);
+            assert_eq!(first.vertical.tl.x, second.outer.tl.x);
+        }
+    }
+
+    #[test]
     fn control_glyph_fallback_is_local_and_bordered_headers_have_their_own_rules() {
         let tabs = FrameInsets {
             header: true,
@@ -463,8 +482,14 @@ mod tests {
         };
         let outer = Rect::new(0, 0, 12, 6);
         let padding = Edges::default();
-        assert_eq!(tabs.resolve(outer, padding, FrameMode::Precise).header.h, 1);
-        assert_eq!(tabs.resolve(outer, padding, FrameMode::Glyphs).header.h, 3);
+        for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
+            assert_eq!(tabs.resolve(outer, padding, mode).header.h, 3);
+            for h in [2, 3] {
+                let compact = tabs.resolve(Rect { h, ..outer }, padding, mode);
+                assert_eq!(compact.header.h, 1);
+                assert_eq!(compact.content.h, h - 1);
+            }
+        }
         let custom = FrameInsets {
             force_glyphs: true,
             ..tabs

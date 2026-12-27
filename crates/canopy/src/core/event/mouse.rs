@@ -177,7 +177,8 @@ impl fmt::Display for Mouse {
 /// Rendering support reported by the terminal for edge frames.
 ///
 /// The host controls layout separately. A headless renderer can draw every
-/// feature by default, with no known physical cell pitch.
+/// feature by default. With no measured pitch it uses 17 × 37 pixels for
+/// frame clearance. Live terminals require a known pitch for displacement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FrameFeatures {
     /// Palette and RGB colors are available.
@@ -192,6 +193,10 @@ pub struct FrameFeatures {
     pub radius: bool,
     /// Corners accept an explicit outside fill.
     pub outside: bool,
+    /// Solid inside edges can move through their supporting cells.
+    pub offset: bool,
+    /// Independently filled arms can meet at a movable point.
+    pub junction: bool,
     /// Exact cell width and height in device pixels, when known.
     pub pitch: Option<(u16, u16)>,
 }
@@ -205,6 +210,8 @@ impl Default for FrameFeatures {
             round: true,
             radius: true,
             outside: true,
+            offset: true,
+            junction: true,
             pitch: None,
         }
     }

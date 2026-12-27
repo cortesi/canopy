@@ -329,8 +329,26 @@ fn register_borders(registry: &mut DeclRegistry<'_>) {
                 Type::literals(["Solid", "Double", "Dashed", "Dotted"]),
             ),
             Field::new("priority", Type::Number),
+            Field::new("offset", Type::Number)
+                .doc("Inward displacement in 1/256 of the available travel."),
         ]),
     ));
+    registry.framework_alias(
+        Alias::new(
+            "CapturedJunction",
+            Type::table([
+                Field::new("x", Type::Number)
+                    .doc("Position from the left in 1/256 of horizontal travel."),
+                Field::new("y", Type::Number)
+                    .doc("Position from the top in 1/256 of vertical travel."),
+                Field::new("nw", color("Default").optional()),
+                Field::new("ne", color("Default").optional()),
+                Field::new("se", color("Default").optional()),
+                Field::new("sw", color("Default").optional()),
+            ]),
+        )
+        .doc("An absent region fill preserves the cell background."),
+    );
     registry.framework_alias(Alias::new(
         "BorderRun",
         Type::table([
@@ -344,7 +362,9 @@ fn register_borders(registry: &mut DeclRegistry<'_>) {
             Field::new("joints", Type::Number).doc("Rounded joint bits."),
             Field::new("radius", Type::Number.optional()).doc("Radius in 1/256 of the cell width."),
             Field::new("outside", color("Default").optional())
-                .doc("Fill outside a rounded corner."),
+                .doc("Fill outside a rounded corner or a displaced edge."),
+            Field::new("junction", Type::named("CapturedJunction").optional())
+                .doc("Movable intersection. The run mask selects its arms."),
         ]),
     ));
 }

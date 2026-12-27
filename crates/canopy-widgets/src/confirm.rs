@@ -9,10 +9,7 @@ use canopy::{
     error::{Error, Result},
     geom::{Point, Size},
     input::{FrameworkBindingGroup, ModalOptions, ModalSession, ModalToken},
-    layout::{
-        CanvasContext, Direction, Edges, FrameMode, Layout, MeasureConstraints, Measurement,
-        ScrollOp,
-    },
+    layout::{CanvasContext, Direction, Edges, Layout, MeasureConstraints, Measurement, ScrollOp},
     render::Render,
     runtime::WidgetSemantics,
     text::{self, WrapOptions},
@@ -426,10 +423,8 @@ impl Confirm {
             message: text,
             row,
         } = self.parts.mounted()?;
-        // Keep both widths so a capability change can remeasure an open dialog.
-        let widths = ctx.with_widget(row, |row: &Answers| {
-            Ok([row.width(FrameMode::Glyphs), row.width(FrameMode::Precise)])
-        })?;
+        let mode = ctx.frame_mode();
+        let answers_width = ctx.with_widget(row, |row: &Answers| Ok(row.width(mode)))?;
         let message = request.message.as_str();
         let width = request.message_width;
         ctx.update(frame, |frame: &mut Frame| {
@@ -442,7 +437,7 @@ impl Confirm {
         // The last message may stand scrolled, in a view too short for it.
         ctx.scroll_node(text, ScrollOp::To(Point::ZERO))?;
         ctx.update(body, |body: &mut ConfirmBody| {
-            body.show(message, width, widths)
+            body.show(message, width, answers_width)
         })
     }
 }
@@ -535,8 +530,8 @@ struct ConfirmBody {
     message: String,
     /// Widest message, in columns.
     message_width: u32,
-    /// Preferred columns of the row with glyphs and with edges.
-    widths: [u32; 2],
+    /// The row reserves the same cells in every frame mode.
+    answers_width: u32,
     /// The look of the row's buttons.
     look: ButtonLook,
 }
@@ -547,16 +542,16 @@ impl ConfirmBody {
         Self {
             message: String::new(),
             message_width: MESSAGE_WIDTH,
-            widths: [0; 2],
+            answers_width: 0,
             look,
         }
     }
 
-    /// Set the message and the widths of its answers in both layouts.
-    fn show(&mut self, message: &str, message_width: u32, widths: [u32; 2]) {
+    /// Set the message and the preferred width of its answers.
+    fn show(&mut self, message: &str, message_width: u32, answers_width: u32) {
         self.message = message.to_string();
         self.message_width = message_width;
-        self.widths = widths;
+        self.answers_width = answers_width;
     }
 }
 
@@ -583,7 +578,7 @@ impl Widget for ConfirmBody {
         // Spending a column is better than taking one, because the width that
         // holds the answers holds the message too, and narrowing the body to
         // centre them would clip a message that fits.
-        let row_width = self.widths[usize::from(c.frame_mode != FrameMode::Glyphs)];
+        let row_width = self.answers_width;
         let off_centre = |width: u32| width.saturating_sub(row_width) % 2 == 1;
         let mut width = widest.max(row_width);
         if off_centre(width) {
@@ -626,6 +621,7 @@ mod tests {
         commands::CommandStatus,
         geom::PointI32,
         input::{FrameworkBindingGroup, ModalOptions, key, mouse},
+        layout::FrameMode,
         style::themes,
         testing::{ManualClock, harness::Harness},
     };
@@ -975,7 +971,7 @@ mod tests {
     }
 
     #[test]
-    fn adaptive_answers_remeasure_an_open_confirmation() -> Result<()> {
+    fn bordered_answers_keep_clearance_across_frame_modes() -> Result<()> {
         let look = ButtonLook::Bordered(crate::BoxGlyphs::ROUND);
         let host = Host {
             look,
@@ -996,7 +992,11 @@ mod tests {
             harness.canopy.with_root_view(|ctx| {
                 for (node, label) in [(yes, "yes"), (no, "no")] {
                     let expected = Button::new(label).with_look(look).size(mode);
-                    assert_eq!(ctx.view_of(node).unwrap().outer.size(), expected);
+                    let view = ctx.view_of(node).unwrap();
+                    assert_eq!(view.outer.size(), expected);
+                    assert_eq!(view.outer.h, 3);
+                    assert_eq!(view.content.h, 1);
+                    assert_eq!(view.content.tl.y, view.outer.tl.y + 1);
                 }
             });
             assert!(harness.tbuf().contains_text("yes"));

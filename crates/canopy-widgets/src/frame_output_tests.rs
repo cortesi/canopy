@@ -15,7 +15,7 @@ use canopy::{
 };
 use itty_core::{Session, StreamInputReceiver, palette::builtin};
 
-use crate::{Container, Dialog, Frame, Text};
+use crate::{BoxGlyphs, Columns, Container, Dialog, Frame, FrameSpec, Text};
 
 /// Begin in the alternate screen just as a terminal app does.
 fn receiver(size: Size) -> (Session, StreamInputReceiver) {
@@ -185,12 +185,7 @@ fn frame_cost_and_scroll_replay() -> Result<()> {
         let visible = h
             .canopy
             .with_root_view(|ctx| ctx.view_of(body).unwrap().content);
-        let expected = match mode {
-            FrameMode::Glyphs => (198, 58),
-            FrameMode::Gutters => (199, 59),
-            FrameMode::Precise => (200, 60),
-        };
-        assert_eq!((visible.w, visible.h), expected);
+        assert_eq!((visible.w, visible.h), (198, 58));
         h.canopy.with_root_context(|ctx| ctx.set_focus(body))?;
         let focus = replay.draw(&mut h, "focus", TurnInput::Prepare)?;
         assert!(!focus.is_empty());
@@ -218,6 +213,134 @@ fn frame_cost_and_scroll_replay() -> Result<()> {
         assert!(idle.is_empty());
         assert_eq!(h.canopy.snapshot().unwrap().frame_id, before);
     }
+    Ok(())
+}
+
+#[test]
+fn connected_panes_keep_their_layout_and_fills_through_focus_and_fallback() -> Result<()> {
+    let size = Size::new(80, 24);
+    for mode in [FrameMode::Gutters, FrameMode::Precise] {
+        // Priority must let the focused ink win even when it is thinner.
+        // Both widths round to two pixels on the reference grid.
+        let mut normal = FrameSpec::pane(BoxGlyphs::ROUND, false);
+        normal.set_outline("resting", 30, 0)?;
+        let mut marked = FrameSpec::pane(BoxGlyphs::ROUND, true);
+        marked.set_outline("marked", 24, 8)?;
+        let row = Columns::new().with_frames(normal, marked)?;
+        let mut h = Harness::builder(row)
+            .size(size.w, size.h)
+            .frame_mode(mode)
+            .build()?;
+        let mut features = h.canopy.frame_features();
+        features.pitch = Some((17, 37));
+        h.canopy.set_frame_features(features);
+        h.canopy
+            .style_mut()
+            .rules()
+            .bg("pane/background", Color::DarkBlue)
+            .bg("pane/focused/background", Color::Green)
+            .fg("resting", Color::Grey)
+            .fg("marked", Color::Red)
+            .apply();
+        let panes = h.canopy.with_root_context(|ctx| {
+            let mut panes = Vec::new();
+            for _ in 0..3 {
+                panes.push(ctx.add_child(ctx.node_id(), Container::column().with_focusable(true))?);
+            }
+            Ok(panes)
+        })?;
+        let mut replay = Replay::new(size);
+        for (i, &pane) in panes.iter().enumerate() {
+            h.canopy.with_root_context(|ctx| ctx.set_focus(pane))?;
+            let wire = replay.draw(&mut h, "pane focus", TurnInput::Prepare)?;
+            assert!(occurrences(&wire, b"cell-border;junction;") > 0);
+            if i == 0 {
+                assert!(occurrences(&wire, b"offset=119") > 0);
+                assert!(occurrences(&wire, b"offset=197") > 0);
+            }
+            let borders = h.buf().borders();
+            let color = |priority| {
+                borders
+                    .iter()
+                    .find(|run| run.junction.is_none() && run.stroke.priority == priority)
+                    .unwrap()
+                    .stroke
+                    .color
+            };
+            let (resting, marked) = (color(0), color(8));
+            assert_ne!(resting, marked);
+            replay.peer.inspect_terminal(|term| {
+                let mut arms = [0; 3];
+                let mut distinct = 0;
+                for cell in term.grid().display_iter() {
+                    let Some(node) = term.border(cell.cell).and_then(|b| b.junction) else {
+                        continue;
+                    };
+                    assert_eq!(node.x, 128);
+                    let focused = match cell.point.column.0 {
+                        27 => i != 2,
+                        53 => i != 0,
+                        x => panic!("unexpected divider at {x}"),
+                    };
+                    assert_eq!(
+                        (node.width, node.color),
+                        if focused { (24, marked) } else { (30, resting) }
+                    );
+                    match (node.arms, node.y) {
+                        (2816, 197) => arms[0] += 1,
+                        (3072, 128) => {
+                            arms[1] += 1;
+                            let [nw, ne, se, sw] = node.fills;
+                            assert_eq!((nw, ne), (sw, se));
+                            distinct += usize::from(nw != ne);
+                        }
+                        (1792, 59) => arms[2] += 1,
+                        _ => panic!("unexpected pane junction {node:?}"),
+                    }
+                }
+                assert_eq!(arms, [2, 44, 2]);
+                assert_eq!(distinct, if i == 1 { 44 } else { 22 });
+            });
+        }
+        features.junction = false;
+        h.canopy.set_frame_features(features);
+        let wire = replay.draw(&mut h, "base divider", TurnInput::Prepare)?;
+        assert_eq!(occurrences(&wire, b"cell-border;junction;"), 0);
+        assert_eq!(occurrences(&wire, b"offset="), 0);
+        assert!(h.buf().borders().iter().any(|run| run.mask == 3072));
+        h.canopy.with_root_view(|ctx| {
+            let total: u32 = panes.iter().map(|&p| ctx.view_of(p).unwrap().outer.w).sum();
+            assert_eq!(total, 76);
+        });
+    }
+    Ok(())
+}
+
+#[test]
+fn unframed_columns_reserve_a_centered_divider_and_keep_the_trailing_strip_clear() -> Result<()> {
+    let size = Size::new(21, 6);
+    let mut h = Harness::builder(Columns::new())
+        .size(size.w, size.h)
+        .frame_mode(FrameMode::Precise)
+        .build()?;
+    let mut features = h.canopy.frame_features();
+    features.pitch = Some((17, 37));
+    h.canopy.set_frame_features(features);
+    h.canopy.with_root_context(|ctx| {
+        let root = ctx.node_id();
+        for _ in 0..2 {
+            ctx.add_child(root, Container::column())?;
+        }
+        Ok(())
+    })?;
+    let mut replay = Replay::new(size);
+    let wire = replay.draw(&mut h, "plain divider", TurnInput::Prepare)?;
+    assert!(occurrences(&wire, b"cell-border;junction;3072;128;128;") > 0);
+    let runs = h.buf().borders();
+    assert_eq!(runs.len(), 1);
+    let divider = &runs[0];
+    assert_eq!((divider.x, divider.y, divider.len), (10, 0, 6));
+    assert!(divider.vertical);
     Ok(())
 }
 

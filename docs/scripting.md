@@ -1045,7 +1045,13 @@ Several runs can apply to one cell. Each repeats the cell's rounded `joints`
 bits, optional `radius`, and optional `outside` fill. Stroke width and radius
 use units of 1/256 of the cell width. A stroke's `layer` is `Below` or `Above`
 the text and images. Its `placement` is `Inside` the cell or `Centered` on the
-boundary.
+boundary. For inside strokes, `stroke.offset` ranges from 0 at the original
+edge to 256 at the opposite limit of the stroke's travel.
+
+A run with a `junction` occupies its cells exclusively. Its `mask` selects
+arms. The junction's `x` and `y` locate the intersection from the left
+and top in 256ths of the available travel. The optional `nw`, `ne`, `se`
+and `sw` fills describe the four regions around it.
 
 Use `node.semantics.frames` to inspect each pane. The `outer`, `content`,
 `header`, `footer`, `vertical`, and `horizontal` rectangles are relative to the

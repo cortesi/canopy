@@ -60,7 +60,7 @@ use std::{
 pub use canopy_derive::{ScriptEnum, ScriptRecord, command, derive_commands};
 pub use canopy_geom as geom;
 use canopy_geom::{Line, LineSegment, Point, PointI32, Rect, RectI32, Size};
-use itty_protocol::{Change, Outside, Stroke};
+use itty_protocol::{Change, Junction, Outside, Stroke};
 use ruau::{RuntimeError, Type};
 use ruau_declaration::{Alias, Text};
 use schemars::JsonSchema;
@@ -3581,7 +3581,8 @@ pub mod input {
         /// Rendering support reported by the terminal for edge frames.
         ///
         /// The host controls layout separately. A headless renderer can draw every
-        /// feature by default, with no known physical cell pitch.
+        /// feature by default. With no measured pitch it uses 17 × 37 pixels for
+        /// frame clearance. Live terminals require a known pitch for displacement.
         #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
         pub struct FrameFeatures {
             /// Palette and RGB colors are available.
@@ -3596,6 +3597,10 @@ pub mod input {
             pub radius: bool,
             /// Corners accept an explicit outside fill.
             pub outside: bool,
+            /// Solid inside edges can move through their supporting cells.
+            pub offset: bool,
+            /// Independently filled arms can meet at a movable point.
+            pub junction: bool,
             /// Exact cell width and height in device pixels, when known.
             pub pitch: Option<(u16, u16)>,
         }
@@ -3864,7 +3869,7 @@ pub mod layout {
         /// Reserve a title row, shared with a top glyph rule.
         pub header: bool,
         /// The header contains controls that need their own top and bottom
-        /// glyph rules, such as a bar of bordered tabs.
+        /// rules, such as a bar of bordered tabs.
         pub bordered_header: bool,
         /// Reserve a label row, shared with a bottom glyph rule.
         pub footer: bool,
@@ -3888,8 +3893,8 @@ pub mod layout {
     }
 
     /// The frame and all its slots in outer-local coordinates on a view.
-    /// Absent bands and tracks are empty rectangles. In precise mode track
-    /// rectangles identify the supporting cells on the inside of each edge.
+    /// Absent bands and tracks are empty rectangles. Track rectangles
+    /// identify the dedicated cells on each edge in all modes.
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
     pub struct FrameLayout {
         /// The mode after applying the widget's glyph fallback.
@@ -3898,13 +3903,13 @@ pub mod layout {
         pub outer: Rect,
         /// The body after reservations and deliberate padding.
         pub content: Rect,
-        /// Header cells clear of vertical gutters and glyph sides.
+        /// Header cells clear of vertical tracks and sides.
         pub header: Rect,
-        /// Footer cells clear of vertical gutters and glyph sides.
+        /// Footer cells clear of vertical tracks and sides.
         pub footer: Rect,
-        /// Cells supporting the vertical track at their right edge.
+        /// Cells supporting the vertical track.
         pub vertical: Rect,
-        /// Cells supporting the horizontal track at their bottom edge.
+        /// Cells supporting the horizontal track.
         pub horizontal: Rect,
         /// Whether to paint the top side.
         pub top: bool,
@@ -3938,9 +3943,10 @@ pub mod layout {
         /// Rules occupy text cells when requested or when the terminal lacks
         /// borders.
         Glyphs,
-        /// Rules lie on cell edges. A track reserves a cell for pointer input.
+        /// Rules have dedicated cells. Mouse reports use cell coordinates.
         Gutters,
-        /// Rules and track targets lie on cell edges. The headless default.
+        /// Rules have dedicated cells. Reports can carry pixel offsets.
+        /// The headless default.
         #[default]
         Precise,
     }
@@ -4703,6 +4709,7 @@ pub mod render {
     /// A horizontal or vertical strip of identical cell-border attributes.
 /// Masks use version-one segment order. Multiple runs may contribute
 /// different strokes to the same cell and repeat its joint attributes.
+/// A junction occupies the cell by itself and uses the mask for its arms.
 #[derive(Clone, Copy, Debug, Deserialize<'de>, Eq, PartialEq, Serialize)]
     pub struct BorderRun {
         /// Zero-based column of the first cell.
@@ -4715,16 +4722,24 @@ pub mod render {
         pub len: u32,
         /// Segments drawn with this stroke in each cell.
         pub mask: u16,
-        /// Resolved color, line style, alignment, layer, width and priority.
+        /// Resolved stroke, including displacement for inside edges.
         #[schemars(with = "schema::Stroke")]
         pub stroke: Stroke,
         /// Rounded joint bits for the cell.
         pub joints: u8,
         /// Radius in 1/256 of the cell width.
         pub radius: Option<u16>,
-        /// Background behind a rounded corner.
+        /// Background outside a rounded corner or displaced edge.
         #[schemars(with = "Option<schema::Outside>")]
         pub outside: Option<Outside>,
+        /// Position and region colors of a movable junction.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub junction: Option<CapturedJunction>,
+    }
+
+    impl BorderRun {
+        /// Reconstruct the movable junction from a captured stroke and its regions.
+        pub fn junction(&self) -> Option<Junction>;
     }
 
     impl JsonSchema for BorderRun {}
@@ -4810,6 +4825,35 @@ pub mod render {
     }
 
     impl JsonSchema for CaptureStyle {}
+
+    /// Extra attributes for an intersection. An absent region color preserves
+/// the cell background. Named regions keep every fill addressable from Luau
+/// even when one of the other regions has no color.
+#[derive(Clone, Copy, Debug, Deserialize<'de>, Eq, Hash, PartialEq, Serialize)]
+    pub struct CapturedJunction {
+        /// Position from the left in 1/256 of the available horizontal travel.
+        pub x: u16,
+        /// Position from the top in 1/256 of the available vertical travel.
+        pub y: u16,
+        /// Upper left.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<schema::Outside>")]
+        pub nw: Option<Outside>,
+        /// Upper right.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<schema::Outside>")]
+        pub ne: Option<Outside>,
+        /// Lower right.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<schema::Outside>")]
+        pub se: Option<Outside>,
+        /// Lower left.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<schema::Outside>")]
+        pub sw: Option<Outside>,
+    }
+
+    impl JsonSchema for CapturedJunction {}
 
     /// A terminal cell with glyph and style.
     #[derive(Clone, Debug, PartialEq)]
@@ -5031,6 +5075,19 @@ pub mod render {
             second: bool,
             stroke: EdgeStroke<'_>,
         );
+
+        /// Start a frame whose rules have dedicated cells. Sample the visible
+        /// perimeter before painting its background. `clearance` measures the
+        /// gap to the inner edge of the stroke in 1/256 of a column on both axes.
+        /// Set the left and right flags in `shared` where two pane rectangles
+        /// overlap by one divider column. Sample all panes before filling any.
+        pub fn frame_outline(
+            &mut self,
+            rect: Rect,
+            radii: [Option<u16>; 4],
+            clearance: u16,
+            shared: [bool; 2],
+        ) -> Outline;
 
         /// Leave a gap in a shared divider, even if the opposite side has ink.
         /// This permits monochrome controls to vary a line without pattern support.

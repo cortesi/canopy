@@ -580,7 +580,7 @@ fn sample_rgba_bilinear(rgba: &[u8], width: u32, height: u32, sx: f32, sy: f32) 
 mod tests {
     use canopy::{
         geom::{Line, Size},
-        render::{BorderRun, TermBuf},
+        render::{BorderRun, CapturedJunction, TermBuf},
         style::{AttrSet, Color, ResolvedStyle},
     };
     use itty_borders::fixtures;
@@ -720,7 +720,72 @@ mod tests {
             joints: set.joints,
             radius: set.radius,
             outside: set.outside,
+            junction: None,
         }
+    }
+
+    /// Top of a divider in the standard's three-pane example.
+    fn divider() -> BorderRun {
+        let exterior = Some(Outside::Rgb(16, 24, 32));
+        BorderRun {
+            x: 0,
+            y: 0,
+            vertical: false,
+            len: 1,
+            mask: 2816,
+            stroke: itty_protocol::Stroke {
+                width: 30,
+                color: Ink::Rgb(128, 160, 192),
+                placement: itty_protocol::Placement::Inside,
+                layer: Layer::Below,
+                style: itty_protocol::Style::Solid,
+                priority: 0,
+                offset: 0,
+            },
+            joints: 0,
+            radius: None,
+            outside: None,
+            junction: Some(CapturedJunction {
+                x: 128,
+                y: 197,
+                nw: exterior,
+                ne: exterior,
+                se: Some(Outside::Rgb(32, 42, 52)),
+                sw: Some(Outside::Rgb(24, 36, 48)),
+            }),
+        }
+    }
+
+    #[test]
+    fn displaced_edge_meets_a_junction_without_an_exterior_stem() -> Result<()> {
+        let style = ResolvedStyle::new(Color::White, Color::Black, AttrSet::default());
+        let mut capture = TermBuf::new(Size::new(2, 1), ' ', style)?.capture();
+        let mut edge = divider();
+        edge.mask = 3;
+        edge.junction = None;
+        edge.outside = Some(Outside::Rgb(16, 24, 32));
+        edge.stroke.offset = 197;
+        capture.borders = vec![edge, BorderRun { x: 1, ..divider() }];
+        let mut shot = Screenshot::new(ScreenshotOptions::default())?;
+        [shot.cell_w, shot.cell_h] = [17, 37];
+        let canvas = shot.draw(&capture)?;
+        for x in 0..34 {
+            for y in 0..37 {
+                let expected = if y < 27 {
+                    [16, 24, 32]
+                } else if y < 29 || (24..26).contains(&x) {
+                    [128, 160, 192]
+                } else if x < 17 {
+                    [0, 0, 0]
+                } else if x < 24 {
+                    [24, 36, 48]
+                } else {
+                    [32, 42, 52]
+                };
+                assert_eq!(pixel(&canvas, x, y), expected, "{x},{y}");
+            }
+        }
+        Ok(())
     }
 
     #[test]
@@ -792,6 +857,9 @@ mod tests {
         let style = ResolvedStyle::new(Color::White, Color::Black, AttrSet::default());
         let mut capture = TermBuf::new(Size::new(1, 1), ' ', style)?.capture();
         let run = outline(fixtures::cases()[0].set);
+        let mut displaced_arm = run;
+        displaced_arm.mask = 256;
+        displaced_arm.stroke.offset = 1;
         let mut shot = Screenshot::new(ScreenshotOptions::default())?;
         for invalid in [
             vec![BorderRun {
@@ -804,7 +872,19 @@ mod tests {
                 ..run
             }],
             vec![BorderRun { mask: 0, ..run }],
+            vec![displaced_arm],
             vec![run, run],
+            vec![run, divider()],
+            vec![divider(), run],
+            vec![divider(), divider()],
+            vec![BorderRun {
+                mask: 0xfff,
+                ..divider()
+            }],
+            vec![BorderRun {
+                radius: Some(8),
+                ..divider()
+            }],
         ] {
             capture.borders = invalid;
             assert!(shot.draw(&capture).is_err());

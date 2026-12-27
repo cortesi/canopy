@@ -158,6 +158,7 @@ impl Widget for Border {
 #[cfg(test)]
 mod tests {
     use canopy::{
+        geom::Rect,
         layout::{Edges, FrameInsets, FrameMode},
         testing::harness::Harness,
     };
@@ -185,6 +186,37 @@ mod tests {
             drawn(Border::new().with_glyphs(BoxGlyphs::DOUBLE).with_fill())?,
             ["╔════╗", "║    ║", "╚════╝"]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn clearance_moves_ink_within_the_reserved_cells_without_moving_content() -> Result<()> {
+        for (clearance, across, down) in [(0, 1, 1), (64, 4, 4), (128, 8, 8), (u16::MAX, 14, 34)] {
+            let mut spec = FrameSpec::outline("border");
+            spec.clearance = clearance;
+            spec.padding = Edges::symmetric(1, 2);
+            let mut harness = Harness::builder(Border::from_spec(spec)?)
+                .size(12, 8)
+                .frame_mode(FrameMode::Precise)
+                .build()?;
+            let mut features = harness.canopy.frame_features();
+            features.pitch = Some((17, 37));
+            harness.canopy.set_frame_features(features);
+            harness.render()?;
+            let frame = harness
+                .canopy
+                .with_root_view(|ctx| ctx.view().frame.unwrap());
+            assert_eq!(frame.content, Rect::new(3, 2, 6, 4));
+            let borders = harness.buf().borders();
+            // The default two-pixel line can travel 15 pixels horizontally
+            // or 35 vertically. Measure from its inside edge to the body.
+            let gap = |mask, travel: u32| {
+                let run = borders.iter().find(|run| run.mask == mask).unwrap();
+                travel - (u32::from(run.stroke.offset) * travel + 128) / 256
+            };
+            assert_eq!(gap(3 << 6, 15), across);
+            assert_eq!(gap(3, 35), down);
+        }
         Ok(())
     }
 

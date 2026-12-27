@@ -8,7 +8,7 @@ use canopy::{
     error::Result,
     geom::{Line, Rect},
     input::{Event, mouse::ScrollTrack},
-    layout::{Direction, Edges, FrameMode, Layout, ScrollAxis},
+    layout::{Direction, Edges, FrameLayout, FrameMode, Layout, ScrollAxis},
     render::{Outline, Render},
     runtime::WidgetSemantics,
     text::{self, Truncate},
@@ -18,7 +18,7 @@ use canopy::{
 use crate::{
     Band, BoxGlyphs, Caption, FrameError, FrameSpec, Track,
     frame_paint::BoxPaint,
-    scrollbar::{Projection, Scrollbar, ScrollbarGlyphs, edge_track, pane_target},
+    scrollbar::{Projection, Scrollbar, ScrollbarGlyphs},
 };
 
 /// Default bindings exposed through `columns.default_bindings()`.
@@ -48,8 +48,8 @@ canopy.keymap({
 /// paints the same ground inside it.
 ///
 /// A framed row can also [label](Columns::set_label) a pane: a short text at
-/// the right end of the rule above it, such as a mark that the pane holds
-/// unsaved changes. A [title](Columns::set_title) takes the rule's left end,
+/// the right end of its header, such as a mark that the pane holds
+/// unsaved changes. A [title](Columns::set_title) takes the header's left end,
 /// and shortens to the room that the label leaves.
 ///
 /// `Columns` owns the scrollbars of its panes, so an enclosing frame draws none
@@ -59,12 +59,10 @@ canopy.keymap({
 /// `columns.default_bindings()` binds Tab and Shift+Tab to the next and the
 /// previous pane.
 pub struct Columns {
-    /// Glyph set the divider and thumb below draw with.
-    glyphs: ScrollbarGlyphs,
     /// Thumbs drawn in the dividers.
     scrollbar: Scrollbar,
-    /// The two looks of a framed row. Unframed rows retain their divider.
-    frame: Option<Box<[FrameSpec; 2]>>,
+    /// Appearance of the dividers or the complete boxes.
+    decoration: Decoration,
     /// The stock glyph constructor supports implicit title rows.
     stock: bool,
     /// Explicit band reservations shared by both looks.
@@ -75,6 +73,20 @@ pub struct Columns {
     home: Vec<NodeId>,
     /// The caption slots of each labelled pane.
     captions: Vec<PaneCaptions>,
+}
+
+/// Unframed rows share a single divider look. Framed rows can change
+/// the appearance of the focused box.
+enum Decoration {
+    /// Internal rules and an optional trailing scrollbar.
+    Dividers {
+        /// The same rule and track for all the panes.
+        spec: Box<FrameSpec>,
+        /// Use glyphs when the caller supplies custom scrollbar symbols.
+        custom: bool,
+    },
+    /// Normal and focused frames.
+    Frames(Box<[FrameSpec; 2]>),
 }
 
 /// Captions belong to the pane, independently of which look is active.
@@ -101,10 +113,17 @@ struct PaneBox<'a> {
 impl Columns {
     /// Construct columns with no panes.
     pub fn new() -> Self {
+        let mut divider = FrameSpec::outline("columns/divider");
+        divider.sides.left = None;
+        divider.sides.top = None;
+        divider.sides.bottom = None;
+        divider.vertical = Track::RuleAndThumb;
         Self {
-            glyphs: ScrollbarGlyphs::THIN,
-            scrollbar: Self::scrollbar(ScrollbarGlyphs::THIN, false),
-            frame: None,
+            scrollbar: Self::scrollbar(ScrollbarGlyphs::THIN),
+            decoration: Decoration::Dividers {
+                spec: Box::new(divider),
+                custom: false,
+            },
             home: Vec::new(),
             captions: Vec::new(),
             header: None,
@@ -116,19 +135,17 @@ impl Columns {
     /// Build columns that box each pane in `light` and the pane with focus
     /// in `focused`.
     ///
-    /// Panes share their dividers. With cell-edge support, only captions
-    /// and cell mouse targets occupy cells. Without it, the boxes share
-    /// one glyph column and each junction keeps all three arms.
+    /// Adjacent panes share one column for their divider, including its
+    /// track. Captions use their own row or interrupt the top glyph rule.
     #[must_use]
     pub fn with_frame(mut self, light: BoxGlyphs, focused: BoxGlyphs) -> Self {
-        self.frame = Some(Box::new([
+        self.decoration = Decoration::Frames(Box::new([
             FrameSpec::pane(light, false),
             FrameSpec::pane(focused, true),
         ]));
         self.stock = true;
         self.header = None;
         self.footer = false;
-        self.scrollbar = Self::scrollbar(self.glyphs, true);
         self
     }
 
@@ -156,8 +173,7 @@ impl Columns {
         self.header = Some(normal.header.is_some());
         self.footer = normal.footer.is_some();
         self.stock = false;
-        self.frame = Some(Box::new([normal, marked]));
-        self.scrollbar = Self::scrollbar(self.glyphs, true);
+        self.decoration = Decoration::Frames(Box::new([normal, marked]));
         Ok(self)
     }
 
@@ -181,12 +197,12 @@ impl Columns {
         self.home = panes;
     }
 
-    /// Label `pane` with `text` in `style`, at the right end of the frame's
-    /// rule above it, or take its label away with an empty `text`.
+    /// Label `pane` with `text` in `style`, at the right end of its header,
+    /// or take its label away with an empty `text`.
     ///
-    /// The label draws with a space on each side, and a cell of the rule
-    /// between it and the corner. A label too wide for the rule, and the
-    /// label of a row without a frame, do not draw.
+    /// Glyph frames leave a space on each side and one rule cell before
+    /// the corner. Hide the label when it would overflow or the row has
+    /// no frame.
     pub fn set_label(
         &mut self,
         pane: impl Into<NodeId>,
@@ -251,15 +267,13 @@ impl Columns {
             .retain(|c| c.header.start.is_some() || c.header.end.is_some());
     }
 
-    /// Title `pane` with `text` in `style`, at the left end of the frame's
-    /// rule above it, or take its title away with an empty `text`.
+    /// Title `pane` with `text` in `style`, at the left end of its header,
+    /// or take its title away with an empty `text`.
     ///
-    /// The title draws with a space on each side, after a cell of the rule.
-    /// It takes the room up to a cell of the rule before the pane's label,
-    /// or before the corner, and `truncate` cuts it to that room: a path
-    /// keeps its tail with [`Truncate::Start`]. A title without room for a
-    /// character beside the truncation marker does not draw, nor does one in
-    /// a row without a frame.
+    /// The title takes the space left by the label with one cell between
+    /// them. Use [`Truncate::Start`] to preserve a path's tail. Glyph
+    /// frames keep one cell of rule and one space on each side. Unframed
+    /// panes hide their titles.
     pub fn set_title(
         &mut self,
         pane: impl Into<NodeId>,
@@ -288,21 +302,19 @@ impl Columns {
     /// before mounting.
     #[must_use]
     pub fn with_scrollbar_glyphs(mut self, glyphs: ScrollbarGlyphs) -> Self {
-        self.glyphs = glyphs;
-        self.scrollbar = Self::scrollbar(glyphs, self.frame.is_some());
+        if let Decoration::Dividers { spec, custom } = &mut self.decoration {
+            spec.fallback.vertical = glyphs.track_vertical;
+            // A custom scrollbar has no equivalent stroke.
+            *custom = glyphs != ScrollbarGlyphs::THIN;
+        }
+        self.scrollbar = Self::scrollbar(glyphs);
         self
     }
 
-    /// Build the divider thumb for a glyph set. A frame draws every divider
-    /// itself, so the thumb draws no track over the focused box's sides.
-    fn scrollbar(glyphs: ScrollbarGlyphs, framed: bool) -> Scrollbar {
-        let scrollbar = Scrollbar::vertical("columns/thumb", glyphs.thumb_vertical)
-            .with_active("columns/thumb/active");
-        if framed {
-            scrollbar
-        } else {
-            scrollbar.with_track("columns/divider", glyphs.track_vertical)
-        }
+    /// The frame or divider claims the rule. Only the thumb needs ink here.
+    fn scrollbar(glyphs: ScrollbarGlyphs) -> Scrollbar {
+        Scrollbar::vertical("columns/thumb", glyphs.thumb_vertical)
+            .with_active("columns/thumb/active")
     }
 
     /// Move focus to another displayed pane by a signed offset from the
@@ -354,14 +366,54 @@ impl Columns {
             .collect()
     }
 
-    /// Return the divider cells after a pane, in this widget's outer
-    /// coordinates.
-    fn divider(ctx: &dyn ViewContext, pane: NodeId) -> Option<Rect> {
+    /// Project the gap after each pane onto a single rule cell. A host can
+    /// remove the trailing column or the gap, in which case omit that rule.
+    fn dividers<'a>(
+        ctx: &dyn ViewContext,
+        panes: &[NodeId],
+        spec: &'a FrameSpec,
+        custom: bool,
+    ) -> Vec<PaneBox<'a>> {
         let own = ctx.view().outer;
-        let pane = ctx.view_of(pane)?.outer;
-        let x = u32::try_from(pane.right() - i64::from(own.tl.x)).ok()?;
-        let y = u32::try_from(i64::from(pane.tl.y) - i64::from(own.tl.y)).ok()?;
-        (x < own.w && y < own.h).then(|| Rect::new(x, y, 1, pane.h.min(own.h - y)))
+        let mode = if custom {
+            FrameMode::Glyphs
+        } else {
+            ctx.frame_mode()
+        };
+        panes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &pane)| {
+                let body = ctx.view_of(pane)?.outer;
+                let next = panes.get(i + 1).and_then(|id| ctx.view_of(*id));
+                if next
+                    .as_ref()
+                    .is_some_and(|next| body.right() >= next.outer.left())
+                {
+                    return None;
+                }
+                let x = u32::try_from(body.right() - own.left()).ok()?;
+                let y = u32::try_from(body.top() - own.top()).ok()?;
+                if x >= own.w || y >= own.h {
+                    return None;
+                }
+                let divider = Rect::new(x, y, 1, body.h.min(own.h - y));
+                let layout = FrameLayout {
+                    mode,
+                    outer: divider,
+                    vertical: divider,
+                    right: next.is_some(),
+                    ..FrameLayout::default()
+                };
+                let mut paint = BoxPaint::new(spec, layout);
+                paint.shared[1] = next.is_some();
+                Some(PaneBox {
+                    pane,
+                    paint,
+                    outline: None,
+                })
+            })
+            .collect()
     }
 
     /// Return the marked pane of `panes`, the displayed panes of these
@@ -379,12 +431,18 @@ impl Columns {
 
     /// Resolve mounted panes in the same coordinate space as frame paint.
     fn boxes(&self, ctx: &dyn ViewContext, panes: &[NodeId]) -> Vec<PaneBox<'_>> {
-        let (Some(looks), Some(row)) = (&self.frame, ctx.view().frame) else {
+        let looks = match &self.decoration {
+            Decoration::Dividers { spec, custom } => {
+                return Self::dividers(ctx, panes, spec, *custom);
+            }
+            Decoration::Frames(looks) => looks,
+        };
+        let Some(row) = ctx.view().frame else {
             return Vec::new();
         };
         let marked = self.marked(ctx, ctx.node_id(), panes);
         let own = ctx.view().outer;
-        panes
+        let mut boxes: Vec<_> = panes
             .iter()
             .filter_map(|&pane| {
                 let body = ctx.view_of(pane)?.outer;
@@ -404,7 +462,18 @@ impl Columns {
                     outline: None,
                 })
             })
-            .collect()
+            .collect();
+        // Only a one-cell overlap is a common divider. An explicit host
+        // gap gives each pane an independent outside edge.
+        for i in 1..boxes.len() {
+            let left = boxes[i - 1].paint.layout;
+            let right = boxes[i].paint.layout;
+            if left.outer.right() == right.outer.tl.x + 1 {
+                boxes[i - 1].paint.shared[1] = true;
+                boxes[i].paint.shared[0] = true;
+            }
+        }
+        boxes
     }
 
     /// Only the pane on the left owns a shared vertical track.
@@ -419,8 +488,8 @@ impl Columns {
                 Some(pane.pane),
                 ScrollAxis::Vertical,
             )? {
-                if let Some(next) = boxes.get(i + 1)
-                    && next.paint.layout.outer.tl.x == paint.layout.outer.right()
+                if paint.shared[1]
+                    && let Some(next) = boxes.get(i + 1)
                 {
                     track.join(next.paint.spec);
                 }
@@ -440,16 +509,15 @@ impl Columns {
         panes: &[NodeId],
     ) -> Result<Vec<Projection>> {
         let mut boxes = self.boxes(ctx, panes);
-        let (Some(looks), Some(row)) = (&self.frame, ctx.view().frame) else {
-            return Ok(Vec::new());
-        };
-        let stock = self.stock
+        if let Decoration::Frames(looks) = &self.decoration
+            && self.stock
+            && let Some(row) = ctx.view().frame
             && row.mode == FrameMode::Glyphs
             && row.padding == Edges::all(1)
             && row.gap == 1
             && boxes.len() == panes.len()
-            && (self.captions.is_empty() || !row.header.is_empty());
-        if stock {
+            && (self.captions.is_empty() || !row.header.is_empty())
+        {
             for pane in &boxes {
                 pane.paint.ground(render)?;
             }
@@ -462,7 +530,12 @@ impl Columns {
                 pane.paint.paint_sampled(render, pane.outline)?;
             }
         }
-        if row.mode == FrameMode::Glyphs {
+        if matches!(self.decoration, Decoration::Frames(_))
+            && ctx
+                .view()
+                .frame
+                .is_some_and(|row| row.mode == FrameMode::Glyphs)
+        {
             for pair in boxes.windows(2) {
                 join_boxes(render, &pair[0].paint, &pair[1].paint)?;
             }
@@ -585,24 +658,6 @@ impl Columns {
         rndr.text(&title.style, Line::new(x + 1, 0, width), &padded)?;
         Ok(())
     }
-
-    /// Return each divider track paired with the node it scrolls.
-    fn tracks(ctx: &dyn ViewContext) -> Result<Vec<(NodeId, Rect)>> {
-        let owner = ctx.node_id();
-        let mut tracks = Vec::new();
-        for pane in Self::panes(ctx, owner) {
-            let Some(divider) = Self::divider(ctx, pane) else {
-                continue;
-            };
-            let Some(target) = pane_target(ctx, owner, pane, ScrollAxis::Vertical)? else {
-                continue;
-            };
-            if let Some(track) = edge_track(ctx, &target, pane, ScrollAxis::Vertical, divider) {
-                tracks.push((target.node, track));
-            }
-        }
-        Ok(tracks)
-    }
 }
 
 /// Reconnect the shared rule after individual glyph boxes have drawn.
@@ -700,7 +755,7 @@ impl Register for Columns {
 impl Widget for Columns {
     fn layout(&self) -> Layout {
         let layout = Layout::fill().direction(Direction::Row);
-        let Some(looks) = &self.frame else {
+        let Decoration::Frames(looks) = &self.decoration else {
             return layout.gap(1).padding(Edges::new(0, 1, 0, 0));
         };
         let mut insets = looks[0].insets();
@@ -712,6 +767,9 @@ impl Widget for Columns {
     }
 
     fn semantics(&self, ctx: &dyn ViewContext) -> Result<WidgetSemantics> {
+        if matches!(self.decoration, Decoration::Dividers { .. }) {
+            return Ok(WidgetSemantics::default());
+        }
         let panes = Self::panes(ctx, ctx.node_id());
         let frames = self
             .boxes(ctx, &panes)
@@ -732,32 +790,17 @@ impl Widget for Columns {
 
     fn render(&mut self, rndr: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
         let panes = Self::panes(ctx, ctx.node_id());
-        if self.frame.is_some() {
-            let tracks = self.render_adaptive(rndr, ctx, &panes)?;
-            return self.scrollbar.paint_tracks(rndr, ctx, &tracks);
-        }
-        // The last pane's divider is the trailing column, which shows
-        // only a track.
-        for pane in panes.iter().take(panes.len().saturating_sub(1)) {
-            if let Some(divider) = Self::divider(ctx, *pane) {
-                rndr.fill("columns/divider", divider, self.glyphs.track_vertical)?;
-            }
-        }
-        let tracks = Self::tracks(ctx)?;
-        self.scrollbar.render(rndr, ctx, &tracks)
+        let tracks = self.render_adaptive(rndr, ctx, &panes)?;
+        self.scrollbar.paint_tracks(rndr, ctx, &tracks)
     }
 
     fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
         let Event::Mouse(mouse) = event else {
             return Ok(EventOutcome::Ignore);
         };
-        if self.frame.is_some() {
-            let panes = Self::panes(ctx, ctx.node_id());
-            let tracks = Self::projections(ctx, &self.boxes(ctx, &panes))?;
-            return self.scrollbar.handle_tracks(ctx, mouse, &tracks);
-        }
-        let tracks = Self::tracks(ctx)?;
-        self.scrollbar.handle_mouse(ctx, mouse, &tracks)
+        let panes = Self::panes(ctx, ctx.node_id());
+        let tracks = Self::projections(ctx, &self.boxes(ctx, &panes))?;
+        self.scrollbar.handle_tracks(ctx, mouse, &tracks)
     }
 
     fn owns_scrollbars(&self) -> bool {

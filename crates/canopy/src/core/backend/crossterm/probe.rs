@@ -208,6 +208,17 @@ fn cell_pixels(
 }
 
 impl ProbeResult {
+    /// Displaced contours need a measured pitch even when the terminal
+    /// reports mouse positions in cells. A later resize can recover a
+    /// missing pitch without a second capability negotiation.
+    pub(super) fn frame_borders(self) -> Option<Features> {
+        self.borders.map(|mut features| {
+            features.offset &= self.complete && self.pitch.is_some_and(|(w, h)| w > 0 && h > 0);
+            features.junction &= features.offset;
+            features
+        })
+    }
+
     /// Replace both pitch values. Discard the old pitch even when grid size
     /// has not changed, since this can be a zoom notification.
     pub(super) fn refresh(&mut self, grid: (u16, u16), replies: &Replies) {
@@ -329,6 +340,28 @@ mod tests {
         ] {
             assert_eq!(result, None);
         }
+    }
+
+    #[test]
+    fn extended_borders_require_pitch_but_not_pixel_mouse_reports() {
+        let mut probe =
+            parse_probe_response(&[itty_protocol::REPLY.as_bytes(), b"\x1b[?6c"].concat());
+        assert_eq!(probe.frame_borders(), Some(Features::BASE));
+        probe.pitch = Some((17, 0));
+        assert_eq!(probe.frame_borders(), Some(Features::BASE));
+        probe.pitch = Some((17, 37));
+        assert_eq!(probe.frame_borders(), Some(Features::ALL));
+        assert_eq!(probe.modes.pixels, None);
+        probe.complete = false;
+        assert_eq!(probe.frame_borders(), Some(Features::BASE));
+        probe.complete = true;
+        probe.borders = Some(Features {
+            offset: true,
+            ..Features::BASE
+        });
+        assert_eq!(probe.frame_borders(), probe.borders);
+        probe.borders = Some(Features::BASE);
+        assert_eq!(probe.frame_borders(), Some(Features::BASE));
     }
 
     #[test]

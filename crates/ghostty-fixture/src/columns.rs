@@ -73,7 +73,9 @@ pub fn update(app: &mut Canopy, action: &str) -> Result<()> {
                 normal.fill = Some("pane".into());
                 let mut marked = normal.clone();
                 marked.fill = Some("marked".into());
-                marked.set_outline("marked/rule", 48, 8)?;
+                // A T has one thickness. Change the winning color on focus
+                // while keeping the adjoining rules aligned at every pitch.
+                marked.set_outline("marked/rule", 24, 8)?;
                 let columns = Columns::new().with_frames(normal, marked)?;
                 let row = ctx.add_child(root, columns)?;
                 ctx.set_layout_override(row, LayoutOverride::fill().max_width(42).max_height(9))?;
@@ -112,6 +114,20 @@ mod tests {
             update(&mut fixture.canopy, "middle")?;
             fixture.render()?;
             let initial = fixture.buf().borders();
+            // These are also the two columns sampled by the live comparison.
+            // Check the entire seven-row stem, even if the encoder splits a
+            // run.
+            for x in [18, 32] {
+                for y in 4..11 {
+                    let stem = initial
+                        .iter()
+                        .find(|run| run.x == x && run.y <= y && y < run.y + run.len && run.vertical)
+                        .and_then(|run| run.junction())
+                        .expect("connected divider");
+                    assert_eq!((stem.arms, stem.x, stem.width), (3072, 128, 24));
+                    assert_ne!(stem.fills[0], stem.fills[1]);
+                }
+            }
             let focused = fixture.buf().get(Point::new(25, 7)).unwrap().style.bg;
             assert_eq!(
                 focused,

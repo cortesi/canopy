@@ -128,6 +128,38 @@ impl Render<'_> {
         }
     }
 
+    /// Start a frame whose rules have dedicated cells. Sample the visible
+    /// perimeter before painting its background. `clearance` measures the
+    /// gap to the inner edge of the stroke in 1/256 of a column on both axes.
+    /// Set the left and right flags in `shared` where two pane rectangles
+    /// overlap by one divider column. Sample all panes before filling any.
+    pub fn frame_outline(
+        &mut self,
+        rect: Rect,
+        radii: [Option<u16>; 4],
+        clearance: u16,
+        shared: [bool; 2],
+    ) -> Outline {
+        let outline = self.outline(rect, radii);
+        let (clip, origin) = (self.clip, self.origin);
+        let sides = [Side::Top, Side::Right, Side::Bottom, Side::Left];
+        let points = sides.into_iter().flat_map(|side| {
+            side.cells(rect, clip, 0..u32::MAX).map(move |point| {
+                let east = if shared[0] && point.x == rect.tl.x {
+                    Some(true)
+                } else if shared[1] && point.x == rect.right() - 1 {
+                    Some(false)
+                } else {
+                    None
+                };
+                (point.translate(origin.x, origin.y), east)
+            })
+        });
+        self.buf
+            .reserve_frame(outline.slot, clearance, shared.contains(&true), points);
+        outline
+    }
+
     /// Claim the edge over a half-open interval of canvas columns (top or
     /// bottom) or rows (left or right). Spans use the same origin as the box.
     pub fn edge(&mut self, outline: Outline, side: Side, span: Range<u32>, stroke: EdgeStroke<'_>) {
@@ -193,6 +225,7 @@ impl Render<'_> {
                 layer: Layer::Below,
                 style,
                 priority: ink.priority.min(15),
+                offset: 0,
             };
             let location = point.translate(self.origin.x, self.origin.y);
             for half in [false, true] {

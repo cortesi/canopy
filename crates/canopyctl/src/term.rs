@@ -173,7 +173,7 @@ pub struct TerminalBorder {
     x: usize,
     /// Screen row, counted from zero.
     y: usize,
-    /// Complete version-one attributes on the cell.
+    /// Complete version-one attributes, including any offset or junction.
     #[serde(flatten)]
     set: BorderSet,
 }
@@ -471,15 +471,23 @@ mod tests {
 
     impl Host for FakeHost {
         async fn borders(&mut self, until: Option<String>) -> Result<Vec<TerminalBorder>> {
+            use itty_protocol::BorderCommand;
+
             assert_eq!(until.as_deref(), Some("ready"));
-            Ok(vec![TerminalBorder {
-                x: 2,
-                y: 1,
-                set: BorderSet {
-                    joints: 1,
-                    ..BorderSet::default()
-                },
-            }])
+            let cell = |x, payload: &[u8]| {
+                let Some(BorderCommand::Pen(change)) = BorderCommand::parse(payload) else {
+                    panic!("expected a border pen")
+                };
+                let mut set = BorderSet::default();
+                set.apply(change);
+                TerminalBorder { x, y: 1, set }
+            };
+            let mut edge = cell(2, b"cell-border;pen;3;30;80a0c0;0;0;offset=197");
+            edge.set.joints = 1;
+            Ok(vec![
+                edge,
+                cell(3, b"cell-border;pen-junction;2816;128;197;30;80a0c0;0;0;101820;101820;202a34;182430"),
+            ])
         }
 
         async fn drive(&mut self, keys: &[String], read: &Read) -> Result<Option<Vec<String>>> {
@@ -653,6 +661,13 @@ mod tests {
             assert_eq!(value[0]["y"], 1);
             assert_eq!(value[0]["joints"], 1);
             assert_eq!(value[0]["segments"].as_array().map(Vec::len), Some(12));
+            assert_eq!(value[0]["segments"][0]["offset"], 197);
+            assert_eq!(value[1]["junction"]["arms"], 2816);
+            assert_eq!(value[1]["junction"]["y"], 197);
+            assert_eq!(
+                value[1]["junction"]["fills"][2]["Rgb"],
+                serde_json::json!([32, 42, 52])
+            );
             assert_eq!(served.send(&drive(&["a"])).await?.borders, None);
             served.stop().await?;
             Ok(())

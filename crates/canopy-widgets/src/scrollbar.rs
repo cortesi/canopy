@@ -7,18 +7,18 @@
 //! input on a track scrolls the node. A press on the track centers the thumb on
 //! the pointer, and a drag keeps the thumb under the pointer.
 
-use std::{mem, ops::Range};
+use std::mem;
 
 use canopy::{
     Context, EventOutcome, NodeId, ViewContext,
     error::Result,
     geom::{Point, PointI32, Rect, RectI32, Size},
-    input::mouse::{self, FrameFeatures, ScrollTrack},
+    input::mouse::{self, ScrollTrack},
     layout::{FrameLayout, FrameMode, ScrollAxis, ScrollMark, ScrollOp, View},
     render::{EdgeStroke, Outline, Pattern, Render, Side},
 };
 
-use crate::{FrameSpec, Track, frame_paint::radius};
+use crate::{FrameSpec, Track};
 
 /// The glyphs drawn on scrollbar tracks, following the
 /// [`BoxGlyphs`](crate::BoxGlyphs) pattern.
@@ -241,9 +241,8 @@ pub(crate) fn edge_track(
     })
 }
 
-/// A logical track with a projection for each use. The scrollbar always
-/// measures and drags on the complete local interval. Only painting and
-/// precise hit testing omit the halves reserved for rounded corners.
+/// One dedicated strip for painting and pointer routing. The layout
+/// excludes corners and captions, so the whole interval is available.
 pub(crate) struct Projection {
     /// The interval for routing, expressed in screen coordinates.
     pub region: ScrollTrack,
@@ -253,14 +252,10 @@ pub(crate) struct Projection {
     local: Rect,
     /// The layout selected for the container.
     mode: FrameMode,
-    /// Exposed half cells relative to the track start.
-    exposed: Range<u32>,
     /// A track needing its own rule, with the glyph to use on the text path.
     rule: Option<(&'static str, char)>,
     /// Width of the winning focused side, for monochrome rendering.
     focused: Option<u8>,
-    /// A footer moves a horizontal track away from the perimeter.
-    inset: bool,
 }
 
 impl Projection {
@@ -302,7 +297,7 @@ impl Projection {
                 rect.tl.y,
                 rect.h,
                 view.vactive(rect),
-                spec.sides.right.as_ref(),
+                spec.sides.right.as_ref().filter(|_| layout.right),
                 spec.fallback.vertical,
             ),
             ScrollAxis::Horizontal => (
@@ -310,7 +305,10 @@ impl Projection {
                 rect.tl.x,
                 rect.w,
                 view.hactive(rect),
-                spec.sides.bottom.as_ref().filter(|_| !inset),
+                spec.sides
+                    .bottom
+                    .as_ref()
+                    .filter(|_| layout.bottom && !inset),
                 spec.fallback.horizontal,
             ),
         };
@@ -321,18 +319,6 @@ impl Projection {
             ScrollAxis::Vertical => (thumb.tl.y, thumb.h),
             ScrollAxis::Horizontal => (thumb.tl.x, thumb.w),
         };
-        let full = 0..len.saturating_mul(2);
-        let exposed = if layout.mode == FrameMode::Glyphs || inset || side.is_none() {
-            full.clone()
-        } else {
-            exposed_halves(spec, layout.outer, local, axis, ctx.frame_features())
-        };
-        if exposed.is_empty() {
-            return Ok(None);
-        }
-        let cells = layout.mode != FrameMode::Precise;
-        let hits = if cells { &full } else { &exposed };
-        let first = start.saturating_mul(2);
         let region = ScrollTrack {
             owner,
             target: target.node,
@@ -343,9 +329,9 @@ impl Projection {
             thumb_start,
             thumb_len,
             thumb_only: policy == Track::Thumb,
-            gutter: cells.then_some(rect),
-            exposed_start: first.saturating_add(hits.start),
-            exposed_end: first.saturating_add(hits.end),
+            gutter: Some(rect),
+            exposed_start: start.saturating_mul(2),
+            exposed_end: start.saturating_add(len).saturating_mul(2),
         };
         let style = if pane.is_some() {
             "columns/divider"
@@ -362,82 +348,18 @@ impl Projection {
             outline: None,
             mode: layout.mode,
             rule,
-            exposed,
             focused,
-            inset,
         }))
     }
 
-    /// A shared divider can carry the adjacent pane's focused ink. A tee
-    /// cancels the arc at each joined end.
+    /// A shared divider can carry the adjacent pane's focused ink.
     pub(crate) fn join(&mut self, other: &FrameSpec) {
         if let Some(side) = &other.sides.left
             && side.priority.get() == 8
         {
             self.focused = Some(side.width.get());
         }
-        if other.sides.top.is_some() {
-            self.exposed.start = 0;
-        }
-        if other.sides.bottom.is_some() {
-            self.exposed.end = self.region.len.saturating_mul(2);
-        }
-        self.region.exposed_start = self
-            .region
-            .start
-            .saturating_mul(2)
-            .saturating_add(self.exposed.start);
-        self.region.exposed_end = self
-            .region
-            .start
-            .saturating_mul(2)
-            .saturating_add(self.exposed.end);
     }
-}
-
-/// Split the ink of a track away from the elbow on its supporting side.
-fn exposed_halves(
-    spec: &FrameSpec,
-    outer: Rect,
-    local: Rect,
-    axis: ScrollAxis,
-    features: FrameFeatures,
-) -> Range<u32> {
-    let c = spec.corners;
-    let ends = match axis {
-        ScrollAxis::Vertical => [
-            (
-                outer.tl.y == local.tl.y && spec.sides.top.is_some(),
-                c.top_right,
-            ),
-            (
-                outer.bottom() == local.bottom() && spec.sides.bottom.is_some(),
-                c.bottom_right,
-            ),
-        ],
-        ScrollAxis::Horizontal => [
-            (
-                outer.tl.x == local.tl.x && spec.sides.left.is_some(),
-                c.bottom_left,
-            ),
-            (
-                outer.right() == local.right() && spec.sides.right.is_some(),
-                c.bottom_right,
-            ),
-        ],
-    };
-    let [first, last] =
-        ends.map(|(present, corner)| match radius(corner) {
-            Some(r) if present && features.round && features.outside => {
-                if !features.radius || r > 128 { 2 } else { 1 }
-            }
-            _ => 0,
-        });
-    let len = match axis {
-        ScrollAxis::Vertical => local.h,
-        ScrollAxis::Horizontal => local.w,
-    };
-    first..len.saturating_mul(2).saturating_sub(last)
 }
 
 /// A drag that holds a thumb.
@@ -583,13 +505,13 @@ impl Scrollbar {
         self.validate_drag(ctx, &tracks);
         let mut glyphs = false;
         for p in projections.iter().filter(|p| p.region.axis == self.axis) {
-            if p.mode == FrameMode::Glyphs {
+            if let Some(outline) = p.outline {
+                self.paint_edge(render, ctx, p, outline)?;
+            } else {
                 glyphs = true;
                 if let Some((style, glyph)) = p.rule {
                     render.fill(style, p.local, glyph)?;
                 }
-            } else {
-                self.paint_edge(render, ctx, p)?;
             }
         }
         if glyphs {
@@ -600,7 +522,13 @@ impl Scrollbar {
 
     /// Keep the thumb solid even when its foreground comes from the last
     /// overlapping mark. Work is bounded by the visible interval.
-    fn paint_edge(&self, render: &mut Render, ctx: &dyn ViewContext, p: &Projection) -> Result<()> {
+    fn paint_edge(
+        &self,
+        render: &mut Render,
+        ctx: &dyn ViewContext,
+        p: &Projection,
+        outline: Outline,
+    ) -> Result<()> {
         let region = p.region;
         let Some(view) = ctx.view_of(region.target) else {
             return Ok(());
@@ -613,10 +541,6 @@ impl Scrollbar {
         let (side, start) = match self.axis {
             ScrollAxis::Vertical => (Side::Right, p.local.tl.y),
             ScrollAxis::Horizontal => (Side::Bottom, p.local.tl.x),
-        };
-        let outline = match p.outline {
-            Some(outline) if !p.inset => outline,
-            _ => render.outline(p.local, [None; 4]),
         };
         let gutter = p.mode == FrameMode::Gutters;
         if let Some((style, _)) = p.rule {
@@ -645,10 +569,8 @@ impl Scrollbar {
                 };
                 pixels(width) == pixels(64)
             });
-        for half in p.exposed.clone() {
-            let cell = half / 2;
+        for cell in 0..region.len {
             let at = start.saturating_add(cell);
-            let second = half % 2 == 1;
             let thumb = region
                 .start
                 .saturating_add(cell)
@@ -663,10 +585,6 @@ impl Scrollbar {
                     Pattern::Solid,
                 )
             } else if let Some(style) = mark {
-                if !features.color && !features.style && second {
-                    render.mask_edge_half(outline, side, at, second);
-                    continue;
-                }
                 let pattern = if features.color || !features.style {
                     Pattern::Solid
                 } else {
@@ -675,28 +593,26 @@ impl Scrollbar {
                 (style, 40, 12, pattern)
             } else if dash {
                 if !features.style {
-                    if second {
-                        render.mask_edge_half(outline, side, at, second);
-                    }
+                    render.mask_edge_half(outline, side, at, true);
                     continue;
                 }
                 (self.thumb.0, p.focused.unwrap_or(48), 11, Pattern::Dashed)
             } else {
                 continue;
             };
-            render.edge_half(
-                outline,
-                side,
-                at,
-                second,
-                EdgeStroke {
-                    style,
-                    width,
-                    priority,
-                    pattern,
-                    gutter,
-                },
-            );
+            let ink = EdgeStroke {
+                style,
+                width,
+                priority,
+                pattern,
+                gutter,
+            };
+            if !thumb && !features.color && !features.style {
+                render.mask_edge_half(outline, side, at, true);
+                render.edge_half(outline, side, at, false, ink);
+            } else {
+                render.edge(outline, side, at..at.saturating_add(1), ink);
+            }
         }
         Ok(())
     }
@@ -822,8 +738,7 @@ impl Scrollbar {
         u32::try_from(cell.min(u64::from(track_len) - 1)).ok()
     }
 
-    /// Accept only the track selected by routing. The pointing cell can be
-    /// on the other side of a precise divider, even outside this owner.
+    /// Accept only the track selected by routing.
     pub(crate) fn handle_tracks(
         &mut self,
         ctx: &mut dyn Context,

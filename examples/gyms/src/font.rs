@@ -561,8 +561,9 @@ impl Widget for FontGym {
         ctx.set_layout_override(fonts, LayoutOverride::fill())?;
 
         let (controls, input, nodes) = self.mount_controls(ctx, list, blocks)?;
-        // The rows of controls, and the frame.
-        ctx.set_layout_override(controls, crate::fixed_row(Self::control_rows() + 2))?;
+        // Keep room for both rules and a separate title row, including
+        // when the terminal switches from glyphs after negotiation.
+        ctx.set_layout_override(controls, crate::fixed_row(Self::control_rows() + 3))?;
         let stack = ctx.add_child(ctx.node_id(), Container::column())?;
         ctx.set_children(stack, vec![controls.into(), fonts.into()])?;
         ctx.set_focus(input)?;

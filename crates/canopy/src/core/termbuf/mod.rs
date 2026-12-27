@@ -25,7 +25,9 @@ mod compose;
 /// Motion records and cursor painting.
 mod motion;
 use border::BorderGrid;
-pub use capture::{BorderRun, CaptureGraphic, CaptureRun, CaptureStyle, ScreenCapture};
+pub use capture::{
+    BorderRun, CaptureGraphic, CaptureRun, CaptureStyle, CapturedJunction, ScreenCapture,
+};
 use compose::{BorderMotion, Scene};
 pub use motion::MotionStyle;
 

@@ -235,8 +235,7 @@ mod tests {
                         .count();
                     let expected = match mode {
                         FrameMode::Glyphs => 24 * 5,
-                        FrameMode::Gutters => 25 * 5,
-                        FrameMode::Precise => 26 * 6,
+                        FrameMode::Gutters | FrameMode::Precise => 24 * 4,
                     };
                     assert_eq!(body_cells, expected, "{mode:?} {action}");
                 } else {

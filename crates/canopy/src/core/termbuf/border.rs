@@ -43,6 +43,10 @@ pub(super) fn resets(predicted: &BorderGrid, desired: &BorderGrid) -> Vec<usize>
         .iter()
         .filter_map(|(&index, old)| {
             let new = desired.get(&index);
+            // Installing a junction drops every ordinary attribute.
+            if new.is_some_and(|set| set.junction.is_some()) {
+                return None;
+            }
             let reset = (old.radius.is_some() && new.is_none_or(|set| set.radius.is_none()))
                 || (old.outside.is_some() && new.is_none_or(|set| set.outside.is_none()));
             reset.then_some(index)
@@ -137,6 +141,23 @@ pub(super) fn repair(
     let mut rounds = Vec::new();
     for (&index, old) in predicted {
         let new = desired.get(&index).unwrap_or(&empty);
+        if new.junction.is_some() {
+            continue;
+        }
+        if old.junction.is_some() {
+            // Any ordinary mutation replaces the entire junction. An empty
+            // destination has no other operation to trigger that reset.
+            if new.is_empty() {
+                clears.push((
+                    index,
+                    Change::Segments {
+                        mask: 4095,
+                        stroke: None,
+                    },
+                ));
+            }
+            continue;
+        }
         let mut mask = 0;
         for (i, segment) in old.segments.iter().enumerate() {
             if segment.is_some() && new.segments[i].is_none() {
@@ -161,6 +182,12 @@ pub(super) fn repair(
     }
     for (&index, new) in desired {
         let old = predicted.get(&index).unwrap_or(&empty);
+        if let Some(junction) = new.junction {
+            if old.junction != Some(junction) {
+                sets.push((index, Change::Junction(junction)));
+            }
+            continue;
+        }
         strokes(new, old, |stroke, mask| {
             sets.push((
                 index,
@@ -170,17 +197,20 @@ pub(super) fn repair(
                 },
             ));
         });
-        let mask = if old.radius != new.radius || old.outside != new.outside {
+        let attributes_changed = old.radius != new.radius || old.outside != new.outside;
+        let mask = if attributes_changed {
             new.joints
         } else {
             new.joints & !old.joints
         };
-        if mask != 0 {
+        if mask != 0 || attributes_changed {
+            // Even a straight displaced edge needs the sampled exterior.
+            // With no rounded joints, carry that color on a square command.
             rounds.push((
                 index,
                 Change::Joints {
-                    mask,
-                    round: true,
+                    mask: if mask == 0 { 15 } else { mask },
+                    round: mask != 0,
                     radius: new.radius,
                     outside: new.outside,
                 },

@@ -113,8 +113,8 @@ pub mod render {
             RenderBackend, Side, diacritic_to_index, index_to_diacritic,
         },
         termbuf::{
-            BorderRun, CaptureGraphic, CaptureRun, CaptureStyle, Cell, RenderLimits, ScreenCapture,
-            TermBuf,
+            BorderRun, CaptureGraphic, CaptureRun, CaptureStyle, CapturedJunction, Cell,
+            RenderLimits, ScreenCapture, TermBuf,
         },
     };
 }

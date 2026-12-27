@@ -26,7 +26,7 @@ pub fn describe(ctx: &dyn ViewContext, spec: &FrameSpec) -> WidgetSemantics {
 }
 
 /// Radius of a requested elbow, in 256ths of a cell width.
-pub fn radius(corner: Corner) -> Option<u16> {
+fn radius(corner: Corner) -> Option<u16> {
     match corner {
         Corner::Square => None,
         Corner::Round(r) => Some(r.get()),
@@ -39,6 +39,8 @@ pub struct BoxPaint<'a> {
     pub spec: &'a FrameSpec,
     /// Owner-local geometry from the layout driver.
     pub layout: FrameLayout,
+    /// Left and right sides occupying the same column as a neighbor.
+    pub shared: [bool; 2],
     /// Replacement header for a pane in a row.
     pane: Option<&'a Band>,
     /// A shorter spelling for a pane label that cannot fit.
@@ -51,6 +53,7 @@ impl<'a> BoxPaint<'a> {
         Self {
             spec,
             layout,
+            shared: [false; 2],
             pane: None,
             short: None,
         }
@@ -85,9 +88,11 @@ impl<'a> BoxPaint<'a> {
             return None;
         }
         let c = self.spec.corners;
-        Some(render.outline(
+        Some(render.frame_outline(
             self.layout.outer,
             [c.top_left, c.top_right, c.bottom_right, c.bottom_left].map(radius),
+            self.spec.clearance,
+            self.shared,
         ))
     }
 
@@ -98,27 +103,32 @@ impl<'a> BoxPaint<'a> {
     }
 
     /// Fill the entire box or clear only the reserved slots over inherited
-    /// backgrounds. Tracks in precise mode are supported by body cells.
+    /// backgrounds. A track's supporting strip extends past its hit target
+    /// through the captions and corners.
     pub(crate) fn ground(&self, render: &mut Render) -> Result<()> {
         let layout = self.layout;
-        if let Some(style) = &self.spec.fill {
-            return render.fill(style, layout.outer, ' ');
+        let outer = layout.outer;
+        if outer.is_empty() {
+            return Ok(());
         }
-        for slot in [layout.header, layout.footer] {
+        if let Some(style) = &self.spec.fill {
+            return render.fill(style, outer, ' ');
+        }
+        for slot in [layout.header, layout.footer, layout.horizontal] {
             render.blank(slot)?;
         }
-        if layout.mode != FrameMode::Precise {
-            if !layout.vertical.is_empty() {
-                // The track excludes corners and captions, but its blank
-                // column also closes the band and the gutter intersection.
-                render.blank(Rect::new(
-                    layout.vertical.tl.x,
-                    layout.outer.tl.y,
-                    1,
-                    layout.outer.h,
-                ))?;
-            }
-            render.blank(layout.horizontal)?;
+        let (x, y) = (outer.tl.x, outer.tl.y);
+        if layout.top {
+            render.blank(Rect::new(x, y, outer.w, 1))?;
+        }
+        if layout.bottom {
+            render.blank(Rect::new(x, outer.bottom() - 1, outer.w, 1))?;
+        }
+        if layout.left {
+            render.blank(Rect::new(x, y, 1, outer.h))?;
+        }
+        if layout.right || !layout.vertical.is_empty() {
+            render.blank(Rect::new(outer.right() - 1, y, 1, outer.h))?;
         }
         Ok(())
     }
@@ -154,13 +164,25 @@ impl<'a> BoxPaint<'a> {
         let x = outer.tl.x..outer.right();
         let y = outer.tl.y..outer.bottom();
         let sides = &self.spec.sides;
-        for (side, stroke, span, track) in [
-            (Side::Top, &sides.top, x.clone(), Rect::ZERO),
-            (Side::Right, &sides.right, y.clone(), layout.vertical),
-            (Side::Bottom, &sides.bottom, x, layout.horizontal),
-            (Side::Left, &sides.left, y, Rect::ZERO),
+        for (side, present, stroke, span, track) in [
+            (Side::Top, layout.top, &sides.top, x.clone(), Rect::ZERO),
+            (
+                Side::Right,
+                layout.right,
+                &sides.right,
+                y.clone(),
+                layout.vertical,
+            ),
+            (
+                Side::Bottom,
+                layout.bottom,
+                &sides.bottom,
+                x,
+                layout.horizontal,
+            ),
+            (Side::Left, layout.left, &sides.left, y, Rect::ZERO),
         ] {
-            if let Some(stroke) = stroke {
+            if present && let Some(stroke) = stroke {
                 let gutter = layout.mode == FrameMode::Gutters && !track.is_empty();
                 render.edge(outline, side, span, edge_ink(stroke, gutter));
             }
@@ -224,9 +246,9 @@ impl<'a> BoxPaint<'a> {
         let mut width = rect.w.saturating_sub(rim * 2);
         let x = rect.tl.x.saturating_add(rim);
         let y = rect.tl.y;
-        let mut separated = false;
+        let pad = u32::from(glyphs);
         if let Some(end) = &band.end {
-            let room = width.saturating_sub(2 * u32::from(glyphs));
+            let room = width.saturating_sub(2 * pad);
             let full = end.text.as_str();
             let text = if self.pane.is_some() && text::width(full) > room {
                 self.short
@@ -235,45 +257,41 @@ impl<'a> BoxPaint<'a> {
             } else {
                 full
             };
-            if !text.is_empty() && width > 0 {
-                let pad = u32::from(width >= 3 && (glyphs || width > text::width(text)));
-                let budget = width.saturating_sub(pad * (1 + u32::from(glyphs)));
-                let shown = end.truncate.apply(text, budget as usize);
+            if !text.is_empty() && room > 0 {
+                let shown = end.truncate.apply(text, room as usize);
                 let used = text::width(&shown);
                 if used > 0 {
                     let start = width - pad - used;
                     let line = Line::new(x + start, y, used);
                     render.text(&end.style, line, &shown)?;
-                    if glyphs && pad > 0 {
+                    if glyphs {
                         render.text(&end.style, Line::new(x + start - 1, y, 1), " ")?;
                         render.text(&end.style, Line::new(x + start + used, y, 1), " ")?;
                     }
-                    width = start.saturating_sub(1 + u32::from(glyphs));
-                    separated = !glyphs;
+                    width = start.saturating_sub(1 + pad);
                 }
             }
         }
         let Some(start) = &band.start else {
             return Ok(());
         };
-        if width == 0 || start.text.is_empty() {
+        let room = width.saturating_sub(2 * pad);
+        if room == 0 || start.text.is_empty() {
             return Ok(());
         }
-        let pad = u32::from(width >= 3);
-        let room = width.saturating_sub(if separated { pad } else { 2 * pad });
         if rim > 0 && room < 3 && text::width(&start.text) > room {
             return Ok(());
         }
         let text = start.truncate.apply(&start.text, room as usize);
         let used = text::width(&text);
-        if glyphs && pad > 0 {
+        if glyphs {
             render.text(
                 &start.style,
                 Line::new(x, y, used + 2),
                 &format!(" {text} "),
             )
         } else {
-            render.text(&start.style, Line::new(x + pad, y, used), &text)
+            render.text(&start.style, Line::new(x, y, used), &text)
         }
     }
 }

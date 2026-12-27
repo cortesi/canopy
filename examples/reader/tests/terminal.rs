@@ -50,10 +50,13 @@ mod tests {
         let doc_path = dir.path().join("doc.md");
         fs::write(&doc_path, doc)?;
 
-        let command = TermCommand::new(env!("CARGO_BIN_EXE_reader")).args([
-            "--mcp={socket}",
-            doc_path.to_str().context("utf8 temp path")?,
-        ]);
+        // Kitty placeholder IDs require color, even on a NO_COLOR test host.
+        let command = TermCommand::new(env!("CARGO_BIN_EXE_reader"))
+            .env("NO_COLOR", "")
+            .args([
+                "--mcp={socket}",
+                doc_path.to_str().context("utf8 temp path")?,
+            ]);
         let mut app = TermHost::start(
             command,
             ScreenSize {

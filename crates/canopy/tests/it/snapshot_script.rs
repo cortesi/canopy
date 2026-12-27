@@ -8,7 +8,7 @@ mod tests {
         commands::ArgValue,
         derive_commands,
         error::Result,
-        geom::{Line, Size},
+        geom::{Line, Rect, Size},
         input::mouse::ScrollTrack,
         layout::{FrameInsets, FrameMode, Layout, ScrollAxis},
         render::{EdgeStroke, Pattern, Render, Side},
@@ -101,8 +101,9 @@ mod tests {
             let Some(layout) = ctx.view().frame else {
                 return Ok(());
             };
-            render.text("text", Line::new(0, 1, 3), "abc")?;
-            let outline = render.outline(layout.outer, [Some(128); 4]);
+            let body = layout.content.tl;
+            render.text("text", Line::new(body.x, body.y, 3), "abc")?;
+            let outline = render.frame_outline(layout.outer, [Some(128); 4], 128, [false; 2]);
             let stroke = EdgeStroke {
                 style: "text",
                 width: 32,
@@ -175,6 +176,7 @@ mod tests {
                     canopy.assert(run.vertical == captured[i].vertical)
                     canopy.assert(run.stroke.width == 32 and run.stroke.style == "Solid")
                     canopy.assert(run.stroke.priority == 7 and run.stroke.layer == captured[i].stroke.layer)
+                    canopy.assert(run.stroke.offset > 0 and run.stroke.offset == captured[i].stroke.offset)
                     if run.x == 0 and run.y == 0 then
                         canopy.assert(run.joints == 1 and run.radius == 128)
                         canopy.assert(run.outside ~= nil)
@@ -186,7 +188,8 @@ mod tests {
                 local frame = node.semantics.frames[1]
                 canopy.assert(frame.mode == "gutters")
                 canopy.assert(frame.outer.w == 8 and frame.outer.h == 4)
-                canopy.assert(frame.content.w == 7 and frame.content.h == 3)
+                canopy.assert(frame.content.x == 1 and frame.content.y == 2)
+                canopy.assert(frame.content.w == 6 and frame.content.h == 1)
                 canopy.assert(frame.content.w == assert(node.content_rect).w)
                 canopy.assert(frame.header_start == "long/path/to/file.txt")
                 canopy.assert(frame.header_end == "● edited")
@@ -194,13 +197,70 @@ mod tests {
                 local track = node.tracks[1]
                 canopy.assert(track.target == node.id and track.axis == "vertical")
                 canopy.assert(track.edge == 8 and assert(track.gutter).x == 7)
-                canopy.assert(track.start == 1 and track.len == 3)
-                canopy.assert(track.exposed_start == 2 and track.exposed_end == 8)
-                canopy.assert(track.thumb_start == 1 and track.thumb_len == 1)
+                canopy.assert(track.start == 2 and track.len == 1)
+                canopy.assert(track.exposed_start == 4 and track.exposed_end == 6)
+                canopy.assert(track.thumb_start == 2 and track.thumb_len == 1)
                 for _, run in snapshot.borders do
                     canopy.assert(run.stroke.layer == "Below", "an ordinary outline belongs below text")
                 end
                 return true
+            "#
+            )?,
+            ArgValue::Bool(true),
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_shared_column_exposes_its_junctions_and_region_fills_in_luau() -> Result<()> {
+        struct Panes;
+
+        impl Widget for Panes {
+            fn layout(&self) -> Layout {
+                Layout::fill()
+            }
+
+            fn render(&mut self, render: &mut Render, _: &dyn ViewContext) -> Result<()> {
+                let stroke = EdgeStroke {
+                    style: "text",
+                    width: 30,
+                    pattern: Pattern::Solid,
+                    priority: 0,
+                    gutter: false,
+                };
+                let left =
+                    render.frame_outline(Rect::new(0, 0, 4, 4), [None; 4], 128, [false, true]);
+                let right =
+                    render.frame_outline(Rect::new(3, 0, 4, 4), [None; 4], 128, [true, false]);
+                for (outline, side) in [(left, Side::Right), (right, Side::Left)] {
+                    render.edge(outline, Side::Top, 0..7, stroke);
+                    render.edge(outline, Side::Bottom, 0..7, stroke);
+                    render.edge(outline, side, 0..4, stroke);
+                }
+                Ok(())
+            }
+        }
+
+        let mut canopy = CanopyBuilder::new().build()?;
+        canopy.replace_root(Panes)?;
+        canopy.set_screen_size(Size::new(7, 4))?;
+        assert_eq!(
+            canopy.eval_script(
+                r#"
+                local captured = assert(canopy.capture().borders)
+                local masks = {}
+                for i, run in assert(canopy.snapshot()).borders do
+                    if run.x == 3 then
+                        local node = assert(run.junction)
+                        local saved = assert(captured[i].junction)
+                        canopy.assert(node.x == 128 and node.y == saved.y)
+                        canopy.assert(node.nw ~= nil and node.ne ~= nil)
+                        canopy.assert(node.se ~= nil and node.sw ~= nil)
+                        canopy.assert(run.stroke.offset == 0)
+                        table.insert(masks, run.mask)
+                    end
+                end
+                return masks[1] == 2816 and masks[2] == 3072 and masks[3] == 1792
             "#
             )?,
             ArgValue::Bool(true),

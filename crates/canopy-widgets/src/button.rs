@@ -40,11 +40,8 @@ const PADDING: u32 = 2;
 
 /// How a button draws.
 ///
-/// A terminal cell has one ground, and a box drawing line runs through the
-/// middle of its cell, so a border cannot enclose a fill of another color
-/// without a ring of the ground showing inside it. The filled looks draw
-/// their edges with block elements instead, which meet the edges of the
-/// cells exactly.
+/// The filled looks use block elements for their edges. An outlined button
+/// reserves the same cells for its frame in every terminal mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ButtonLook {
     /// The label on a filled row, one row tall.
@@ -56,37 +53,27 @@ pub enum ButtonLook {
     /// A fill three rows tall, lit along its top edge and shaded along its
     /// bottom edge, as Textual draws its buttons.
     Bevel,
-    /// The label between two spaces, surrounded by a one-cell glyph box
-    /// or cell-edge strokes.
+    /// The label between two spaces, surrounded by a one-cell frame.
     Bordered(BoxGlyphs),
 }
 
 impl ButtonLook {
     /// Return the rows that a button of this look takes.
-    pub fn rows(self, mode: FrameMode) -> u32 {
+    pub fn rows(self, _mode: FrameMode) -> u32 {
         match self {
             Self::Solid => 1,
-            Self::Inset | Self::Bevel => 3,
-            Self::Bordered(glyphs) if mode == FrameMode::Glyphs || glyphs.custom() => 3,
-            Self::Bordered(_) => 1,
+            Self::Inset | Self::Bevel | Self::Bordered(_) => 3,
         }
     }
 
-    /// Spaces between the label and the inside of a box or face.
-    fn padding(self) -> u32 {
-        match self {
-            Self::Bordered(_) => PADDING - 1,
-            _ => PADDING,
-        }
-    }
-
-    /// Preferred label area before the driver reserves any glyph cells.
+    /// Preferred label area before the driver reserves the frame.
     fn content(self, label: &str) -> Size {
-        let rows = match self {
-            Self::Solid | Self::Bordered(_) => 1,
-            Self::Inset | Self::Bevel => 3,
+        let (padding, rows) = match self {
+            Self::Solid => (PADDING, 1),
+            Self::Bordered(_) => (PADDING - 1, 1),
+            Self::Inset | Self::Bevel => (PADDING, 3),
         };
-        Size::new(text::width(label).saturating_add(self.padding() * 2), rows)
+        Size::new(text::width(label).saturating_add(padding * 2), rows)
     }
 
     /// Return the style prefix of the label and its key: a filled look draws
@@ -199,9 +186,10 @@ impl Button {
     /// Return the size that the button takes: its label with padding, in the
     /// rows of its look.
     pub fn size(&self, mode: FrameMode) -> Size {
-        let content = self.look.content(&self.label);
-        let rows = self.look.rows(mode);
-        Size::new(content.w.saturating_add(rows - content.h), rows)
+        Size::new(
+            text::width(&self.label).saturating_add(PADDING * 2),
+            self.look.rows(mode),
+        )
     }
 
     /// Activate the button: post its action.
@@ -260,11 +248,12 @@ impl Button {
     /// padding, with its accelerator highlighted.
     fn draw_label(&self, render: &mut Render, area: Rect) -> Result<()> {
         let prefix = self.look.label_prefix();
-        let room = area
-            .w
-            .saturating_sub(self.look.padding() * 2)
-            .max(1)
-            .min(area.w);
+        // The frame already clears the entire label area. Let a narrow
+        // button spend its extra spaces on the label before clipping it.
+        let room = match self.look {
+            ButtonLook::Bordered(_) => area.w,
+            _ => area.w.saturating_sub(PADDING * 2).max(1).min(area.w),
+        };
         let shown = text::truncate_end(&self.label, room as usize);
         let width = text::width(&shown);
         let line = area.centered(Size::new(width, 1)).line(0);
@@ -293,25 +282,25 @@ impl Button {
     /// Draw the inset edges: half and quarter blocks in the face color on
     /// the ground around the button.
     fn draw_inset(render: &mut Render, area: Rect) -> Result<()> {
+        if area.w < 3 {
+            return Ok(());
+        }
         let right = area.tl.x + area.w - 1;
         let bottom = area.tl.y + area.h - 1;
-        let span = area.w.saturating_sub(2);
+        let span = area.w - 2;
         let row = |render: &mut Render, y: u32, left: char, middle: char, end: char| {
             render.text("face/edge", Line::new(area.tl.x, y, 1), &left.to_string())?;
             render.fill("face/edge", Rect::new(area.tl.x + 1, y, span, 1), middle)?;
             render.text("face/edge", Line::new(right, y, 1), &end.to_string())
         };
-        if area.h >= 2 {
+        let ends = if area.h >= 3 {
             row(render, area.tl.y, '▗', '▄', '▖')?;
             row(render, bottom, '▝', '▀', '▘')?;
-        }
-        let first = if area.h >= 2 {
-            area.tl.y + 1
+            1
         } else {
-            area.tl.y
+            0
         };
-        let last = if area.h >= 2 { bottom } else { area.tl.y + 1 };
-        for y in first..last {
+        for y in area.tl.y + ends..area.bottom() - ends {
             render.text("face/edge", Line::new(area.tl.x, y, 1), "▐")?;
             render.text("face/edge", Line::new(right, y, 1), "▌")?;
         }
@@ -661,6 +650,10 @@ mod tests {
             ["▗▄▄▄▄▄▄▖", "▐ Save ▌", "▝▀▀▀▀▀▀▘"]
         );
         assert_eq!(
+            drawn_in(ButtonLook::Inset, Size::new(8, 2))?,
+            ["▐ Save ▌", "▐      ▌"]
+        );
+        assert_eq!(
             drawn(ButtonLook::Bevel)?,
             ["▔▔▔▔▔▔▔▔", "  Save  ", "▁▁▁▁▁▁▁▁"]
         );
@@ -668,6 +661,29 @@ mod tests {
             drawn(ButtonLook::Bordered(BoxGlyphs::ROUND))?,
             ["╭──────╮", "│ Save │", "╰──────╯"]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_bordered_button_spends_extra_padding_before_clipping_its_label() -> Result<()> {
+        let look = ButtonLook::Bordered(BoxGlyphs::ROUND);
+        let mut harness = Harness::builder(Button::new("Save").with_look(look))
+            .register::<Button>()
+            .size(6, 3)
+            .build()?;
+        for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
+            harness.canopy.set_frame_mode(mode);
+            for height in [3, 1] {
+                harness.canopy.set_screen_size(Size::new(6, height))?;
+                harness.render()?;
+                let origin = harness.locate("Save").expect("label fits").tl;
+                assert_eq!((origin.x, origin.y), (1, height / 2));
+                assert_eq!(
+                    harness.buf().borders().is_empty(),
+                    mode == FrameMode::Glyphs
+                );
+            }
+        }
         Ok(())
     }
 

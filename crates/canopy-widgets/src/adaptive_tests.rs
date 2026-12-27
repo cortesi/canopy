@@ -100,8 +100,8 @@ fn a_titled_dialog_reserves_one_header_while_modes_and_sizes_change() -> Result<
                 .add(ctx, root, Large)
         })?;
         for (mode, expected) in [
-            (FrameMode::Precise, (26, 6)),
-            (FrameMode::Gutters, if tracks { (25, 5) } else { (26, 6) }),
+            (FrameMode::Precise, (24, 4)),
+            (FrameMode::Gutters, (24, 4)),
             (FrameMode::Glyphs, (24, 5)),
         ] {
             harness.canopy.set_frame_mode(mode);
@@ -155,6 +155,9 @@ fn a_single_rule_uses_the_bottom_edge_and_no_other_slots() -> Result<()> {
         harness.canopy.set_screen_size(Size::new(9, 1))?;
         harness.render()?;
         assert_eq!(harness.tbuf().lines(), ["         "]);
+        assert!(harness.buf().borders().is_empty(), "keep one usable row");
+        harness.canopy.set_screen_size(Size::new(9, 2))?;
+        harness.render()?;
         let runs = harness.buf().borders();
         assert_eq!(runs.len(), 1);
         assert_eq!((runs[0].mask, runs[0].len), (0b11 << 4, 9));
@@ -184,7 +187,7 @@ fn frame_reservations_keep_hidden_captions_and_the_full_inspected_strings() -> R
     });
     harness.render()?;
     let bounds = |h: &Harness| h.canopy.with_root_view(|ctx| ctx.view().frame.unwrap());
-    assert_eq!(bounds(&harness).content, Rect::new(0, 0, 15, 6));
+    assert_eq!(bounds(&harness).content, Rect::new(1, 1, 14, 5));
     assert!(!harness.tbuf().contains_text("file"));
     let snapshot = harness.canopy.snapshot().unwrap();
     let info = &snapshot.nodes[0].semantics.frames[0];
@@ -198,8 +201,8 @@ fn frame_reservations_keep_hidden_captions_and_the_full_inspected_strings() -> R
     });
     harness.render()?;
     let shown = bounds(&harness);
-    assert_eq!(shown.content, Rect::new(0, 1, 15, 4));
-    assert_eq!(shown.horizontal.bottom(), shown.footer.tl.y);
+    assert_eq!(shown.content, Rect::new(1, 2, 14, 3));
+    assert_eq!(shown.horizontal.tl.y, shown.footer.bottom());
     assert!(harness.tbuf().contains_text("file"));
     assert!(harness.tbuf().contains_text("footer"));
     Ok(())
@@ -226,7 +229,7 @@ fn columns_fit_a_short_label_without_losing_the_full_text() -> Result<()> {
         assert_eq!(info.header_end, "● edited");
         assert_eq!(info.header_start, "a/界/y");
         if mode != FrameMode::Glyphs {
-            assert_eq!(info.layout.content.tl.y, 1);
+            assert_eq!(info.layout.content.tl.y, 2);
             harness.with_root_widget(|row: &mut Columns| row.set_header_reserved(false));
             harness.render()?;
             assert!(!harness.tbuf().contains_text("●"));
@@ -257,28 +260,18 @@ fn a_custom_glyph_set_stays_on_cells_inside_a_precise_session() -> Result<()> {
 }
 
 #[test]
-fn bordered_button_metrics_keep_only_the_inner_spaces_on_edges() -> Result<()> {
+fn bordered_button_metrics_keep_clearance_in_every_mode() -> Result<()> {
     let look = ButtonLook::Bordered(BoxGlyphs::ROUND);
     for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
         let button = Button::new("Save").with_look(look).with_accelerator('a');
         let size = button.size(mode);
         let glyphs = mode == FrameMode::Glyphs;
-        assert_eq!(
-            size,
-            if glyphs {
-                Size::new(8, 3)
-            } else {
-                Size::new(6, 1)
-            }
-        );
+        assert_eq!(size, Size::new(8, 3));
         let mut harness = Harness::builder(button).size(size.w, size.h).build()?;
         harness.canopy.set_frame_mode(mode);
         harness.render()?;
         assert_eq!(harness.buf().borders().is_empty(), glyphs);
-        assert_eq!(
-            harness.locate("Save").unwrap().tl.x,
-            if glyphs { 2 } else { 1 }
-        );
+        assert_eq!(harness.locate("Save").unwrap().tl, Point::new(2, 1));
     }
     Ok(())
 }
@@ -314,8 +307,9 @@ fn adaptive_unfilled_boxes_clear_whole_gutters_and_bands_only() -> Result<()> {
     })?;
     harness.render()?;
     let lines = harness.tbuf().lines();
-    assert_eq!(lines[0], " T          ");
-    assert_eq!(lines[1], "xxxxxxxxxxx ");
+    assert_eq!(lines[0], "            ");
+    assert_eq!(lines[1], " T          ");
+    assert_eq!(lines[2], " xxxxxxxxxx ");
     assert_eq!(lines[4], "            ");
     let color = |x, y| harness.buf().get(Point::new(x, y)).unwrap().style.bg;
     assert_eq!(color(11, 0), Color::Red);
@@ -336,9 +330,9 @@ fn adaptive_columns_preserve_pane_budgets_and_hide_before_distributing_width() -
     })?;
     for (mode, caption, widths, rows) in [
         (FrameMode::Glyphs, false, [19, 19, 18], 10),
-        (FrameMode::Gutters, false, [19, 19, 19], 12),
-        (FrameMode::Precise, false, [20, 20, 20], 12),
-        (FrameMode::Precise, true, [20, 20, 20], 11),
+        (FrameMode::Gutters, false, [19, 19, 18], 10),
+        (FrameMode::Precise, false, [19, 19, 18], 10),
+        (FrameMode::Precise, true, [19, 19, 18], 9),
     ] {
         harness.canopy.set_frame_mode(mode);
         harness.with_root_widget(|row: &mut Columns| row.set_header_reserved(caption));
@@ -362,14 +356,15 @@ fn adaptive_columns_preserve_pane_budgets_and_hide_before_distributing_width() -
     let snapshot = harness.canopy.snapshot().unwrap();
     let frames = &snapshot.nodes[0].semantics.frames;
     assert_eq!(frames.len(), 2);
-    assert!(frames.iter().all(|f| f.layout.content.w == 30));
+    assert_eq!(frames[0].layout.content.w, 29);
+    assert_eq!(frames[1].layout.content.w, 28);
     Ok(())
 }
 
 #[test]
 fn an_edge_caption_fits_the_path_tail_with_one_separator_and_a_wide_grapheme() -> Result<()> {
     let row = Columns::new().with_frame(BoxGlyphs::SINGLE, BoxGlyphs::SINGLE_THICK);
-    let mut harness = Harness::builder(row).size(15, 5).build()?;
+    let mut harness = Harness::builder(row).size(17, 5).build()?;
     harness.canopy.set_frame_mode(FrameMode::Precise);
     harness.with_root_widget_context(|row: &mut Columns, ctx| {
         let child = ctx.add_child(ctx.node_id(), Large)?;
@@ -379,8 +374,8 @@ fn an_edge_caption_fits_the_path_tail_with_one_separator_and_a_wide_grapheme() -
     })?;
     harness.render()?;
     assert_eq!(
-        harness.screen().lines().next().unwrap().trim_end(),
-        " … 界 ● edited"
+        harness.screen().lines().nth(1).unwrap().trim_end(),
+        " … r/界 ● edited"
     );
     Ok(())
 }

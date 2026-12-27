@@ -1425,14 +1425,12 @@ mod tests {
 
     #[test]
     fn page_select_moves_the_selection_by_the_listing_height() -> anyhow::Result<()> {
-        let root = tempdir()?;
-        for entry in 1..=100 {
-            fs::write(root.path().join(format!("file-{entry:03}.txt")), "")?;
-        }
-
-        // The header and footer leave twelve rows. Borders take no cells.
-        let mut harness = browser(root.path(), 60, 14)?;
-        harness.render()?;
+        // The header, footer and two frame rules leave ten listing rows.
+        let (_root, mut harness) = numbered_browser(100, 60, 14)?;
+        let node = harness.find_nodes("**/current_listing")?[0];
+        harness.canopy.with_root_view(|ctx| {
+            assert_eq!(ctx.view_of(node).expect("listing").content.h, 10);
+        });
 
         let page = |harness: &mut Harness, delta| -> anyhow::Result<String> {
             harness.with_root_widget_context(|selector: &mut FileSelect, context| {
@@ -1441,9 +1439,9 @@ mod tests {
             Ok(harness.with_root_widget(|selector: &mut FileSelect| selector.selected_name()))
         };
 
-        assert_eq!(page(&mut harness, 1)?, "file-013.txt");
-        assert_eq!(page(&mut harness, 1)?, "file-025.txt");
-        assert_eq!(page(&mut harness, -1)?, "file-013.txt");
+        assert_eq!(page(&mut harness, 1)?, "file-011.txt");
+        assert_eq!(page(&mut harness, 1)?, "file-021.txt");
+        assert_eq!(page(&mut harness, -1)?, "file-011.txt");
         assert_eq!(
             page(&mut harness, -5)?,
             "file-001.txt",
@@ -1464,8 +1462,8 @@ mod tests {
             selector.select_named(context, "file-050.txt".into())
         })?;
         harness.render()?;
-        // Row 49 of a twelve-row view sits centered from offset 43.
-        assert_eq!(listing_offset(&harness), 43);
+        // Row 49 sits in the middle of a ten-row view at offset 44.
+        assert_eq!(listing_offset(&harness), 44);
 
         harness.with_root_widget_context(|selector: &mut FileSelect, context| {
             selector.enter_view(context)
@@ -1475,7 +1473,7 @@ mod tests {
             selector.set_panes(context, 3)
         })?;
         harness.render()?;
-        assert_eq!(listing_offset(&harness), 43);
+        assert_eq!(listing_offset(&harness), 44);
         Ok(())
     }
 
@@ -1485,8 +1483,10 @@ mod tests {
         fs::create_dir(root.path().join("vacant"))?;
         let mut harness = browser(root.path(), 60, 10)?;
         harness.render()?;
-        assert!(
-            harness.tbuf().lines()[1].contains("<empty>"),
+        // The header and top rule occupy the first two rows.
+        assert_eq!(
+            harness.tbuf().lines()[2].matches("<empty>").count(),
+            1,
             "a selected empty directory views as empty"
         );
 
@@ -1494,7 +1494,7 @@ mod tests {
             selector.open_selected(context)
         })?;
         harness.render()?;
-        let row = &harness.tbuf().lines()[1];
+        let row = &harness.tbuf().lines()[2];
         assert_eq!(
             row.matches("<empty>").count(),
             2,

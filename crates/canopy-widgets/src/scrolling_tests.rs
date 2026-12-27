@@ -1413,16 +1413,21 @@ fn a_sidebar_inside_a_pane_leaves_its_divider_plain() -> Result<()> {
     Ok(())
 }
 
-/// The two columns adjacent to an edge receive ordinary center clicks.
-/// Their shared boundary, measured on either side, belongs to the left pane.
+/// Text columns receive ordinary clicks. Both sides of the dedicated
+/// divider column belong to the left pane.
 #[test]
 fn adaptive_divider_drag_uses_the_left_pane_even_when_the_right_is_marked() -> Result<()> {
-    let (mut harness, nodes) = scene(40, 10, |c| {
+    for marked in [BoxGlyphs::SINGLE, BoxGlyphs::SINGLE_THICK] {
+        drag_divider(marked)?;
+    }
+    Ok(())
+}
+
+/// Mixed thickness requires a base divider. The input region stays put.
+fn drag_divider(marked: BoxGlyphs) -> Result<()> {
+    let (mut harness, nodes) = scene(40, 10, move |c| {
         let root = c.node_id();
-        let row = c.add_child(
-            root,
-            Columns::new().with_frame(BoxGlyphs::SINGLE, BoxGlyphs::SINGLE_THICK),
-        )?;
+        let row = c.add_child(root, Columns::new().with_frame(BoxGlyphs::SINGLE, marked))?;
         let left = surface(c, row.into(), Size::new(10, 50))?;
         let right = c.add_child(row, Focusable)?;
         let right_body = surface(c, right.into(), Size::new(10, 50))?;
@@ -1436,8 +1441,9 @@ fn adaptive_divider_drag_uses_the_left_pane_even_when_the_right_is_marked() -> R
     assert_eq!(tracks.len(), 2);
     assert_eq!(
         (tracks[0].target, tracks[0].edge, tracks[0].len),
-        (left, 20, 10)
+        (left, 21, 8)
     );
+    assert_eq!(tracks[0].gutter, Some(Rect::new(20, 1, 1, 8)));
     let at = |action, pixel: i32, y| mouse::MouseEvent {
         offset: Some(mouse::CellOffset {
             x: pixel.rem_euclid(9) as u16,
@@ -1447,24 +1453,27 @@ fn adaptive_divider_drag_uses_the_left_pane_even_when_the_right_is_marked() -> R
         }),
         ..pointer(action, pixel.div_euclid(9), y)
     };
-    for pixel in [175, 184] {
+    for pixel in [175, 193] {
         harness.mouse(at(mouse::Action::Down, pixel, 6))?;
         assert!(!captured(&mut harness, row)?);
         assert_eq!(scroll(&harness, left), Point::ZERO);
         harness.mouse(at(mouse::Action::Up, pixel, 6))?;
     }
-    for pixel in [179, 180] {
-        harness.mouse(at(mouse::Action::Down, pixel, 0))?;
+    for pixel in [180, 188] {
+        harness.mouse(at(mouse::Action::Down, pixel, 1))?;
         assert!(captured(&mut harness, row)?);
-        assert!(
-            harness
-                .buf()
-                .borders()
-                .iter()
-                .any(|run| run.stroke.priority == 14 && run.stroke.width == 64)
-        );
+        assert!(harness.buf().borders().iter().any(|run| {
+            run.x == 20
+                && run.mask == 3072
+                && run.stroke.width == 64
+                && if marked == BoxGlyphs::SINGLE {
+                    run.junction().is_some()
+                } else {
+                    run.junction().is_none() && run.stroke.priority == 14
+                }
+        }));
         harness.mouse(at(mouse::Action::Drag, 350, 12))?;
-        assert_eq!(scroll(&harness, left).y, 40);
+        assert_eq!(scroll(&harness, left).y, 42);
         assert_eq!(scroll(&harness, right), Point::ZERO);
         harness.mouse(at(mouse::Action::Drag, 10, 0))?;
         assert_eq!(scroll(&harness, left), Point::ZERO);
@@ -1474,15 +1483,15 @@ fn adaptive_divider_drag_uses_the_left_pane_even_when_the_right_is_marked() -> R
     harness.canopy.set_frame_mode(FrameMode::Gutters);
     harness.render()?;
     let tracks = harness.canopy.scroll_tracks()?;
-    assert_eq!(tracks[0].gutter, Some(Rect::new(19, 0, 1, 10)));
-    harness.mouse(pointer(mouse::Action::ScrollDown, 19, 6))?;
+    assert_eq!(tracks[0].gutter, Some(Rect::new(20, 1, 1, 8)));
+    harness.mouse(pointer(mouse::Action::ScrollDown, 20, 6))?;
     assert_eq!(scroll(&harness, left).y, 3);
     assert_eq!(scroll(&harness, right), Point::ZERO);
     Ok(())
 }
 
 #[test]
-fn adaptive_marks_keep_the_thumb_width_and_leave_rounded_halves_alone() -> Result<()> {
+fn adaptive_marks_keep_the_thumb_width_and_leave_corner_cells_alone() -> Result<()> {
     let (mut harness, nodes) = scene(20, 10, |c| {
         let root = c.node_id();
         let frame = c.add_child(root, Frame::new())?;
@@ -1512,12 +1521,12 @@ fn adaptive_marks_keep_the_thumb_width_and_leave_rounded_halves_alone() -> Resul
     harness.canopy.set_frame_mode(FrameMode::Precise);
     harness.render()?;
     let track = harness.canopy.scroll_tracks()?[0];
-    assert_eq!((track.exposed_start, track.exposed_end), (1, 19));
+    assert_eq!((track.exposed_start, track.exposed_end), (2, 18));
     let borders = harness.buf().borders();
     let thumb = borders.iter().find(|r| r.stroke.priority == 13).unwrap();
     let mark = borders.iter().find(|r| r.stroke.priority == 12).unwrap();
-    assert_eq!((thumb.y, thumb.mask, thumb.stroke.width), (0, 1 << 3, 64));
-    assert_eq!((mark.y, mark.mask, mark.stroke.width), (9, 1 << 2, 40));
+    assert_eq!((thumb.y, thumb.mask, thumb.stroke.width), (1, 12, 64));
+    assert_eq!((mark.y, mark.mask, mark.stroke.width), (8, 12, 40));
     assert_eq!(thumb.stroke.color, mark.stroke.color);
     let corners = |h: &Harness| {
         h.buf()
@@ -1528,7 +1537,11 @@ fn adaptive_marks_keep_the_thumb_width_and_leave_rounded_halves_alone() -> Resul
             .collect::<Vec<_>>()
     };
     let first = corners(&harness);
-    assert_eq!(first.len(), 4);
+    // A corner can require two runs when the axes use different offsets.
+    let mut cells: Vec<_> = first.iter().map(|&(x, y, ..)| (x, y)).collect();
+    cells.sort_unstable();
+    cells.dedup();
+    assert_eq!(cells, [(0, 0), (0, 9), (19, 0), (19, 9)]);
     harness.canopy.with_root_context(|c| {
         c.scroll_node(nodes[1], ScrollOp::To(Point { x: 0, y: 90 }))
             .map(drop)

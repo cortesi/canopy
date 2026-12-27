@@ -168,20 +168,23 @@ fn apply_session(cnpy: &mut Canopy, backend: &mut CrosstermRender, session: &Cro
     } else {
         FrameMode::Gutters
     };
-    let features = probe.borders.unwrap_or_default();
+    let borders = probe.frame_borders();
+    let features = borders.unwrap_or_default();
     cnpy.set_frame_features(FrameFeatures {
         style: features.style,
         priority: features.priority,
         round: features.round,
         outside: features.outside,
         radius: features.radius,
+        offset: features.offset,
+        junction: features.junction,
         color: !style::Colored::ansi_color_disabled_memoized(),
         pitch: probe.pitch,
     });
     cnpy.set_frame_mode(mode);
     cnpy.set_graphics(probe.capabilities);
     cnpy.invalidate_output();
-    backend.borders = probe.borders;
+    backend.borders = borders;
 }
 
 /// Run the terminal adapter until the application requests an exit.

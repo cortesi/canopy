@@ -687,8 +687,8 @@ one of three modes before measuring the first view.
 | `FrameMode` | Outline | Scrollbar hit area |
 | --- | --- | --- |
 | `Glyphs` | Box drawing characters in reserved rows and columns | The corresponding border cells |
-| `Gutters` | Strokes on the cell edges | A reserved column or row inside the pane |
-| `Precise` | Strokes on the cell edges | The strip next to the edge, measured in device pixels |
+| `Gutters` | Graphical strokes in reserved cells | The full strip, with cell input |
+| `Precise` | Graphical strokes in reserved cells | The full strip, with pixel input |
 
 The terminal backend queries Kitty, mouse modes, cell pitch and the version
 one cell-border protocol on the same input stream. Primary device attributes
@@ -696,6 +696,15 @@ end the batch. Only a complete border reply enables strokes. Precise mode
 also requires a confirmed pixel encoding and a usable cell pitch. A
 multiplexer or embedded shell that cannot relay attributes must leave the
 query unanswered.
+
+The terminal negotiates `offset` and `junction` separately from pixel
+mouse input. An offset moves an inside stroke through a reserved cell.
+A junction connects a divider to a horizontal stroke and fills the
+regions on each side independently. Live sessions need a known cell
+pitch for this geometry. Without it or the required features, Canopy
+uses the base protocol for the whole connected frame. It centers
+dividers and omits an outer rule if it would touch adjacent text.
+Headless captures use 17 × 37 as the reference pitch.
 
 Use the usual constructors for frames, framed columns, dialogs, bordered
 buttons and bordered tabs. Headless sessions start in precise mode.
@@ -710,6 +719,12 @@ with `harness.canopy.set_frame_mode(mode)` before rendering.
 The body receives the space left after the title, tracks and padding.
 Margins surround the dialog. Padding belongs to its ground.
 
+Set `FrameSpec.clearance` to adjust the gap inside the reserved strip.
+Both axes use 1/256 of the cell **width**. The default of 128 gives
+eight pixels on a 17 × 37 grid. Canopy rounds to pixels and keeps at
+least one pixel free on each side of a displaced stroke. This setting
+does not change the layout. Use `padding` for extra whole cells.
+
 ```rust
 use canopy::layout::Edges;
 use canopy_widgets::{Dialog, FrameSpec, Track};
@@ -723,8 +738,8 @@ let dialog = Dialog::new()
     .with_title("Choose a checkout");
 ```
 
-The frame samples the surface under each corner before painting the
-dialog. It uses each sample for that corner's outside fill. An image
+The frame samples the surface under each perimeter cell before painting
+the dialog. It uses each sample for the outside fill. An image
 under one corner, or a missing outside-fill capability, can require a
 square corner. The terminal does not recover occluded text or pixels.
 
@@ -777,10 +792,10 @@ thumb is at least one cell long. A drag inverts the same rounding, so the thumb
 stays under the pointer and its last position reaches the final offset.
 
 `Columns` owns the vertical track on each pane’s right side. A framed
-row in glyph mode keeps a one-cell rim and shared dividers. In gutter
-mode each pane supplies one trailing column. With precise input the
-panes can touch with no reserved columns. The left pane owns each
-divider and its track. Headers and footers keep plain rules. Horizontal
+row reserves a one-cell rim and one column per shared divider in every
+mode. Three panes across 80 columns share 76 columns for their bodies.
+The left pane owns each divider and its track, even if the pane on
+the right has focus. Headers and footers keep plain rules. Horizontal
 overflow scrolls through wheel input.
 
 Layout-only grouping uses `Container`, which supplies a row, column, stack, or

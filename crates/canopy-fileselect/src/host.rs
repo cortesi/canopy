@@ -2528,33 +2528,37 @@ mod tests {
                 PaneKeys::Own.with_edit_tracking(),
             )?;
             harness.render()?;
-            let inset = |h: &mut Harness| -> anyhow::Result<i32> {
+            let header = |h: &mut Harness| -> anyhow::Result<(i32, u32)> {
                 Ok(
                     h.with_root_widget_context(|browser: &mut FileSelect, context| {
                         let columns = context.view_of(browser.nodes()?.columns).expect("columns");
-                        Ok(columns.content.tl.y.saturating_sub(columns.outer.tl.y))
+                        let inset = columns.content.tl.y - columns.outer.tl.y;
+                        Ok((inset, columns.frame.expect("framed columns").header.h))
                     })?,
                 )
             };
-            assert_eq!(inset(&mut harness)?, 1);
+            // Only a glyph caption shares the top rule. A dedicated
+            // caption remains reserved across changes to its marker.
+            let reserved = (if mode == FrameMode::Glyphs { 1 } else { 2 }, 1);
+            assert_eq!(header(&mut harness)?, reserved);
             for edited in [true, false] {
                 on_browser(&mut harness, |browser, context| {
                     browser.set_pane_edited(context, editor, edited)
                 })?;
-                assert_eq!(inset(&mut harness)?, 1);
+                assert_eq!(header(&mut harness)?, reserved);
                 assert_eq!(harness.tbuf().contains_text("● edited"), edited);
             }
-            let plain = i32::from(mode == FrameMode::Glyphs);
+            let plain = (1, 0);
             on_browser(&mut harness, |browser, context| {
                 browser.select_tab(context, 0)
             })?;
-            assert_eq!(inset(&mut harness)?, plain);
+            assert_eq!(header(&mut harness)?, plain);
             on_browser(&mut harness, FileSelect::toggle_split)?;
-            assert_eq!(inset(&mut harness)?, 1);
+            assert_eq!(header(&mut harness)?, reserved);
             on_browser(&mut harness, |browser, context| {
                 browser.remove_tab(context, editor).map(drop)
             })?;
-            assert_eq!(inset(&mut harness)?, plain);
+            assert_eq!(header(&mut harness)?, plain);
         }
         Ok(())
     }

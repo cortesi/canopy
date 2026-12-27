@@ -9,7 +9,7 @@ use canopy::{
     style::Color as Ansi,
 };
 use itty_borders::{Paint, Rect, tessellate};
-use itty_protocol::{BorderSet, Change, Color, Layer, Outside};
+use itty_protocol::{BorderSet, Change, Color, Layer, Outside, Placement, Style};
 
 use super::Canvas;
 
@@ -49,8 +49,9 @@ pub(super) fn prepare(
 }
 
 /// Combine the segments that different strips contribute to the same cell.
-/// Reject overlapping segments so even malformed captures have at most twelve
-/// contributions per physical cell.
+/// A junction occupies its own cell. No run can overwrite another run's
+/// attributes, so even malformed captures have at most twelve contributions
+/// per physical cell.
 fn expand(capture: &ScreenCapture) -> Result<HashMap<(usize, usize), BorderSet>> {
     let mut cells = HashMap::new();
     for run in &capture.borders {
@@ -63,8 +64,28 @@ fn expand(capture: &ScreenCapture) -> Result<HashMap<(usize, usize), BorderSet>>
             || run.y >= capture.height
             || !(1..=room).contains(&run.len)
             || !(1..=0xfff).contains(&run.mask)
+            || !(1..=64).contains(&run.stroke.width)
+            || run.stroke.priority > 15
+            || run.stroke.offset > 256
+            || (run.stroke.offset > 0
+                && (run.mask > 255
+                    || run.stroke.placement != Placement::Inside
+                    || run.stroke.style != Style::Solid))
+            || run.radius.is_some_and(|r| !(1..=256).contains(&r))
         {
             return Err(Error::Invalid("invalid capture border run".into()));
+        }
+        let junction = run.junction();
+        if let Some(node) = junction
+            && (!node.is_valid()
+                || run.joints != 0
+                || run.outside.is_some()
+                || run.stroke.placement != Placement::Inside
+                || run.stroke.style != Style::Solid
+                || run.stroke.priority != 0
+                || run.stroke.offset != 0)
+        {
+            return Err(Error::Invalid("invalid capture junction".into()));
         }
         for delta in 0..run.len {
             let (x, y) = if run.vertical {
@@ -72,19 +93,32 @@ fn expand(capture: &ScreenCapture) -> Result<HashMap<(usize, usize), BorderSet>>
             } else {
                 (run.x + delta, run.y)
             };
-            let set = cells
-                .entry((x as usize, y as usize))
-                .or_insert_with(|| BorderSet {
-                    joints: run.joints,
-                    radius: run.radius,
-                    outside: run.outside,
+            let at = (x as usize, y as usize);
+            if let Some(node) = junction {
+                let set = BorderSet {
+                    junction: Some(node),
                     ..BorderSet::default()
-                });
-            if set
-                .segments
-                .iter()
-                .enumerate()
-                .any(|(i, slot)| slot.is_some() && run.mask & (1 << i) != 0)
+                };
+                if cells.insert(at, set).is_some() {
+                    return Err(Error::Invalid("overlapping capture junction".into()));
+                }
+                continue;
+            }
+            let set = cells.entry(at).or_insert_with(|| BorderSet {
+                joints: run.joints,
+                radius: run.radius,
+                outside: run.outside,
+                ..BorderSet::default()
+            });
+            if set.junction.is_some()
+                || set.joints != run.joints
+                || set.radius != run.radius
+                || set.outside != run.outside
+                || set
+                    .segments
+                    .iter()
+                    .enumerate()
+                    .any(|(i, slot)| slot.is_some() && run.mask & (1 << i) != 0)
             {
                 return Err(Error::Invalid("overlapping capture border segments".into()));
             }

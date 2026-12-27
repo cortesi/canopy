@@ -724,9 +724,23 @@ impl Default for CrosstermRender {
 /// Degrade to the peer's advertised features without changing text SGR.
 fn supported_change(features: Features, color: bool, mut change: Change) -> Option<Change> {
     match &mut change {
+        Change::Junction(node) => {
+            if !features.junction {
+                return None;
+            }
+            if !color {
+                node.color = itty_protocol::Color::Foreground;
+                for fill in node.fills.iter_mut().flatten() {
+                    *fill = itty_protocol::Outside::Default;
+                }
+            }
+        }
         Change::Segments {
             stroke: Some(ink), ..
         } => {
+            if !features.offset {
+                ink.offset = 0;
+            }
             if !features.style {
                 ink.style = itty_protocol::Style::Solid;
             }
@@ -890,6 +904,7 @@ mod tests {
             layer: itty_protocol::Layer::Below,
             style: itty_protocol::Style::Dashed,
             priority: 8,
+            offset: 0,
         };
         let change = Change::Segments {
             mask: 3,
@@ -905,6 +920,59 @@ mod tests {
         assert_eq!(
             backend.pending,
             b"\x1b[0m\x1b[2;3H\x1bP1+bcell-border;set;3;24;fg;1;0;1;6\x1b\\ok"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn extended_border_commands_require_negotiation_and_keep_cursor_state() -> Result<()> {
+        use itty_protocol::{Color, Junction, Layer, Outside, Placement, Stroke, Style};
+
+        let displaced = Change::Segments {
+            mask: 3,
+            stroke: Some(Stroke {
+                width: 30,
+                color: Color::Foreground,
+                placement: Placement::Inside,
+                layer: Layer::Below,
+                style: Style::Solid,
+                priority: 0,
+                offset: 197,
+            }),
+        };
+        let east = Some(Outside::Rgb(32, 42, 52));
+        let joined = Change::Junction(Junction {
+            arms: 3072,
+            x: 128,
+            y: 128,
+            width: 30,
+            color: Color::Palette(3),
+            layer: Layer::Below,
+            radius: 0,
+            fills: [None, east, east, None],
+        });
+        let mut backend = CrosstermRender::capturing();
+        backend.borders = Some(Features::BASE);
+        backend.border(Point::ZERO, displaced, 1, 3)?;
+        backend.border(Point::new(3, 0), joined, 4, 1)?;
+        assert_eq!(
+            backend.pending,
+            b"\x1b[1;1H\x1bP1+bcell-border;set;3;30;fg;0;0;1;3\x1b\\"
+        );
+
+        backend.pending.clear();
+        backend.borders = Some(Features::ALL);
+        backend.border(Point::ZERO, displaced, 1, 3)?;
+        backend.color = false;
+        backend.border(Point::new(3, 0), joined, 4, 1)?;
+        RenderBackend::text(&mut backend, Point::new(4, 0), "ok")?;
+        assert_eq!(
+            backend.pending,
+            concat!(
+                "\x1b[1;1H\x1bP1+bcell-border;set;3;30;fg;0;0;1;3;offset=197\x1b\\",
+                "\x1b[1;4H\x1bP1+bcell-border;junction;3072;128;128;30;fg;0;0;cell;default;default;cell;4;1\x1b\\",
+                "\x1b[1;5Hok"
+            ).as_bytes()
         );
         Ok(())
     }

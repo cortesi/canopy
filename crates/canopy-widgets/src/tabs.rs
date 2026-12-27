@@ -46,22 +46,26 @@ pub enum TabsLook {
     /// Each label on a filled run of cells, in a bar one row tall.
     #[default]
     Solid,
-    /// Each label in an outline. The bar occupies one row on cell edges
-    /// and three with border glyphs.
+    /// Each label in an outline, with a row above and below it.
     Bordered(BoxGlyphs),
 }
 
 impl TabsLook {
     /// Return the rows that the bar takes.
-    pub fn rows(self, mode: FrameMode) -> u32 {
-        1 + self.columns(mode)
+    pub fn rows(self, _mode: FrameMode) -> u32 {
+        match self {
+            Self::Solid => 1,
+            Self::Bordered(_) => 3,
+        }
     }
 
-    /// The glyph cells added around each tab's padded label.
-    fn columns(self, mode: FrameMode) -> u32 {
-        match self {
-            Self::Bordered(glyphs) if mode == FrameMode::Glyphs || glyphs.custom() => 2,
-            _ => 0,
+    /// Reserve both sides only when a complete outline and at least one
+    /// padded character fit. Painting, scrolling and clicks share this width.
+    fn columns(self, bar: Rect) -> u32 {
+        if matches!(self, Self::Bordered(_)) && bar.h >= 3 && bar.w >= 5 {
+            2
+        } else {
+            0
         }
     }
 }
@@ -163,9 +167,13 @@ fn reveal<'a>(
 ) -> u32 {
     let mut tab = 0..0;
     let mut end = 0u32;
-    for (index, _, _, start, width) in spans(border, labels, icons, icons_active) {
+    for (index, _, icon, start, width) in spans(border, labels, icons, icons_active) {
         end = start.saturating_add(width);
         if index == active {
+            // In a single column show the first letter instead of padding.
+            if view == 1 {
+                return start.saturating_add(1 + icon.map_or(0, |ic| u32::from(ic.cols())));
+            }
             tab = start..end;
         }
     }
@@ -213,7 +221,7 @@ impl Bar {
             return Ok(());
         }
         let look = self.look;
-        let border = look.columns(rndr.frame_mode());
+        let border = look.columns(outer);
         let icons_active = rndr.icons_active();
         self.offset = reveal(
             self.offset,
@@ -239,27 +247,22 @@ impl Bar {
             }
             TabsLook::Bordered(glyphs) => {
                 rndr.fill("tabs/box", bar, ' ')?;
+                let row = (bar.h - 1) / 2;
                 for (index, text, icon, start, width) in spans(border, labels, icons, icons_active)
                 {
                     let (ink, label) = (BORDER[state(index)], LABEL[state(index)]);
-                    if border == 0 {
-                        self.edge_tab(rndr, bar, start, width, ink, glyphs)?;
-                        self.tab_label(rndr, label, bar, start, 0, &text, icon)?;
-                        continue;
+                    if border > 0 {
+                        self.outline_tab(rndr, bar, start, width, ink, glyphs)?;
                     }
-                    if bar.h < 3 {
-                        self.tab_label(rndr, label, bar, start + 1, 0, &text, icon)?;
-                        continue;
-                    }
-                    let rule = glyphs.horizontal.to_string().repeat(width as usize - 2);
-                    let vertical = glyphs.vertical.to_string();
-                    let top = format!("{}{rule}{}", glyphs.topleft, glyphs.topright);
-                    let bottom = format!("{}{rule}{}", glyphs.bottomleft, glyphs.bottomright);
-                    self.text(rndr, ink, bar, start, 0, &top)?;
-                    self.text(rndr, ink, bar, start, 1, &vertical)?;
-                    self.tab_label(rndr, label, bar, start + 1, 1, &text, icon)?;
-                    self.text(rndr, ink, bar, start + width - 1, 1, &vertical)?;
-                    self.text(rndr, ink, bar, start, 2, &bottom)?;
+                    self.tab_label(
+                        rndr,
+                        label,
+                        bar,
+                        start.saturating_add(border / 2),
+                        row,
+                        &text,
+                        icon,
+                    )?;
                 }
             }
         }
@@ -268,7 +271,7 @@ impl Bar {
 
     /// A clipped label has no new side at the cut. Keep its complete
     /// horizontal rules and only the original left and right edges.
-    fn edge_tab(
+    fn outline_tab(
         &self,
         render: &mut Render,
         bar: Rect,
@@ -297,9 +300,17 @@ impl Bar {
         if end != right {
             spec.sides.right = None;
         }
-        let layout = spec
-            .insets()
-            .resolve(area, Edges::default(), render.frame_mode());
+        let insets = FrameInsets {
+            force_glyphs: glyphs.custom(),
+            ..spec.insets()
+        };
+        let mut layout = insets.resolve(area, Edges::default(), render.frame_mode());
+        // The resolver keeps a body cell for a *narrow* box. Here a full
+        // tab has already been laid out and the cut may leave only its side.
+        if area.w == 1 {
+            layout.left = insets.left;
+            layout.right = insets.right;
+        }
         BoxPaint::new(&spec, layout).paint(render)
     }
 
@@ -390,7 +401,7 @@ impl Bar {
             .view()
             .outer_point(m.location)
             .filter(|point| area.contains_point(*point))?;
-        let border = self.look.columns(ctx.frame_mode());
+        let border = self.look.columns(area);
         let offset = reveal(
             self.offset,
             area.w,
@@ -1274,6 +1285,7 @@ mod tests {
             // A tab wider than the view shows its start.
             (1, 3, " tw"),
             (3, 3, " te"),
+            (2, 1, "s"),
             (2, 12, "  six   ten"),
         ] {
             harness.with_unique(|tabs: &mut Tabs, c| tabs.select(c, active))?;
@@ -1313,6 +1325,27 @@ mod tests {
     }
 
     #[test]
+    fn scrolling_can_leave_only_one_side_of_a_custom_tab() -> Result<()> {
+        let look = TabsLook::Bordered(BoxGlyphs {
+            vertical: '!',
+            ..BoxGlyphs::ROUND
+        });
+        let mut bar = TabBar::new().with_look(look);
+        bar.set_tabs(vec!["One".into(), "Two".into()], 1);
+        let mut harness = Harness::builder(bar)
+            .size(9, 3)
+            .frame_mode(FrameMode::Precise)
+            .build()?;
+        harness.render()?;
+        assert_eq!(
+            harness.tbuf().lines(),
+            ["╮ ╭─────╮", "! ! Two !", "╯ ╰─────╯"]
+        );
+        assert!(harness.buf().borders().is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn a_scrolled_bar_cuts_a_box_and_a_wide_character_at_its_start() -> Result<()> {
         let mut harness =
             Harness::builder(Tabs::new().with_look(TabsLook::Bordered(BoxGlyphs::ROUND)))
@@ -1329,6 +1362,12 @@ mod tests {
         let lines = harness.tbuf().lines();
         // The view starts at the second column of the wide character.
         assert_eq!(lines[..3], ["───╮ ╭─────╮", " x │ │ Two │", "───╯ ╰─────╯"]);
+        for mode in [FrameMode::Gutters, FrameMode::Precise] {
+            harness.canopy.set_frame_mode(mode);
+            harness.render()?;
+            assert_eq!(harness.tbuf().lines()[1], " x     Two  ");
+            assert!(!harness.buf().borders().is_empty());
+        }
         Ok(())
     }
 
@@ -1558,6 +1597,32 @@ mod tests {
     }
 
     #[test]
+    fn a_short_bar_drops_the_outline_and_keeps_labels_clickable() -> Result<()> {
+        for mode in [FrameMode::Glyphs, FrameMode::Precise, FrameMode::Gutters] {
+            let owner = Owner {
+                look: TabsLook::Bordered(BoxGlyphs::ROUND),
+                ..Owner::default()
+            };
+            let mut harness = Harness::builder(owner)
+                .register::<Owner>()
+                .size(12, 3)
+                .frame_mode(mode)
+                .build()?;
+            harness.render()?;
+            assert_eq!(harness.tbuf().lines()[0].trim_end(), " One   Two");
+            assert!(harness.buf().borders().is_empty());
+            harness.click_text("Two")?;
+            harness.canopy.set_screen_size(Size::new(12, 4))?;
+            harness.render()?;
+            assert_eq!(harness.locate("Two").unwrap().tl, Point::new(7, 1));
+            harness.click_text("ne")?;
+            let changes = harness.with_root_widget(|o: &mut Owner| mem::take(&mut o.changes));
+            assert_eq!(changes, [1, 0]);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_bordered_bar_boxes_each_label_and_a_click_in_a_box_selects_it() -> Result<()> {
         let owner = Owner {
             look: TabsLook::Bordered(BoxGlyphs::ROUND),
@@ -1680,9 +1745,7 @@ mod tests {
             {
                 harness.canopy.set_frame_mode(mode);
                 harness.render()?;
-                let row = u32::from(mode == FrameMode::Glyphs);
-                let start = 1 + row;
-                assert_eq!(harness.locate(first).unwrap().tl, Point::new(start, row));
+                assert_eq!(harness.locate(first).unwrap().tl, Point::new(2, 1));
                 harness.click_text(last)?;
                 harness.canopy.set_screen_size(Size::new(12, 5))?;
                 harness.render()?;

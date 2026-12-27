@@ -1,0 +1,494 @@
+//! Strokes that own their entire supporting cell. Unlike ordinary shared
+//! boundaries these cannot move into the neighboring cell. Two panes can
+//! explicitly share a column, including its independently filled T ends.
+
+use std::{
+    array,
+    collections::{BTreeMap, BTreeSet},
+};
+
+use itty_protocol::{BorderSet, Color, Junction, Layer, Outside, Placement, Stroke, Style};
+
+use super::{Channel, Claim, Frame, FrameFeatures, Painter, Point, Sample, Slot, TermBuf};
+
+/// One physical cell of a frame, sampled before filling any of its panes.
+#[derive(Clone, Debug, PartialEq)]
+struct Ground {
+    /// Underlying surface at this position.
+    outside: Sample,
+    /// Whether this frame is east of a shared column. None for free edges.
+    east: Option<bool>,
+    /// This pane's color just after its ground was painted.
+    inside: Option<Sample>,
+}
+
+/// Supporting cells exposed to the compositor by a widget.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Rim {
+    /// Desired inner gap in 1/256 of a column, along either axis.
+    clearance: u16,
+    /// A connected row needs junction support even on its free ends.
+    shared: bool,
+    /// Only visible perimeter cells have samples.
+    cells: BTreeMap<usize, Ground>,
+}
+
+/// Sample the leading cell of a wide character, including animated paint.
+pub(super) fn ground(buf: &TermBuf, index: usize) -> Sample {
+    let index = buf.grapheme_span(index).map_or(index, |span| span.start);
+    Sample {
+        color: buf.cells[index].style.bg.outside(),
+        motion: buf.background_motion(index).map(Box::new),
+    }
+}
+
+impl Rim {
+    /// Save every exterior strip before any part of the frame is cleared.
+    pub(super) fn sample(
+        buf: &TermBuf,
+        clearance: u16,
+        shared: bool,
+        points: impl Iterator<Item = (Point, Option<bool>)>,
+    ) -> Self {
+        let mut cells = BTreeMap::new();
+        for (at, east) in points {
+            if let Some(index) = buf.idx(at) {
+                cells.entry(index).or_insert_with(|| Ground {
+                    outside: ground(buf, index),
+                    east,
+                    inside: None,
+                });
+            }
+        }
+        Self {
+            clearance,
+            shared,
+            cells,
+        }
+    }
+
+    /// Both panes claim the same physical cell on a shared divider.
+    pub(super) fn divider(&self, index: usize) -> bool {
+        self.cells
+            .get(&index)
+            .is_some_and(|cell| cell.east.is_some())
+    }
+
+    /// Capture the ground on the first declaration, before a peer paints
+    /// over it. Later thumb and mark claims change only the ink.
+    pub(super) fn needs_ground(&self, index: usize) -> bool {
+        self.cells
+            .get(&index)
+            .is_some_and(|cell| cell.east.is_some() && cell.inside.is_none())
+    }
+
+    /// Store the background for this pane's half of the divider.
+    pub(super) fn set_ground(&mut self, index: usize, sample: Sample) {
+        if let Some(cell) = self.cells.get_mut(&index) {
+            cell.inside = Some(sample);
+        }
+    }
+}
+
+/// Whether a cell contains user-visible text, including a wide continuation.
+fn occupied(buf: &TermBuf, index: usize) -> bool {
+    let cell = &buf.cells[index];
+    !cell.is_empty() && (cell.ch != ' ' || !cell.suffix.is_empty())
+}
+
+/// Addendum A measures stroke thickness against the same column on both axes.
+fn thickness(column: u16, width: u8) -> u32 {
+    ((u32::from(column) * u32::from(width) + 128) / 256).max(1)
+}
+
+/// Device pixels available to either side of a snapped inside stroke.
+fn travel(pitch: (u16, u16), width: u8, vertical: bool) -> u32 {
+    let span = if vertical { pitch.0 } else { pitch.1 };
+    u32::from(span).saturating_sub(thickness(pitch.0, width))
+}
+
+/// Displace a band to leave the requested gap on its inner side. Clamp both
+/// gaps to at least one pixel. The clearance rounds down on exact ties,
+/// matching the reference dialog's eight pixels on a 17-pixel-wide grid.
+fn offset(pitch: (u16, u16), width: u8, vertical: bool, clearance: u16) -> Option<u16> {
+    let column = u32::from(pitch.0);
+    let travel = travel(pitch, width, vertical);
+    if travel < 2 {
+        return None;
+    }
+    let gap = ((column * u32::from(clearance) + 127) / 256).clamp(1, travel - 1);
+    Some(((256 * (travel - gap) + travel / 2) / travel).clamp(1, 255) as u16)
+}
+
+/// Standalone outlines in a single widget may require different fallbacks.
+/// All panes of the same row, however, must agree at their junctions.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Contour {
+    /// Order of the node that owns the outline.
+    order: usize,
+    /// Individual frame unless connected to the other panes in this row.
+    frame: Option<usize>,
+}
+
+/// Visible half-strokes in a single dedicated cell.
+#[derive(Default)]
+struct SupportingCell {
+    /// Which outlines must share a rendering profile.
+    contour: Contour,
+    /// Presence of a pane seam through the body of this cell.
+    shared: bool,
+    /// One winner per perimeter half, before converting shared columns.
+    halves: [Option<Claim>; 8],
+}
+
+/// One pass over the visible supporting cells, in row-major order.
+#[derive(Default)]
+pub(super) struct Rims(BTreeMap<usize, SupportingCell>);
+
+impl Rims {
+    /// A pane contributes its own half of a top or bottom rule. Keep both
+    /// vertical claims for the two pane colors, regardless of priority.
+    pub(super) fn accept(&mut self, owner: Painter, rim: &Rim, claim: Claim) {
+        let slot = claim.slot;
+        let Some(cell) = rim.cells.get(&slot.index) else {
+            return;
+        };
+        if let Some(east) = cell.east
+            && !slot.vertical()
+            && east != (slot.segment % 2 != 0)
+        {
+            return;
+        }
+        let contour = Contour {
+            order: owner.order,
+            frame: (!rim.shared).then_some(claim.frame),
+        };
+        let entry = self.0.entry(slot.index).or_default();
+        if entry.contour != contour {
+            *entry = SupportingCell {
+                contour,
+                ..SupportingCell::default()
+            };
+        }
+        entry.shared |= cell.east.is_some();
+        let incumbent = &mut entry.halves[slot.segment];
+        if incumbent
+            .as_ref()
+            .is_none_or(|old| claim.rank() >= old.rank())
+        {
+            *incumbent = Some(claim);
+        }
+    }
+
+    /// Keep connected contours on a single rendering profile. If an
+    /// undisplaced side would touch exterior text, drop the whole side
+    /// including its end cells instead of cutting a notch at every glyph.
+    pub(super) fn paint(self, buf: &mut TermBuf, frames: &[Frame], features: FrameFeatures) {
+        let pitch = features.pitch.unwrap_or((17, 37));
+        let mut base = BTreeSet::new();
+        for cell in self.0.values() {
+            if !cell.can_displace(frames, features, pitch) {
+                base.insert(cell.contour);
+            }
+        }
+        let mut omit = BTreeSet::new();
+        for cell in self.0.values().filter(|c| base.contains(&c.contour)) {
+            for claim in cell.halves.iter().flatten() {
+                if cell.shared && claim.slot.vertical() {
+                    continue;
+                }
+                if claim
+                    .slot
+                    .edge(buf.size)
+                    .1
+                    .is_some_and(|i| occupied(buf, i))
+                {
+                    omit.insert((cell.contour, claim.slot.side()));
+                }
+            }
+        }
+        for (index, cell) in self.0 {
+            let displaced = !base.contains(&cell.contour);
+            if occupied(buf, index)
+                || cell.abuts_text(buf, displaced)
+                || !displaced
+                    && cell.halves.iter().flatten().any(|claim| {
+                        let vertical = claim.slot.vertical();
+                        let space = travel(pitch, claim.stroke.width, vertical);
+                        if cell.shared && vertical {
+                            space < 2
+                        } else {
+                            space == 0 || omit.contains(&(cell.contour, claim.slot.side()))
+                        }
+                    })
+            {
+                continue;
+            }
+            let mut paint = Paint {
+                buf,
+                frames,
+                features,
+                index,
+                pitch,
+                displaced,
+            };
+            let set = paint.compose(&cell);
+            paint.buf.borders.insert(index, set);
+        }
+    }
+}
+
+impl SupportingCell {
+    /// An open end runs all the way to the next cell even when the line is
+    /// inset. An elbow stops it short, except across the bar of a shared T.
+    fn abuts_text(&self, buf: &TermBuf, displaced: bool) -> bool {
+        self.halves.iter().flatten().any(|claim| {
+            let end = [3, 1, 0, 2][claim.slot.segment % 4];
+            if displaced && !(self.shared && end % 2 == 1) && self.halves[end * 2].is_some() {
+                return false;
+            }
+            let edge = Slot {
+                index: claim.slot.index,
+                segment: end * 2,
+            };
+            edge.edge(buf.size).1.is_some_and(|i| occupied(buf, i))
+        })
+    }
+
+    /// Select the winning vertical half on a shared pane divider.
+    fn divider(&self, half: usize) -> Option<&Claim> {
+        [
+            self.halves[2 + half].as_ref(),
+            self.halves[6 + half].as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .max_by_key(|claim| claim.rank())
+    }
+
+    /// Select a complete contour when all of its strokes can be displaced.
+    fn can_displace(&self, frames: &[Frame], features: FrameFeatures, pitch: (u16, u16)) -> bool {
+        if !(features.offset
+            && features.style
+            && features.round
+            && features.radius
+            && features.outside)
+        {
+            return false;
+        }
+        // One supporting cell cannot have two T ends or two inside gaps
+        // wider than the space left between opposite strokes.
+        if (self.halves[0].is_some() && self.halves[4].is_some())
+            || (!self.shared && self.halves[2].is_some() && self.halves[6].is_some())
+        {
+            return false;
+        }
+        let junction = self.shared && self.divider(0).is_some();
+        let mut ink = None;
+        let mut horizontal = None;
+        for claim in self.halves.iter().flatten() {
+            let Some(rim) = &frames[claim.frame].rim else {
+                return false;
+            };
+            let vertical = claim.slot.vertical();
+            let stroke = claim.stroke;
+            if (rim.shared && !features.junction)
+                || stroke.style != Style::Solid
+                || travel(pitch, stroke.width, vertical) < 2
+            {
+                return false;
+            }
+            let color = (stroke.width, stroke.color, &claim.motion);
+            if !junction && ink.replace(color).is_some_and(|old| old != color) {
+                return false;
+            }
+            // A T and its neighbors each have their own wire width. They
+            // must agree on the actual snapped band at the current pitch.
+            let band = (thickness(pitch.0, stroke.width), rim.clearance);
+            if junction
+                && !vertical
+                && (travel(pitch, stroke.width, true) < 2
+                    || horizontal.replace(band).is_some_and(|old| old != band))
+            {
+                return false;
+            }
+        }
+        let (sides, _) = self.halves.as_chunks::<2>();
+        sides.iter().all(|[a, b]| a.is_some() == b.is_some())
+    }
+}
+
+/// One cell's geometry and the motion sink shared by all of its samples.
+struct Paint<'a> {
+    /// Final border sets and component motions.
+    buf: &'a mut TermBuf,
+    /// Outline provenance, including both sides of a divider.
+    frames: &'a [Frame],
+    /// Negotiated host support.
+    features: FrameFeatures,
+    /// Target physical index.
+    index: usize,
+    /// Cell width and height in device pixels.
+    pitch: (u16, u16),
+    /// All cells of the connected frame support the extensions.
+    displaced: bool,
+}
+
+impl Paint<'_> {
+    /// Resolve one component at rest, retaining its animated color channel.
+    fn fill(&mut self, channel: Channel, sample: &Sample) -> Outside {
+        if !self.features.color {
+            return Outside::Default;
+        }
+        if let Some(motion) = &sample.motion {
+            self.buf
+                .border_motion
+                .insert((self.index, channel), motion.clone());
+        }
+        sample.color
+    }
+
+    /// Preserve arbitration before reducing colors or patterns for the host.
+    fn stroke(&mut self, channel: Channel, claim: &Claim, above: bool) -> Stroke {
+        let mut stroke = claim.stroke;
+        stroke.placement = Placement::Inside;
+        if above {
+            stroke.layer = Layer::Above;
+        }
+        if !self.features.style {
+            stroke.style = Style::Solid;
+        }
+        if !self.features.priority {
+            stroke.priority = 0;
+        }
+        if !self.features.color {
+            stroke.color = Color::Foreground;
+        } else if let Some(motion) = &claim.motion {
+            self.buf
+                .border_motion
+                .insert((self.index, channel), motion.clone());
+        }
+        stroke
+    }
+
+    /// Build a junction or the reserved perimeter, including base fallback.
+    fn compose(&mut self, cell: &SupportingCell) -> BorderSet {
+        let mut set = BorderSet::default();
+        let above = cell.halves.iter().flatten().any(|claim| claim.gutter);
+        if cell.shared
+            && self.displaced
+            && let Some(stem) = cell.divider(0)
+        {
+            set.junction = Some(self.junction(cell, stem, above));
+            return set;
+        }
+        for claim in cell.halves.iter().flatten() {
+            let segment = claim.slot.segment;
+            let vertical = claim.slot.vertical();
+            if cell.shared && vertical {
+                continue;
+            }
+            let mut stroke = self.stroke(Channel::Ink(segment), claim, above);
+            if self.displaced
+                && let Some(rim) = &self.frames[claim.frame].rim
+            {
+                stroke.offset =
+                    offset(self.pitch, stroke.width, vertical, rim.clearance).unwrap_or_default();
+            }
+            set.segments[segment] = Some(stroke);
+        }
+        if cell.shared {
+            for i in 0..2 {
+                if let Some(claim) = cell.divider(i) {
+                    set.segments[10 + i] = Some(self.stroke(Channel::Ink(10 + i), claim, above));
+                }
+            }
+        }
+        self.corners(cell, &mut set);
+        set
+    }
+
+    /// Only a free, continuous elbow can carry its original rounding.
+    fn corners(&mut self, cell: &SupportingCell, set: &mut BorderSet) {
+        let Some(first) = cell.halves.iter().flatten().next() else {
+            return;
+        };
+        let frames = self.frames;
+        let frame = &frames[first.frame];
+        if !cell.shared && self.features.round && self.features.outside {
+            for (i, (horizontal, vertical)) in
+                [(0, 6), (1, 2), (5, 3), (4, 7)].into_iter().enumerate()
+            {
+                if let Some(corner) = &frame.corners[i]
+                    && corner.index == self.index
+                    && set.segments[horizontal].is_some()
+                    && set.segments[vertical].is_some()
+                {
+                    set.joints |= 1 << i;
+                    if self.features.radius {
+                        set.radius = Some(set.radius.unwrap_or(corner.radius).min(corner.radius));
+                    }
+                }
+            }
+        }
+        if (self.displaced || set.joints != 0)
+            && let Some(ground) = frame
+                .rim
+                .as_ref()
+                .and_then(|rim| rim.cells.get(&self.index))
+        {
+            set.outside = Some(self.fill(Channel::Outside, &ground.outside));
+        }
+    }
+
+    /// The top or bottom bar has two arms. A vertical divider has one
+    /// connected exterior region and a distinct fill for each adjacent pane.
+    fn junction(&mut self, cell: &SupportingCell, stem: &Claim, above: bool) -> Junction {
+        let frames = self.frames;
+        let mut panes = [None; 2];
+        let mut outside = None;
+        for claim in cell.halves.iter().flatten() {
+            if let Some(rim) = &frames[claim.frame].rim
+                && let Some(sample) = rim.cells.get(&self.index)
+                && let Some(east) = sample.east
+            {
+                panes[usize::from(east)] = sample.inside.as_ref();
+                outside = Some(&sample.outside);
+            }
+        }
+        let [west, east] = panes;
+        let bar = cell
+            .halves
+            .iter()
+            .flatten()
+            .filter(|claim| !claim.slot.vertical())
+            .max_by_key(|claim| claim.rank());
+        let winner = bar.filter(|bar| bar.rank() > stem.rank()).unwrap_or(stem);
+        let stroke = self.stroke(Channel::Junction, winner, above);
+        // A thumb can make the stem thicker, but the T must remain flush
+        // with the horizontal bands that meet it on both sides.
+        let width = bar.map_or(stroke.width, |bar| bar.stroke.width);
+        let (arms, y, regions) = if let Some(bar) = bar
+            && let Some(rim) = &frames[bar.frame].rim
+        {
+            let y = offset(self.pitch, width, false, rim.clearance).unwrap_or(128);
+            if bar.slot.segment < 2 {
+                (2816, y, [outside, outside, east, west])
+            } else {
+                (1792, 256 - y, [west, east, outside, outside])
+            }
+        } else {
+            (3072, 128, [west, east, east, west])
+        };
+        Junction {
+            arms,
+            x: 128,
+            y,
+            width,
+            layer: stroke.layer,
+            color: stroke.color,
+            radius: 0,
+            fills: array::from_fn(|i| regions[i].map(|sample| self.fill(Channel::Fill(i), sample))),
+        }
+    }
+}

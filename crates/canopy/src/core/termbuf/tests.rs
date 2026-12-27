@@ -1344,6 +1344,7 @@ fn decorate(buf: &mut TermBuf) {
         layer: itty_protocol::Layer::Above,
         priority: 0,
         style: itty_protocol::Style::Solid,
+        offset: 0,
     };
     for y in 0..buf.size.h {
         for x in 0..buf.size.w {
@@ -1437,10 +1438,159 @@ fn border_only_changes_form_strips_and_idle_sends_nothing() -> Result<()> {
 }
 
 #[test]
+fn displaced_border_strips_preserve_square_exterior_and_legacy_captures() -> Result<()> {
+    use itty_protocol::{Change, Outside};
+
+    let bare = buf_from_rows(&["abcdef"]);
+    let mut frame = bare.clone();
+    decorate(&mut frame);
+    let exterior = Some(Outside::Rgb(16, 24, 32));
+    for set in frame.borders.values_mut() {
+        set.segments[2..].fill(None);
+        for stroke in set.segments.iter_mut().flatten() {
+            stroke.offset = 197;
+        }
+        set.outside = exterior;
+    }
+    let mut grid = BorderReceiver::new(&bare);
+    frame.emit_diff(&bare, &mut grid)?;
+    grid.verify(&frame)?;
+    assert!(grid.text_runs.is_empty());
+    assert_eq!(grid.commands.len(), 2);
+    assert_eq!(
+        grid.commands[1],
+        (
+            Point::ZERO,
+            Change::Joints {
+                mask: 15,
+                round: false,
+                radius: None,
+                outside: exterior
+            },
+            1,
+            6
+        )
+    );
+    let capture = frame.capture();
+    assert_eq!(capture.borders.len(), 1);
+    let mut json = serde_json::to_value(&capture).unwrap();
+    let run = &mut json["borders"][0];
+    assert_eq!(run["stroke"]["offset"], 197);
+    assert!(run.get("junction").is_none());
+    run["stroke"].as_object_mut().unwrap().remove("offset");
+    let legacy: ScreenCapture = serde_json::from_value(json).unwrap();
+    assert_eq!(legacy.borders[0].stroke.offset, 0);
+    assert_eq!(legacy.borders[0].outside, exterior);
+    Ok(())
+}
+
+/// A divider between unfilled and explicitly filled regions.
+fn divider() -> itty_protocol::BorderSet {
+    use itty_protocol::{BorderSet, Color, Junction, Layer, Outside};
+
+    let east = Some(Outside::Rgb(32, 42, 52));
+    BorderSet {
+        junction: Some(Junction {
+            arms: 3072,
+            x: 128,
+            y: 128,
+            width: 30,
+            color: Color::Palette(3),
+            layer: Layer::Below,
+            radius: 0,
+            fills: [None, east, east, None],
+        }),
+        ..BorderSet::default()
+    }
+}
+
+#[test]
+fn junction_strips_replace_rounded_edges_and_clear_atomically() -> Result<()> {
+    use itty_protocol::{Change, Outside};
+
+    let bare = buf_from_rows(&["  "; 6]);
+    let mut ordinary = bare.clone();
+    decorate(&mut ordinary);
+    ordinary.borders.retain(|index, _| index % 2 == 0);
+    let corner = ordinary.borders.get_mut(&0).unwrap();
+    corner.joints = 1;
+    corner.radius = Some(128);
+    corner.outside = Some(Outside::Palette(4));
+
+    let mut grid = BorderReceiver::new(&bare);
+    ordinary.emit(&mut grid)?;
+    grid.clear_log();
+    let mut joined = ordinary.clone();
+    for set in joined.borders.values_mut() {
+        *set = divider();
+    }
+    joined.emit_diff(&ordinary, &mut grid)?;
+    grid.verify(&joined)?;
+    let node = divider().junction.unwrap();
+    assert_eq!(grid.commands, [(Point::ZERO, Change::Junction(node), 6, 1)]);
+    grid.clear_log();
+    joined.emit_diff(&joined, &mut grid)?;
+    assert!(grid.commands.is_empty());
+
+    let capture = joined.capture();
+    let json = serde_json::to_value(&capture).unwrap();
+    let point = &json["borders"][0]["junction"];
+    assert!(point.get("nw").is_none());
+    assert_eq!(point["se"]["Rgb"], serde_json::json!([32, 42, 52]));
+    let decoded = serde_json::from_value::<ScreenCapture>(json).unwrap();
+    assert_eq!(decoded, capture);
+    assert_eq!(decoded.borders.len(), 1);
+    let run = decoded.borders[0];
+    assert_eq!(
+        (run.vertical, run.len, run.junction()),
+        (true, 6, Some(node))
+    );
+
+    let mut moved = joined.clone();
+    moved
+        .borders
+        .get_mut(&4)
+        .unwrap()
+        .junction
+        .as_mut()
+        .unwrap()
+        .x = 129;
+    moved.emit_diff(&joined, &mut grid)?;
+    grid.verify(&moved)?;
+    assert_eq!(grid.commands.len(), 1);
+    assert_eq!(grid.commands[0].0, Point::new(0, 2));
+    assert!(grid.text_runs.is_empty());
+    ordinary.emit_diff(&moved, &mut grid)?;
+    grid.verify(&ordinary)?;
+    joined.emit_diff(&ordinary, &mut grid)?;
+    grid.verify(&joined)?;
+    assert!(grid.text_runs.is_empty());
+    grid.clear_log();
+    bare.emit_diff(&joined, &mut grid)?;
+    grid.verify(&bare)?;
+    assert_eq!(
+        grid.commands,
+        [(
+            Point::ZERO,
+            Change::Segments {
+                mask: 4095,
+                stroke: None
+            },
+            6,
+            1
+        )]
+    );
+    assert!(grid.text_runs.is_empty());
+    Ok(())
+}
+
+#[test]
 fn border_joint_reset_reprints_the_owning_wide_grapheme() -> Result<()> {
     let mut new = buf_from_rows(&["ab"]);
     new.text(&def_style(), Line::new(0, 0, 2), "界")?;
     decorate(&mut new);
+    // Resetting the tail also erases the unchanged node on the lead cell.
+    new.borders.insert(0, divider());
     let mut old = new.clone();
     let corner = old.borders.get_mut(&1).unwrap();
     corner.joints = 2;
@@ -1452,6 +1602,10 @@ fn border_joint_reset_reprints_the_owning_wide_grapheme() -> Result<()> {
     new.emit_diff(&old, &mut grid)?;
     grid.verify(&new)?;
     assert_eq!(grid.text_runs, ["界"]);
+    assert_eq!(
+        grid.commands[0].1,
+        itty_protocol::Change::Junction(divider().junction.unwrap())
+    );
     let capture = old.capture();
     assert_eq!(capture.borders[1].joints, 2);
     let json = serde_json::to_value(&capture).unwrap();
@@ -1474,6 +1628,9 @@ fn border_scroll_moves_predictions_and_bounds_repairs() -> Result<()> {
             )?;
         }
         decorate(&mut frame);
+        for row in 0..60 {
+            frame.borders.insert(row * 200 + 100, divider());
+        }
         Ok(frame)
     };
     let mut old = view(0)?;
@@ -1485,6 +1642,12 @@ fn border_scroll_moves_predictions_and_bounds_repairs() -> Result<()> {
         new.emit_diff(&old, &mut grid)?;
         grid.verify(&new)?;
         assert!(grid.commands.len() <= 10);
+        let mut repairs = grid.commands.iter().filter_map(|(at, change, rows, cols)| {
+            matches!(change, itty_protocol::Change::Junction(_)).then_some((*at, *rows, *cols))
+        });
+        let exposed = if offset == 1 { 59 } else { 0 };
+        assert_eq!(repairs.next(), Some((Point::new(100, exposed), 1, 1)));
+        assert_eq!(repairs.next(), None);
         assert_eq!(grid.text_runs.len(), 1);
         old = new;
     }

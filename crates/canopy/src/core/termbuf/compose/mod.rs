@@ -21,6 +21,9 @@ use crate::{
     style::MotionClocks,
 };
 
+/// Displaced strokes in dedicated cells and shared pane junctions.
+mod reserved;
+
 /// One animated component of a cell's border set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Channel {
@@ -28,6 +31,10 @@ pub(super) enum Channel {
     Ink(usize),
     /// Original background behind the cutout.
     Outside,
+    /// All arms of one movable junction.
+    Junction,
+    /// One quadrant of a junction background in clockwise wire order.
+    Fill(usize),
 }
 
 impl Channel {
@@ -41,6 +48,16 @@ impl Channel {
                 }
             }
             Self::Outside => set.outside = Some(style.bg.outside()),
+            Self::Junction => {
+                if let Some(point) = &mut set.junction {
+                    point.color = style.fg.border_color();
+                }
+            }
+            Self::Fill(quadrant) => {
+                if let Some(point) = &mut set.junction {
+                    point.fills[quadrant] = Some(style.bg.outside());
+                }
+            }
         }
     }
 }
@@ -86,6 +103,28 @@ struct Frame {
     owner: Painter,
     /// Clockwise from top left.
     corners: [Option<Corner>; 4],
+    /// Additional samples for an outline with dedicated supporting cells.
+    rim: Option<reserved::Rim>,
+}
+
+/// The physical place where two claims for a monochrome track meet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Mask {
+    /// Ordinary claims touch on the boundary between neighboring cells.
+    Edge(Half),
+    /// Both panes use the same physical column for their common divider.
+    Divider(usize, bool),
+}
+
+impl Frame {
+    /// The east and west names of a shared divider refer to one stroke.
+    fn mask(&self, slot: Slot, half: Half) -> Mask {
+        if half.vertical && self.rim.as_ref().is_some_and(|rim| rim.divider(slot.index)) {
+            Mask::Divider(slot.index, half.second)
+        } else {
+            Mask::Edge(half)
+        }
+    }
 }
 
 /// One candidate supporting cell and its protocol segment number.
@@ -98,12 +137,22 @@ struct Slot {
 }
 
 impl Slot {
+    /// Physical side in clockwise order, starting at the top.
+    fn side(self) -> usize {
+        self.segment / 2
+    }
+
+    /// The right and left sides support vertical strokes.
+    fn vertical(self) -> bool {
+        self.side() % 2 == 1
+    }
+
     /// Physical boundary and index of the opposite supporting cell if any.
     fn edge(self, size: Size) -> (Half, Option<usize>) {
         let width = size.w as usize;
         let x = (self.index % width) as u32;
         let y = (self.index / width) as u32;
-        let side = self.segment / 2;
+        let side = self.side();
         let opposite = match side {
             0 => self.index.checked_sub(width),
             1 => (x + 1 < size.w).then_some(self.index + 1),
@@ -112,7 +161,7 @@ impl Slot {
         };
         (
             Half {
-                vertical: side % 2 == 1,
+                vertical: self.vertical(),
                 x: x + u32::from(side == 1),
                 y: y + u32::from(side == 2),
                 second: self.segment % 2 == 1,
@@ -123,7 +172,7 @@ impl Slot {
 
     /// The lower or right cell supports the top or left edge.
     fn preferred(self) -> bool {
-        matches!(self.segment / 2, 0 | 3)
+        matches!(self.side(), 0 | 3)
     }
 }
 
@@ -255,7 +304,7 @@ pub(super) struct Scene {
     /// Latest actual writes at cells watched by pending claims.
     writers: BTreeMap<usize, Painter>,
     /// Explicit gaps in monochrome track markings, by surface.
-    masks: BTreeSet<(usize, Half)>,
+    masks: BTreeSet<(usize, Mask)>,
 }
 
 impl Scene {
@@ -277,8 +326,13 @@ impl Scene {
         claim: &Claim,
         ancestor: &impl Fn(NodeId, NodeId) -> bool,
     ) -> bool {
-        let owner = self.frames[claim.frame].owner;
-        if self.masks.contains(&(owner.surface, half)) {
+        let frame = &self.frames[claim.frame];
+        let owner = frame.owner;
+        if !self.masks.is_empty()
+            && self
+                .masks
+                .contains(&(owner.surface, frame.mask(claim.slot, half)))
+        {
             return false;
         }
         if let Some(writer) = self.writers.get(&claim.slot.index)
@@ -301,13 +355,22 @@ impl Scene {
 
     /// Resolve competing declarations. A later independent surface owns a
     /// coincident edge without inheriting the lower surface's connectivity.
-    fn winners(&mut self, ancestor: impl Fn(NodeId, NodeId) -> bool) -> Vec<Winner> {
+    fn winners(
+        &mut self,
+        ancestor: impl Fn(NodeId, NodeId) -> bool,
+    ) -> (Vec<Winner>, reserved::Rims) {
         let mut winners = BTreeMap::new();
+        let mut rims = reserved::Rims::default();
         for (half, claim) in mem::take(&mut self.claims) {
             if !self.visible(half, &claim, &ancestor) {
                 continue;
             }
-            let surface = self.frames[claim.frame].owner.surface;
+            let frame = &self.frames[claim.frame];
+            if let Some(rim) = &frame.rim {
+                rims.accept(frame.owner, rim, claim);
+                continue;
+            }
+            let surface = frame.owner.surface;
             match winners.entry(half) {
                 Entry::Vacant(entry) => {
                     entry.insert(Winner::new(half, surface, claim));
@@ -322,7 +385,7 @@ impl Scene {
                 }
             }
         }
-        winners.into_values().collect()
+        (winners.into_values().collect(), rims)
     }
 }
 
@@ -484,8 +547,23 @@ impl TermBuf {
         self.scene.frames.push(Frame {
             owner: self.scene.painter,
             corners,
+            rim: None,
         });
         slot
+    }
+
+    /// Record the exposed background along each displaced side.
+    pub(crate) fn reserve_frame(
+        &mut self,
+        frame: usize,
+        clearance: u16,
+        shared: bool,
+        points: impl Iterator<Item = (Point, Option<bool>)>,
+    ) {
+        let rim = reserved::Rim::sample(self, clearance, shared, points);
+        if let Some(frame) = self.scene.frames.get_mut(frame) {
+            frame.rim = Some(rim);
+        }
     }
 
     /// Suppress the same physical half regardless of which side would win.
@@ -493,8 +571,11 @@ impl TermBuf {
         let (Some(frame), Some(index)) = (self.scene.frames.get(frame), self.idx(at)) else {
             return;
         };
-        let (half, _) = Slot { index, segment }.edge(self.size);
-        self.scene.masks.insert((frame.owner.surface, half));
+        let slot = Slot { index, segment };
+        let (half, _) = slot.edge(self.size);
+        self.scene
+            .masks
+            .insert((frame.owner.surface, frame.mask(slot, half)));
     }
 
     /// Store a clipped claim and watch for subsequent opaque writes on
@@ -511,11 +592,22 @@ impl TermBuf {
         let Some(index) = self.idx(at) else {
             return;
         };
-        if frame >= self.scene.frames.len() {
+        let Some(outline) = self.scene.frames.get(frame) else {
             return;
-        }
+        };
         let slot = Slot { index, segment };
-        let (half, opposite) = slot.edge(self.size);
+        let (half, mut opposite) = slot.edge(self.size);
+        if let Some(rim) = &outline.rim {
+            // This stroke is wholly within its own cell. An overlay on
+            // the far side cannot cover it.
+            opposite = None;
+            if rim.needs_ground(index) {
+                let sample = reserved::ground(self, index);
+                if let Some(rim) = &mut self.scene.frames[frame].rim {
+                    rim.set_ground(index, sample);
+                }
+            }
+        }
         self.scene.writers.entry(index).or_default();
         if let Some(neighbor) = opposite {
             self.scene.writers.entry(neighbor).or_default();
@@ -544,7 +636,7 @@ impl TermBuf {
         if scene.claims.is_empty() {
             return;
         }
-        let mut arms = scene.winners(ancestor);
+        let (mut arms, rims) = scene.winners(ancestor);
         let incidence = place(&mut arms);
         // Resolve priorities before dropping unsupported attributes. The
         // resulting capture, motion schedule and diff all describe the same
@@ -613,5 +705,9 @@ impl TermBuf {
                 }
             }
         }
+        rims.paint(self, &scene.frames, features);
     }
 }
+
+#[cfg(test)]
+mod tests;

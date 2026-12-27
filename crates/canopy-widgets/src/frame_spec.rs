@@ -217,8 +217,14 @@ pub struct FrameSpec {
     pub sides: Sides,
     /// Elbow shapes.
     pub corners: Corners,
-    /// Deliberate space inside the frame, in cells.
+    /// Extra space between the frame and the body, in whole cells.
     pub padding: Edges,
+    /// Requested space from the body side of each rule cell to the ink,
+    /// in 256ths of a cell width on both axes. The default is 128. The
+    /// renderer clamps this to leave at least one pixel on both sides
+    /// of the ink where supported. Zero asks for the smallest safe gap.
+    /// Shared dividers stay centered. Glyphs use their font's geometry.
+    pub clearance: u16,
     /// Style path for the ground throughout the box.
     pub fill: Option<String>,
     /// Reserved top row.
@@ -227,7 +233,7 @@ pub struct FrameSpec {
     pub footer: Option<Band>,
     /// Track on the right.
     pub vertical: Track,
-    /// Track on the bottom, above any footer.
+    /// Track on the bottom, separate from any footer.
     pub horizontal: Track,
     /// Glyphs for terminals without borders.
     pub fallback: BoxGlyphs,
@@ -253,6 +259,7 @@ impl FrameSpec {
             },
             corners: Corners::default(),
             padding: Edges::default(),
+            clearance: 128,
             fill: None,
             header: None,
             footer: None,
@@ -380,7 +387,10 @@ impl FrameSpec {
     /// Check that focus can change the ink without moving a child.
     pub(crate) fn validate_focus(&self, focused: &Self) -> Result<(), FrameError> {
         focused.validate()?;
-        if self.insets() != focused.insets() || self.padding != focused.padding {
+        if self.insets() != focused.insets()
+            || self.padding != focused.padding
+            || self.clearance != focused.clearance
+        {
             return Err(FrameError::Geometry);
         }
         if self.header != focused.header || self.footer != focused.footer {
@@ -439,6 +449,17 @@ mod tests {
         assert_eq!(Radius::new(256).unwrap().get(), 256);
         assert_eq!(Priority::new(16), Err(FrameError::Priority(16)));
         assert_eq!(Priority::new(0).unwrap().get(), 0);
+    }
+
+    #[test]
+    fn clearance_is_independent_of_cell_padding_and_stable_on_focus() {
+        let frame = FrameSpec::framed();
+        let mut focused = FrameSpec::focused();
+        assert_eq!(frame.clearance, 128);
+        assert_eq!(frame.padding, Edges::default());
+        focused.clearance = 96;
+        assert_eq!(frame.insets(), focused.insets());
+        assert_eq!(frame.validate_focus(&focused), Err(FrameError::Geometry));
     }
 
     #[test]

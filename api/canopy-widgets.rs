@@ -627,11 +627,8 @@ impl Widget for Button {}
 
 /// How a button draws.
 ///
-/// A terminal cell has one ground, and a box drawing line runs through the
-/// middle of its cell, so a border cannot enclose a fill of another color
-/// without a ring of the ground showing inside it. The filled looks draw
-/// their edges with block elements instead, which meet the edges of the
-/// cells exactly.
+/// The filled looks use block elements for their edges. An outlined button
+/// reserves the same cells for its frame in every terminal mode.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ButtonLook {
     /// The label on a filled row, one row tall.
@@ -643,14 +640,13 @@ pub enum ButtonLook {
     /// A fill three rows tall, lit along its top edge and shaded along its
     /// bottom edge, as Textual draws its buttons.
     Bevel,
-    /// The label between two spaces, surrounded by a one-cell glyph box
-    /// or cell-edge strokes.
+    /// The label between two spaces, surrounded by a one-cell frame.
     Bordered(BoxGlyphs),
 }
 
 impl ButtonLook {
     /// Return the rows that a button of this look takes.
-    pub fn rows(self, mode: FrameMode) -> u32;
+    pub fn rows(self, _mode: FrameMode) -> u32;
 }
 
 /// Canvas width behavior for text widgets.
@@ -894,8 +890,8 @@ impl !Sync for ColumnChart {}
 /// paints the same ground inside it.
 ///
 /// A framed row can also [label](Columns::set_label) a pane: a short text at
-/// the right end of the rule above it, such as a mark that the pane holds
-/// unsaved changes. A [title](Columns::set_title) takes the rule's left end,
+/// the right end of its header, such as a mark that the pane holds
+/// unsaved changes. A [title](Columns::set_title) takes the header's left end,
 /// and shortens to the room that the label leaves.
 ///
 /// `Columns` owns the scrollbars of its panes, so an enclosing frame draws none
@@ -958,12 +954,12 @@ impl Columns {
     /// ancestor, the frame marks the first displayed pane of `panes`.
     pub fn set_home(&mut self, panes: Vec<NodeId>);
 
-    /// Label `pane` with `text` in `style`, at the right end of the frame's
-    /// rule above it, or take its label away with an empty `text`.
+    /// Label `pane` with `text` in `style`, at the right end of its header,
+    /// or take its label away with an empty `text`.
     ///
-    /// The label draws with a space on each side, and a cell of the rule
-    /// between it and the corner. A label too wide for the rule, and the
-    /// label of a row without a frame, do not draw.
+    /// Glyph frames leave a space on each side and one rule cell before
+    /// the corner. Hide the label when it would overflow or the row has
+    /// no frame.
     pub fn set_label(
         &mut self,
         pane: impl Into<NodeId>,
@@ -980,15 +976,13 @@ impl Columns {
         fallback: impl Into<String>,
     );
 
-    /// Title `pane` with `text` in `style`, at the left end of the frame's
-    /// rule above it, or take its title away with an empty `text`.
+    /// Title `pane` with `text` in `style`, at the left end of its header,
+    /// or take its title away with an empty `text`.
     ///
-    /// The title draws with a space on each side, after a cell of the rule.
-    /// It takes the room up to a cell of the rule before the pane's label,
-    /// or before the corner, and `truncate` cuts it to that room: a path
-    /// keeps its tail with [`Truncate::Start`]. A title without room for a
-    /// character beside the truncation marker does not draw, nor does one in
-    /// a row without a frame.
+    /// The title takes the space left by the label with one cell between
+    /// them. Use [`Truncate::Start`] to preserve a path's tail. Glyph
+    /// frames keep one cell of rule and one space on each side. Unframed
+    /// panes hide their titles.
     pub fn set_title(
         &mut self,
         pane: impl Into<NodeId>,
@@ -1004,9 +998,8 @@ impl Columns {
     /// Build columns that box each pane in `light` and the pane with focus
     /// in `focused`.
     ///
-    /// Panes share their dividers. With cell-edge support, only captions
-    /// and cell mouse targets occupy cells. Without it, the boxes share
-    /// one glyph column and each junction keeps all three arms.
+    /// Adjacent panes share one column for their divider, including its
+    /// track. Captions use their own row or interrupt the top glyph rule.
     #[must_use]
     pub fn with_frame(self, light: BoxGlyphs, focused: BoxGlyphs) -> Self;
 
@@ -2176,8 +2169,14 @@ pub struct FrameSpec {
     pub sides: Sides,
     /// Elbow shapes.
     pub corners: Corners,
-    /// Deliberate space inside the frame, in cells.
+    /// Extra space between the frame and the body, in whole cells.
     pub padding: Edges,
+    /// Requested space from the body side of each rule cell to the ink,
+    /// in 256ths of a cell width on both axes. The default is 128. The
+    /// renderer clamps this to leave at least one pixel on both sides
+    /// of the ink where supported. Zero asks for the smallest safe gap.
+    /// Shared dividers stay centered. Glyphs use their font's geometry.
+    pub clearance: u16,
     /// Style path for the ground throughout the box.
     pub fill: Option<String>,
     /// Reserved top row.
@@ -2186,7 +2185,7 @@ pub struct FrameSpec {
     pub footer: Option<Band>,
     /// Track on the right.
     pub vertical: Track,
-    /// Track on the bottom, above any footer.
+    /// Track on the bottom, separate from any footer.
     pub horizontal: Track,
     /// Glyphs for terminals without borders.
     pub fallback: BoxGlyphs,
@@ -5427,14 +5426,13 @@ pub enum TabsLook {
     /// Each label on a filled run of cells, in a bar one row tall.
     #[default]
     Solid,
-    /// Each label in an outline. The bar occupies one row on cell edges
-    /// and three with border glyphs.
+    /// Each label in an outline, with a row above and below it.
     Bordered(BoxGlyphs),
 }
 
 impl TabsLook {
     /// Return the rows that the bar takes.
-    pub fn rows(self, mode: FrameMode) -> u32;
+    pub fn rows(self, _mode: FrameMode) -> u32;
 }
 
 /// Terminal widget backed by `itty`.

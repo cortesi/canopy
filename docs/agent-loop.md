@@ -217,8 +217,8 @@ Headless runs use precise cell borders by default. Set `--frame-mode` on
 | Mode | Outline | Scrollbar target |
 | --- | --- | --- |
 | `glyphs` | Text cells | A cell on the rule |
-| `gutters` | Cell edges | A reserved cell |
-| `precise` | Cell edges | The edge itself |
+| `gutters` | Graphical strokes | A reserved cell, with cell input |
+| `precise` | Graphical strokes | A reserved cell, with pixel input |
 
 ```sh
 cargo run -p canopyctl -- eval --frame-mode precise \

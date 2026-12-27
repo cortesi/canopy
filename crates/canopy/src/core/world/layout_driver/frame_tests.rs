@@ -66,8 +66,7 @@ fn measured_dialog_restores_slots_and_overridden_padding_after_resize() -> Resul
                     frame.outer.size(),
                     match mode {
                         FrameMode::Glyphs => Size::new(32, 10),
-                        FrameMode::Gutters => Size::new(31, 10),
-                        FrameMode::Precise => Size::new(30, 9),
+                        FrameMode::Gutters | FrameMode::Precise => Size::new(32, 11),
                     }
                 );
             }
@@ -158,16 +157,10 @@ fn flex_panes_share_a_slot_only_when_visible_and_adjacent() -> Result<()> {
             }
             assert_eq!(boxes.len(), 3.min(size.w as usize));
             if size.w == 60 {
-                let cost = match mode {
-                    FrameMode::Glyphs => 4,
-                    FrameMode::Gutters => 3,
-                    FrameMode::Precise => 0,
-                };
-                assert_eq!(width, 60 - cost);
-                assert_eq!(
-                    boxes[0].right(),
-                    boxes[1].tl.x + u32::from(mode == FrameMode::Glyphs)
-                );
+                assert_eq!(width, 60 - 4);
+                for pair in boxes.windows(2) {
+                    assert_eq!(pair[0].right(), pair[1].tl.x + 1);
+                }
             } else {
                 assert_eq!(width, size.w);
             }
@@ -194,11 +187,8 @@ fn framed_natural_width_and_wrapping_use_the_same_reservations() -> Result<()> {
     let b = fixed_leaf(&mut core, 6, 1)?;
     core.set_children(row, vec![a, b])?;
     attach_root_child(&mut core, row)?;
-    for (mode, width) in [
-        (FrameMode::Glyphs, 12),
-        (FrameMode::Gutters, 11),
-        (FrameMode::Precise, 9),
-    ] {
+    for mode in MODES {
+        let width = 3 + 6 + 3;
         core.frame_mode = mode;
         core.update_layout(Size::new(20, 5))?;
         let rect = core.nodes[row].rect;

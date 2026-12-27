@@ -121,6 +121,7 @@ impl TermCommand {
             FrameMode::Glyphs => HostCapabilities::default(),
             FrameMode::Gutters | FrameMode::Precise => HostCapabilities {
                 cell_borders: true,
+                base_cell_borders: false,
                 pixel_mouse: mode == FrameMode::Precise,
                 cell_pixels: (9, 18),
             },

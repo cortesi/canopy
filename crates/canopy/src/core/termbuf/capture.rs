@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
-use itty_protocol::{BorderSet, Outside, Stroke};
+use itty_protocol::{BorderSet, Junction, Outside, Placement, Stroke, Style};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
@@ -40,6 +40,7 @@ pub struct ScreenCapture {
 /// A horizontal or vertical strip of identical cell-border attributes.
 /// Masks use version-one segment order. Multiple runs may contribute
 /// different strokes to the same cell and repeat its joint attributes.
+/// A junction occupies the cell by itself and uses the mask for its arms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BorderRun {
     /// Zero-based column of the first cell.
@@ -52,16 +53,62 @@ pub struct BorderRun {
     pub len: u32,
     /// Segments drawn with this stroke in each cell.
     pub mask: u16,
-    /// Resolved color, line style, alignment, layer, width and priority.
+    /// Resolved stroke, including displacement for inside edges.
     #[schemars(with = "schema::Stroke")]
     pub stroke: Stroke,
     /// Rounded joint bits for the cell.
     pub joints: u8,
     /// Radius in 1/256 of the cell width.
     pub radius: Option<u16>,
-    /// Background behind a rounded corner.
+    /// Background outside a rounded corner or displaced edge.
     #[schemars(with = "Option<schema::Outside>")]
     pub outside: Option<Outside>,
+    /// Position and region colors of a movable junction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub junction: Option<CapturedJunction>,
+}
+
+/// Extra attributes for an intersection. An absent region color preserves
+/// the cell background. Named regions keep every fill addressable from Luau
+/// even when one of the other regions has no color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub struct CapturedJunction {
+    /// Position from the left in 1/256 of the available horizontal travel.
+    pub x: u16,
+    /// Position from the top in 1/256 of the available vertical travel.
+    pub y: u16,
+    /// Upper left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<schema::Outside>")]
+    pub nw: Option<Outside>,
+    /// Upper right.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<schema::Outside>")]
+    pub ne: Option<Outside>,
+    /// Lower right.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<schema::Outside>")]
+    pub se: Option<Outside>,
+    /// Lower left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<schema::Outside>")]
+    pub sw: Option<Outside>,
+}
+
+impl BorderRun {
+    /// Reconstruct the movable junction from a captured stroke and its regions.
+    pub fn junction(&self) -> Option<Junction> {
+        self.junction.map(|point| Junction {
+            arms: self.mask,
+            x: point.x,
+            y: point.y,
+            width: self.stroke.width,
+            color: self.stroke.color,
+            layer: self.stroke.layer,
+            radius: self.radius.unwrap_or(0),
+            fills: [point.nw, point.ne, point.se, point.sw],
+        })
+    }
 }
 
 /// Schema equivalents keep terminal clients independent of JSON Schema.
@@ -140,6 +187,9 @@ mod schema {
         style: Style,
         /// Shared-edge priority.
         priority: u8,
+        /// Inward displacement in 1/256 of available travel.
+        #[schemars(default)]
+        offset: u16,
     }
 }
 
@@ -281,13 +331,39 @@ impl TermBuf {
     pub fn borders(&self) -> Vec<BorderRun> {
         let mut cells = Vec::new();
         for (&index, set) in &self.borders {
+            if let Some(node) = set.junction {
+                let stroke = Stroke {
+                    width: node.width,
+                    color: node.color,
+                    layer: node.layer,
+                    style: Style::Solid,
+                    placement: Placement::Inside,
+                    priority: 0,
+                    offset: 0,
+                };
+                let [nw, ne, se, sw] = node.fills;
+                let point = CapturedJunction {
+                    x: node.x,
+                    y: node.y,
+                    nw,
+                    ne,
+                    se,
+                    sw,
+                };
+                let radius = (node.radius != 0).then_some(node.radius);
+                cells.push((index, (node.arms, stroke, 0, radius, None, Some(point))));
+                continue;
+            }
             border::strokes(set, &BorderSet::default(), |stroke, mask| {
-                cells.push((index, (mask, stroke, set.joints, set.radius, set.outside)));
+                cells.push((
+                    index,
+                    (mask, stroke, set.joints, set.radius, set.outside, None),
+                ));
             });
         }
         border::strips(self.size.w, cells)
             .map(|strip| {
-                let (mask, stroke, joints, radius, outside) = strip.value;
+                let (mask, stroke, joints, radius, outside, junction) = strip.value;
                 BorderRun {
                     x: strip.start.x,
                     y: strip.start.y,
@@ -298,6 +374,7 @@ impl TermBuf {
                     joints,
                     radius,
                     outside,
+                    junction,
                 }
             })
             .collect()
