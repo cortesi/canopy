@@ -70,7 +70,7 @@ impl Default for RunOptions {
             emergency_exit: None,
             interrupt_dump: true,
             desktop: true,
-            force_glyphs: true,
+            force_glyphs: false,
             probe_timeout: Duration::from_millis(150),
         }
     }

@@ -44,7 +44,6 @@ fn next(session: &mut TerminalSession<CrosstermControl>) -> io::Result<InputEven
 /// input stream. A fresh reply is required even when pixels start enabled.
 fn child() -> TestResult {
     let options = RunOptions {
-        force_glyphs: false,
         probe_timeout: Duration::from_secs(1),
         ..RunOptions::default()
     };
