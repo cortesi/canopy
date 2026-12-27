@@ -9,7 +9,8 @@ mod tests {
         derive_commands,
         error::Result,
         geom::{Line, Size},
-        layout::{FrameInsets, FrameMode, Layout},
+        input::mouse::ScrollTrack,
+        layout::{FrameInsets, FrameMode, Layout, ScrollAxis},
         render::Render,
         runtime::{FrameInfo, WidgetSemantics},
     };
@@ -94,6 +95,31 @@ mod tests {
             })
         }
 
+        fn owns_scrollbars(&self) -> bool {
+            true
+        }
+
+        fn scroll_tracks(&self, ctx: &dyn ViewContext) -> Result<Vec<ScrollTrack>> {
+            let Some(frame) = ctx.view().frame else {
+                return Ok(Vec::new());
+            };
+            let gutter = frame.vertical;
+            Ok(vec![ScrollTrack {
+                owner: ctx.node_id(),
+                target: ctx.node_id(),
+                axis: ScrollAxis::Vertical,
+                edge: gutter.right(),
+                gutter: Some(gutter),
+                start: gutter.tl.y,
+                len: gutter.h,
+                exposed_start: gutter.tl.y * 2,
+                exposed_end: gutter.bottom() * 2,
+                thumb_start: gutter.tl.y,
+                thumb_len: 1,
+                thumb_only: false,
+            }])
+        }
+
         fn semantics(&self, ctx: &dyn ViewContext) -> Result<WidgetSemantics> {
             let frames = ctx.view().frame.map(|layout| FrameInfo {
                 layout,
@@ -128,6 +154,12 @@ mod tests {
                 canopy.assert(frame.header_start == "long/path/to/file.txt")
                 canopy.assert(frame.header_end == "● edited")
                 canopy.assert(frame.target == node.id)
+                local track = node.tracks[1]
+                canopy.assert(track.target == node.id and track.axis == "vertical")
+                canopy.assert(track.edge == 8 and assert(track.gutter).x == 7)
+                canopy.assert(track.start == 1 and track.len == 3)
+                canopy.assert(track.exposed_start == 2 and track.exposed_end == 8)
+                canopy.assert(track.thumb_start == 1 and track.thumb_len == 1)
                 return true
             "#
             )?,

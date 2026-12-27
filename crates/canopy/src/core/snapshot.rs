@@ -1,6 +1,6 @@
 //! Owned observations of one successfully prepared frame.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use super::{
     context::CoreViewContext,
@@ -14,6 +14,7 @@ use crate::{
     commands::{ArgValue, CommandStatus},
     error::Result,
     geom::{Rect, Size},
+    input::mouse::ScrollTrack,
     layout::{FrameLayout, FrameMode},
     runtime::FrameId,
     tree::NodeIdentity,
@@ -82,6 +83,8 @@ pub struct NodeSnapshot {
     pub view: Option<View>,
     /// Whether this node owns focus.
     pub focused: bool,
+    /// Exposed fragments of this node's scrollbars, in screen coordinates.
+    pub tracks: Vec<ScrollTrack>,
     /// Widget-provided observations captured after paint.
     pub semantics: WidgetSemantics,
 }
@@ -117,6 +120,10 @@ pub(super) fn capture(
     buffer: Arc<TermBuf>,
     cursors: Vec<CursorSnapshot>,
 ) -> Result<FrameSnapshot> {
+    let mut tracks = HashMap::<NodeId, Vec<ScrollTrack>>::new();
+    for track in core.scroll_tracks()? {
+        tracks.entry(track.owner).or_default().push(track);
+    }
     let size = buffer.size();
     let mut nodes = Vec::with_capacity(core.nodes.len());
     let screen = Rect::new(0, 0, size.w, size.h);
@@ -153,6 +160,7 @@ pub(super) fn capture(
             intersects_viewport,
             view: displayed.then_some(node.view),
             focused: core.focus == Some(id),
+            tracks: tracks.remove(&id).unwrap_or_default(),
             semantics,
         });
         stack.extend(

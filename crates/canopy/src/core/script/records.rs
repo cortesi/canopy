@@ -15,7 +15,7 @@ use crate::{
     commands::{CommandError, CommandParamKind, CommandRequirement},
     desktop, geom,
     input::{self, BindingActionKind, BindingId, BindingPhase, InputSpec},
-    layout::FrameMode,
+    layout::{FrameMode, ScrollAxis},
     render::{MotionSettings, ScreenCapture, cursor},
     runtime::{self, NoticeLevel, NoticePost, NoticeSource},
     script::{self, ScriptShot},
@@ -1124,6 +1124,51 @@ impl From<&runtime::WidgetSemantics> for WidgetSemantics {
     }
 }
 
+/// One visible part of a scrollbar, in screen coordinates.
+#[derive(ScriptRecord)]
+pub(super) struct ScrollTrack {
+    /// Node whose canvas scrolls.
+    target: NodeId,
+    /// Direction of scrolling.
+    axis: ScrollAxis,
+    /// Column of a vertical edge or row of a horizontal edge.
+    edge: u32,
+    /// Full-cell hit area in glyph and gutter layouts.
+    gutter: Option<Rect>,
+    /// First cell along the axis of the full track.
+    start: u32,
+    /// Number of cells on the full track.
+    len: u32,
+    /// First exposed half cell from the top or left of the screen.
+    exposed_start: u32,
+    /// Exclusive end of the exposed interval in half cells.
+    exposed_end: u32,
+    /// First thumb cell from the top or left of the screen.
+    thumb_start: u32,
+    /// Number of cells in the thumb.
+    thumb_len: u32,
+    /// Whether only the thumb takes a press.
+    thumb_only: bool,
+}
+
+impl From<&input::mouse::ScrollTrack> for ScrollTrack {
+    fn from(track: &input::mouse::ScrollTrack) -> Self {
+        Self {
+            target: track.target,
+            axis: track.axis,
+            edge: track.edge,
+            gutter: track.gutter.map(Into::into),
+            start: track.start,
+            len: track.len,
+            exposed_start: track.exposed_start,
+            exposed_end: track.exposed_end,
+            thumb_start: track.thumb_start,
+            thumb_len: track.thumb_len,
+            thumb_only: track.thumb_only,
+        }
+    }
+}
+
 /// One node of a published frame.
 #[derive(ScriptRecord)]
 pub(super) struct NodeSnapshot {
@@ -1157,6 +1202,8 @@ pub(super) struct NodeSnapshot {
     canvas: Option<Size>,
     /// True when the node owned focus.
     focused: bool,
+    /// Scrollbars owned by this node, split where other nodes cover them.
+    tracks: Vec<ScrollTrack>,
     /// What the widget reports about itself.
     semantics: WidgetSemantics,
 }
@@ -1177,6 +1224,7 @@ impl From<&runtime::NodeSnapshot> for NodeSnapshot {
             scroll: node.view.map(|view| view.scroll.into()),
             canvas: node.view.map(|view| view.canvas.into()),
             focused: node.focused,
+            tracks: list(&node.tracks),
             semantics: (&node.semantics).into(),
         }
     }
