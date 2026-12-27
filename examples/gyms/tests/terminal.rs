@@ -267,11 +267,15 @@ mod tests {
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="#ff2040"/></svg>"##,
         )?;
 
-        let command = TermCommand::new(env!("CARGO_BIN_EXE_gyms")).args([
-            "--mcp={socket}",
-            "imgview",
-            svg_path.to_str().context("utf8 temp path")?,
-        ]);
+        // Kitty stores image IDs in RGB. Enable color for this child even
+        // when the test runner suppresses it.
+        let command = TermCommand::new(env!("CARGO_BIN_EXE_gyms"))
+            .env("NO_COLOR", "")
+            .args([
+                "--mcp={socket}",
+                "imgview",
+                svg_path.to_str().context("utf8 temp path")?,
+            ]);
         let mut app = TermHost::start(
             command,
             ScreenSize {
