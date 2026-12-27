@@ -505,6 +505,7 @@ impl Core {
             self.mouse_capture = capture;
             return Err(error);
         }
+        self.captured_track = None;
         self.invalidate(Invalidation::Layout);
         Ok(token)
     }
@@ -597,6 +598,7 @@ impl Core {
                 .extend(scope.close_wakes.iter().cloned());
         }
         self.sync_modal_bindings();
+        self.captured_track = None;
         self.mouse_capture = None;
         for scope in retired.iter().rev() {
             if self.modal_identity_live(scope.modal) {

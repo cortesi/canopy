@@ -581,7 +581,7 @@ impl Canopy {
     }
     /// Dispatch a batch of input events in order.
     ///
-    /// Layout settles before each mouse event that follows another event, so
+    /// Layout settles before each mouse event, so
     /// hit testing sees current geometry. Dispatch stops after an exit request.
     fn dispatch_batch(&mut self, events: &[Event]) -> Result<()> {
         let now = self.now();
@@ -602,9 +602,6 @@ impl Canopy {
                 // that escape asked to close, lands before the next input,
                 // as it would had the inputs arrived apart.
                 self.poll_woken()?;
-                if matches!(event, Event::Mouse(_)) {
-                    self.settle_layout()?;
-                }
             }
             self.count_input();
             self.event(event)?;

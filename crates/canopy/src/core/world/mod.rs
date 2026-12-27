@@ -60,6 +60,8 @@ mod semantic;
 pub mod test_support;
 #[cfg(test)]
 mod tests;
+/// Visible scrollbar intervals and precise pointer routing.
+mod tracks;
 /// Arena mutation, structural invariants, and path helpers.
 mod tree;
 
@@ -90,6 +92,12 @@ pub struct Core {
     pub(crate) exit_requested: Option<i32>,
     /// Theme to switch to before the next render.
     pub(crate) pending_theme: Option<Palette>,
+    /// Style support and pitch for the active terminal.
+    pub(crate) frame_features: crate::input::mouse::FrameFeatures,
+    /// A press or wheel being routed to a scrollbar.
+    pub(crate) track_hit: Option<crate::input::mouse::TrackHit>,
+    /// Original geometry held for a scrollbar drag.
+    pub(crate) captured_track: Option<crate::input::mouse::ScrollTrack>,
     /// Node that captures mouse events regardless of cursor position.
     pub(crate) mouse_capture: Option<NodeId>,
     /// Focus repair waiting for mutable callbacks to return their widget
@@ -207,6 +215,8 @@ struct TreeStateSnapshot {
     pending_theme: Option<Palette>,
     /// Mouse capture target.
     mouse_capture: Option<NodeId>,
+    /// Geometry of any active scrollbar gesture.
+    captured_track: Option<crate::input::mouse::ScrollTrack>,
     /// Deferred focus repair.
     deferred_focus_repair: Option<DeferredFocusRepair>,
 }
@@ -264,6 +274,9 @@ impl Core {
             focus: None,
             exit_requested: None,
             pending_theme: None,
+            frame_features: crate::input::mouse::FrameFeatures::default(),
+            track_hit: None,
+            captured_track: None,
             mouse_capture: None,
             deferred_focus_repair: None,
             tree_edit: None,

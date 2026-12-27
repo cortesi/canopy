@@ -325,3 +325,173 @@ fn the_overlay_modal_opened_last_is_on_top() -> Result<()> {
     assert_eq!(routed(), [("first", mouse::Action::Down)]);
     Ok(())
 }
+
+/// A frame whose divider follows the middle of its current view.
+struct FrameProbe;
+
+impl Widget for FrameProbe {
+    fn owns_scrollbars(&self) -> bool {
+        true
+    }
+
+    fn scroll_tracks(&self, ctx: &dyn ViewContext) -> Result<Vec<mouse::ScrollTrack>> {
+        let Some(&target) = ctx.children_of(ctx.node_id()).first() else {
+            return Ok(Vec::new());
+        };
+        if ctx.view_of(target).is_none_or(|view| view.outer.w == 0) {
+            return Ok(Vec::new());
+        }
+        let outer = ctx.view().outer;
+        Ok(vec![mouse::ScrollTrack {
+            owner: ctx.node_id(),
+            target,
+            axis: crate::layout::ScrollAxis::Vertical,
+            edge: outer.w / 2,
+            gutter: None,
+            start: 0,
+            len: outer.h,
+            exposed_start: 1,
+            exposed_end: outer.h * 2 - 1,
+            thumb_start: 1,
+            thumb_len: 2,
+            thumb_only: false,
+        }])
+    }
+
+    fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
+        if let Event::Mouse(m) = event
+            && let Some(hit) = ctx.track_hit()
+        {
+            assert_eq!(hit.position, m.location.y as u32);
+            assert!(m.offset.is_some());
+            SEEN.with(|seen| seen.borrow_mut().push(("track", m.action)));
+            if m.action == mouse::Action::Down {
+                ctx.capture_mouse()?;
+            }
+            return Ok(EventOutcome::Handle);
+        }
+        Ok(EventOutcome::Ignore)
+    }
+}
+
+fn frame_tree() -> Result<(Canopy, NodeId, NodeId)> {
+    seen();
+    let mut canopy = CanopyBuilder::new().build()?;
+    let root = canopy.core.root;
+    let owner = canopy.core.add_child_to_boxed(root, Box::new(FrameProbe))?;
+    let target = canopy.core.add_child_to_boxed(
+        owner,
+        Box::new(Probe {
+            name: "text",
+            capture: false,
+        }),
+    )?;
+    canopy.core.set_layout_of(owner, Layout::fill())?;
+    canopy.core.set_layout_of(target, Layout::fill())?;
+    canopy.set_screen_size(Size::new(40, 6))?;
+    canopy.render(&mut TestRender::new())?;
+    Ok((canopy, owner, target))
+}
+
+fn pixel(x: i32, y: i32, action: mouse::Action) -> Event {
+    Event::Mouse(mouse::MouseEvent {
+        action,
+        button: mouse::Button::Left,
+        modifiers: key::Empty,
+        location: PointI32 {
+            x: x.div_euclid(9),
+            y: y.div_euclid(18),
+        },
+        offset: Some(mouse::CellOffset {
+            x: x.rem_euclid(9) as u16,
+            y: y.rem_euclid(18) as u16,
+            width: 9,
+            height: 18,
+        }),
+    })
+}
+
+#[test]
+fn track_routes_both_halves_before_text_and_keeps_cell_centers() -> Result<()> {
+    let (mut canopy, owner, _) = frame_tree()?;
+    for (x, y, destination) in [
+        (179, 36, "track"),
+        (180, 36, "track"),
+        (175, 36, "text"),
+        (184, 36, "text"),
+        (179, 8, "text"),
+        (180, 9, "track"),
+    ] {
+        canopy.event(&pixel(x, y, mouse::Action::Down))?;
+        assert_eq!(routed(), [(destination, mouse::Action::Down)], "at {x},{y}");
+        if destination == "track" {
+            assert_eq!(canopy.core.mouse_capture, Some(owner));
+            canopy.event(&Event::FocusLost)?;
+            assert_eq!(canopy.core.mouse_capture, None);
+        }
+    }
+    canopy.event(&pixel(180, 20, mouse::Action::ScrollUp))?;
+    mouse_at(&mut canopy, mouse::Action::Down, 20, 2)?;
+    assert_eq!(
+        routed(),
+        [
+            ("track", mouse::Action::ScrollUp),
+            ("text", mouse::Action::Down)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn track_uses_settled_geometry_before_paint_and_drops_a_stale_drag() -> Result<()> {
+    let (mut canopy, owner, target) = frame_tree()?;
+    let down = mouse::Action::Down;
+    canopy.event(&pixel(180, 18, down))?;
+    assert_eq!(canopy.core.mouse_capture, Some(owner));
+    canopy.turn(crate::runtime::TurnInput::Events(vec![
+        Event::Resize(Size::new(50, 6)),
+        pixel(180, 18, down),
+        pixel(224, 18, down),
+    ]))?;
+    assert_eq!(routed(), [("track", down), ("text", down), ("track", down)]);
+    assert_eq!(canopy.core.mouse_capture, Some(owner));
+    canopy.core.set_hidden(target, true)?;
+    canopy.turn(crate::runtime::TurnInput::Events(vec![pixel(
+        -9,
+        15,
+        mouse::Action::Drag,
+    )]))?;
+    assert_eq!(canopy.core.mouse_capture, None);
+    Ok(())
+}
+
+#[test]
+fn track_splits_at_an_overlay_but_survives_a_transparent_layer() -> Result<()> {
+    let (mut canopy, _, _) = frame_tree()?;
+    let root = canopy.core.root;
+    canopy
+        .core
+        .set_layout_of(root, Layout::fill().direction(Direction::Stack))?;
+    let layer = canopy.core.add_child_to_boxed(root, Box::new(Layer))?;
+    canopy
+        .core
+        .set_layout_of(layer, Layout::fill().padding(Edges::new(2, 0, 2, 0)))?;
+    let badge = canopy.core.add_child_to_boxed(
+        layer,
+        Box::new(Probe {
+            name: "badge",
+            capture: false,
+        }),
+    )?;
+    canopy.core.set_layout_of(badge, Layout::fill())?;
+    canopy.render(&mut TestRender::new())?;
+    let spans: Vec<_> = canopy
+        .scroll_tracks()?
+        .into_iter()
+        .map(|t| (t.exposed_start, t.exposed_end))
+        .collect();
+    assert_eq!(spans, [(1, 4), (8, 11)]);
+    canopy.event(&pixel(179, 36, mouse::Action::Down))?;
+    assert_eq!(routed(), [("badge", mouse::Action::Down)]);
+    Ok(())
+}

@@ -440,6 +440,10 @@ impl Core {
         if self.mouse_capture == target {
             Ok(ChangeOutcome::Unchanged)
         } else {
+            self.captured_track = self
+                .track_hit
+                .filter(|hit| Some(hit.track.owner) == target)
+                .map(|hit| hit.track);
             self.mouse_capture = target;
             self.invalidate(crate::Invalidation::Semantics);
             Ok(ChangeOutcome::Changed)

@@ -141,6 +141,7 @@ impl Canopy {
     /// the pointer. A modal takes an event outside its region, except the
     /// motion and the release of a drag that a node inside the modal holds.
     fn mouse_route_start(&mut self, event: mouse::MouseEvent) -> Result<(Option<NodeId>, Path)> {
+        self.core.validate_track_capture()?;
         let hit = self.node_at(event.location)?;
         let inside = self
             .core
@@ -162,6 +163,8 @@ impl Canopy {
         }
         // A holder that is gone, or that a modal shuts out, loses the mouse.
         self.core.clear_mouse_capture()?;
+        self.core.track_hit = self.core.track_at(event)?;
+        let hit = self.core.track_hit.map(|hit| hit.track.owner).or(hit);
         let path = hit
             .map(|id| self.core.path_of(self.core.root, id))
             .unwrap_or_else(Path::empty);
@@ -670,10 +673,16 @@ impl Canopy {
         if m.action == mouse::Action::Leave {
             return self.leave_all();
         }
+        // Native changes and script calls can move a divider even before
+        // the first mouse event in a batch. Settle here for every source.
+        self.settle_layout()?;
         let under = self.node_at(m.location)?;
         self.leave(under, m.location)?;
-        let (target, path) = self.mouse_route_start(m)?;
-        let changed = self.route_input(target, path, RoutedInput::Mouse(m), scope, None);
+        let changed = {
+            let mut route = self.enter_mouse_route();
+            let (target, path) = route.mouse_route_start(m)?;
+            route.route_input(target, path, RoutedInput::Mouse(m), scope, None)
+        };
         if m.action == mouse::Action::Down || m.action.scroll_delta().is_some() {
             self.end_input();
         }
@@ -862,6 +871,7 @@ impl Canopy {
             }
             Event::FocusLost => {
                 self.core.invalidate(crate::Invalidation::Paint);
+                self.core.cancel_track_capture();
                 self.leave_all()?;
                 self.dispatch_focus_event(e)
             }
@@ -875,6 +885,9 @@ impl Canopy {
     /// Set the size on the root node.
     pub fn set_screen_size(&mut self, size: Size) -> Result<()> {
         self.frame.render_limits.cell_count(size)?;
+        if self.frame.screen_size != Some(size) {
+            self.core.cancel_track_capture();
+        }
         self.frame.screen_size = Some(size);
         self.core.invalidate(crate::Invalidation::Layout);
         Ok(())

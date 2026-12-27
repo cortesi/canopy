@@ -417,10 +417,32 @@ impl Canopy {
     /// intrinsic sizes and the meaning of previously emitted cells.
     pub fn set_frame_mode(&mut self, mode: FrameMode) {
         if self.core.frame_mode != mode {
+            self.core.cancel_track_capture();
             self.core.frame_mode = mode;
             self.frame.emitted_buf = None;
             self.core.invalidate(crate::Invalidation::Layout);
         }
+    }
+
+    /// Frame styles and exact cell pitch supported by the active host.
+    pub fn frame_features(&self) -> crate::input::mouse::FrameFeatures {
+        self.core.frame_features
+    }
+
+    /// Change the host's frame features. A different pitch ends any
+    /// scrollbar gesture based on the old geometry.
+    pub fn set_frame_features(&mut self, features: crate::input::mouse::FrameFeatures) {
+        if self.core.frame_features != features {
+            self.core.cancel_track_capture();
+            self.core.frame_features = features;
+            self.frame.emitted_buf = None;
+            self.core.invalidate(crate::Invalidation::Layout);
+        }
+    }
+
+    /// Visible scrollbar intervals in the current layout, in paint order.
+    pub fn scroll_tracks(&self) -> Result<Vec<crate::input::mouse::ScrollTrack>> {
+        self.core.scroll_tracks()
     }
 
     /// Return the native terminal graphics capabilities for this session.

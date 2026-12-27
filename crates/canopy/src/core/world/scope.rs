@@ -66,6 +66,16 @@ pub(crate) trait CoreOwner {
         Scope::new(self, Exit::Notice(depth))
     }
 
+    /// Start a fresh track hit for a mouse route, restoring the previous
+    /// route even when a nested binding unwinds.
+    fn enter_mouse_route(&mut self) -> Scope<'_, Self>
+    where
+        Self: Sized,
+    {
+        let previous = self.core_mut().track_hit.take();
+        Scope::new(self, Exit::Track(previous))
+    }
+
     /// Put `event` in scope for command injection until the scope ends.
     fn enter_event(&mut self, event: &Event) -> Scope<'_, Self>
     where
@@ -155,6 +165,8 @@ enum Exit {
     Callback,
     /// A handler kind leaves scope, with the depth to restore.
     Notice(usize),
+    /// The hit inside an enclosing mouse route.
+    Track(Option<crate::input::mouse::TrackHit>),
     /// An event leaves scope, with the depth to restore.
     Event(usize),
     /// A delivery's events leave scope, with the outer events to restore.
@@ -177,6 +189,7 @@ impl Exit {
         match self {
             Self::Callback => core.callback_depth -= 1,
             Self::Notice(depth) => core.completion.notice_sources.truncate(depth),
+            Self::Track(hit) => core.track_hit = hit,
             Self::Event(depth) => core.event_scope.truncate(depth),
             Self::Events(outer) => core.event_scope = outer,
             Self::Drain => {

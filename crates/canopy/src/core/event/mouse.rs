@@ -1,6 +1,12 @@
 use std::fmt;
 
-use crate::{error::ParseError, geom::PointI32, input::key};
+use crate::{
+    NodeId,
+    error::ParseError,
+    geom::{PointI32, Rect},
+    input::key,
+    layout::ScrollAxis,
+};
 
 /// An abstract specification for a mouse action.
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
@@ -166,6 +172,83 @@ impl fmt::Display for Mouse {
         }
         write!(f, "{:?}", self.action)
     }
+}
+
+/// Rendering support reported by the terminal for edge frames.
+///
+/// The host controls layout separately. A headless renderer can draw every
+/// feature by default, with no known physical cell pitch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FrameFeatures {
+    /// Palette and RGB colors are available.
+    pub color: bool,
+    /// Non-solid line styles are available.
+    pub style: bool,
+    /// The terminal honors explicit priority.
+    pub priority: bool,
+    /// Rounded corners are available.
+    pub round: bool,
+    /// Corners accept an explicit radius.
+    pub radius: bool,
+    /// Corners accept an explicit outside fill.
+    pub outside: bool,
+    /// Exact cell width and height in device pixels, when known.
+    pub pitch: Option<(u16, u16)>,
+}
+
+impl Default for FrameFeatures {
+    fn default() -> Self {
+        Self {
+            color: true,
+            style: true,
+            priority: true,
+            round: true,
+            radius: true,
+            outside: true,
+            pitch: None,
+        }
+    }
+}
+
+/// An interactive scrollbar interval in screen coordinates.
+///
+/// A clipped or partially covered scrollbar may have several exposed
+/// intervals. Each one keeps the full logical geometry for thumb math.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ScrollTrack {
+    /// Widget that routes the gesture.
+    pub owner: NodeId,
+    /// Descendant whose canvas scrolls.
+    pub target: NodeId,
+    /// Direction of scrolling.
+    pub axis: ScrollAxis,
+    /// Column of a vertical edge or row of a horizontal edge.
+    pub edge: u32,
+    /// Full-cell hit area for a gutter or glyph track.
+    pub gutter: Option<Rect>,
+    /// First logical cell along the axis.
+    pub start: u32,
+    /// Logical length in cells.
+    pub len: u32,
+    /// First exposed half cell, measured from the top or left of the screen.
+    pub exposed_start: u32,
+    /// Exclusive end of the exposed interval in half cells.
+    pub exposed_end: u32,
+    /// First cell of the thumb, measured from the top or left of the screen.
+    pub thumb_start: u32,
+    /// Thumb length in cells.
+    pub thumb_len: u32,
+    /// Whether only the thumb takes a press.
+    pub thumb_only: bool,
+}
+
+/// The scrollbar selected before routing a mouse event to its owner.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TrackHit {
+    /// Selected logical track and exposed interval.
+    pub track: ScrollTrack,
+    /// Cell along the full track, zero at its logical start.
+    pub position: u32,
 }
 
 /// Device-pixel position within the cell containing a mouse event.

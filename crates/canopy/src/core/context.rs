@@ -186,6 +186,11 @@ impl dyn ViewContext + '_ {
         self.core().frame_mode
     }
 
+    /// Frame styles and exact cell pitch supported by the active host.
+    pub fn frame_features(&self) -> crate::input::mouse::FrameFeatures {
+        self.core().frame_features
+    }
+
     /// Return the native terminal graphics capabilities discovered at startup.
     pub fn graphics(&self) -> GraphicsCapabilities {
         self.core().graphics
@@ -1077,6 +1082,14 @@ impl dyn Context + '_ {
     pub fn dispatch(&mut self, call: &CommandCall) -> StdResult<ArgValue, CommandError> {
         let this = self.reborrow_mut();
         commands::dispatch(this.core, this.node_id, call)
+    }
+
+    /// Return the scrollbar hit that started this mouse route. A captured
+    /// drag keeps using its original target and offset outside the track.
+    pub fn track_hit(&self) -> Option<crate::input::mouse::TrackHit> {
+        self.core()
+            .track_hit
+            .filter(|hit| hit.track.owner == self.node_id())
     }
 
     /// Return the event being handled, for injection.

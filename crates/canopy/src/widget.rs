@@ -35,7 +35,7 @@ impl EventOutcome {
 }
 
 /// The axis a scrollbar measures.
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, crate::ScriptEnum)]
 pub enum ScrollAxis {
     /// Rows, with a track that runs top to bottom.
     Vertical,
@@ -237,6 +237,16 @@ pub trait Widget: Any {
     /// true, so no node is drawn by two owners.
     fn owns_scrollbars(&self) -> bool {
         false
+    }
+
+    /// Return this owner's active scrollbars in screen coordinates, based
+    /// on the settled views of its descendants. The router calls this before
+    /// dispatch, even if a new layout has yet to paint.
+    fn scroll_tracks(
+        &self,
+        _ctx: &dyn ViewContext,
+    ) -> Result<Vec<crate::input::mouse::ScrollTrack>> {
+        Ok(Vec::new())
     }
 
     /// Position indicators for a scrollbar on `axis`.
