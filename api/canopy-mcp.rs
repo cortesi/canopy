@@ -565,6 +565,10 @@ pub struct ScriptEvalRequest {
     /// Frame layout for a headless evaluation. The default is precise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_mode: Option<FrameMode>,
+    /// Check content clearance against painted frame cells in headless
+    /// captures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit_frames: Option<bool>,
     /// Optional headless terminal graphics capabilities (for example Kitty
     /// `U=1` placeholders and cell pixel dimensions for screenshot rendering).
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -47,7 +47,7 @@ pub(super) struct Sample {
 
 /// Glyph ownership and final native cutouts, collected only on request.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FrameObservations {
+pub struct FrameObservations {
     /// Entire screen for an audit or a small neighborhood for one request.
     region: Rect,
     /// Preserve the sparse map on the published buffer for an audit.

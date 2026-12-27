@@ -1,6 +1,6 @@
 //! A magnified 3 × 3 neighborhood copied from one completed frame.
 
-use std::sync::Arc;
+use std::{iter, sync::Arc};
 
 use canopy::{
     ViewContext, Widget,
@@ -46,7 +46,7 @@ fn ink(paint: Paint) -> Color {
 
 /// Center the sample even at a corner, with unused neighbors left empty.
 fn tiles(cell: &FrameCell) -> impl Iterator<Item = (usize, usize, Option<CapturedJunction>, &str)> {
-    std::iter::once((cell.point, cell.rule, cell.text.as_str()))
+    iter::once((cell.point, cell.rule, cell.text.as_str()))
         .chain(
             cell.neighbors
                 .iter()
@@ -144,7 +144,7 @@ impl Widget for Lens {
         )?;
         if cell.session.color {
             let pixels = simulate(cell);
-            for (y, pair) in pixels.chunks_exact(2).enumerate() {
+            for (y, pair) in pixels.as_chunks::<2>().0.iter().enumerate() {
                 for (col, (&fg, &bg)) in pair[0].iter().zip(&pair[1]).enumerate() {
                     let style = ResolvedStyle::new(fg, bg, Default::default());
                     r.put_cell(style, Point::new(x + 1 + col as u32, 2 + y as u32), '▀')?;

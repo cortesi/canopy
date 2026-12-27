@@ -60,7 +60,7 @@ use std::{
 pub use canopy_derive::{ScriptEnum, ScriptRecord, command, derive_commands};
 pub use canopy_geom as geom;
 use canopy_geom::{Line, LineSegment, Point, PointI32, Rect, RectI32, Size};
-use itty_protocol::{Junction, Outside};
+use itty_protocol::{Features, Junction, Outside};
 use ruau::{RuntimeError, Type};
 use ruau_declaration::{Alias, Text};
 use schemars::JsonSchema;
@@ -369,6 +369,16 @@ impl Canopy {
 }
 
 impl Canopy {
+    /// Check the last published frame without triggering another paint.
+    /// Enable the audit before painting. Coordinates in errors are zero-based.
+    pub fn check_frame_clearance(&self) -> crate::error::Result<()>;
+
+    /// Collect content and decoration roles for clearance checks on later
+    /// paints. A headless script checks each capture while this is active.
+    pub fn set_frame_audit(&mut self, active: bool);
+}
+
+impl Canopy {
     /// Drive the shared runtime until one synchronous headless evaluation
     /// completes.
     ///
@@ -469,11 +479,18 @@ impl Canopy {
         key: Key,
     ) -> crate::error::Result<KeyRouteExplanation>;
 
+    /// Read a request without preparing a frame. A dirty or superseded
+    /// publication returns [`FrameCellTrace::Stale`].
+    pub fn frame_cell(&self, request: u64) -> FrameCellTrace;
+
     /// Color policy and exact cell pitch of the active host.
     pub fn frame_features(&self) -> FrameFeatures;
 
     /// How this session lays out frames and scroll tracks.
     pub fn frame_mode(&self) -> FrameMode;
+
+    /// Return the current frame selection without probing or painting.
+    pub fn frame_session(&self) -> FrameSession;
 
     /// Return the block mosaic characters that the terminal draws well.
     pub fn glyphs(&self) -> Glyphs;
@@ -557,8 +574,8 @@ impl Canopy {
     /// scrollbar gesture based on the old geometry.
     pub fn set_frame_features(&mut self, features: FrameFeatures);
 
-    /// Select the frame geometry for this session. A new mode changes
-    /// intrinsic sizes and the meaning of previously emitted cells.
+    /// Select the frame geometry of a headless host. A live terminal keeps
+    /// its negotiated mode and accepts preferences through the context.
     pub fn set_frame_mode(&mut self, mode: FrameMode);
 
     /// Set the block mosaic characters that the terminal draws well. Sizes
@@ -603,6 +620,11 @@ impl Canopy {
     /// return whether the hook took it. Without a hook, or when the hook
     /// fails, the interrupt is declined, so Ctrl+C still exits.
     pub fn take_interrupt(&mut self) -> bool;
+
+    /// Schedule a single cell observation on the next paint, even when idle.
+    /// Coordinates are zero-based physical screen cells. A new request
+    /// supersedes the old one.
+    pub fn trace_frame_cell(&mut self, point: Point) -> crate::error::Result<u64>;
 
     /// Run a closure against a mutable context bound to a node.
     pub fn with_context<R>(
@@ -3782,7 +3804,7 @@ pub mod layout {
         Stack,
     }
 
-    impl Direction {
+    impl crate::layout::Direction {
         /// Size along the cross axis.
         pub fn cross_size(&self, size: Size) -> u32;
 
@@ -3956,7 +3978,7 @@ pub mod layout {
         /// Frame reservations the widget requests in addition to padding.
         pub frame: Option<FrameInsets>,
         /// Stack direction for children.
-        pub direction: Direction,
+        pub direction: crate::layout::Direction,
         /// Width sizing strategy (outer size).
         pub width: Sizing,
         /// Height sizing strategy (outer size).
@@ -4083,7 +4105,7 @@ pub mod layout {
 
         /// Set the field `direction`.
         #[must_use]
-        pub fn direction(self, value: Direction) -> Self;
+        pub fn direction(self, value: crate::layout::Direction) -> Self;
 
         /// Reserve a frame according to the session's input and display capabilities.
         #[must_use]
@@ -4210,7 +4232,7 @@ pub mod layout {
 
         /// Set the field `direction`.
         #[must_use]
-        pub fn direction(self, value: Direction) -> Self;
+        pub fn direction(self, value: crate::layout::Direction) -> Self;
 
         /// Set the field `gap`.
         #[must_use]
@@ -4322,10 +4344,10 @@ pub mod layout {
         pub fn clamp_size(&self, content: Size) -> Size;
 
         /// Return the cross axis constraint.
-        pub fn cross(&self, direction: Direction) -> Constraint;
+        pub fn cross(&self, direction: crate::layout::Direction) -> Constraint;
 
         /// Return the main axis constraint.
-        pub fn main(&self, direction: Direction) -> Constraint;
+        pub fn main(&self, direction: crate::layout::Direction) -> Constraint;
 
         /// Constraints on width and height, with the default glyphs.
         pub fn new(width: Constraint, height: Constraint) -> Self;
@@ -4621,6 +4643,7 @@ pub mod render {
     //! Rendering: the widget renderer, frame buffers, backends, cursors, and
     //! motion.
 
+    pub use itty_protocol::{Arms, Direction, Pitch, Quadrant, SnappedBand};
     /// Maximum row or column index representable by the official Kitty diacritic
     /// table.
     pub const MAX_PLACEHOLDER_DIM: u32 = 297;
@@ -4853,6 +4876,22 @@ pub mod render {
         pub sw: Option<Outside>,
     }
 
+    impl CapturedJunction {
+        /// Ink override for one arm, if distinct from the center.
+        pub const fn arm_color(
+            &self,
+            direction: crate::render::Direction,
+        ) -> Option<itty_protocol::Color>;
+
+        /// Decode the numeric arm mask. Reject zero and all unrelated bits.
+        pub const fn directions(&self) -> Option<Arms>;
+
+        /// Fill in the chosen quadrant. None preserves the underlying samples.
+        pub const fn fill(&self, quadrant: Quadrant) -> Option<Outside>;
+    }
+
+    impl From<CapturedJunction> for Junction {}
+
     impl JsonSchema for CapturedJunction {}
 
     /// A terminal cell with glyph and style.
@@ -4886,6 +4925,18 @@ pub mod render {
         Thumb,
         /// Thumb held by a pointer.
         HeldThumb,
+    }
+
+    impl<E> CommandType for EdgeRole where E: crate::ScriptEnum {}
+
+    impl<E> FromArgValue for EdgeRole where E: crate::ScriptEnum {}
+
+    impl<E> ToArgValue for EdgeRole where E: crate::ScriptEnum {}
+
+    impl crate::ScriptEnum for EdgeRole {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = "EdgeRole";
+        const VARIANTS: &'static [Variant] = _;
     }
 
     /// Ink for a canvas edge. Colors come from the foreground of the style
@@ -5078,6 +5129,19 @@ pub mod render {
             stroke: EdgeStroke<'_>,
         );
 
+        /// Record a fitted title and the tab that interrupts its rule, if any.
+        pub fn frame_caption(
+            &mut self,
+            text: Rect,
+            tab: Option<Rect>,
+            requested: &str,
+            effective: &str,
+        );
+
+        /// Identify a painted glyph strip with its directions. This keeps box
+        /// drawing separate from ordinary text.
+        pub fn frame_glyphs(&mut self, rect: Rect, arms: Arms, role: EdgeRole);
+
         /// Declare the top, right, bottom and left strips that layout reserved,
         /// including tracks. An absent fill inherits the underlying ground.
         /// Declare all panes before painting their interiors. Only the interior
@@ -5100,6 +5164,13 @@ pub mod render {
             clearance: u16,
             shared: [bool; 2],
         ) -> Outline;
+
+        /// Mark the local frame choice before painting a panel. The trace
+        /// keeps the uncovered content separately from the published cell.
+        pub fn frame_panel(&mut self, bounds: Rect, mode: FrameMode);
+
+        /// Associate a pane with its native outline for ownership diagnostics.
+        pub fn frame_target(&mut self, outline: Outline, target: NodeId);
 
         /// Omit an edge at one cell, including its peer on a shared divider.
         pub fn mask_edge(&mut self, outline: Outline, side: Side, cell: u32);
@@ -5638,6 +5709,128 @@ pub mod runtime {
         pub node: Option<NodeId>,
     }
 
+    /// The caption covering the sampled cell, in screen coordinates.
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub struct FrameCaption {
+        /// Requested placement, inline or separate.
+        pub requested: String,
+        /// Placement after fitting.
+        pub effective: String,
+        /// Fitted text without padding.
+        pub text: Rect,
+        /// Opaque tab including its clear ends, if it interrupts a rule.
+        pub tab: Option<Rect>,
+    }
+
+    /// Canopy's intent at one physical cell, frozen with its frame.
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub struct FrameCell {
+        /// Number of the published snapshot.
+        pub frame_id: FrameId,
+        /// Physical cell, measured from the top left of the screen.
+        pub point: Point,
+        /// Session used to paint this frame.
+        pub session: FrameSession,
+        /// Effective local mode, including a widget's glyph fallback.
+        pub mode: FrameMode,
+        /// True when this widget uses glyphs in a native session.
+        pub local_fallback: bool,
+        /// Final native rule with connected fills and the text gap color.
+        pub rule: Option<CapturedJunction>,
+        /// Snapped band for the left and right arms.
+        pub horizontal: Option<SnappedBand>,
+        /// Snapped band for the up and down arms.
+        pub vertical: Option<SnappedBand>,
+        /// Requested inner clearance in 1/256 of a column.
+        pub clearance: Option<u16>,
+        /// Width of the exterior text gap in pixels, zero for no gap.
+        pub gap: u16,
+        /// Content present when the frame reserved its perimeter.
+        pub under: FrameContent,
+        /// Published ordinary cell content.
+        pub content: FrameContent,
+        /// Text of the physical cell.
+        pub text: String,
+        /// Owner of the panel at this position.
+        pub panel: Option<NodeId>,
+        /// Owner of the bar, including a straight horizontal stroke.
+        pub bar: Option<NodeId>,
+        /// Ink source on the bar.
+        pub bar_role: Option<EdgeRole>,
+        /// Owner of the stem, including a straight vertical stroke.
+        pub stem: Option<NodeId>,
+        /// A thumb or mark can supply the stem ink at a modal T.
+        pub stem_role: Option<EdgeRole>,
+        /// Target of a left press at the center of the cell.
+        pub hit: Option<NodeId>,
+        /// Reasons an edge was suppressed or cut.
+        pub omissions: Vec<String>,
+        /// Fitted title or label covering this position.
+        pub caption: Option<FrameCaption>,
+        /// Surrounding cells in row order, excluding the center and offscreen
+        /// cells.
+        pub neighbors: Vec<FrameNeighbor>,
+    }
+
+    /// A request belongs to a single publication.
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub enum FrameCellTrace {
+        /// The requested paint has yet to publish successfully.
+        Pending,
+        /// The sample belongs to the current publication.
+        Ready(Arc<FrameCell>),
+        /// Replaced, invalidated or unknown request.
+        Stale,
+    }
+
+    /// Content of the ordinary cell, independent of any overlaid rule.
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub enum FrameContent {
+        /// Empty cell or a single space.
+        #[default]
+        Blank,
+        /// Base of a visible grapheme.
+        Text,
+        /// Second column of a wide grapheme.
+        Continuation,
+        /// Part of an inline icon.
+        Icon,
+        /// Live image or video tile.
+        Picture,
+        /// A widget explicitly painted this glyph as a frame or track.
+        Glyph,
+        /// The text of a fitted caption. Its clear ends remain blank.
+        Caption,
+    }
+
+    impl<E> CommandType for FrameContent where E: crate::ScriptEnum {}
+
+    impl<E> FromArgValue for FrameContent where E: crate::ScriptEnum {}
+
+    impl<E> ToArgValue for FrameContent where E: crate::ScriptEnum {}
+
+    impl crate::ScriptEnum for FrameContent {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = "FrameContent";
+        const VARIANTS: &'static [Variant] = _;
+    }
+
+    /// Why the session chose glyphs. A widget can still choose glyphs locally.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum FrameFallback {
+        /// The application requested glyphs.
+        Requested,
+        /// The command line disabled native frames.
+        Startup,
+        /// No terminating primary device attributes reply arrived.
+        IncompleteProbe,
+        /// The host did not acknowledge every required border feature.
+        MissingFeature,
+        /// No exact, usable cell size was available.
+        UnusablePitch,
+    }
+
     /// Identifier of an immutable publication.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub struct FrameId(pub u64);
@@ -5657,6 +5850,137 @@ pub mod runtime {
         pub footer_start: String,
         /// Full label at the end of the footer.
         pub footer_end: String,
+    }
+
+    /// Current input encoding, independent of a temporary frame preference.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum FrameMouse {
+        /// Headless input can be injected in either unit.
+        Synthetic,
+        /// The terminal reports cells.
+        Cells,
+        /// The terminal reports pixels.
+        Pixels,
+        /// Tracking would be unsafe with this pitch and encoding.
+        Disabled,
+    }
+
+    /// One adjacent sample for a magnified view of the same publication.
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub struct FrameNeighbor {
+        /// Zero-based physical cell.
+        pub point: Point,
+        /// Final ordinary cell contents.
+        pub content: FrameContent,
+        /// Text of the physical cell, empty for a continuation or a picture.
+        pub text: String,
+        /// Intended upper rule at rest, if any.
+        pub rule: Option<CapturedJunction>,
+    }
+
+    /// The origin of the cell dimensions used for frame geometry.
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum FramePitchSource {
+        /// The headless reference cell.
+        Reference,
+        /// A size supplied explicitly by a headless host.
+        Configured,
+        /// A cell-size reply from the terminal.
+        Report,
+        /// The window's pixel size divided exactly by the grid size.
+        Window,
+        /// An estimate might suffice for graphics, but cannot position a rule.
+        #[default]
+        Unavailable,
+    }
+
+    /// The application's choice for a live terminal. It cannot enable a feature
+    /// the terminal did not report or the user disabled on startup.
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum FramePreference {
+        /// Use the latest negotiated mode, subject to the startup policy.
+        #[default]
+        Auto,
+        /// Temporarily draw frames with text, preserving the mouse encoding.
+        Glyphs,
+    }
+
+    impl<E> CommandType for FramePreference where E: crate::ScriptEnum {}
+
+    impl<E> FromArgValue for FramePreference where E: crate::ScriptEnum {}
+
+    impl<E> ToArgValue for FramePreference where E: crate::ScriptEnum {}
+
+    impl crate::ScriptEnum for FramePreference {
+        const ALL: &'static [Self] = _;
+        const TYPE_NAME: &'static str = "FramePreference";
+        const VARIANTS: &'static [Variant] = _;
+    }
+
+    /// Most recent terminal discovery transaction.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum FrameProbe {
+        /// No terminal.
+        Headless,
+        /// First acquisition of the terminal.
+        Activation,
+        /// Full discovery after suspension.
+        Resume,
+        /// Discovery after a grid or font size change.
+        Resize,
+    }
+
+    /// The effective frame policy and the facts behind it. This describes the
+    /// host, independently of any widget's local decision to draw glyphs.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+    pub struct FrameSession {
+        /// The geometry currently used by layout and painting.
+        pub mode: FrameMode,
+        /// Whether this is a simulated session.
+        pub headless: bool,
+        /// The active application preference.
+        pub preference: FramePreference,
+        /// Whether the startup options disabled frame discovery.
+        pub forced_glyphs: bool,
+        /// Reason for using glyphs, if any.
+        pub fallback: Option<FrameFallback>,
+        /// Exact cell width and height in device pixels.
+        #[serde(serialize_with = "serialize_pitch")]
+        pub pitch: Option<(u16, u16)>,
+        /// How the exact pitch was established.
+        pub pitch_source: FramePitchSource,
+        /// Last negotiation, or headless preview.
+        pub probe: FrameProbe,
+        /// Whether a DA1 reply ended the latest discovery batch.
+        pub complete: Option<bool>,
+        /// Origin of the border features.
+        pub borders_probe: ProbeSource,
+        /// Origin of the initial SGR and pixel mode reports.
+        pub mouse_probe: ProbeSource,
+        /// Origin of the Kitty graphics capabilities, excluding cell size.
+        pub graphics_probe: ProbeSource,
+        /// Acknowledged border features, including partial support.
+        pub features: Option<Features>,
+        /// Actual input unit after the latest mode selection.
+        pub mouse: FrameMouse,
+        /// Initial mode 1006 report, retained through resize.
+        pub sgr: Option<u8>,
+        /// Initial mode 1016 report, retained through resize.
+        pub pixels: Option<u8>,
+        /// Result of the latest pixel confirmation, absent if not attempted.
+        pub pixel_confirmed: Option<bool>,
+        /// Whether color output is enabled.
+        pub color: bool,
+        /// Kitty support and the possibly approximate cell size used by images.
+        pub graphics: GraphicsCapabilities,
+        /// Verified Kitty local temporary file transfers.
+        pub kitty_local_temp_file: bool,
+        /// Verified Kitty shared memory transfers.
+        pub kitty_shared_memory: bool,
     }
 
     /// Immutable data from one successfully prepared frame.
@@ -5895,6 +6219,20 @@ pub mod runtime {
         Node,
         /// End when the widget is detached, replaced, or removed.
         Attachment,
+    }
+
+    /// Whether a set of capabilities was measured in the latest transaction.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum ProbeSource {
+        /// Supplied by a headless host.
+        Synthetic,
+        /// No query was sent.
+        Unprobed,
+        /// Queried in this transaction. A reply may be absent.
+        Fresh,
+        /// Kept from activation or resume.
+        Retained,
     }
 
     /// What a poll of a [`Worker`] found.

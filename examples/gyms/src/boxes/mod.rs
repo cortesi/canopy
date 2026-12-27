@@ -216,6 +216,10 @@ impl Default for BoxGym {
 impl BoxGym {
     /// Cycle a control on the mounted frames.
     #[command]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "command arguments are owned values"
+    )]
     pub fn adjust(&mut self, c: &mut dyn Context, setting: String) -> Result<()> {
         let mut next = self.settings;
         match setting.as_str() {
@@ -240,6 +244,10 @@ impl BoxGym {
 
     /// Choose a live preference or a headless simulation.
     #[command]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "command arguments are owned values"
+    )]
     pub fn mode(&self, c: &mut dyn Context, mode: String) -> Result<()> {
         let session = c.frame_session();
         match (session.headless, mode.as_str()) {
@@ -256,6 +264,10 @@ impl BoxGym {
 
     /// Replay a borders-help action, or operate one of the lab controls.
     #[command]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "command arguments are owned values"
+    )]
     pub fn action(&mut self, c: &mut dyn Context, action: String) -> Result<()> {
         match action.as_str() {
             "base" => return self.reset(c, true),

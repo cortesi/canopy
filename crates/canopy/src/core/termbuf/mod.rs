@@ -32,7 +32,7 @@ pub use capture::{
 };
 use compose::{BorderMotion, Scene};
 pub use motion::MotionStyle;
-pub(crate) use observations::FrameObservations;
+pub use observations::FrameObservations;
 
 /// NULL character constant.
 const NULL: char = '\0';

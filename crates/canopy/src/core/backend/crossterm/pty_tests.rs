@@ -101,96 +101,9 @@ fn child() -> TestResult {
     let mut canopy = CanopyBuilder::new().build()?;
     canopy.set_screen_size(Size::new(80, 24))?;
     let mut renderer = CrosstermRender::default();
-    let active = publish(
-        &mut canopy,
-        &mut renderer,
-        &session.backend,
-        FrameMode::Precise,
-    )?;
-    assert_eq!(active.probe, FrameProbe::Activation);
-    assert_eq!(active.pitch, Some((9, 18)));
-    assert_eq!(active.pitch_source, FramePitchSource::Report);
-    assert_eq!(active.features, Some(itty_protocol::Features::ALL));
-    assert_eq!(active.mouse, FrameMouse::Pixels);
-    assert_eq!(active.pixel_confirmed, Some(true));
-    assert_eq!(active.mouse_probe, ProbeSource::Fresh);
-    canopy.with_root_context(|ctx| {
-        ctx.capture_mouse()?;
-        Ok(())
-    })?;
-    let requested = prefer(&mut canopy, FramePreference::Glyphs)?;
-    assert_eq!(requested.mode, FrameMode::Glyphs);
-    assert_eq!(requested.fallback, Some(FrameFallback::Requested));
-    canopy.with_root_context(|ctx| {
-        assert!(!ctx.has_mouse_capture());
-        Ok(())
-    })?;
-    for expected in ['a', 'b'] {
-        assert!(
-            matches!(next(&mut session)?,InputEvent::Event(Event::Key(k)) if k.code==KeyCode::Char(expected))
-        );
-    }
-    assert!(matches!(next(&mut session)?,InputEvent::Event(Event::Paste(text)) if text==BORDERS));
-    assert!(matches!(next(&mut session)?,InputEvent::Pixels(m) if m.x==179 && m.y==36));
-    session.backend.resize((80, 24))?;
-    let zoom = publish(
-        &mut canopy,
-        &mut renderer,
-        &session.backend,
-        FrameMode::Glyphs,
-    )?;
-    assert_eq!(zoom.pitch, Some((18, 36)));
-    assert_eq!(zoom.probe, FrameProbe::Resize);
-    assert_eq!(zoom.borders_probe, ProbeSource::Fresh);
-    assert_eq!(zoom.mouse_probe, ProbeSource::Retained);
-    assert_eq!(zoom.mouse, FrameMouse::Pixels);
-    assert_eq!(zoom.pixel_confirmed, Some(true));
-    assert!(
-        matches!(next(&mut session)?,InputEvent::Event(Event::Key(k)) if k.code==KeyCode::Char('k'))
-    );
-    session.suspend()?;
-
-    // Failure to confirm requires an explicit return to cells.
-    session.resume()?;
-    let resumed = publish(
-        &mut canopy,
-        &mut renderer,
-        &session.backend,
-        FrameMode::Glyphs,
-    )?;
-    assert_eq!(resumed.probe, FrameProbe::Resume);
-    assert_eq!(resumed.mouse_probe, ProbeSource::Fresh);
-    assert_eq!(resumed.pixels, Some(1));
-    assert_eq!(resumed.mouse, FrameMouse::Cells);
-    assert_eq!(resumed.pixel_confirmed, Some(false));
-    assert_eq!(
-        prefer(&mut canopy, FramePreference::Auto)?.mode,
-        FrameMode::Gutters
-    );
-    assert!(
-        matches!(next(&mut session)?,InputEvent::Event(Event::Mouse(m)) if m.column==3 && m.row==1)
-    );
-    // A host change can leave both the screen size and pitch unchanged.
-    prefer(&mut canopy, FramePreference::Glyphs)?;
-    session.backend.resize((80, 24))?;
-    let changed = publish(
-        &mut canopy,
-        &mut renderer,
-        &session.backend,
-        FrameMode::Glyphs,
-    )?;
-    assert_eq!(changed.pitch, Some((9, 18)));
-    assert_eq!(changed.pixel_confirmed, None);
-    assert_eq!(changed.pixels, Some(1));
-    assert!(
-        changed
-            .features
-            .is_some_and(|features| !features.junction_style && features.overlay_gap)
-    );
-    let auto = prefer(&mut canopy, FramePreference::Auto)?;
-    assert_eq!(auto.mode, FrameMode::Glyphs);
-    assert_eq!(auto.fallback, Some(FrameFallback::MissingFeature));
-    session.suspend()?;
+    check_override(&mut canopy, &mut renderer, &session.backend)?;
+    check_zoom(&mut canopy, &mut renderer, &mut session)?;
+    check_resume(&mut canopy, &mut renderer, &mut session)?;
 
     // The ioctl says 721 pixels over 80 columns. It can size images but
     // cannot substitute for an exact reply.
@@ -212,6 +125,101 @@ fn child() -> TestResult {
     session.suspend()?;
 
     check_deadlines(session)
+}
+
+/// Switching to glyphs cancels the drag while keeping pixel reports.
+fn check_override(
+    canopy: &mut Canopy,
+    renderer: &mut CrosstermRender,
+    host: &CrosstermControl,
+) -> TestResult {
+    let active = publish(canopy, renderer, host, FrameMode::Precise)?;
+    assert_eq!(active.probe, FrameProbe::Activation);
+    assert_eq!(active.pitch, Some((9, 18)));
+    assert_eq!(active.pitch_source, FramePitchSource::Report);
+    assert_eq!(active.features, Some(itty_protocol::Features::ALL));
+    assert_eq!(active.mouse, FrameMouse::Pixels);
+    assert_eq!(active.pixel_confirmed, Some(true));
+    assert_eq!(active.mouse_probe, ProbeSource::Fresh);
+    canopy.with_root_context(|ctx| {
+        ctx.capture_mouse()?;
+        Ok(())
+    })?;
+    let requested = prefer(canopy, FramePreference::Glyphs)?;
+    assert_eq!(requested.mode, FrameMode::Glyphs);
+    assert_eq!(requested.fallback, Some(FrameFallback::Requested));
+    canopy.with_root_context(|ctx| {
+        assert!(!ctx.has_mouse_capture());
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// A font change remeasures pitch without dropping the application choice.
+fn check_zoom(
+    canopy: &mut Canopy,
+    renderer: &mut CrosstermRender,
+    session: &mut TerminalSession<CrosstermControl>,
+) -> TestResult {
+    for expected in ['a', 'b'] {
+        assert!(
+            matches!(next(session)?,InputEvent::Event(Event::Key(k)) if k.code==KeyCode::Char(expected))
+        );
+    }
+    assert!(matches!(next(session)?,InputEvent::Event(Event::Paste(text)) if text==BORDERS));
+    assert!(matches!(next(session)?,InputEvent::Pixels(m) if m.x==179 && m.y==36));
+    session.backend.resize((80, 24))?;
+    let zoom = publish(canopy, renderer, &session.backend, FrameMode::Glyphs)?;
+    assert_eq!(zoom.pitch, Some((18, 36)));
+    assert_eq!(zoom.probe, FrameProbe::Resize);
+    assert_eq!(zoom.borders_probe, ProbeSource::Fresh);
+    assert_eq!(zoom.mouse_probe, ProbeSource::Retained);
+    assert_eq!(zoom.mouse, FrameMouse::Pixels);
+    assert_eq!(zoom.pixel_confirmed, Some(true));
+    assert!(
+        matches!(next(session)?,InputEvent::Event(Event::Key(k)) if k.code==KeyCode::Char('k'))
+    );
+    session.suspend()?;
+    Ok(())
+}
+
+/// Automatic selection uses the latest confirmation and border features.
+fn check_resume(
+    canopy: &mut Canopy,
+    renderer: &mut CrosstermRender,
+    session: &mut TerminalSession<CrosstermControl>,
+) -> TestResult {
+    // Failure to confirm requires an explicit return to cells.
+    session.resume()?;
+    let resumed = publish(canopy, renderer, &session.backend, FrameMode::Glyphs)?;
+    assert_eq!(resumed.probe, FrameProbe::Resume);
+    assert_eq!(resumed.mouse_probe, ProbeSource::Fresh);
+    assert_eq!(resumed.pixels, Some(1));
+    assert_eq!(resumed.mouse, FrameMouse::Cells);
+    assert_eq!(resumed.pixel_confirmed, Some(false));
+    assert_eq!(
+        prefer(canopy, FramePreference::Auto)?.mode,
+        FrameMode::Gutters
+    );
+    assert!(matches!(next(session)?,InputEvent::Event(Event::Mouse(m)) if m.column==3 && m.row==1));
+    // A host change can leave both the screen size and pitch unchanged.
+    prefer(canopy, FramePreference::Glyphs)?;
+    session.backend.resize((80, 24))?;
+    let changed = publish(canopy, renderer, &session.backend, FrameMode::Glyphs)?;
+    assert_eq!(changed.pitch, Some((9, 18)));
+    assert_eq!(changed.pixel_confirmed, None);
+    assert_eq!(changed.pixels, Some(1));
+    assert!(
+        changed
+            .features
+            .is_some_and(|features| !features.junction_style && features.overlay_gap)
+    );
+    let auto = prefer(canopy, FramePreference::Auto)?;
+    assert_eq!(auto.mode, FrameMode::Glyphs);
+    assert_eq!(auto.fallback, Some(FrameFallback::MissingFeature));
+    session.suspend()?;
+
+    Ok(())
 }
 
 /// Compare the same delay against the two discovery deadlines.

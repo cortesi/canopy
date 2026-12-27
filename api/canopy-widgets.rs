@@ -956,6 +956,11 @@ impl Columns {
     /// Reserve or release the footer row in both looks.
     pub fn set_footer_reserved(&mut self, reserved: bool);
 
+    /// Replace the two looks on a mounted row. Preserve pane titles,
+    /// labels, focus preferences and scrollbars. An invalid pair leaves
+    /// the row unchanged.
+    pub fn set_frames(&mut self, normal: FrameSpec, marked: FrameSpec) -> Result<(), FrameError>;
+
     /// Reserve or release the row of pane titles without losing any text.
     pub fn set_header_reserved(&mut self, reserved: bool);
 
@@ -2130,6 +2135,11 @@ impl Frame {
 
     /// Show or hide the header in both looks without losing its captions.
     pub fn set_header_reserved(&mut self, reserved: bool);
+
+    /// Replace both looks, including captions and tracks, on a mounted
+    /// frame. Validation precedes any change. Scrollbar glyphs and any
+    /// drag whose track still fits are preserved.
+    pub fn set_spec(&mut self, normal: FrameSpec, focused: FrameSpec) -> Result<(), FrameError>;
 
     /// Replace the left header caption, preserving explicit reservations.
     pub fn set_title(&mut self, title: impl Into<String>);

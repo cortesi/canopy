@@ -6,7 +6,7 @@ use serde::{Serialize, Serializer};
 use crate::{core::Core, layout::FrameMode, render::GraphicsCapabilities};
 
 /// Cell size shared by headless composition and the session readout.
-pub(crate) const REFERENCE_PITCH: (u16, u16) = (17, 37);
+pub const REFERENCE_PITCH: (u16, u16) = (17, 37);
 
 /// The application's choice for a live terminal. It cannot enable a feature
 /// the terminal did not report or the user disabled on startup.
@@ -161,7 +161,7 @@ fn serialize_pitch<S: Serializer>(
 
 /// A request made by a widget during a turn, applied before painting.
 #[derive(Clone, Copy)]
-pub(crate) enum FrameRequest {
+pub enum FrameRequest {
     /// A preference on a negotiated terminal.
     Live(FramePreference),
     /// An explicit simulated geometry.
@@ -170,7 +170,7 @@ pub(crate) enum FrameRequest {
 
 /// Keep automatic mode intact while an application temporarily uses glyphs.
 #[derive(Default)]
-pub(crate) struct FramePolicy {
+pub struct FramePolicy {
     /// The live terminal's automatic selection. Absent for headless hosts.
     pub(crate) host: Option<FrameSession>,
     /// Active live preference, preserved through resize and resume.

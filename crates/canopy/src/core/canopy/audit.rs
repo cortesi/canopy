@@ -1,12 +1,17 @@
 //! Check content against the final composed frame. Only a gallery or a
 //! test needs roles for a whole screen. Ordinary painting records none.
 
+use std::result;
+
 use itty_protocol::{Arms, Direction, Junction, SnappedBand, band_thickness};
 
 use super::Canopy;
 use crate::{
     Invalidation,
-    core::termbuf::{FrameObservations, TermBuf},
+    core::{
+        frame_session::REFERENCE_PITCH,
+        termbuf::{FrameObservations, TermBuf},
+    },
     error::{Error, Result},
     geom::Point,
     runtime::FrameContent,
@@ -34,10 +39,7 @@ impl Canopy {
             .ok_or_else(|| {
                 Error::Invalid("enable the frame audit and paint before checking clearance".into())
             })?;
-        let pitch = self
-            .frame_features()
-            .pitch
-            .unwrap_or(crate::core::frame_session::REFERENCE_PITCH);
+        let pitch = self.frame_features().pitch.unwrap_or(REFERENCE_PITCH);
         let audit = Audit { buf, roles, pitch };
         for (index, rule) in buf.frame_rules() {
             let at = audit.point(index);
@@ -60,17 +62,22 @@ impl Canopy {
 
 /// One physical frame and the origin of its visible cells.
 struct Audit<'a> {
+    /// Published screen cells.
     buf: &'a TermBuf,
+    /// Decoration and retained backdrop classifications.
     roles: &'a FrameObservations,
+    /// Column width and row height in pixels.
     pitch: (u16, u16),
 }
 
 impl Audit<'_> {
+    /// Translate a row-major index to grid coordinates.
     fn point(&self, index: usize) -> Point {
         let width = self.buf.size.w as usize;
         Point::new((index % width) as u32, (index / width) as u32)
     }
 
+    /// Include the exact geometry for reproduction.
     fn failure(&self, at: Point, reason: &str) -> Error {
         Error::Invalid(format!(
             "frame clearance at ({}, {}) on {}x{} cells, pitch {}x{}: {reason}",
@@ -107,6 +114,7 @@ impl Audit<'_> {
     }
 }
 
+/// Cells that must remain clear of line endpoints.
 fn lettering(content: FrameContent) -> bool {
     matches!(
         content,
@@ -123,7 +131,7 @@ fn check_band(
     rule: &Junction,
     pitch: (u16, u16),
     content: FrameContent,
-) -> std::result::Result<(), &'static str> {
+) -> result::Result<(), &'static str> {
     let (column, row) = (i32::from(pitch.0), i32::from(pitch.1));
     let thickness = band_thickness(column, rule.width, rule.style);
     let arms = rule.directions().ok_or("invalid junction arms")?;

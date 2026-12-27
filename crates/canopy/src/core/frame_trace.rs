@@ -122,7 +122,7 @@ pub enum FrameCellTrace {
 
 /// Only one request or completed publication is retained per runtime.
 #[derive(Default)]
-pub(crate) struct TraceState {
+pub struct TraceState {
     /// Changes only when a new request is accepted.
     serial: u64,
     /// Point for the next successful paint.

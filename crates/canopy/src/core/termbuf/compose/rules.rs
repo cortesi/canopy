@@ -641,9 +641,9 @@ fn explain(
             .copied()
             .or(scene.frames[pane.frame].owner.node)
     };
-    sample.panel = owner_of(owner);
     let mut available = false;
     let mut claimed = false;
+    sample.panel = owner_of(owner);
     for (vertical, sides, reason) in [
         (false, [Side::Top, Side::Bottom], "unsafe_horizontal_pitch"),
         (true, [Side::Left, Side::Right], "unsafe_vertical_pitch"),
