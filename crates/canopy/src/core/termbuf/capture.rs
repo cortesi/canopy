@@ -77,6 +77,22 @@ pub struct CapturedJunction {
     pub x: u16,
     /// Position from the top in 1/256 of the available vertical travel.
     pub y: u16,
+    /// Optional stroke color for the left arm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<schema::Color>")]
+    pub left: Option<itty_protocol::Color>,
+    /// Optional stroke color for the right arm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<schema::Color>")]
+    pub right: Option<itty_protocol::Color>,
+    /// Optional stroke color for the top arm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<schema::Color>")]
+    pub top: Option<itty_protocol::Color>,
+    /// Optional stroke color for the bottom arm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<schema::Color>")]
+    pub bottom: Option<itty_protocol::Color>,
     /// Upper left.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<schema::Outside>")]
@@ -104,6 +120,7 @@ impl BorderRun {
             y: point.y,
             width: self.stroke.width,
             color: self.stroke.color,
+            arm_colors: [point.left, point.right, point.top, point.bottom],
             layer: self.stroke.layer,
             radius: self.radius.unwrap_or(0),
             fills: [point.nw, point.ne, point.se, point.sw],
@@ -132,7 +149,7 @@ mod schema {
 
     /// Stroke color.
     #[derive(JsonSchema)]
-    enum Color {
+    pub(super) enum Color {
         /// Literal RGB value.
         Rgb(u8, u8, u8),
         /// Palette index.
@@ -342,7 +359,12 @@ impl TermBuf {
                     offset: 0,
                 };
                 let [nw, ne, se, sw] = node.fills;
+                let [left, right, top, bottom] = node.arm_colors;
                 let point = CapturedJunction {
+                    left,
+                    right,
+                    top,
+                    bottom,
                     x: node.x,
                     y: node.y,
                     nw,

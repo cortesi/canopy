@@ -728,6 +728,9 @@ fn supported_change(features: Features, color: bool, mut change: Change) -> Opti
             if !features.junction {
                 return None;
             }
+            if !features.arm_colors || !color {
+                node.arm_colors = [None; 4];
+            }
             if !color {
                 node.color = itty_protocol::Color::Foreground;
                 for fill in node.fills.iter_mut().flatten() {
@@ -943,6 +946,7 @@ mod tests {
         let east = Some(Outside::Rgb(32, 42, 52));
         let joined = Change::Junction(Junction {
             arms: 3072,
+            arm_colors: [None, None, Some(Color::Palette(9)), None],
             x: 128,
             y: 128,
             width: 30,
@@ -951,6 +955,16 @@ mod tests {
             radius: 0,
             fills: [None, east, east, None],
         });
+        let old = Features {
+            arm_colors: false,
+            ..Features::ALL
+        };
+        let Some(Change::Junction(uniform)) = supported_change(old, true, joined) else {
+            panic!("a B peer still supports uniform junctions")
+        };
+        assert_eq!(uniform.arm_colors, [None; 4]);
+        assert_eq!(uniform.color, Color::Palette(3));
+        assert_eq!(supported_change(Features::ALL, true, joined), Some(joined));
         let mut backend = CrosstermRender::capturing();
         backend.borders = Some(Features::BASE);
         backend.border(Point::ZERO, displaced, 1, 3)?;

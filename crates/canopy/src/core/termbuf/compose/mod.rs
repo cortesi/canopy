@@ -31,8 +31,10 @@ pub(super) enum Channel {
     Ink(usize),
     /// Original background behind the cutout.
     Outside,
-    /// All arms of one movable junction.
+    /// Center and all arms without overrides.
     Junction,
+    /// Independent foreground in mask order.
+    Arm(usize),
     /// One quadrant of a junction background in clockwise wire order.
     Fill(usize),
 }
@@ -51,6 +53,11 @@ impl Channel {
             Self::Junction => {
                 if let Some(point) = &mut set.junction {
                     point.color = style.fg.border_color();
+                }
+            }
+            Self::Arm(i) => {
+                if let Some(point) = &mut set.junction {
+                    point.arm_colors[i] = Some(style.fg.border_color());
                 }
             }
             Self::Fill(quadrant) => {
@@ -225,6 +232,11 @@ struct Claim {
 }
 
 impl Claim {
+    /// Matching colors can diverge on a later animation tick.
+    fn same_ink(&self, other: &Self) -> bool {
+        self.stroke.color == other.stroke.color && self.motion == other.motion
+    }
+
     /// Later declarations win a tie on the same side. The caller visits
     /// them in order and replaces a winner on equality.
     fn rank(&self) -> (u8, u8, bool) {

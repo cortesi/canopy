@@ -124,6 +124,8 @@ fn reserved_cells_match_the_two_pane_reference_and_follow_focus() -> Result<()> 
             assert!(junction.is_valid());
             assert_eq!((junction.arms, junction.x, junction.y), (arms, 128, y));
             assert_eq!(junction.fills, fills);
+            let left = (arms != 3072).then(|| Color::White.border_color());
+            assert_eq!(junction.arm_colors, [left, None, None, None]);
             let (width, color) = if row == 2 {
                 (64, Color::White)
             } else {
@@ -157,7 +159,7 @@ fn displaced_surfaces_repaint_independently_after_the_other_pane_overwrites_them
         let left = render.frame_outline(west, [None; 4], 128, [false, true]);
         let right = render.frame_outline(east, [None; 4], 128, [true, false]);
         render.fill("blink", west, ' ')?;
-        box_strokes(render, left, west, ink);
+        box_strokes(render, left, west, LINE);
         render.fill("east", east, ' ')?;
         box_strokes(render, right, east, ink);
         Ok(())
@@ -175,6 +177,10 @@ fn displaced_surfaces_repaint_independently_after_the_other_pane_overwrites_them
         let top = buf.borders[&4].junction.unwrap();
         assert_eq!(top.fills, [moving, moving, blue, moving]);
         assert_eq!(top.color, color.border_color());
+        assert_eq!(
+            top.arm_colors,
+            [Some(Color::White.border_color()), None, None, None]
+        );
         let middle = buf.borders[&13].junction.unwrap();
         assert_eq!(middle.fills, [moving, blue, blue, moving]);
         assert!(middle.is_valid() && top.is_valid());
@@ -192,6 +198,50 @@ fn incompatible_bars_choose_one_connected_base_profile() -> Result<()> {
     for set in buf.borders.values() {
         assert!(set.junction.is_none());
         assert!(set.segments.iter().flatten().all(|s| s.offset == 0));
+    }
+    Ok(())
+}
+
+#[test]
+fn animated_arm_does_not_inherit_a_stationary_divider() -> Result<()> {
+    let mut buf = paint(|render| {
+        let west = Rect::new(0, 0, 5, 5);
+        let east = Rect::new(4, 0, 5, 5);
+        let left = render.frame_outline(west, [None; 4], 128, [false, true]);
+        let right = render.frame_outline(east, [None; 4], 128, [true, false]);
+        box_strokes(
+            render,
+            left,
+            west,
+            EdgeStroke {
+                style: "blink",
+                ..LINE
+            },
+        );
+        box_strokes(
+            render,
+            right,
+            east,
+            EdgeStroke {
+                style: "focus",
+                priority: 8,
+                ..LINE
+            },
+        );
+        Ok(())
+    })?;
+    buf.compose_borders(FrameFeatures::default(), |_, _| false);
+    let start = Instant::now();
+    for (ms, color) in [(0, Color::Red), (100, Color::Yellow), (200, Color::Red)] {
+        buf.apply_motion(&MotionClocks {
+            now: start + Duration::from_millis(ms),
+            ..MotionClocks::at(start)
+        });
+        for i in [4, 40] {
+            let tee = buf.borders[&i].junction.unwrap();
+            assert_eq!(tee.arm_colors[0], Some(color.border_color()));
+            assert_eq!(tee.color, Color::Yellow.border_color());
+        }
     }
     Ok(())
 }

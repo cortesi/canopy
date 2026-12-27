@@ -297,7 +297,8 @@ impl SupportingCell {
         {
             return false;
         }
-        let junction = self.shared && self.divider(0).is_some();
+        let stem = self.divider(0).filter(|_| self.shared);
+        let junction = stem.is_some();
         let mut ink = None;
         let mut horizontal = None;
         for claim in self.halves.iter().flatten() {
@@ -309,6 +310,15 @@ impl SupportingCell {
             if (rim.shared && !features.junction)
                 || stroke.style != Style::Solid
                 || travel(pitch, stroke.width, vertical) < 2
+            {
+                return false;
+            }
+            // A B-only peer would give the entire bar the stem color.
+            // Fall back together before any of the row has been emitted.
+            if !vertical
+                && features.color
+                && !features.arm_colors
+                && stem.is_some_and(|s| !s.same_ink(claim))
             {
                 return false;
             }
@@ -477,8 +487,23 @@ impl Paint<'_> {
             .flatten()
             .filter(|claim| !claim.slot.vertical())
             .max_by_key(|claim| claim.rank());
-        let winner = bar.filter(|bar| bar.rank() > stem.rank()).unwrap_or(stem);
-        let stroke = self.stroke(Channel::Junction, winner, above);
+        // The divider owns the center. Each pane keeps its horizontal
+        // half even when the other pane wins the divider.
+        let stroke = self.stroke(Channel::Junction, stem, above);
+        let mut arm_colors = [None; 4];
+        if self.features.color
+            && self.features.arm_colors
+            && let Some(bar) = bar
+        {
+            let start = bar.slot.segment & !1;
+            for (i, claim) in cell.halves[start..start + 2].iter().enumerate() {
+                if let Some(arm) = claim
+                    && !arm.same_ink(stem)
+                {
+                    arm_colors[i] = Some(self.stroke(Channel::Arm(i), arm, above).color);
+                }
+            }
+        }
         // A thumb can make the stem thicker, but the T must remain flush
         // with the horizontal bands that meet it on both sides.
         let width = bar.map_or(stroke.width, |bar| bar.stroke.width);
@@ -501,6 +526,7 @@ impl Paint<'_> {
             width,
             layer: stroke.layer,
             color: stroke.color,
+            arm_colors,
             radius: 0,
             fills: array::from_fn(|i| regions[i].map(|sample| self.fill(Channel::Fill(i), sample))),
         }

@@ -197,6 +197,8 @@ pub struct FrameFeatures {
     pub offset: bool,
     /// Independently filled arms can meet at a movable point.
     pub junction: bool,
+    /// Each arm of a square junction can use its own stroke color.
+    pub arm_colors: bool,
     /// Exact cell width and height in device pixels, when known.
     pub pitch: Option<(u16, u16)>,
 }
@@ -212,6 +214,7 @@ impl Default for FrameFeatures {
             outside: true,
             offset: true,
             junction: true,
+            arm_colors: true,
             pitch: None,
         }
     }

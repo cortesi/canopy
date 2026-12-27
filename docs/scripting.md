@@ -1051,7 +1051,9 @@ edge to 256 at the opposite limit of the stroke's travel.
 A run with a `junction` occupies its cells exclusively. Its `mask` selects
 arms. The junction's `x` and `y` locate the intersection from the left
 and top in 256ths of the available travel. The optional `nw`, `ne`, `se`
-and `sw` fills describe the four regions around it.
+and `sw` fills describe the four regions around it. The center uses the
+stroke color. The optional `left`, `right`, `top` and `bottom` arm colors
+override it on the corresponding arms of a square junction.
 
 Use `node.semantics.frames` to inspect each pane. The `outer`, `content`,
 `header`, `footer`, `vertical`, and `horizontal` rectangles are relative to the

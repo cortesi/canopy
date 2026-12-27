@@ -1492,6 +1492,7 @@ fn divider() -> itty_protocol::BorderSet {
     BorderSet {
         junction: Some(Junction {
             arms: 3072,
+            arm_colors: [None, None, Some(Color::Palette(7)), None],
             x: 128,
             y: 128,
             width: 30,
@@ -1535,6 +1536,8 @@ fn junction_strips_replace_rounded_edges_and_clear_atomically() -> Result<()> {
     let capture = joined.capture();
     let json = serde_json::to_value(&capture).unwrap();
     let point = &json["borders"][0]["junction"];
+    assert_eq!(point["top"]["Palette"], 7);
+    assert!(point.get("bottom").is_none());
     assert!(point.get("nw").is_none());
     assert_eq!(point["se"]["Rgb"], serde_json::json!([32, 42, 52]));
     let decoded = serde_json::from_value::<ScreenCapture>(json).unwrap();
@@ -1545,6 +1548,22 @@ fn junction_strips_replace_rounded_edges_and_clear_atomically() -> Result<()> {
         (run.vertical, run.len, run.junction()),
         (true, 6, Some(node))
     );
+
+    let mut recolored = joined.clone();
+    recolored
+        .borders
+        .get_mut(&4)
+        .unwrap()
+        .junction
+        .as_mut()
+        .unwrap()
+        .arm_colors[2] = None;
+    recolored.emit_diff(&joined, &mut grid)?;
+    grid.verify(&recolored)?;
+    assert_eq!(grid.commands.len(), 1);
+    assert!(grid.text_runs.is_empty());
+    joined.emit_diff(&recolored, &mut grid)?;
+    grid.clear_log();
 
     let mut moved = joined.clone();
     moved

@@ -3601,6 +3601,8 @@ pub mod input {
             pub offset: bool,
             /// Independently filled arms can meet at a movable point.
             pub junction: bool,
+            /// Each arm of a square junction can use its own stroke color.
+            pub arm_colors: bool,
             /// Exact cell width and height in device pixels, when known.
             pub pitch: Option<(u16, u16)>,
         }
@@ -4835,6 +4837,22 @@ pub mod render {
         pub x: u16,
         /// Position from the top in 1/256 of the available vertical travel.
         pub y: u16,
+        /// Optional stroke color for the left arm.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<schema::Color>")]
+        pub left: Option<itty_protocol::Color>,
+        /// Optional stroke color for the right arm.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<schema::Color>")]
+        pub right: Option<itty_protocol::Color>,
+        /// Optional stroke color for the top arm.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<schema::Color>")]
+        pub top: Option<itty_protocol::Color>,
+        /// Optional stroke color for the bottom arm.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<schema::Color>")]
+        pub bottom: Option<itty_protocol::Color>,
         /// Upper left.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(with = "Option<schema::Outside>")]

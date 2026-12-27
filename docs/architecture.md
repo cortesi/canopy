@@ -697,10 +697,13 @@ also requires a confirmed pixel encoding and a usable cell pitch. A
 multiplexer or embedded shell that cannot relay attributes must leave the
 query unanswered.
 
-The terminal negotiates `offset` and `junction` separately from pixel
+The terminal negotiates `offset`, `junction` and `arm-colors` separately from pixel
 mouse input. An offset moves an inside stroke through a reserved cell.
 A junction connects a divider to a horizontal stroke and fills the
-regions on each side independently. Live sessions need a known cell
+regions on each side independently. With `arm-colors`, the divider owns
+the center of the T and the adjoining panes each own their horizontal
+arm. A mixed-color join on an older peer uses the base layout for the
+whole connected row. Live sessions need a known cell
 pitch for this geometry. Without it or the required features, Canopy
 uses the base protocol for the whole connected frame. It centers
 dividers and omits an outer rule if it would touch adjacent text.

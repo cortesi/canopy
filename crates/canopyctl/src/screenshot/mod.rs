@@ -746,6 +746,10 @@ mod tests {
             radius: None,
             outside: None,
             junction: Some(CapturedJunction {
+                left: Some(Ink::Rgb(60, 60, 60)),
+                right: None,
+                top: None,
+                bottom: None,
                 x: 128,
                 y: 197,
                 nw: exterior,
@@ -765,6 +769,7 @@ mod tests {
         edge.junction = None;
         edge.outside = Some(Outside::Rgb(16, 24, 32));
         edge.stroke.offset = 197;
+        edge.stroke.color = Ink::Rgb(60, 60, 60);
         capture.borders = vec![edge, BorderRun { x: 1, ..divider() }];
         let mut shot = Screenshot::new(ScreenshotOptions::default())?;
         [shot.cell_w, shot.cell_h] = [17, 37];
@@ -773,6 +778,8 @@ mod tests {
             for y in 0..37 {
                 let expected = if y < 27 {
                     [16, 24, 32]
+                } else if y < 29 && x < 24 {
+                    [60, 60, 60]
                 } else if y < 29 || (24..26).contains(&x) {
                     [128, 160, 192]
                 } else if x < 17 {

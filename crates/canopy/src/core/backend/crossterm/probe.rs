@@ -215,6 +215,7 @@ impl ProbeResult {
         self.borders.map(|mut features| {
             features.offset &= self.complete && self.pitch.is_some_and(|(w, h)| w > 0 && h > 0);
             features.junction &= features.offset;
+            features.arm_colors &= features.junction;
             features
         })
     }

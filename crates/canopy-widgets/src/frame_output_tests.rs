@@ -286,6 +286,15 @@ fn connected_panes_keep_their_layout_and_fills_through_focus_and_fallback() -> R
                         (node.width, node.color),
                         if focused { (24, marked) } else { (30, resting) }
                     );
+                    if node.arms != 3072 {
+                        let west = usize::from(cell.point.column.0 == 53);
+                        for side in 0..2 {
+                            let expected = if west + side == i { marked } else { resting };
+                            assert_eq!(node.arm_colors[side].unwrap_or(node.color), expected);
+                            assert_eq!(node.arm_colors[side].is_some(), expected != node.color);
+                        }
+                    }
+                    assert_eq!(node.arm_colors[2..], [None; 2]);
                     match (node.arms, node.y) {
                         (2816, 197) => arms[0] += 1,
                         (3072, 128) => {
@@ -302,6 +311,12 @@ fn connected_panes_keep_their_layout_and_fills_through_focus_and_fallback() -> R
                 assert_eq!(distinct, if i == 1 { 44 } else { 22 });
             });
         }
+        features.arm_colors = false;
+        h.canopy.set_frame_features(features);
+        let wire = replay.draw(&mut h, "single-color junction peer", TurnInput::Prepare)?;
+        assert_eq!(occurrences(&wire, b"cell-border;junction;"), 0);
+        assert_eq!(occurrences(&wire, b"offset="), 0);
+        assert!(h.buf().borders().iter().any(|run| run.mask == 3072));
         features.junction = false;
         h.canopy.set_frame_features(features);
         let wire = replay.draw(&mut h, "base divider", TurnInput::Prepare)?;
