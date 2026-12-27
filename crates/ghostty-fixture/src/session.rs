@@ -9,14 +9,21 @@ use std::{
 
 use anyhow::{Context as _, Result, ensure};
 use canopy::{
-    error::Error,
+    Canopy,
+    error::{self, Error},
     script::AutomationHandle,
     terminal::{RunOptions, runloop},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::scene::{self, Case};
+use crate::{
+    columns,
+    scene::{self, Case},
+};
+
+/// Apply a frame and report the persistent image ID for image scenes.
+type Paint = fn(&mut Canopy, &str) -> error::Result<Option<u32>>;
 
 /// Bound incoming JSON Lines without buffering an unbounded line on error.
 const LINE_LIMIT: u64 = 4096;
@@ -47,13 +54,13 @@ fn send(socket: &mut UnixStream, value: &Value) -> Result<()> {
 
 /// Run the actions until EOF or until the last checkpoint needs the primary
 /// screen. For that checkpoint the main thread must first restore the terminal.
-fn drive(input: &mut BufReader<UnixStream>, app: &AutomationHandle) -> Result<bool> {
+fn drive(input: &mut BufReader<UnixStream>, app: &AutomationHandle, paint: Paint) -> Result<bool> {
     while let Some(Command { action }) = next(input)? {
         if action == "return" {
             return Ok(true);
         }
         let response = app.request(move |app| {
-            let id = scene::update(app, &action)?;
+            let id = paint(app, &action)?;
             let marker = format!("parity:{action}");
             if !app.queue_terminal_apc(&marker)? {
                 return Err(Error::Invalid("terminal unavailable".into()));
@@ -74,11 +81,18 @@ fn drive(input: &mut BufReader<UnixStream>, app: &AutomationHandle) -> Result<bo
 pub fn run() -> Result<()> {
     let socket = UnixStream::connect(env::var("PARITY_SOCKET")?)?;
     let mut input = BufReader::new(socket);
-    let case = Case::parse(&env::var("PARITY_CASE")?)?;
-    let app = scene::app(case)?;
+    let (app, paint): (_, Paint) = match env::var("PARITY_CASE")?.as_str() {
+        "borders-columns" => (columns::app()?, |app, action| {
+            columns::update(app, action)?;
+            Ok(None)
+        }),
+        name => (scene::app(Case::parse(name)?)?, |app, action| {
+            scene::update(app, action).map(Some)
+        }),
+    };
     let automation = app.automation_handle();
     let controller = thread::Builder::new().spawn(move || -> Result<_> {
-        let result = drive(&mut input, &automation);
+        let result = drive(&mut input, &automation, paint);
         let exit = automation.request(|app| {
             app.with_root_context(|ctx| {
                 ctx.exit(0);

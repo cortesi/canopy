@@ -4,6 +4,7 @@
 //! exactly which output precedes a checkpoint, even when the socket wins a
 //! race.
 
+mod columns;
 mod modal;
 mod scene;
 
