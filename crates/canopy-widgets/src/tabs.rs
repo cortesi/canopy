@@ -821,7 +821,7 @@ impl Widget for TabBar {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, rc::Rc};
+    use std::{cell::RefCell, mem, rc::Rc};
 
     use canopy::{
         Register, Setup,
@@ -1592,6 +1592,8 @@ mod tests {
     /// Root that mounts a bar over two focusable pages that it shows itself.
     #[derive(Default)]
     struct BarOwner {
+        /// The look to measure on the bar.
+        look: TabsLook,
         /// The bar, the page its scope names, and the other page.
         nodes: Vec<NodeId>,
         /// Indexes that the bar posted, in order.
@@ -1630,6 +1632,7 @@ mod tests {
             let scope = c.add_child(c.node_id(), Page)?;
             let other = c.add_child(c.node_id(), Page)?;
             let mut bar = TabBar::new()
+                .with_look(self.look)
                 .with_scope(scope)
                 .with_on_select(Self::callback_selected(c));
             bar.set_tabs(vec!["view".into(), "terminal".into()], 0);
@@ -1647,6 +1650,67 @@ mod tests {
         fn register(setup: &mut Setup) -> Result<()> {
             setup.add_commands::<Self>()
         }
+    }
+
+    #[test]
+    fn adaptive_tabs_and_bar_reveal_and_click_the_same_labels() -> Result<()> {
+        let look = TabsLook::Bordered(BoxGlyphs::ROUND);
+        let owner = Owner {
+            look,
+            ..Owner::default()
+        };
+        let relay = BarOwner {
+            look,
+            ..BarOwner::default()
+        };
+        let mut tabs = Harness::builder(owner)
+            .register::<Owner>()
+            .size(24, 6)
+            .build()?;
+        let mut bar = Harness::builder(relay)
+            .register::<BarOwner>()
+            .size(24, 6)
+            .build()?;
+        let nodes = bar.with_root_widget(|o: &mut BarOwner| o.nodes.clone());
+        for mode in [FrameMode::Glyphs, FrameMode::Precise, FrameMode::Gutters] {
+            for (harness, first, last) in
+                [(&mut tabs, "One", "Two"), (&mut bar, "view", "terminal")]
+            {
+                harness.canopy.set_frame_mode(mode);
+                harness.render()?;
+                let row = u32::from(mode == FrameMode::Glyphs);
+                let start = 1 + row;
+                assert_eq!(harness.locate(first).unwrap().tl, Point::new(start, row));
+                harness.click_text(last)?;
+                harness.canopy.set_screen_size(Size::new(12, 5))?;
+                harness.render()?;
+                assert!(harness.locate(last).is_some(), "{mode:?} {last}");
+                harness.canopy.set_screen_size(Size::new(24, 6))?;
+                harness.render()?;
+                harness.click_text(first)?;
+                assert_eq!(
+                    harness.buf().borders().is_empty(),
+                    mode == FrameMode::Glyphs
+                );
+            }
+            bar.canopy
+                .with_root_context(|c| c.set_focus(nodes[2]).map(drop))?;
+            bar.render()?;
+            assert_eq!(
+                bar.canopy
+                    .with_root_view(|c| c.view_of(nodes[0]).unwrap().outer.h),
+                look.rows(mode)
+            );
+            assert_eq!(
+                tabs.with_root_widget(|o: &mut Owner| mem::take(&mut o.changes)),
+                [1, 0]
+            );
+            assert_eq!(
+                bar.with_root_widget(|o: &mut BarOwner| mem::take(&mut o.selections)),
+                [1, 0]
+            );
+        }
+        Ok(())
     }
 
     #[test]

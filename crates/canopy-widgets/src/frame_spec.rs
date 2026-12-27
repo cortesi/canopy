@@ -2,6 +2,7 @@
 
 use std::{error, fmt};
 
+pub use canopy::render::Pattern;
 use canopy::{
     error::Error,
     layout::{Edges, FrameInsets},
@@ -100,19 +101,6 @@ bounded!(
     u8,
     0..=15
 );
-
-/// How a stroke runs along an edge.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pattern {
-    /// Continuous line.
-    Solid,
-    /// Two parallel lines.
-    Double,
-    /// Short dashes.
-    Dashed,
-    /// Dots.
-    Dotted,
-}
 
 /// One side of an outline.
 #[derive(Clone, Debug, PartialEq, Eq)]

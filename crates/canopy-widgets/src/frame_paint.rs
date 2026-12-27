@@ -6,12 +6,12 @@ use canopy::{
     error::Result,
     geom::{Line, Rect},
     layout::{FrameLayout, FrameMode},
-    render::{EdgeStroke, Outline, Pattern as EdgePattern, Render, Side},
+    render::{EdgeStroke, Outline, Render, Side},
     runtime::{FrameInfo, WidgetSemantics},
     text,
 };
 
-use crate::{Band, Caption, Corner, FrameSpec, Pattern, Stroke};
+use crate::{Band, Caption, Corner, FrameSpec, Stroke};
 
 /// The frame of a single-child container, including unabridged captions.
 pub(crate) fn describe(ctx: &dyn ViewContext, spec: &FrameSpec) -> WidgetSemantics {
@@ -264,12 +264,7 @@ fn edge_ink(stroke: &Stroke, gutter: bool) -> EdgeStroke<'_> {
         style: &stroke.style,
         width: stroke.width.get(),
         priority: stroke.priority.get(),
-        pattern: match stroke.pattern {
-            Pattern::Solid => EdgePattern::Solid,
-            Pattern::Double => EdgePattern::Double,
-            Pattern::Dashed => EdgePattern::Dashed,
-            Pattern::Dotted => EdgePattern::Dotted,
-        },
+        pattern: stroke.pattern,
         gutter,
     }
 }

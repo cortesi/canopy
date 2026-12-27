@@ -181,6 +181,8 @@ pub mod list {
 }
 
 #[cfg(test)]
+mod adaptive_tests;
+#[cfg(test)]
 mod remount_test_support;
 #[cfg(test)]
 mod render_tests;

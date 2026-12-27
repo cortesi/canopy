@@ -974,6 +974,39 @@ mod tests {
     }
 
     #[test]
+    fn adaptive_answers_remeasure_an_open_confirmation() -> Result<()> {
+        let look = ButtonLook::Bordered(crate::BoxGlyphs::ROUND);
+        let host = Host {
+            look,
+            ..Host::default()
+        };
+        let mut harness = host_with(host, 50, 16, Arc::new(ManualClock::new()))?;
+        ask(&mut harness, "ok")?;
+        let yes = answer_node(&mut harness, 0)?;
+        let no = answer_node(&mut harness, 1)?;
+        for mode in [
+            FrameMode::Glyphs,
+            FrameMode::Gutters,
+            FrameMode::Precise,
+            FrameMode::Glyphs,
+        ] {
+            harness.canopy.set_frame_mode(mode);
+            harness.render()?;
+            harness.canopy.with_root_view(|ctx| {
+                for (node, label) in [(yes, "yes"), (no, "no")] {
+                    let expected = Button::new(label).with_look(look).size(mode);
+                    assert_eq!(ctx.view_of(node).unwrap().outer.size(), expected);
+                }
+            });
+            assert!(harness.tbuf().contains_text("yes"));
+            assert!(harness.tbuf().contains_text("no"));
+        }
+        harness.click_text("yes")?;
+        assert_eq!(answered(&mut harness), ["yes"]);
+        Ok(())
+    }
+
+    #[test]
     fn a_message_of_several_lines_shows_each_line_above_the_answers() -> Result<()> {
         let mut harness = dialog("/tmp/alpha\n- first fact\n- second fact", 50, 14)?;
         let screen = harness.screen();
