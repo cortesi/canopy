@@ -915,6 +915,19 @@ impl Columns {
 }
 
 impl Columns {
+    /// Draw the same shared borders as [`Self::with_frame`] for panes that
+    /// a host lays out and paints itself. Pass the outer frame and each
+    /// visible interior with its focus flag, in order from left to right.
+    /// Leave one cell around the interiors and one cell between them.
+    /// The pane with focus owns both shared edges.
+    pub fn draw_frame(
+        rndr: &mut Render<'_>,
+        area: Rect,
+        panes: impl IntoIterator<Item = (Rect, bool)>,
+        light: BoxGlyphs,
+        focused: BoxGlyphs,
+    ) -> canopy::error::Result<()>;
+
     /// Move focus to another displayed pane by a signed offset from the
     /// [marked pane](Columns::marked_pane), or from the first when none is
     /// marked, wrapping around.

@@ -557,55 +557,77 @@ impl Columns {
             return Ok(());
         }
         let focus = self.marked(ctx, ctx.node_id(), panes);
-        // Each displayed pane's columns, in this widget's outer coordinates,
-        // whether it holds focus, and the pane.
-        let spans: Vec<(u32, u32, bool, NodeId)> = panes
+        let spans: Vec<_> = panes
             .iter()
-            .filter_map(|pane| {
-                let outer = ctx.view_of(*pane)?.outer;
+            .filter_map(|&pane| {
+                let outer = ctx.view_of(pane)?.outer;
                 let x = u32::try_from(i64::from(outer.tl.x) - i64::from(own.tl.x)).ok()?;
-                Some((x, outer.w, focus == Some(*pane), *pane))
+                Some((Rect::new(x, 1, outer.w, own.h - 2), pane))
             })
             .collect();
-        let Some(&(last_x, last_w, ..)) = spans.last() else {
+        Self::draw_frame(
+            rndr,
+            ctx.view().outer_rect_local(),
+            spans
+                .iter()
+                .map(|&(rect, pane)| (rect, focus == Some(pane))),
+            light,
+            focused,
+        )?;
+        for (rect, pane) in spans {
+            let end = self.render_label(rndr, pane, rect.tl.x, rect.w)?;
+            self.render_title(rndr, pane, rect.tl.x, end)?;
+        }
+        Ok(())
+    }
+
+    /// Draw the same shared borders as [`Self::with_frame`] for panes that
+    /// a host lays out and paints itself. Pass the outer frame and each
+    /// visible interior with its focus flag, in order from left to right.
+    /// Leave one cell around the interiors and one cell between them.
+    /// The pane with focus owns both shared edges.
+    pub fn draw_frame(
+        rndr: &mut Render,
+        area: Rect,
+        panes: impl IntoIterator<Item = (Rect, bool)>,
+        light: BoxGlyphs,
+        focused: BoxGlyphs,
+    ) -> Result<()> {
+        if area.h < 2 || area.w == 0 {
             return Ok(());
-        };
-        let look = |lit: bool| {
+        }
+        let look = |lit| {
             if lit {
                 ("columns/divider/focused", focused)
             } else {
                 ("columns/divider", light)
             }
         };
-        let bottom = own.h - 1;
-        for &(x, w, lit, pane) in &spans {
-            let (style, glyphs) = look(lit);
-            rndr.fill(style, Rect::new(x, 0, w, 1), glyphs.horizontal)?;
-            rndr.fill(style, Rect::new(x, bottom, w, 1), glyphs.horizontal)?;
-            let end = self.render_label(rndr, pane, x, w)?;
-            self.render_title(rndr, pane, x, end)?;
-        }
-        // A side lies left of each pane and right of the last, between the
-        // panes on either side of it.
-        for side in 0..=spans.len() {
-            let left = side.checked_sub(1).map(|pane| spans[pane].2);
-            let right = spans.get(side).map(|span| span.2);
-            let x = match spans.get(side) {
-                Some(&(x, ..)) => x.saturating_sub(1),
-                None => last_x + last_w,
-            };
-            if x >= own.w {
-                continue;
+        let top = area.tl.y;
+        let bottom = area.bottom() - 1;
+        let side = |r: &mut Render, x, left, right| -> Result<()> {
+            if x < area.tl.x || x >= area.right() {
+                return Ok(());
             }
             let (style, glyphs) = look(left == Some(true) || right == Some(true));
-            rndr.fill(
-                style,
-                Rect::new(x, 1, 1, bottom.saturating_sub(1)),
-                glyphs.vertical,
-            )?;
-            let (top, low) = junctions(glyphs, left, right);
-            rndr.fill(style, Rect::new(x, 0, 1, 1), top)?;
-            rndr.fill(style, Rect::new(x, bottom, 1, 1), low)?;
+            r.fill(style, Rect::new(x, top + 1, 1, area.h - 2), glyphs.vertical)?;
+            let (high, low) = junctions(glyphs, left, right);
+            r.fill(style, Rect::new(x, top, 1, 1), high)?;
+            r.fill(style, Rect::new(x, bottom, 1, 1), low)
+        };
+        let mut previous = None;
+        let mut end = area.tl.x;
+        for (pane, lit) in panes {
+            let (style, glyphs) = look(lit);
+            for y in [top, bottom] {
+                rndr.fill(style, Rect::new(pane.tl.x, y, pane.w, 1), glyphs.horizontal)?;
+            }
+            side(rndr, pane.tl.x.saturating_sub(1), previous, Some(lit))?;
+            previous = Some(lit);
+            end = pane.right();
+        }
+        if previous.is_some() {
+            side(rndr, end, previous, None)?;
         }
         Ok(())
     }

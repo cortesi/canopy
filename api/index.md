@@ -107,7 +107,7 @@ Built-in widgets for canopy applications.
 - Declared features: default, devtools, graphics, syntax, terminal-widget
 - Workspace dependencies: canopy, canopy-icons (optional), canopy-mosaic, canopy-xmark (optional)
 - Workspace dependents: canopy-fileselect, canopy-markdown, canopy-options, ghostty-fixture, gyms, hello, reader, todo
-- Items: 1408
+- Items: 1409
 - Exposes: canopy, canopy-mosaic, grep-regex, image, syntect
 
 ## canopy-markdown
