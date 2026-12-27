@@ -297,6 +297,38 @@ fn monochrome_gap_masks_the_opposite_pane_too() -> Result<()> {
 }
 
 #[test]
+fn image_tiles_can_meet_a_base_rule_but_both_halves_of_an_icon_need_space() -> Result<()> {
+    let mut scene = paint(|render| {
+        let rect = Rect::new(2, 1, 5, 4);
+        let outline = render.frame_outline(rect, [None; 4], 128, [false; 2]);
+        box_strokes(render, outline, rect, LINE);
+        Ok(())
+    })?;
+    for x in [0, 1, 7, 8] {
+        scene.put_placeholder(Point::new(x, 2), '\u{305}', '\u{305}', scene.cells[0].style)?;
+    }
+    for icons in [false, true] {
+        let mut buf = scene.clone();
+        if icons {
+            buf.set_icon_text(Point::new(0, 2), 2, "ab");
+            buf.set_icon_text(Point::new(7, 2), 2, "cd");
+        }
+        buf.compose_borders(
+            FrameFeatures {
+                offset: false,
+                junction: false,
+                ..Default::default()
+            },
+            |_, _| false,
+        );
+        for x in [2, 6] {
+            assert_eq!(buf.borders.contains_key(&(2 * 9 + x)), !icons);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn exposed_text_suppresses_only_the_unsafe_side_on_base_hosts() -> Result<()> {
     let scene = paint(|render| {
         render.fill("under", Rect::new(4, 0, 1, 1), 'x')?;

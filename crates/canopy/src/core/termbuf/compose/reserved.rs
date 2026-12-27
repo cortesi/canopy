@@ -9,7 +9,9 @@ use std::{
 
 use itty_protocol::{BorderSet, Color, Junction, Layer, Outside, Placement, Stroke, Style};
 
-use super::{Channel, Claim, Frame, FrameFeatures, Painter, Point, Sample, Slot, TermBuf};
+use super::{
+    Channel, Claim, Frame, FrameFeatures, PLACEHOLDER_CHAR, Painter, Point, Sample, Slot, TermBuf,
+};
 
 /// One physical cell of a frame, sampled before filling any of its panes.
 #[derive(Clone, Debug, PartialEq)]
@@ -90,10 +92,22 @@ impl Rim {
     }
 }
 
-/// Whether a cell contains user-visible text, including a wide continuation.
+/// Never replace text, a wide continuation or an image with a rule.
 fn occupied(buf: &TermBuf, index: usize) -> bool {
     let cell = &buf.cells[index];
     !cell.is_empty() && (cell.ch != ' ' || !cell.suffix.is_empty())
+}
+
+/// A neighboring image can meet the edge of an overlay. Icon tiles take
+/// the place of text, so keep their entire span clear like a wide glyph.
+fn needs_gap(buf: &TermBuf, index: usize) -> bool {
+    if buf.cells[index].ch != PLACEHOLDER_CHAR {
+        return occupied(buf, index);
+    }
+    buf.icon_text
+        .range(..=index)
+        .next_back()
+        .is_some_and(|(&start, (cols, _))| index - start < *cols)
 }
 
 /// Addendum A measures stroke thickness against the same column on both axes.
@@ -201,7 +215,7 @@ impl Rims {
                     .slot
                     .edge(buf.size)
                     .1
-                    .is_some_and(|i| occupied(buf, i))
+                    .is_some_and(|i| needs_gap(buf, i))
                 {
                     omit.insert((cell.contour, claim.slot.side()));
                 }
@@ -251,7 +265,7 @@ impl SupportingCell {
                 index: claim.slot.index,
                 segment: end * 2,
             };
-            edge.edge(buf.size).1.is_some_and(|i| occupied(buf, i))
+            edge.edge(buf.size).1.is_some_and(|i| needs_gap(buf, i))
         })
     }
 

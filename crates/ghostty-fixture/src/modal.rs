@@ -169,9 +169,18 @@ mod tests {
 
     #[test]
     fn mounted_dialog_preserves_the_preview_and_reveals_the_changed_ground() -> Result<()> {
-        for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
+        for (mode, movable) in [
+            (FrameMode::Glyphs, false),
+            (FrameMode::Gutters, true),
+            (FrameMode::Precise, true),
+            (FrameMode::Precise, false),
+        ] {
             let mut app = scene::app(Case::Combined)?;
             app.set_frame_mode(mode);
+            let mut features = app.frame_features();
+            features.offset = movable;
+            features.junction = movable;
+            app.set_frame_features(features);
             app.set_graphics(GraphicsCapabilities {
                 kitty_placeholders: true,
                 cell_pixels: Some((19, 36)),
@@ -206,6 +215,11 @@ mod tests {
                 );
                 if mode != FrameMode::Glyphs && shown {
                     assert_ne!(edges, last_edges, "{mode:?} {action}");
+                    assert_eq!(edges.iter().any(|r| r.stroke.offset != 0), movable);
+                    assert!(
+                        edges.iter().any(|r| r.stroke.priority == 13),
+                        "missing thumb over the preview in {mode:?} at {action}, movable={movable}"
+                    );
                     let expected = if overlap {
                         BTreeSet::from([(13, 4), (42, 4), (13, 12)])
                     } else {
