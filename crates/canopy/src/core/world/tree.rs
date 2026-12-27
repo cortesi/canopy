@@ -557,6 +557,22 @@ impl Core {
     /// Validate a computed view cache against node layout caches. Without one,
     /// as on a hidden node, a scroll waits for the layout that clamps it.
     fn validate_view_cache(&self, node_id: NodeId, node: &Node) -> Result<()> {
+        if let Some(frame) = node.view.frame {
+            let origin = frame.content.tl;
+            let screen = node
+                .view
+                .outer
+                .tl
+                .translate(origin.x.into(), origin.y.into());
+            if frame.outer != node.view.outer_rect_local()
+                || frame.content.size() != node.content_size
+                || screen != node.view.content.tl
+            {
+                return Err(invariant_violation(format!(
+                    "node {node_id:?} frame disagrees with its view"
+                )));
+            }
+        }
         let max_scroll_x = node.canvas.w.saturating_sub(node.content_size.w);
         let max_scroll_y = node.canvas.h.saturating_sub(node.content_size.h);
         if node.scroll.x > max_scroll_x || node.scroll.y > max_scroll_y {

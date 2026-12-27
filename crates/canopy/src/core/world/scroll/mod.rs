@@ -353,10 +353,10 @@ impl Core {
                 break;
             };
             let (corner, scroll) = (viewport.rect.tl, viewport.scroll);
-            let padding = viewport.layout.padding;
+            let origin = viewport.view.content_origin();
             area = shown.translate(
-                i64::from(corner.x) + i64::from(padding.left) - i64::from(scroll.x),
-                i64::from(corner.y) + i64::from(padding.top) - i64::from(scroll.y),
+                i64::from(corner.x) + i64::from(origin.x) - i64::from(scroll.x),
+                i64::from(corner.y) + i64::from(origin.y) - i64::from(scroll.y),
             );
             current = parent;
         }

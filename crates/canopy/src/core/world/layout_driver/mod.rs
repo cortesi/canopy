@@ -12,8 +12,8 @@ use crate::{
     },
     geom::{Point, Rect, RectI32, Size},
     layout::{
-        Align, CanvasChild, CanvasContext, Constraint, Direction as LayoutDirection, Edges, Layout,
-        MeasureConstraints, MeasureOverflow, Measurement, Sizing,
+        Align, CanvasChild, CanvasContext, Constraint, Direction as LayoutDirection, Edges,
+        FrameLayout, Layout, MeasureConstraints, MeasureOverflow, Measurement, Sizing,
     },
 };
 
@@ -129,6 +129,45 @@ impl Core {
             .collect()
     }
 
+    /// Resolve a copy of the requested layout, preserving the widget's
+    /// original padding and gap for the next measurement or resize.
+    fn resolve_frame(
+        &self,
+        node_id: NodeId,
+        mut layout: Layout,
+        outer: Size,
+        anchor: Edges,
+    ) -> Result<(Layout, Option<FrameLayout>)> {
+        let Some(spec) = layout.frame else {
+            return Ok((layout, None));
+        };
+        let node = &self.nodes[node_id];
+        let panes = if spec.columns {
+            let visible = node
+                .children
+                .iter()
+                .filter(|id| self.nodes[**id].takes_room())
+                .count();
+            u32::try_from(visible).unwrap_or(u32::MAX)
+        } else {
+            1
+        };
+        // The effective layout includes the anchor. Give only deliberate
+        // padding to the pressure policy, then place the body exactly once.
+        let padding = if anchor == Edges::default() {
+            layout.padding
+        } else {
+            node.unanchored_layout(node.base_layout)?.padding
+        };
+        let mut frame = spec.resolve_row(outer.rect(), padding, self.frame_mode, panes, layout.gap);
+        if anchor != Edges::default() {
+            frame.apply_anchor(anchor);
+        }
+        layout.padding = frame.padding;
+        layout.gap = frame.gap;
+        Ok((layout, Some(frame)))
+    }
+
     /// Set the anchor inset of each node with an anchor that shows on a screen
     /// of `screen_size`: what keeps its content at the place that [`anchored`]
     /// gives. Returns whether an inset changed.
@@ -142,6 +181,8 @@ impl Core {
             let node = &self.nodes[node_id];
             let layout = node.unanchored_layout(node.base_layout)?;
             let outer = node.view.outer;
+            let (layout, _) =
+                self.resolve_frame(node_id, layout, outer.size(), Edges::default())?;
             let content_box = RectI32 {
                 tl: outer
                     .tl
@@ -326,14 +367,14 @@ impl<'a> LayoutPass<'a> {
 
         let outer =
             self.resolve_outer_size_with_layout(node_id, effective_layout, available_outer)?;
-        let pad_x = layout.padding.horizontal();
-        let pad_y = layout.padding.vertical();
-        let content_size = Size::new(outer.w.saturating_sub(pad_x), outer.h.saturating_sub(pad_y));
+        let (effective_layout, frame) = self.resolved_layout(node_id, effective_layout, outer)?;
+        let content_size = content_size(outer, effective_layout.padding);
 
         {
             let node = self.core.nodes.require_mut(node_id)?;
             node.rect = Rect::new(0, 0, outer.w, outer.h);
             node.content_size = content_size;
+            node.view.frame = frame;
         }
 
         self.layout_children(node_id, effective_layout, content_size)?;
@@ -360,14 +401,18 @@ impl<'a> LayoutPass<'a> {
             w: node.rect.w,
             h: node.rect.h,
         };
-        let padding = node.layout.padding;
+        let frame = node.view.frame;
+        let padding = frame.map_or(node.layout.padding, |frame| frame.padding);
         let content = RectI32 {
             tl: outer.tl.translate(padding.left.into(), padding.top.into()),
             w: node.content_size.w,
             h: node.content_size.h,
         };
 
-        let view = View::new(outer, content, node.scroll, node.canvas);
+        let view = View {
+            frame,
+            ..View::new(outer, content, node.scroll, node.canvas)
+        };
         node.view = view;
         // Views change no children, so the list is read again by index.
         for index in 0..node.children.len() {
@@ -378,14 +423,30 @@ impl<'a> LayoutPass<'a> {
         Ok(())
     }
 
+    /// Resolve the node's current frame, including any settled anchor.
+    fn resolved_layout(
+        &self,
+        node_id: NodeId,
+        layout: Layout,
+        outer: Size,
+    ) -> Result<(Layout, Option<FrameLayout>)> {
+        self.core.resolve_frame(
+            node_id,
+            layout,
+            outer,
+            self.core.nodes[node_id].anchor_inset,
+        )
+    }
+
     /// Resolve a node's outer size using an explicit layout snapshot.
     fn resolve_outer_size_with_layout(
         &mut self,
         node_id: NodeId,
-        layout: Layout,
-        available_outer: Size,
+        requested: Layout,
+        available: Size,
     ) -> Result<Size> {
-        let available: Size = available_outer;
+        let bounds = clamp_outer(available, requested);
+        let (layout, _) = self.resolved_layout(node_id, requested, bounds)?;
         let pad_x = layout.padding.horizontal();
         let pad_y = layout.padding.vertical();
         let available_content_w = available.w.saturating_sub(pad_x);
@@ -437,22 +498,22 @@ impl<'a> LayoutPass<'a> {
         let mut outer = Size::new(outer_w0, outer_h0);
         outer = clamp_outer(outer, layout);
 
-        let mut content = Size::new(outer.w.saturating_sub(pad_x), outer.h.saturating_sub(pad_y));
-
         if did_measure {
+            let (placed, _) = self.resolved_layout(node_id, requested, outer)?;
+            let mut content = content_size(outer, placed.padding);
             let width_seen = match c0.width {
                 Constraint::Exact(n) => n,
                 Constraint::AtMost(_) | Constraint::Unbounded => measured_content.w,
             };
 
-            if content.w != width_seen {
+            if content.w != width_seen || layout.gap != placed.gap {
                 let c1 = MeasureConstraints {
                     width: Constraint::Exact(content.w),
                     ..c0
                 };
                 let content1 = self.measure_content(
                     node_id,
-                    layout,
+                    placed,
                     c1,
                     Size::new(content.w, available_content_h),
                 )?;
@@ -461,8 +522,8 @@ impl<'a> LayoutPass<'a> {
                     let outer_h1 = content1.h.saturating_add(pad_y);
                     outer.h = outer_h1;
                     outer = clamp_outer(outer, layout);
-                    content =
-                        Size::new(outer.w.saturating_sub(pad_x), outer.h.saturating_sub(pad_y));
+                    let (placed, _) = self.resolved_layout(node_id, requested, outer)?;
+                    content = content_size(outer, placed.padding);
                 }
             }
 
@@ -741,13 +802,19 @@ impl<'a> LayoutPass<'a> {
     /// at least the available width, takes no offset.
     fn natural_offset(&mut self, child: NodeId, available: Size) -> Result<u32> {
         let layout = bound_width(self.layout_of(child)?, Some(available.w));
+        let (layout, _) = self.resolved_layout(child, layout, clamp_outer(available, layout))?;
         let constraints = MeasureConstraints {
             width: Constraint::Unbounded,
             height: Constraint::Exact(available.h.saturating_sub(layout.padding.vertical())),
             glyphs: self.core.glyphs,
             frame_mode: self.core.frame_mode,
         };
-        let content = self.measure_content(child, layout, constraints, available)?;
+        let content = self.measure_content(
+            child,
+            layout,
+            constraints,
+            content_size(available, layout.padding),
+        )?;
         if content.w == 0 {
             return Ok(0);
         }
@@ -858,6 +925,14 @@ impl<'a> LayoutPass<'a> {
         }
         Ok(())
     }
+}
+
+/// Remove resolved insets to obtain a node's content bounds.
+fn content_size(outer: Size, padding: Edges) -> Size {
+    Size::new(
+        outer.w.saturating_sub(padding.horizontal()),
+        outer.h.saturating_sub(padding.vertical()),
+    )
 }
 
 /// Return the width a parent offers width fractions: its content width less the
@@ -1189,6 +1264,9 @@ mod flex_tests;
 /// Width fraction layout tests.
 #[cfg(test)]
 mod fraction_tests;
+/// Frame reservation and placement tests.
+#[cfg(test)]
+mod frame_tests;
 /// Tests for the layout driver.
 #[cfg(test)]
 mod tests;

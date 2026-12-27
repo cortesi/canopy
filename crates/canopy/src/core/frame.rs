@@ -287,6 +287,23 @@ pub struct FrameLayout {
 }
 
 impl FrameLayout {
+    /// Move the body to its anchored place without moving any frame slot.
+    /// A previous pass's inset may exceed the room left after a resize.
+    pub(crate) fn apply_anchor(&mut self, inset: Edges) {
+        let left = inset.left.min(self.content.w);
+        let top = inset.top.min(self.content.h);
+        let right = inset.right.min(self.content.w - left);
+        let bottom = inset.bottom.min(self.content.h - top);
+        self.content.tl.x += left;
+        self.content.tl.y += top;
+        self.content.w -= left + right;
+        self.content.h -= top + bottom;
+        self.padding.left += left;
+        self.padding.top += top;
+        self.padding.right += right;
+        self.padding.bottom += bottom;
+    }
+
     /// Half-open intervals along the top, right, bottom and left edges.
     /// The perpendicular coordinate is the corresponding edge of `outer`.
     pub fn edges(&self) -> [Option<LineSegment>; 4] {
