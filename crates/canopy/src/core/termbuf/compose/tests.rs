@@ -9,7 +9,9 @@ use crate::{
     core::id::NodeArena,
     error::Result,
     geom::{Line, Point, Rect, Size},
-    render::{EdgeStroke, GraphicId, GraphicPlacement, Outline, Pattern, Render, Side},
+    render::{
+        EdgeStroke, GraphicId, GraphicPlacement, Outline, Pattern, Render, ScreenCapture, Side,
+    },
     style::{Animation, Color, MotionClocks, Paint, ResolvedStyle, StyleManager, StyleMap},
 };
 
@@ -705,7 +707,37 @@ fn modal_retains_complete_graphemes_and_drops_spans_cut_by_a_corner_or_later_wri
 }
 
 #[test]
-fn overlay_gap_tracks_animated_text_across_a_shared_tee() -> Result<()> {
+fn a_shared_bar_without_a_stem_cannot_restore_half_a_wide_letter() -> Result<()> {
+    let mut arena = NodeArena::new();
+    let mut buf = paint(|r| {
+        r.text("under", Line::new(2, 0, 3), "a界")?;
+        r.text("under", Line::new(4, 4, 3), "界b")
+    })?;
+    buf.begin_node(arena.insert(()), true);
+    paint_on(&mut buf, |r| {
+        let left = Rect::new(0, 0, 5, 5);
+        let right = Rect::new(4, 0, 5, 5);
+        let a = r.frame_outline(left, [None; 4], 128, [false, true]);
+        let b = r.frame_outline(right, [None; 4], 128, [true, false]);
+        for (style, rect, outline) in [("west", left, a), ("east", right, b)] {
+            r.fill(style, rect, ' ')?;
+            for side in [Side::Top, Side::Bottom] {
+                r.edge(outline, side, rect.tl.x..rect.right(), LINE);
+            }
+        }
+        Ok(())
+    })?;
+    buf.compose_borders(FrameFeatures::default(), |_, _| false);
+    buf.validate_canonical()?;
+    for i in [3, 4, 40, 41] {
+        assert_eq!(buf.cells[i].ch, ' ');
+    }
+    assert_eq!(buf.cells[2].ch, 'a');
+    assert_eq!(buf.cells[42].ch, 'b');
+    Ok(())
+}
+
+fn animated_tee() -> Result<TermBuf> {
     let mut arena = NodeArena::new();
     let mut buf = paint(|r| r.fill("blink", Rect::new(0, 0, 9, 5), 'W'))?;
     buf.begin_node(arena.insert(()), true);
@@ -721,6 +753,33 @@ fn overlay_gap_tracks_animated_text_across_a_shared_tee() -> Result<()> {
         Ok(())
     })?;
     buf.compose_borders(FrameFeatures::default(), |_, _| false);
+    Ok(buf)
+}
+
+#[test]
+fn capture_round_trips_the_gap_at_the_tee_and_omits_it_on_the_stem() -> Result<()> {
+    let capture = animated_tee()?.capture();
+    let json = serde_json::to_value(&capture).unwrap();
+    let junction = |row| {
+        let index = capture
+            .borders
+            .iter()
+            .position(|b| b.x == 4 && b.y == row)
+            .unwrap();
+        &json["borders"][index]["junction"]
+    };
+    assert!(junction(0).get("gap").is_some());
+    assert!(junction(1).is_object() && junction(1).get("gap").is_none());
+    assert_eq!(
+        serde_json::from_value::<ScreenCapture>(json).unwrap(),
+        capture
+    );
+    Ok(())
+}
+
+#[test]
+fn overlay_gap_tracks_animated_text_across_a_shared_tee() -> Result<()> {
+    let mut buf = animated_tee()?;
     let start = Instant::now();
     for (ms, color) in [(0, Color::Red), (100, Color::Yellow)] {
         buf.apply_motion(&MotionClocks {

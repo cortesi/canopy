@@ -398,6 +398,9 @@ impl SupportingCell {
             return None;
         }
         if self.shared {
+            // Without a stem, compose emits ordinary segments. They
+            // cannot cover text, even the second half of a wide glyph.
+            self.divider(0)?;
             // Only the two independently sampled panes of a complete T
             // can agree on a backdrop. An internal seam has no exterior.
             for claim in self.halves.iter().flatten() {
