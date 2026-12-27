@@ -4,13 +4,15 @@
 use std::sync::Arc;
 
 use canopy::{
-    Canopy, CanopyBuilder, ViewContext, Widget,
+    Canopy, CanopyBuilder, Context, ViewContext, Widget,
     error::{Error, Result},
     geom::{Point, Rect},
-    layout::Layout,
+    layout::{Direction, Layout},
     render::{GraphicId, GraphicPlacement, Render},
     style::Color,
 };
+
+use crate::modal;
 
 /// Three different sizes exercise chunking, cropping and the local transport.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +24,8 @@ pub enum Case {
     Layout,
     /// The pixel crop used by ImageView for manual zoom and pan.
     Source,
+    /// A modal across four colored grounds and the edge of an image.
+    Combined,
     /// Let the probe pick the fastest verified medium for a large upload.
     Auto,
 }
@@ -33,6 +37,7 @@ impl Case {
             "kitty-direct" => Ok(Self::Direct),
             "kitty-layout" => Ok(Self::Layout),
             "kitty-source" => Ok(Self::Source),
+            "combined-modal" => Ok(Self::Combined),
             "kitty-auto" => Ok(Self::Auto),
             _ => Err(Error::Invalid(format!("unknown comparison case {name}"))),
         }
@@ -42,7 +47,7 @@ impl Case {
     fn side(self) -> u32 {
         match self {
             Self::Direct => 60,
-            Self::Layout | Self::Source => 32,
+            Self::Layout | Self::Source | Self::Combined => 32,
             Self::Auto => 128,
         }
     }
@@ -51,6 +56,7 @@ impl Case {
     fn grid(self) -> (u32, u32) {
         match self {
             Self::Direct => (20, 10),
+            Self::Combined => (12, 8),
             Self::Layout | Self::Source | Self::Auto => (16, 16),
         }
     }
@@ -62,7 +68,9 @@ impl Case {
         let mut seed = 17_u32;
         for y in 0..side {
             for x in 0..side {
-                let pixel = if replaced {
+                let pixel = if self == Self::Combined {
+                    [32, 192, 96, 255]
+                } else if replaced {
                     [208, 64, 192, 255]
                 } else if self == Self::Direct && x >= 34 {
                     seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -93,6 +101,8 @@ struct Preview {
     visible: Option<Rect>,
     /// First visible tile of the virtual placement.
     origin: Point,
+    /// Mounted overlay and the ground it covers.
+    modal: modal::Scene,
 }
 
 impl Preview {
@@ -117,13 +127,16 @@ impl Preview {
             },
             visible: None,
             origin: Point::ZERO,
+            modal: modal::Scene::default(),
         }
     }
 
     /// Change the view through ordinary widget updates. The terminal can
     /// recover the crop from each tile's row and column even after a scroll.
-    fn change(&mut self, action: &str) -> Result<()> {
+    fn change(&mut self, action: &str, ctx: &mut dyn Context) -> Result<()> {
         match (self.case, action) {
+            (Case::Combined, "preview") => self.visible = Some(Rect::new(40, 9, 12, 8)),
+            (Case::Combined, _) => self.modal.change(action, ctx)?,
             (Case::Direct, "place") => self.visible = Some(Rect::new(4, 3, 9, 10)),
             (Case::Source, "place") => {
                 self.visible = Some(Rect::new(4, 1, 16, 16));
@@ -156,11 +169,14 @@ impl Preview {
 
 impl Widget for Preview {
     fn layout(&self) -> Layout {
-        Layout::fill()
+        Layout::fill().direction(Direction::Stack)
     }
 
     fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
         render.fill("background", ctx.view().view_rect_local(), ' ')?;
+        if self.case == Case::Combined && self.visible.is_some() {
+            self.modal.background(render)?;
+        }
         if let Some(rect) = self.visible {
             render.put_image("background", rect, self.origin, self.image.clone())?;
         }
@@ -182,6 +198,7 @@ pub fn app(case: Case) -> Result<Canopy> {
             },
         )
         .apply();
+    modal::styles(&mut app);
     app.replace_root(Preview::new(case))?;
     Ok(app)
 }
@@ -195,10 +212,10 @@ pub fn update(app: &mut Canopy, action: &str) -> Result<u32> {
     }
     let root = app.root_id();
     app.with_root_context(|ctx| {
-        ctx.update(root, |preview: &mut Preview| {
-            preview.change(action)?;
+        ctx.with_widget_mut(root, |preview: &mut Preview, ctx| {
+            preview.change(action, ctx)?;
             Ok(preview.image.id.get())
-        })?
+        })
     })
 }
 

@@ -10,6 +10,7 @@ description = "Canopy client for itty's live terminal comparisons"
 [dependencies]
 anyhow.workspace = true
 canopy.workspace = true
+canopy-widgets.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

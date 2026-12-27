@@ -60,7 +60,8 @@ fn drive(input: &mut BufReader<UnixStream>, app: &AutomationHandle) -> Result<bo
             }
             Ok(json!({
                 "checkpoint":action, "marker":marker, "image_id":id,
-                "graphics":app.graphics(), "local":app.kitty_local_transfer()
+                "graphics":app.graphics(), "local":app.kitty_local_transfer(),
+                "frame_mode":format!("{:?}",app.frame_mode())
             }))
         })?;
         send(input.get_mut(), &response)?;
