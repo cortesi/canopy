@@ -35,7 +35,7 @@ fn on_mount(&mut self, ctx: &mut dyn Context) -> Result<()> {
     };
     let mut reader = Markdown::new(read(&self.file)?, options)?;
     let wake = ctx.wake_handle(PollLifetime::Node)?;
-    self.events = Some(reader.serve(&[EventKind::Follow], wake));
+    self.events = Some(reader.serve(&[EventKind::Follow, EventKind::Resource], wake));
     ctx.add_slot::<Document>(ctx.node_id(), reader)?;
     Ok(())
 }
@@ -355,11 +355,18 @@ link until the new text shows, and then calls `reveal_anchor`:
 fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {
     let events = self.events.as_ref().map(ReaderEvents::take);
     for event in events.into_iter().flatten() {
-        // The links after one that shows a file belong to the text before.
-        if let ReaderEvent::Follow(request) = event
-            && self.follow(ctx, request)?
-        {
-            break;
+        match event {
+            // The links after one that shows a file belong to the text
+            // before.
+            ReaderEvent::Follow(request) => {
+                if self.follow(ctx, request)? {
+                    break;
+                }
+            }
+            ReaderEvent::Resource(request) => {
+                self.resource(ctx, &request)?;
+            }
+            ReaderEvent::Edit(_) | ReaderEvent::Jump(_) => {}
         }
     }
     // The reader also wakes its host when a text shows.
