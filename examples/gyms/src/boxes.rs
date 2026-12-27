@@ -42,7 +42,7 @@ const RADII: [u16; 4] = [96, 160, 256, 0];
 
 /// Indexes into the controls above, plus optional whole cells and fill.
 #[derive(Default)]
-pub(crate) struct BoxGym {
+pub struct BoxGym {
     /// Index of the requested clearance.
     gap: usize,
     /// Index of the requested width.
@@ -117,6 +117,10 @@ impl Widget for Specimen {
 impl BoxGym {
     /// Cycle one setting without losing the pane that has focus.
     #[command]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "command arguments are owned values"
+    )]
     pub fn adjust(&mut self, c: &mut dyn Context, setting: String) -> Result<()> {
         let mut selected = c
             .descendants::<Specimen>(c.node_id())
@@ -276,7 +280,7 @@ fn styles(palette: &Palette, rules: StyleRules<'_>) {
 }
 
 /// Register the gym and the same focus commands used by applications.
-pub(crate) fn binding_setup(builder: CanopyBuilder) -> CanopyBuilder {
+pub fn binding_setup(builder: CanopyBuilder) -> CanopyBuilder {
     builder
         .configure(|setup| {
             Columns::register(setup)?;
