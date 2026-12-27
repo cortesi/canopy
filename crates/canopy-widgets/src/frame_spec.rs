@@ -6,10 +6,10 @@ pub use canopy::render::Pattern;
 use canopy::{
     error::Error,
     layout::{Edges, FrameInsets},
-    text::Truncate,
+    text::{self, Truncate},
 };
 
-use crate::BoxGlyphs;
+use crate::{BoxGlyphs, CaptionPlacement};
 
 /// A rejected frame specification.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,6 +165,24 @@ pub struct Band {
     pub end: Option<Caption>,
 }
 
+impl Band {
+    /// Room for both captions and their separator between the side rules.
+    fn width(&self, inline: bool) -> u32 {
+        let mut width = 0u32;
+        for caption in [&self.start, &self.end].into_iter().flatten() {
+            let cells = text::width(&caption.text);
+            if cells > 0 {
+                width = width
+                    .saturating_add(u32::from(width > 0))
+                    .saturating_add(cells)
+                    .saturating_add(2 * u32::from(inline));
+            }
+        }
+        // One cell of rule on each side of the whole band.
+        width.saturating_add(2 * u32::from(inline && width > 0))
+    }
+}
+
 /// What to show when one scrolling target reaches this edge.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Track {
@@ -218,7 +236,9 @@ pub struct FrameSpec {
     pub fill: Option<String>,
     /// Extra space between the frame and the body, in whole cells.
     pub padding: Edges,
-    /// Reserved top row.
+    /// Header placement. Titles interrupt the top rule by default.
+    pub caption_placement: CaptionPlacement,
+    /// Reserved title band.
     pub header: Option<Band>,
     /// Reserved bottom row.
     pub footer: Option<Band>,
@@ -249,6 +269,7 @@ impl FrameSpec {
             clearance: 128,
             fill: None,
             padding: Edges::default(),
+            caption_placement: CaptionPlacement::Inline,
             header: None,
             footer: None,
             vertical: Track::Off,
@@ -258,8 +279,39 @@ impl FrameSpec {
         }
     }
 
+    /// A main pane with rounded outside corners and a vertical track.
+    /// Put adjoining panels in [`crate::Columns`] to share their dividers.
+    pub fn panel() -> Self {
+        Self {
+            fill: Some("pane/background".into()),
+            vertical: Track::RuleAndThumb,
+            corners: Corners::all(Corner::Round(Radius(96))),
+            fallback: BoxGlyphs::ROUND,
+            ..Self::outline("columns/divider")
+        }
+    }
+
+    /// A square inset for an editor or control on its parent's ground.
+    pub fn inset() -> Self {
+        Self::outline("frame/inset")
+    }
+
+    /// A single top rule, optionally titled, above related controls.
+    pub fn group() -> Self {
+        let mut spec = Self::outline("frame/group");
+        spec.sides.left = None;
+        spec.sides.bottom = None;
+        spec.sides.right = None;
+        spec
+    }
+
     /// The rounded stock frame with a ground and both scrollbars.
     pub fn framed() -> Self {
+        Self::dialog()
+    }
+
+    /// An opaque, rounded dialog with tracks for either axis of overflow.
+    pub fn dialog() -> Self {
         Self {
             fill: Some("background".into()),
             vertical: Track::RuleAndThumb,
@@ -332,25 +384,16 @@ impl FrameSpec {
 
     /// The look of a pane with stock style paths.
     pub(crate) fn pane(glyphs: BoxGlyphs, marked: bool) -> Self {
-        let mut spec = Self::outline(if marked {
-            "columns/divider/focused"
-        } else {
-            "columns/divider"
-        });
-        spec.fill = Some(
-            if marked {
-                "pane/focused/background"
-            } else {
-                "pane/background"
-            }
-            .into(),
-        );
-        spec.vertical = Track::RuleAndThumb;
+        let mut spec = Self::panel();
+        if marked {
+            spec.recolor("columns/divider/focused");
+            spec.fill = Some("pane/focused/background".into());
+        }
         // A double or heavy glyph is a fallback choice. Connected dividers
         // always meet a solid bar of the same width, even on focus changes.
         spec.fallback = glyphs;
-        if glyphs == BoxGlyphs::ROUND {
-            spec.corners = Corners::all(Corner::Round(Radius(96)));
+        if glyphs != BoxGlyphs::ROUND {
+            spec.corners = Corners::default();
         }
         spec
     }
@@ -388,6 +431,9 @@ impl FrameSpec {
     /// Focus can recolor a frame without changing geometry or track behavior.
     pub(crate) fn validate_focus(&self, focused: &Self) -> Result<(), FrameError> {
         focused.validate()?;
+        if self.header != focused.header || self.footer != focused.footer {
+            return Err(FrameError::Captions);
+        }
         if self.insets() != focused.insets()
             || self.padding != focused.padding
             || self.clearance != focused.clearance
@@ -400,9 +446,6 @@ impl FrameSpec {
         {
             return Err(FrameError::Geometry);
         }
-        if self.header != focused.header || self.footer != focused.footer {
-            return Err(FrameError::Captions);
-        }
         Ok(())
     }
 
@@ -414,6 +457,12 @@ impl FrameSpec {
             bottom: self.sides.bottom.is_some(),
             left: self.sides.left.is_some(),
             header: self.header.is_some(),
+            header_width: self.header.as_ref().map_or(0, |band| {
+                band.width(
+                    self.caption_placement == CaptionPlacement::Inline && self.sides.top.is_some(),
+                )
+            }),
+            caption_placement: self.caption_placement,
             footer: self.footer.is_some(),
             vertical: self.vertical != Track::Off,
             horizontal: self.horizontal != Track::Off,
@@ -426,6 +475,30 @@ impl FrameSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stock_frames_share_geometry_and_accept_partial_theme_overrides() {
+        use canopy::style::{Color, Paint, StyleMap};
+
+        for spec in [
+            FrameSpec::panel(),
+            FrameSpec::dialog(),
+            FrameSpec::inset(),
+            FrameSpec::group(),
+        ] {
+            assert_eq!(spec.caption_placement, CaptionPlacement::Inline);
+            assert_eq!((spec.width.get(), spec.clearance), (24, 128));
+            assert_eq!(spec.padding, Edges::default());
+        }
+        let mut map = StyleMap::new();
+        map.rules().fg("frame", Color::Blue).apply();
+        for spec in [FrameSpec::inset(), FrameSpec::group()] {
+            let path = spec.sides.top.unwrap();
+            assert_eq!(map.resolve(&path).fg, Paint::Solid(Color::Blue));
+            map.rules().fg(&path, Color::Red).apply();
+            assert_eq!(map.resolve(&path).fg, Paint::Solid(Color::Red));
+        }
+    }
 
     #[test]
     fn frame_values_enforce_their_wire_ranges() {

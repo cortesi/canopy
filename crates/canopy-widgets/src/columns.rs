@@ -6,17 +6,17 @@ use std::result;
 use canopy::{
     Context, EventOutcome, NodeId, Register, Setup, ViewContext, Widget, derive_commands,
     error::Result,
-    geom::{Line, Rect},
+    geom::Rect,
     input::{Event, mouse::ScrollTrack},
     layout::{Direction, Edges, FrameLayout, FrameMode, Layout, ScrollAxis},
     render::{Arms, EdgeRole, Outline, Render},
     runtime::WidgetSemantics,
-    text::{self, Truncate},
+    text::Truncate,
     tree::FocusScope,
 };
 
 use crate::{
-    Band, BoxGlyphs, Caption, FrameError, FrameSpec, Pattern, Track,
+    Band, BoxGlyphs, Caption, CaptionPlacement, FrameError, FrameSpec, Pattern, Track,
     frame_paint::BoxPaint,
     scrollbar::{Projection, Scrollbar, ScrollbarGlyphs},
 };
@@ -63,7 +63,8 @@ pub struct Columns {
     scrollbar: Scrollbar,
     /// Appearance of the dividers or the complete boxes.
     decoration: Decoration,
-    /// The stock glyph constructor supports implicit title rows.
+    /// A custom glyph supplied via the convenience constructor forces glyph
+    /// mode.
     stock: bool,
     /// Explicit band reservations shared by both looks.
     header: Option<bool>,
@@ -137,8 +138,8 @@ impl Columns {
     ///
     /// Adjacent panes share one column for their divider, including its
     /// track. Native rules use one fixed solid width and the corner shape
-    /// of `light`. Glyph fallback keeps both sets. Captions use their own
-    /// row or interrupt the top glyph rule.
+    /// of `light`. Glyph fallback keeps both sets. Titles interrupt the
+    /// upper rule by default.
     #[must_use]
     pub fn with_frame(mut self, light: BoxGlyphs, focused: BoxGlyphs) -> Self {
         self.decoration = Decoration::Frames(Box::new(pane_looks(light, focused)));
@@ -191,6 +192,18 @@ impl Columns {
         Ok(())
     }
 
+    /// Put all pane titles in the top rule or in a row of their own.
+    /// Apply this after selecting the frame looks.
+    #[must_use]
+    pub fn with_caption_placement(mut self, placement: CaptionPlacement) -> Self {
+        if let Decoration::Frames(looks) = &mut self.decoration {
+            for look in looks.iter_mut() {
+                look.caption_placement = placement;
+            }
+        }
+        self
+    }
+
     /// Reserve or release the row of pane titles without losing any text.
     pub fn set_header_reserved(&mut self, reserved: bool) {
         self.header = Some(reserved);
@@ -214,7 +227,7 @@ impl Columns {
     /// Label `pane` with `text` in `style`, at the right end of its header,
     /// or take its label away with an empty `text`.
     ///
-    /// Glyph frames leave a space on each side and one rule cell before
+    /// Inline captions leave a space on each side and one rule cell before
     /// the corner. Hide the label when it would overflow or the row has
     /// no frame.
     pub fn set_label(
@@ -285,8 +298,8 @@ impl Columns {
     /// or take its title away with an empty `text`.
     ///
     /// The title takes the space left by the label with one cell between
-    /// them. Use [`Truncate::Start`] to preserve a path's tail. Glyph
-    /// frames keep one cell of rule and one space on each side. Unframed
+    /// them. Use [`Truncate::Start`] to preserve a path's tail. Inline
+    /// titles keep one cell of rule and one space on each side. Unframed
     /// panes hide their titles.
     pub fn set_title(
         &mut self,
@@ -511,8 +524,7 @@ impl Columns {
         Ok(tracks)
     }
 
-    /// Paint the boxes before their children. The stock glyph helper applies
-    /// only when all four sides and the one-cell shared gaps survived.
+    /// Sample all pane grounds before painting the shared outlines.
     fn render_adaptive(
         &self,
         render: &mut Render,
@@ -520,30 +532,14 @@ impl Columns {
         panes: &[NodeId],
     ) -> Result<Vec<Projection>> {
         let mut boxes = self.boxes(ctx, panes);
-        if let Decoration::Frames(looks) = &self.decoration
-            && self.stock
-            && let Some(row) = ctx.view().frame
-            && row.mode == FrameMode::Glyphs
-            && row.padding == Edges::all(1)
-            && row.gap == 1
-            && boxes.len() == panes.len()
-            && (self.captions.is_empty() || !row.header.is_empty())
-        {
-            for pane in &boxes {
-                render.frame_panel(pane.paint.layout.outer, FrameMode::Glyphs);
-                pane.paint.ground(render)?;
+        for pane in &mut boxes {
+            pane.outline = pane.paint.sample(render);
+            if let Some(outline) = pane.outline {
+                render.frame_target(outline, pane.pane);
             }
-            self.render_frame(render, ctx, panes, (looks[0].fallback, looks[1].fallback))?;
-        } else {
-            for pane in &mut boxes {
-                pane.outline = pane.paint.sample(render);
-                if let Some(outline) = pane.outline {
-                    render.frame_target(outline, pane.pane);
-                }
-            }
-            for pane in &boxes {
-                pane.paint.paint_sampled(render, pane.outline)?;
-            }
+        }
+        for pane in &boxes {
+            pane.paint.paint_sampled(render, pane.outline)?;
         }
         if matches!(self.decoration, Decoration::Frames(_))
             && ctx
@@ -556,44 +552,6 @@ impl Columns {
             }
         }
         Self::projections(ctx, &boxes)
-    }
-
-    /// Draw the boxes around `panes` in `light`, and around the pane with
-    /// focus in `focused`.
-    fn render_frame(
-        &self,
-        rndr: &mut Render,
-        ctx: &dyn ViewContext,
-        panes: &[NodeId],
-        (light, focused): (BoxGlyphs, BoxGlyphs),
-    ) -> Result<()> {
-        let own = ctx.view().outer;
-        if own.h < 2 {
-            return Ok(());
-        }
-        let focus = self.marked(ctx, ctx.node_id(), panes);
-        let spans: Vec<_> = panes
-            .iter()
-            .filter_map(|&pane| {
-                let outer = ctx.view_of(pane)?.outer;
-                let x = u32::try_from(i64::from(outer.tl.x) - i64::from(own.tl.x)).ok()?;
-                Some((Rect::new(x, 1, outer.w, own.h - 2), pane))
-            })
-            .collect();
-        Self::draw_frame(
-            rndr,
-            ctx.view().outer_rect_local(),
-            spans
-                .iter()
-                .map(|&(rect, pane)| (rect, focus == Some(pane))),
-            light,
-            focused,
-        )?;
-        for (rect, pane) in spans {
-            let end = self.render_label(rndr, pane, rect.tl.x, rect.w)?;
-            self.render_title(rndr, pane, rect.tl.x, end)?;
-        }
-        Ok(())
     }
 
     /// Draw the shared glyph borders of [`Self::with_frame`] for panes
@@ -657,67 +615,6 @@ impl Columns {
         if previous.is_some() {
             side(rndr, end, previous, None)?;
         }
-        Ok(())
-    }
-
-    /// Draw the label of `pane` at the right end of its rule, which spans
-    /// `w` cells from `x`, and return the column where the rule's free cells
-    /// end: the label's start, or the rule's end.
-    fn render_label(&self, rndr: &mut Render, pane: NodeId, x: u32, w: u32) -> Result<u32> {
-        let end = x + w;
-        let Some(captions) = self.caption(pane) else {
-            return Ok(end);
-        };
-        let Some(label) = &captions.header.end else {
-            return Ok(end);
-        };
-        let style = &label.style;
-        let text = if text::width(&label.text).saturating_add(4) <= w {
-            label.text.as_str()
-        } else if let Some(short) = &captions.short {
-            short
-        } else {
-            return Ok(end);
-        };
-        let padded = format!(" {text} ");
-        let width = text::width(&padded);
-        // A cell of the rule stays on each side of the label.
-        if width.saturating_add(2) > w {
-            return Ok(end);
-        }
-        let start = end - 1 - width;
-        rndr.text(style, Line::new(start, 0, width), &padded)?;
-        rndr.frame_caption(
-            Rect::new(start + 1, 0, width - 2, 1),
-            Some(Rect::new(start, 0, width, 1)),
-            "inline",
-            "inline",
-        );
-        Ok(start)
-    }
-
-    /// Draw the title of `pane` on its rule, in the cells from `x` to `end`,
-    /// with a cell of the rule at each end.
-    fn render_title(&self, rndr: &mut Render, pane: NodeId, x: u32, end: u32) -> Result<()> {
-        let Some(title) = self.caption(pane).and_then(|c| c.header.start.as_ref()) else {
-            return Ok(());
-        };
-        // Two cells of the rule and the title's two spaces.
-        let room = end.saturating_sub(x).saturating_sub(4);
-        // The truncation marker takes two cells, and needs a character after.
-        if room < 3 && text::width(&title.text) > room {
-            return Ok(());
-        }
-        let room = usize::try_from(room).unwrap_or(usize::MAX);
-        let padded = format!(" {} ", title.truncate.apply(&title.text, room));
-        let width = text::width(&padded);
-        rndr.text(&title.style, Line::new(x + 1, 0, width), &padded)?;
-        rndr.frame_caption(
-            Rect::new(x + 2, 0, width - 2, 1),
-            Some(Rect::new(x + 1, 0, width, 1)),
-            "inline",
-            "inline",
-        );
         Ok(())
     }
 }

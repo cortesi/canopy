@@ -1538,3 +1538,322 @@ fn blanks_keep_the_inherited_background_and_its_motion() -> Result<()> {
     assert_eq!(buf.cells[2].style.bg, Color::Blue);
     buf.validate_canonical()
 }
+
+#[test]
+fn inline_titles_center_the_top_band_across_panes_and_leave_every_other_edge_alone() -> Result<()> {
+    for focus in [Some(0), Some(1)] {
+        let mut regular = paint(|r| {
+            pair(r, 5, [0, 1], focus)?;
+            Ok(())
+        })?;
+        let mut centered = paint(|r| {
+            for outline in pair(r, 5, [0, 1], focus)? {
+                r.center_top(outline);
+            }
+            Ok(())
+        })?;
+        for buf in [&mut regular, &mut centered] {
+            buf.compose_borders(FrameFeatures::default(), |_, _| false);
+            check_rules(buf)?;
+        }
+        assert_eq!(regular.cells, centered.cells);
+        assert_eq!(regular.borders.len(), centered.borders.len());
+        for (index, mut rule) in regular.borders {
+            if index < 9 {
+                assert_eq!(rule.y, 197);
+                rule.y = 128;
+            }
+            assert_eq!(centered.borders[&index], rule, "pane edge at {index}");
+        }
+    }
+    Ok(())
+}
+
+/// A narrow modal over a movable divider. The title occupies columns
+/// 2 through 7. The two spaces between words are part of the tab too.
+fn inline_modal(divider: u32, title: &str, replace: bool) -> Result<TermBuf> {
+    let mut buf = TermBuf::new(
+        Size::new(10, 9),
+        ' ',
+        ResolvedStyle::new(Color::White, Color::Black, AttrSet::default()),
+    )?;
+    let mut arena = NodeArena::new();
+    buf.begin_node(arena.insert(()), false);
+    paint_on(&mut buf, |r| {
+        let west = Rect::new(0, 0, divider + 1, 9);
+        let east = Rect::new(divider, 0, 10 - divider, 9);
+        let left = r.frame_outline(west, [None; 4], 128, [false, true]);
+        let right = r.frame_outline(east, [None; 4], 128, [true, false]);
+        r.frame_ground(left, [true; 4], Some("west"), true);
+        r.frame_ground(right, [true; 4], Some("east"), false);
+        box_strokes(r, left, west, LINE);
+        box_strokes(r, right, east, LINE);
+        Ok(())
+    })?;
+    buf.begin_node(arena.insert(()), true);
+    paint_on(&mut buf, |r| {
+        let outer = Rect::new(0, 3, 10, 3);
+        let outline = panel(
+            r,
+            outer,
+            EdgeStroke {
+                style: "modal",
+                ..LINE
+            },
+        )?;
+        r.center_top(outline);
+        r.frame_title(
+            "focus",
+            Line::new(2, 3, title.len() as u32),
+            title,
+            outer,
+            Some("panel"),
+        )
+    })?;
+    if replace {
+        buf.begin_node(arena.insert(()), true);
+        paint_on(&mut buf, |r| {
+            r.fill("under", Rect::new(divider, 3, 1, 1), ' ')
+        })?;
+    }
+    buf.compose_borders(FrameFeatures::default(), |a, b| a == b);
+    check_rules(&buf)?;
+    Ok(buf)
+}
+
+#[test]
+fn inline_title_stops_the_stem_at_every_letter_and_space_without_shortening_the_bar() -> Result<()>
+{
+    for column in 2..=7 {
+        let buf = inline_modal(column, " A  B ", false)?;
+        let x = column as usize;
+        assert_eq!(buf.borders[&(10 + x)].arms, 3072);
+        assert!(
+            !buf.borders.contains_key(&(20 + x)),
+            "stem touching tab at {column}"
+        );
+        assert_eq!(buf.borders[&(50 + x)].arms, 2816);
+        assert_eq!(buf.borders[&(50 + x)].y, 59);
+        for (i, ch) in " A  B ".chars().enumerate() {
+            assert!(!buf.borders.contains_key(&(32 + i)));
+            let cell = &buf.cells[32 + i];
+            assert_eq!(
+                (cell.ch, cell.style.fg, cell.style.bg),
+                (ch, Color::Yellow, Color::Magenta)
+            );
+        }
+        for bar in [31, 38] {
+            assert_eq!((buf.borders[&bar].arms, buf.borders[&bar].y), (768, 128));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn inline_title_shrink_restores_the_full_tee_and_a_later_blank_replaces_the_tab() -> Result<()> {
+    let short = inline_modal(6, " A ", false)?;
+    let tee = short.borders[&36];
+    assert_eq!((tee.arms, tee.x, tee.y, tee.width), (1792, 128, 128, 24));
+    assert_eq!(tee.color, Color::Cyan.border_color());
+    assert_eq!(arm(tee, 2), Color::White.border_color());
+    let panel = Some(Color::Magenta.outside());
+    assert_eq!(
+        tee.fills,
+        [
+            Some(Color::Red.outside()),
+            Some(Color::Blue.outside()),
+            panel,
+            panel
+        ]
+    );
+    assert_eq!(short.borders[&26].arms, 3072);
+    assert_eq!(short.borders[&35].arms, 768);
+    let replaced = inline_modal(6, " A  B ", true)?;
+    assert_eq!(replaced.borders[&26].arms, 3072);
+    assert!(!replaced.borders.contains_key(&36));
+    assert_eq!(replaced.cells[36].style.bg, Color::Green);
+    Ok(())
+}
+
+#[test]
+fn inline_title_is_opaque_over_text_and_image_tiles_but_both_preserve_the_exposed_rim() -> Result<()>
+{
+    for mut buf in [
+        picture()?,
+        paint(|r| r.fill("under", Rect::new(0, 0, 9, 5), 'q'))?,
+    ] {
+        let original = buf.clone();
+        let mut arena = NodeArena::new();
+        buf.begin_node(arena.insert(()), true);
+        paint_on(&mut buf, |r| {
+            let rect = Rect::new(0, 1, 9, 3);
+            let outline = panel(r, rect, LINE)?;
+            r.center_top(outline);
+            r.frame_title(
+                "line",
+                Line::new(2, 1, 5),
+                " 界e\u{301} ",
+                rect,
+                Some("panel"),
+            )
+        })?;
+        buf.compose_borders(Default::default(), |_, _| false);
+        check_rules(&buf)?;
+        for index in 11..=15 {
+            assert_eq!(buf.cells[index].style.bg, Color::Magenta);
+            assert!(!buf.borders.contains_key(&index));
+        }
+        assert_eq!(buf.cells[12].ch, '界');
+        assert!(buf.cells[13].continuation);
+        assert_eq!(buf.cells[14].rendered_text(), "e\u{301}");
+        for index in [9, 10, 16, 17] {
+            assert_eq!(buf.cells[index], original.cells[index]);
+            let rule = buf.borders[&index];
+            assert_eq!(rule.y, 128);
+            assert_eq!(
+                rule.gap,
+                (original.cells[index].ch == 'q').then(|| Color::Green.outside())
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn inline_title_checks_the_origin_of_the_background_even_when_it_equals_the_root() -> Result<()> {
+    let mut buf = paint(|_| Ok(()))?;
+    let mut styles = StyleMap::new();
+    styles
+        .rules()
+        .bg("panel", Color::Green)
+        .fg("frame/title", Color::Yellow)
+        .fg("custom", Color::Cyan)
+        .bg("custom", Color::Black)
+        .bg("dialog/frame", Color::Blue)
+        .apply();
+    let mut manager = StyleManager::new();
+    let area = buf.rect();
+    let mut r = Render::new(&styles, &mut manager, &mut buf, area, Point::ZERO);
+    for (row, style) in [(0, "/frame/title"), (1, "custom"), (2, "frame/title")] {
+        if row == 2 {
+            r.push_layer("dialog");
+        }
+        r.frame_title(style, Line::new(2, row, 5), " Tab ", area, Some("panel"))?;
+    }
+    for (row, fg, bg) in [
+        (0, Color::Yellow, Color::Green),
+        (1, Color::Cyan, Color::Black),
+        (2, Color::Yellow, Color::Blue),
+    ] {
+        for cell in &buf.row(row)[2..7] {
+            assert_eq!((cell.style.fg, cell.style.bg), (fg, bg));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn inline_title_samples_the_full_frame_gradient_through_a_translated_clip() -> Result<()> {
+    let mut buf = paint(|_| Ok(()))?;
+    let mut styles = StyleMap::new();
+    let gradient: Paint = GradientSpec::with_stops(
+        0.0,
+        vec![
+            GradientStop::new(0.0, Color::Red),
+            GradientStop::new(1.0, Color::Blue),
+        ],
+    )
+    .into();
+    styles
+        .rules()
+        .bg("panel", gradient.clone())
+        .fg("frame/title", gradient.clone())
+        .apply();
+    let mut manager = StyleManager::new();
+    let outer = Rect::new(1, 4, 9, 3);
+    let mut r = Render::new(
+        &styles,
+        &mut manager,
+        &mut buf,
+        Rect::new(3, 4, 5, 1),
+        Point::new(2, 1),
+    );
+    r.frame_title(
+        "frame/title",
+        Line::new(2, 4, 7),
+        " a   b ",
+        outer,
+        Some("panel"),
+    )?;
+    for (offset, ch) in "a   b".chars().enumerate() {
+        let cell = &buf.row(1)[offset + 2];
+        let point = Point::new(3 + offset as u32, 4);
+        let bg = gradient.resolve(outer, point);
+        let fg = gradient.resolve(Rect::new(2, 4, 7, 1), point);
+        assert_eq!((cell.ch, cell.style.fg, cell.style.bg), (ch, fg, bg));
+    }
+    assert_ne!(buf.row(1)[2].style.fg, buf.row(1)[2].style.bg);
+    assert_ne!(buf.row(1)[2].style.bg, buf.row(1)[6].style.bg);
+    Ok(())
+}
+
+#[test]
+fn inline_title_inherits_each_column_and_its_motion_before_overwriting_a_wide_letter() -> Result<()>
+{
+    for native in [false, true] {
+        let mut buf = paint(|r| {
+            r.text("blink", Line::new(1, 0, 3), "界a")?;
+            r.fill("east", Rect::new(4, 0, 3, 1), 'e')?;
+            let outer = Rect::new(0, 0, 9, 5);
+            if native {
+                let outline = r.frame_outline(outer, [None; 4], 128, [false; 2]);
+                r.center_top(outline);
+                r.frame_ground(outline, [true, false, false, false], None, false);
+                r.edge(outline, Side::Top, 0..9, LINE);
+            }
+            r.frame_title("line", Line::new(2, 0, 5), " Tab ", outer, None)
+        })?;
+        buf.compose_borders(FrameFeatures::default(), |_, _| false);
+        check_rules(&buf)?;
+        let start = Instant::now();
+        for (ms, west) in [(0, Color::Red), (100, Color::Yellow)] {
+            buf.apply_motion(&MotionClocks {
+                now: start + Duration::from_millis(ms),
+                ..MotionClocks::at(start)
+            });
+            for (column, ch) in (2..7).zip(" Tab ".chars()) {
+                let cell = &buf.cells[column];
+                assert_eq!((cell.ch, cell.style.fg), (ch, Color::White));
+                assert_eq!(cell.style.bg, if column < 4 { west } else { Color::Blue });
+                assert!(!buf.borders.contains_key(&column));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn inline_title_and_padded_spaces_share_the_panels_animation() -> Result<()> {
+    let mut buf = paint(|r| {
+        let outer = Rect::new(0, 0, 9, 5);
+        let outline = r.frame_outline(outer, [None; 4], 128, [false; 2]);
+        r.center_top(outline);
+        r.frame_ground(outline, [true, false, false, false], Some("blink"), false);
+        r.edge(outline, Side::Top, 0..9, LINE);
+        r.frame_title("line", Line::new(2, 0, 5), " Tab ", outer, Some("blink"))
+    })?;
+    buf.compose_borders(FrameFeatures::default(), |_, _| false);
+    let start = Instant::now();
+    for (ms, bg) in [(0, Color::Red), (100, Color::Yellow)] {
+        buf.apply_motion(&MotionClocks {
+            now: start + Duration::from_millis(ms),
+            ..MotionClocks::at(start)
+        });
+        for cell in &buf.cells[2..7] {
+            assert_eq!((cell.style.fg, cell.style.bg), (Color::White, bg));
+        }
+        assert_eq!(buf.borders[&1].fills[2], Some(bg.outside()));
+        assert_eq!(buf.borders[&7].fills[3], Some(bg.outside()));
+    }
+    Ok(())
+}

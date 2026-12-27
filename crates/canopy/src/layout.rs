@@ -11,7 +11,7 @@ use crate::{
 pub use crate::{
     core::{
         context::{RevealAlign, ScrollDirection, ScrollOp},
-        frame::{FrameInsets, FrameLayout, FrameMode},
+        frame::{CaptionPlacement, FrameInsets, FrameLayout, FrameMode},
         view::View,
     },
     widget::{ScrollAxis, ScrollMark},

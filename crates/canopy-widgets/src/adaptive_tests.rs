@@ -6,14 +6,14 @@ use canopy::{
     geom::{Point, Rect, Size},
     layout::{Edges, FrameMode, Layout, MeasureConstraints, Measurement},
     render::Render,
-    style::Color,
+    style::{Color, themes},
     testing::harness::Harness,
     text::Truncate,
 };
 
 use crate::{
-    Band, Border, BoxGlyphs, Button, ButtonLook, Caption, Columns, Container, Dialog, Frame,
-    FrameError, FrameSpec, Pattern, Track,
+    Band, Border, BoxGlyphs, Button, ButtonLook, Caption, CaptionPlacement, Columns, Container,
+    Dialog, Frame, FrameError, FrameSpec, Pattern, Text, Track,
 };
 
 /// A body larger than its enclosing dialog in both dimensions.
@@ -67,6 +67,12 @@ fn constructors_validate_the_complete_spec_and_its_focus_pair() {
     let mut a = FrameSpec::outline("pane");
     a.header = Some(Band::default());
     let mut b = a.clone();
+    b.caption_placement = CaptionPlacement::Separate;
+    assert!(matches!(
+        Columns::new().with_frames(a.clone(), b.clone()),
+        Err(FrameError::Geometry)
+    ));
+    b.caption_placement = a.caption_placement;
     b.sides.left = None;
     assert!(matches!(
         Columns::new().with_frames(a.clone(), b),
@@ -91,6 +97,99 @@ fn constructors_validate_the_complete_spec_and_its_focus_pair() {
 }
 
 #[test]
+fn inline_titles_shorten_a_measured_dialog_without_shrinking_its_body() -> Result<()> {
+    for (placement, height) in [
+        (CaptionPlacement::Inline, 3),
+        (CaptionPlacement::Separate, 4),
+    ] {
+        let mut harness = Harness::builder(Container::stack()).size(34, 12).build()?;
+        let (dialog, body) = harness.canopy.with_root_context(|ctx| {
+            let root = ctx.node_id();
+            Dialog::new()
+                .with_title("Open")
+                .with_caption_placement(placement)
+                .add(ctx, root, Text::new("abcdefghij").with_fit(true))
+        })?;
+        let frame = harness
+            .canopy
+            .with_root_context(|ctx| Dialog::frame(ctx, dialog))?;
+        for mode in [FrameMode::Precise, FrameMode::Gutters, FrameMode::Glyphs] {
+            harness.canopy.set_frame_mode(mode);
+            harness.render()?;
+            let layout = harness.canopy.with_root_view(|ctx| {
+                let view = ctx.view_of(frame).unwrap();
+                assert_eq!(view.content, ctx.view_of(body).unwrap().outer);
+                view.frame.unwrap()
+            });
+            assert_eq!(layout.outer.size(), Size::new(12, height));
+            assert_eq!(layout.content.size(), Size::new(10, 1));
+            assert_eq!(layout.caption_placement, placement);
+            assert_eq!(layout.header.tl.y, height - 3);
+            assert_eq!(
+                harness.locate("Open").unwrap().tl.y + 1,
+                harness.locate("abcdefghij").unwrap().tl.y
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn measured_titles_respect_dialog_caps_and_keep_their_explicit_style() -> Result<()> {
+    let mut spec = FrameSpec::dialog();
+    spec.header = Some(Band {
+        start: Some(Caption {
+            style: "project/title".into(),
+            text: "x".into(),
+            truncate: Truncate::Start,
+        }),
+        end: None,
+    });
+    let mut harness = Harness::builder(Container::stack()).size(32, 8).build()?;
+    harness
+        .canopy
+        .style_mut()
+        .rules()
+        .fg("project/title", Color::Red)
+        .bg("project/title", Color::Blue)
+        .apply();
+    let dialog = harness.canopy.with_root_context(|ctx| {
+        let root = ctx.node_id();
+        let (dialog, _) = Dialog::new()
+            .with_frame_spec(spec)?
+            .with_title("Settings")
+            .with_max_width(16)
+            .add(ctx, root, Text::new("x").with_fit(true))?;
+        Ok(dialog)
+    })?;
+    let frame = harness
+        .canopy
+        .with_root_context(|ctx| Dialog::frame(ctx, dialog))?;
+    for mode in [FrameMode::Glyphs, FrameMode::Precise] {
+        harness.canopy.set_frame_mode(mode);
+        for (title, width, shown) in [
+            ("Settings", 14, "Settings"),
+            ("long path/Settings", 16, "… Settings"),
+        ] {
+            harness
+                .canopy
+                .with_root_context(|ctx| Dialog::set_title(ctx, dialog, title))?;
+            harness.render()?;
+            let outer = harness
+                .canopy
+                .with_root_view(|ctx| ctx.view_of(frame).unwrap().outer);
+            assert_eq!(outer.w, width);
+            let title = harness.locate(shown).unwrap();
+            for x in title.tl.x - 1..=title.right() {
+                let style = harness.buf().get(Point::new(x, title.tl.y)).unwrap().style;
+                assert_eq!((style.fg, style.bg), (Color::Red, Color::Blue));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_titled_dialog_reserves_one_header_while_modes_and_sizes_change() -> Result<()> {
     for tracks in [true, false] {
         let mut harness = Harness::builder(Container::stack()).size(32, 11).build()?;
@@ -110,11 +209,7 @@ fn a_titled_dialog_reserves_one_header_while_modes_and_sizes_change() -> Result<
                 .with_title("Worktrees")
                 .add(ctx, root, Large)
         })?;
-        for (mode, expected) in [
-            (FrameMode::Precise, (24, 4)),
-            (FrameMode::Gutters, (24, 4)),
-            (FrameMode::Glyphs, (24, 5)),
-        ] {
+        for mode in [FrameMode::Precise, FrameMode::Gutters, FrameMode::Glyphs] {
             harness.canopy.set_frame_mode(mode);
             for (w, h) in [(4, 3), (2, 2), (1, 1), (32, 11)] {
                 harness.canopy.set_screen_size(Size::new(w, h))?;
@@ -127,7 +222,9 @@ fn a_titled_dialog_reserves_one_header_while_modes_and_sizes_change() -> Result<
                 let view = ctx.view_of(frame).unwrap();
                 let layout = view.frame.unwrap();
                 assert_eq!((view.outer.w, view.outer.h), (30, 9));
-                assert_eq!((view.content.w, view.content.h), expected, "{mode:?}");
+                assert_eq!((view.content.w, view.content.h), (24, 5), "{mode:?}");
+                assert_eq!(layout.caption_placement, CaptionPlacement::Inline);
+                assert_eq!(layout.header, Rect::new(1, 0, 28, 1));
                 assert_eq!(layout.content, view.view_rect_local());
                 assert_eq!(view.content, ctx.view_of(body).unwrap().outer);
             });
@@ -212,7 +309,7 @@ fn frame_reservations_keep_hidden_captions_and_the_full_inspected_strings() -> R
     });
     harness.render()?;
     let shown = bounds(&harness);
-    assert_eq!(shown.content, Rect::new(1, 2, 14, 3));
+    assert_eq!(shown.content, Rect::new(1, 1, 14, 4));
     assert_eq!(shown.horizontal.tl.y, shown.footer.bottom());
     assert!(harness.tbuf().contains_text("file"));
     assert!(harness.tbuf().contains_text("footer"));
@@ -239,13 +336,11 @@ fn columns_fit_a_short_label_without_losing_the_full_text() -> Result<()> {
         assert_eq!(info.target, Some(pane.into()));
         assert_eq!(info.header_end, "● edited");
         assert_eq!(info.header_start, "a/界/y");
-        if mode != FrameMode::Glyphs {
-            assert_eq!(info.layout.content.tl.y, 2);
-            harness.with_root_widget(|row: &mut Columns| row.set_header_reserved(false));
-            harness.render()?;
-            assert!(!harness.tbuf().contains_text("●"));
-            harness.with_root_widget(|row: &mut Columns| row.set_header_reserved(true));
-        }
+        assert_eq!(info.layout.content.tl.y, 1);
+        harness.with_root_widget(|row: &mut Columns| row.set_header_reserved(false));
+        harness.render()?;
+        assert!(!harness.tbuf().contains_text("●"));
+        harness.with_root_widget(|row: &mut Columns| row.set_header_reserved(true));
     }
     Ok(())
 }
@@ -318,13 +413,16 @@ fn adaptive_unfilled_boxes_clear_whole_gutters_and_bands_only() -> Result<()> {
     })?;
     harness.render()?;
     let lines = harness.tbuf().lines();
-    assert_eq!(lines[0], "            ");
-    assert_eq!(lines[1], " T          ");
+    assert_eq!(lines[0], "   T        ");
+    assert_eq!(lines[1], " xxxxxxxxxx ");
     assert_eq!(lines[2], " xxxxxxxxxx ");
     assert_eq!(lines[4], "            ");
     let color = |x, y| harness.buf().get(Point::new(x, y)).unwrap().style.bg;
     assert_eq!(color(11, 0), Color::Red);
     assert_eq!(color(5, 4), Color::Red);
+    for x in 2..=4 {
+        assert_eq!(color(x, 0), Color::Red);
+    }
     Ok(())
 }
 
@@ -343,7 +441,7 @@ fn adaptive_columns_preserve_pane_budgets_and_hide_before_distributing_width() -
         (FrameMode::Glyphs, false, [19, 19, 18], 10),
         (FrameMode::Gutters, false, [19, 19, 18], 10),
         (FrameMode::Precise, false, [19, 19, 18], 10),
-        (FrameMode::Precise, true, [19, 19, 18], 9),
+        (FrameMode::Precise, true, [19, 19, 18], 10),
     ] {
         harness.canopy.set_frame_mode(mode);
         harness.with_root_widget(|row: &mut Columns| row.set_header_reserved(caption));
@@ -375,7 +473,7 @@ fn adaptive_columns_preserve_pane_budgets_and_hide_before_distributing_width() -
 #[test]
 fn an_edge_caption_fits_the_path_tail_with_one_separator_and_a_wide_grapheme() -> Result<()> {
     let row = Columns::new().with_frame(BoxGlyphs::SINGLE, BoxGlyphs::SINGLE_THICK);
-    let mut harness = Harness::builder(row).size(17, 5).build()?;
+    let mut harness = Harness::builder(row).size(23, 5).build()?;
     harness.canopy.set_frame_mode(FrameMode::Precise);
     harness.with_root_widget_context(|row: &mut Columns, ctx| {
         let child = ctx.add_child(ctx.node_id(), Large)?;
@@ -385,8 +483,113 @@ fn an_edge_caption_fits_the_path_tail_with_one_separator_and_a_wide_grapheme() -
     })?;
     harness.render()?;
     assert_eq!(
-        harness.screen().lines().nth(1).unwrap().trim_end(),
-        " … r/界 ● edited"
+        harness.screen().lines().next().unwrap().trim_end(),
+        "   … r/界   ● edited"
     );
+    harness.canopy.set_frame_mode(FrameMode::Glyphs);
+    harness.render()?;
+    assert_eq!(
+        harness.screen().lines().next(),
+        Some("┌─ … r/界 ─ ● edited ─┐")
+    );
+    Ok(())
+}
+
+#[test]
+fn inline_titles_center_the_entire_row_and_only_mask_the_padded_tab() -> Result<()> {
+    let row = Columns::new().with_frame(BoxGlyphs::ROUND, BoxGlyphs::SINGLE_THICK);
+    let mut harness = Harness::builder(row).size(34, 6).build()?;
+    let panes = harness.with_root_widget_context(|row: &mut Columns, ctx| {
+        let mut children = Vec::new();
+        for _ in 0..3 {
+            children.push(ctx.add_child(ctx.node_id(), Container::column().with_focusable(true))?);
+        }
+        row.set_title(children[1], "frame/title", "Info", Truncate::End);
+        Ok(children)
+    })?;
+    for (palette, color) in [
+        (themes::default_dark(), true),
+        (themes::solarized_light(), true),
+        (themes::default_dark(), false),
+    ] {
+        harness.canopy.set_theme(palette);
+        let mut features = harness.canopy.frame_features();
+        features.color = color;
+        features.pitch = Some((17, 37));
+        harness.canopy.set_frame_features(features);
+        for &pane in &panes {
+            harness
+                .canopy
+                .with_root_context(|ctx| ctx.set_focus(pane))?;
+            harness.render()?;
+            assert_eq!(harness.locate("Info"), Some(Rect::new(14, 0, 4, 1)));
+            let mut top = [None; 34];
+            for run in harness.buf().borders().iter().filter(|r| r.y == 0) {
+                assert_eq!((run.junction.y, run.junction.width), (128, 24));
+                let len = if run.vertical { 1 } else { run.len };
+                for x in run.x..run.x + len {
+                    top[x as usize] = Some(run.junction);
+                }
+            }
+            for (x, rule) in top.into_iter().enumerate() {
+                assert_eq!(rule.is_none(), (13..19).contains(&x));
+            }
+            for x in [11, 22] {
+                let tee = top[x].unwrap();
+                assert_eq!((tee.arms, tee.x, tee.radius), (0b1011 << 8, 128, 0));
+            }
+            for x in [0, 33] {
+                assert_eq!(top[x].unwrap().radius, 96);
+            }
+            harness.canopy.with_root_view(|ctx| {
+                for (pane, left) in panes.iter().zip([1, 12, 23]) {
+                    let body = ctx.view_of(*pane).unwrap().outer;
+                    assert_eq!((body.tl.x, body.tl.y, body.w, body.h), (left, 1, 10, 4));
+                }
+            });
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn inline_group_inherits_the_ground_until_a_title_rule_sets_it() -> Result<()> {
+    for mode in [FrameMode::Precise, FrameMode::Glyphs] {
+        let mut harness = Harness::builder(Underlay)
+            .size(16, 5)
+            .frame_mode(mode)
+            .build()?;
+        harness
+            .canopy
+            .style_mut()
+            .rules()
+            .bg("underlay", Color::Red)
+            .fg("frame/title", Color::Green)
+            .apply();
+        harness.canopy.with_root_context(|ctx| {
+            ctx.add_child(
+                ctx.node_id(),
+                Frame::from_spec(FrameSpec::group())?.with_title("A B"),
+            )?;
+            Ok(())
+        })?;
+        for bg in [Color::Red, Color::Blue] {
+            if bg == Color::Blue {
+                harness
+                    .canopy
+                    .style_mut()
+                    .rules()
+                    .bg("frame/title", bg)
+                    .apply();
+            }
+            harness.render()?;
+            assert_eq!(harness.locate("A B"), Some(Rect::new(2, 0, 3, 1)));
+            for x in 1..=5 {
+                let style = harness.buf().get(Point::new(x, 0)).unwrap().style;
+                assert_eq!((style.fg, style.bg), (Color::Green, bg), "{mode:?} x={x}");
+            }
+            assert_eq!(harness.tbuf().lines()[1], "xxxxxxxxxxxxxxxx");
+        }
+    }
     Ok(())
 }

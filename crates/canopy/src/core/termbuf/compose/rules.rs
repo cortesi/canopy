@@ -212,7 +212,13 @@ impl Rim {
         let x = vertical
             .filter(|_| !shared)
             .map_or(128, |(s, v)| v.position(geometry, frame, s));
-        let y = horizontal.map_or(128, |(s, h)| h.position(geometry, frame, s));
+        let y = horizontal.map_or(128, |(side, band)| {
+            if side == Side::Top && frame.center_top {
+                128
+            } else {
+                band.position(geometry, frame, side)
+            }
+        });
         let text = horizontal.and_then(|(side, h)| {
             let start = geometry.pitch.horizontal(h.thickness, y)?.start;
             let outside = if side == Side::Top {
@@ -395,9 +401,17 @@ impl<'a> Rule<'a> {
             index.checked_sub(width),
             (index + width < buf.cells.len()).then_some(index + width),
         ];
-        self.arms.iter().zip(next).any(|(arm, neighbor)| {
-            arm.is_some() && neighbor.is_some_and(|i| foreground(buf, scene, i))
-        })
+        self.arms
+            .iter()
+            .zip(next)
+            .enumerate()
+            .any(|(direction, (arm, neighbor))| {
+                arm.is_some()
+                    && neighbor.is_some_and(|i| {
+                        foreground(buf, scene, i)
+                            || direction >= 2 && scene.cells.get(&i).is_some_and(|p| p.title)
+                    })
+            })
     }
 
     /// Set all independently animated wire channels. Do not collapse two

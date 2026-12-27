@@ -7,12 +7,11 @@ use itty_protocol::Arms;
 
 use super::Render;
 use crate::{
-    NodeId,
-    core::termbuf::MotionStyle,
+    NodeId, layout::FrameMode,
+    core::{termbuf::MotionStyle, text},
     error::Result,
-    geom::{Point, Rect},
-    layout::FrameMode,
-    style::{AttrSet, Color, Paint},
+    geom::{Line, Point, Rect},
+    style::{AttrSet, Color, Paint, ResolvedStyle},
 };
 
 /// A side of an outline. Segment order follows the border protocol.
@@ -187,6 +186,115 @@ impl Render<'_> {
     ) -> Outline {
         let slot = self.buf.start_frame(radii, clearance, shared);
         Outline { rect, slot }
+    }
+
+    /// Center this outline's top band in its supporting row. Apply to
+    /// every pane of a row with an inline title, including untitled panes.
+    pub fn center_top(&mut self, outline: Outline) {
+        self.buf.center_top(outline.slot);
+    }
+
+    /// Write one opaque inline caption, including both spaces, and keep
+    /// perpendicular stems clear of its entire fitted span. A background
+    /// from a non-root title rule takes precedence over the panel's fill.
+    /// Without either, preserve the ground at each underlying column.
+    pub fn frame_title(
+        &mut self,
+        style: &str,
+        line: Line,
+        text: &str,
+        outer: Rect,
+        fill: Option<&str>,
+    ) -> Result<()> {
+        let rect = line.rect();
+        let Some(visible) = rect.intersect(self.clip) else {
+            return Ok(());
+        };
+        let origin = self.origin;
+        let Some(area) = self
+            .buf
+            .rect()
+            .intersect(visible.translate(origin.x, origin.y))
+        else {
+            return Ok(());
+        };
+        let span = Line {
+            tl: area.tl,
+            w: area.w,
+        };
+        let skip = visible.tl.x.saturating_sub(line.tl.x);
+        let (shown, _) = text::slice_by_columns(text, skip as usize, span.w as usize);
+        let (base, explicit) = self.style.get_with_background_source(self.stylemap, style);
+        let ink = self.apply_effects(base);
+        let fill = if explicit {
+            Some((ink.bg, rect))
+        } else {
+            fill.map(|path| (self.resolve_style(path).bg, outer))
+        };
+
+        // Capture only unfilled tabs. Writing one column of an old wide
+        // grapheme would otherwise destroy its partner's ground.
+        let inherited = if fill.is_none() {
+            self.buf.title_grounds(span)
+        } else {
+            Vec::new()
+        };
+        let ground_at = |p: Point| {
+            if let Some((bg, canvas)) = &fill {
+                (bg.resolve(*canvas, p.translate(-origin.x, -origin.y)), None)
+            } else {
+                let (bg, motion) = &inherited[(p.x - area.tl.x) as usize];
+                (*bg, motion.as_ref())
+            }
+        };
+        self.buf.text_with(span, &shown, |p| {
+            let point = p.translate(-origin.x, -origin.y);
+            ResolvedStyle::new(ink.fg.resolve(rect, point), ground_at(p).0, ink.attrs)
+        })?;
+        let moving_fg = self.paint_moves(&ink.fg);
+        let moving_fill = fill.as_ref().filter(|(bg, _)| self.paint_moves(bg));
+        if moving_fg || moving_fill.is_some() || !inherited.is_empty() {
+            for x in area.tl.x..area.right() {
+                let at = Point::new(x, area.tl.y);
+                let point = at.translate(-origin.x, -origin.y);
+                let (bg, inherited_motion) = ground_at(at);
+                if !moving_fg && moving_fill.is_none() && inherited_motion.is_none() {
+                    continue;
+                }
+                self.buf.set_motion(Rect::new(x, at.y, 1, 1), |_| {
+                    let ground = moving_fill
+                        .map(|(paint, canvas)| MotionStyle::Paint {
+                            fg: Paint::Solid(Color::Black),
+                            bg: paint.clone(),
+                            attrs: AttrSet::default(),
+                            rect: *canvas,
+                            point,
+                            coverage: None,
+                        })
+                        .or_else(|| inherited_motion.cloned());
+                    if let Some(ground) = ground {
+                        MotionStyle::Title {
+                            fg: ink.fg.clone(),
+                            attrs: ink.attrs,
+                            rect,
+                            point,
+                            ground: Box::new(ground),
+                        }
+                    } else {
+                        MotionStyle::Paint {
+                            fg: ink.fg.clone(),
+                            bg: Paint::Solid(bg),
+                            attrs: ink.attrs,
+                            rect,
+                            point,
+                            coverage: None,
+                        }
+                    }
+                });
+            }
+        }
+        self.buf.title_span(span.rect());
+        Ok(())
     }
 
     /// Declare the top, right, bottom and left strips that layout reserved,

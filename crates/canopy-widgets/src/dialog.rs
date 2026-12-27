@@ -10,7 +10,7 @@ use canopy::{
     render::Render,
 };
 
-use crate::{Frame, FrameError, FrameSpec};
+use crate::{CaptionPlacement, Frame, FrameError, FrameSpec};
 
 canopy::slot!(FrameSlot: Frame);
 
@@ -66,6 +66,14 @@ impl Dialog {
         let frame = self.frame.take().unwrap_or_default();
         self.frame = Some(Box::new(frame.with_focus_spec(spec)?));
         Ok(self)
+    }
+
+    /// Put the title in the top rule or in a row of its own.
+    #[must_use]
+    pub fn with_caption_placement(mut self, placement: CaptionPlacement) -> Self {
+        let frame = self.frame.take().unwrap_or_default();
+        self.frame = Some(Box::new(frame.with_caption_placement(placement)));
+        self
     }
 
     /// Title the frame.

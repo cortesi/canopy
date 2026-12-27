@@ -883,7 +883,6 @@ where
     /// matches nothing shows its count in both cases.
     pub fn set_counted(&mut self, context: &mut dyn Context, counted: bool) -> Result<()> {
         self.counted = counted;
-        self.fit_width();
         self.republish(context)
     }
 
@@ -892,7 +891,6 @@ where
     /// items keep the note.
     pub fn set_note(&mut self, context: &mut dyn Context, note: String) -> Result<()> {
         self.note = note;
-        self.fit_width();
         self.republish(context)
     }
 
@@ -957,7 +955,7 @@ where
         self.fit_width();
     }
 
-    /// Measure the width that shows every row and the title unclipped.
+    /// Measure the rows. The enclosing frame measures its own title.
     fn fit_width(&mut self) {
         let widest = self
             .shown
@@ -972,10 +970,7 @@ where
             .max()
             .unwrap_or(0)
             .max(text::width(&self.placeholder));
-        // The frame draws the title with a space on each side, and one
-        // border cell beyond it shows that the title ends.
-        let title = text::width(&self.title()).saturating_add(3);
-        self.fitted_width = widest.saturating_add(ROW_PADDING).max(title);
+        self.fitted_width = widest.saturating_add(ROW_PADDING);
     }
 
     /// Redraw the title and the field, re-measure, and reveal the selection.

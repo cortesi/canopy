@@ -62,13 +62,7 @@ fn measured_dialog_restores_slots_and_overridden_padding_after_resize() -> Resul
             assert_eq!(core.nodes[dialog].base_layout, base);
             if size.w == 60 {
                 assert_eq!(frame.content.size(), Size::new(26, 6));
-                assert_eq!(
-                    frame.outer.size(),
-                    match mode {
-                        FrameMode::Glyphs => Size::new(32, 10),
-                        FrameMode::Gutters | FrameMode::Precise => Size::new(32, 11),
-                    }
-                );
+                assert_eq!(frame.outer.size(), Size::new(32, 11));
             }
             assert!(measured.lock().unwrap().iter().any(|constraints| {
                 constraints.frame_mode == mode

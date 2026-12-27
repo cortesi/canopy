@@ -124,6 +124,7 @@ pub use answers::{Answer, Answers};
 pub use big_text::{BigFace, BigGrid, BigSize, BigText, BigWeight};
 pub use border::{Border, BoxGlyphs};
 pub use button::{Button, ButtonLook};
+pub use canopy::layout::CaptionPlacement;
 pub use column_chart::ColumnChart;
 pub use columns::Columns;
 pub use confirm::{Closing, Confirm, ConfirmRequest, Tone};

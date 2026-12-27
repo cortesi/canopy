@@ -13,7 +13,7 @@ use canopy::{
 };
 
 use crate::{
-    Band, BoxGlyphs, Caption, Corner, FrameError, FrameSpec, Track,
+    Band, BoxGlyphs, Caption, CaptionPlacement, Corner, FrameError, FrameSpec, Track,
     frame_paint::{BoxPaint, describe},
     scrollbar::{Projection, Scrollbar, ScrollbarGlyphs},
 };
@@ -42,7 +42,7 @@ impl Frame {
     /// Construct a rounded frame with two scrollbars.
     pub fn new() -> Self {
         Self {
-            looks: [FrameSpec::framed(), FrameSpec::focused()],
+            looks: [FrameSpec::dialog(), FrameSpec::focused()],
             header: None,
             footer: false,
             force_glyphs: false,
@@ -133,6 +133,15 @@ impl Frame {
         self
     }
 
+    /// Put the title in the top rule or in a row of its own.
+    #[must_use]
+    pub fn with_caption_placement(mut self, placement: CaptionPlacement) -> Self {
+        for look in &mut self.looks {
+            look.caption_placement = placement;
+        }
+        self
+    }
+
     /// Build a frame with a title.
     #[must_use]
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
@@ -145,11 +154,17 @@ impl Frame {
         let text = title.into();
         for look in &mut self.looks {
             let band = look.header.get_or_insert_with(Band::default);
-            band.start = (!text.is_empty()).then(|| Caption {
-                text: text.clone(),
-                style: "frame/title".into(),
-                truncate: Truncate::End,
-            });
+            if text.is_empty() {
+                band.start = None;
+            } else if let Some(caption) = &mut band.start {
+                caption.text.clone_from(&text);
+            } else {
+                band.start = Some(Caption {
+                    text: text.clone(),
+                    style: "frame/title".into(),
+                    truncate: Truncate::End,
+                });
+            }
             if self.header.is_none() && band.start.is_none() && band.end.is_none() {
                 look.header = None;
             }

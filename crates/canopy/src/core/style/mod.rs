@@ -698,7 +698,8 @@ impl StyleMap {
     /// Resolve the style at `path`, as a widget with no pushed layers
     /// would see it.
     pub fn resolve(&self, path: &str) -> Style {
-        StyleManager::default().get(self, path)
+        let segments: Vec<_> = path_segments(path).collect();
+        StyleManager::default().resolve(self, &[], &segments)
     }
 
     /// Construct a style map with defaults.
@@ -940,8 +941,9 @@ pub(crate) struct StyleManager {
 struct Resolved {
     /// Generation of the style map the styles came from.
     generation: u64,
-    /// Styles by path, for each layer stack by number.
-    styles: Vec<HashMap<String, Style>>,
+    /// Styles and whether their backgrounds came from non-root rules,
+    /// keyed by path within each numbered layer stack.
+    styles: Vec<HashMap<String, (Style, bool)>>,
 }
 
 impl Default for StyleManager {
@@ -1005,6 +1007,12 @@ impl StyleManager {
     /// Resolve a style path, reusing an earlier resolution under the same
     /// layers and rules.
     pub fn get(&self, smap: &StyleMap, path: &str) -> Style {
+        self.get_with_background_source(smap, path).0
+    }
+
+    /// Resolve both the style and whether a non-root rule set its
+    /// background, even when that paint happens to equal the root's.
+    pub(crate) fn get_with_background_source(&self, smap: &StyleMap, path: &str) -> (Style, bool) {
         let mut resolved = self.resolved.borrow_mut();
         if resolved.generation != smap.generation {
             resolved.generation = smap.generation;
@@ -1020,7 +1028,7 @@ impl StyleManager {
             return style.clone();
         }
         let segments: Vec<&str> = path_segments(path).collect();
-        let style = self.resolve(smap, &self.layers, &segments);
+        let style = self.resolve_source(smap, &self.layers, &segments);
         styles.insert(path.to_owned(), style.clone());
         style
     }
@@ -1035,6 +1043,11 @@ impl StyleManager {
     /// such as `dialog/button/border` still beats `button/border`. The first
     /// probe that sets a component wins.
     fn resolve(&self, smap: &StyleMap, layers: &[String], path: &[&str]) -> Style {
+        self.resolve_source(smap, layers, path).0
+    }
+
+    /// Track background provenance during the ordinary layered lookup.
+    fn resolve_source(&self, smap: &StyleMap, layers: &[String], path: &[&str]) -> (Style, bool) {
         let n = layers.len();
         let inner = (1..n).map(|start| start..n);
         let outer = (1..n).rev().map(|end| 0..end);
@@ -1044,6 +1057,7 @@ impl StyleManager {
             .chain((n > 0).then_some(0..0))
             .collect();
         let mut ret = PartialStyle::default();
+        let mut explicit_bg = false;
         let mut key = String::new();
         for suffix in (0..=path.len()).rev() {
             for window in &windows {
@@ -1059,14 +1073,15 @@ impl StyleManager {
                     key.push_str(part);
                 }
                 if let Some(c) = smap.styles.get(key.as_str()) {
+                    explicit_bg |= !key.is_empty() && c.bg.is_some();
                     ret = ret.join(c);
                     if ret.is_complete() {
-                        return ret.resolve();
+                        return (ret.resolve(), explicit_bg);
                     }
                 }
             }
         }
-        ret.resolve()
+        (ret.resolve(), explicit_bg)
     }
 }
 
@@ -1075,6 +1090,28 @@ mod tests {
     use std::{env, fs};
 
     use super::*;
+
+    #[test]
+    fn inline_title_background_source_follows_cached_layers_and_theme_edits() {
+        let mut map = StyleMap::new();
+        map.rules().fg("frame/title", Color::Cyan).apply();
+        let mut manager = StyleManager::new();
+        let path = "frame/title";
+        let original = manager.get(&map, path);
+        assert!(!manager.get_with_background_source(&map, path).1);
+        map.rules().bg("dialog/frame", Color::Black).apply();
+        manager.push();
+        manager.push_layer("dialog");
+        assert_eq!(manager.get(&map, path), original);
+        assert!(manager.get_with_background_source(&map, path).1);
+        manager.pop();
+        assert!(!manager.get_with_background_source(&map, path).1);
+        map.rules().bg(path, Color::Blue).apply();
+        let (style, explicit) = manager.get_with_background_source(&map, path);
+        assert!(explicit);
+        assert_eq!(style.bg, Paint::Solid(Color::Blue));
+        assert_eq!(style.fg, original.fg);
+    }
 
     #[test]
     fn a_manager_resolves_again_when_its_layers_or_rules_change() {

@@ -439,7 +439,7 @@ mod tests {
         open(&mut harness, |request| {
             request.with_prompt(" name: ").with_value("draft")
         })?;
-        assert!(harness.tbuf().contains_text("╭ Rename ─"));
+        assert!(harness.tbuf().contains_text("╭─ Rename ─"));
         assert!(harness.tbuf().contains_text(" name: draft"));
         let field = focused(&harness).expect("the field has the keyboard");
         let semantics = harness

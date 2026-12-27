@@ -443,7 +443,7 @@ mod tests {
         harness.render()?;
         harness.tbuf().assert_matches(buf![
             "           "
-            " ╭ Ask ──╮ "
+            " ╭─ Ask ─╮ "
             " │hi     │ "
             " ╰───────╯ "
             "           "

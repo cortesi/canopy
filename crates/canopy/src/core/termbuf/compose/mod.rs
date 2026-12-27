@@ -104,6 +104,8 @@ struct Frame {
     shared: [bool; 2],
     /// Owns the stem of a shared divider.
     focused: bool,
+    /// Center the top band, including its corners and divider ends.
+    center_top: bool,
     /// Width and pattern of each supporting side, before track decoration.
     sides: [Option<(u8, Style)>; 4],
 }
@@ -159,6 +161,8 @@ struct Pending {
     writer: Option<Painter>,
     /// A write to another column destroyed the old grapheme.
     invalidated: bool,
+    /// The last write belongs to an inline title, including its spaces.
+    title: bool,
 }
 
 /// Temporary storage scales with the declared perimeter.
@@ -188,6 +192,7 @@ impl Scene {
         if !self.cells.is_empty() {
             for (_, pending) in self.cells.range_mut(range) {
                 pending.writer = Some(self.painter);
+                pending.title = false;
             }
         }
     }
@@ -198,6 +203,7 @@ impl Scene {
         if !self.cells.is_empty() {
             for (_, pending) in self.cells.range_mut(range) {
                 pending.invalidated = true;
+                pending.title = false;
             }
         }
     }
@@ -235,9 +241,31 @@ impl TermBuf {
             clearance,
             shared,
             focused: false,
+            center_top: false,
             sides: [None; 4],
         });
         slot
+    }
+
+    /// A title anywhere in a connected row centers every pane's top band.
+    pub(crate) fn center_top(&mut self, frame: usize) {
+        if let Some(frame) = self.scene.frames.get_mut(frame) {
+            frame.center_top = true;
+        }
+    }
+
+    /// Protect the complete fitted span from perpendicular stems. The
+    /// ordinary text write already took ownership of the supporting cells.
+    pub(crate) fn title_span(&mut self, area: Rect) {
+        let Some(area) = self.rect().intersect(area) else {
+            return;
+        };
+        let Some(start) = self.idx(area.tl) else {
+            return;
+        };
+        for (_, pending) in self.scene.cells.range_mut(start..start + area.w as usize) {
+            pending.title = true;
+        }
     }
 
     /// Set ownership before either pane starts painting.
@@ -353,6 +381,7 @@ impl TermBuf {
                     levels: Vec::with_capacity(1),
                     writer: None,
                     invalidated: false,
+                    title: false,
                 },
             );
         }

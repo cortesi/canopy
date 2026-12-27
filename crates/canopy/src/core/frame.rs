@@ -33,6 +33,17 @@ pub enum FrameMode {
     Precise,
 }
 
+/// Where a frame puts a non-interactive title.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptionPlacement {
+    /// Interrupt the top rule with a padded title.
+    Inline,
+    /// Reserve a row inside the frame, clear of the rule.
+    #[default]
+    Separate,
+}
+
 /// Frame features requested by a widget, independent of the terminal.
 ///
 /// A parent can override the widget's deliberate padding and gap through
@@ -47,8 +58,13 @@ pub struct FrameInsets {
     pub bottom: bool,
     /// Draw the left edge.
     pub left: bool,
-    /// Reserve a title row, shared with a top glyph rule.
+    /// Reserve a title row.
     pub header: bool,
+    /// Requested title placement. Controls always get a separate row.
+    pub caption_placement: CaptionPlacement,
+    /// Preferred width between the side rules for a measured header.
+    /// This never forces the frame beyond the available space.
+    pub header_width: u32,
     /// The header contains controls that need their own top and bottom
     /// rules, such as a bar of bordered tabs.
     pub bordered_header: bool,
@@ -133,6 +149,7 @@ impl FrameInsets {
         let strip = |y, h| Rect::new(outer.tl.x + left, y, outer.w - left - right, h);
         let mut frame = FrameLayout {
             mode,
+            caption_placement: self.caption_placement,
             outer,
             content,
             padding,
@@ -145,7 +162,7 @@ impl FrameInsets {
         };
         let glyphs = mode == FrameMode::Glyphs;
         if self.header {
-            let rim = u32::from(self.top && !glyphs);
+            let rim = u32::from(self.top && self.caption_placement == CaptionPlacement::Separate);
             frame.header = strip(outer.tl.y + rim, top - rim);
         }
         if self.footer {
@@ -210,14 +227,16 @@ impl FrameInsets {
         (left, right, gap, pad_left, pad_right)
     }
 
-    /// Reserve one strip per rule and keep captions out of the stroke.
-    /// Glyph captions can interrupt the rule. A horizontal track still
-    /// needs a separate strip from the footer.
+    /// An inline caption costs no extra row. Control headers stay separate
+    /// even after losing their own rules. A footer never shares a track.
     fn fit_height(&mut self, mode: FrameMode, height: u32) -> (u32, u32) {
+        if !self.header || !self.top || self.bordered_header {
+            self.caption_placement = CaptionPlacement::Separate;
+        }
         let glyphs = mode == FrameMode::Glyphs;
         let rows = |spec: &Self| {
-            let top = u32::from(spec.top && !(glyphs && spec.header))
-                + u32::from(spec.header)
+            let top = u32::from(spec.top)
+                + u32::from(spec.header && spec.caption_placement == CaptionPlacement::Separate)
                 + 2 * u32::from(spec.header && spec.bordered_header);
             let bottom = u32::from(spec.horizontal || spec.bottom && !(glyphs && spec.footer))
                 + u32::from(spec.footer);
@@ -233,7 +252,7 @@ impl FrameInsets {
         if !fits(self) {
             self.bordered_header = false;
         }
-        if !fits(self) {
+        if !fits(self) && self.caption_placement == CaptionPlacement::Separate {
             self.header = false;
         }
         if !fits(self) {
@@ -242,6 +261,8 @@ impl FrameInsets {
         if !fits(self) {
             self.top = false;
             self.bottom = false;
+            self.caption_placement = CaptionPlacement::Separate;
+            self.header &= height > 1;
         }
         rows(self)
     }
@@ -267,6 +288,8 @@ pub struct FrameLayout {
     pub content: Rect,
     /// Header cells clear of vertical tracks and sides.
     pub header: Rect,
+    /// Effective placement after fitting rules, controls and tracks.
+    pub caption_placement: CaptionPlacement,
     /// Footer cells clear of vertical tracks and sides.
     pub footer: Rect,
     /// Cells supporting the vertical track.
@@ -362,13 +385,12 @@ mod tests {
     #[test]
     fn dialog_tracks_share_rules_and_use_the_footer_edge() {
         let outer = Rect::new(7, 2, 30, 9);
-        for (mode, expected) in [
-            (FrameMode::Glyphs, Rect::new(10, 4, 24, 5)),
-            (FrameMode::Gutters, Rect::new(10, 5, 24, 4)),
-            (FrameMode::Precise, Rect::new(10, 5, 24, 4)),
-        ] {
+        for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
             let padding = Edges::symmetric(1, 2);
             let frame = tracked().resolve(outer, padding, mode);
+            let expected = Rect::new(10, 5, 24, 4);
+            assert_eq!(frame.caption_placement, CaptionPlacement::Separate);
+            assert_eq!(frame.header.tl.y, outer.tl.y + 1);
             assert_eq!(frame.content, expected);
             assert_eq!(frame.header.w, expected.w + 4);
             let both = FrameInsets {
@@ -387,6 +409,39 @@ mod tests {
             assert_eq!(both.content.h, expected.h - 1);
             assert_eq!(both.vertical.tl.y, both.header.bottom());
             assert!(both.vertical.intersect(both.horizontal).is_none());
+        }
+    }
+
+    #[test]
+    fn inline_titles_share_the_rule_until_it_disappears() {
+        let insets = FrameInsets {
+            caption_placement: CaptionPlacement::Inline,
+            ..tracked()
+        };
+        for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
+            for h in 1..=5 {
+                let outer = Rect::new(2, 3, 18, h);
+                let frame = insets.resolve(outer, Edges::default(), mode);
+                assert_eq!(frame.caption_placement == CaptionPlacement::Inline, h >= 3);
+                assert_eq!(frame.header.is_empty(), h == 1);
+                assert_eq!(frame.top, h >= 3);
+                assert_eq!(frame.bottom, h >= 3);
+                if h > 1 {
+                    assert_eq!(frame.header, Rect::new(3, 3, 16, 1));
+                    assert_eq!(frame.content.tl.y, 4);
+                    assert_eq!(frame.vertical.tl.y, frame.header.bottom());
+                }
+                assert!(frame.header.intersect(frame.horizontal).is_none());
+                assert!(!frame.content.is_empty());
+            }
+            let open = FrameInsets {
+                top: false,
+                ..insets
+            }
+            .resolve(Rect::new(0, 0, 18, 5), Edges::default(), mode);
+            assert_eq!(open.caption_placement, CaptionPlacement::Separate);
+            assert_eq!(open.header, Rect::new(1, 0, 16, 1));
+            assert_eq!(open.content.tl.y, 1);
         }
     }
 
@@ -484,6 +539,17 @@ mod tests {
         let padding = Edges::default();
         for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
             assert_eq!(tabs.resolve(outer, padding, mode).header.h, 3);
+            let framed = FrameInsets {
+                caption_placement: CaptionPlacement::Inline,
+                top: true,
+                ..tabs
+            };
+            for (h, rows) in [(5, 3), (4, 1), (3, 1)] {
+                let compact = framed.resolve(Rect { h, ..outer }, padding, mode);
+                assert_eq!(compact.caption_placement, CaptionPlacement::Separate);
+                assert_eq!(compact.header, Rect::new(0, 1, 12, rows));
+                assert_eq!(compact.content.h, h - rows - 1);
+            }
             for h in [2, 3] {
                 let compact = tabs.resolve(Rect { h, ..outer }, padding, mode);
                 assert_eq!(compact.header.h, 1);

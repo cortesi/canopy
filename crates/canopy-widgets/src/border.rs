@@ -95,10 +95,10 @@ pub struct Border {
 }
 
 impl Border {
-    /// Construct an unfilled outline in the border style.
+    /// Construct an unfilled square inset in the `frame/inset` style.
     pub fn new() -> Self {
         Self {
-            spec: FrameSpec::outline("border"),
+            spec: FrameSpec::inset(),
             force_glyphs: false,
         }
     }
@@ -213,7 +213,7 @@ mod tests {
             // or 35 vertically. Measure from its inside edge to the body.
             let left = borders.iter().find(|run| run.x == 0 && run.y == 1).unwrap();
             let top = borders.iter().find(|run| run.x == 1 && run.y == 0).unwrap();
-            let gap = |offset: u16, travel: u32| travel - (u32::from(offset) * travel + 128) / 256;
+            let gap = |offset: u16, travel: u32| travel - (u32::from(offset) * travel + 127) / 256;
             assert_eq!(gap(left.junction.x, 15), across);
             assert_eq!(gap(top.junction.y, 35), down);
         }
@@ -224,6 +224,12 @@ mod tests {
     fn a_border_pads_its_children_by_one_cell() {
         let layout = Border::new().layout();
         assert_eq!(layout.padding, Edges::all(0));
-        assert_eq!(layout.frame, Some(FrameInsets::outline()));
+        assert_eq!(
+            layout.frame,
+            Some(FrameInsets {
+                caption_placement: crate::CaptionPlacement::Inline,
+                ..FrameInsets::outline()
+            })
+        );
     }
 }

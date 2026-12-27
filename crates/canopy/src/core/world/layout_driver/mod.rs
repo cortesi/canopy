@@ -452,7 +452,7 @@ impl<'a> LayoutPass<'a> {
         available: Size,
     ) -> Result<Size> {
         let bounds = clamp_outer(available, requested);
-        let (layout, _) = self.resolved_layout(node_id, requested, bounds)?;
+        let (layout, frame) = self.resolved_layout(node_id, requested, bounds)?;
         let pad_x = layout.padding.horizontal();
         let pad_y = layout.padding.vertical();
         let available_content_w = available.w.saturating_sub(pad_x);
@@ -494,7 +494,18 @@ impl<'a> LayoutPass<'a> {
 
         let outer_w0 = match layout.width {
             Sizing::Flex(_) => available.w,
-            Sizing::Measure => measured_content.w.saturating_add(pad_x),
+            Sizing::Measure => {
+                // A title spans the body's deliberate padding. Count only
+                // the side strips beyond it and respect the offered width.
+                let mut width = measured_content.w.saturating_add(pad_x);
+                if let (Some(spec), Some(frame)) = (layout.frame, frame)
+                    && !frame.header.is_empty()
+                {
+                    let sides = bounds.w - frame.header.w;
+                    width = width.max(sides + spec.header_width.min(frame.header.w));
+                }
+                width
+            }
         };
         let outer_h0 = match layout.height {
             Sizing::Flex(_) => available.h,

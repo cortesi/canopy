@@ -14,7 +14,7 @@ use super::TermBuf;
 use crate::{
     core::cursor::{CursorMotion, CursorShape},
     error::Result,
-    geom::{Point, Rect},
+    geom::{Line, Point, Rect},
     render::PLACEHOLDER_CHAR,
     style::{Attr, AttrSet, Color, Coverage, Mix, MotionClocks, Paint, ResolvedStyle, Rest},
 };
@@ -36,6 +36,20 @@ pub enum MotionStyle {
         point: Point,
         /// Glyph coverage of an antialiased cell.
         coverage: Option<Coverage>,
+    },
+    /// Title ink and an independently sampled moving background. Each
+    /// paint retains its own coordinate system and animation clock.
+    Title {
+        /// Foreground paint.
+        fg: Paint,
+        /// Text attributes.
+        attrs: AttrSet,
+        /// Rectangle of the fitted tab.
+        rect: Rect,
+        /// Point in that rectangle.
+        point: Point,
+        /// Original background sample.
+        ground: Box<Self>,
     },
     /// The primary cursor, which moves between its own style and the style
     /// of the cell below it.
@@ -68,6 +82,17 @@ impl MotionStyle {
                 );
                 coverage.map_or(style, |coverage| coverage.apply(style))
             }
+            Self::Title {
+                fg,
+                attrs,
+                rect,
+                point,
+                ground,
+            } => ResolvedStyle::new(
+                fg.resolve_in_motion(*rect, *point, clocks),
+                ground.resolve(clocks).bg,
+                *attrs,
+            ),
             Self::Cursor { on, off, motion } => match clocks.rest {
                 Rest::Unfocused => mix_styles(*on, *off, UNFOCUSED_CURSOR),
                 Rest::CursorResting | Rest::Idle => *on,
@@ -85,6 +110,13 @@ impl MotionStyle {
             Self::Paint { fg, bg, .. } => [
                 fg.next_change(clocks, sample),
                 bg.next_change(clocks, sample),
+            ]
+            .into_iter()
+            .flatten()
+            .min(),
+            Self::Title { fg, ground, .. } => [
+                fg.next_change(clocks, sample),
+                ground.next_change(clocks, sample),
             ]
             .into_iter()
             .flatten()
@@ -216,6 +248,9 @@ impl TermBuf {
     /// affects it only where glyph coverage contributes to the background.
     pub(super) fn background_motion(&self, base: usize) -> Option<MotionStyle> {
         let mut motion = self.motion.get(&base)?.style.clone();
+        if let MotionStyle::Title { ground, .. } = motion {
+            return Some(*ground);
+        }
         if let MotionStyle::Paint {
             fg, bg, coverage, ..
         } = &mut motion
@@ -228,6 +263,23 @@ impl TermBuf {
             }
         }
         Some(motion)
+    }
+
+    /// Read the ground before writing any part of a caption. A wide
+    /// grapheme may lose both columns on the first write.
+    pub(crate) fn title_grounds(&self, line: Line) -> Vec<(Color, Option<MotionStyle>)> {
+        let Some(start) = self.idx(line.tl) else {
+            return Vec::new();
+        };
+        let len = line.w.min(self.size.w - line.tl.x) as usize;
+        (start..start + len)
+            .map(|index| {
+                self.pending_ground(index).unwrap_or_else(|| {
+                    let base = self.grapheme_span(index).map_or(index, |span| span.start);
+                    (self.cells[base].style.bg, self.background_motion(base))
+                })
+            })
+            .collect()
     }
 
     /// Blank an inherited ground. Sample both halves of a wide grapheme

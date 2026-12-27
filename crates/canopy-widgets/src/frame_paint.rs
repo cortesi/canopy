@@ -1,6 +1,8 @@
 //! Paint a resolved frame before its descendants. Geometry comes from the
 //! layout driver for both glyphs and native rules.
 
+use std::borrow::Cow;
+
 use canopy::{
     NodeId, ViewContext,
     error::Result,
@@ -11,7 +13,36 @@ use canopy::{
     text,
 };
 
-use crate::{Band, Caption, FrameSpec};
+use crate::{Band, Caption, CaptionPlacement, FrameSpec};
+
+/// A visible caption including any space reserved on either side.
+struct FittedCaption<'a> {
+    /// Final line, including both spaces for a tab.
+    line: Line,
+    /// Style of the caption and its spaces.
+    style: &'a str,
+    /// Graphemes fitted to the available cells.
+    text: Cow<'a, str>,
+    /// An interruption of the top rule.
+    inline: bool,
+}
+
+impl FittedCaption<'_> {
+    /// Opaque inline tabs inherit the panel ground unless styled explicitly.
+    fn paint(&self, render: &mut Render, frame: &BoxPaint<'_>) -> Result<()> {
+        if self.inline {
+            render.frame_title(
+                self.style,
+                self.line,
+                &self.text,
+                frame.layout.outer,
+                frame.spec.fill.as_deref(),
+            )
+        } else {
+            render.text(self.style, self.line, &self.text)
+        }
+    }
+}
 
 /// The frame of a single-child container, including unabridged captions.
 pub fn describe(ctx: &dyn ViewContext, spec: &FrameSpec) -> WidgetSemantics {
@@ -107,6 +138,9 @@ impl<'a> BoxPaint<'a> {
             self.spec.clearance,
             self.shared,
         );
+        if self.layout.caption_placement == CaptionPlacement::Inline {
+            render.center_top(outline);
+        }
         render.frame_ground(
             outline,
             self.reserved(),
@@ -125,7 +159,7 @@ impl<'a> BoxPaint<'a> {
     /// A native box paints its interior, including deliberate padding,
     /// in the coordinate system of the whole box. The renderer owns the
     /// reserved strips. Glyphs paint their backing cells immediately.
-    pub(crate) fn ground(&self, render: &mut Render) -> Result<()> {
+    fn ground(&self, render: &mut Render) -> Result<()> {
         let layout = self.layout;
         let outer = layout.outer;
         if outer.is_empty() {
@@ -144,14 +178,16 @@ impl<'a> BoxPaint<'a> {
             );
             return render.fill_region(style, outer, inner, ' ');
         }
-        render.blank(layout.header)?;
+        if layout.caption_placement == CaptionPlacement::Separate {
+            render.blank(layout.header)?;
+        }
         render.blank(layout.footer)?;
         if layout.mode != FrameMode::Glyphs {
             return Ok(());
         }
         render.blank(layout.horizontal)?;
         let (x, y) = (outer.tl.x, outer.tl.y);
-        if layout.top {
+        if layout.top && layout.caption_placement == CaptionPlacement::Separate {
             render.blank(Rect::new(x, y, outer.w, 1))?;
         }
         if layout.bottom {
@@ -176,16 +212,28 @@ impl<'a> BoxPaint<'a> {
         if layout.outer.is_empty() {
             return Ok(());
         }
+        let header = self.captions(true);
         self.ground(render)?;
         match outline {
             Some(token) => self.edges(render, token),
-            None => self.glyphs(render)?,
+            None => self.glyphs(render, &header)?,
         }
-        if let Some(band) = self.pane.or(self.spec.header.as_ref()) {
-            self.captions(render, band, layout.header)?;
+        for caption in header.into_iter().flatten() {
+            caption.paint(render, self)?;
+            let mut text = caption.line.rect();
+            let tab = caption.inline.then_some(text);
+            if caption.inline {
+                text.tl.x += 1;
+                text.w -= 2;
+            }
+            let name = |placement| match placement {
+                CaptionPlacement::Inline => "inline",
+                CaptionPlacement::Separate => "separate",
+            };
+            render.frame_caption(text, tab, name(self.spec.caption_placement), name(layout.caption_placement));
         }
-        if let Some(band) = &self.spec.footer {
-            self.captions(render, band, layout.footer)?;
+        for caption in self.captions(false).into_iter().flatten() {
+            caption.paint(render, self)?;
         }
         Ok(())
     }
@@ -221,7 +269,7 @@ impl<'a> BoxPaint<'a> {
 
     /// Draw only the sides that survived pressure. At an open corner the
     /// remaining rule runs all the way to its end.
-    fn glyphs(&self, render: &mut Render) -> Result<()> {
+    fn glyphs(&self, render: &mut Render, header: &[Option<FittedCaption<'_>>]) -> Result<()> {
         let layout = self.layout;
         let outer = layout.outer;
         let (x, y) = (outer.tl.x, outer.tl.y);
@@ -252,9 +300,19 @@ impl<'a> BoxPaint<'a> {
             ),
         ] {
             let Some(style) = side else { continue };
-            let strip = Rect::new(x, row, outer.w, 1);
-            render.fill(style, strip, glyphs.horizontal)?;
-            render.frame_glyphs(strip, Arms::LEFT_RIGHT, EdgeRole::Frame);
+            // Avoid covering the inherited backgrounds beneath unfilled tabs.
+            let mut strip = |start, end| -> Result<()> {
+                let line = Rect::new(start, row, end - start, 1);
+                render.fill(style, line, glyphs.horizontal)?;
+                render.frame_glyphs(line, Arms::LEFT_RIGHT, EdgeRole::Frame);
+                Ok(())
+            };
+            let mut start = x;
+            for tab in header.iter().flatten().filter(|c| c.inline && row == y) {
+                strip(start, tab.line.tl.x)?;
+                start = tab.line.rect().right();
+            }
+            strip(start, outer.right())?;
             if left.is_some() {
                 let corner = Rect::new(x, row, 1, 1);
                 render.fill(style, corner, first)?;
@@ -285,71 +343,61 @@ impl<'a> BoxPaint<'a> {
         Ok(())
     }
 
-    /// Fit the end caption first. A glyph pane retains a cell of its rule
-    /// between captions and at each corner.
-    fn captions(&self, render: &mut Render, band: &Band, rect: Rect) -> Result<()> {
-        if rect.is_empty() {
-            return Ok(());
-        }
-        let glyphs = self.layout.mode == FrameMode::Glyphs;
-        let rim = u32::from(glyphs && self.pane.is_some());
-        let mut width = rect.w.saturating_sub(rim * 2);
-        let x = rect.tl.x.saturating_add(rim);
-        let y = rect.tl.y;
-        let pad = u32::from(glyphs);
-        let inline = glyphs && self.layout.top && y == self.layout.outer.tl.y;
-        let placement = if inline { "inline" } else { "separate" };
-        if let Some(end) = &band.end {
-            let room = width.saturating_sub(2 * pad);
-            let full = end.text.as_str();
-            let text = if self.pane.is_some() && text::width(full) > room {
-                self.short
-                    .filter(|short| text::width(short) <= room)
-                    .unwrap_or_default()
+    /// Fit the end label first, then return the visible captions left to right.
+    /// Every inline tab has a space at each end and a rule cell beyond it.
+    fn captions(&self, header: bool) -> [Option<FittedCaption<'a>>; 2] {
+        let (band, rect) = if header {
+            (self.pane.or(self.spec.header.as_ref()), self.layout.header)
+        } else {
+            (self.spec.footer.as_ref(), self.layout.footer)
+        };
+        let Some(band) = band.filter(|_| !rect.is_empty()) else {
+            return [None, None];
+        };
+        let inline = header && self.layout.caption_placement == CaptionPlacement::Inline;
+        let rim = u32::from(inline);
+        let pad = u32::from(inline || !header && self.layout.mode == FrameMode::Glyphs);
+        let x = rect.tl.x + rim;
+        let width = rect.w.saturating_sub(rim * 2);
+        let fit = |caption: &'a Caption, end: bool, width: u32| {
+            let room = width.saturating_sub(pad * 2);
+            if room == 0 || caption.text.is_empty() {
+                return None;
+            }
+            let full = caption.text.as_str();
+            let source = if end && self.pane.is_some() && text::width(full) > room {
+                self.short.filter(|s| text::width(s) <= room)?
             } else {
                 full
             };
-            if !text.is_empty() && room > 0 {
-                let shown = end.truncate.apply(text, room as usize);
-                let used = text::width(&shown);
-                if used > 0 {
-                    let start = width - pad - used;
-                    let line = Line::new(x + start, y, used);
-                    render.text(&end.style, line, &shown)?;
-                    if glyphs {
-                        render.text(&end.style, Line::new(x + start - 1, y, 1), " ")?;
-                        render.text(&end.style, Line::new(x + start + used, y, 1), " ")?;
-                    }
-                    let tab = inline.then(|| Rect::new(x + start - 1, y, used + 2, 1));
-                    render.frame_caption(line.rect(), tab, placement, placement);
-                    width = start.saturating_sub(1 + pad);
-                }
+            // An ellipsis by itself makes a poor inline title.
+            if inline && room < 3 && text::width(source) > room {
+                return None;
             }
-        }
-        let Some(start) = &band.start else {
-            return Ok(());
+            let text = caption.truncate.apply(source, room as usize);
+            let used = text::width(&text);
+            if used == 0 {
+                return None;
+            }
+            let w = used + pad * 2;
+            let left = if end { x + width - w } else { x };
+            Some(FittedCaption {
+                line: Line::new(left, rect.tl.y, w),
+                style: &caption.style,
+                text: if pad > 0 {
+                    Cow::Owned(format!(" {text} "))
+                } else {
+                    text
+                },
+                inline,
+            })
         };
-        let room = width.saturating_sub(2 * pad);
-        if room == 0 || start.text.is_empty() {
-            return Ok(());
-        }
-        if rim > 0 && room < 3 && text::width(&start.text) > room {
-            return Ok(());
-        }
-        let text = start.truncate.apply(&start.text, room as usize);
-        let used = text::width(&text);
-        if glyphs {
-            render.text(
-                &start.style,
-                Line::new(x, y, used + 2),
-                &format!(" {text} "),
-            )?;
-        } else {
-            render.text(&start.style, Line::new(x, y, used), &text)?;
-        }
-        let tab = inline.then(|| Rect::new(x, y, used + 2, 1));
-        render.frame_caption(Rect::new(x + pad, y, used, 1), tab, placement, placement);
-        Ok(())
+        let end = band.end.as_ref().and_then(|c| fit(c, true, width));
+        let remaining = end
+            .as_ref()
+            .map_or(width, |c| (width - c.line.w).saturating_sub(1));
+        let start = band.start.as_ref().and_then(|c| fit(c, false, remaining));
+        [start, end]
     }
 }
 
