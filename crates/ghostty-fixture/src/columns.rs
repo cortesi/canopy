@@ -3,8 +3,12 @@
 use canopy::{
     Canopy, CanopyBuilder, ViewContext, Widget,
     error::{Error, Result},
+    geom::Point,
     layout::{Edges, Layout, LayoutOverride},
-    render::Render,
+    render::{
+        Render,
+        cursor::{self, CursorMotion, CursorRequest},
+    },
     style::Color,
 };
 use canopy_widgets::{Columns, FrameSpec};
@@ -19,6 +23,12 @@ impl Widget for Stage {
     }
 
     fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
+        // The last DCS lands at different places after a full and partial
+        // paint. Park the cursor beside the panes for both draws.
+        render.cursor(
+            Point::new(48, 2),
+            CursorRequest::new(cursor::TEXT).with_motion(CursorMotion::Steady),
+        );
         render.fill("", ctx.view().view_rect_local(), ' ')
     }
 }
@@ -89,11 +99,7 @@ pub fn update(app: &mut Canopy, action: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use canopy::{
-        geom::{Point, Size},
-        layout::FrameMode,
-        testing::harness::Harness,
-    };
+    use canopy::{geom::Size, layout::FrameMode, testing::harness::Harness};
 
     use super::*;
 
