@@ -77,6 +77,39 @@ fn the_frame_reserves_its_title_glyph_rim_and_scrollbars_by_mode() -> Result<()>
 }
 
 #[test]
+fn a_padded_dialog_in_a_precise_view() -> anyhow::Result<()> {
+    use canopy::layout::Edges;
+    use canopy_widgets::{Dialog, FrameSpec, Track};
+
+    let mut spec = FrameSpec::framed();
+    spec.padding = Edges::new(1, 2, 1, 2);
+    spec.vertical = Track::Off;
+    spec.horizontal = Track::Off;
+    let dialog = Dialog::new()
+        .with_frame_spec(spec)?
+        .with_title("Choose a checkout");
+
+    let mut harness = framegym_harness()?;
+    harness.canopy.set_frame_mode(FrameMode::Precise);
+    let (frame, body) = harness.canopy.with_root_context(|ctx| {
+        let root = ctx.node_id();
+        let (dialog, body) = dialog.add(ctx, root, canopy_widgets::Text::new("main"))?;
+        Ok((Dialog::frame(ctx, dialog)?, body))
+    })?;
+    harness.render()?;
+    harness.canopy.with_root_context(|ctx| {
+        let outer = ctx.view_of(frame).unwrap().outer;
+        let inner = ctx.view_of(body).unwrap().outer;
+        assert_eq!(inner.tl.x - outer.tl.x, 2);
+        assert_eq!(inner.tl.y - outer.tl.y, 2);
+        assert_eq!(outer.w - inner.w, 4);
+        assert_eq!(outer.h - inner.h, 3);
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[test]
 fn test_framegym_basic() -> Result<()> {
     let harness = framegym_harness()?;
     let lines = harness.tbuf().lines();
