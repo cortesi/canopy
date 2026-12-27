@@ -1,6 +1,6 @@
 //! Ordered widget paints over moving panes, graphemes and live image tiles.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use canopy::{
     ViewContext, Widget,
@@ -11,13 +11,16 @@ use canopy::{
     layout::{Edges, FrameMode, Layout, LayoutOverride, ScrollOp},
     render::{GraphicId, GraphicPlacement, GraphicsCapabilities, PLACEHOLDER_CHAR, Render},
     runtime::TurnInput,
-    style::{Animation, Color, effects::MODAL_FADE},
+    style::{Animation, Color, effects},
     testing::{ManualClock, backend::TerminalOutput, harness::Harness},
 };
 use itty_core::{GraphicPlacement as Received, Session};
 
 use super::{PITCH, Replay, occurrences, receiver};
 use crate::{BoxGlyphs, Columns, Container, Dialog, Frame, FrameSpec, Text};
+
+/// Drive the explicit paint transition and sample the independent pulses.
+const FADE: Duration = Duration::from_millis(120);
 
 /// Check exact storage and use the application's registration slot as
 /// the canonical identity. Texture generations are local to a receiver.
@@ -232,7 +235,7 @@ fn nested_dialogs_move_over_a_live_image_and_wide_text() -> Result<()> {
         .rules()
         .bg(
             "pane/background",
-            Animation::pulse(Color::DarkBlue, Color::DarkGreen, MODAL_FADE * 4),
+            Animation::pulse(Color::DarkBlue, Color::DarkGreen, FADE * 4),
         )
         .bg("pane/focused/background", Color::DarkCyan)
         .bg("under", Color::DarkGrey)
@@ -283,14 +286,16 @@ fn nested_dialogs_move_over_a_live_image_and_wide_text() -> Result<()> {
             .with_title("Help")
             .add(ctx, holder, Text::new(words).with_focusable(true))?;
         ctx.set_layout_override(Dialog::frame(ctx, dialog)?, LayoutOverride::fill())?;
-        let token = ctx.open_modal(ModalOptions::new(root, holder, body).with_dim_target(row))?;
+        let fade = effects::transition(effects::brightness(0.5), FADE);
+        ctx.set_effect(row, "test.fade", Some(fade))?;
+        let token = ctx.open_modal(ModalOptions::new(root, holder, body))?;
         Ok((holder, body, token))
     })?;
     replay.draw(&mut h, "open", TurnInput::Prepare)?;
     check_video(&replay, id, 1, 56, false);
     let mut before = replay.peer.visible_borders();
     for label in ["half fade", "full fade"] {
-        clock.advance(MODAL_FADE / 2)?;
+        clock.advance(FADE / 2)?;
         let delta = replay.draw(&mut h, label, TurnInput::Wake)?;
         assert_eq!(occurrences(&delta, b"\x1b_Ga=t"), 0);
         let after = replay.peer.visible_borders();
@@ -359,10 +364,11 @@ fn nested_dialogs_move_over_a_live_image_and_wide_text() -> Result<()> {
     replay.draw(&mut h, "nested close", TurnInput::Prepare)?;
     h.canopy.with_root_context(|ctx| {
         ctx.close_modal(token)?;
+        ctx.set_effect(row, "test.fade", None)?;
         ctx.remove_subtree(holder)
     })?;
     replay.draw(&mut h, "dismiss", TurnInput::Prepare)?;
-    clock.advance(MODAL_FADE)?;
+    clock.advance(FADE)?;
     replay.draw(&mut h, "restore", TurnInput::Wake)?;
     check_video(&replay, id, 2, 48, false);
     h.canopy
@@ -490,7 +496,7 @@ fn tab_over_video(mode: FrameMode) -> Result<()> {
         .rules()
         .bg(
             "background",
-            Animation::pulse(Color::DarkBlue, Color::DarkGreen, MODAL_FADE * 4),
+            Animation::pulse(Color::DarkBlue, Color::DarkGreen, FADE * 4),
         )
         .bg("under", Color::DarkGrey)
         .bg("video", Color::DarkRed)
@@ -544,7 +550,7 @@ fn tab_over_video(mode: FrameMode) -> Result<()> {
         })
     };
     let first = ground_color(&replay);
-    clock.advance(MODAL_FADE)?;
+    clock.advance(FADE)?;
     let change = replay.draw(&mut h, "moving tab ground", TurnInput::Wake)?;
     assert_eq!(occurrences(&change, b"\x1b_Ga=t"), 0);
     assert_ne!(first, ground_color(&replay));

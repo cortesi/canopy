@@ -1084,7 +1084,7 @@ fn icon_in_spans_over_preserves_row_gradient_and_short_line_omits_half_icon() {
 }
 
 #[test]
-fn modal_motion_and_cursor_never_corrupt_icon_placeholder_foreground() {
+fn transition_and_cursor_never_corrupt_icon_placeholder_foreground() {
     use std::time::{Duration, Instant};
 
     use crate::{
@@ -1110,7 +1110,8 @@ fn modal_motion_and_cursor_never_corrupt_icon_placeholder_foreground() {
             cell_pixels: Some((18, 36)),
         })
         .with_icons(IconStyle::default(), true, Some(&mut provider));
-        r.with_effect(effects::modal_dim(), |r| {
+        let fade = effects::transition(effects::brightness(0.5), Duration::from_millis(120));
+        r.with_effect(fade, |r| {
             r.icon("added", geom::Point { x: 0, y: 0 }, &Icon::new("play"), "▶")
         })
         .unwrap();
@@ -1118,7 +1119,7 @@ fn modal_motion_and_cursor_never_corrupt_icon_placeholder_foreground() {
 
     assert!(
         target.buf.has_motion(),
-        "modal_dim records bg motion on icon"
+        "transition records bg motion on icon"
     );
     let mid = MotionClocks {
         now: start + Duration::from_millis(60),

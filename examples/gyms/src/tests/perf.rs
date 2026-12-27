@@ -183,6 +183,7 @@ fn scenarios() -> Vec<(&'static str, Demo, GraphicsCapabilities, Vec<Key>)> {
             plain,
             keys(&[("Down", 200), ("PageDown", 20), ("Tab", 6), ("Up", 50)]),
         ),
+        ("help", Demo::List, plain, keys(&[("Ctrl+g", 60)])),
         (
             "pager",
             Demo::Pager {

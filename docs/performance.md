@@ -1,5 +1,10 @@
 # Performance and responsiveness tracking
 
+Show the result of input in the first frame that can display it. Avoid
+decorative fades and timers that postpone feedback or add work to the input
+path. When an operation must run in the background, acknowledge the input
+immediately and show the result as soon as it arrives.
+
 Canopy tracks frame latency, diff size, widget rendering, and Kitty graphics behavior across three
 layers: Criterion microbenchmarks, a release key-to-wire latency profiler, and real-terminal
 invariance tests.
@@ -37,6 +42,7 @@ Run all scenarios or filter with `GYMS_PERF` and `GYMS_PERF_ROUNDS`:
 
 ```console
 cargo test --release -p gyms perf -- --ignored --nocapture
+GYMS_PERF=help cargo test --release -p gyms perf -- --ignored --nocapture
 GYMS_PERF=imgview_kitty,imgview_mosaic cargo test --release -p gyms perf -- --ignored --nocapture
 GYMS_PERF=imgview_kitty GYMS_PERF_ROUNDS=5 cargo test --release -p gyms perf -- --ignored --nocapture
 ```
@@ -73,6 +79,10 @@ Unit, integration, and real-terminal tests enforce these properties on every `nc
   `TermBuf::write_diff` emits no cell updates.
 - **Atomic Mode 2026 frames**: `CrosstermRender` wraps every non-empty visual frame in
   `\x1b[?2026h` … `\x1b[?2026l` and skips empty flushes completely.
+- **Immediate modal feedback**: the first synchronized frame contains both the
+  dialog and the fully dimmed view. Opening a modal over a static view schedules
+  no animation. Check the live terminal output since a snapshot at rest can
+  hide intermediate frames.
 - **Real-terminal end-to-end checks**: `examples/gyms/tests/terminal.rs` drives real `gyms
   imgview` through `pronk` and asserts zero destination-box or crop wobble across pan keystrokes.
 

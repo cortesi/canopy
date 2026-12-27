@@ -10,7 +10,7 @@ use canopy::{
     input::{Event, ModalOptions, key, mouse},
     layout::{FrameMode, LayoutOverride, ScrollOp},
     runtime::TurnInput,
-    style::{Color, effects::MODAL_FADE},
+    style::{Color, effects::MODAL_DIM},
     testing::{ManualClock, backend::TerminalOutput, harness::Harness},
 };
 use itty_core::{Session, StreamInputReceiver, palette::builtin};
@@ -436,7 +436,7 @@ fn unframed_columns_reserve_a_centered_divider_and_keep_the_trailing_strip_clear
 }
 
 #[test]
-fn frame_replay_through_text_resize_and_modal_fade() -> Result<()> {
+fn frame_replay_through_text_resize_and_immediate_modal_dim() -> Result<()> {
     let size = Size::new(32, 10);
     let clock = Arc::new(ManualClock::new());
     let (mut h, frame, body) = scene(FrameMode::Precise, size, Arc::clone(&clock))?;
@@ -451,6 +451,16 @@ fn frame_replay_through_text_resize_and_modal_fade() -> Result<()> {
         replay.resize(&mut h, next)?;
         replay.draw(&mut h, "resize", TurnInput::Prepare)?;
     }
+    // Inspect what the terminal actually received. The published buffer
+    // alone would also show the final colors during a live transition.
+    let corner = |r: &Replay| {
+        r.peer.inspect_terminal(|term| {
+            let cell = term.grid().display_iter().nth(size.w as usize + 1).unwrap();
+            (cell.c, cell.fg, cell.bg)
+        })
+    };
+    let before = corner(&replay);
+    let bg = h.buf().get(Point::new(1, 1)).unwrap().style.bg;
     let (dialog, token) = h.canopy.with_root_context(|ctx| {
         let root = ctx.node_id();
         let (dialog, text) = Dialog::new().with_title("Open").with_max_width(18).add(
@@ -461,17 +471,27 @@ fn frame_replay_through_text_resize_and_modal_fade() -> Result<()> {
         let token = ctx.open_modal(ModalOptions::new(root, dialog, text).with_dim_target(frame))?;
         Ok((dialog, token))
     })?;
-    replay.draw(&mut h, "modal", TurnInput::Prepare)?;
-    for _ in 0..2 {
-        clock.advance(MODAL_FADE / 2)?;
-        let change = replay.draw(&mut h, "fade", TurnInput::Wake)?;
-        assert!(!change.is_empty());
-    }
+    let open = replay.draw(&mut h, "modal", TurnInput::Prepare)?;
+    assert_eq!(occurrences(&open, b"\x1b[?2026l"), 1);
+    assert_eq!(occurrences(&open, b"body"), 1);
+    assert_eq!(
+        h.buf().get(Point::new(1, 1)).unwrap().style.bg,
+        bg.scale_brightness(MODAL_DIM)
+    );
+    assert_ne!(
+        corner(&replay).2,
+        before.2,
+        "dim must reach the first frame"
+    );
+    assert!(h.canopy.next_deadline_for_testing().is_none());
+    clock.advance(std::time::Duration::from_secs(1))?;
+    assert!(replay.draw(&mut h, "idle", TurnInput::Wake)?.is_empty());
     h.canopy.with_root_context(|ctx| {
         ctx.close_modal(token)?;
         ctx.remove_subtree(dialog)
     })?;
     replay.draw(&mut h, "dismiss", TurnInput::Prepare)?;
+    assert_eq!(corner(&replay), before);
     Ok(())
 }
 

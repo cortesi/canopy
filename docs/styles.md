@@ -150,12 +150,14 @@ if self.modal_visible {
 }
 ```
 
-The runtime's own dim, under an open modal, applies after all of them.
+The runtime applies `effects::modal_dim()` after the widget's effects. The
+covered view reaches `effects::MODAL_DIM` brightness in the frame that opens
+the modal. Closing it restores the view in the same way.
 
 `effects::transition(effect, duration)` fades each color from its value to the
 value of another effect. The fade starts with the first frame that shows it,
-so set the effect once, and keep it for as long as it applies. Modal dimming
-uses `effects::modal_dim`, a transition to `effects::MODAL_DIM`.
+so set the effect once, and keep it for as long as it applies. Reserve
+transitions for animation that leaves interaction feedback immediate.
 
 ## Themes and widget styles
 

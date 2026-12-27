@@ -162,7 +162,7 @@ struct ModalScope {
     modal: WidgetStamp,
     /// Dimming target lifetime, independent from its ordinary effects.
     dim: Option<WidgetStamp>,
-    /// The dimming effect, kept for the scope's life so its fade runs once.
+    /// Reuse the dimming effect across renders of the covered view.
     dim_effect: Effect,
     /// The node that takes the focus when the scope closes, followed by its
     /// ancestors, nearest first: the focus from before the scope opened, or

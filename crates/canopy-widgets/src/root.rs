@@ -533,7 +533,7 @@ fn sync_mode_help(context: &mut dyn Context) -> Result<()> {
     let Some(main_pane) = context.child_slot_of(context.node_id(), KEY_MAIN_PANE) else {
         return Ok(());
     };
-    // A panel that stays up keeps its dim, so the fade runs once.
+    // A panel that stays up keeps its place in the effect stack.
     match shown {
         Shown::Opened => context.set_effect(main_pane, MODE_HELP_DIM, Some(effects::modal_dim())),
         Shown::Kept => Ok(()),

@@ -7524,9 +7524,6 @@ pub mod style {
         /// apart from the dimmed view behind it.
         pub const MODAL_DIM: f32 = 0.5;
 
-        /// Time a modal takes to dim what it covers.
-        pub const MODAL_FADE: Duration = _;
-
         /// A style transformation that can be applied during rendering.
         ///
         /// Effects are stacked and applied in order during render traversal. The
@@ -7555,8 +7552,8 @@ pub mod style {
         /// Create an effect that adds italic attribute.
         pub fn italic() -> Effect;
 
-        /// Create the effect of what a modal covers: a fade to [`MODAL_DIM`] over
-        /// [`MODAL_FADE`].
+        /// Dim the covered view to [`MODAL_DIM`] in the same frame that shows the
+        /// modal.
         pub fn modal_dim() -> Effect;
 
         /// Create a saturation effect. 0.0 = grayscale, 1.0 = unchanged.
