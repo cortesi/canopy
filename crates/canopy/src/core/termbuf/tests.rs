@@ -1496,7 +1496,7 @@ fn border_scroll_moves_predictions_and_bounds_repairs() -> Result<()> {
 mod outlines {
     use std::time::{Duration, Instant};
 
-    use itty_protocol::{Color as Ink, Outside, Placement};
+    use itty_protocol::{Color as Ink, Layer, Outside, Placement};
 
     use super::*;
     use crate::{
@@ -1836,6 +1836,33 @@ mod outlines {
             assert_eq!(buf.borders[&index].joints, joint);
         }
         assert_eq!(buf.borders[&0].outside, None);
+        assert_eq!(buf.borders[&0].segments[0].unwrap().layer, Layer::Above);
+        assert_eq!(buf.borders[&1].segments[0].unwrap().layer, Layer::Below);
+        Ok(())
+    }
+
+    #[test]
+    fn border_controls_and_shared_edges_above_images_preserve_the_text_layer_elsewhere()
+    -> Result<()> {
+        let mut buf = buf_from_rows(&["........"; 5]);
+        paint(&mut buf, |r| {
+            draw(r, Rect::new(1, 1, 3, 3), FOCUS, false);
+            draw(r, Rect::new(4, 1, 3, 3), BASIC, false);
+        });
+        // The focused winner stays on the left, but a child paints a
+        // placeholder on its right after both outlines have been declared.
+        buf.put_placeholder(Point::new(4, 2), '\u{305}', '\u{305}', def_style())?;
+        buf.compose_borders(Default::default(), |_, _| false);
+        let divider = buf.borders[&19].segments[2].unwrap();
+        assert_eq!(divider.placement, Placement::Centered);
+        assert_eq!(divider.layer, Layer::Above);
+        assert_eq!(buf.borders[&11].segments[2].unwrap().layer, Layer::Below);
+        let gutters = panes([0, 1, 2], 1, true);
+        assert_eq!(
+            gutters.borders[&11].segments[2].unwrap().layer,
+            Layer::Above
+        );
+        assert_eq!(gutters.borders[&1].segments[0].unwrap().layer, Layer::Below);
         Ok(())
     }
 

@@ -319,6 +319,7 @@ impl FrameLayout {
 
     /// Project this row's aligned bands and tracks onto a child's body.
     /// Supply the child's outer rectangle in the row's outer coordinates.
+    #[must_use]
     pub fn pane(&self, body: Rect) -> Self {
         let Some(body) = body.intersect(self.content).filter(|body| !body.is_empty()) else {
             return Self {

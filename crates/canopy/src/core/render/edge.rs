@@ -1,7 +1,7 @@
 //! Declarative half-cell strokes. Sampling and clipping happen in canvas
 //! coordinates, before the compositor sees any physical cells.
 
-use std::ops::Range;
+use std::{array, ops::Range};
 
 use itty_protocol::{Layer, Placement, Stroke, Style as LineStyle};
 
@@ -101,16 +101,12 @@ impl Side {
     }
 }
 
-#[expect(
-    clippy::multiple_inherent_impl,
-    reason = "Outline drawing shares the canvas clip and style resolver."
-)]
 impl Render<'_> {
     /// Start an outline before filling the box. The four optional radii in
     /// 1/256 of a cell width run clockwise from top left. Each corner samples
     /// its own background now, while even a wide continuation is still present.
     pub fn outline(&mut self, rect: Rect, radii: [Option<u16>; 4]) -> Outline {
-        let corners = std::array::from_fn(|i| {
+        let corners = array::from_fn(|i| {
             let radius = radii[i]?.clamp(1, 256);
             if rect.is_empty() {
                 return None;
@@ -194,7 +190,7 @@ impl Render<'_> {
                 width: ink.width.clamp(1, 64),
                 color: fg.resolve(outline.rect, point).border_color(),
                 placement: Placement::Centered,
-                layer: Layer::Above,
+                layer: Layer::Below,
                 style,
                 priority: ink.priority.min(15),
             };

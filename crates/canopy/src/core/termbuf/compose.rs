@@ -10,7 +10,7 @@ use std::{
     ops::Range,
 };
 
-use itty_protocol::{BorderSet, Color, Outside, Placement, Stroke, Style};
+use itty_protocol::{BorderSet, Color, Layer, Outside, Placement, Stroke, Style};
 
 use super::{MotionStyle, TermBuf};
 use crate::{
@@ -573,6 +573,15 @@ impl TermBuf {
         for arm in arms {
             let Slot { index, segment } = arm.target;
             let mut stroke = arm.ink.stroke;
+            // A child may have installed an image since the parent declared
+            // the frame. Either supporting cell can cover a centered stroke.
+            let image = |at: usize| self.cells[at].ch == PLACEHOLDER_CHAR;
+            if arm.gutter.is_some()
+                || image(arm.ink.slot.index)
+                || arm.ink.opposite.is_some_and(image)
+            {
+                stroke.layer = Layer::Above;
+            }
             if !features.style {
                 stroke.style = Style::Solid;
             }
