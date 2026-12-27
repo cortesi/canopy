@@ -1,0 +1,20 @@
+[package]
+name = "ghostty-fixture"
+version = "0.1.0"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Canopy client for itty's live terminal comparisons"
+
+[dependencies]
+anyhow.workspace = true
+canopy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+canopy = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

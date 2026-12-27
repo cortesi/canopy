@@ -1,0 +1,130 @@
+//! Unix controller for a real interactive Canopy session.
+
+use std::{
+    env,
+    io::{self, BufRead, BufReader, Read, Write},
+    os::unix::net::UnixStream,
+    thread,
+};
+
+use anyhow::{Context as _, Result, ensure};
+use canopy::{
+    error::Error,
+    script::AutomationHandle,
+    terminal::{RunOptions, runloop},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::scene::{self, Case};
+
+/// Bound incoming JSON Lines without buffering an unbounded line on error.
+const LINE_LIMIT: u64 = 4096;
+
+/// A command describing a single frame. The terminal supplies the actual
+/// capabilities, independently of the runner's measurements.
+#[derive(Deserialize)]
+struct Command {
+    /// Checkpoint name shared with the literal client.
+    action: String,
+}
+
+/// Read a complete line, including its delimiter.
+fn next(input: &mut impl BufRead) -> Result<Option<Command>> {
+    let mut line = Vec::new();
+    if input.take(LINE_LIMIT).read_until(b'\n', &mut line)? == 0 {
+        return Ok(None);
+    }
+    ensure!(line.ends_with(b"\n"), "long or incomplete command");
+    Ok(Some(serde_json::from_slice(&line)?))
+}
+
+/// Report success or failure outside the PTY.
+fn send(socket: &mut UnixStream, value: &Value) -> Result<()> {
+    writeln!(socket, "{value}")?;
+    Ok(())
+}
+
+/// Run the actions until EOF or until the last checkpoint needs the primary
+/// screen. For that checkpoint the main thread must first restore the terminal.
+fn drive(input: &mut BufReader<UnixStream>, app: &AutomationHandle) -> Result<bool> {
+    while let Some(Command { action }) = next(input)? {
+        if action == "return" {
+            return Ok(true);
+        }
+        let response = app.request(move |app| {
+            let id = scene::update(app, &action)?;
+            let marker = format!("parity:{action}");
+            if !app.queue_terminal_apc(&marker)? {
+                return Err(Error::Invalid("terminal unavailable".into()));
+            }
+            Ok(json!({
+                "checkpoint":action, "marker":marker, "image_id":id,
+                "graphics":app.graphics(), "local":app.kitty_local_transfer()
+            }))
+        })?;
+        send(input.get_mut(), &response)?;
+    }
+    Ok(false)
+}
+
+/// Attach automation before the run loop starts. It services the first
+/// command only after acquiring the alternate screen and probing the host.
+pub fn run() -> Result<()> {
+    let socket = UnixStream::connect(env::var("PARITY_SOCKET")?)?;
+    let mut input = BufReader::new(socket);
+    let case = Case::parse(&env::var("PARITY_CASE")?)?;
+    let app = scene::app(case)?;
+    let automation = app.automation_handle();
+    let controller = thread::Builder::new().spawn(move || -> Result<_> {
+        let result = drive(&mut input, &automation);
+        let exit = automation.request(|app| {
+            app.with_root_context(|ctx| {
+                ctx.exit(0);
+                Ok(())
+            })
+        });
+        if let Err(error) = &result {
+            send(input.get_mut(), &json!({"error":error.to_string()}))?;
+        }
+        Ok((input, result?, exit?))
+    })?;
+    let code = runloop(
+        app,
+        RunOptions {
+            desktop: false,
+            interrupt_dump: false,
+            ..RunOptions::default()
+        },
+    )?;
+    ensure!(code == 0, "fixture interrupted ({code})");
+    let (mut input, returned, ()) = controller.join().ok().context("controller panicked")??;
+    if returned {
+        io::stderr().write_all(b"\x1b_parity:return\x1b\\")?;
+        send(
+            input.get_mut(),
+            &json!({"checkpoint":"return","marker":"parity:return"}),
+        )?;
+        ensure!(next(&mut input)?.is_none(), "expected EOF after return");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_are_complete_and_bounded() -> Result<()> {
+        let mut input = br#"{"action":"place","cell":[12,24]}
+{"action":"delete"}
+"#
+        .as_slice();
+        assert_eq!(next(&mut input)?.unwrap().action, "place");
+        assert_eq!(next(&mut input)?.unwrap().action, "delete");
+        assert!(next(&mut input)?.is_none());
+        assert!(next(&mut br#"{"action":"place"}"#.as_slice()).is_err());
+        assert!(next(&mut vec![b' '; 5000].as_slice()).is_err());
+        Ok(())
+    }
+}

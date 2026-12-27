@@ -1705,6 +1705,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghostty-fixture"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "canopy",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "gif"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
