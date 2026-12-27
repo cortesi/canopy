@@ -1,9 +1,9 @@
 use canopy::{
     ViewContext,
     error::Result,
-    geom::{self, Size},
+    geom::{Point, RectI32, Size},
     input::key::KeyCode,
-    layout::{Edges, Layout},
+    layout::FrameMode,
     testing::harness::Harness,
 };
 
@@ -11,9 +11,9 @@ use super::{Mount, root_harness};
 use crate::frame::{FrameGym, FrameSlot, PatternSlot, binding_setup};
 
 struct ViewMetrics {
-    outer: geom::RectI32,
-    content: geom::RectI32,
-    canvas: geom::Size,
+    outer: RectI32,
+    content: RectI32,
+    canvas: Size,
 }
 
 fn metrics(ctx: &dyn ViewContext) -> ViewMetrics {
@@ -34,21 +34,20 @@ fn framegym_harness() -> Result<Harness> {
     )
 }
 
-fn frame_views(harness: &mut Harness) -> Result<(ViewMetrics, ViewMetrics, Layout)> {
+fn frame_views(harness: &mut Harness) -> Result<(ViewMetrics, ViewMetrics)> {
     harness.with_root_widget_context(|_root: &mut FrameGym, ctx| {
         ctx.with_slot::<FrameSlot, _>(ctx.node_id(), |_frame, frame_ctx| {
             let frame_view = metrics(frame_ctx);
-            let frame_layout = frame_ctx.layout_of(frame_ctx.node_id()).unwrap_or_default();
             let pattern_view = frame_ctx
                 .with_slot::<PatternSlot, _>(frame_ctx.node_id(), |_pattern, pattern_ctx| {
                     Ok(metrics(pattern_ctx))
                 })?;
-            Ok((frame_view, pattern_view, frame_layout))
+            Ok((frame_view, pattern_view))
         })
     })
 }
 
-fn pattern_scroll(harness: &mut Harness) -> Result<geom::Point> {
+fn pattern_scroll(harness: &mut Harness) -> Result<Point> {
     harness.with_root_widget_context(|_root: &mut FrameGym, ctx| {
         ctx.with_slot::<FrameSlot, _>(ctx.node_id(), |_frame, frame_ctx| {
             frame_ctx.with_slot::<PatternSlot, _>(frame_ctx.node_id(), |_pattern, pattern_ctx| {
@@ -59,19 +58,27 @@ fn pattern_scroll(harness: &mut Harness) -> Result<geom::Point> {
 }
 
 #[test]
-fn test_framegym_basic() -> Result<()> {
+fn the_frame_reserves_its_title_glyph_rim_and_scrollbars_by_mode() -> Result<()> {
     let mut harness = framegym_harness()?;
+    for (mode, expected) in [
+        (FrameMode::Glyphs, RectI32::new(1, 1, 18, 18)),
+        (FrameMode::Gutters, RectI32::new(0, 1, 19, 18)),
+        (FrameMode::Precise, RectI32::new(0, 1, 20, 19)),
+    ] {
+        harness.canopy.set_frame_mode(mode);
+        harness.render()?;
+        let (frame, pattern) = frame_views(&mut harness)?;
+        assert_eq!(frame.outer, RectI32::new(0, 0, 20, 20));
+        assert_eq!(frame.content, expected, "{mode:?}");
+        assert_eq!(frame.canvas, expected.size());
+        assert_eq!(pattern.outer, expected);
+    }
+    Ok(())
+}
 
-    let (frame_view, pattern_view, frame_layout) = frame_views(&mut harness)?;
-
-    assert_eq!(pattern_view.outer.tl.x, frame_view.content.tl.x);
-    assert_eq!(pattern_view.outer.tl.y, frame_view.content.tl.y);
-    assert_eq!(frame_view.canvas.w, frame_view.content.w);
-    assert_eq!(frame_view.canvas.h, frame_view.content.h);
-    assert_eq!(frame_layout.padding, Edges::all(1));
-    assert_eq!(pattern_view.outer.w + 2, frame_view.outer.w);
-    assert_eq!(pattern_view.outer.h + 2, frame_view.outer.h);
-
+#[test]
+fn test_framegym_basic() -> Result<()> {
+    let harness = framegym_harness()?;
     let lines = harness.tbuf().lines();
     let last_col = lines[0].chars().count() - 1;
     assert_eq!(lines[0].chars().next(), Some('\u{256d}'));
