@@ -7,8 +7,8 @@ use std::{
     task::{Context, Poll},
 };
 
-use crossterm::event as cevent;
 use futures::{channel::mpsc, stream::Stream};
+use xterm::event as cevent;
 
 use crate::{
     core::canopy::AdapterEvent,
@@ -125,7 +125,7 @@ where
     /// same button and modifiers, collapse to the latest position.
     ///
     /// Draining polls with the caller's waker. A terminal stream such as
-    /// crossterm's keeps the waker from its first pending poll to report the
+    /// xterm's keeps the waker from its first pending poll to report the
     /// next event, so draining with a throwaway waker would leave the run
     /// loop asleep.
     pub(super) async fn next_input(&mut self) -> Result<TurnInput> {
@@ -206,7 +206,7 @@ fn terminal_event(event: Option<io::Result<cevent::Event>>) -> Result<Option<Eve
     }
 }
 
-/// Translate crossterm key modifiers into canopy modifiers.
+/// Translate xterm key modifiers into canopy modifiers.
 fn translate_key_modifiers(mods: cevent::KeyModifiers) -> key::Mods {
     key::Mods {
         shift: mods.contains(cevent::KeyModifiers::SHIFT),
@@ -215,7 +215,7 @@ fn translate_key_modifiers(mods: cevent::KeyModifiers) -> key::Mods {
     }
 }
 
-/// Translate a crossterm mouse button into a canopy button.
+/// Translate an xterm mouse button into a canopy button.
 fn translate_button(b: cevent::MouseButton) -> mouse::Button {
     match b {
         cevent::MouseButton::Left => mouse::Button::Left,
@@ -240,7 +240,7 @@ fn caps_locked(c: char, state: cevent::KeyEventState) -> char {
     }
 }
 
-/// Translate a crossterm event into a canopy event.
+/// Translate an xterm event into a canopy event.
 fn translate_event(e: cevent::Event) -> Event {
     match e {
         cevent::Event::Key(k) => Event::Key(key::Key {
@@ -586,7 +586,7 @@ mod tests {
         Ok(())
     }
 
-    /// A terminal stream that, like crossterm's, keeps only the waker from its
+    /// A terminal stream that, like xterm's, keeps only the waker from its
     /// first pending poll until an event arrives.
     struct OneWakerStream(Arc<Mutex<(VecDeque<cevent::Event>, Option<Waker>)>>);
 
@@ -616,7 +616,7 @@ mod tests {
             let (_tx, rx) = mpsc::unbounded();
             let mut events = EventSource::new(OneWakerStream(state.clone()), rx);
             // Draining after the first key finds nothing and leaves its waker
-            // with the stream, as crossterm does.
+            // with the stream, as xterm does.
             let first = block_on(events.next_input());
             let pusher = thread::spawn(move || {
                 thread::sleep(Duration::from_millis(50));

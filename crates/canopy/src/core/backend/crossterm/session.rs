@@ -2,7 +2,7 @@
 
 use std::io::{self, Stderr};
 
-use crossterm::{ExecutableCommand, cursor as ccursor, event as cevent, terminal};
+use xterm::{ExecutableCommand, cursor as ccursor, event as cevent, terminal};
 
 use super::translate_result;
 use crate::{backend::BackendControl, error::Result};
@@ -230,7 +230,7 @@ fn release_terminal(
     first_error.map_or(Ok(()), Err)
 }
 
-/// Crossterm-backed implementation of `BackendControl`.
+/// xterm-backed implementation of `BackendControl`.
 #[derive(Debug)]
 pub struct CrosstermControl {
     /// Stderr handle used for terminal operations.
@@ -240,7 +240,7 @@ pub struct CrosstermControl {
 }
 
 impl CrosstermControl {
-    /// Build a crossterm controller.
+    /// Build an xterm controller.
     pub fn new() -> Self {
         Self {
             terminal: io::stderr(),

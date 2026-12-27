@@ -403,7 +403,6 @@ dependencies = [
  "canopy-geom",
  "convert_case 0.12.0",
  "criterion",
- "crossterm",
  "flate2",
  "foldhash 0.2.0",
  "futures",
@@ -423,6 +422,7 @@ dependencies = [
  "tracing",
  "unicode-segmentation",
  "unicode-width",
+ "xterm",
 ]
 
 [[package]]
@@ -1039,26 +1039,6 @@ name = "crossbeam-utils"
 version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
-
-[[package]]
-name = "crossterm"
-version = "0.29.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d8b9f2e4c67f833b660cdb0a3523065869fb35570177239812ed4c905aeff87b"
-dependencies = [
- "base64 0.22.1",
- "bitflags",
- "crossterm_winapi",
- "derive_more",
- "document-features",
- "futures-core",
- "mio",
- "parking_lot",
- "rustix",
- "signal-hook",
- "signal-hook-mio",
- "winapi",
-]
 
 [[package]]
 name = "crossterm_winapi"
@@ -5595,6 +5575,24 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "xterm"
+version = "0.29.0"
+dependencies = [
+ "base64 0.23.1",
+ "bitflags",
+ "crossterm_winapi",
+ "derive_more",
+ "document-features",
+ "futures-core",
+ "mio",
+ "parking_lot",
+ "rustix",
+ "signal-hook",
+ "signal-hook-mio",
+ "winapi",
 ]
 
 [[package]]

@@ -12,8 +12,8 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use crossterm::{QueueableCommand as _, clipboard::CopyToClipboard, style};
 use flate2::{Compression, write::ZlibEncoder};
+use xterm::{QueueableCommand as _, clipboard::CopyToClipboard, style};
 
 use super::translate_result;
 use crate::{
@@ -79,7 +79,7 @@ fn push_decimal(out: &mut Vec<u8>, value: u16) {
 }
 
 /// Append the SGR parameters of a color after its `38;` or `48;`, as
-/// crossterm writes them: the named colors as palette indices.
+/// xterm writes them: the named colors as palette indices.
 fn push_color(out: &mut Vec<u8>, color: Color) {
     let index = match color {
         Color::Rgb { r, g, b } => {
@@ -121,7 +121,7 @@ fn push_move(out: &mut Vec<u8>, x: u16, y: u16) {
     out.push(b'H');
 }
 
-/// Convert a terminal cell coordinate into the crossterm `u16` range.
+/// Convert a terminal cell coordinate into the xterm `u16` range.
 fn cell_coord(value: u32) -> io::Result<u16> {
     u16::try_from(value).map_err(|_| {
         io::Error::new(
@@ -152,7 +152,7 @@ enum PendingUpload {
     Shm(String),
 }
 
-/// Crossterm-backed render backend.
+/// xterm-backed render backend.
 pub struct CrosstermRender {
     /// Stderr handle used for rendering output.
     fp: Stderr,

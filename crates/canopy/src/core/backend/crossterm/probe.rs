@@ -1,7 +1,7 @@
 //! Non-blocking startup probe for Kitty graphics support and cell pixel size.
 //!
 //! Runs once right after raw mode and the alternate screen are acquired, before
-//! crossterm starts its async input stream, so standard input belongs solely to
+//! xterm starts its async input stream, so standard input belongs solely to
 //! this probe. Every terminal answers the trailing Primary Device Attributes
 //! (`CSI c`) query in order, so terminals without Kitty graphics return
 //! immediately instead of waiting out the safety timeout.
@@ -17,12 +17,12 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use crossterm::{style, terminal};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     io::{Errno, read},
     stdio::stdin,
 };
+use xterm::{style, terminal};
 
 use crate::render::GraphicsCapabilities;
 

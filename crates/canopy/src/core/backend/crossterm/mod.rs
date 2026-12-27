@@ -1,4 +1,4 @@
-//! Crossterm terminal adapter: run options, interrupt policy, and the run
+//! xterm terminal adapter: run options, interrupt policy, and the run
 //! loop.
 
 mod input;
@@ -8,8 +8,8 @@ mod session;
 
 use std::io::{self, Write};
 
-use crossterm::{event as cevent, terminal};
 use tokio::runtime::Builder;
+use xterm::{event as cevent, terminal};
 
 use self::input::EventSource;
 pub use self::{output::CrosstermRender, session::CrosstermControl};
