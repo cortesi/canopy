@@ -1876,6 +1876,7 @@ mod tests {
     use canopy::{
         CanopyBuilder, NodeId, Register, ViewContext, Widget,
         geom::{Point, Size},
+        layout::FrameMode,
         style::themes,
         testing::harness::Harness,
     };
@@ -2515,7 +2516,6 @@ mod tests {
 
     #[test]
     fn visible_editors_reserve_a_caption_before_the_first_edit() -> anyhow::Result<()> {
-        use canopy::layout::FrameMode;
         use canopy_widgets::Text;
 
         for mode in [FrameMode::Gutters, FrameMode::Precise, FrameMode::Glyphs] {
@@ -2628,6 +2628,8 @@ mod tests {
         use canopy_widgets::{Columns, Text};
 
         let (_root, mut harness) = tab_site()?;
+        harness.canopy.set_frame_mode(FrameMode::Glyphs);
+        harness.render()?;
         add_tab(&mut harness, "one", Text::new("first pane"), PaneKeys::View)?;
         add_tab(
             &mut harness,

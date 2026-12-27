@@ -698,10 +698,12 @@ multiplexer or embedded shell that cannot relay attributes must leave the
 query unanswered.
 
 Use the usual constructors for frames, framed columns, dialogs, bordered
-buttons and bordered tabs. Headless sessions start in glyph mode.
-`canopy::terminal::RunOptions::force_glyphs` keeps that mode in a real
-terminal. To exercise alternate layouts in a test, call
-`harness.canopy.set_frame_mode(mode)` before rendering.
+buttons and bordered tabs. Headless sessions start in precise mode.
+Live sessions use glyphs when the terminal lacks cell borders. Request
+them explicitly with `--glyph-frames` in apps using `LaunchArgs`, or set
+`canopy::terminal::RunOptions::force_glyphs`. For tests, select the initial
+layout with `Harness::builder(root).frame_mode(mode)`. Change it later
+with `harness.canopy.set_frame_mode(mode)` before rendering.
 
 ### A padded dialog
 

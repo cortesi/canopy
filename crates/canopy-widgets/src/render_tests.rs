@@ -8,7 +8,7 @@ mod tests {
         error::Result,
         geom::{Point, PointI32, Size},
         input::{Event, NavIntent, RouteOutcome, key, mouse},
-        layout::{Edges, Layout, LayoutOverride, ScrollOp, Sizing},
+        layout::{Edges, FrameMode, Layout, LayoutOverride, ScrollOp, Sizing},
         style::Color,
         testing::harness::Harness,
         text::Span,
@@ -227,6 +227,7 @@ mod tests {
             .join("\n");
         let mut harness = Harness::builder(SnapshotRoot::new(Frame::new()))
             .size(12, 8)
+            .frame_mode(FrameMode::Glyphs)
             .build()?;
         harness.with_root_widget_context(|_root: &mut SnapshotRoot<Frame>, ctx| {
             ctx.with_unique_descendant::<Frame, _>(|_, ctx| {
@@ -435,7 +436,10 @@ mod tests {
 
     #[test]
     fn a_dialog_frames_its_body_in_the_centre_and_swallows_margin_clicks() -> Result<()> {
-        let mut harness = Harness::builder(DialogRoot).size(11, 5).build()?;
+        let mut harness = Harness::builder(DialogRoot)
+            .size(11, 5)
+            .frame_mode(FrameMode::Glyphs)
+            .build()?;
         harness.render()?;
         harness.tbuf().assert_matches(buf![
             "           "

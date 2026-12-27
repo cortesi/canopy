@@ -162,7 +162,7 @@ impl Widget for Dialog {
 
 #[cfg(test)]
 mod tests {
-    use canopy::{style::Color, testing::harness::Harness};
+    use canopy::{layout::FrameMode, style::Color, testing::harness::Harness};
 
     use super::*;
     use crate::{Container, Text};
@@ -183,6 +183,7 @@ mod tests {
                 });
                 Ok(())
             })
+            .frame_mode(FrameMode::Glyphs)
             .build()?;
         let body = harness.canopy.with_root_context(|ctx| {
             let root = ctx.node_id();

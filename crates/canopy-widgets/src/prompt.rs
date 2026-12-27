@@ -306,6 +306,7 @@ mod tests {
         CanopyBuilder,
         geom::{RectI32, Size},
         input::{Opened, key::Key},
+        layout::FrameMode,
         style::themes,
         testing::harness::Harness,
     };
@@ -375,6 +376,7 @@ mod tests {
             .configure(|setup| setup.add_commands::<PromptHost>())
             .register::<Prompt>()
             .size(width, height)
+            .frame_mode(FrameMode::Glyphs)
             .build()?;
         harness.render()?;
         Ok(harness)

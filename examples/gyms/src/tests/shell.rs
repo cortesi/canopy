@@ -160,7 +160,7 @@ fn a_click_on_a_view_uses_it() -> Result<()> {
     for (view, size) in [
         ("Narrow", Size::new(40, 36)),
         ("Narrow", Size::new(40, 36)),
-        ("Full", Size::new(110, 36)),
+        ("Full · terminal size", Size::new(110, 36)),
     ] {
         keys(&mut h, ["Ctrl+l"])?;
         h.render()?;

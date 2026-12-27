@@ -111,7 +111,9 @@ fn a_padded_dialog_in_a_precise_view() -> anyhow::Result<()> {
 
 #[test]
 fn test_framegym_basic() -> Result<()> {
-    let harness = framegym_harness()?;
+    let mut harness = framegym_harness()?;
+    harness.canopy.set_frame_mode(FrameMode::Glyphs);
+    harness.render()?;
     let lines = harness.tbuf().lines();
     let last_col = lines[0].chars().count() - 1;
     assert_eq!(lines[0].chars().next(), Some('\u{256d}'));

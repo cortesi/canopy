@@ -436,7 +436,7 @@ mod tests {
         commands::{CommandStatus, CommandTarget},
         geom::{Point, PointI32},
         input::{key, key::KeyCode},
-        layout::{Direction, Edges},
+        layout::{Direction, Edges, FrameMode},
         style::Color,
         testing::harness::Harness,
     };
@@ -553,6 +553,7 @@ mod tests {
                 "#,
             )
             .size(16, 8)
+            .frame_mode(FrameMode::Glyphs)
             .build()?;
         on_dropdown(&mut harness, |_, ctx| {
             ctx.set_focus(ctx.node_id()).map(drop)
@@ -584,7 +585,12 @@ mod tests {
 
     /// Return whether the popup shows.
     fn is_open(harness: &Harness) -> bool {
-        harness.screen().contains('╭')
+        harness.canopy.with_root_view(|ctx| {
+            ctx.find_nodes("**/dropdown_popup")
+                .expect("valid path")
+                .into_iter()
+                .any(|popup| ctx.is_on_focus_path(popup))
+        })
     }
 
     /// Return whether the dropdown has the focus.

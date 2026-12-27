@@ -108,7 +108,7 @@ mod tests {
         NodeId, ViewContext, Widget,
         error::Result,
         geom::{Line, Size},
-        layout::{Layout, MeasureConstraints, Measurement},
+        layout::{FrameMode, Layout, MeasureConstraints, Measurement},
         render::Render,
         testing::harness::Harness,
     };
@@ -190,6 +190,8 @@ mod tests {
     #[test]
     fn the_side_pane_shows_with_two_or_three_panes_in_flat_style() -> anyhow::Result<()> {
         let (mut harness, _) = flat_with_side()?;
+        harness.canopy.set_frame_mode(FrameMode::Glyphs);
+        harness.render()?;
         let listing_hidden = |harness: &mut Harness| -> anyhow::Result<bool> {
             let current = harness.with_root_widget(|browser: &mut FileSelect| {
                 browser.nodes().expect("mounted").current

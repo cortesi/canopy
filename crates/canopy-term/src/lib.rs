@@ -101,25 +101,30 @@ impl TermCommand {
             program: program.into(),
             args: Vec::new(),
             cwd: None,
-            host: HostCapabilities::default(),
+            host: Self::capabilities(FrameMode::default()),
             env: BTreeMap::new(),
         }
     }
 
     /// Select the capabilities this test terminal offers during discovery.
-    /// The default terminal offers neither extension. Edge modes use a 9 × 18
-    /// pixel cell. The child still negotiates and selects its own layout.
+    /// By default offer cell borders and pixel input. Edge modes use 9 × 18
+    /// pixel cells. The child still negotiates and selects its own layout.
     #[must_use]
     pub fn frame_mode(mut self, mode: FrameMode) -> Self {
-        self.host = match mode {
+        self.host = Self::capabilities(mode);
+        self
+    }
+
+    /// Map the requested layout to the extensions the terminal advertises.
+    fn capabilities(mode: FrameMode) -> HostCapabilities {
+        match mode {
             FrameMode::Glyphs => HostCapabilities::default(),
             FrameMode::Gutters | FrameMode::Precise => HostCapabilities {
                 cell_borders: true,
                 pixel_mouse: mode == FrameMode::Precise,
                 cell_pixels: (9, 18),
             },
-        };
-        self
+        }
     }
 
     /// Add one argument.
@@ -938,12 +943,12 @@ mod tests {
     }
 
     #[test]
-    fn only_explicit_inspection_hosts_offer_frame_extensions() {
+    fn inspection_hosts_default_to_precise_but_allow_fallbacks() {
         let command = TermCommand::new("app");
         let size = ScreenSize::default();
         assert_eq!(
             terminal_request(&command, size).host,
-            HostCapabilities::default()
+            terminal_request(&command.clone().frame_mode(FrameMode::Precise), size).host
         );
         for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
             let request = terminal_request(&command.clone().frame_mode(mode), size);

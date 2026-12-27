@@ -1004,7 +1004,7 @@ mod tests {
     use canopy::{
         Widget,
         geom::{Point, Size},
-        layout::ScrollOp,
+        layout::{FrameMode, ScrollOp},
         style::{Color, themes},
         testing::harness::Harness,
     };
@@ -1848,6 +1848,7 @@ mod tests {
         }
         fs::write(root.path().join("long.txt"), &long)?;
         let mut harness = harness(root.path(), 90)?;
+        harness.canopy.set_frame_mode(FrameMode::Glyphs);
         harness.script(
             r#"
             file_select.start_grep()
@@ -2438,6 +2439,7 @@ mod tests {
         body[49] = "needle here".into();
         fs::write(root.path().join("tall.txt"), body.join("\n") + "\n")?;
         let mut harness = harness(root.path(), 90)?;
+        harness.canopy.set_frame_mode(FrameMode::Glyphs);
         harness.script(
             r#"
             file_select.set_find_grep("needle")

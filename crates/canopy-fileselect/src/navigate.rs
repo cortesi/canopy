@@ -1430,8 +1430,7 @@ mod tests {
             fs::write(root.path().join(format!("file-{entry:03}.txt")), "")?;
         }
 
-        // Fourteen rows less the header, the footer, and the frame's two
-        // rules leave ten entry rows.
+        // The header and footer leave twelve rows. Borders take no cells.
         let mut harness = browser(root.path(), 60, 14)?;
         harness.render()?;
 
@@ -1442,9 +1441,9 @@ mod tests {
             Ok(harness.with_root_widget(|selector: &mut FileSelect| selector.selected_name()))
         };
 
-        assert_eq!(page(&mut harness, 1)?, "file-011.txt");
-        assert_eq!(page(&mut harness, 1)?, "file-021.txt");
-        assert_eq!(page(&mut harness, -1)?, "file-011.txt");
+        assert_eq!(page(&mut harness, 1)?, "file-013.txt");
+        assert_eq!(page(&mut harness, 1)?, "file-025.txt");
+        assert_eq!(page(&mut harness, -1)?, "file-013.txt");
         assert_eq!(
             page(&mut harness, -5)?,
             "file-001.txt",
@@ -1465,8 +1464,8 @@ mod tests {
             selector.select_named(context, "file-050.txt".into())
         })?;
         harness.render()?;
-        // Row 49 of a ten-row view sits centered from offset 44.
-        assert_eq!(listing_offset(&harness), 44);
+        // Row 49 of a twelve-row view sits centered from offset 43.
+        assert_eq!(listing_offset(&harness), 43);
 
         harness.with_root_widget_context(|selector: &mut FileSelect, context| {
             selector.enter_view(context)
@@ -1476,7 +1475,7 @@ mod tests {
             selector.set_panes(context, 3)
         })?;
         harness.render()?;
-        assert_eq!(listing_offset(&harness), 44);
+        assert_eq!(listing_offset(&harness), 43);
         Ok(())
     }
 
@@ -1487,7 +1486,7 @@ mod tests {
         let mut harness = browser(root.path(), 60, 10)?;
         harness.render()?;
         assert!(
-            harness.tbuf().lines()[2].contains("<empty>"),
+            harness.tbuf().lines()[1].contains("<empty>"),
             "a selected empty directory views as empty"
         );
 
@@ -1495,7 +1494,7 @@ mod tests {
             selector.open_selected(context)
         })?;
         harness.render()?;
-        let row = &harness.tbuf().lines()[2];
+        let row = &harness.tbuf().lines()[1];
         assert_eq!(
             row.matches("<empty>").count(),
             2,

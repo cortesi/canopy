@@ -13,6 +13,7 @@ use canopy::{
     error::Result,
     geom::Point,
     input::mouse,
+    layout::FrameMode,
     runtime::{NodeWakeHandle, PollLifetime},
     style::Color,
     testing::harness::Harness,
@@ -167,6 +168,15 @@ pub(crate) fn browser(path: impl AsRef<Path>, width: u32, height: u32) -> Result
     Harness::builder(FileSelect::new(path)?)
         .register::<FileSelect>()
         .size(width, height)
+        .build()
+}
+
+/// Build a browser for checks that locate box characters or drag a text track.
+pub(crate) fn glyph_browser(path: impl AsRef<Path>, width: u32, height: u32) -> Result<Harness> {
+    Harness::builder(FileSelect::new(path)?)
+        .register::<FileSelect>()
+        .size(width, height)
+        .frame_mode(FrameMode::Glyphs)
         .build()
 }
 

@@ -409,6 +409,10 @@ pub struct LaunchArgs {
     /// Print the default Luau configuration and exit.
     #[arg(long, conflicts_with_all = ["api", "mcp"])]
     pub default_config: bool,
+    /// Draw frames with text glyphs even when the terminal supports cell
+    /// borders.
+    #[arg(long, conflicts_with_all = ["api", "default_config"])]
+    pub glyph_frames: bool,
     /// Serve live MCP automation over this Unix-domain socket.
     #[arg(long)]
     pub mcp: Option<PathBuf>,
@@ -433,8 +437,8 @@ impl LaunchArgs {
     /// variable counts as unset. The variable of an app such as `my-app` is
     /// `MY_APP_CONFIG_HOME`.
     ///
-    /// An interactive run takes the default [`RunOptions`]. This touches no
-    /// file.
+    /// An interactive run negotiates frames unless `--glyph-frames` is set.
+    /// Resolving the arguments touches no file.
     pub fn resolve(self, app: &str, headless: bool) -> crate::Result<Launch>;
 }
 
@@ -558,7 +562,7 @@ pub struct ScriptEvalRequest {
     /// dimensions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen: Option<ScreenSize>,
-    /// Frame layout for a headless evaluation. The default is glyphs.
+    /// Frame layout for a headless evaluation. The default is precise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_mode: Option<FrameMode>,
     /// Optional headless terminal graphics capabilities (for example Kitty

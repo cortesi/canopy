@@ -947,7 +947,7 @@ mod tests {
         fs::write(root.path().join(".hidden"), "hidden")?;
         // Ignored files are still browsing entries.
         fs::write(root.path().join(".ignore"), "a.txt\n")?;
-        let mut harness = browser(root.path(), 70, 12)?;
+        let mut harness = crate::test_support::glyph_browser(root.path(), 70, 12)?;
         harness.render()?;
         harness.with_root_widget_context(|browser: &mut FileSelect, context| {
             browser.select_named(context, "a.txt".into())?;

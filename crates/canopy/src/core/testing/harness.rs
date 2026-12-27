@@ -16,7 +16,7 @@ use crate::{
     error::{Error, Result},
     geom::{PointI32, Rect, Size},
     input::{Event, key, mouse},
-    layout::LayoutOverride,
+    layout::{FrameMode, LayoutOverride},
     render::NopBackend,
     runtime::TurnInput,
     script,
@@ -50,6 +50,8 @@ pub struct HarnessBuilder<W> {
     builder: CanopyBuilder,
     /// Clock that the test moves, when it installs one.
     clock: Option<Arc<ManualClock>>,
+    /// Frame geometry for the first layout and subsequent renders.
+    frame_mode: FrameMode,
     /// Whether cells move.
     motion: bool,
 }
@@ -62,6 +64,7 @@ impl<W: Widget + 'static> HarnessBuilder<W> {
             size: Size::new(100, 100),
             builder: CanopyBuilder::new(),
             clock: None,
+            frame_mode: FrameMode::default(),
             motion: false,
         }
     }
@@ -70,6 +73,13 @@ impl<W: Widget + 'static> HarnessBuilder<W> {
     #[must_use]
     pub fn clock(mut self, clock: Arc<ManualClock>) -> Self {
         self.clock = Some(clock);
+        self
+    }
+
+    /// Choose how the harness draws frames. Defaults to precise cell borders.
+    #[must_use]
+    pub fn frame_mode(mut self, mode: FrameMode) -> Self {
+        self.frame_mode = mode;
         self
     }
 
@@ -130,6 +140,7 @@ impl<W: Widget + 'static> HarnessBuilder<W> {
         if let Some(clock) = self.clock {
             canopy.set_clock_for_testing(clock)?;
         }
+        canopy.set_frame_mode(self.frame_mode);
         canopy.set_motion_live(self.motion);
         Harness::from_canopy(canopy, self.size)
     }

@@ -6,7 +6,7 @@ mod tests {
         CanopyBuilder, Register, Widget,
         error::Result,
         geom::{Point, Size},
-        layout::LayoutOverride,
+        layout::{FrameMode, LayoutOverride},
         testing::harness::Harness,
     };
     use canopy_widgets::{Frame, Root, Text};
@@ -14,6 +14,7 @@ mod tests {
     #[test]
     fn frame_override_survives_refresh_and_clears_to_widget_defaults() -> Result<()> {
         let mut canopy = CanopyBuilder::new().configure(Root::register).build()?;
+        canopy.set_frame_mode(FrameMode::Glyphs);
         let frame = Root::new().install(&mut canopy, Frame::new())?;
         canopy.with_context(frame, |ctx| {
             let text = ctx.create_detached(Text::new("retained"))?;

@@ -3935,12 +3935,13 @@ pub mod layout {
 #[derive(Clone, Copy, Debug, Default, Deserialize<'de>, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
     pub enum FrameMode {
-        /// Rules occupy text cells. This is the default for headless sessions.
-        #[default]
+        /// Rules occupy text cells when requested or when the terminal lacks
+        /// borders.
         Glyphs,
         /// Rules lie on cell edges. A track reserves a cell for pointer input.
         Gutters,
-        /// Rules and track targets both lie on cell edges.
+        /// Rules and track targets lie on cell edges. The headless default.
+        #[default]
         Precise,
     }
 

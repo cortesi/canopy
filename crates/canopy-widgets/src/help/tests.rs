@@ -9,7 +9,7 @@ use canopy::{
         AvailableBinding, BindingActionKind, BindingCommand, BindingId, BindingPhase,
         BindingSnapshot, BindingTier, key, mouse,
     },
-    layout::{Layout, ScrollOp},
+    layout::{FrameMode, Layout, ScrollOp},
     path::Path,
     style::themes,
     testing::harness::Harness,
@@ -681,7 +681,10 @@ fn scroll_thumb_spans_the_visible_fraction() -> Result<()> {
         })
         .collect();
     // The frame leaves the list 40 columns and four rows.
-    let mut harness = Harness::builder(FramedList(bindings)).size(42, 6).build()?;
+    let mut harness = Harness::builder(FramedList(bindings))
+        .size(42, 6)
+        .frame_mode(FrameMode::Glyphs)
+        .build()?;
     harness.render()?;
     let thumb_rows = |harness: &Harness| {
         (0..6)

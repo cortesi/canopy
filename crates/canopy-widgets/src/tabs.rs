@@ -1317,6 +1317,7 @@ mod tests {
         let mut harness =
             Harness::builder(Tabs::new().with_look(TabsLook::Bordered(BoxGlyphs::ROUND)))
                 .size(12, 5)
+                .frame_mode(FrameMode::Glyphs)
                 .build()?;
         harness.with_root_widget_context(|tabs: &mut Tabs, c| {
             for label in ["界x", "Two"] {
@@ -1565,6 +1566,7 @@ mod tests {
         let mut harness = Harness::builder(owner)
             .register::<Owner>()
             .size(20, 5)
+            .frame_mode(FrameMode::Glyphs)
             .build()?;
         harness.render()?;
         let lines = harness.tbuf().lines();

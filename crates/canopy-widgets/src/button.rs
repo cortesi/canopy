@@ -647,6 +647,7 @@ mod tests {
         let mut harness = Harness::builder(Button::new("Save").with_look(look))
             .register::<Button>()
             .size(size.w, size.h)
+            .frame_mode(FrameMode::Glyphs)
             .build()?;
         harness.render()?;
         Ok(harness.tbuf().lines())

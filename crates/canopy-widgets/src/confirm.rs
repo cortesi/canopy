@@ -725,6 +725,7 @@ mod tests {
             .register::<Host>()
             .size(width, height)
             .clock(clock)
+            .frame_mode(FrameMode::Glyphs)
             .build()?;
         harness.render()?;
         Ok(harness)

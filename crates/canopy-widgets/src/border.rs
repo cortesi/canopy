@@ -158,7 +158,7 @@ impl Widget for Border {
 #[cfg(test)]
 mod tests {
     use canopy::{
-        layout::{Edges, FrameInsets},
+        layout::{Edges, FrameInsets, FrameMode},
         testing::harness::Harness,
     };
 
@@ -166,7 +166,10 @@ mod tests {
 
     /// The screen of a 6 by 3 harness over `border`.
     fn drawn(border: Border) -> Result<Vec<String>> {
-        let mut harness = Harness::builder(border).size(6, 3).build()?;
+        let mut harness = Harness::builder(border)
+            .size(6, 3)
+            .frame_mode(FrameMode::Glyphs)
+            .build()?;
         harness.render()?;
         Ok(harness.tbuf().lines())
     }

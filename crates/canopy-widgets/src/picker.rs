@@ -1307,8 +1307,8 @@ where
 #[cfg(test)]
 mod tests {
     use canopy::{
-        geom::Size, input::Opened, render::cursor, runtime::TurnInput, testing::harness::Harness,
-        text::Span,
+        geom::Size, input::Opened, layout::FrameMode, render::cursor, runtime::TurnInput,
+        testing::harness::Harness, text::Span,
     };
 
     use super::*;
@@ -1327,6 +1327,7 @@ mod tests {
     fn build(items: &[&str], width: u32, height: u32, truncate: Truncate) -> Result<Harness> {
         let mut harness = Harness::builder(Picker::<String>::new().with_truncate(truncate))
             .size(width, height)
+            .frame_mode(FrameMode::Glyphs)
             .build()?;
         harness.render()?;
         let items: Vec<String> = items.iter().map(|item| (*item).to_string()).collect();
@@ -1495,6 +1496,7 @@ mod tests {
             .configure(|setup| setup.add_commands::<PickerHost>())
             .register::<Picker<String>>()
             .size(40, 12)
+            .frame_mode(FrameMode::Glyphs)
             .build()?;
         harness.render()?;
         let picker = harness
@@ -3270,6 +3272,7 @@ mod tests {
     fn grouped(items: &[(&'static str, &'static str)], height: u32) -> Result<Harness> {
         let mut harness = Harness::builder(Picker::<Grouped>::new())
             .size(40, height)
+            .frame_mode(FrameMode::Glyphs)
             .build()?;
         harness.render()?;
         let items = items

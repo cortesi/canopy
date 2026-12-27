@@ -891,7 +891,7 @@ mod tests {
         fs::write(browsed.join("a".repeat(20)), "")?;
         fs::write(browsed.join("child").join("b".repeat(14)), "")?;
         fs::create_dir(browsed.join("child").join("empty"))?;
-        let mut harness = browser(&browsed, 90, 10)?;
+        let mut harness = crate::test_support::glyph_browser(&browsed, 90, 10)?;
         harness.render()?;
         assert_eq!(column_widths(&harness)[1], 22, "the listing sets the width");
 
@@ -938,7 +938,7 @@ mod tests {
         fs::create_dir(browsed.join("short"))?;
         fs::write(browsed.join("a.txt"), "")?;
 
-        let mut harness = browser(&browsed, 60, 10)?;
+        let mut harness = crate::test_support::glyph_browser(&browsed, 60, 10)?;
         harness.render()?;
 
         let auto = column_widths(&harness);
@@ -983,7 +983,7 @@ mod tests {
         let browsed = root.path().join("browse");
         fs::create_dir(&browsed)?;
         fs::write(browsed.join("a.txt"), "")?;
-        let mut harness = browser(&browsed, 60, 10)?;
+        let mut harness = crate::test_support::glyph_browser(&browsed, 60, 10)?;
         harness.render()?;
         // The dividers are the box sides between panes, so the frame's two
         // outer sides do not count.
@@ -1147,7 +1147,7 @@ mod tests {
                 .join("an-entry-name-far-wider-than-a-third.txt"),
             "",
         )?;
-        let mut harness = browser(&browsed, 60, 10)?;
+        let mut harness = crate::test_support::glyph_browser(&browsed, 60, 10)?;
         harness.render()?;
         assert_eq!(column_widths(&harness)[1], 8, "the listing fits short/");
 
@@ -1165,7 +1165,7 @@ mod tests {
             "the new listings resize, got {widths:?}"
         );
 
-        let mut tiny = browser(&browsed, 6, 3)?;
+        let mut tiny = crate::test_support::glyph_browser(&browsed, 6, 3)?;
         tiny.render()?;
         Ok(())
     }
@@ -1467,7 +1467,7 @@ mod tests {
         let root = tempdir()?;
         fs::write(root.path().join("alpha.txt"), "hello")?;
         fs::write(root.path().join("beta.txt"), "hi")?;
-        let mut harness = browser(root.path(), 60, 8)?;
+        let mut harness = crate::test_support::glyph_browser(root.path(), 60, 8)?;
         harness.render()?;
         harness.with_root_widget_context(|browser: &mut FileSelect, context| {
             browser.set_column(context, Column::Size, true)

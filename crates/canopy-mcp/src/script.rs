@@ -58,7 +58,7 @@ pub struct ScriptEvalRequest {
     /// dimensions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen: Option<ScreenSize>,
-    /// Frame layout for a headless evaluation. The default is glyphs.
+    /// Frame layout for a headless evaluation. The default is precise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_mode: Option<FrameMode>,
     /// Optional headless terminal graphics capabilities (for example Kitty
@@ -1109,7 +1109,7 @@ mod tests {
             (Some(FrameMode::Precise), "precise"),
             (Some(FrameMode::Gutters), "gutters"),
             (Some(FrameMode::Glyphs), "glyphs"),
-            (None, "glyphs"),
+            (None, "precise"),
         ] {
             let request = ScriptEvalRequest {
                 frame_mode,

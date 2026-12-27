@@ -516,6 +516,7 @@ mod tests {
             key::{Empty, Key, KeyCode},
             mouse::{Action, Button, MouseEvent},
         },
+        layout::FrameMode,
         testing::harness::Harness,
     };
 
@@ -917,6 +918,7 @@ mod tests {
     #[test]
     fn enter_without_a_match_does_nothing_and_the_frame_keeps_its_height() -> Result<()> {
         let mut harness = shop()?;
+        harness.canopy.set_frame_mode(FrameMode::Glyphs);
         f1(&mut harness)?;
         let corner = harness.locate("╰").expect("the frame shows");
         harness.type_text("zzz")?;

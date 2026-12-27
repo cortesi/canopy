@@ -4403,7 +4403,7 @@ mod tests {
     fn the_view_alone_hides_the_columns_until_the_layout_changes() -> anyhow::Result<()> {
         let root = tempdir()?;
         fs::write(root.path().join("zebra.txt"), "hello world\n")?;
-        let mut harness = browser(root.path(), 60, 10)?;
+        let mut harness = crate::test_support::glyph_browser(root.path(), 60, 10)?;
         harness.render()?;
 
         let beside_columns = column_of(&harness, "hello world").expect("the view renders");
@@ -4667,7 +4667,7 @@ mod tests {
             }
         }
         fs::write(root.path().join("long.txt"), &long)?;
-        let mut harness = browser(root.path(), 60, 12)?;
+        let mut harness = crate::test_support::glyph_browser(root.path(), 60, 12)?;
         harness.render()?;
 
         // The bar belongs to the view pane, so it takes that pane's top
@@ -5104,7 +5104,7 @@ mod tests {
 
         // Thirteen rows less the header, the footer, and the frame's two rules
         // leave nine for the view, and a page keeps one row of overlap.
-        let mut harness = browser(root.path(), 60, 13)?;
+        let mut harness = crate::test_support::glyph_browser(root.path(), 60, 13)?;
         harness.render()?;
 
         harness.with_root_widget_context(|selector: &mut FileSelect, context| {
@@ -5129,7 +5129,7 @@ mod tests {
         fs::write(root.path().join("long.txt"), &long)?;
         fs::write(root.path().join("short.txt"), "one\ntwo\n")?;
 
-        let mut harness = browser(root.path(), 60, 10)?;
+        let mut harness = crate::test_support::glyph_browser(root.path(), 60, 10)?;
         harness.render()?;
 
         let top = scrollbar(&harness);
@@ -5359,7 +5359,7 @@ mod tests {
         }
         // Twelve rows less the header, the footer, and the frame's two rules
         // leave eight for the view.
-        let mut harness = browser(root.path(), 60, 12)?;
+        let mut harness = crate::test_support::glyph_browser(root.path(), 60, 12)?;
         harness.render()?;
 
         harness.with_root_widget_context(|selector: &mut FileSelect, context| {
@@ -5417,7 +5417,7 @@ mod tests {
             writeln!(long, "line {line}")?;
         }
         fs::write(root.path().join("long.txt"), &long)?;
-        let mut harness = browser(root.path(), 60, 13)?;
+        let mut harness = crate::test_support::glyph_browser(root.path(), 60, 13)?;
         harness.render()?;
 
         // The view spans columns 40 through 58, and its box's right side in
@@ -5457,7 +5457,7 @@ mod tests {
             poem.push_str("filler\n");
         }
         fs::write(browsed.join("poem.txt"), poem)?;
-        let mut harness = browser(&browsed, 100, 10)?;
+        let mut harness = crate::test_support::glyph_browser(&browsed, 100, 10)?;
         harness.render()?;
         harness.with_root_widget_context(|selector: &mut FileSelect, context| {
             selector.select_named(context, "poem.txt".into())
@@ -5564,7 +5564,7 @@ mod tests {
         for name in ["a.txt", widest, "omega.txt"] {
             fs::write(shown.join(name), "text")?;
         }
-        let mut harness = browser(&browsed, 100, 10)?;
+        let mut harness = crate::test_support::glyph_browser(&browsed, 100, 10)?;
         harness.render()?;
         harness.with_root_widget_context(|selector: &mut FileSelect, context| {
             selector.select_named(context, "shown".into())

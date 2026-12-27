@@ -35,6 +35,11 @@ pub struct LaunchArgs {
     #[arg(long, conflicts_with_all = ["api", "mcp"])]
     pub default_config: bool,
 
+    /// Draw frames with text glyphs even when the terminal supports cell
+    /// borders.
+    #[arg(long, conflicts_with_all = ["api", "default_config"])]
+    pub glyph_frames: bool,
+
     /// Serve live MCP automation over this Unix-domain socket.
     #[arg(long)]
     pub mcp: Option<PathBuf>,
@@ -89,13 +94,18 @@ impl LaunchArgs {
     /// variable counts as unset. The variable of an app such as `my-app` is
     /// `MY_APP_CONFIG_HOME`.
     ///
-    /// An interactive run takes the default [`RunOptions`]. This touches no
-    /// file.
+    /// An interactive run negotiates frames unless `--glyph-frames` is set.
+    /// Resolving the arguments touches no file.
     pub fn resolve(self, app: &str, headless: bool) -> Result<Launch> {
         if headless {
             let conflict = |message: &str| Err(Error::Config(message.into()));
             if self.config_home.is_some() {
                 return conflict("--config-home conflicts with headless MCP, which reads no home");
+            }
+            if self.glyph_frames {
+                return conflict(
+                    "--glyph-frames conflicts with headless MCP, which takes a frame mode per evaluation",
+                );
             }
             if self.mcp.is_some() {
                 return conflict("--mcp conflicts with headless MCP, which serves over stdio");
@@ -122,7 +132,10 @@ impl LaunchArgs {
         Ok(Launch {
             mode: LaunchMode::Run {
                 mcp_socket: self.mcp,
-                options: RunOptions::default(),
+                options: RunOptions {
+                    force_glyphs: self.glyph_frames,
+                    ..RunOptions::default()
+                },
             },
             home,
         })
@@ -311,6 +324,17 @@ mod tests {
     }
 
     #[test]
+    fn only_an_explicit_switch_disables_frame_discovery() -> StdResult<(), String> {
+        for (line, forced) in [("--no-config", false), ("--no-config --glyph-frames", true)] {
+            let LaunchMode::Run { options, .. } = resolve(line)?.mode else {
+                return Err("expected an interactive run".into());
+            };
+            assert_eq!(options.force_glyphs, forced);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_headless_run_is_hermetic() -> StdResult<(), String> {
         for line in ["mcp", "--no-config mcp", "mcp --no-config"] {
             let launch = resolve(line)?;
@@ -321,6 +345,7 @@ mod tests {
             ("--config-home there mcp", "--config-home"),
             ("mcp --config-home there", "--config-home"),
             ("--mcp live.sock mcp", "--mcp"),
+            ("--glyph-frames mcp", "--glyph-frames"),
         ] {
             let error = refusal(line);
             assert!(

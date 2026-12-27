@@ -125,7 +125,7 @@ enum Commands {
 /// Arguments for `canopyctl run`.
 #[derive(Args)]
 struct RunArgs {
-    /// Offer the PTY capabilities for glyphs, gutters, or precise.
+    /// Offer PTY capabilities for glyphs, gutters, or precise (default).
     #[arg(long, requires = "pty", value_parser = parse_frame_mode)]
     frame_mode: Option<FrameMode>,
     /// Optional fixture to apply after the live UDS server is ready.
@@ -222,7 +222,8 @@ struct ApiArgs {
 /// Arguments for `canopyctl smoke`.
 #[derive(Args)]
 struct SmokeArgs {
-    /// Headless frame layout (glyphs, gutters, or precise). Defaults to glyphs.
+    /// Headless frame layout (glyphs, gutters, or precise). Defaults to
+    /// precise.
     #[arg(long, value_parser = parse_frame_mode, conflicts_with = "socket")]
     frame_mode: Option<FrameMode>,
     /// Optional explicit script paths relative to the suite root.
@@ -244,7 +245,8 @@ struct SmokeArgs {
 /// Arguments for `canopyctl gallery`.
 #[derive(Args)]
 struct GalleryArgs {
-    /// Headless frame layout (glyphs, gutters, or precise). Defaults to glyphs.
+    /// Headless frame layout (glyphs, gutters, or precise). Defaults to
+    /// precise.
     #[arg(long, value_parser = parse_frame_mode)]
     frame_mode: Option<FrameMode>,
     /// Scripts to run, relative to the suite. Every script runs by default.
@@ -291,7 +293,8 @@ struct ReplayArgs {
 /// Arguments for `canopyctl eval`.
 #[derive(Args)]
 struct EvalArgs {
-    /// Headless frame layout (glyphs, gutters, or precise). Defaults to glyphs.
+    /// Headless frame layout (glyphs, gutters, or precise). Defaults to
+    /// precise.
     #[arg(long, value_parser = parse_frame_mode, conflicts_with = "socket")]
     frame_mode: Option<FrameMode>,
     /// Inline Luau source.
@@ -327,7 +330,7 @@ struct CanopyctlMcpServer {
 #[derive(Debug, Clone, PartialEq)]
 #[tool_params]
 struct LaunchRequest {
-    /// Capabilities offered by this test terminal. Defaults to glyphs.
+    /// Capabilities offered by this test terminal. Defaults to precise.
     frame_mode: Option<FrameMode>,
     /// Command override for the configured `[app].run` command. The
     /// automation socket arguments are appended.
@@ -375,7 +378,7 @@ struct ScreenshotRequest {
     /// Screen size of a headless app, 120x40 by default. A live app is drawn
     /// at its own size, and refuses any other.
     screen: Option<ScreenSize>,
-    /// Headless frame layout. The default is glyphs.
+    /// Headless frame layout. The default is precise.
     frame_mode: Option<FrameMode>,
     /// Timeout of the source in milliseconds.
     timeout_ms: Option<u64>,
@@ -1960,15 +1963,23 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn replay_uses_the_recorded_headless_frame_mode() -> Result<()> {
         let (session, _, peer) = factory_session().await?;
-        let source = r#"canopy.assert(assert(canopy.snapshot()).frame_mode == "precise")"#;
-        let mut request = request(source);
-        request.frame_mode = Some(FrameMode::Precise);
-        let mode = request.frame_mode;
-        let outcome = session.eval(request).await?;
-        assert!(outcome.success(), "{:?}", outcome.error());
-        let recorded = ReplayEnvelope::record(source.into(), None, mode, &outcome)?;
-        let replay = replay::parse_replay(&serde_json::to_string(&recorded)?)?;
-        replay_file(&session, replay, &ReplayArgs::default()).await?;
+        for (mode, expected) in [
+            (None, FrameMode::Precise),
+            (Some(FrameMode::Glyphs), FrameMode::Glyphs),
+        ] {
+            let source = format!(
+                r#"canopy.assert(assert(canopy.snapshot()).frame_mode == "{}")"#,
+                expected.name()
+            );
+            let mut request = request(&source);
+            request.frame_mode = mode;
+            let outcome = session.eval(request).await?;
+            assert!(outcome.success(), "{:?}", outcome.error());
+            let recorded = ReplayEnvelope::record(source, None, mode, &outcome)?;
+            let replay = replay::parse_replay(&serde_json::to_string(&recorded)?)?;
+            assert_eq!(replay.frame_mode, Some(expected));
+            replay_file(&session, replay, &ReplayArgs::default()).await?;
+        }
         peer.abort();
         Ok(())
     }

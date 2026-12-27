@@ -4,6 +4,7 @@ use canopy::{
     error::Result,
     geom::{Point, PointI32, Size},
     input::{key, key::KeyCode, mouse},
+    layout::FrameMode,
     style::{
         Attr, AttrSet, PartialStyle, ResolvedStyle,
         themes::{self, Theme},
@@ -31,6 +32,14 @@ fn setup_harness(size: Size) -> Result<Harness> {
         size,
         Mount::Replace,
     )
+}
+
+/// Use box characters for tests that locate a frame by its corners or sides.
+fn glyph_harness(size: Size) -> Result<Harness> {
+    let mut harness = setup_harness(size)?;
+    harness.canopy.set_frame_mode(FrameMode::Glyphs);
+    harness.render()?;
+    Ok(harness)
 }
 
 fn show_tab(harness: &mut Harness, index: usize) -> Result<()> {
@@ -367,7 +376,7 @@ fn select_invert_and_apply(harness: &mut Harness) -> Result<()> {
 
 #[test]
 fn a_click_and_enter_each_apply_the_chosen_effect() -> Result<()> {
-    let mut harness = setup_harness(Size::new(80, 24))?;
+    let mut harness = glyph_harness(Size::new(80, 24))?;
     show_tab(&mut harness, TEXT)?;
     let sample = |harness: &Harness| sample_and_frame_style(harness).0;
     let plain = sample(&harness);
@@ -387,7 +396,7 @@ fn a_click_and_enter_each_apply_the_chosen_effect() -> Result<()> {
 
 #[test]
 fn modal_dimming_survives_effect_changes_without_accumulating() -> Result<()> {
-    let mut effects_first = setup_harness(Size::new(80, 24))?;
+    let mut effects_first = glyph_harness(Size::new(80, 24))?;
     show_tab(&mut effects_first, TEXT)?;
     let baseline = sample_and_frame_style(&effects_first);
     select_invert_and_apply(&mut effects_first)?;
@@ -399,7 +408,7 @@ fn modal_dimming_survives_effect_changes_without_accumulating() -> Result<()> {
     assert_ne!(expected.0, undimmed_invert.0);
     assert_eq!(expected.1, baseline.1);
 
-    let mut modal_first = setup_harness(Size::new(80, 24))?;
+    let mut modal_first = glyph_harness(Size::new(80, 24))?;
     show_tab(&mut modal_first, TEXT)?;
     modal_first
         .with_root_widget_context(|stylegym: &mut Stylegym, ctx| stylegym.show_modal(ctx))?;
@@ -439,7 +448,7 @@ fn scrolled_pages_paint_the_rows_they_show() -> Result<()> {
 
 #[test]
 fn the_main_frame_shows_the_position_of_the_active_page() -> Result<()> {
-    let mut harness = setup_harness(Size::new(80, 12))?;
+    let mut harness = glyph_harness(Size::new(80, 12))?;
     assert!(
         thumb_rows(&harness, 79) > 0,
         "the palette page overflows:\n{}",

@@ -306,7 +306,7 @@ mod tests {
         let root = parent.path().join("root");
         fs::create_dir(&root)?;
         fs::write(root.join("file.txt"), "content")?;
-        let mut harness = browser(&root, 90, 10)?;
+        let mut harness = crate::test_support::glyph_browser(&root, 90, 10)?;
         harness.render()?;
         let palette = themes::default_dark();
         for view_focused in [false, true] {
@@ -360,7 +360,7 @@ mod tests {
         fs::create_dir_all(browsed.join("alpha"))?;
         fs::write(browsed.join("alpha").join("inner.txt"), "")?;
         fs::write(browsed.join("beta.txt"), "")?;
-        let mut harness = browser(&browsed, 60, 10)?;
+        let mut harness = crate::test_support::glyph_browser(&browsed, 60, 10)?;
         harness.render()?;
 
         let colors_of = crate::test_support::colors_of;
@@ -443,7 +443,7 @@ mod tests {
         fs::create_dir_all(browsed.join("alpha"))?;
         fs::write(browsed.join("alpha").join("inner.txt"), "")?;
         fs::write(browsed.join("beta.txt"), "first line\n")?;
-        let mut harness = browser(&browsed, 60, 10)?;
+        let mut harness = crate::test_support::glyph_browser(&browsed, 60, 10)?;
         harness.render()?;
         let background = |harness: &Harness, text: &str| {
             crate::test_support::colors_of(harness, text)
@@ -518,7 +518,7 @@ mod tests {
         let browsed = root.path().join("browse");
         fs::create_dir(&browsed)?;
         fs::write(browsed.join("beta.txt"), "")?;
-        let mut harness = browser(&browsed, 60, 10)?;
+        let mut harness = crate::test_support::glyph_browser(&browsed, 60, 10)?;
         harness.render()?;
         harness.with_root_widget_context(|selector: &mut FileSelect, context| -> Result<()> {
             let view = DiffView::new(DiffModel::from_texts("old line\n", "new line\n"));

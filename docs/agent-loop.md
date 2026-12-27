@@ -210,9 +210,9 @@ own `setup`.
 
 ## Inspect a frame
 
-Headless runs use glyphs by default. Select a layout with `--frame-mode` on
-`eval`, `smoke`, or `gallery`. The MCP tools `script_eval` and `screenshot`
-accept the same names in `frame_mode`.
+Headless runs use precise cell borders by default. Set `--frame-mode` on
+`eval`, `smoke`, or `gallery` to change the layout. The MCP tools
+`script_eval` and `screenshot` take the same names in `frame_mode`.
 
 | Mode | Outline | Scrollbar target |
 | --- | --- | --- |
@@ -250,11 +250,13 @@ command after `--`, in a pseudo-terminal behind an Itty terminal emulator.
 `--detach` returns once the app serves automation and prints its live socket.
 The host serves a control socket beside it, at the socket path plus `.term`.
 
-By default the test terminal offers only text frames. To test discovery,
-set `--frame-mode` on `run --pty` or `frame_mode` on the MCP `launch` tool.
+By default the test terminal offers cell borders and pixel mouse input.
+Set `--frame-mode` on `run --pty` or `frame_mode` on the MCP `launch` tool.
+Use `glyphs` to simulate a terminal without either extension.
 Both edge modes offer cell borders at 9 × 18 pixels per cell. Only
 `precise` also offers pixel mouse input. The application negotiates its mode
-with the terminal. A live evaluation cannot override it.
+with the terminal. To force text borders, start the app with `--glyph-frames`.
+A live evaluation cannot override the layout.
 
 ```sh
 SOCK=$(cargo run -p canopyctl -- run --pty 60x12 --frame-mode gutters --detach)

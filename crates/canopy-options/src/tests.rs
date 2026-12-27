@@ -20,6 +20,7 @@ use canopy::{
         key::{self, Key},
         mouse,
     },
+    layout::FrameMode,
     runtime::TurnInput,
     testing::harness::Harness,
 };
@@ -542,6 +543,7 @@ fn open_harness<T: OptionGroup + Send + Sync>(store: &Store<T>, height: u32) -> 
     Harness::builder(Options::new(store, Blank))
         .register::<Options<T>>()
         .size(80, height)
+        .frame_mode(FrameMode::Glyphs)
         .build()
         .expect("the harness builds")
 }

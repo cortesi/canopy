@@ -602,6 +602,8 @@ fn register_palette_bindings(setup: &mut Setup) -> Result<()> {
 mod tests {
     use std::cell::Cell as LocalCell;
 
+    #[cfg(feature = "devtools")]
+    use canopy::layout::FrameMode;
     use canopy::{
         CanopyBuilder, Context, EventOutcome, NodeName, ViewContext, Widget,
         commands::{CommandNode, CommandSpec, CommandStatus},
@@ -897,6 +899,7 @@ mod tests {
     #[cfg(feature = "devtools")]
     fn inspector_pane_draws_its_frame() -> Result<()> {
         let mut canopy = CanopyBuilder::new().configure(Root::register).build()?;
+        canopy.set_frame_mode(FrameMode::Glyphs);
         Root::new().with_inspector(true).install(&mut canopy, App)?;
 
         let mut harness = Harness::from_canopy(canopy, Size::new(40, 8))?;
@@ -918,6 +921,7 @@ mod tests {
     #[cfg(feature = "devtools")]
     fn regression_the_inspector_toggles_from_its_shown_state() -> Result<()> {
         let mut canopy = CanopyBuilder::new().configure(Root::register).build()?;
+        canopy.set_frame_mode(FrameMode::Glyphs);
         Root::new().with_inspector(true).install(&mut canopy, App)?;
         let mut harness = Harness::from_canopy(canopy, Size::new(40, 8))?;
         harness.render()?;

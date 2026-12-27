@@ -119,7 +119,10 @@ fn scene(
         build: Some(Box::new(build)),
         nodes: Rc::clone(&nodes),
     };
-    let mut harness = Harness::builder(root).size(width, height).build()?;
+    let mut harness = Harness::builder(root)
+        .size(width, height)
+        .frame_mode(FrameMode::Glyphs)
+        .build()?;
     harness
         .canopy
         .style_mut()

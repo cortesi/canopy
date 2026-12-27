@@ -145,6 +145,7 @@ mod tests {
     use canopy::{
         Context,
         geom::{Point, Rect},
+        layout::FrameMode,
         style::Color,
         testing::harness::Harness,
     };
@@ -208,7 +209,10 @@ mod tests {
             build: Some(Box::new(build)),
             nodes: Rc::clone(&nodes),
         };
-        let mut harness = Harness::builder(root).size(13, 4).build()?;
+        let mut harness = Harness::builder(root)
+            .size(13, 4)
+            .frame_mode(FrameMode::Glyphs)
+            .build()?;
         harness.render()?;
         let nodes = nodes.borrow().clone();
         Ok((harness, nodes))

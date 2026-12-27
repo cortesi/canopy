@@ -24,7 +24,7 @@ pub struct ReplayEnvelope {
     pub execution: ExecutionMode,
     /// Screen size used for the recorded evaluation.
     pub screen: ScreenSize,
-    /// Frame layout requested for each headless evaluation.
+    /// Frame layout used for each headless evaluation, including the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_mode: Option<FrameMode>,
     /// Explicit reset fixture, if any.
@@ -132,7 +132,10 @@ impl ReplayEnvelope {
                 .screen
                 .ok_or_else(|| anyhow!("cannot record replay without a screen"))?,
             fixture,
-            frame_mode,
+            frame_mode: match metadata.execution {
+                ExecutionMode::FreshAppPerEval => Some(frame_mode.unwrap_or_default()),
+                ExecutionMode::LiveSession => frame_mode,
+            },
             reset: metadata.reset,
             steps: vec![ReplayStep {
                 source,

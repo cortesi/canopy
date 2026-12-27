@@ -146,6 +146,7 @@ fn a_single_rule_uses_the_bottom_edge_and_no_other_slots() -> Result<()> {
     spec.sides.top = None;
     let mut harness = Harness::builder(Border::from_spec(spec)?)
         .size(9, 2)
+        .frame_mode(FrameMode::Glyphs)
         .build()?;
     harness.render()?;
     assert_eq!(harness.tbuf().lines(), ["         ", "─────────"]);

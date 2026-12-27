@@ -68,7 +68,7 @@ fn frame_mode_controls_measurement_paint_and_emission() -> Result<()> {
     canopy.replace_root(Mode)?;
     canopy.set_screen_size(Size::new(3, 1))?;
     let mut backend = TestRender::new();
-    assert_eq!(canopy.frame_mode(), FrameMode::Glyphs);
+    assert_eq!(canopy.frame_mode(), FrameMode::Precise);
     for (mode, width) in [
         (FrameMode::Glyphs, 1),
         (FrameMode::Gutters, 2),
