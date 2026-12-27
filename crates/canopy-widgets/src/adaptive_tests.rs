@@ -1,10 +1,12 @@
 //! Tests of mounted, ordinary constructors across session layouts.
 
 use canopy::{
-    Widget,
+    ViewContext, Widget,
     error::Result,
-    geom::{Rect, Size},
+    geom::{Point, Rect, Size},
     layout::{Edges, FrameMode, Layout, MeasureConstraints, Measurement},
+    render::Render,
+    style::Color,
     testing::harness::Harness,
     text::Truncate,
 };
@@ -45,7 +47,7 @@ fn constructors_validate_the_complete_spec_and_its_focus_pair() {
         Columns::new().with_frames(spec.clone(), spec.clone()),
         Err(FrameError::HorizontalTrack)
     ));
-    let mut altered = spec.clone();
+    let mut altered = spec;
     altered.padding.right = 2;
     assert!(matches!(
         Dialog::new().with_focus_spec(altered),
@@ -277,5 +279,107 @@ fn bordered_button_metrics_keep_only_the_inner_spaces_on_edges() -> Result<()> {
             if glyphs { 2 } else { 1 }
         );
     }
+    Ok(())
+}
+
+/// Paint inspectable text and a contrasting background behind the frame.
+struct Underlay;
+
+impl Widget for Underlay {
+    fn layout(&self) -> Layout {
+        Layout::fill()
+    }
+
+    fn render(&mut self, render: &mut Render, ctx: &dyn ViewContext) -> Result<()> {
+        render.fill("underlay", ctx.view().outer_rect_local(), 'x')
+    }
+}
+
+#[test]
+fn adaptive_unfilled_boxes_clear_whole_gutters_and_bands_only() -> Result<()> {
+    let mut spec = FrameSpec::framed();
+    spec.fill = None;
+    let mut harness = Harness::builder(Underlay).size(12, 5).build()?;
+    harness.canopy.set_frame_mode(FrameMode::Gutters);
+    harness
+        .canopy
+        .style_mut()
+        .rules()
+        .bg("underlay", Color::Red)
+        .apply();
+    harness.canopy.with_root_context(|ctx| {
+        ctx.add_child(ctx.node_id(), Frame::from_spec(spec)?.with_title("T"))?;
+        Ok(())
+    })?;
+    harness.render()?;
+    let lines = harness.tbuf().lines();
+    assert_eq!(lines[0], " T          ");
+    assert_eq!(lines[1], "xxxxxxxxxxx ");
+    assert_eq!(lines[4], "            ");
+    let color = |x, y| harness.buf().get(Point::new(x, y)).unwrap().style.bg;
+    assert_eq!(color(11, 0), Color::Red);
+    assert_eq!(color(5, 4), Color::Red);
+    Ok(())
+}
+
+#[test]
+fn adaptive_columns_preserve_pane_budgets_and_hide_before_distributing_width() -> Result<()> {
+    let row = Columns::new().with_frame(BoxGlyphs::SINGLE, BoxGlyphs::SINGLE_THICK);
+    let mut harness = Harness::builder(row).size(60, 12).build()?;
+    let panes = harness.canopy.with_root_context(|ctx| {
+        let mut panes = Vec::new();
+        for _ in 0..3 {
+            panes.push(ctx.add_child(ctx.node_id(), Container::column().with_focusable(true))?);
+        }
+        Ok(panes)
+    })?;
+    for (mode, caption, widths, rows) in [
+        (FrameMode::Glyphs, false, [19, 19, 18], 10),
+        (FrameMode::Gutters, false, [19, 19, 19], 12),
+        (FrameMode::Precise, false, [20, 20, 20], 12),
+        (FrameMode::Precise, true, [20, 20, 20], 11),
+    ] {
+        harness.canopy.set_frame_mode(mode);
+        harness.with_root_widget(|row: &mut Columns| row.set_header_reserved(caption));
+        for &pane in &panes {
+            harness
+                .canopy
+                .with_root_context(|ctx| ctx.set_focus(pane).map(drop))?;
+            harness.render()?;
+            harness.canopy.with_root_view(|ctx| {
+                for (&pane, width) in panes.iter().zip(widths) {
+                    let outer = ctx.view_of(pane).unwrap().outer;
+                    assert_eq!((outer.w, outer.h), (width, rows));
+                }
+            });
+        }
+    }
+    harness
+        .canopy
+        .with_root_context(|ctx| ctx.set_hidden(panes[1], true).map(drop))?;
+    harness.render()?;
+    let snapshot = harness.canopy.snapshot().unwrap();
+    let frames = &snapshot.nodes[0].semantics.frames;
+    assert_eq!(frames.len(), 2);
+    assert!(frames.iter().all(|f| f.layout.content.w == 30));
+    Ok(())
+}
+
+#[test]
+fn an_edge_caption_fits_the_path_tail_with_one_separator_and_a_wide_grapheme() -> Result<()> {
+    let row = Columns::new().with_frame(BoxGlyphs::SINGLE, BoxGlyphs::SINGLE_THICK);
+    let mut harness = Harness::builder(row).size(15, 5).build()?;
+    harness.canopy.set_frame_mode(FrameMode::Precise);
+    harness.with_root_widget_context(|row: &mut Columns, ctx| {
+        let child = ctx.add_child(ctx.node_id(), Large)?;
+        row.set_title(child, "title", "a/long/dir/界", Truncate::Start);
+        row.set_label(child, "label", "● edited");
+        Ok(())
+    })?;
+    harness.render()?;
+    assert_eq!(
+        harness.screen().lines().next().unwrap().trim_end(),
+        " … 界 ● edited"
+    );
     Ok(())
 }

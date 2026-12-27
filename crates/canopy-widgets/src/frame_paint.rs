@@ -14,7 +14,7 @@ use canopy::{
 use crate::{Band, Caption, Corner, FrameSpec, Stroke};
 
 /// The frame of a single-child container, including unabridged captions.
-pub(crate) fn describe(ctx: &dyn ViewContext, spec: &FrameSpec) -> WidgetSemantics {
+pub fn describe(ctx: &dyn ViewContext, spec: &FrameSpec) -> WidgetSemantics {
     let frames = ctx.view().frame.map(|layout| {
         let child = ctx.children_of(ctx.node_id()).first().copied();
         BoxPaint::new(spec, layout).info(child)
@@ -26,7 +26,7 @@ pub(crate) fn describe(ctx: &dyn ViewContext, spec: &FrameSpec) -> WidgetSemanti
 }
 
 /// Radius of a requested elbow, in 256ths of a cell width.
-pub(crate) fn radius(corner: Corner) -> Option<u16> {
+pub fn radius(corner: Corner) -> Option<u16> {
     match corner {
         Corner::Square => None,
         Corner::Round(r) => Some(r.get()),
@@ -34,7 +34,7 @@ pub(crate) fn radius(corner: Corner) -> Option<u16> {
 }
 
 /// A resolved box, optionally with the captions of a particular pane.
-pub(crate) struct BoxPaint<'a> {
+pub struct BoxPaint<'a> {
     /// Ink and fallback rules.
     pub spec: &'a FrameSpec,
     /// Owner-local geometry from the layout driver.
@@ -108,7 +108,16 @@ impl<'a> BoxPaint<'a> {
             render.blank(slot)?;
         }
         if layout.mode != FrameMode::Precise {
-            render.blank(layout.vertical)?;
+            if !layout.vertical.is_empty() {
+                // The track excludes corners and captions, but its blank
+                // column also closes the band and the gutter intersection.
+                render.blank(Rect::new(
+                    layout.vertical.tl.x,
+                    layout.outer.tl.y,
+                    1,
+                    layout.outer.h,
+                ))?;
+            }
             render.blank(layout.horizontal)?;
         }
         Ok(())
@@ -161,30 +170,39 @@ impl<'a> BoxPaint<'a> {
     /// Draw only the sides that survived pressure. At an open corner the
     /// remaining rule runs all the way to its end.
     fn glyphs(&self, render: &mut Render) -> Result<()> {
-        let l = self.layout;
-        let r = l.outer;
-        let (x, y) = (r.tl.x, r.tl.y);
-        let (right, bottom) = (r.right() - 1, r.bottom() - 1);
-        let g = self.spec.fallback;
-        let s = &self.spec.sides;
-        let left = s.left.as_ref().filter(|_| l.left);
-        let right_side = s.right.as_ref().filter(|_| l.right);
+        let layout = self.layout;
+        let outer = layout.outer;
+        let (x, y) = (outer.tl.x, outer.tl.y);
+        let (right, bottom) = (outer.right() - 1, outer.bottom() - 1);
+        let glyphs = self.spec.fallback;
+        let sides = &self.spec.sides;
+        let left = sides.left.as_ref().filter(|_| layout.left);
+        let right_side = sides.right.as_ref().filter(|_| layout.right);
         for (side, at) in [(left, x), (right_side, right)] {
             if let Some(stroke) = side {
-                render.fill(&stroke.style, Rect::new(at, y, 1, r.h), g.vertical)?;
+                render.fill(&stroke.style, Rect::new(at, y, 1, outer.h), glyphs.vertical)?;
             }
         }
         for (side, row, first, last) in [
-            (s.top.as_ref().filter(|_| l.top), y, g.topleft, g.topright),
             (
-                s.bottom.as_ref().filter(|_| l.bottom),
+                sides.top.as_ref().filter(|_| layout.top),
+                y,
+                glyphs.topleft,
+                glyphs.topright,
+            ),
+            (
+                sides.bottom.as_ref().filter(|_| layout.bottom),
                 bottom,
-                g.bottomleft,
-                g.bottomright,
+                glyphs.bottomleft,
+                glyphs.bottomright,
             ),
         ] {
             let Some(stroke) = side else { continue };
-            render.fill(&stroke.style, Rect::new(x, row, r.w, 1), g.horizontal)?;
+            render.fill(
+                &stroke.style,
+                Rect::new(x, row, outer.w, 1),
+                glyphs.horizontal,
+            )?;
             if left.is_some() {
                 render.fill(&stroke.style, Rect::new(x, row, 1, 1), first)?;
             }
@@ -206,6 +224,7 @@ impl<'a> BoxPaint<'a> {
         let mut width = rect.w.saturating_sub(rim * 2);
         let x = rect.tl.x.saturating_add(rim);
         let y = rect.tl.y;
+        let mut separated = false;
         if let Some(end) = &band.end {
             let room = width.saturating_sub(2 * u32::from(glyphs));
             let full = end.text.as_str();
@@ -230,6 +249,7 @@ impl<'a> BoxPaint<'a> {
                         render.text(&end.style, Line::new(x + start + used, y, 1), " ")?;
                     }
                     width = start.saturating_sub(1 + u32::from(glyphs));
+                    separated = !glyphs;
                 }
             }
         }
@@ -240,7 +260,7 @@ impl<'a> BoxPaint<'a> {
             return Ok(());
         }
         let pad = u32::from(width >= 3);
-        let room = width.saturating_sub(2 * pad);
+        let room = width.saturating_sub(if separated { pad } else { 2 * pad });
         if rim > 0 && room < 3 && text::width(&start.text) > room {
             return Ok(());
         }

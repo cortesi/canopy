@@ -32,8 +32,8 @@ canopy.keymap({
 
 /// Panes side by side, each followed by a divider.
 ///
-/// Children are panes with normal child sizing. `Columns` places them in a
-/// row, with a one-cell gap after each displayed pane and one trailing column.
+/// Children are panes with normal child sizing. An unframed row leaves a
+/// one-cell gap after each displayed pane and one trailing column.
 /// That cell holds a divider across the pane's rows. When a node in a pane
 /// overflows vertically and reaches the pane's right edge, the divider beside
 /// the node's visible rows becomes a track that shows and controls its
@@ -116,10 +116,9 @@ impl Columns {
     /// Build columns that box each pane in `light` and the pane with focus
     /// in `focused`.
     ///
-    /// The frame takes a row above and below the panes and a column left of
-    /// the first. The dividers become the boxes' shared sides, and the
-    /// trailing column the last box's right side. Where two light boxes meet,
-    /// the rules join in a tee. A focused side keeps all three arms.
+    /// Panes share their dividers. With cell-edge support, only captions
+    /// and cell mouse targets occupy cells. Without it, the boxes share
+    /// one glyph column and each junction keeps all three arms.
     #[must_use]
     pub fn with_frame(mut self, light: BoxGlyphs, focused: BoxGlyphs) -> Self {
         self.frame = Some(Box::new([
@@ -737,13 +736,11 @@ impl Widget for Columns {
             let tracks = self.render_adaptive(rndr, ctx, &panes)?;
             return self.scrollbar.paint_tracks(rndr, ctx, &tracks);
         }
-        {
-            // The last pane's divider is the trailing column, which shows
-            // only a track.
-            for pane in panes.iter().take(panes.len().saturating_sub(1)) {
-                if let Some(divider) = Self::divider(ctx, *pane) {
-                    rndr.fill("columns/divider", divider, self.glyphs.track_vertical)?;
-                }
+        // The last pane's divider is the trailing column, which shows
+        // only a track.
+        for pane in panes.iter().take(panes.len().saturating_sub(1)) {
+            if let Some(divider) = Self::divider(ctx, *pane) {
+                rndr.fill("columns/divider", divider, self.glyphs.track_vertical)?;
             }
         }
         let tracks = Self::tracks(ctx)?;
