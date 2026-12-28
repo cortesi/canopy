@@ -4,7 +4,7 @@
 //! and spine XHTML chapters within strict ZIP bounds, emitting clean Markdown
 //! progressively as chapters parse so even long books appear immediately.
 
-use std::{collections::HashMap, fmt::Write as _, path::Path};
+use std::{borrow::Cow, collections::HashMap, fmt::Write as _, iter, path::Path};
 
 use roxmltree::{Children, Document, Node, NodeId};
 
@@ -12,8 +12,8 @@ use crate::{
     CancelToken, PreviewError,
     archive::{
         DOCUMENT_ARCHIVE_LIMIT, MARKDOWN_OUTPUT_LIMIT, NESTED_MARK_LIMIT, TOTAL_READ_LIMIT,
-        TRUNCATION_NOTICE, WALK_OUTPUT_LIMIT, collapse_whitespace, format_markdown_table, open_zip,
-        push_bounded, read_entry_text, resolve_relative,
+        TRUNCATION_NOTICE, WALK_OUTPUT_LIMIT, collapse_whitespace, escape_table_cell,
+        format_markdown_table, open_zip, push_bounded, read_entry_text, resolve_relative,
     },
 };
 
@@ -280,6 +280,16 @@ fn xhtml_to_markdown(xhtml: &str) -> String {
     normalize_blank_lines(&out)
 }
 
+/// The name of `node` in lower case, copied only if it has a capital.
+fn tag_name<'a>(node: Node<'a, '_>) -> Cow<'a, str> {
+    let name = node.tag_name().name();
+    if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        Cow::Owned(name.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(name)
+    }
+}
+
 /// What the end of an element that holds blocks adds.
 enum BlockEnd {
     /// Nothing, as for `div` and `section`.
@@ -311,14 +321,17 @@ fn render_html_blocks(root: Node<'_, '_>, out: &mut String) {
             continue;
         };
         if child.is_text() {
-            text.push_str(&collapse_whitespace(child.text().unwrap_or_default()));
+            let content = child.text().unwrap_or_default().trim();
+            if !content.is_empty() {
+                text.push_str(&collapse_whitespace(content));
+            }
             continue;
         }
         if !child.is_element() {
             continue;
         }
-        let tag = child.tag_name().name().to_ascii_lowercase();
-        match tag.as_str() {
+        let tag = tag_name(child);
+        match tag.as_ref() {
             // Each level of quotes adds a mark to every line, so quotes stop
             // where nothing more can show.
             "blockquote" if text.len() > WALK_OUTPUT_LIMIT => {}
@@ -452,22 +465,31 @@ impl<'a, 'input> OpenList<'a, 'input> {
     }
 }
 
+/// The text of an item that waits for its end.
+struct OpenItem {
+    text: String,
+    /// How long the texts around this one are.
+    before: usize,
+}
+
 /// Append a list, and the lists in it, to `out`.
 fn render_html_list(node: Node<'_, '_>, ordered: bool, out: &mut String) {
     ensure_blank_line(out);
     let mut counts = [0; 2];
     let mut lists = vec![OpenList::new(node, ordered, &mut counts)];
     // The text of each open item that shows its marker.
-    let mut texts: Vec<String> = Vec::new();
+    let mut texts: Vec<OpenItem> = Vec::new();
     loop {
         let depth = lists.len();
-        let text = texts.last_mut().unwrap_or(&mut *out);
+        let (text, before) = texts
+            .last_mut()
+            .map_or((&mut *out, 0), |item| (&mut item.text, item.before));
         let Some(list) = lists.last_mut() else { break };
         let Some(item) = &mut list.item else {
             // The indent of an item grows with its level, so lists stop where
             // nothing more can show, also when the items drop their blanks and
             // the indents of the lists that they start with.
-            let held = out.len() + texts.iter().map(String::len).sum::<usize>();
+            let held = before + text.len();
             let next = if held > WALK_OUTPUT_LIMIT + MARKDOWN_OUTPUT_LIMIT {
                 None
             } else {
@@ -478,7 +500,10 @@ fn render_html_list(node: Node<'_, '_>, ordered: bool, out: &mut String) {
                 list.index += 1;
                 list.item = Some(next.children());
                 if list.shown {
-                    texts.push(String::new());
+                    texts.push(OpenItem {
+                        text: String::new(),
+                        before: held,
+                    });
                 }
             } else {
                 counts[usize::from(list.ordered)] -= 1;
@@ -489,25 +514,26 @@ fn render_html_list(node: Node<'_, '_>, ordered: bool, out: &mut String) {
         let Some(sub) = item.next() else {
             list.item = None;
             if list.shown {
-                let marker = if list.ordered {
-                    format!("{}.", list.index)
-                } else {
-                    "-".to_owned()
-                };
-                let own = texts.pop().unwrap_or_default();
-                let trimmed = own.trim();
+                let item = texts.pop().map_or_default(|item| item.text);
+                let trimmed = item.trim();
                 if !trimmed.is_empty() {
-                    let indent = "  ".repeat(depth - 1);
-                    let text = texts.last_mut().unwrap_or(&mut *out);
-                    let _ = writeln!(text, "{indent}{marker} {trimmed}");
+                    let text = texts.last_mut().map_or(&mut *out, |item| &mut item.text);
+                    text.extend(iter::repeat_n("  ", depth - 1));
+                    if list.ordered {
+                        let _ = write!(text, "{}. ", list.index);
+                    } else {
+                        text.push_str("- ");
+                    }
+                    text.push_str(trimmed);
+                    text.push('\n');
                 }
             } else {
                 ensure_line_end(text);
             }
             continue;
         };
-        let tag = sub.tag_name().name().to_ascii_lowercase();
-        match tag.as_str() {
+        let tag = tag_name(sub);
+        match tag.as_ref() {
             "ul" | "ol" => {
                 ensure_line_end(text);
                 lists.push(OpenList::new(sub, tag == "ol", &mut counts));
@@ -522,7 +548,7 @@ fn render_html_list(node: Node<'_, '_>, ordered: bool, out: &mut String) {
                     text.push_str(trimmed_para);
                 }
             }
-            _ => render_inline_node(sub, &DeepCells::new(), text),
+            _ => render_inline(Some(sub), None, None, text),
         }
     }
     out.push('\n');
@@ -533,7 +559,7 @@ fn has_block_child(node: Node<'_, '_>) -> bool {
     node.children().any(|c| {
         c.is_element()
             && matches!(
-                c.tag_name().name().to_ascii_lowercase().as_str(),
+                tag_name(c).as_ref(),
                 "p" | "div"
                     | "section"
                     | "article"
@@ -559,25 +585,23 @@ fn has_block_child(node: Node<'_, '_>) -> bool {
 type DeepCells = HashMap<NodeId, [String; 3]>;
 
 fn render_inline_html(node: Node<'_, '_>) -> String {
-    render_inline_with(node, &DeepCells::new())
+    let mut out = String::new();
+    render_inline_children(node, None, &mut out);
+    out
 }
 
-/// Render the inline content of `node`, with the text in `deep` for its cells.
-fn render_inline_with(node: Node<'_, '_>, deep: &DeepCells) -> String {
-    let mut out = String::new();
-    for child in node.children() {
-        render_inline_node(child, deep, &mut out);
-    }
-    out
+/// Append the inline content of `node` to `out`, with the text in `deep` for
+/// the cells in it.
+fn render_inline_children(node: Node<'_, '_>, deep: Option<&DeepCells>, out: &mut String) {
+    let mut children = node.children();
+    render_inline(children.next(), Some(children), deep, out);
 }
 
 /// Render the inline content of `cell` for each text that can come before it.
 fn render_deep_cell(cell: Node<'_, '_>) -> [String; 3] {
     ["", " ", "x"].map(|before| {
         let mut text = before.to_owned();
-        for child in cell.children() {
-            render_inline_node(child, &DeepCells::new(), &mut text);
-        }
+        render_inline_children(cell, None, &mut text);
         text.split_off(before.len())
     })
 }
@@ -627,26 +651,32 @@ impl MarkTag {
 struct OpenMark<'a, 'input> {
     node: Node<'a, 'input>,
     tag: MarkTag,
-    /// How many elements are open around it.
+    /// How many elements wait for the walk to return while it is in this one.
     depth: usize,
     text: String,
 }
 
-/// Append the inline Markdown of `node` to `out`, with the text in `deep` for
-/// the cells in it.
-fn render_inline_node(node: Node<'_, '_>, deep: &DeepCells, out: &mut String) {
+/// Append the inline Markdown of `next`, and of the nodes in `children` after
+/// it, to `out`, with the text in `deep` for the cells in them.
+fn render_inline<'a, 'input>(
+    mut next: Option<Node<'a, 'input>>,
+    mut children: Option<Children<'a, 'input>>,
+    deep: Option<&DeepCells>,
+    out: &mut String,
+) {
+    // What is left of the elements around `children`.
     let mut open: Vec<Children<'_, '_>> = Vec::new();
     let mut marks: Vec<OpenMark<'_, '_>> = Vec::new();
     // How many marks of each tag are open.
     let mut counts = [0; MarkTag::COUNT];
-    let mut next = Some(node);
     loop {
         let text = marks.last_mut().map_or(&mut *out, |mark| &mut mark.text);
         if let Some(node) = next {
-            let tag = node.tag_name().name().to_ascii_lowercase();
-            if let Some(cell) = deep.get(&node.id()) {
+            let tag = tag_name(node);
+            if let Some(cell) = deep.and_then(|deep| deep.get(&node.id())) {
                 push_deep_cell(cell, text);
-            } else if !render_inline_leaf(node, &tag, text) {
+            } else if !render_inline_leaf(node, &tag, text) && node.has_children() {
+                open.extend(children.replace(node.children()));
                 if let Some(tag) = MarkTag::new(&tag)
                     && counts[tag as usize] < NESTED_MARK_LIMIT
                 {
@@ -658,20 +688,19 @@ fn render_inline_node(node: Node<'_, '_>, deep: &DeepCells, out: &mut String) {
                         text: String::new(),
                     });
                 }
-                open.push(node.children());
             }
         } else {
-            open.pop();
             if let Some(mark) = marks.pop_if(|mark| mark.depth == open.len()) {
                 counts[mark.tag as usize] -= 1;
                 let text = marks.last_mut().map_or(&mut *out, |mark| &mut mark.text);
                 push_marked(&mark, text);
             }
+            children = open.pop();
         }
-        let Some(children) = open.last_mut() else {
-            break;
+        let Some(rest) = &mut children else {
+            return;
         };
-        next = children.next();
+        next = rest.next();
     }
 }
 
@@ -776,6 +805,11 @@ fn render_html_table(table: Node<'_, '_>) -> String {
     let mut around: Vec<(usize, usize)> = Vec::new();
     let mut counts = [0; 2];
     for node in table.descendants() {
+        let row = is_row(&node);
+        let cell = if row { None } else { cell_kind(&node) };
+        if !row && cell.is_none() {
+            continue;
+        }
         let range = node.range();
         while let Some((_, kind)) = around.pop_if(|(end, _)| *end <= range.start) {
             counts[kind] -= 1;
@@ -783,12 +817,12 @@ fn render_html_table(table: Node<'_, '_>) -> String {
         if range.start < deep_end {
             continue;
         }
-        if is_row(&node) {
+        if row {
             let mut kinds = node.children().filter_map(|n| cell_kind(&n));
             if kinds.any(|kind| counts[kind] < NESTED_MARK_LIMIT) {
                 rows.push(node);
             }
-        } else if let Some(kind) = cell_kind(&node)
+        } else if let Some(kind) = cell
             && node.parent().is_some_and(|parent| is_row(&parent))
         {
             around.push((range.end, kind));
@@ -801,16 +835,17 @@ fn render_html_table(table: Node<'_, '_>) -> String {
     }
     // The rows of nested tables repeat one text, so they stop to hold it where
     // the table stops to show it. The blanks that a table drops do not count.
+    let deep = (!deep.is_empty()).then_some(&deep);
     let mut bytes = 0;
     let mut rendered = Vec::new();
     for row in rows {
         let mut cells = Vec::new();
         for cell in row.children().filter(is_cell) {
-            let text = if bytes > MARKDOWN_OUTPUT_LIMIT {
-                String::new()
-            } else {
-                collapse_whitespace(&render_inline_with(cell, &deep))
-            };
+            let mut text = String::new();
+            if bytes <= MARKDOWN_OUTPUT_LIMIT {
+                render_inline_children(cell, deep, &mut text);
+                text = escape_table_cell(&text);
+            }
             bytes += text.len();
             cells.push(text);
         }
@@ -1250,7 +1285,12 @@ pub fn synthetic_test_epub(title: &str, author: &str, chapters: &[(&str, &str)])
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, sync::mpsc, thread, time::Duration};
+    use std::{
+        fs,
+        sync::mpsc,
+        thread,
+        time::{Duration, Instant},
+    };
 
     use tempfile::tempdir;
 
@@ -1348,6 +1388,15 @@ mod tests {
                 "{open}"
             );
         }
+    }
+
+    #[test]
+    fn a_mark_in_a_list_item_holds_all_of_its_text() {
+        let list = "<ul><li><b>one <span>two</span> three</b> four</li></ul>";
+        assert_eq!(
+            xhtml_to_markdown(&format!("<html><body>{list}</body></html>")).trim(),
+            "- **one two three** four"
+        );
     }
 
     #[test]
@@ -1548,6 +1597,27 @@ mod tests {
             .recv_timeout(Duration::from_secs(10))
             .expect("the table renders in time");
         assert!(table.len() > MARKDOWN_OUTPUT_LIMIT, "{}", table.len());
+    }
+
+    #[test]
+    fn an_item_takes_the_same_time_in_a_deep_list() {
+        let time = |levels: usize| {
+            let (start, end) = ("<ul><li>a<ol><li>b", "</li></ol></li></ul>");
+            let list = format!(
+                "<html><body>{}<ul>{}</ul>{}</body></html>",
+                start.repeat(levels),
+                "<li/>".repeat(100_000),
+                end.repeat(levels)
+            );
+            let run = |_| {
+                let begun = Instant::now();
+                assert!(xhtml_to_markdown(&list).contains("- a"));
+                begun.elapsed()
+            };
+            (0..3).map(run).min().unwrap_or_default()
+        };
+        let (flat, deep) = (time(1), time(500));
+        assert!(deep < 3 * flat, "{deep:?} against {flat:?}");
     }
 
     #[test]

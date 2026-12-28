@@ -13,8 +13,8 @@ use crate::{
     CancelToken, PreviewError,
     archive::{
         DOCUMENT_ARCHIVE_LIMIT, NESTED_MARK_LIMIT, TOTAL_READ_LIMIT, TRUNCATION_NOTICE,
-        WALK_OUTPUT_LIMIT, collapse_whitespace, format_markdown_table, open_zip, push_bounded,
-        read_entry_text,
+        WALK_OUTPUT_LIMIT, collapse_whitespace, escape_table_cell, format_markdown_table, open_zip,
+        push_bounded, read_entry_text,
     },
 };
 
@@ -613,7 +613,7 @@ fn render_table(tbl: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
                     parts.push(trimmed.to_owned());
                 }
             }
-            cells.push(parts.join(" "));
+            cells.push(escape_table_cell(&parts.join(" ")));
         }
         if !cells.is_empty() {
             rows.push(cells);
