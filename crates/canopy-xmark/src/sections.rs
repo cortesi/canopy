@@ -113,9 +113,7 @@ fn outline(text: &str) -> (Vec<Heading>, Vec<(String, Range<usize>)>) {
                 } else {
                     closed.get(open.len()).cloned().flatten()
                 };
-                if let Some(named) = named
-                    && !blocks.iter().any(|(known, _)| *known == *id)
-                {
+                if let Some(named) = named {
                     blocks.push((id.into_string(), named));
                 }
             }
@@ -182,5 +180,6 @@ mod tests {
         assert_eq!(&NOTE[range], "- one\n- two ^two\n\n");
         let range = section(NOTE, "^two").expect("a block");
         assert_eq!(&NOTE[range], "- two ^two\n\n");
+        assert_eq!(section("One. ^x\n\nTwo. ^x\n", "^x"), Some(0..8));
     }
 }

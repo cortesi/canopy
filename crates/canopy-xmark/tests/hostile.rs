@@ -5,7 +5,7 @@
 //! a second or two.
 #![allow(missing_docs, clippy::tests_outside_test_module)]
 
-use canopy_xmark::{Options, Parser, hide_comments};
+use canopy_xmark::{Options, Parser, hide_comments, section};
 
 /// Read every event of `text`, as a reader of an Obsidian note does.
 fn read(text: &str) -> usize {
@@ -80,4 +80,10 @@ fn closing_parentheses_after_a_link_take_linear_time() {
 #[test]
 fn rules_that_open_no_front_matter_take_linear_time() {
     read(&"---\t\na\n\n".repeat(40_000));
+}
+
+#[test]
+fn a_block_among_many_takes_linear_time() {
+    let text: String = (0..100_000).map(|id| format!("a ^{id}\n\n")).collect();
+    assert!(section(&text, "^99999").is_some());
 }
