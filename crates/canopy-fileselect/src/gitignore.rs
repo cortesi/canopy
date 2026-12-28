@@ -26,6 +26,9 @@ use crate::feed::WatchFilter;
 /// The file that holds a directory's own rules.
 const GITIGNORE: &str = ".gitignore";
 
+/// The most bytes of a file with rules. Git ignores a larger one.
+const MAX_RULES: u64 = 100 * 1024 * 1024;
+
 /// Git's ignore rules for the entries below one root.
 pub(crate) struct GitIgnores {
     /// The root, whose own place in the repository is never checked.
@@ -52,7 +55,7 @@ impl GitIgnores {
         if let Some(git_dir) = common_dir(&worktree) {
             let path = git_dir.join("info/exclude");
             let mut exclude = GitignoreBuilder::new(&worktree);
-            if !is_fifo(&path) {
+            if holds_rules(&path) {
                 // An unreadable file adds nothing. A line that does not parse
                 // leaves the others to apply, as it does in a `.gitignore`.
                 exclude.add(path);
@@ -147,7 +150,7 @@ impl GitIgnores {
             return rules.clone();
         }
         let path = directory.join(GITIGNORE);
-        let rules = (!is_fifo(&path))
+        let rules = holds_rules(&path)
             .then(|| Gitignore::new(path).0)
             .filter(|rules| !rules.is_empty())
             .map(Arc::new);
@@ -234,27 +237,22 @@ fn common_dir(worktree: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Return whether `path` names a FIFO, or links to one.
+/// Return whether `path` names a file whose rules can be read, or links to
+/// one: a regular file of at most [`MAX_RULES`] bytes.
 ///
-/// The open of a FIFO waits for a writer, and would hold the listing that
-/// asks for the rules. So a FIFO in place of a file with rules is not
-/// opened, and gives none, as an unreadable file does. Any other file opens.
-#[cfg(unix)]
-fn is_fifo(path: &Path) -> bool {
-    use std::os::unix::fs::FileTypeExt as _;
-    fs::metadata(path).is_ok_and(|metadata| metadata.file_type().is_fifo())
-}
-
-#[cfg(not(unix))]
-fn is_fifo(_path: &Path) -> bool {
-    false
+/// The open of a FIFO waits for a writer, and a device such as `/dev/zero`
+/// never ends, so either would hold the listing that asks for the rules.
+/// Such a file in place of one with rules is not opened, and gives none, as
+/// an unreadable file does.
+fn holds_rules(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() <= MAX_RULES)
 }
 
 /// The text of a small Git marker file, read at most 4 KiB.
 fn read_small(path: &Path) -> Option<String> {
     use std::io::Read as _;
 
-    if is_fifo(path) {
+    if !holds_rules(path) {
         return None;
     }
     let mut text = String::new();
@@ -275,7 +273,7 @@ mod tests {
 
     use tempfile::{TempDir, tempdir};
 
-    use super::{GitIgnores, Rules, watch_filter};
+    use super::{GitIgnores, MAX_RULES, Rules, watch_filter};
 
     /// Each file that the rules of [`linked_worktree`] come from, with the
     /// names its worktree still ignores when that file gives nothing.
@@ -467,6 +465,20 @@ mod tests {
             fs::write(site.path().join(file), format!("[z-a]\n{name}\n[z-a]\n"))?;
             let all = ["local", "excluded"];
             assert_eq!(ignored_names(site.path()), all, "{file}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_rule_file_above_gits_limit_gives_nothing() -> io::Result<()> {
+        for (file, rest) in RULE_FILES {
+            let site = linked_worktree()?;
+            // The file keeps its text, and the hole after it takes no space.
+            fs::File::options()
+                .write(true)
+                .open(site.path().join(file))?
+                .set_len(MAX_RULES + 1)?;
+            assert_eq!(ignored_names(site.path()), rest, "{file}");
         }
         Ok(())
     }
