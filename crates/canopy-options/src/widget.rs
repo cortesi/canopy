@@ -107,6 +107,14 @@ impl<T: OptionGroup> Options<T> {
             .ok_or_else(|| Error::Internal(format!("the store has no option {path}")))
     }
 
+    /// Return the leaf at `path`, and `value` as a value for it.
+    fn leaf_value(&self, path: &LeafPath<T>, value: &ArgValue) -> Result<(Leaf, Value)> {
+        let leaf = self.leaf(path)?;
+        let value = from_arg(&leaf, value)
+            .map_err(|reason| Error::Invalid(format!("{}: {reason}", path.as_str())))?;
+        Ok((leaf, value))
+    }
+
     /// Write a live value to the leaf `leaf` at `path`, and show a toast that
     /// names it.
     fn write(
@@ -157,8 +165,7 @@ impl<T: OptionGroup> Options<T> {
         path: LeafPath<T>,
         value: ArgValue,
     ) -> Result<()> {
-        let leaf = self.leaf(&path)?;
-        let value = from_arg(&leaf, &value).map_err(Error::Invalid)?;
+        let (leaf, value) = self.leaf_value(&path, &value)?;
         self.write(context, &path, &leaf, value)
     }
 
@@ -173,8 +180,7 @@ impl<T: OptionGroup> Options<T> {
         path: LeafPath<T>,
         value: ArgValue,
     ) -> Result<()> {
-        let leaf = self.leaf(&path)?;
-        let value = from_arg(&leaf, &value).map_err(Error::Invalid)?;
+        let (_, value) = self.leaf_value(&path, &value)?;
         self.backend
             .set_default(context, path.as_str(), value)?
             .map_err(store_error)

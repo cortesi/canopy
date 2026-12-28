@@ -739,7 +739,12 @@ fn script_commands_read_and_write_options() {
     let error = harness
         .script(r#"options.set("listing.hidden", 3)"#)
         .unwrap_err();
-    assert!(error.to_string().contains("expected a bool"), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("listing.hidden: expected a bool"),
+        "{error}"
+    );
     let error = harness
         .script(r#"options.toggle("listing.order")"#)
         .unwrap_err();
@@ -747,7 +752,19 @@ fn script_commands_read_and_write_options() {
     let error = harness
         .script(r#"options.set("diff.context", "x")"#)
         .unwrap_err();
-    assert!(error.to_string().contains("expected an integer"), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("diff.context: expected an integer"),
+        "{error}"
+    );
+    let error = harness
+        .script(r#"options.set_default("name", 3)"#)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("name: expected a text"),
+        "{error}"
+    );
     // The checker knows the scopes, so an unknown one never runs.
     let api = harness.canopy.script_api().unwrap();
     for declaration in [
