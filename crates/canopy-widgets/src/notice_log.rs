@@ -341,7 +341,7 @@ mod tests {
         harness.script("root.toggle_notices()")?;
         harness.render()?;
         assert!(rows(&harness).join("\n").contains("notice 19"));
-        assert!(!rows(&harness).join("\n").contains("notice 0\n"));
+        assert!(!rows(&harness).join("\n").contains("notice 0"));
 
         notify(&mut harness, NoticePost::error("disk full"))?;
         let (top, _) = row_of(&harness, "disk full");

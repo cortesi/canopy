@@ -582,7 +582,8 @@ mod tests {
             rows[6].contains("toast 4 ×2"),
             "a repeat joins its toast at the bottom: {rows:?}"
         );
-        assert!(!rows.join("\n").contains("toast 4\n"));
+        let repeated = rows.iter().filter(|row| row.contains("toast 4"));
+        assert_eq!(repeated.count(), 1, "in place of the first: {rows:?}");
 
         // The count takes its own colour, apart from the message.
         let fg = |text| harness.tbuf().style_of(text).expect("the text shows").fg;
