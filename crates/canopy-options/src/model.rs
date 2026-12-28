@@ -438,31 +438,29 @@ pub fn panel_items<'a>(group: &'a Group, path: &str) -> Vec<(String, &'a Item)> 
 
 /// Add key problems of `group` and its descendants to `out`.
 fn check_group_keys(group: &Group, path: &str, out: &mut Vec<String>) {
-    let mut seen: Vec<(char, &str)> = Vec::new();
+    let mut seen: Vec<(char, String)> = Vec::new();
     for (holder, item) in panel_items(group, path) {
-        let path = holder.as_str();
+        let path = join_path(&holder, item.name());
         if let Some(key) = item.key() {
             if unusable_key(key) {
-                out.push(format!("{path}: {key:?} of {} is reserved", item.name()));
+                out.push(format!("{path}: the key {key:?} is reserved"));
             }
             if let Some((_, other)) = seen.iter().find(|(seen, _)| *seen == key) {
                 out.push(format!(
-                    "{path}: '{key}' is used by {other} and {}",
-                    item.name()
+                    "{path}: the key '{key}' is already used by {other}"
                 ));
             }
-            seen.push((key, item.name()));
+            seen.push((key, path.clone()));
         }
         match item {
-            Item::Group(child) => check_group_keys(child, &join_path(path, child.name), out),
+            Item::Group(child) => check_group_keys(child, &path, out),
             Item::Leaf(leaf) => {
                 let mut variant_keys: Vec<char> = Vec::new();
                 for variant in leaf.kind.variants() {
                     if let Some(key) = variant.key {
                         if variant_keys.contains(&key) || unusable_key(key) {
                             out.push(format!(
-                                "{}: variant key '{key}' of {} clashes",
-                                join_path(path, leaf.name),
+                                "{path}: variant key '{key}' of {} clashes",
                                 variant.name
                             ));
                         }

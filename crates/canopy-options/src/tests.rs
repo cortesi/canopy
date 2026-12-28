@@ -290,6 +290,33 @@ fn the_schema_follows_the_declaration() {
     assert_eq!(Column::TYPE_NAME, "ListingColumn");
 }
 
+/// Options that a root flattens beside an option with the same key.
+#[derive(OptionGroup, Clone, Debug, PartialEq)]
+struct Shared {
+    /// Wrap long lines.
+    #[option(key = 'w')]
+    wrap: bool,
+}
+
+/// A root whose own key clashes with one of a flattened group.
+#[derive(OptionGroup, Clone, Debug, PartialEq)]
+struct Clashing {
+    /// Shared options.
+    #[option(flatten)]
+    shared: Shared,
+    /// Show the width.
+    #[option(key = 'w')]
+    width: bool,
+}
+
+#[test]
+fn regression_a_key_clash_at_the_root_names_both_options() {
+    assert_eq!(
+        Schema::of::<Clashing>().key_problems(),
+        ["wrap: the key 'w' is already used by width"]
+    );
+}
+
 /// Options with a field that a Rust keyword names.
 #[derive(OptionGroup, Clone, Debug, PartialEq)]
 struct Filter {
