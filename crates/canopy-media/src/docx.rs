@@ -343,6 +343,12 @@ struct Lists {
     /// The Markdown list that the text right before the next item leaves open,
     /// by a line such as `1. a`: its last number and the character after that.
     typed: Option<(usize, char)>,
+    /// Whether the text so far has a mark that can leave a comment or a block
+    /// of HTML open.
+    in_html: bool,
+    /// The code block that the text so far leaves open, by the character and
+    /// the length of its fence. In it a mark shows as it is.
+    fence: Option<(char, usize)>,
 }
 
 struct OpenItem {
@@ -437,7 +443,9 @@ impl Lists {
         }
         let indent = self.indent();
         let (mut gap, mut marker, mut shown) = ("", "-".to_owned(), None);
-        if let Some(number) = number {
+        if let Some(number) = number.filter(|_| self.fence.is_some()) {
+            marker = format!("{number}.");
+        } else if let Some(number) = number {
             // A reader counts from the first item of a Markdown list on, so an
             // item with another number than that starts a list of its own, by
             // the other character after its number.
@@ -499,6 +507,14 @@ impl Lists {
     /// lines of the paragraph, `text`, so that they show as they are and stay
     /// in it. The number is how many bytes of `text` that is.
     fn lines(&mut self, mut out: String, text: &str) -> (String, usize) {
+        if self.fence.is_some() {
+            out.push_str(text);
+            self.fence = text.lines().skip(1).fold(self.fence, fence_after);
+            if self.fence.is_none() {
+                self.open.clear();
+            }
+            return (out, text.len());
+        }
         let mut taken = 0;
         let mut blank = false;
         for (index, line) in text.lines().enumerate() {
@@ -551,6 +567,106 @@ impl Lists {
         self.open.clear();
         self.run.clear();
         self.typed = None;
+    }
+
+    /// Return `text`, the lines of a paragraph, and keep the ordered list that
+    /// the reader still has open after it in `typed`, where the one before it
+    /// is. The reader counts on from the first item of a list, so with `keep`,
+    /// a line that would show with another number than its own gets a
+    /// backslash, which makes it text. In code it would show, so there no line
+    /// gets one.
+    fn typed_lines(&mut self, text: &str, keep: bool) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut list = self.typed;
+        // Whether a line above can hold code that goes on in the next one.
+        let mut in_code = false;
+        // Whether the line before is in an item or a quote, which any item
+        // ends, and the column from which a line is in that item too.
+        let (mut nested, mut column) = (false, 4);
+        // Whether a line can go on with the text of the one before it. In such
+        // text outside an item, only text after a 1 makes a list.
+        let mut in_text = false;
+        for (index, line) in text.split('\n').enumerate() {
+            if index > 0 {
+                out.push('\n');
+            }
+            let fenced = self.fence.is_some();
+            if fenced || !nested || column_after(line, 0) < column {
+                self.fence = fence_after(self.fence, line);
+            }
+            if fenced || self.fence.is_some() {
+                out.push_str(line);
+                (list, nested, column, in_text) = (None, false, 4, false);
+                continue;
+            }
+            let rest = line.trim_start_matches([' ', '\t']);
+            let html = ["<!", "<?", "<pre", "<script", "<style", "<textarea"];
+            self.in_html |= rest.contains("%%") || html.iter().any(|tag| rest.starts_with(tag));
+            let indent = column_after(line, 0);
+            out.push_str(&line[..line.len() - rest.len()]);
+            // The column of the text after a marker of `len` bytes.
+            let text_after = |len: usize| {
+                let after = indent + len;
+                let text = column_after(&rest[len..], after);
+                // More blanks are a part of the text.
+                let near = rest.trim_end().len() > len && (1..=4).contains(&(text - after));
+                if near { text } else { after + 1 }
+            };
+            let mut chars = rest.chars();
+            let first = chars.next();
+            let is_item = chars.next().is_none_or(|c| matches!(c, ' ' | '\t'));
+            let typed = typed_number(rest).filter(|&(number, delimiter)| {
+                let has_text = || !rest.trim_end().ends_with(delimiter);
+                nested || !in_text || (number == 1 && has_text())
+            });
+            match (first, typed) {
+                (None, _) => in_text = false,
+                _ if indent >= column => in_text |= nested,
+                // A code block, or more of the text.
+                _ if indent >= 4 => {
+                    if !in_text {
+                        (list, nested, column) = (None, false, 4);
+                    }
+                }
+                (_, Some((number, delimiter))) => {
+                    let joined = list.filter(|(_, open)| *open == delimiter);
+                    let shown = joined.map_or(number, |(last, _)| last + 1);
+                    let digits = rest.find(delimiter).unwrap_or_default();
+                    if keep && !in_code && !self.in_html && shown != number {
+                        out.push_str(&rest[..digits]);
+                        out.push('\\');
+                        out.push_str(&rest[digits..]);
+                        if !in_text {
+                            (list, nested, column) = (None, false, 4);
+                        }
+                        in_text = true;
+                        in_code |= rest.contains(['`', '$', '<', '%']);
+                        continue;
+                    }
+                    list = Some((shown, delimiter));
+                    (nested, column, in_text) = (true, text_after(digits + 1), true);
+                }
+                (Some('-' | '*' | '+'), _) if is_item => {
+                    (list, nested, column, in_text) = (None, true, text_after(1), true);
+                }
+                (Some('>'), _) => (list, nested, column, in_text) = (None, true, 4, true),
+                (Some('-' | '*' | '#' | '`' | '~' | '<' | '_'), _)
+                    if block_marker(rest).is_some() =>
+                {
+                    (list, nested, column, in_text) = (None, false, 4, false);
+                }
+                _ => {
+                    if !in_text {
+                        (list, nested, column) = (None, false, 4);
+                    }
+                    in_text = true;
+                }
+            }
+            out.push_str(rest);
+            in_code |= rest.contains(['`', '$', '<', '%']);
+        }
+        self.typed = list;
+        out
     }
 }
 
@@ -700,7 +816,7 @@ fn render_paragraph(
         };
         if let Some(text) = text {
             lists.end(list);
-            (_, lists.typed) = typed_lists(None, &text, false);
+            lists.typed_lines(&text, false);
             return Some(RenderedParagraph {
                 charge: text.len(),
                 text,
@@ -748,8 +864,8 @@ fn render_paragraph(
     let before = lists.open.first().map_or(lists.typed, |item| item.number);
     let keep = !lists.counters.is_empty();
     lists.end(list);
-    let (text, typed) = typed_lists(before, trimmed, keep);
-    lists.typed = typed;
+    lists.typed = before;
+    let text = lists.typed_lines(trimmed, keep);
     Some(RenderedParagraph {
         charge: trimmed.len(),
         text,
@@ -776,88 +892,19 @@ fn column_after(text: &str, column: usize) -> usize {
     })
 }
 
-/// Return `text`, the lines of a paragraph, and the ordered list that the
-/// reader still has open after it, by its last number and the character after
-/// that. Before the paragraph it has `list` open. The reader counts on from the
-/// first item of a list, so with `keep`, a line that would show with another
-/// number than its own gets a backslash, which makes it text.
-fn typed_lists(
-    mut list: Option<(usize, char)>,
-    text: &str,
-    keep: bool,
-) -> (String, Option<(usize, char)>) {
-    let mut out = String::with_capacity(text.len());
-    // Whether the line before is in an item or a quote, which any item ends,
-    // and the column from which a line is in that item too.
-    let (mut nested, mut column) = (false, 4);
-    // Whether a line can go on with the text of the one before it. In such text
-    // outside an item, only text after a 1 makes a list.
-    let mut in_text = false;
-    for (index, line) in text.split('\n').enumerate() {
-        if index > 0 {
-            out.push('\n');
-        }
-        let rest = line.trim_start_matches([' ', '\t']);
-        let indent = column_after(line, 0);
-        out.push_str(&line[..line.len() - rest.len()]);
-        // The column of the text after a marker of `len` bytes.
-        let text_after = |len: usize| {
-            let after = indent + len;
-            let text = column_after(&rest[len..], after);
-            // More blanks are a part of the text.
-            let near = rest.trim_end().len() > len && (1..=4).contains(&(text - after));
-            if near { text } else { after + 1 }
-        };
-        let mut chars = rest.chars();
-        let first = chars.next();
-        let is_item = chars.next().is_none_or(|c| matches!(c, ' ' | '\t'));
-        let typed = typed_number(rest).filter(|&(number, delimiter)| {
-            let has_text = || !rest.trim_end().ends_with(delimiter);
-            nested || !in_text || (number == 1 && has_text())
-        });
-        match (first, typed) {
-            (None, _) => in_text = false,
-            _ if indent >= column => in_text |= nested,
-            // A code block, or more of the text.
-            _ if indent >= 4 => {
-                if !in_text {
-                    (list, nested, column) = (None, false, 4);
-                }
-            }
-            (_, Some((number, delimiter))) => {
-                let joined = list.filter(|(_, open)| *open == delimiter);
-                let shown = joined.map_or(number, |(last, _)| last + 1);
-                let digits = rest.find(delimiter).unwrap_or_default();
-                if keep && shown != number {
-                    out.push_str(&rest[..digits]);
-                    out.push('\\');
-                    out.push_str(&rest[digits..]);
-                    if !in_text {
-                        (list, nested, column) = (None, false, 4);
-                    }
-                    in_text = true;
-                    continue;
-                }
-                list = Some((shown, delimiter));
-                (nested, column, in_text) = (true, text_after(digits + 1), true);
-            }
-            (Some('-' | '*' | '+'), _) if is_item => {
-                (list, nested, column, in_text) = (None, true, text_after(1), true);
-            }
-            (Some('>'), _) => (list, nested, column, in_text) = (None, true, 4, true),
-            (Some('-' | '*' | '#' | '`' | '~' | '<' | '_'), _) if block_marker(rest).is_some() => {
-                (list, nested, column, in_text) = (None, false, 4, false);
-            }
-            _ => {
-                if !in_text {
-                    (list, nested, column) = (None, false, 4);
-                }
-                in_text = true;
-            }
-        }
-        out.push_str(rest);
-    }
-    (out, list)
+/// Return the code block that is open after `line`, by the character and the
+/// length of its fence, if `open` is the one before it.
+fn fence_after(open: Option<(char, usize)>, line: &str) -> Option<(char, usize)> {
+    let rest = line.trim_start_matches([' ', '\t']);
+    let Some(mark @ ('`' | '~')) = rest.chars().next().filter(|_| column_after(line, 0) < 4) else {
+        return open;
+    };
+    let length = rest.chars().take_while(|&c| c == mark).count();
+    let Some((opened, least)) = open else {
+        return block_marker(rest).map(|_| (mark, length));
+    };
+    let closes = mark == opened && length >= least && rest[length..].trim().is_empty();
+    open.filter(|_| !closes)
 }
 
 /// Return the place in `line`, a line of text in a list item, of a character
@@ -2983,6 +3030,56 @@ mod tests {
             ),
             // And these are one with the numbers that they have.
             ([x(), typed("2. b"), typed("3. c")], "1. x\n\n2. b\n\n3. c"),
+        ] {
+            assert_eq!(preview(&body.concat())?, shown);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_line_of_code_beside_a_list_gets_no_mark() -> anyhow::Result<()> {
+        let typed = |text: &str| styled("Normal", &text.replace('|', "</w:t><w:br/><w:t>"));
+        let x = || item(2, 0, "x");
+        let sample = ["```", "10. LET A=1", "20. PRINT A", "```"].map(typed);
+        for (body, shown) in [
+            (
+                [x(), sample.concat(), typed("1. b"), x()],
+                "1. x\n\n```\n\n10. LET A=1\n\n20. PRINT A\n\n```\n\n1. b\n\n2. x",
+            ),
+            // Below the block a line can get one again.
+            (
+                [x(), typed("~~~ a|1. b|3. c|~~~~|5. d|7. e"), x(), x()],
+                "1. x\n\n~~~ a\n1. b\n3. c\n~~~~\n5. d\n7\\. e\n\n2) x\n3) x",
+            ),
+            // An item can be in the code, too.
+            (
+                [
+                    x(),
+                    typed("```"),
+                    item(2, 0, "# y") + &x(),
+                    typed("```") + &x(),
+                ],
+                "1. x\n\n```\n\n2. # y\n3. x\n\n```\n\n4. x",
+            ),
+            (
+                [
+                    x(),
+                    typed("1) `a|5) b`"),
+                    typed("&lt;pre>"),
+                    typed("5. c|7. d"),
+                ],
+                "1. x\n\n1) `a\n5) b`\n\n<pre>\n\n5. c\n7. d",
+            ),
+            // This is no fence, and the item ends the one that is.
+            (
+                [
+                    x(),
+                    typed("``` a ```|1) b|7) c"),
+                    typed("1. b|   ```"),
+                    typed("9. c|3. d"),
+                ],
+                "1. x\n\n``` a ```\n1) b\n7) c\n\n1. b\n   ```\n\n9\\. c\n3. d",
+            ),
         ] {
             assert_eq!(preview(&body.concat())?, shown);
         }
