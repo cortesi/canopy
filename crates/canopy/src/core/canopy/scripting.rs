@@ -537,12 +537,18 @@ impl Canopy {
             self.release_binding_target(id);
         }
 
-        let baseline_hooks = attempt.hooks.iter().copied().collect::<HashSet<_>>();
-        let current_hooks = self.script.host.replace_on_start_hooks(attempt.hooks);
-        for hook in current_hooks {
-            if !baseline_hooks.contains(&hook) {
-                self.script.host.release_function(hook);
-            }
+        // A frame that the attempt prepared ran and released the earlier
+        // functions, so only those that still wait stay.
+        let baseline_hooks = attempt.hooks.into_iter().collect::<HashSet<_>>();
+        let (waiting, added) = self
+            .script
+            .host
+            .drain_on_start_hooks()
+            .into_iter()
+            .partition(|hook| baseline_hooks.contains(hook));
+        self.script.host.set_on_start_hooks(waiting);
+        for hook in added {
+            self.script.host.release_function(hook);
         }
     }
 

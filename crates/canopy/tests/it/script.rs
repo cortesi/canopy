@@ -2561,6 +2561,31 @@ canopy.on_start(function() api_leaf.add(100) end)
     }
 
     #[test]
+    fn a_failed_startup_script_puts_back_no_on_start_function_that_ran() -> Result<()> {
+        let mut canopy = startup_after_a_hook(
+            r#"
+            function setup()
+                canopy.prepare()
+                canopy.on_start(function() api_leaf.add(100) end)
+                error("second failed")
+            end
+            "#,
+        )?;
+        let Err(error) = canopy.turn(TurnInput::Prepare) else {
+            panic!("the second startup script fails");
+        };
+        assert!(error.to_string().contains("second failed"), "{error}");
+        if let Err(error) = canopy.turn(TurnInput::Prepare) {
+            panic!("the next frame fails: {error}");
+        }
+        assert_eq!(
+            canopy.eval_script("return api_leaf.get()")?,
+            ArgValue::Int(1)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn recursive_command_arg_declarations_terminate() -> Result<()> {
         let canopy = CanopyBuilder::new()
             .configure(ScriptTarget::register)

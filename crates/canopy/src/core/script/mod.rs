@@ -824,9 +824,9 @@ impl LuauHost {
         self.state.borrow().on_start_hooks.clone()
     }
 
-    /// Restore a deferred startup-hook snapshot and return the replaced queue.
-    pub(crate) fn replace_on_start_hooks(&self, hooks: Vec<LuauFunctionId>) -> Vec<LuauFunctionId> {
-        mem::replace(&mut self.state.borrow_mut().on_start_hooks, hooks)
+    /// Set the queue of deferred startup hooks.
+    pub(crate) fn set_on_start_hooks(&self, hooks: Vec<LuauFunctionId>) {
+        self.state.borrow_mut().on_start_hooks = hooks;
     }
 
     /// Return true when deferred `on_start` hooks are pending.
