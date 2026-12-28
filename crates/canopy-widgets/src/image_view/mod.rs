@@ -315,13 +315,15 @@ struct MosaicKey {
     zoom: f32,
     /// Display subpixel offset that centers the image.
     offset: (f32, f32),
+    /// Display subpixels down a cell: its height-to-width ratio.
+    aspect: f32,
     /// The mosaic tier.
     tier: Tier,
 }
 
 /// The cells of the last render, and what they depend on.
 struct Mosaic {
-    /// The view, zoom, offset, and tier of the cells.
+    /// What the cells depend on, besides their grounds.
     key: MosaicKey,
     /// The ground color under each cell, row by row, without effects.
     grounds: Vec<[u8; 3]>,
@@ -335,7 +337,7 @@ enum Zoom {
     /// Fit the whole image to the view, whatever its size.
     Fit,
     /// Hold a zoom factor in display subpixels per image pixel. A display
-    /// subpixel is one column by half a row.
+    /// subpixel is a square, one column wide.
     Manual(f32),
 }
 
@@ -661,9 +663,9 @@ impl ImageView {
         )
     }
 
-    /// Match the visible cells, unless the last render matched the same
-    /// view, zoom, offset, tier, and the grounds in `self.grounds`. A render
-    /// that matches nothing allocates nothing.
+    /// Match the visible cells, unless the last render matched the same key
+    /// over the grounds in `self.grounds`. A render that matches nothing
+    /// allocates nothing.
     fn refresh_mosaic(&mut self, key: MosaicKey) {
         if let Some(mosaic) = &self.mosaic
             && mosaic.key == key
@@ -678,14 +680,14 @@ impl ImageView {
             .unwrap_or_default();
         let (cols, rows) = (key.view.w as usize, key.view.h as usize);
         let (offset_x, offset_y) = key.offset;
-        // Matrix pixels are an eighth of a subpixel wide, and a quarter of
-        // one tall, since a subpixel is half a row.
+        // A cell is one subpixel wide and `aspect` subpixels tall, and a
+        // matrix pixel is an eighth of it each way.
         let placement = Placement {
             origin: [
                 (key.view.tl.x as f32 - offset_x) / key.zoom,
-                (key.view.tl.y as f32 * 2.0 - offset_y) / key.zoom,
+                (key.view.tl.y as f32 * key.aspect - offset_y) / key.zoom,
             ],
-            step: [1.0 / (8.0 * key.zoom), 1.0 / (4.0 * key.zoom)],
+            step: [1.0 / (8.0 * key.zoom), key.aspect / (8.0 * key.zoom)],
         };
         cells.clear();
         match_cells(
@@ -719,6 +721,7 @@ impl ImageView {
         origin: Point,
         offset: (f32, f32),
         zoom: f32,
+        aspect: f32,
     ) -> Result<()> {
         if zoom <= 0.0 || !zoom.is_finite() {
             return Ok(());
@@ -755,6 +758,7 @@ impl ImageView {
             view,
             zoom,
             offset,
+            aspect,
             tier,
         };
         self.refresh_mosaic(key);
@@ -1064,7 +1068,14 @@ impl Widget for ImageView {
                 aspect,
             )
         } else {
-            self.render_cells(render, view_rect, view.content_origin(), offset, zoom)
+            self.render_cells(
+                render,
+                view_rect,
+                view.content_origin(),
+                offset,
+                zoom,
+                aspect,
+            )
         }
     }
 
@@ -1091,7 +1102,7 @@ mod tests {
     use canopy::{
         Canopy, CanopyBuilder,
         layout::LayoutOverride,
-        render::{Glyphs, TermBuf},
+        render::{Glyphs, GraphicsCapabilities, TermBuf},
         style::{
             AttrSet, Color, GradientSpec, GradientStop, Paint, Style,
             effects::{self, Effect, StyleEffect},
@@ -1762,6 +1773,64 @@ mod tests {
     }
 
     #[test]
+    fn a_mosaic_shows_the_whole_image_in_cells_of_any_shape() -> Result<()> {
+        let image = RgbaImage::from_pixel(40, 40, Rgba([255, 0, 0, 255]));
+        let red = Color::Rgb { r: 255, g: 0, b: 0 };
+        // A square image in 40 by 20 cells of these pixel sizes, and the rows
+        // that it fills.
+        for (cell, rows) in [((10, 20), 0..20), ((10, 25), 2..18), ((10, 16), 0..20)] {
+            let mut canopy = app(ImageView::new(&image), Color::Black, vec![])?;
+            canopy.set_graphics(GraphicsCapabilities {
+                kitty_placeholders: false,
+                cell_pixels: Some(cell),
+            });
+            let mut harness = Harness::from_canopy(canopy, Size::new(40, 20))?;
+            harness.render()?;
+            let drawn: Vec<u32> = (0..20)
+                .filter(|&y| {
+                    let cell = harness.buf().get(Point { x: 20, y }).expect("cell");
+                    cell.style.bg == red
+                })
+                .collect();
+            assert_eq!(drawn, rows.collect::<Vec<_>>(), "cells of {cell:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_zoomed_mosaic_ends_where_its_canvas_does() -> Result<()> {
+        let image = RgbaImage::from_fn(40, 40, |_, y| {
+            if y < 36 {
+                Rgba([255, 0, 0, 255])
+            } else {
+                Rgba([0, 255, 0, 255])
+            }
+        });
+        let mut canopy = app(ImageView::new(&image), Color::Black, vec![])?;
+        canopy.set_graphics(GraphicsCapabilities {
+            kitty_placeholders: false,
+            cell_pixels: Some((10, 25)),
+        });
+        let mut harness = Harness::from_canopy(canopy, Size::new(20, 8))?;
+        harness.render()?;
+        harness.with_unique::<ImageView, _>(|view, ctx| {
+            for _ in 0..4 {
+                view.zoom(ctx, ZoomDirection::In)?;
+            }
+            for _ in 0..12 {
+                view.pan(ctx, ScrollDirection::Down)?;
+            }
+            Ok(())
+        })?;
+        harness.render()?;
+        assert_eq!(scroll(&mut harness)?.y, 12, "the last row of the canvas");
+        // The image ends inside the last row, so the row above it is whole.
+        let cell = harness.buf().get(Point { x: 10, y: 6 }).expect("cell");
+        assert_eq!(cell.style.bg, Color::Rgb { r: 0, g: 255, b: 0 });
+        Ok(())
+    }
+
+    #[test]
     fn transparent_pixels_show_the_ground_of_the_view() -> Result<()> {
         // A clear pixel, a half-covered one, and an opaque one.
         let image =
@@ -1871,7 +1940,7 @@ mod tests {
     #[test]
     fn kitty_graphics_mode_renders_placeholders_zooms_without_reupload_and_preserves_id_under_effects()
     -> Result<()> {
-        use canopy::render::{GraphicsCapabilities, PLACEHOLDER_CHAR};
+        use canopy::render::PLACEHOLDER_CHAR;
 
         let img = RgbaImage::from_pixel(64, 64, Rgba([220, 40, 80, 255]));
         let mut canopy = app(
@@ -1963,8 +2032,6 @@ mod tests {
 
     #[test]
     fn kitty_panning_keeps_crop_dimensions_and_grid_constant_across_all_steps() -> Result<()> {
-        use canopy::render::GraphicsCapabilities;
-
         // Test both landscape (overflowing X while fitting Y, and overflowing
         // both axes at high zoom where 1 col < 1 src px) and portrait images
         // with a realistic non-2.0 Retina cell aspect ratio (18x38).
@@ -2079,7 +2146,6 @@ mod tests {
                 key::Mods,
                 mouse::{Action, Button, MouseEvent},
             },
-            render::GraphicsCapabilities,
         };
 
         let img = RgbaImage::from_pixel(1024, 682, Rgba([90, 140, 210, 255]));
