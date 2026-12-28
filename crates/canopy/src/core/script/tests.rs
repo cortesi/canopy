@@ -902,9 +902,8 @@ fn an_evaluation_leaves_its_script_neither_in_the_cache_nor_in_the_vm() -> Resul
 /// only its invocation keeps the code that it still has to run.
 #[test]
 fn a_parked_evaluation_keeps_its_code_and_its_module_across_a_collection() -> Result<()> {
-    /// Size of a string that a callback allocates. It is past the 4 MiB of
-    /// growth after which Ruau runs a major collection
-    /// (`GC_MAJOR_STEP_BYTES`).
+    /// Size of a string that a callback allocates, which stands out in the size
+    /// of the heap.
     const TEXT_BYTES: usize = 8 * 1024 * 1024;
 
     let modules = tempfile::tempdir().map_err(error::Error::app)?;
@@ -936,7 +935,7 @@ counter.count += 1
 canopy.wait_for(function() return canopy.input_count() >= 3 end)
 local function late(): string return "a late constant" end
 counter.count += 1
-canopy.log(`{late()} {counter.count}`)
+canopy.log(`{late()} {counter.count} {rawequal(require("@user/counter"), counter)}`)
 error("raised late")"#,
     )))?;
     assert!(parked.completed.is_empty(), "the evaluation waits");
@@ -948,6 +947,9 @@ error("raised late")"#,
     assert!(press(&mut canopy, 'h')?.completed.is_empty());
     let held = vm_heap(&canopy);
     assert!(held > before + TEXT_BYTES, "{before} {held}");
+    // Ruau ends a step that grew the heap with a major collection
+    // (`service_boundary_gc`), so this call frees the string that the last one
+    // held.
     assert!(press(&mut canopy, 'd')?.completed.is_empty());
     let after = vm_heap(&canopy);
     assert!(
@@ -962,7 +964,11 @@ error("raised late")"#,
         }
     }
     let outcome = completed.pop().expect("the evaluation resumes and ends");
-    assert_eq!(outcome.logs, ["a late constant 42"]);
+    assert_eq!(
+        outcome.logs,
+        ["a late constant 42 true"],
+        "a second `require` returns the same table"
+    );
     let error = outcome.into_result().expect_err("the evaluation raises");
     assert!(
         error.to_string().starts_with("canopy:7: raised late"),
