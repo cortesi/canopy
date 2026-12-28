@@ -926,17 +926,14 @@ impl<W: Selectable + 'static, K: Eq + Hash + Clone + ToArgValue + 'static> Widge
     }
 
     fn canvas(&self, view: Size, ctx: &CanvasContext<'_>) -> Size {
-        // Sum child canvas heights and find max canvas width for scrolling
-        let mut total_height = 0u32;
-        let mut max_width = view.w;
-
-        for child in ctx.children() {
-            // Use canvas dimensions for proper scroll support
-            total_height = total_height.saturating_add(child.canvas.h);
-            max_width = max_width.max(child.canvas.w);
-        }
-
-        Size::new(max_width, total_height.max(1))
+        // The rows end where the layout put them, padding included. A row can
+        // also be wider than its box.
+        let extent = ctx.children_extent();
+        let widest = ctx.children().iter().map(|child| child.canvas.w).max();
+        Size::new(
+            view.w.max(extent.w).max(widest.unwrap_or(0)),
+            extent.h.max(1),
+        )
     }
 
     fn accept_focus(&self, _ctx: &dyn ViewContext) -> bool {

@@ -986,6 +986,27 @@ fn a_list_reveals_its_selection_with_row_heights_changed_in_the_same_turn() -> R
 }
 
 #[test]
+fn a_list_scrolls_to_the_end_of_rows_with_padding() -> Result<()> {
+    // Regression: the list counted only the content of its rows, so the last
+    // ones never came into view.
+    let (mut harness, nodes) = scene(10, 4, |c| {
+        let root = c.node_id();
+        let list = tall_list(c, root, 5, &Rc::new(Cell::new(1)))?;
+        for row in c.children_of(list) {
+            c.set_layout_override(row, LayoutOverride::new().padding(Edges::all(1)))?;
+        }
+        Ok(vec![list])
+    })?;
+    let list = nodes[0];
+
+    select_last(&mut harness, list)?;
+    harness.render()?;
+    // Five rows of three cells end at row 15, and the view shows four rows.
+    assert_eq!(scroll(&harness, list), Point { x: 0, y: 11 });
+    Ok(())
+}
+
+#[test]
 fn a_list_inside_a_scroll_container_reveals_through_both_views() -> Result<()> {
     let (mut harness, nodes) = scene(10, 6, |c| {
         let root = c.node_id();
