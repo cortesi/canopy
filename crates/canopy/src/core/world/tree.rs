@@ -271,6 +271,8 @@ impl Core {
                 self.prune_semantic_keys();
                 self.expire_wake_handles()?;
                 self.retire_invalid_modals()?;
+                // The edit may have moved the owner of a modal that stays.
+                self.sync_modal_bindings();
                 self.wake_ended_modals()?;
                 // The holds of the nodes that the edit removed go now that
                 // it cannot roll back.

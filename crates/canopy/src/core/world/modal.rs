@@ -410,7 +410,8 @@ impl Core {
             .collect()
     }
 
-    /// Synchronize the binding map with the top scope after a stack change.
+    /// Synchronize the binding map with the top scope after a change to the
+    /// stack or a move of its owner.
     ///
     /// The map also learns the path that encloses the owner, which a scoped
     /// modal uses to tell bindings scoped to its owner from bindings scoped
@@ -682,7 +683,8 @@ mod tests {
     use crate::{
         Canopy, Context, ViewContext, Widget,
         core::{context::CoreContext, world::CoreOwner},
-        input::{Event, key, mouse},
+        input::{BindingAction, BindingOptions, BindingTier, Event, key, mouse},
+        path::PathFilter,
         runtime::PollLifetime,
         testing::ttree::{Bb, BbLa, TestTree, get_state, reset_state, run_ttree},
         widget::EventOutcome,
@@ -1205,6 +1207,28 @@ mod tests {
             let woken = core.wake_registry.drain()?;
             assert!(woken.iter().any(|owner| owner.node() == tree.a));
             assert!(woken.iter().any(|owner| owner.node() == tree.a_b));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_scoped_modal_follows_its_owner_to_another_parent() -> Result<()> {
+        run_ttree(|canopy, _, tree| {
+            let core = &mut canopy.core;
+            core.input_map.bind(
+                'x'.into(),
+                BindingOptions::new(BindingTier::Default, "Around B")
+                    .with_path(PathFilter::new("bb")?),
+                BindingAction::Menu("menu".into()),
+            )?;
+            core.open_modal(ModalOptions::new(tree.a, tree.a_a, tree.a_a).with_scoped_bindings())?;
+            assert_eq!(core.input_map.candidate_keys(), [key::Key::from('x')]);
+
+            core.set_children(tree.b, vec![tree.b_a, tree.b_b, tree.a])?;
+            assert!(
+                core.input_map.candidate_keys().is_empty(),
+                "the binding is now scoped to a region around the owner"
+            );
             Ok(())
         })
     }
