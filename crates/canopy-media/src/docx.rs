@@ -219,7 +219,7 @@ impl Lists {
         while self.open.last().is_some_and(|open| open.level >= level) {
             sibling = self.open.pop();
         }
-        let indent = self.open.last().map_or(0, |open| open.column);
+        let indent = self.column();
         let (mut gap, mut marker, mut number) = ("", "-".to_owned(), None);
         if ordered {
             let count = self.counters.entry(key).or_insert(0);
@@ -249,10 +249,9 @@ impl Lists {
         format!("{gap}{}{marker} ", " ".repeat(indent))
     }
 
-    /// Leave the open items, so that the next item nests in none of them. Its
-    /// list goes on counting.
-    fn leave(&mut self) {
-        self.open.clear();
+    /// Return the column of the text in the last item, or 0 outside a list.
+    fn column(&self) -> usize {
+        self.open.last().map_or(0, |open| open.column)
     }
 
     /// End every list, so that the next item starts one.
@@ -430,11 +429,27 @@ fn render_paragraph(
         });
     }
 
-    if unlisted {
-        lists.leave();
-    } else {
-        lists.end();
+    // A paragraph taken out of a list goes on with the text of the item before
+    // it, and so leaves the numbers and the nesting of the later items alone.
+    if unlisted && lists.column() > 0 {
+        let indent = " ".repeat(lists.column());
+        let lines: Vec<_> = trimmed
+            .lines()
+            .map(|line| {
+                if line.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!("{indent}{line}")
+                }
+            })
+            .collect();
+        return Some(RenderedParagraph {
+            text: lines.join("\n"),
+            is_list: false,
+        });
     }
+
+    lists.end();
     Some(RenderedParagraph {
         text: trimmed.to_owned(),
         is_list: false,
@@ -1142,7 +1157,7 @@ mod tests {
     #[test]
     fn a_paragraph_taken_out_of_a_list_leaves_its_numbers() -> anyhow::Result<()> {
         let items = [item(2, 0, "a"), item(0, 0, "cont"), item(2, 0, "b")];
-        assert_eq!(preview(&items.concat())?, "1. a\n\ncont\n\n2. b");
+        assert_eq!(preview(&items.concat())?, "1. a\n\n   cont\n\n2. b");
         Ok(())
     }
 
@@ -1230,6 +1245,34 @@ p
 1. b
 1. c"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn items_after_a_paragraph_taken_out_of_a_list_keep_their_nesting() -> anyhow::Result<()> {
+        let items = [
+            item(2, 0, "a"),
+            item(0, 0, "cont"),
+            item(2, 1, "x"),
+            item(2, 1, "y"),
+            item(2, 0, "b"),
+        ];
+        assert_eq!(
+            preview(&items.concat())?,
+            "1. a\n\n   cont\n\n   1. x\n   2. y\n2. b"
+        );
+        let items = [
+            item(2, 0, "a"),
+            item(2, 1, "x"),
+            item(0, 0, "one</w:t><w:br/><w:br/><w:t>two"),
+            item(2, 1, "y"),
+            item(2, 0, "b"),
+        ];
+        assert_eq!(
+            preview(&items.concat())?,
+            "1. a\n   1. x\n\n      one\n\n      two\n\n   2. y\n2. b"
+        );
+        assert_eq!(preview(&item(0, 0, "alone"))?, "alone");
         Ok(())
     }
 
