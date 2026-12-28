@@ -393,7 +393,8 @@ fn word_operators_take_the_last_character_of_the_text() {
 
 #[test]
 fn an_exclusive_motion_to_the_start_of_a_line_keeps_the_break_before_it() {
-    // Regression: `d}` and `db` joined two lines. The outcomes are Neovim's.
+    // Regression: `d}` and `db` joined two lines. The texts are Neovim's, and
+    // so are the cursors, but for Esc, which keeps the cursor after the typing.
     for (text, start, keys, expected, cursor) in [
         ("ab cd\n\nx", (0, 3), "d}", "ab \n\nx", (0, 2)),
         ("ab cd\nef\n\nx", (0, 3), "d}", "ab \n\nx", (0, 2)),
