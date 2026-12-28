@@ -175,7 +175,15 @@ impl Editor {
                             } else {
                                 self.after_char(last)
                             };
-                            Self::charwise(op, first, end)
+                            if op == Operator::Delete {
+                                return Self::charwise(op, first, end);
+                            }
+                            // A yank or a change of nothing empties the
+                            // register.
+                            Some(ResolvedTarget::Range {
+                                range: TextRange::new(first, end),
+                                linewise: false,
+                            })
                         }
                     }
                     ObjectMatch::EmptyAt(pos) => {

@@ -588,3 +588,22 @@ fn a_delete_of_a_word_object_over_empty_lines_leaves_none_of_them() {
         );
     }
 }
+
+#[test]
+fn a_yank_or_change_of_an_object_that_covers_nothing_empties_the_register() {
+    // Regression: it kept the old register. The outcomes are Neovim's, where
+    // a delete does keep it.
+    for (text, keys, yank) in [
+        ("z", "xyiw", ""),
+        ("z", "xyiW", ""),
+        ("z", "xyis", ""),
+        ("z", "xciwX<Esc>", ""),
+        ("z", "xdiw", "z"),
+        ("z", "xdis", "z"),
+        ("a\n\nb", "yljyiw", ""),
+        ("a\n\nb", "yljciwX<Esc>", ""),
+        ("a\n\nb", "yljdiw", "a"),
+    ] {
+        assert_eq!(run(text, (0, 0), keys).yank, yank, "{keys} on {text:?}");
+    }
+}
