@@ -1068,7 +1068,7 @@ impl InputMap {
             }
         }
         let mut inputs = inputs.into_iter().collect::<Vec<_>>();
-        inputs.sort_by_key(ToString::to_string);
+        inputs.sort_by_cached_key(ToString::to_string);
         inputs
     }
 
