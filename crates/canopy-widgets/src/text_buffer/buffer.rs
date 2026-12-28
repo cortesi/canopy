@@ -291,20 +291,6 @@ impl TextBuffer {
         true
     }
 
-    /// Return the range a forward delete at `from` would remove.
-    ///
-    /// At the end of a line the range joins the next line when
-    /// `allow_line_wrap` is set. Returns `None` when there is nothing after
-    /// the position to delete.
-    pub fn forward_delete_range(
-        &self,
-        from: TextPosition,
-        allow_line_wrap: bool,
-    ) -> Option<TextRange> {
-        self.step_right(from, allow_line_wrap)
-            .map(|end| TextRange::new(from, end))
-    }
-
     /// Delete the selection or the grapheme after the cursor.
     pub fn delete_forward(&mut self, allow_line_wrap: bool) -> bool {
         if !self.selection.is_empty() {
@@ -313,10 +299,11 @@ impl TextBuffer {
             return true;
         }
 
-        let Some(range) = self.forward_delete_range(self.selection.head(), allow_line_wrap) else {
+        let cursor = self.selection.head();
+        let Some(end) = self.step_right(cursor, allow_line_wrap) else {
             return false;
         };
-        self.replace_range(range, "");
+        self.replace_range(TextRange::new(cursor, end), "");
         true
     }
 
