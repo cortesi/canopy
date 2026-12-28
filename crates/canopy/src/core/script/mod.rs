@@ -1024,14 +1024,19 @@ impl LuauHost {
             compile_chunk(text).map_err(CompileFailure::Other)?;
             None
         };
-        let sid = self
-            .state
-            .borrow_mut()
-            .scripts
-            .insert(source.clone(), prepared)
-            .map_err(CompileFailure::Other)?;
-        if self.is_finalized() {
-            self.load_script(sid).map_err(CompileFailure::Other)?;
+        self.keep_script(source.clone(), prepared)
+            .map_err(CompileFailure::Other)
+    }
+
+    /// Keep a compiled script, and load it into a finalized runtime. A script
+    /// that does not load leaves the cache, because no caller has its id.
+    fn keep_script(&self, source: Source, prepared: Option<PreparedGraph>) -> Result<ScriptId> {
+        let sid = self.state.borrow_mut().scripts.insert(source, prepared)?;
+        if self.is_finalized()
+            && let Err(error) = self.load_script(sid)
+        {
+            self.state.borrow_mut().scripts.scripts.remove(&sid);
+            return Err(error);
         }
         Ok(sid)
     }
@@ -1060,15 +1065,7 @@ impl LuauHost {
             .script
             .prepare_graph_ready(runtime_source.clone(), PrepareOptions::new())
             .map_err(|error| prepare_graph_error_to_canopy(&error))?;
-        let sid = self
-            .state
-            .borrow_mut()
-            .scripts
-            .insert(runtime_source, Some(prepared))?;
-        if self.is_finalized() {
-            self.load_script(sid)?;
-        }
-        Ok(sid)
+        self.keep_script(runtime_source, Some(prepared))
     }
 
     /// Drop cached roots and closure references after a source change.

@@ -972,6 +972,30 @@ error("raised late")"#,
 }
 
 #[test]
+fn a_script_that_does_not_load_leaves_the_cache() -> Result<()> {
+    let canopy = CanopyBuilder::new().build()?;
+    let host = &canopy.script.host;
+    let before = cached_scripts(host);
+    // A VM that runs loads no script.
+    let running = host.runtime.borrow_mut();
+    for failed in [
+        host.compile("return 1"),
+        host.compile_startup_named("function setup() end", "late"),
+    ] {
+        let error = failed.expect_err("the script does not load");
+        assert!(
+            error.to_string().contains("cannot load a script"),
+            "{error}"
+        );
+    }
+    drop(running);
+    assert_eq!(cached_scripts(host), before);
+    host.compile("return 1")?;
+    assert_eq!(cached_scripts(host), before + 1);
+    Ok(())
+}
+
+#[test]
 fn wait_for_returns_when_predicate_is_truthy() -> Result<()> {
     run_ttree(|c, _, _| {
         let value = c.eval_script("return canopy.wait_for(function() return true end, 10)")?;
