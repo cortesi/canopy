@@ -6,11 +6,11 @@
 //! tables into clean Markdown for `canopy-markdown`.
 
 use std::{
-    array,
     collections::{HashMap, HashSet},
     fmt::Write as _,
     mem,
     path::Path,
+    str::FromStr,
 };
 
 use roxmltree::{Children, Document, Node};
@@ -173,28 +173,59 @@ struct RenderCtx<'a> {
 /// The lists that a document defines.
 #[derive(Default)]
 struct Numbering {
-    /// Each list at each level.
-    levels: HashMap<(String, usize), Level>,
+    /// The levels of each definition.
+    definitions: Vec<Levels>,
+    /// Each list, by its number.
+    lists: HashMap<String, List>,
     /// The list and the level of the paragraphs of each style that a
     /// definition names, by its name in lower case.
     styles: HashMap<String, (String, usize)>,
 }
 
-/// How a list marks and counts its items at one level.
+impl Numbering {
+    /// Return the place of the definition of the list `num_id`, and the levels
+    /// of the list.
+    fn list(&self, num_id: &str) -> Option<(usize, &Levels)> {
+        let list = self.lists.get(num_id)?;
+        let shared = &self.definitions[list.definition];
+        Some((list.definition, list.own.as_deref().unwrap_or(shared)))
+    }
+}
+
+struct List {
+    /// The place of its definition. Lists of one definition count together.
+    definition: usize,
+    /// The levels, where the list changes one of its definition.
+    own: Option<Box<Levels>>,
+}
+
+type Levels = [Level; LIST_LEVEL_LIMIT + 1];
+
+/// How a list marks and counts its items at one level. A file can define a
+/// hundred thousand of them, so this is small.
 #[derive(Clone, Copy)]
 struct Level {
     /// Whether the items have numbers, instead of bullets.
     ordered: bool,
-    /// The definition of the list. Lists of one definition count together.
-    definition: usize,
-    /// The first number, and the one after a restart.
-    start: usize,
     /// Whether `start` is the list's own, and not that of its definition. The
     /// first item of such a list does not count on from the lists before it.
     own_start: bool,
+    /// The first number, and the one after a restart.
+    start: u16,
     /// The numbers start again after an item whose level is less than this. The
     /// numbers of a level with a 0 here never do.
-    restart: usize,
+    restart: u8,
+}
+
+impl Default for Level {
+    fn default() -> Self {
+        Self {
+            ordered: false,
+            own_start: false,
+            start: 1,
+            restart: u8::MAX,
+        }
+    }
 }
 
 /// The list items that the next one follows, which give its number and its
@@ -223,19 +254,15 @@ impl Lists {
     /// Count an item of the list `num_id` at `level`, and return its number,
     /// or none for a bullet.
     fn count(&mut self, num_id: String, level: usize, numbering: &Numbering) -> Option<usize> {
-        let mut key = (num_id, level);
-        let format = *numbering.levels.get(&key)?;
-        let counters = self.counters.entry(format.definition).or_default();
-        let last = counters[level].filter(|_| !format.own_start || self.started.contains(&key));
-        let number = last.map_or(format.start, |last| last + 1);
+        let (definition, levels) = numbering.list(&num_id)?;
+        let format = levels[level];
+        let counters = self.counters.entry(definition).or_default();
+        let restarts = format.own_start && self.started.insert((num_id, level));
+        let last = counters[level].filter(|_| !restarts);
+        let number = last.map_or(usize::from(format.start), |last| last + 1);
         counters[level] = Some(number);
-        if format.own_start {
-            self.started.insert(key.clone());
-        }
-        for (deeper, counter) in counters.iter_mut().enumerate().skip(level + 1) {
-            key.1 = deeper;
-            let format = numbering.levels.get(&key);
-            if format.is_some_and(|format| level < format.restart) {
+        for (counter, deeper) in counters.iter_mut().zip(levels).skip(level + 1) {
+            if level < usize::from(deeper.restart) {
                 *counter = None;
             }
         }
@@ -926,93 +953,90 @@ fn parse_numbering(xml: &str) -> Numbering {
     let Ok(doc) = Document::parse(xml) else {
         return result;
     };
-    let number = |node: Node<'_, '_>, name: &str| {
-        child(node, name)
-            .and_then(|n| attr(n, "val"))
-            .and_then(|v| v.parse::<u16>().ok())
-            .map(usize::from)
-    };
     let mut definitions = HashMap::new();
-    for (definition, abs) in doc
+    for abs in doc
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "abstractNum")
-        .enumerate()
     {
         let Some(abs_id) = attr(abs, "abstractNumId") else {
             continue;
         };
         let mut styles = Vec::new();
-        let mut levels: [Level; LIST_LEVEL_LIMIT + 1] = array::from_fn(|ilvl| Level {
-            ordered: false,
-            definition,
-            start: 1,
-            own_start: false,
-            restart: ilvl,
-        });
+        let mut levels = Levels::default();
         for lvl in abs
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == "lvl")
         {
-            // Every list copies the levels of its definition, so keep only the
-            // ones that an item can name.
-            let Some(ilvl) = attr(lvl, "ilvl")
-                .and_then(|v| v.parse::<usize>().ok())
-                .filter(|&ilvl| ilvl <= LIST_LEVEL_LIMIT)
-            else {
+            let Some(ilvl) = level_index(lvl) else {
                 continue;
             };
-            let level = &mut levels[ilvl];
-            level.ordered = child(lvl, "numFmt")
-                .and_then(|n| attr(n, "val"))
-                .is_some_and(|fmt| !fmt.eq_ignore_ascii_case("bullet") && fmt != "none");
-            level.start = number(lvl, "start").unwrap_or(1);
-            level.restart = number(lvl, "lvlRestart").map_or(ilvl, |restart| restart.min(ilvl));
+            levels[ilvl] = parse_level(lvl);
             if let Some(style) = child(lvl, "pStyle").and_then(|n| attr(n, "val")) {
                 styles.push((style.to_ascii_lowercase(), ilvl));
             }
         }
-        definitions.insert(abs_id.to_owned(), (levels, styles));
+        definitions.insert(abs_id, (result.definitions.len(), styles));
+        result.definitions.push(levels);
     }
 
     for num in doc
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "num")
     {
+        let abs_id = child(num, "abstractNumId").and_then(|n| attr(n, "val"));
         let Some(num_id) = attr(num, "numId") else {
             continue;
         };
-        let Some(abs_id) = num
-            .children()
-            .find(|n| n.is_element() && n.tag_name().name() == "abstractNumId")
-            .and_then(|n| attr(n, "val"))
-        else {
-            continue;
-        };
-        let Some((levels, styles)) = definitions.get_mut(abs_id) else {
+        let Some((definition, styles)) = abs_id.and_then(|id| definitions.get_mut(id)) else {
             continue;
         };
         // Any list of the definition counts for a style of it.
         for (style, ilvl) in styles.drain(..) {
             result.styles.insert(style, (num_id.to_owned(), ilvl));
         }
-        let mut levels = *levels;
-        for own in num
+        let mut own = None;
+        for change in num
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == "lvlOverride")
         {
-            let ilvl = attr(own, "ilvl").and_then(|v| v.parse::<usize>().ok());
-            if let Some(level) = ilvl.and_then(|ilvl| levels.get_mut(ilvl))
-                && let Some(start) = number(own, "startOverride")
+            if let Some(ilvl) = level_index(change)
+                && let Some(start) = number(change, "startOverride")
             {
-                level.start = start;
-                level.own_start = true;
+                let levels = own.get_or_insert_with(|| Box::new(result.definitions[*definition]));
+                levels[ilvl].start = start;
+                levels[ilvl].own_start = true;
             }
         }
-        for (ilvl, level) in levels.into_iter().enumerate() {
-            result.levels.insert((num_id.to_owned(), ilvl), level);
-        }
+        let list = List {
+            definition: *definition,
+            own,
+        };
+        result.lists.insert(num_id.to_owned(), list);
     }
     result
+}
+
+/// Return the level that `node` describes, if an item can name it.
+fn level_index(node: Node<'_, '_>) -> Option<usize> {
+    let ilvl = attr(node, "ilvl")?.parse().ok()?;
+    (ilvl <= LIST_LEVEL_LIMIT).then_some(ilvl)
+}
+
+/// Return the level that the `w:lvl` `node` describes.
+fn parse_level(node: Node<'_, '_>) -> Level {
+    Level {
+        ordered: child(node, "numFmt")
+            .and_then(|n| attr(n, "val"))
+            .is_some_and(|fmt| !fmt.eq_ignore_ascii_case("bullet") && fmt != "none"),
+        start: number(node, "start").unwrap_or(Level::default().start),
+        restart: number(node, "lvlRestart").unwrap_or(Level::default().restart),
+        ..Level::default()
+    }
+}
+
+/// Return the value of the child `name` of `node`, if it is a number.
+fn number<T: FromStr>(node: Node<'_, '_>, name: &str) -> Option<T> {
+    attr(child(node, name)?, "val")?.parse().ok()
 }
 
 /// Build a valid minimal DOCX file in memory for tests.
@@ -1260,7 +1284,7 @@ mod tests {
     }
 
     #[test]
-    fn numbering_keeps_only_the_levels_that_a_list_reads() {
+    fn numbering_keeps_the_levels_that_an_item_can_name_once() {
         let levels = (0..100)
             .map(|level| format!(r#"<lvl ilvl="{level}"><numFmt val="decimal"/></lvl>"#))
             .collect::<Vec<_>>()
@@ -1272,9 +1296,11 @@ mod tests {
         let numbering = parse_numbering(&format!(
             r#"<numbering><abstractNum abstractNumId="1">{levels}</abstractNum>{lists}</numbering>"#
         ));
-        let last = numbering.levels.get(&("99".to_owned(), 6));
-        assert!(last.is_some_and(|level| level.ordered));
-        assert_eq!(numbering.levels.len(), 700);
+        let last = numbering.list("99");
+        assert!(last.is_some_and(|(_, levels)| levels.iter().all(|level| level.ordered)));
+        // The lists share the levels, as a file can hold a hundred thousand.
+        assert_eq!(numbering.definitions.len(), 1);
+        assert!(numbering.lists.values().all(|list| list.own.is_none()));
     }
 
     #[test]
