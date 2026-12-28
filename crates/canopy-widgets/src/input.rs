@@ -629,7 +629,8 @@ impl Widget for Input {
             if self.prompt.starts_with(' ') {
                 line.push(roles::PROMPT, " ");
             }
-            line.push_icon(roles::PROMPT, icon.clone(), "  ");
+            // The span pads its fallback to the columns of the icon.
+            line.push_icon(roles::PROMPT, icon.clone(), "");
             line.push(roles::PROMPT, trimmed);
             let width = line.width().min(view_rect.w);
             if width > 0 {
@@ -757,12 +758,16 @@ impl Widget for Input {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use canopy::{
         CanopyBuilder, Context, NodeId, Setup, TypedId, Widget,
         error::Result,
         geom::Point,
+        icon::{Icon, IconProvider, IconRaster, IconRequest},
         input::{Event, Intent, IntentName, key},
         layout::LayoutOverride,
+        render::{GraphicId, GraphicsCapabilities, PLACEHOLDER_CHAR},
         runtime::TurnInput,
         style::{Color, ResolvedStyle, themes},
         testing::harness::Harness,
@@ -771,6 +776,45 @@ mod tests {
 
     use super::{CLEAR_INTENT, Input, InputBuffer, ValueExposure};
     use crate::{Container, Dialog, Text};
+
+    /// An icon set that draws every icon as one opaque square.
+    struct Squares;
+
+    impl IconProvider for Squares {
+        fn resolve(&mut self, _: IconRequest<'_>) -> Option<IconRaster> {
+            Some(IconRaster {
+                id: GraphicId::new(1).expect("an id above zero"),
+                revision: 1,
+                width: 1,
+                height: 1,
+                rgba: Arc::new(vec![255; 4]),
+            })
+        }
+    }
+
+    #[test]
+    fn a_prompt_gives_its_icon_the_columns_that_the_icon_takes() -> Result<()> {
+        for cols in [2_u8, 1] {
+            let icon = Icon::new("search").with_cols(cols);
+            let input = Input::new("name")
+                .with_prompt(" Go: ")
+                .with_prompt_icon(icon);
+            let mut harness = Harness::builder(input).size(20, 1).build()?;
+            harness.canopy.set_icon_provider(Some(Box::new(Squares)));
+            harness.canopy.set_graphics(GraphicsCapabilities {
+                kitty_placeholders: true,
+                cell_pixels: Some((8, 16)),
+            });
+            harness.render()?;
+            let cells: String = (0..20)
+                .map(|x| harness.buf().get(Point { x, y: 0 }).expect("cell").ch)
+                .map(|ch| if ch == PLACEHOLDER_CHAR { '#' } else { ch })
+                .collect();
+            let icon = "#".repeat(usize::from(cols));
+            assert_eq!(cells.trim_end(), format!(" {icon}Go: name"));
+        }
+        Ok(())
+    }
 
     #[test]
     fn semantic_values_require_explicit_public_exposure() {
