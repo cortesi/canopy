@@ -71,8 +71,12 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
         return Err(PreviewError::Cancelled);
     }
 
-    let rels = read_optional(&mut archive, "word/_rels/document.xml.rels", &mut budget)
-        .map_or_else(HashMap::new, |xml| parse_hyperlinks(&xml));
+    let rels = read_optional(&mut archive, "word/_rels/document.xml.rels", &mut budget);
+    // The styles can be in a part of another name.
+    let has_styles = rels
+        .as_ref()
+        .is_some_and(|xml| xml.contains("/relationships/styles\""));
+    let rels = rels.map_or_else(HashMap::new, |xml| parse_hyperlinks(&xml));
 
     let mut numbering = read_optional(&mut archive, "word/numbering.xml", &mut budget)
         .map_or_else(Numbering::default, |xml| parse_numbering(&xml));
@@ -84,10 +88,13 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
     };
 
     // The styles come last, so that they take nothing from the text.
-    if !numbering.lists.is_empty()
-        && let Some(xml) = read_optional(&mut archive, "word/styles.xml", &mut budget)
-    {
-        numbering.styles = parse_styles(&xml, &numbering);
+    if !numbering.lists.is_empty() {
+        let name = "word/styles.xml";
+        numbering.styles = match read_optional(&mut archive, name, &mut budget) {
+            Some(xml) => parse_styles(&xml, &numbering),
+            // A file without styles has none to read.
+            None => (!has_styles && archive.index_for_name(name).is_none()).then(Styles::default),
+        };
     }
 
     if cancel.is_cancelled() {
@@ -197,7 +204,8 @@ struct Numbering {
     /// The level of a definition whose items have a style, by the place of the
     /// definition and the style.
     links: HashMap<(usize, String), usize>,
-    styles: Styles,
+    /// The styles, unless they cannot be read.
+    styles: Option<Styles>,
 }
 
 /// The lists that the styles of a document give its paragraphs.
@@ -232,6 +240,16 @@ enum ListRef {
     Missing,
     /// The list at a place of [`Numbering::lists`].
     At(usize),
+    /// One that only the styles tell, where they cannot be read.
+    Unknown,
+}
+
+impl StyleList {
+    const UNKNOWN: Self = Self {
+        list: Some(ListRef::Unknown),
+        level: None,
+        link: None,
+    };
 }
 
 impl Numbering {
@@ -345,42 +363,43 @@ impl Lists {
         format.ordered.then_some(number)
     }
 
-    /// Count a paragraph with the properties `ppr` if it is in a list, and
-    /// return its number.
-    fn count_paragraph(
-        &mut self,
-        ppr: Option<Node<'_, '_>>,
-        numbering: &Numbering,
-    ) -> Option<usize> {
-        let (list, level) = list_of(ppr, numbering);
-        self.count(list, level, numbering)
-    }
-
     /// Count the paragraph `p`, which the preview does not draw, unless a
-    /// tracked change takes it away or it only ends a section.
-    fn count_undrawn(&mut self, p: Node<'_, '_>, numbering: &Numbering) {
+    /// tracked change takes it away or it only ends a section. Return whether
+    /// its list is known.
+    fn count_undrawn(&mut self, p: Node<'_, '_>, numbering: &Numbering) -> bool {
         let ppr = child(p, "pPr");
         let removed = ppr
             .and_then(|ppr| child(ppr, "rPr"))
             .is_some_and(|rpr| child(rpr, "del").or(child(rpr, "moveFrom")).is_some());
         let ends_section = ppr.is_some_and(|ppr| child(ppr, "sectPr").is_some())
             && !p.descendants().any(|n| n.tag_name().name() == "r");
-        if !removed && !ends_section {
-            self.count_paragraph(ppr, numbering);
+        if removed || ends_section {
+            return true;
         }
+        let (list, level) = list_of(ppr, numbering);
+        self.count(list, level, numbering);
+        list != Some(ListRef::Unknown)
     }
 
     /// Count the items in `block`, a table or another block in which they show
-    /// no number.
-    fn count_inside(&mut self, block: Node<'_, '_>, numbering: &Numbering) {
+    /// no number. Return whether the lists of all its paragraphs are known.
+    fn count_inside(&mut self, block: Node<'_, '_>, numbering: &Numbering) -> bool {
+        let mut known = true;
         let mut nodes = vec![block];
         while let Some(node) = nodes.pop() {
             if node.tag_name().name() == "p" {
-                self.count_undrawn(node, numbering);
+                known &= self.count_undrawn(node, numbering);
             } else {
                 nodes.extend(node.children().rev());
             }
         }
+        known
+    }
+
+    /// Start every list again after a block whose place in the lists is not
+    /// known. It can be a heading that the numbers of a section start after.
+    fn restart(&mut self) {
+        self.counters.clear();
     }
 
     /// Return the indent and the marker of the next item, at `level` and with
@@ -476,9 +495,12 @@ impl Lists {
         }
     }
 
-    /// End every Markdown list at a block that shows `text`, so that the next
-    /// item starts one.
-    fn end(&mut self, text: &str) {
+    /// End every Markdown list at a block that shows `text` and is in `list`,
+    /// so that the next item starts one.
+    fn end(&mut self, text: &str, list: Option<ListRef>) {
+        if list == Some(ListRef::Unknown) {
+            self.restart();
+        }
         self.open.clear();
         self.typed = text.lines().any(|line| {
             let line = line.trim_start();
@@ -545,10 +567,12 @@ fn render_block_children(
                     *truncated |= !push_within(out, "\n", limit);
                     *in_list = false;
                 }
-                lists.count_inside(child, ctx.numbering);
+                if !lists.count_inside(child, ctx.numbering) {
+                    lists.restart();
+                }
                 let table = render_table(child, ctx);
                 if !table.is_empty() {
-                    lists.end("");
+                    lists.end("", None);
                     if !out.is_empty() && !out.ends_with("\n\n") {
                         *truncated |= !push_within(out, "\n", limit);
                     }
@@ -569,7 +593,9 @@ fn render_block_children(
                 }
             }
             // The preview does not draw this block, but its items count.
-            "customXml" => lists.count_inside(child, ctx.numbering),
+            "customXml" => {
+                lists.count_inside(child, ctx.numbering);
+            }
             _ => {}
         }
     }
@@ -619,7 +645,7 @@ fn render_paragraph(
     // Check heading / quote styles first.
     if let Some(style_name) = style.as_deref() {
         if let Some(level) = heading_level(style_name) {
-            lists.end(trimmed);
+            lists.end(trimmed, list);
             let hashes = "#".repeat(level);
             return Some(RenderedParagraph {
                 text: format!("{hashes} {trimmed}"),
@@ -627,7 +653,7 @@ fn render_paragraph(
             });
         }
         if style_name.contains("quote") {
-            lists.end(trimmed);
+            lists.end(trimmed, list);
             let quoted: Vec<String> = trimmed.lines().map(|line| format!("> {line}")).collect();
             return Some(RenderedParagraph {
                 text: quoted.join("\n"),
@@ -635,7 +661,7 @@ fn render_paragraph(
             });
         }
         if style_name == "subtitle" {
-            lists.end(trimmed);
+            lists.end(trimmed, list);
             return Some(RenderedParagraph {
                 text: format!("*{trimmed}*"),
                 ..RenderedParagraph::default()
@@ -665,7 +691,7 @@ fn render_paragraph(
         return Some(lists.lines(" ".repeat(lists.column()), trimmed));
     }
 
-    lists.end(trimmed);
+    lists.end(trimmed, list);
     Some(RenderedParagraph {
         text: trimmed.to_owned(),
         ..RenderedParagraph::default()
@@ -717,10 +743,14 @@ fn block_marker(line: &str) -> Option<usize> {
 /// it: those that it names, or else those of its style.
 fn list_of(ppr: Option<Node<'_, '_>>, numbering: &Numbering) -> (Option<ListRef>, usize) {
     let own = ppr.and_then(|ppr| child(ppr, "numPr"));
-    let styles = &numbering.styles;
-    let style = ppr
-        .and_then(|ppr| styles.named.get(value(ppr, "pStyle")?))
-        .unwrap_or(&styles.default);
+    let name = ppr.and_then(|ppr| value(ppr, "pStyle"));
+    let style = numbering
+        .styles
+        .as_ref()
+        .map_or(StyleList::UNKNOWN, |styles| {
+            let named = name.and_then(|name| styles.named.get(name));
+            *named.unwrap_or(&styles.default)
+        });
     let own_list = own.and_then(|own| numbering.list_in(own));
     let level = own.and_then(item_level).or(style.level);
     // The style is for a level of its own list only.
@@ -1284,10 +1314,11 @@ fn parse_numbering(xml: &str) -> Numbering {
 }
 
 /// Return the lists that the styles of `xml` give their paragraphs.
-fn parse_styles(xml: &str, numbering: &Numbering) -> Styles {
-    let Ok(doc) = Document::parse(xml) else {
-        return Styles::default();
-    };
+fn parse_styles(xml: &str, numbering: &Numbering) -> Option<Styles> {
+    let doc = Document::parse(xml).ok()?;
+    if doc.root_element().tag_name().name() != "styles" {
+        return None;
+    }
     // What the properties of `node` name themselves.
     let own_list = |node: Node<'_, '_>| {
         let list = child(node, "pPr").and_then(|ppr| child(ppr, "numPr"));
@@ -1329,7 +1360,11 @@ fn parse_styles(xml: &str, numbering: &Numbering) -> Styles {
     // Many styles can share one long name, so look each up once.
     let bases: Vec<Option<usize>> = styles
         .iter()
-        .map(|(_, _, base)| places.get((*base)?).copied())
+        .enumerate()
+        .map(|(place, (_, _, base))| {
+            let base = places.get((*base)?).copied();
+            base.filter(|base| *base != place)
+        })
         .collect();
     let mut lists: Vec<Option<StyleList>> = vec![None; styles.len()];
     for start in 0..styles.len() {
@@ -1343,7 +1378,7 @@ fn parse_styles(xml: &str, numbering: &Numbering) -> Styles {
                 break;
             }
             // Styles can name one another in a circle, which ends here.
-            lists[place] = Some(root);
+            lists[place] = Some(StyleList::UNKNOWN);
             chain.push(place);
             next = bases[place];
         }
@@ -1356,13 +1391,13 @@ fn parse_styles(xml: &str, numbering: &Numbering) -> Styles {
         }
     }
     let list_at = |place: usize| lists[place].unwrap_or_default();
-    Styles {
+    Some(Styles {
         named: places
             .iter()
             .map(|(id, place)| ((*id).to_owned(), list_at(*place)))
             .collect(),
         default: default.map_or(root, list_at),
-    }
+    })
 }
 
 /// Return the number of a list, `id`, in one form for `1`, ` 1 `, `+1` and
@@ -1493,6 +1528,7 @@ fn test_docx(props: [&str; 2], body_xml: &str, numbering: &str, styles: &str) ->
         let rels = r#"<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/>
+  <Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>"#;
         let _ = zip.start_file("word/_rels/document.xml.rels", opts);
         let _ = zip.write_all(rels.as_bytes());
@@ -2906,6 +2942,49 @@ mod tests {
                 "{open}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_list_starts_again_where_its_styles_cannot_be_read() -> anyhow::Result<()> {
+        let heading = style("Heading1", "", r#"<w:numId w:val="1"/>"#);
+        let circle = style("A", "B", "") + &style("B", "A", "");
+        let dir = tempdir()?;
+        let path = dir.path().join("styles.docx");
+        // The number of the item after a paragraph of the style `id`.
+        let number = |id: &str, styles: &str, change: &dyn Fn(&mut Vec<u8>)| {
+            let body = item(1, 1, "x") + &styled(id, "A") + &item(1, 1, "y");
+            let mut bytes = test_docx(["", ""], &body, &numbered(1, ""), styles);
+            change(&mut bytes);
+            fs::write(&path, bytes)?;
+            let text = extract_docx(&path, &CancelToken::new())?.markdown;
+            anyhow::Ok(text.lines().last().unwrap_or_default().to_owned())
+        };
+        let rename = |bytes: &mut Vec<u8>, name: &str| {
+            for place in 0..bytes.len() - name.len() {
+                if bytes[place..].starts_with(name.as_bytes()) {
+                    bytes[place] = b'W';
+                }
+            }
+        };
+        let rename_styles = |bytes: &mut Vec<u8>| rename(bytes, "word/styles.xml");
+        let long = format!("<!--{}-->", "a".repeat(5 << 20));
+        assert_eq!(number("Heading1", &heading, &|_| {})?, "1. y");
+        assert_eq!(number("Heading1", &(long + &heading), &|_| {})?, "1. y");
+        assert_eq!(number("Heading1", "<w:style>", &|_| {})?, "1. y");
+        assert_eq!(number("A", &circle, &|_| {})?, "1. y");
+        let level_only = r#"Heading1"/><w:numPr><w:ilvl w:val="0"/></w:numPr><w:keepNext w:val=""#;
+        assert_eq!(number(level_only, "<w:style>", &|_| {})?, "1. y");
+        // The file still says that it has styles.
+        assert_eq!(number("Heading1", &heading, &rename_styles)?, "1. y");
+        assert!(parse_styles("<html/>", &Numbering::default()).is_none());
+        // Here the paragraph is in no list, as far as the file goes.
+        assert_eq!(number("Heading1", "", &|_| {})?, "2. y");
+        let rename_both = |bytes: &mut Vec<u8>| {
+            rename_styles(bytes);
+            rename(bytes, "word/_rels/document.xml.rels");
+        };
+        assert_eq!(number("Heading1", &heading, &rename_both)?, "2. y");
         Ok(())
     }
 
