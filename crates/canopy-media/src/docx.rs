@@ -32,12 +32,12 @@ pub const DOCX_EXTENSIONS: &[&str] = &["docx"];
 /// Deepest list level that a preview indents; deeper items show at it.
 const LIST_LEVEL_LIMIT: usize = 6;
 
-/// Most bytes of indent in the lists of a preview, which do not count against
-/// [`MARKDOWN_OUTPUT_LIMIT`]. An item of one letter at the deepest level, below
-/// numbers of five digits, has 42 of them, and the XML of Word holds less than
-/// 40,000 such items in its 4 MiB. Only items with thousands of blank lines
-/// need more, for the text below each. What comes after shows without indent.
-const LIST_INDENT_LIMIT: usize = 4 * MARKDOWN_OUTPUT_LIMIT;
+/// Most nodes of Markdown that the reader shows: it gives up above its
+/// `ParseLimits::max_nodes`, and shows the source. A nested list has more of
+/// them than a flat one, so a document with lists that can have more than this
+/// gets [plain marks](Lists::plain_mark), with which it always had less. This
+/// bounds the indent of the lines in deep items, too.
+const NODE_LIMIT: usize = 100_000;
 
 /// Extracted DOCX preview as clean Markdown.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,7 +130,7 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
     let heading = title.as_deref().filter(|t| !t.is_empty());
     // A heading above this block would repeat it.
     let block = heading.and_then(|t| Some((title_block(body, t, &ctx)?, t)));
-    let render = |heading: Option<&str>| -> Result<_, PreviewError> {
+    let render = |heading: Option<&str>, plain: bool| -> Result<_, PreviewError> {
         let mut out = String::new();
         let mut truncated = false;
         if let Some(t) = heading {
@@ -142,13 +142,19 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
                 &format!("*{}*\n\n---\n\n", meta_parts.join(" · ")),
             );
         }
-        let shown = render_block_children(body, &ctx, block, &mut out, &mut truncated)?;
-        Ok((out, truncated, shown))
+        let shown = render_block_children(body, &ctx, block, plain, &mut out, &mut truncated)?;
+        Ok(shown.map(|shown| (out, truncated, shown)))
     };
-    let (mut out, mut truncated, shown) = render(heading.filter(|_| block.is_none()))?;
+    let draw = |heading: Option<&str>| -> Result<_, PreviewError> {
+        match render(heading, false)? {
+            Some(drawn) => Ok(drawn),
+            None => Ok(render(heading, true)?.unwrap_or_default()),
+        }
+    };
+    let (mut out, mut truncated, shown) = draw(heading.filter(|_| block.is_none()))?;
     if block.is_some() && !shown {
         // The preview ends before the title in the block.
-        (out, truncated, _) = render(heading)?;
+        (out, truncated, _) = draw(heading)?;
     }
 
     if truncated {
@@ -338,8 +344,10 @@ struct Lists {
     /// How many items of each list and level came since the last block that is
     /// in no list.
     run: HashMap<(usize, usize), usize>,
-    /// How many bytes of indent the items have so far.
-    indents: usize,
+    /// Whether the items get [plain marks](Self::plain_mark).
+    plain: bool,
+    /// The most nodes that the text so far can have.
+    nodes: usize,
     /// The Markdown list that the text right before the next item leaves open,
     /// by a line such as `1. a`: its last number and the character after that.
     typed: Option<(usize, char)>,
@@ -441,7 +449,7 @@ impl Lists {
         while self.open.last().is_some_and(|open| open.level >= level) {
             sibling = self.open.pop();
         }
-        let indent = self.indent();
+        let indent = " ".repeat(self.column());
         let (mut gap, mut marker, mut shown) = ("", "-".to_owned(), None);
         if let Some(number) = number.filter(|_| self.fence.is_some()) {
             marker = format!("{number}.");
@@ -463,6 +471,8 @@ impl Lists {
             shown = Some((number, delimiter));
         }
         self.typed = None;
+        // The most nodes of a list that starts here.
+        self.nodes += 2;
         let column = indent.len() + marker.len() + 1;
         self.open.push(OpenItem {
             level,
@@ -474,40 +484,45 @@ impl Lists {
 
     /// Return the column of the text in the last item, or 0 outside a list.
     fn column(&self) -> usize {
-        let open = self.open.last();
-        let open = open.filter(|_| self.indents < LIST_INDENT_LIMIT);
-        open.map_or(0, |open| open.column)
+        self.open.last().map_or(0, |open| open.column)
     }
 
-    /// Return the indent of a line in the last item.
-    fn indent(&mut self) -> String {
-        let column = self.column();
-        self.indents += column;
-        " ".repeat(column)
-    }
-
-    /// Return how many bytes the marks of an item of `list` at `level` take
-    /// from [`MARKDOWN_OUTPUT_LIMIT`]: two for each level, and a bullet, or a
-    /// number that counts from 1 after every other block. So neither the indent
-    /// below long numbers nor the numbers themselves take text away, and a long
-    /// list still ends before it has more items than the reader can show.
-    fn charge(&mut self, list: Option<ListRef>, level: usize, ordered: bool) -> usize {
-        let marker = match list {
+    /// Return the marks of an item of `list` at `level` without a place in the
+    /// lists around it: two blanks for each level, and a bullet, or a number
+    /// that counts from 1 after every other block. Every item takes as many
+    /// bytes from [`MARKDOWN_OUTPUT_LIMIT`], so neither the indent below long
+    /// numbers nor the numbers themselves take text away.
+    fn plain_mark(&mut self, list: Option<ListRef>, level: usize, ordered: bool) -> String {
+        let indent = "  ".repeat(level);
+        match list {
             Some(ListRef::At(place)) if ordered => {
                 let count = self.run.entry((place, level)).or_default();
                 *count += 1;
-                count.to_string().len() + 2
+                format!("{indent}{count}. ")
             }
-            _ => 2,
-        };
-        2 * level + marker
+            _ => format!("{indent}- "),
+        }
+    }
+
+    /// Count the nodes that a block with `text` can have: those of a paragraph
+    /// in an item, and at each mark or line the most that one can make.
+    fn count_nodes(&mut self, text: &str) {
+        let marks =
+            text.matches(|c: char| c == '\n' || c == ':' || "*_`~[]<$=%#^!@&|\\".contains(c));
+        self.nodes += 5 + 4 * (marks.count() + text.matches("www.").count());
+    }
+
+    /// Return whether a document with lists can have too many nodes for the
+    /// reader, unless its marks are plain.
+    fn is_too_long(&self) -> bool {
+        !self.plain && self.nodes > NODE_LIMIT && !self.counters.is_empty()
     }
 
     /// Return `out`, the marks before a paragraph in the last item, and the
     /// lines of the paragraph, `text`, so that they show as they are and stay
     /// in it. The number is how many bytes of `text` that is.
     fn lines(&mut self, mut out: String, text: &str) -> (String, usize) {
-        if self.fence.is_some() {
+        if self.plain || self.fence.is_some() {
             out.push_str(text);
             self.fence = text.lines().skip(1).fold(self.fence, fence_after);
             if self.fence.is_none() {
@@ -535,8 +550,7 @@ impl Lists {
             }
             // Only there does a line need an indent to stay in the item.
             if blank {
-                let indent = self.indent();
-                out.push_str(&indent);
+                out.push_str(&" ".repeat(self.column()));
                 blank = false;
             }
             // The reader ends an item at the text below a task mark alone, and
@@ -673,15 +687,20 @@ impl Lists {
 /// Walk block-level children of `container`, the `w:body`, and those of each
 /// `w:sdtContent` in it. The walk keeps the open containers in a list, as a
 /// document can nest them deeper than the stack reaches. Return whether `out`
-/// shows the title that `block`, a paragraph or a table cell, holds.
+/// shows the title that `block`, a paragraph or a table cell, holds, or none if
+/// the lists need `plain` marks.
 fn render_block_children(
     container: Node<'_, '_>,
     ctx: &RenderCtx<'_>,
     block: Option<(Node<'_, '_>, &str)>,
+    plain: bool,
     out: &mut String,
     truncated: &mut bool,
-) -> Result<bool, PreviewError> {
-    let mut lists = Lists::default();
+) -> Result<Option<bool>, PreviewError> {
+    let mut lists = Lists {
+        plain,
+        ..Lists::default()
+    };
     let mut shown = false;
     // Each open container, and whether its last block was a list item.
     let mut open = vec![(container.children(), false)];
@@ -695,7 +714,7 @@ fn render_block_children(
         if ctx.cancel.is_cancelled() {
             return Err(PreviewError::Cancelled);
         }
-        if *truncated {
+        if *truncated || lists.is_too_long() {
             break;
         }
         match child.tag_name().name() {
@@ -734,6 +753,7 @@ fn render_block_children(
                 let table = render_table(child, ctx);
                 if !table.is_empty() {
                     lists.end(None);
+                    lists.count_nodes(&table);
                     if !out.is_empty() && !out.ends_with("\n\n") {
                         *truncated |= !push_within(out, "\n", limit);
                     }
@@ -760,7 +780,7 @@ fn render_block_children(
             _ => {}
         }
     }
-    Ok(shown)
+    Ok((!lists.is_too_long()).then_some(shown))
 }
 
 /// The content of a `w:sdt`.
@@ -801,6 +821,10 @@ fn render_paragraph(
     // A heading, a quote, or a paragraph that only its style puts in a list
     // counts too, although it shows as no item.
     let number = lists.count(list, level, ctx.numbering);
+    lists.count_nodes(trimmed);
+    if lists.is_too_long() {
+        return None;
+    }
 
     // Check heading / quote styles first.
     if let Some(style_name) = style.as_deref() {
@@ -825,33 +849,20 @@ fn render_paragraph(
         }
     }
 
-    if own_list.is_some() && !unlisted {
-        let marks = lists.next_item(level, number);
-        let charge = lists.charge(list, level, number.is_some());
-        let (text, taken) = lists.lines(marks, trimmed);
-        return Some(RenderedParagraph {
-            charge: charge + taken,
-            text,
-            is_list: true,
-        });
+    // Plain marks tell a paragraph taken out of a list by a bullet.
+    if own_list.is_some() && (!unlisted || lists.plain) {
+        return Some(render_item(lists, list, level, number, trimmed));
     }
 
     if !unlisted && style.as_deref().is_some_and(|s| s.contains("listbullet")) {
-        let marks = lists.next_item(0, None);
-        let charge = lists.charge(None, 0, false);
-        let (text, taken) = lists.lines(marks, trimmed);
-        return Some(RenderedParagraph {
-            charge: charge + taken,
-            text,
-            is_list: true,
-        });
+        return Some(render_item(lists, None, 0, None, trimmed));
     }
 
     // A paragraph taken out of a list goes on with the text of the item before
     // it, if there is one, and so leaves the nesting of the later items alone.
     if unlisted {
         lists.typed = None;
-        let indent = lists.indent();
+        let indent = " ".repeat(lists.column());
         let (text, charge) = lists.lines(indent, trimmed);
         return Some(RenderedParagraph {
             charge,
@@ -862,7 +873,7 @@ fn render_paragraph(
 
     // The numbers beside a list of the file show as the text spells them out.
     let before = lists.open.first().map_or(lists.typed, |item| item.number);
-    let keep = !lists.counters.is_empty();
+    let keep = !lists.plain && !lists.counters.is_empty();
     lists.end(list);
     lists.typed = before;
     let text = lists.typed_lines(trimmed, keep);
@@ -871,6 +882,29 @@ fn render_paragraph(
         text,
         is_list: false,
     })
+}
+
+/// Draw `text` as an item of `list` at `level`, with `number` if it has one.
+fn render_item(
+    lists: &mut Lists,
+    list: Option<ListRef>,
+    level: usize,
+    number: Option<usize>,
+    text: &str,
+) -> RenderedParagraph {
+    let plain = lists.plain_mark(list, level, number.is_some());
+    let charge = plain.len();
+    let marks = if lists.plain {
+        plain
+    } else {
+        lists.next_item(level, number)
+    };
+    let (text, taken) = lists.lines(marks, text);
+    RenderedParagraph {
+        charge: charge + taken,
+        text,
+        is_list: true,
+    }
 }
 
 /// Return the number that `line` starts with and the character after it, if the
@@ -2147,8 +2181,8 @@ mod tests {
             let block = title_block(body, "Report", &ctx).map(|block| (block, "Report"));
             assert!(block.is_some());
             let (mut out, mut truncated) = (String::new(), false);
-            let shown = render_block_children(body, &ctx, block, &mut out, &mut truncated)?;
-            assert_eq!((shown, truncated), (reached, true));
+            let shown = render_block_children(body, &ctx, block, false, &mut out, &mut truncated)?;
+            assert_eq!((shown, truncated), (Some(reached), true));
         }
         Ok(())
     }
@@ -2931,13 +2965,13 @@ mod tests {
 
     #[test]
     fn the_indent_of_items_has_a_limit() -> anyhow::Result<()> {
-        // It costs no text, and what comes after the limit has none.
+        // It costs no text: above the limit, every line starts at the left.
         let levels: String = (0..7).map(|level| item(2, level, "a")).collect();
         let blank_lines = "x</w:t><w:br/><w:br/><w:t>".repeat(150_000);
         let text = preview(&(levels + &item(2, 6, &blank_lines) + &item(2, 0, "last")))?;
         assert_eq!(text.matches('x').count(), 150_000);
         assert!(text.ends_with("last"));
-        assert!(text.len() < LIST_INDENT_LIMIT + MARKDOWN_OUTPUT_LIMIT);
+        assert!(text.len() < MARKDOWN_OUTPUT_LIMIT);
         Ok(())
     }
 
@@ -2947,6 +2981,14 @@ mod tests {
         // has three.
         let text = preview(&item(2, 1, "part 12345").repeat(35_000))?;
         assert!((26_000..27_000).contains(&text.matches("part").count()));
+        // Each nested list has nodes of its own.
+        let pair = item(2, 0, "part") + &item(2, 1, "part");
+        let text = preview(&(pair.repeat(14_000) + &item(0, 0, "text")))?;
+        assert!(text.starts_with("1. part\n  1. part\n2. part\n  2. part\n"));
+        assert!(text.ends_with("\n- text"));
+        assert_eq!(text.matches("part").count(), 28_000);
+        let text = preview(&pair.repeat(6_000))?;
+        assert!(text.starts_with("1. part\n   1. part\n2. part\n   1. part\n"));
         // The numbers start again below the paragraph, but not in Word.
         let list = item(2, 0, "part 12345").repeat(10);
         let text = preview(&(list + &styled("Normal", "text")).repeat(2_900))?;
