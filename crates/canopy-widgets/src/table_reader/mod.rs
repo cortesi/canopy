@@ -473,9 +473,15 @@ impl TableReader {
             let target = laid.flow.row_at(u32::try_from(line).unwrap_or(u32::MAX));
             let target = target.unwrap_or(0);
             // A row taller than a page keeps the selection while the pages
-            // scroll through it. Once its end shows, a page leaves it.
-            if pages > 0 && laid.row_end(row) <= view.scroll.y + view.content.h {
+            // scroll through it. Once its end shows, or its start for a page
+            // up, a page leaves it.
+            let (start, end) = (laid.row(Some(row)), laid.row_end(row));
+            let top = view.scroll.y + laid.pinned();
+            let tall = end - start > laid.body_rows(view.content.h);
+            if pages > 0 && end <= view.scroll.y + view.content.h {
                 target.max(row + 1)
+            } else if pages < 0 && tall && start < top && end > top {
+                row
             } else {
                 target
             }

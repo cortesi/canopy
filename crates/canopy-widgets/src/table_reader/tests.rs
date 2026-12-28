@@ -485,6 +485,29 @@ fn pages_of_the_selection_read_through_a_row_taller_than_the_view() {
 }
 
 #[test]
+fn pages_up_read_back_through_a_row_taller_than_the_view() {
+    let mut h = harness(tall(30), 20, 8);
+    h.render().unwrap();
+    with(&mut h, |reader, ctx| {
+        reader.interact(ctx);
+        reader.navigate(ctx, NavIntent::Last);
+    });
+    h.render().unwrap();
+    let mut screens = h.screen();
+    for _ in 0..12 {
+        with(&mut h, |reader, ctx| {
+            reader.navigate(ctx, NavIntent::PageUp)
+        });
+        h.render().unwrap();
+        screens.push_str(&h.screen());
+    }
+    assert_eq!(with(&mut h, |reader, _| reader.cursor()), Some((0, 0)));
+    for line in 0..30 {
+        assert!(screens.contains(&format!("line {line:02}")), "line {line}");
+    }
+}
+
+#[test]
 fn interact_selects_the_row_that_fills_the_view() {
     let mut h = harness(tall(30), 20, 8);
     h.render().unwrap();
