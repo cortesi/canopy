@@ -12,8 +12,8 @@ use roxmltree::{Document, Node};
 use crate::{
     CancelToken, PreviewError,
     archive::{
-        DOCUMENT_ARCHIVE_LIMIT, TOTAL_READ_LIMIT, TRUNCATION_NOTICE, format_markdown_table,
-        open_zip, push_bounded, read_entry_text,
+        DOCUMENT_ARCHIVE_LIMIT, MARKDOWN_OUTPUT_LIMIT, TOTAL_READ_LIMIT, TRUNCATION_NOTICE,
+        format_markdown_table, open_zip, push_bounded, read_entry_text,
     },
 };
 
@@ -338,6 +338,9 @@ fn heading_level(style_lower: &str) -> Option<usize> {
 fn render_inline_children(parent: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
     let mut out = String::new();
     for child in parent.children().filter(Node::is_element) {
+        if out.len() > MARKDOWN_OUTPUT_LIMIT {
+            break;
+        }
         match child.tag_name().name() {
             "r" => out.push_str(&render_run(child)),
             "hyperlink" => {
@@ -346,7 +349,11 @@ fn render_inline_children(parent: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
                 if !trimmed.is_empty() {
                     let target = attr(child, "id").and_then(|id| ctx.rels.get(id));
                     match target {
-                        Some(url) if !url.is_empty() => {
+                        // Many links can name one long target.
+                        Some(url)
+                            if !url.is_empty()
+                                && text.len() + url.len() <= MARKDOWN_OUTPUT_LIMIT =>
+                        {
                             out.push('[');
                             out.push_str(trimmed);
                             out.push_str("](");
@@ -477,6 +484,7 @@ fn drawing_alt(node: Node<'_, '_>) -> Option<String> {
 
 fn render_table(tbl: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
     let mut rows = Vec::new();
+    let mut bytes = 0;
     for tr in tbl
         .children()
         .filter(|n| n.is_element() && n.tag_name().name() == "tr")
@@ -491,9 +499,13 @@ fn render_table(tbl: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
                 .children()
                 .filter(|n| n.is_element() && n.tag_name().name() == "p")
             {
+                if bytes > MARKDOWN_OUTPUT_LIMIT {
+                    break;
+                }
                 let text = render_inline_children(p, ctx);
                 let trimmed = text.trim();
                 if !trimmed.is_empty() {
+                    bytes += trimmed.len();
                     parts.push(trimmed.to_owned());
                 }
             }
@@ -759,6 +771,29 @@ mod tests {
         ));
         assert_eq!(numbering.get(&("99".to_owned(), 6)), Some(&true));
         assert_eq!(numbering.len(), 700);
+    }
+
+    #[test]
+    fn links_to_one_long_target_stop_at_the_output_limit() -> anyhow::Result<()> {
+        let rels = HashMap::from([("a".to_owned(), "u".repeat(64 * 1024))]);
+        let ctx = RenderCtx {
+            rels: &rels,
+            numbering: &HashMap::new(),
+            cancel: &CancelToken::new(),
+        };
+        let link = r#"<hyperlink id="a"><r><t>x</t></r></hyperlink>"#;
+        let paragraph = format!("<p>{}</p>", link.repeat(100));
+        let cells = format!("<tc><p>{link}</p></tc>").repeat(100);
+        let table = format!("<tbl><tr>{cells}</tr></tbl>");
+        for text in [
+            render_inline_children(Document::parse(&paragraph)?.root_element(), &ctx),
+            render_table(Document::parse(&table)?.root_element(), &ctx),
+        ] {
+            assert!(text.len() > MARKDOWN_OUTPUT_LIMIT, "{}", text.len());
+            let bound = MARKDOWN_OUTPUT_LIMIT + 2 * rels["a"].len();
+            assert!(text.len() <= bound, "{}", text.len());
+        }
+        Ok(())
     }
 
     #[test]
