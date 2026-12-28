@@ -479,10 +479,10 @@ impl Lists {
     }
 
     /// Return how many bytes the marks of an item of `list` at `level` take
-    /// from [`MARKDOWN_OUTPUT_LIMIT`]: two for each level, and a bullet, or a number
-    /// that counts from 1 after every other block. So neither the indent below
-    /// long numbers nor the numbers themselves take text away, and a long list
-    /// still ends before it has more items than the reader can show.
+    /// from [`MARKDOWN_OUTPUT_LIMIT`]: two for each level, and a bullet, or a
+    /// number that counts from 1 after every other block. So neither the indent
+    /// below long numbers nor the numbers themselves take text away, and a long
+    /// list still ends before it has more items than the reader can show.
     fn charge(&mut self, list: Option<ListRef>, level: usize, ordered: bool) -> usize {
         let marker = match list {
             Some(ListRef::At(place)) if ordered => {
@@ -767,6 +767,15 @@ fn typed_number(line: &str) -> Option<(usize, char)> {
     ends.then_some((line[..digits].parse().ok()?, delimiter))
 }
 
+/// Return the column after the blanks that `text`, at `column`, starts with.
+fn column_after(text: &str, column: usize) -> usize {
+    let blanks = text.chars().take_while(|c| matches!(c, ' ' | '\t'));
+    blanks.fold(column, |column, c| match c {
+        '\t' => (column / 4 + 1) * 4,
+        _ => column + 1,
+    })
+}
+
 /// Return `text`, the lines of a paragraph, and the ordered list that the
 /// reader still has open after it, by its last number and the character after
 /// that. Before the paragraph it has `list` open. The reader counts on from the
@@ -789,12 +798,16 @@ fn typed_lists(
             out.push('\n');
         }
         let rest = line.trim_start_matches([' ', '\t']);
-        let blanks = &line[..line.len() - rest.len()];
-        let indent = blanks.chars().fold(0, |column, c| match c {
-            '\t' => (column / 4 + 1) * 4,
-            _ => column + 1,
-        });
-        out.push_str(blanks);
+        let indent = column_after(line, 0);
+        out.push_str(&line[..line.len() - rest.len()]);
+        // The column of the text after a marker of `len` bytes.
+        let text_after = |len: usize| {
+            let after = indent + len;
+            let text = column_after(&rest[len..], after);
+            // More blanks are a part of the text.
+            let near = rest.trim_end().len() > len && (1..=4).contains(&(text - after));
+            if near { text } else { after + 1 }
+        };
         let mut chars = rest.chars();
         let first = chars.next();
         let is_item = chars.next().is_none_or(|c| matches!(c, ' ' | '\t'));
@@ -805,6 +818,12 @@ fn typed_lists(
         match (first, typed) {
             (None, _) => in_text = false,
             _ if indent >= column => in_text |= nested,
+            // A code block, or more of the text.
+            _ if indent >= 4 => {
+                if !in_text {
+                    (list, nested, column) = (None, false, 4);
+                }
+            }
             (_, Some((number, delimiter))) => {
                 let joined = list.filter(|(_, open)| *open == delimiter);
                 let shown = joined.map_or(number, |(last, _)| last + 1);
@@ -820,10 +839,10 @@ fn typed_lists(
                     continue;
                 }
                 list = Some((shown, delimiter));
-                (nested, column, in_text) = (true, digits + 2, true);
+                (nested, column, in_text) = (true, text_after(digits + 1), true);
             }
             (Some('-' | '*' | '+'), _) if is_item => {
-                (list, nested, column, in_text) = (None, true, 2, true);
+                (list, nested, column, in_text) = (None, true, text_after(1), true);
             }
             (Some('>'), _) => (list, nested, column, in_text) = (None, true, 4, true),
             (Some('-' | '*' | '#' | '`' | '~' | '<' | '_'), _) if block_marker(rest).is_some() => {
@@ -2943,6 +2962,24 @@ mod tests {
             (
                 [typed("a||\t3. b|10. c"), x(), x()],
                 "a\n\n\t3. b\n10. c\n\n1) x\n2) x",
+            ),
+            // A line is in an item from the column of its text on.
+            (
+                [typed("1.  a|   1) b"), x(), x()],
+                "1.  a\n   1) b\n\n1. x\n2. x",
+            ),
+            (
+                [typed("1.\ta|   1) b"), x(), x()],
+                "1.\ta\n   1) b\n\n1. x\n2. x",
+            ),
+            (
+                [typed("-  a|  1. b"), x(), x()],
+                "-  a\n  1. b\n\n1) x\n2) x",
+            ),
+            // The last line is code.
+            (
+                [x(), typed("100000) a||     5) b"), x()],
+                "1. x\n\n100000) a\n\n     5) b\n\n2. x",
             ),
             // And these are one with the numbers that they have.
             ([x(), typed("2. b"), typed("3. c")], "1. x\n\n2. b\n\n3. c"),
