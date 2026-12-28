@@ -1,9 +1,9 @@
 //! Pure-Rust DOCX (Office Open XML `WordprocessingML`) preview extractor.
 //!
 //! Reads `docProps/core.xml`, `word/_rels/document.xml.rels`,
-//! `word/numbering.xml`, and `word/document.xml` within strict ZIP bounds and
-//! converts headings, formatted runs, lists, blockquotes, hyperlinks, and Word
-//! tables into clean Markdown for `canopy-markdown`.
+//! `word/numbering.xml`, `word/document.xml`, and `word/styles.xml` within
+//! strict ZIP bounds and converts headings, formatted runs, lists, blockquotes,
+//! hyperlinks, and Word tables into clean Markdown for `canopy-markdown`.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -29,6 +29,11 @@ pub const DOCX_EXTENSIONS: &[&str] = &["docx"];
 
 /// Deepest list level that a preview indents; deeper items show at it.
 const LIST_LEVEL_LIMIT: usize = 6;
+
+/// Most styles, each based on the next one, that a style takes its list from.
+/// Word itself stops well below this, and styles can name one another in a
+/// circle.
+const STYLE_CHAIN_LIMIT: usize = 32;
 
 /// Extracted DOCX preview as clean Markdown.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,7 +77,7 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
     let rels = read_entry_text(&mut archive, "word/_rels/document.xml.rels", &mut budget)?
         .map_or_else(HashMap::new, |xml| parse_hyperlinks(&xml));
 
-    let numbering = read_entry_text(&mut archive, "word/numbering.xml", &mut budget)?
+    let mut numbering = read_entry_text(&mut archive, "word/numbering.xml", &mut budget)?
         .map_or_else(Numbering::default, |xml| parse_numbering(&xml));
 
     let Some(doc_xml) = read_entry_text(&mut archive, "word/document.xml", &mut budget)? else {
@@ -80,6 +85,13 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
             "DOCX archive is missing word/document.xml".into(),
         ));
     };
+
+    // The styles come last, so that they take nothing from the text.
+    if !numbering.lists.is_empty()
+        && let Some(xml) = read_entry_text(&mut archive, "word/styles.xml", &mut budget)?
+    {
+        numbering.styles = parse_styles(&xml, &numbering);
+    }
 
     if cancel.is_cancelled() {
         return Err(PreviewError::Cancelled);
@@ -177,9 +189,20 @@ struct Numbering {
     definitions: Vec<Levels>,
     /// Each list, by its number.
     lists: HashMap<String, List>,
-    /// The list and the level of the paragraphs of each style that a
-    /// definition names, by its name in lower case.
-    styles: HashMap<String, (String, usize)>,
+    /// The level of a definition whose items have a style, by the place of the
+    /// definition and the style.
+    links: HashMap<(usize, String), usize>,
+    /// The list and the level that each style gives its paragraphs. The style
+    /// of the paragraphs that name none is `""` here.
+    styles: HashMap<String, StyleList>,
+}
+
+/// The list and the level that a style names, or that the ones it is based on
+/// do.
+#[derive(Clone, Default)]
+struct StyleList {
+    num_id: Option<String>,
+    level: Option<usize>,
 }
 
 impl Numbering {
@@ -253,11 +276,11 @@ struct OpenItem {
 impl Lists {
     /// Count an item of the list `num_id` at `level`, and return its number,
     /// or none for a bullet.
-    fn count(&mut self, num_id: String, level: usize, numbering: &Numbering) -> Option<usize> {
-        let (definition, levels) = numbering.list(&num_id)?;
+    fn count(&mut self, num_id: &str, level: usize, numbering: &Numbering) -> Option<usize> {
+        let (definition, levels) = numbering.list(num_id)?;
         let format = levels[level];
         let counters = self.counters.entry(definition).or_default();
-        let restarts = format.own_start && self.started.insert((num_id, level));
+        let restarts = format.own_start && self.started.insert((num_id.to_owned(), level));
         let last = counters[level].filter(|_| !restarts);
         let number = last.map_or(usize::from(format.start), |last| last + 1);
         counters[level] = Some(number);
@@ -269,20 +292,22 @@ impl Lists {
         format.ordered.then_some(number)
     }
 
-    /// Count the paragraph with the properties `ppr` if it, or else its style,
-    /// names a list, and return its number.
-    fn count_paragraph(&mut self, ppr: Node<'_, '_>, numbering: &Numbering) -> Option<usize> {
-        let (num_id, level) = list_of(ppr).or_else(|| {
-            let style = child(ppr, "pStyle").and_then(|n| attr(n, "val"))?;
-            numbering.styles.get(&style.to_ascii_lowercase()).cloned()
-        })?;
+    /// Count a paragraph with the properties `ppr` if it is in a list, and
+    /// return its number.
+    fn count_paragraph(
+        &mut self,
+        ppr: Option<Node<'_, '_>>,
+        numbering: &Numbering,
+    ) -> Option<usize> {
+        let (num_id, level) = list_of(ppr, numbering);
         self.count(num_id, level, numbering)
     }
 
     /// Count a paragraph that the preview does not draw, unless a tracked
     /// change takes it away.
-    fn count_undrawn(&mut self, ppr: Node<'_, '_>, numbering: &Numbering) {
-        let removed = child(ppr, "rPr")
+    fn count_undrawn(&mut self, ppr: Option<Node<'_, '_>>, numbering: &Numbering) {
+        let removed = ppr
+            .and_then(|ppr| child(ppr, "rPr"))
             .is_some_and(|rpr| child(rpr, "del").or(child(rpr, "moveFrom")).is_some());
         if !removed {
             self.count_paragraph(ppr, numbering);
@@ -293,10 +318,10 @@ impl Lists {
     fn count_cells(&mut self, tbl: Node<'_, '_>, numbering: &Numbering) {
         let mut nodes = vec![tbl];
         while let Some(node) = nodes.pop() {
-            if node.tag_name().name() != "p" {
+            if node.tag_name().name() == "p" {
+                self.count_undrawn(child(node, "pPr"), numbering);
+            } else {
                 nodes.extend(node.children().rev());
-            } else if let Some(ppr) = child(node, "pPr") {
-                self.count_undrawn(ppr, numbering);
             }
         }
     }
@@ -453,32 +478,26 @@ fn render_paragraph(
     ctx: &RenderCtx<'_>,
     lists: &mut Lists,
 ) -> Option<RenderedParagraph> {
-    let ppr = p
-        .children()
-        .find(|n| n.is_element() && n.tag_name().name() == "pPr");
+    let ppr = child(p, "pPr");
     let style = ppr
-        .and_then(|pr| {
-            pr.children()
-                .find(|n| n.is_element() && n.tag_name().name() == "pStyle")
-        })
-        .and_then(|s| attr(s, "val"))
+        .and_then(|ppr| value(ppr, "pStyle"))
         .map(str::to_ascii_lowercase);
 
-    let list_info = ppr.and_then(list_of);
+    // Only a paragraph with numbering of its own shows as an item.
+    let own_list = ppr.and_then(|ppr| child(ppr, "numPr"));
+    let (num_id, level) = list_of(ppr, ctx.numbering);
     // The number 0 takes a paragraph out of the list that its style names.
-    let unlisted = list_info.as_ref().is_some_and(|(num_id, _)| num_id == "0");
+    let unlisted = own_list.is_some() && num_id == "0";
 
     let inline = render_inline_children(p, ctx, false);
     let trimmed = inline.text.trim();
     if trimmed.is_empty() {
-        if let Some(ppr) = ppr {
-            lists.count_undrawn(ppr, ctx.numbering);
-        }
+        lists.count_undrawn(ppr, ctx.numbering);
         return None;
     }
     // A heading, a quote, or a paragraph that only its style puts in a list
     // counts too, although it shows as no item.
-    let number = ppr.and_then(|ppr| lists.count_paragraph(ppr, ctx.numbering));
+    let number = lists.count(num_id, level, ctx.numbering);
 
     // Check heading / quote styles first.
     if let Some(style_name) = style.as_deref() {
@@ -507,7 +526,7 @@ fn render_paragraph(
         }
     }
 
-    if let Some((_, level)) = list_info.filter(|_| !unlisted) {
+    if own_list.is_some() && !unlisted {
         return Some(RenderedParagraph {
             text: lists.next_item(level, number) + &lists.indent(trimmed),
             is_list: true,
@@ -537,17 +556,24 @@ fn render_paragraph(
     })
 }
 
-/// Return the list that a paragraph with the properties `ppr` names, `"0"` for
-/// none, and its level in it.
-fn list_of(ppr: Node<'_, '_>) -> Option<(String, usize)> {
-    let num_pr = child(ppr, "numPr")?;
-    let level = child(num_pr, "ilvl")
-        .and_then(|n| attr(n, "val"))
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(0)
-        .min(LIST_LEVEL_LIMIT);
-    let num_id = child(num_pr, "numId").and_then(|n| attr(n, "val"));
-    Some((num_id.unwrap_or_default().to_owned(), level))
+/// Return the list of a paragraph with the properties `ppr`, and its level in
+/// it: those that it names, or else those of its style. The list is `"0"` or
+/// `""` for none.
+fn list_of<'a>(ppr: Option<Node<'a, '_>>, numbering: &'a Numbering) -> (&'a str, usize) {
+    let own = ppr.and_then(|ppr| child(ppr, "numPr"));
+    let style = ppr.and_then(|ppr| value(ppr, "pStyle")).unwrap_or_default();
+    let style = numbering.styles.get(style);
+    let num_id = own
+        .and_then(|own| value(own, "numId"))
+        .or_else(|| style?.num_id.as_deref());
+    let level = own.and_then(item_level).or_else(|| style?.level);
+    (num_id.unwrap_or_default(), level.unwrap_or(0))
+}
+
+/// Return the level that the `w:numPr` `node` names.
+fn item_level(node: Node<'_, '_>) -> Option<usize> {
+    let level: usize = number(node, "ilvl")?;
+    Some(level.min(LIST_LEVEL_LIMIT))
 }
 
 fn heading_level(style_lower: &str) -> Option<usize> {
@@ -898,6 +924,11 @@ fn child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'inp
         .find(|n| n.is_element() && n.tag_name().name() == name)
 }
 
+/// Return the value of the child element of `node` with the name `name`.
+fn value<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
+    attr(child(node, name)?, "val")
+}
+
 fn attr<'a>(node: Node<'a, '_>, local_name: &str) -> Option<&'a str> {
     node.attributes()
         .find(|a| a.name() == local_name)
@@ -961,7 +992,7 @@ fn parse_numbering(xml: &str) -> Numbering {
         let Some(abs_id) = attr(abs, "abstractNumId") else {
             continue;
         };
-        let mut styles = Vec::new();
+        let definition = result.definitions.len();
         let mut levels = Levels::default();
         for lvl in abs
             .children()
@@ -971,11 +1002,11 @@ fn parse_numbering(xml: &str) -> Numbering {
                 continue;
             };
             levels[ilvl] = parse_level(lvl);
-            if let Some(style) = child(lvl, "pStyle").and_then(|n| attr(n, "val")) {
-                styles.push((style.to_ascii_lowercase(), ilvl));
+            if let Some(style) = value(lvl, "pStyle") {
+                result.links.insert((definition, style.to_owned()), ilvl);
             }
         }
-        definitions.insert(abs_id, (result.definitions.len(), styles));
+        definitions.insert(abs_id, definition);
         result.definitions.push(levels);
     }
 
@@ -983,17 +1014,13 @@ fn parse_numbering(xml: &str) -> Numbering {
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "num")
     {
-        let abs_id = child(num, "abstractNumId").and_then(|n| attr(n, "val"));
+        let abs_id = value(num, "abstractNumId");
         let Some(num_id) = attr(num, "numId") else {
             continue;
         };
-        let Some((definition, styles)) = abs_id.and_then(|id| definitions.get_mut(id)) else {
+        let Some(&definition) = abs_id.and_then(|id| definitions.get(id)) else {
             continue;
         };
-        // Any list of the definition counts for a style of it.
-        for (style, ilvl) in styles.drain(..) {
-            result.styles.insert(style, (num_id.to_owned(), ilvl));
-        }
         let mut own = None;
         for change in num
             .children()
@@ -1002,16 +1029,59 @@ fn parse_numbering(xml: &str) -> Numbering {
             if let Some(ilvl) = level_index(change)
                 && let Some(start) = number(change, "startOverride")
             {
-                let levels = own.get_or_insert_with(|| Box::new(result.definitions[*definition]));
+                let levels = own.get_or_insert_with(|| Box::new(result.definitions[definition]));
                 levels[ilvl].start = start;
                 levels[ilvl].own_start = true;
             }
         }
-        let list = List {
-            definition: *definition,
-            own,
-        };
+        let list = List { definition, own };
         result.lists.insert(num_id.to_owned(), list);
+    }
+    result
+}
+
+/// Return the list and the level that each style of `xml` gives its paragraphs.
+fn parse_styles(xml: &str, numbering: &Numbering) -> HashMap<String, StyleList> {
+    let mut result = HashMap::new();
+    let Ok(doc) = Document::parse(xml) else {
+        return result;
+    };
+    // What each style names itself, and the style that it is based on.
+    let mut styles = HashMap::new();
+    for style in doc.descendants().filter(|n| {
+        n.is_element()
+            && n.tag_name().name() == "style"
+            && attr(*n, "type").is_none_or(|kind| kind == "paragraph")
+    }) {
+        let id = attr(style, "styleId").unwrap_or_default();
+        let list = child(style, "pPr").and_then(|ppr| child(ppr, "numPr"));
+        let num_id = list.and_then(|list| value(list, "numId"));
+        // The definition of the list can say which level the style is for.
+        let link = || {
+            let (definition, _) = numbering.list(num_id?)?;
+            let link = (definition, id.to_owned());
+            numbering.links.get(&link).copied()
+        };
+        let level = list.and_then(item_level).or_else(link);
+        styles.insert(id, (num_id, level, value(style, "basedOn")));
+        if attr(style, "default").is_some_and(|on| on == "1" || on == "true") {
+            styles.insert("", (None, None, Some(id)));
+        }
+    }
+    for &id in styles.keys() {
+        let mut list = StyleList::default();
+        let mut next = Some(id);
+        for _ in 0..STYLE_CHAIN_LIMIT {
+            let Some(&(num_id, level, base)) = next.and_then(|id| styles.get(id)) else {
+                break;
+            };
+            list.num_id = list.num_id.or_else(|| num_id.map(str::to_owned));
+            list.level = list.level.or(level);
+            next = base;
+        }
+        if list.num_id.is_some() || list.level.is_some() {
+            result.insert(id.to_owned(), list);
+        }
     }
     result
 }
@@ -1025,8 +1095,7 @@ fn level_index(node: Node<'_, '_>) -> Option<usize> {
 /// Return the level that the `w:lvl` `node` describes.
 fn parse_level(node: Node<'_, '_>) -> Level {
     Level {
-        ordered: child(node, "numFmt")
-            .and_then(|n| attr(n, "val"))
+        ordered: value(node, "numFmt")
             .is_some_and(|fmt| !fmt.eq_ignore_ascii_case("bullet") && fmt != "none"),
         start: number(node, "start").unwrap_or(Level::default().start),
         restart: number(node, "lvlRestart").unwrap_or(Level::default().restart),
@@ -1036,52 +1105,14 @@ fn parse_level(node: Node<'_, '_>) -> Level {
 
 /// Return the value of the child `name` of `node`, if it is a number.
 fn number<T: FromStr>(node: Node<'_, '_>, name: &str) -> Option<T> {
-    attr(child(node, name)?, "val")?.parse().ok()
+    value(node, name)?.parse().ok()
 }
 
 /// Build a valid minimal DOCX file in memory for tests.
 #[cfg(any(test, feature = "testing"))]
 #[must_use]
 pub fn synthetic_test_docx(title: &str, author: &str, body_xml: &str) -> Vec<u8> {
-    use std::io::{Cursor, Write as _};
-
-    use zip::{ZipWriter, write::SimpleFileOptions};
-
-    let mut cursor = Cursor::new(Vec::new());
-    {
-        let mut zip = ZipWriter::new(&mut cursor);
-        let opts = SimpleFileOptions::default();
-
-        let core = format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
-  xmlns:dc="http://purl.org/dc/elements/1.1/">
-  <dc:title>{title}</dc:title>
-  <dc:creator>{author}</dc:creator>
-</cp:coreProperties>"#
-        );
-        let _ = zip.start_file("docProps/core.xml", opts);
-        let _ = zip.write_all(core.as_bytes());
-
-        let doc = format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <w:body>{body_xml}</w:body>
-</w:document>"#
-        );
-        let _ = zip.start_file("word/document.xml", opts);
-        let _ = zip.write_all(doc.as_bytes());
-
-        let rels = r#"<?xml version="1.0" encoding="UTF-8"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/>
-</Relationships>"#;
-        let _ = zip.start_file("word/_rels/document.xml.rels", opts);
-        let _ = zip.write_all(rels.as_bytes());
-
-        let numbering = r#"<?xml version="1.0" encoding="UTF-8"?>
-<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+    let numbering = r#"
   <w:abstractNum w:abstractNumId="1">
     <w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/></w:lvl>
     <w:lvl w:ilvl="1"><w:numFmt w:val="bullet"/></w:lvl>
@@ -1118,9 +1149,71 @@ pub fn synthetic_test_docx(title: &str, author: &str, body_xml: &str) -> Vec<u8>
   </w:num>
   <w:num w:numId="7"><w:abstractNumId w:val="5"/></w:num>
   <w:num w:numId="8"><w:abstractNumId w:val="6"/></w:num>
-</w:numbering>"#;
+"#;
+    let styles = r#"
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/>
+    <w:pPr><w:numPr><w:numId w:val="8"/></w:numPr></w:pPr>
+  </w:style>
+"#;
+    test_docx([title, author], body_xml, numbering, styles)
+}
+
+/// Build a DOCX file with the title and author of `props`, and with the lists
+/// and styles that `numbering` and `styles` define.
+#[cfg(any(test, feature = "testing"))]
+fn test_docx(props: [&str; 2], body_xml: &str, numbering: &str, styles: &str) -> Vec<u8> {
+    use std::io::{Cursor, Write as _};
+
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default();
+        let [title, author] = props;
+
+        let core = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
+  xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <dc:title>{title}</dc:title>
+  <dc:creator>{author}</dc:creator>
+</cp:coreProperties>"#
+        );
+        let _ = zip.start_file("docProps/core.xml", opts);
+        let _ = zip.write_all(core.as_bytes());
+
+        let doc = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>{body_xml}</w:body>
+</w:document>"#
+        );
+        let _ = zip.start_file("word/document.xml", opts);
+        let _ = zip.write_all(doc.as_bytes());
+
+        let rels = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/>
+</Relationships>"#;
+        let _ = zip.start_file("word/_rels/document.xml.rels", opts);
+        let _ = zip.write_all(rels.as_bytes());
+
+        let numbering = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{numbering}</w:numbering>"#
+        );
         let _ = zip.start_file("word/numbering.xml", opts);
         let _ = zip.write_all(numbering.as_bytes());
+
+        let styles = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{styles}</w:styles>"#
+        );
+        let _ = zip.start_file("word/styles.xml", opts);
+        let _ = zip.write_all(styles.as_bytes());
 
         let _ = zip.finish();
     }
@@ -1626,6 +1719,130 @@ mod tests {
             <w:rPr><w:del/></w:rPr></w:pPr><w:del><w:r><w:delText>x</w:delText></w:r></w:del></w:p>"#;
         let body = [item(2, 0, "a"), gone.to_owned(), item(2, 0, "b")];
         assert_eq!(preview(&body.concat())?, "1. a\n2. b");
+        Ok(())
+    }
+
+    /// Return a definition with two numbered levels, the first with what `more`
+    /// says too, and the list `id` of it.
+    fn numbered(id: usize, more: &str) -> String {
+        let level = r#"<w:numFmt w:val="decimal"/>"#;
+        format!(
+            r#"<w:abstractNum w:abstractNumId="{id}"><w:lvl w:ilvl="0">{level}{more}</w:lvl>
+            <w:lvl w:ilvl="1">{level}</w:lvl></w:abstractNum>
+            <w:num w:numId="{id}"><w:abstractNumId w:val="{id}"/></w:num>"#
+        )
+    }
+
+    /// Return a style that is based on `base` and names a list as `list` says.
+    fn style(id: &str, base: &str, list: &str) -> String {
+        format!(
+            r#"<w:style w:styleId="{id}"><w:basedOn w:val="{base}"/><w:pPr><w:numPr>{list}</w:numPr></w:pPr></w:style>"#
+        )
+    }
+
+    /// The preview of `body` with the lists of `numbering` and with `styles`.
+    fn preview_with(body: &str, numbering: &str, styles: &str) -> anyhow::Result<String> {
+        let dir = tempdir()?;
+        let path = dir.path().join("lists.docx");
+        fs::write(&path, test_docx(["", ""], body, numbering, styles))?;
+        Ok(extract_docx(&path, &CancelToken::new())?.markdown)
+    }
+
+    #[test]
+    fn a_paragraph_without_a_list_of_its_own_counts_in_that_of_its_style() -> anyhow::Result<()> {
+        let list = r#"<w:numId w:val="1"/>"#;
+        let numbers = numbered(1, "");
+        let heading = style("Heading1", "", list);
+        // Each `B` counts at the first level, so `y` is the first below it.
+        let level_only = r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:numPr><w:ilvl w:val="0"/>
+            </w:numPr></w:pPr><w:r><w:t>B</w:t></w:r></w:p>"#;
+        let link = r#"<w:pStyle w:val="Heading1"/>"#;
+        for (name, second, numbering, styles) in [
+            ("no link", styled("Heading1", "B"), &numbers, String::new()),
+            (
+                "two links",
+                styled("Heading1", "B"),
+                &(numbered(1, link) + &numbered(2, link)),
+                String::new(),
+            ),
+            ("level", level_only.to_owned(), &numbers, String::new()),
+            (
+                "base",
+                styled("Annex", "B"),
+                &numbers,
+                style("Annex", "Clause", "") + &style("Clause", "Heading1", ""),
+            ),
+            (
+                "default",
+                "<w:p><w:r><w:t>B</w:t></w:r></w:p>".to_owned(),
+                &numbers,
+                r#"<w:style w:default="1" w:styleId="N"><w:basedOn w:val="Heading1"/></w:style>"#
+                    .to_owned(),
+            ),
+        ] {
+            let body = [
+                styled("Heading1", "A"),
+                item(1, 1, "x"),
+                second,
+                item(1, 1, "y"),
+            ];
+            let text = preview_with(&body.concat(), numbering, &(heading.clone() + &styles))?;
+            let (first, second) = text.split_once('B').unwrap_or_default();
+            assert!(first.starts_with("# A\n\n1. x\n\n"), "{name}: {text}");
+            assert_eq!(second, "\n\n1. y", "{name}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_style_outside_a_list_does_not_count() -> anyhow::Result<()> {
+        let link = r#"<w:pStyle w:val="Heading1"/>"#;
+        let body = styled("Heading1", "A") + &item(1, 0, "x");
+        for styles in [
+            String::new(),
+            style("Heading1", "", ""),
+            // The number 0 leaves the list of the style below.
+            style("Heading1", "Base", r#"<w:numId w:val="0"/>"#)
+                + &style("Base", "", r#"<w:numId w:val="1"/>"#),
+            // Styles in a circle.
+            style("Heading1", "Base", "") + &style("Base", "Heading1", ""),
+        ] {
+            let text = preview_with(&body, &numbered(1, link), &styles)?;
+            assert_eq!(text, "# A\n\n1. x", "{styles}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_style_gives_the_level_of_its_paragraphs() -> anyhow::Result<()> {
+        let list = r#"<w:numId w:val="1"/>"#;
+        let numbering = numbered(1, "").replacen(
+            r#"<w:lvl w:ilvl="1">"#,
+            r#"<w:lvl w:ilvl="1"><w:pStyle w:val="Linked"/>"#,
+            1,
+        );
+        let styles = style("Named", "", r#"<w:ilvl w:val="1"/><w:numId w:val="1"/>"#)
+            + &style("Linked", "", list)
+            + &style("Based", "Linked", "");
+        for name in ["Named", "Linked", "Based"] {
+            // An item that names its list, but not its level.
+            let sub = format!(
+                r#"<w:p><w:pPr><w:pStyle w:val="{name}"/><w:numPr>{list}</w:numPr></w:pPr>
+                <w:r><w:t>x</w:t></w:r></w:p>"#
+            );
+            let body = [
+                item(1, 0, "a"),
+                sub,
+                item(1, 0, "b"),
+                styled(name, "c"),
+                item(1, 1, "y"),
+            ];
+            assert_eq!(
+                preview_with(&body.concat(), &numbering, &styles)?,
+                "1. a\n   1. x\n2. b\n\nc\n\n2. y",
+                "{name}"
+            );
+        }
         Ok(())
     }
 
