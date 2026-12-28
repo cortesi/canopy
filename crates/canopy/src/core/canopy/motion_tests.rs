@@ -234,6 +234,25 @@ fn continuous_motion_samples_at_the_frame_rate_limit() -> Result<()> {
 }
 
 #[test]
+fn regression_new_settings_keep_the_cells_on_the_screen_moving() -> Result<()> {
+    let (mut canopy, clock) = live(Spot::new("moving", "x"), 2, Some(blink()))?;
+    let mut backend = TestRender::new();
+    let t0 = clock.now();
+    drive(&mut canopy, &mut backend, TurnInput::Prepare)?;
+    canopy.set_motion(MotionSettings {
+        max_fps: 10,
+        ..MotionSettings::default()
+    });
+    assert!(
+        drive(&mut canopy, &mut backend, TurnInput::Wake)?
+            .frame
+            .is_none()
+    );
+    assert_eq!(canopy.next_deadline(), Some(t0 + ms(100)));
+    Ok(())
+}
+
+#[test]
 fn repeating_motion_rests_after_the_idle_pause() -> Result<()> {
     let (mut canopy, clock) = live(Spot::new("moving", "x"), 2, Some(blink()))?;
     canopy.set_motion(MotionSettings {

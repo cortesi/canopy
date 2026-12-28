@@ -146,7 +146,6 @@ impl Canopy {
     /// Replace the motion settings.
     pub fn set_motion(&mut self, settings: MotionSettings) {
         self.motion.settings = settings;
-        self.motion.next_sample = None;
         self.sync_motion_active();
     }
 
@@ -154,14 +153,17 @@ impl Canopy {
     /// keep every cell at rest unless they enable it.
     pub fn set_motion_live(&mut self, live: bool) {
         self.motion.live = live;
-        self.motion.next_sample = None;
         self.sync_motion_active();
     }
 
     /// Give widgets the motion policy, and repaint when it changes, so a
     /// widget that animates by itself can settle at rest. When motion turns on,
     /// poll each widget whose last poll found it off.
+    ///
+    /// A sample of the published frame falls due at once, because a change of
+    /// the settings alone draws no frame that would schedule the next one.
     fn sync_motion_active(&mut self) {
+        self.motion.next_sample = self.frame.snapshot.as_ref().map(|_| self.now());
         let active = self.motion.active();
         if self.core.motion_active != active {
             self.core.motion_active = active;
