@@ -1681,6 +1681,24 @@ fn replace_all_is_one_undo_step() {
 }
 
 #[test]
+fn an_undo_of_one_replacement_selects_nothing() {
+    // Regression: the undo selected the match in normal mode, and the next
+    // typed character replaced it.
+    let config = EditorConfig::new().with_mode(EditMode::Vi);
+    let mut harness = build_harness("a foo", config, 20, 2);
+    harness.keys("Rfoo".chars()).unwrap();
+    harness.key(key::KeyCode::Enter).unwrap();
+    harness.keys("bar".chars()).unwrap();
+    harness.key(key::KeyCode::Enter).unwrap();
+    harness.key('y').unwrap();
+    assert_eq!(editor_text(&mut harness), "a bar");
+    harness.key('u').unwrap();
+    assert_eq!(editor_text(&mut harness), "a foo");
+    let start = Selection::caret(TextPosition::new(0, 2));
+    assert_eq!(editor_selection(&mut harness), start);
+}
+
+#[test]
 fn replace_confirmation_preserves_skips_and_forward_order() {
     let config = EditorConfig::new().with_mode(EditMode::Vi);
     let mut harness = build_harness("a a a", config, 20, 2);

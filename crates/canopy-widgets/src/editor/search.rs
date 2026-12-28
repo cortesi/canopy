@@ -13,7 +13,7 @@ use canopy::{
 use super::widget::{Editor, prompt_text};
 use crate::{
     paste_line,
-    text_buffer::{LineChange, Selection, TextBuffer, TextPosition, TextRange},
+    text_buffer::{LineChange, TextBuffer, TextPosition, TextRange},
     view_search,
 };
 
@@ -732,9 +732,9 @@ impl Editor {
         range: TextRange,
         ctx: &mut dyn Context,
     ) -> Vec<TextRange> {
-        self.buffer
-            .set_selection(Selection::new(range.start, range.end));
-        self.handle_insert_text(replacement);
+        let replacement = self.normalize_insert_text(replacement);
+        self.replace_range(range, &replacement);
+        self.update_preferred_column();
         self.ensure_cursor_visible(ctx);
         find_matches_in(&self.buffer, query, self.buffer.cursor(), false)
     }
@@ -785,6 +785,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::text_buffer::Selection;
 
     #[test]
     fn a_match_never_splits_a_grapheme() {
