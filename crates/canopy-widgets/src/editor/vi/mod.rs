@@ -1152,17 +1152,21 @@ impl Editor {
     }
 
     /// Put the text of `range` in the yank register, or, when `linewise`, the
-    /// lines that it touches with their line breaks.
+    /// lines that it touches, each with a line break. The last line of the
+    /// text, which has none, gets one, as in Vim.
     pub(super) fn set_yank(&mut self, range: TextRange, linewise: bool) {
-        let range = if linewise {
-            let range = range.normalized();
-            let end = self.buffer.line_end_position(range.end.line, true);
-            TextRange::new(TextPosition::new(range.start.line, 0), end)
-        } else {
-            range
-        };
-        self.yank = self.buffer.range_text(range);
         self.yank_linewise = linewise;
+        if !linewise {
+            self.yank = self.buffer.range_text(range);
+            return;
+        }
+        let range = range.normalized();
+        let start = TextPosition::new(range.start.line, 0);
+        let end = self.buffer.line_end_position(range.end.line, true);
+        self.yank = self.buffer.range_text(TextRange::new(start, end));
+        if end.line == range.end.line {
+            self.yank.push('\n');
+        }
     }
 
     /// Put the yank register contents before or after the cursor.
@@ -1174,21 +1178,26 @@ impl Editor {
         if self.config.interaction.read_only() || self.yank.is_empty() {
             return;
         }
-        let mut content = self.normalize_insert_text(&self.yank);
         let multiline = self.config.multiline;
         let linewise = self.yank_linewise;
+        // The last line break of whole lines parts them from the text.
+        let line_break = if !linewise {
+            ""
+        } else if self.yank.ends_with("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let lines = self.yank.strip_suffix(line_break).unwrap_or(&self.yank);
+        let mut content = self.normalize_insert_text(lines);
         {
             let mut transaction = self.buffer.transaction();
             let cursor = transaction.cursor();
+            let after_last = !before && cursor.line + 1 == transaction.line_count();
             if linewise {
                 if multiline {
-                    if !before && cursor.line + 1 == transaction.line_count() {
-                        if transaction.line_char_len(cursor.line) > 0 {
-                            content.insert(0, '\n');
-                        }
-                    } else if !content.ends_with('\n') {
-                        content.push('\n');
-                    }
+                    let at = if after_last { 0 } else { content.len() };
+                    content.insert_str(at, line_break);
                 }
                 let target = if before {
                     TextPosition::new(cursor.line, 0)
@@ -1202,11 +1211,8 @@ impl Editor {
             let start = transaction.cursor();
             transaction.insert_text(&content);
             if linewise && multiline {
-                // Lines put after the last line start below its end. Those put
-                // after an empty last line take its place, and only empty ones
-                // leave an empty line above them.
-                let below_empty = !before && start == cursor && content.lines().all(str::is_empty);
-                let line = start.line + usize::from(start.column > 0 || below_empty);
+                // Lines put after the last line start below its end.
+                let line = start.line + usize::from(after_last);
                 let column = motion::first_non_blank(&transaction, line);
                 transaction.set_cursor(TextPosition::new(line, column));
             } else if content.contains('\n') {

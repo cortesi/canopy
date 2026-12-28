@@ -626,3 +626,33 @@ fn an_empty_line_put_after_an_empty_last_line_takes_the_cursor() {
         assert_eq!(e.cursor(), TextPosition::new(line, 0), "{keys} on {text:?}");
     }
 }
+
+#[test]
+fn lines_put_after_the_last_line_add_only_themselves() {
+    // Regression: the put added an empty line after them, or took the place of
+    // an empty last line. The outcomes are Neovim's.
+    for (text, start, keys, expected, cursor) in [
+        ("a\nb", (0, 0), "ddp", "b\na", (1, 0)),
+        ("a\nb", (0, 0), "ddpu", "b", (0, 0)),
+        ("a\nb", (0, 0), "ddpp", "b\na\na", (2, 0)),
+        ("a\n", (0, 0), "yyGp", "a\n\na", (2, 0)),
+        ("a\n", (0, 0), "yyGpu", "a\n", (1, 0)),
+        ("a\n", (1, 0), "yyp", "a\n\n", (2, 0)),
+        ("a\n", (0, 0), "yjp", "a\na\n\n", (1, 0)),
+        ("\na", (1, 0), "dbp", "a\n", (1, 0)),
+        ("\na", (1, 0), "dbpu", "a", (0, 0)),
+    ] {
+        let e = run(text, start, keys);
+        assert_eq!(e.text(), expected, "{keys} on {text:?}");
+        assert_eq!(
+            e.cursor(),
+            TextPosition::new(cursor.0, cursor.1),
+            "{keys} on {text:?}"
+        );
+    }
+    // The lines keep the kind of line break that they had.
+    let e = run("a\r\nb", (0, 0), "ddp");
+    assert_eq!(e.text(), "b\r\na");
+    let e = run("a\r\nb", (0, 0), "yyP");
+    assert_eq!(e.text(), "a\r\na\r\nb");
+}

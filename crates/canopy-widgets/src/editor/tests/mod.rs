@@ -2021,11 +2021,11 @@ fn linewise_put_preserves_line_boundaries_and_history() {
     for (text, yank, line, before, expected) in [
         ("one", "one", 0, false, "one\none"),
         ("one", "one", 0, true, "one\none"),
-        ("one", "two\n", 0, false, "one\ntwo\n"),
+        ("one", "two\n", 0, false, "one\ntwo"),
         ("one\nthree", "two", 0, false, "one\ntwo\nthree"),
         ("one\nthree", "two\n", 1, true, "one\ntwo\nthree"),
-        ("one\n", "two", 1, false, "one\ntwo"),
-        ("one\n", "two\n", 1, false, "one\ntwo\n"),
+        ("one\n", "two", 1, false, "one\n\ntwo"),
+        ("one\n", "two\n", 1, false, "one\n\ntwo"),
         ("one\n", "two", 1, true, "one\ntwo\n"),
     ] {
         let config = EditorConfig::new().with_mode(EditMode::Vi);
