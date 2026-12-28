@@ -3,10 +3,14 @@
 use std::{
     cell::{Cell, RefCell},
     fs,
+    os::unix::fs::symlink,
     path::{Path, PathBuf},
+    process::Command,
     rc::Rc,
     result::Result as StdResult,
+    sync::mpsc,
     thread,
+    time::Duration,
 };
 
 use canopy::{
@@ -36,7 +40,7 @@ use crate::{
     Options, Schema, Set, SetError, Store, Value,
     file::{Scope, display_path},
     model,
-    store::{Cleared, Saved, Source},
+    store::{Backend, Cleared, Saved, Source, StoreError},
 };
 
 /// A sort order.
@@ -157,6 +161,23 @@ fn options_file(directory: &Path, text: &str) -> PathBuf {
     fs::create_dir_all(directory).unwrap();
     fs::write(&file, text).unwrap();
     file
+}
+
+/// Make a pipe at `path`, in place of any file there.
+pub fn make_pipe(path: &Path) {
+    fs::remove_file(path).ok();
+    let made = Command::new("mkfifo").arg(path).status().unwrap();
+    assert!(made.success(), "mkfifo makes a pipe");
+}
+
+/// Run `f` on a thread, and fail if it does not return. An open of a pipe that
+/// nothing writes to never does, and would hang the test.
+pub fn bounded<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> R {
+    let (done, result) = mpsc::channel();
+    thread::spawn(move || done.send(f()));
+    result
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the call returns")
 }
 
 /// The pace of a run, which is both an option and an argument.
@@ -454,6 +475,74 @@ fn saves_refuse_to_write_over_a_broken_file() {
         Ok(())
     });
     assert_eq!(fs::read_to_string(&global).unwrap(), "[unclosed");
+}
+
+/// Load a store from a file that sets the name, put a pipe in place of the
+/// file, and return the error of `change`.
+fn error_over_a_pipe(
+    change: fn(&dyn Backend, &mut dyn Context) -> Result<Option<StoreError>>,
+) -> String {
+    bounded(move || {
+        let root = tempfile::tempdir().unwrap();
+        let global = options_file(root.path(), "name = \"x\"\n");
+        let store: Store<Root> = Store::load(&OptionFiles {
+            global: Some(global.clone()),
+            ..OptionFiles::default()
+        });
+        make_pipe(&global);
+        let error = with_context(|context| change(&*store.backend(), context));
+        error.expect("the file is a pipe").to_string()
+    })
+}
+
+#[test]
+fn regression_a_save_over_a_pipe_is_an_error() {
+    let error = error_over_a_pipe(|backend, context| {
+        backend
+            .set(context, "name", Value::Text("y".into()))?
+            .unwrap();
+        Ok(backend.save(context, Scope::Global)?.err())
+    });
+    assert!(error.ends_with(": not a regular file"), "{error}");
+}
+
+#[test]
+fn regression_a_clear_over_a_pipe_is_an_error() {
+    let error = error_over_a_pipe(|backend, context| Ok(backend.clear(context, "name")?.err()));
+    assert!(error.ends_with(": not a regular file"), "{error}");
+}
+
+#[test]
+fn a_link_to_dev_null_is_an_empty_file() {
+    let root = tempfile::tempdir().unwrap();
+    let global = root.path().join("options.toml");
+    symlink("/dev/null", &global).unwrap();
+    let local = options_file(&root.path().join("local"), "[listing]\nhidden = true\n");
+    let store: Store<Root> = Store::load(&OptionFiles {
+        global: Some(global.clone()),
+        locals: vec![local],
+        local_target: None,
+    });
+    let backend = store.backend();
+    assert_eq!(backend.take_warnings(), Vec::<String>::new());
+    with_context(|context| {
+        assert_eq!(backend.clear(context, "name")?, Ok(Cleared::Done(None)));
+        // The value is the default, so the save only removes its entry.
+        backend
+            .set(context, "listing.hidden", Value::Bool(false))?
+            .unwrap();
+        assert_eq!(backend.save(context, Scope::Global)?, Ok(Saved::Nothing));
+        // A user who can make files in /dev would replace the device itself.
+        if tempfile::tempfile_in("/dev").is_err() {
+            backend
+                .set(context, "name", Value::Text("y".into()))?
+                .unwrap();
+            let failed = backend.save(context, Scope::Global)?;
+            assert!(matches!(failed, Err(StoreError::File(_))), "{failed:?}");
+        }
+        Ok(())
+    });
+    assert_eq!(fs::read_link(&global).unwrap(), Path::new("/dev/null"));
 }
 
 #[test]

@@ -59,8 +59,18 @@ impl FileLayer {
 /// Read the document at `path`, or `None` if there is no file.
 ///
 /// A file larger than [`MAX_FILE_BYTES`] or that does not parse is an
-/// error, so that a save cannot write over content it did not read.
+/// error, so that a save cannot write over content it did not read. A pipe
+/// is an error too.
 pub fn read_document(path: &Path) -> Result<Option<DocumentMut>, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt as _;
+        // The open of a pipe would wait for a writer, and hold the interface.
+        // A link to `/dev/null` is an empty file, so other kinds may pass.
+        if fs::metadata(path).is_ok_and(|metadata| metadata.file_type().is_fifo()) {
+            return Err(format!("{}: not a regular file", path.display()));
+        }
+    }
     let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -530,7 +540,7 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use super::*;
-    use crate::tests::Root;
+    use crate::tests::{Root, bounded, make_pipe};
 
     #[test]
     fn edits_create_and_prune_tables() {
@@ -695,6 +705,18 @@ mod tests {
             .join("\n");
         let document: DocumentMut = uncommented.parse().expect("the document parses");
         assert!(document.get("listing").is_some());
+    }
+
+    #[test]
+    fn regression_a_pipe_in_place_of_a_file_is_an_error() {
+        let root = tempfile::tempdir().unwrap();
+        let pipe = root.path().join("options.toml");
+        make_pipe(&pipe);
+        let error = bounded(move || read_document(&pipe).unwrap_err());
+        assert!(
+            error.ends_with("options.toml: not a regular file"),
+            "{error}"
+        );
     }
 
     #[test]
