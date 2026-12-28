@@ -100,10 +100,14 @@ impl FileSelect {
             if column == nodes.parent {
                 let path = self.parent.entries[index].path.clone();
                 // The parent selection follows the current directory. Clicking
-                // another directory replaces the current listing with its rows;
-                // a file is selected in the directory that holds it.
-                if path != self.current_dir || self.find.is_some() {
-                    self.warp_to_path(context, path)?;
+                // another directory replaces the current listing with its rows,
+                // and crosses a link to one; a file is selected in the
+                // directory that holds it.
+                if Some(index) != self.parent_selected || self.find.is_some() {
+                    match self.crossing_trail(&path) {
+                        Some(trail) => self.go_to_with(context, &path, None, Some(trail))?,
+                        None => self.warp_to_path(context, path)?,
+                    }
                 }
             } else {
                 context.set_focus(nodes.root)?;
@@ -1741,7 +1745,7 @@ mod link_tests {
     use tempfile::{TempDir, tempdir};
 
     use super::*;
-    use crate::test_support::browser;
+    use crate::test_support::{browser, mouse_at};
 
     /// A repository whose `plans` links to a central store.
     struct Linked {
@@ -1849,6 +1853,51 @@ mod link_tests {
         assert_eq!(back.selected, "plans");
         assert_eq!(back.logical, tree.repo);
         assert_eq!(back.parent, tree.root);
+        Ok(())
+    }
+
+    /// Click `name` in the parent column.
+    fn click_parent(harness: &mut Harness, name: &str) -> anyhow::Result<()> {
+        harness.render()?;
+        let (column, row) = harness.with_root_widget(|browser: &mut FileSelect| {
+            let entries = &browser.parent.entries;
+            let row = entries.iter().position(|entry| entry.name == name);
+            (browser.nodes.unwrap().parent, row.unwrap())
+        });
+        let origin = harness
+            .canopy
+            .with_root_view(|view| view.view_of(column).unwrap().content.tl);
+        mouse_at(
+            harness,
+            mouse::Action::Down,
+            origin.x + 1,
+            origin.y + i32::try_from(row)?,
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_click_in_the_parent_column_crosses_links() -> anyhow::Result<()> {
+        let tree = linked()?;
+        let mut harness = browser(&tree.repo, 90, 12)?;
+        harness.render()?;
+        enter(&mut harness, "plans")?;
+        harness.with_root_widget_context(|browser: &mut FileSelect, context| {
+            browser.select_named(context, "a.md".into())
+        })?;
+        let inside = spot(&mut harness);
+        click_parent(&mut harness, "plans")?;
+        assert_eq!(
+            spot(&mut harness),
+            inside,
+            "the row of the current directory changes nothing"
+        );
+        click_parent(&mut harness, "src")?;
+        assert_eq!(spot(&mut harness).current, tree.repo.join("src"));
+        click_parent(&mut harness, "plans")?;
+        let back = spot(&mut harness);
+        assert_eq!(back.logical, inside.logical, "the path as walked");
+        assert_eq!(back.parent, tree.repo, "the parent column stays");
         Ok(())
     }
 
