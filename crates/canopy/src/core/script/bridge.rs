@@ -16,15 +16,18 @@ thread_local! {
     pub(super) static REENTRANT_CANOPY: RefCell<Vec<NonNull<Canopy>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Clears the retained VM active-eval flag when a top-level async eval exits.
+/// Clears the retained VM active-eval flag and the time limit when a top-level
+/// async eval exits.
 pub(super) struct ActiveEvalGuard {
-    /// Shared state whose active-eval flag should be cleared.
+    /// Shared state whose active-eval flag and time limit should be cleared.
     pub(super) state: Rc<RefCell<LuauState>>,
 }
 
 impl Drop for ActiveEvalGuard {
     fn drop(&mut self) {
-        self.state.borrow_mut().active_eval = false;
+        let mut state = self.state.borrow_mut();
+        state.active_eval = false;
+        state.eval_timeout = None;
     }
 }
 

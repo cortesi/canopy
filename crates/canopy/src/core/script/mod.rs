@@ -499,6 +499,9 @@ struct LuauState {
     phase: HostPhase,
     /// Whether a top-level async eval is currently driving the retained VM.
     active_eval: bool,
+    /// Time limit of the active evaluation, which a call that the limit stops
+    /// names, also one nested in the evaluation.
+    eval_timeout: Option<Duration>,
     /// Hooks to run once, between the layout and the paint of the next frame.
     on_start_hooks: Vec<LuauFunctionId>,
     /// Injected abort failures, and a count of aborts that released VM work.
@@ -1224,7 +1227,8 @@ impl LuauHost {
         let _guard = ScriptOriginGuard::push(scope, node_id)
             .map_err(|err| runtime_error_to_canopy(&err, label, None))?;
         let function = target.resolve(scope, label)?;
-        call_in_scope(scope, function, label)
+        let timeout = self.state.borrow().eval_timeout;
+        call_in_scope(scope, function, label, timeout)
     }
 
     /// Promote and release callback handles between retained-runtime

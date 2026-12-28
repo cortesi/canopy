@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, fs, path::Path, rc::Rc};
+    use std::{cell::Cell, fs, path::Path, rc::Rc, time::Duration};
 
     use canopy::{
         Canopy, CanopyBuilder, Context, EventOutcome, NodeId, Register, ScriptRecord, Setup,
@@ -2582,6 +2582,49 @@ canopy.on_start(function() api_leaf.add(100) end)
             canopy.eval_script("return api_leaf.get()")?,
             ArgValue::Int(1)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_timeout_inside_a_nested_call_names_the_limit_of_the_evaluation() -> Result<()> {
+        let nested = [
+            "canopy.on_start(function() while true do end end) canopy.prepare()",
+            "api_leaf.set(1) canopy.default_config()",
+            "api_leaf.default_bindings()",
+            "canopy.bind({ key = 'z', description = 'Loop', action = function() \
+                 while true do end \
+             end }) \
+             canopy.send_key('z')",
+        ];
+        let mut found = Vec::new();
+        for source in nested {
+            let mut canopy = leaf_builder()
+                .configure(|setup| {
+                    // The first frame runs the default configuration too.
+                    setup.register_default_config(
+                        "function setup() while api_leaf.get() == 1 do end end",
+                    )?;
+                    setup.register_default_bindings("api_leaf", "while true do end")
+                })
+                .build()?;
+            canopy.set_screen_size(Size::new(8, 1))?;
+            let outcome = canopy.eval(EvalRequest {
+                source: source.into(),
+                timeout: Some(Duration::from_millis(50)),
+            })?;
+            let error = outcome.into_result().expect_err(source);
+            assert_eq!(error.script_kind(), ScriptErrorKind::Timeout, "{source}");
+            found.push(error.to_string());
+            found.extend(
+                canopy
+                    .script_journal()
+                    .iter()
+                    .filter_map(|entry| entry.error.clone()),
+            );
+        }
+        // The journal holds the evaluation, and before it the nested run of the
+        // default configuration or of the default bindings.
+        assert_eq!(found, ["script evaluation exceeded 50ms"; 10]);
         Ok(())
     }
 

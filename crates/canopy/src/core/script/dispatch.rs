@@ -1,6 +1,6 @@
 //! Command dispatch and call-into-Luau helpers.
 
-use std::result::Result as StdResult;
+use std::{result::Result as StdResult, time::Duration};
 
 use ruau::{
     session::RootHandle,
@@ -103,15 +103,16 @@ impl CallTarget {
 }
 
 /// Run a resolved callable inside a live scope, and drop the values that it
-/// returns.
+/// returns. An evaluation whose time runs out in it reports `timeout`.
 pub(super) fn call_in_scope<'s>(
     scope: &Scope<'s>,
     function: Function<'s>,
     label: &str,
+    timeout: Option<Duration>,
 ) -> Result<()> {
     match scope.call_protected::<_, MultiValue>(function, ()) {
         Ok(Ok(_)) => Ok(()),
-        Ok(Err(script_error)) => Err(script_error_to_canopy(scope, &script_error, label)),
-        Err(runtime_error) => Err(runtime_error_to_canopy(&runtime_error, label, None)),
+        Ok(Err(script_error)) => Err(script_error_to_canopy(scope, &script_error, label, timeout)),
+        Err(runtime_error) => Err(runtime_error_to_canopy(&runtime_error, label, timeout)),
     }
 }

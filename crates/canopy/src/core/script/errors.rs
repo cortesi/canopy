@@ -295,8 +295,9 @@ pub(super) fn script_error_to_canopy<'s>(
     scope: &Scope<'s>,
     error: &ScriptError<'s>,
     label: &str,
+    timeout: Option<Duration>,
 ) -> error::Error {
-    vm_error_to_canopy(error, label, None, || {
+    vm_error_to_canopy(error, label, timeout, || {
         scope.marshal(error.value()).map_or_else(
             |_| error.value().display(scope),
             |value| thrown_text(&value),

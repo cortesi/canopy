@@ -83,8 +83,6 @@ pub struct ScriptInvocation {
     label: String,
     /// Options retain their print-quota state across VM segments.
     options: CallOptions,
-    /// Original timeout budget used in VM timeout diagnostics.
-    reporting_timeout: Option<Duration>,
     /// Captured print output awaiting transfer to `output`.
     print_lines: Arc<Mutex<Vec<String>>>,
     /// Owned output, separate from unrelated input callbacks while parked.
@@ -106,7 +104,7 @@ impl ScriptInvocation {
     /// Preserve the requested budget while individual polls use the remaining
     /// time.
     pub(crate) fn set_reporting_timeout(&mut self, timeout: Option<Duration>) {
-        self.reporting_timeout = timeout;
+        self.host.state.borrow_mut().eval_timeout = timeout;
     }
 
     /// Let the script record shots, because the reader of its output takes
@@ -250,7 +248,6 @@ impl LuauHost {
             origin_incarnation: incarnation,
             label,
             options: invocation_options(&print_lines),
-            reporting_timeout: None,
             print_lines,
             output: ScriptOutput::default(),
         })
@@ -342,7 +339,7 @@ impl LuauHost {
             Err(InvocationError::Lifecycle(error)) => Err(retained_runtime_error_to_canopy(
                 &error,
                 &invocation.label,
-                invocation.reporting_timeout,
+                self.state.borrow().eval_timeout,
             )),
             Err(InvocationError::Completion(error)) => Err(error::Error::script(format!(
                 "{}: {}",
