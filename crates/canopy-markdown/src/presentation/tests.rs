@@ -1164,10 +1164,9 @@ fn a_label_takes_the_cells_it_draws() {
     assert!(unseen.is_empty(), "{unseen:#?}");
 }
 
-#[test]
-fn a_supplied_note_wraps_at_the_cells_that_its_tabs_take() {
-    let note = format!("{}\tbbbb", "a".repeat(20));
-    let p = PresentationSnapshot::prepare(
+/// Prepare an embed of a note that the host supplied as `text`.
+fn with_note(text: &str) -> PresentationSnapshot {
+    PresentationSnapshot::prepare(
         document("![[note]]\n"),
         GeometryKey {
             width: 30,
@@ -1176,11 +1175,19 @@ fn a_supplied_note_wraps_at_the_cells_that_its_tabs_take() {
         },
         None,
         &Supplied {
-            embeds: HashMap::from([("note".to_owned(), EmbedInfo::Text(vec![note].into()))]),
+            embeds: HashMap::from([(
+                "note".to_owned(),
+                EmbedInfo::Text(vec![text.to_owned()].into()),
+            )]),
             ..Supplied::default()
         },
-    );
-    assert_eq!(unseen(p, &["│ bbbb"]), None);
+    )
+}
+
+#[test]
+fn a_supplied_note_wraps_at_the_cells_that_its_tabs_take() {
+    let note = format!("{}\tbbbb", "a".repeat(20));
+    assert_eq!(unseen(with_note(&note), &["│ bbbb"]), None);
 }
 
 #[test]
@@ -1196,6 +1203,20 @@ fn a_zero_width_character_in_a_label_draws_as_one_mark() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_tab_takes_its_column_in_its_own_wrapped_line() {
+    let text = "alpha\tbeta gamma\tdelta eps x\ty";
+    let lines = ["│ alpha   beta gamma  delta", "│ eps x   y"];
+    let card = format!("> [!note] {text}\n> ```\n> code\n> ```\n");
+    assert_eq!(unseen(prepared(&card, 30), &lines), None);
+    assert_eq!(unseen(with_note(text), &lines), None);
+    let text = "alpha beta gamma delta eps x\ty";
+    let lines = ["│ alpha beta gamma delta", "│ eps x   y"];
+    let card = format!("> [!note] {text}\n> ```\n> code\n> ```\n");
+    assert_eq!(unseen(prepared(&card, 30), &lines), None);
+    assert_eq!(unseen(with_note(text), &lines), None);
 }
 
 #[test]

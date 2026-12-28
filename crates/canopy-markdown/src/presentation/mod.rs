@@ -2188,13 +2188,14 @@ fn prepare_embed(
     };
     let rail_glyph = geometry.glyphs.pick("│ ", "| ");
     let text_width = room.saturating_sub(2).max(1);
-    let mut lines = vec![(embed.link.label.clone(), "markdown/embed/title")];
+    let title = legible(&embed.link.label, geometry.glyphs);
+    let mut lines = vec![(title, "markdown/embed/title")];
     for (index, paragraph) in paragraphs.iter().enumerate() {
         if index > 0 {
             lines.push((String::new(), "markdown/embed"));
         }
         lines.extend(
-            text::wrap(&text::expand_tabs(paragraph, 4), text_width)
+            wrap_legible(paragraph, text_width, geometry.glyphs)
                 .into_iter()
                 .map(|wrapped| (wrapped, "markdown/embed")),
         );
@@ -2215,15 +2216,7 @@ fn prepare_embed(
             object,
             geometry.glyphs,
         );
-        decoration(
-            &mut row,
-            card_inset + 2,
-            &line,
-            text_width,
-            role,
-            object,
-            geometry.glyphs,
-        );
+        drawn(&mut row, card_inset + 2, &line, text_width, role, object);
         rows.push(row);
     }
 }
@@ -2671,29 +2664,26 @@ fn label_rows(
     let glyphs = geometry.glyphs;
     let nesting = block_nesting(block, glyphs);
     let indent = nesting.width().min(body);
-    text::wrap(
-        &legible(label, glyphs),
-        geometry.prose().saturating_sub(indent),
-    )
-    .into_iter()
-    .enumerate()
-    .map(|(index, line)| {
-        let mut row = make_row();
-        let at = inset + indent;
-        drawn(&mut row, at, &line, body - indent, style, None);
-        if index == 0
-            && let Some(icon_name) = icon
-            && let Some(run) = row.runs.last_mut()
-        {
-            run.icon = Some(icon_name);
-        }
-        // The rails go in last, as runs of their own: a rail of the
-        // label's style would join its run, and the icon stands before the
-        // whole run.
-        rail(&mut row, &nesting, inset, body, glyphs);
-        row
-    })
-    .collect()
+    wrap_legible(label, geometry.prose().saturating_sub(indent), glyphs)
+        .into_iter()
+        .enumerate()
+        .map(|(index, line)| {
+            let mut row = make_row();
+            let at = inset + indent;
+            drawn(&mut row, at, &line, body - indent, style, None);
+            if index == 0
+                && let Some(icon_name) = icon
+                && let Some(run) = row.runs.last_mut()
+            {
+                run.icon = Some(icon_name);
+            }
+            // The rails go in last, as runs of their own: a rail of the
+            // label's style would join its run, and the icon stands before the
+            // whole run.
+            rail(&mut row, &nesting, inset, body, glyphs);
+            row
+        })
+        .collect()
 }
 
 /// Return the quote rails of `block` and the indent of its lists. An alert's
@@ -2764,6 +2754,34 @@ fn legible(value: &str, glyphs: GlyphPreset) -> String {
             safe
         })
         .collect()
+}
+
+/// Wrap `value` as [`text::wrap`] does, but by the cells that it draws, and
+/// return [`legible`] lines. A tab takes its column in the line that holds it.
+fn wrap_legible(value: &str, width: u32, glyphs: GlyphPreset) -> Vec<String> {
+    let mut lines = Vec::new();
+    for line in value.lines() {
+        // The line that the next piece continues, whose width is the column of
+        // the tab between them.
+        let mut last = String::new();
+        for (index, piece) in line.split('\t').enumerate() {
+            if index > 0 {
+                let column = text::width(&last) as usize;
+                last.push_str(&" ".repeat(text::tab_width(column, 4)));
+            }
+            last.push_str(&legible(piece, glyphs));
+            // Wrapping drops the blanks at the end, which the tab counts.
+            let blanks = last.len() - last.trim_end_matches(' ').len();
+            lines.extend(text::wrap(&last, width));
+            last = lines.pop().unwrap_or_default();
+            last.push_str(&" ".repeat(blanks));
+        }
+        lines.push(last.trim_end_matches(' ').to_owned());
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
 }
 
 /// Return the cells that [`decoration`] draws `value` in. Each glyph preset
