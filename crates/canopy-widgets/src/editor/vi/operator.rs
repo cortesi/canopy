@@ -157,10 +157,16 @@ impl Editor {
                         if area.linewise {
                             Some(self.whole_lines(first.line, last.line))
                         } else {
-                            Some(ResolvedTarget::Range {
-                                range: TextRange::new(first, self.after_char(last)),
-                                linewise: false,
-                            })
+                            // A word ends in its line, so one that ends on an
+                            // empty line leaves the line break.
+                            let word = matches!(object, TextObject::Word | TextObject::BigWord);
+                            let end = if word && last.column >= self.buffer.line_char_len(last.line)
+                            {
+                                last
+                            } else {
+                                self.after_char(last)
+                            };
+                            Self::charwise(op, first, end)
                         }
                     }
                     ObjectMatch::EmptyAt(pos) => {

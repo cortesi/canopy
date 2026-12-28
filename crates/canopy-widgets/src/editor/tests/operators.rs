@@ -488,3 +488,23 @@ fn a_paragraph_operator_takes_the_last_character_of_the_text() {
         );
     }
 }
+
+#[test]
+fn a_word_object_on_an_empty_line_keeps_the_line() {
+    // Regression: `ciw` and `diw` there took the line break too, so the next
+    // line joined the typed text. The outcomes are Neovim's.
+    for (text, keys, expected) in [
+        ("a\n\nb", "ciwX<Esc>", "a\nX\nb"),
+        ("a\n\nb", "ciWX<Esc>", "a\nX\nb"),
+        ("a\n\nb", "diw", "a\n\nb"),
+        ("a\n\nb c", "daw", "a\n c"),
+        ("a\n\nb c", "cawX<Esc>", "a\nX c"),
+        ("a\n\n\nb", "cawX<Esc>", "a\nX\nb"),
+    ] {
+        assert_eq!(
+            run(text, (1, 0), keys).text(),
+            expected,
+            "{keys} on {text:?}"
+        );
+    }
+}
