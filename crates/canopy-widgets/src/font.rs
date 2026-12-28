@@ -296,19 +296,30 @@ impl FontRenderer {
 
     /// Place `lines` at the scale that fits the height of `size`, shrunk
     /// until the text fits its width too, so wide text shrinks rather than
-    /// clips.
+    /// clips. The lines can also pass the height at that scale: each one
+    /// rounds up to whole pixels, and a glyph can rise above the line box of
+    /// the font.
     fn place(&mut self, lines: &[&str], size: Size, effects: FontEffects) -> Placed {
         /// Most shrinks before the text settles; each one aims at the room
         /// left, so rounding is all that remains after the first.
         const SHRINKS: usize = 4;
+        /// Return the part of `taken` pixels that `cells` cells have room for.
+        fn share(cells: u32, taken: u32) -> f32 {
+            let room = cells.saturating_mul(COVERAGE_SCALE);
+            if taken <= room {
+                1.0
+            } else {
+                room as f32 / taken as f32
+            }
+        }
         let mut px = self.scale_for_height(size.h, lines.len());
-        let room = size.w.saturating_mul(COVERAGE_SCALE);
         let mut placed = self.place_at(lines, px, effects);
         for _ in 0..SHRINKS {
-            if placed.width_px <= room || placed.width_px == 0 {
+            let share = share(size.w, placed.width_px).min(share(size.h, placed.height_px));
+            if share >= 1.0 {
                 break;
             }
-            px = (px * room as f32 / placed.width_px as f32 * 0.99).max(1.0);
+            px = (px * share * 0.99).max(1.0);
             placed = self.place_at(lines, px, effects);
         }
         placed
@@ -732,6 +743,8 @@ mod tests {
     use super::*;
 
     const TEST_FONT: &[u8] = include_bytes!("../assets/fonts/Bungee-Regular.ttf");
+    const FIRA: &[u8] = include_bytes!("../assets/fonts/FiraMono-Regular.ttf");
+    const TANGERINE: &[u8] = include_bytes!("../assets/fonts/Tangerine-Regular.ttf");
 
     fn test_font() -> Font {
         Font::from_bytes(TEST_FONT).expect("font loads")
@@ -754,7 +767,7 @@ mod tests {
     }
 
     #[test]
-    fn layout_clips_overflow() {
+    fn a_layout_shrinks_wide_text_to_its_canvas() {
         let mut renderer = FontRenderer::new(test_font());
         let size = Size::new(8, 4);
         let layout = renderer.layout(
@@ -766,7 +779,29 @@ mod tests {
         );
         assert_eq!(layout.cells.len(), size.h as usize);
         assert_eq!(layout.cells[0].len(), size.w as usize);
-        assert!(layout.content_size.w >= size.w);
+        assert_eq!(layout.content_size.w, size.w);
+    }
+
+    #[test]
+    fn a_layout_keeps_its_lines_within_the_rows_of_its_canvas() {
+        // The ascent and the descent each round up to whole pixels, once for
+        // each line, and an accent or a flourish can rise above the ascent.
+        for (font, text) in [
+            (FIRA, "Qy\nQy\nQy\nQy"),
+            (FIRA, "\u{c5}g"),
+            (TANGERINE, "Qy\nQy\nQy\nQy"),
+            (TANGERINE, "Hflk"),
+        ] {
+            let mut renderer = FontRenderer::new(Font::from_bytes(font).expect("font loads"));
+            for rows in 3..30 {
+                let canvas = Size::new(200, rows);
+                let content = renderer.content_size(text, canvas, FontEffects::default());
+                assert!(
+                    content.h <= rows,
+                    "{text:?} takes {content:?} of {canvas:?}"
+                );
+            }
+        }
     }
 
     #[test]
