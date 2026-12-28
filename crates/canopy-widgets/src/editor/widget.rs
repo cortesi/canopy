@@ -1603,12 +1603,12 @@ impl Editor {
         if self.search.matches().is_empty() {
             return Vec::new();
         }
-        let lines = self.buffer.line_count();
-        let starts = self.search.matches().iter().map(|range| range.start);
-        let starts = starts.filter(|start| start.line < lines);
         let mut rows: Vec<u32> = if self.config.wrap == WrapMode::None {
+            let lines = self.buffer.line_count();
+            let starts = self.search.matches().iter().map(|range| range.start.line);
             starts
-                .map(|start| u32::try_from(start.line).unwrap_or(u32::MAX))
+                .filter(|&line| line < lines)
+                .map(|line| u32::try_from(line).unwrap_or(u32::MAX))
                 .collect()
         } else {
             let wrap = self.wrap(content.w);
@@ -1619,9 +1619,7 @@ impl Editor {
                 direct = LayoutCache::built(&self.buffer, wrap);
                 &direct
             };
-            starts
-                .map(|start| layout.point_for_position(&self.buffer, start).y)
-                .collect()
+            layout.start_rows(&self.buffer, self.search.matches())
         };
         rows.dedup();
         rows

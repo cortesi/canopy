@@ -2,7 +2,7 @@ use canopy::{geom::Point, text};
 use icu_segmenter::{LineSegmenter, LineSegmenterBorrowed, options::LineBreakOptions};
 
 use super::WrapMode;
-use crate::text_buffer::{LineChange, TextBuffer, TextPosition};
+use crate::text_buffer::{LineChange, TextBuffer, TextPosition, TextRange};
 
 /// How a layout breaks logical lines into display rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,12 +92,9 @@ impl LineLayout {
 
     /// Find the segment index containing a display column.
     pub fn segment_for_column(&self, column: usize) -> usize {
-        for (idx, seg) in self.segments.iter().enumerate() {
-            if column < seg.end_col {
-                return idx;
-            }
-        }
-        self.segments.len().saturating_sub(1)
+        self.segments
+            .partition_point(|segment| segment.end_col <= column)
+            .min(self.segments.len().saturating_sub(1))
     }
 }
 
@@ -239,6 +236,34 @@ impl LayoutCache {
             self.line_offset(line),
             wrap.caret_limit(),
         )
+    }
+
+    /// Return the display row where each of `ranges` starts, as
+    /// [`Self::point_for_position`] finds it. A range that starts past the
+    /// last line has none.
+    ///
+    /// Ranges in ascending order cost one pass over each line that holds
+    /// some, however many it holds.
+    pub fn start_rows(&self, buffer: &TextBuffer, ranges: &[TextRange]) -> Vec<u32> {
+        let Some((wrap, _)) = self.built else {
+            return Vec::new();
+        };
+        let mut rows = Vec::with_capacity(ranges.len());
+        for run in ranges.chunk_by(|a, b| a.start.line == b.start.line && a.start <= b.start) {
+            let line = run[0].start.line;
+            let Some(layout) = self.lines.get(line) else {
+                continue;
+            };
+            let chars = run.iter().map(|range| range.start.column);
+            let columns = buffer.columns_for_chars(line, chars, wrap.tab_stop);
+            let (offset, limit) = (self.line_offset(line), wrap.caret_limit());
+            rows.extend(
+                columns
+                    .into_iter()
+                    .map(|column| segment_point(layout, column, offset, limit).y),
+            );
+        }
+        rows
     }
 
     /// Map a column of a display row to the closest text position on that
@@ -516,7 +541,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::text_buffer::TextRange;
 
     /// Return soft wrap parameters for an editor that shows a caret.
     fn soft(width: usize) -> Wrap {
@@ -738,6 +762,29 @@ mod tests {
                 prop_assert_eq!(cached, point_for_position(&buffer, position, soft(width)));
                 prop_assert!(cached.x as usize <= width);
             }
+        }
+
+        #[test]
+        fn the_rows_of_many_starts_agree_with_each_position(
+            lines in prop::collection::vec(line_strategy(), 1..4),
+            mode in prop::sample::select(vec![WrapMode::None, WrapMode::Soft, WrapMode::Spaces]),
+            width in 1usize..8,
+            mut starts in prop::collection::vec((0usize..5, 0usize..60), 0..40),
+            ascending in any::<bool>(),
+        ) {
+            if ascending {
+                starts.sort_unstable();
+            }
+            let buffer = TextBuffer::new(lines.join("\n"));
+            let cache = LayoutCache::built(&buffer, Wrap::new(mode, width, 4, true));
+            let starts = starts.into_iter().map(|(line, column)| TextPosition::new(line, column));
+            let ranges: Vec<_> = starts.map(|start| TextRange::new(start, start)).collect();
+            let each: Vec<_> = ranges
+                .iter()
+                .filter(|range| range.start.line < lines.len())
+                .map(|range| cache.point_for_position(&buffer, range.start).y)
+                .collect();
+            prop_assert_eq!(cache.start_rows(&buffer, &ranges), each);
         }
     }
 

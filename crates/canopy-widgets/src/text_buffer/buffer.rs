@@ -369,8 +369,37 @@ impl TextBuffer {
 
     /// Return the display column for a position.
     pub fn column_for_position(&self, pos: TextPosition, tab_stop: usize) -> usize {
-        let line_text = self.line_text(pos.line);
-        column_for_char(&line_text, pos.column, tab_stop)
+        self.columns_for_chars(pos.line, [pos.column], tab_stop)
+            .first()
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Return the display column of each of `chars`, char indexes of a line in
+    /// ascending order, at the cost of one copy of the line and one pass over
+    /// it.
+    pub(crate) fn columns_for_chars(
+        &self,
+        line: usize,
+        chars: impl IntoIterator<Item = usize>,
+        tab_stop: usize,
+    ) -> Vec<usize> {
+        let text = self.line_text(line);
+        let mut graphemes = text::graphemes(&text);
+        let mut col = 0usize;
+        let mut consumed = 0usize;
+        chars
+            .into_iter()
+            .map(|column| {
+                while consumed < column
+                    && let Some(grapheme) = graphemes.next()
+                {
+                    col = col.saturating_add(text::cell_width(grapheme, col, tab_stop));
+                    consumed = consumed.saturating_add(grapheme.chars().count());
+                }
+                col
+            })
+            .collect()
     }
 
     /// Return the closest position for a display column within a line.
@@ -534,22 +563,6 @@ fn without_separator(slice: RopeSlice<'_>, last: bool) -> RopeSlice<'_> {
         1
     };
     slice.slice(..len - separator.min(len))
-}
-
-/// Convert a char index to a display column.
-fn column_for_char(line: &str, column: usize, tab_stop: usize) -> usize {
-    let mut col = 0usize;
-    let mut consumed = 0usize;
-    for grapheme in text::graphemes(line) {
-        let grapheme_chars = grapheme.chars().count();
-        if consumed >= column {
-            break;
-        }
-        let width = text::cell_width(grapheme, col, tab_stop);
-        col = col.saturating_add(width);
-        consumed = consumed.saturating_add(grapheme_chars);
-    }
-    col
 }
 
 /// Convert a display column to a char index.

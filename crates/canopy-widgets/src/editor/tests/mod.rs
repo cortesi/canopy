@@ -5,6 +5,7 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use canopy::{
@@ -3097,6 +3098,23 @@ fn scroll_marks_follow_soft_wrapped_rows_on_both_layout_paths() {
             .collect::<Vec<_>>(),
         [(3, 4)]
     );
+}
+
+#[test]
+fn scroll_marks_of_one_long_line_take_one_pass() {
+    // A minified file holds all of its text on one line.
+    let text = "{\"a\":1,".repeat(9_000);
+    let config = EditorConfig::new().with_wrap(WrapMode::Soft);
+    let mut editor = Editor::new(&text, config);
+    editor
+        .search
+        .set_query(&editor.buffer, "a", SearchDirection::Forward);
+    assert_eq!(editor.search.match_count(), 9_000);
+    let started = Instant::now();
+    let marks = editor.scroll_marks(ScrollAxis::Vertical, Size::new(80, 24));
+    // A pass for each match takes many seconds, and one pass milliseconds.
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(marks.len() > 700, "a mark on each row: {}", marks.len());
 }
 
 #[test]
