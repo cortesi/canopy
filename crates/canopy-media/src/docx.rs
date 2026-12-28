@@ -95,7 +95,12 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
 
     let mut out = String::new();
     let mut truncated = false;
-    let first_heading = first_paragraph_text(body);
+    let ctx = RenderCtx {
+        rels: &rels,
+        numbering: &numbering,
+        cancel,
+    };
+    let first_heading = first_paragraph_text(body, &ctx);
     let show_meta_title = title.as_deref().is_some_and(|t| {
         !t.is_empty()
             && first_heading
@@ -119,11 +124,6 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
         );
     }
 
-    let ctx = RenderCtx {
-        rels: &rels,
-        numbering: &numbering,
-        cancel,
-    };
     let mut lists = Lists::default();
     render_block_children(body, &ctx, &mut lists, &mut out, &mut truncated)?;
 
@@ -732,10 +732,14 @@ fn render_table(tbl: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
 
 /// Return the text of the first paragraph of `body` that has any. Text that
 /// the preview does not show, such as that of a text box, does not count.
-fn first_paragraph_text(body: Node<'_, '_>) -> Option<String> {
+///
+/// Return none if that paragraph is a later one, after empty ones, and the
+/// preview does not draw its words whole.
+fn first_paragraph_text(body: Node<'_, '_>, ctx: &RenderCtx<'_>) -> Option<String> {
     body.children()
         .filter(|n| n.is_element() && n.tag_name().name() == "p")
-        .map(|p| {
+        .enumerate()
+        .map(|(index, p)| {
             let text: String = p
                 .descendants()
                 .filter(|n| n.is_element() && n.tag_name().name() == "t")
@@ -751,9 +755,21 @@ fn first_paragraph_text(body: Node<'_, '_>) -> Option<String> {
                 })
                 .filter_map(|t| t.text())
                 .collect();
-            text.trim().to_owned()
+            (index, p, text.trim().to_owned())
         })
-        .find(|text| !text.is_empty())
+        .find(|(_, _, text)| !text.is_empty())
+        .filter(|(index, p, text)| *index == 0 || draws_whole(*p, text, ctx))
+        .map(|(_, _, text)| text)
+}
+
+/// Whether the preview draws `text`, the text of `p`, in one line and with no
+/// marks inside its words, as there are where two styled runs meet in one.
+fn draws_whole(p: Node<'_, '_>, text: &str, ctx: &RenderCtx<'_>) -> bool {
+    let drawn = render_inline_children(p, ctx, false).text;
+    let words = drawn
+        .split_whitespace()
+        .map(|word| word.trim_matches(['*', '~', '`']));
+    !drawn.trim().contains('\n') && words.eq(text.split_whitespace())
 }
 
 fn attr<'a>(node: Node<'a, '_>, local_name: &str) -> Option<&'a str> {
@@ -1316,6 +1332,36 @@ p
             let doc = extract_docx(&path, &CancelToken::new())?;
             assert_eq!(doc.markdown, "# Report\n\nBody", "{element}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_later_paragraph_that_breaks_the_title_does_not_hide_the_title_property()
+    -> anyhow::Result<()> {
+        let markdown = |title: &str, first: &str| -> anyhow::Result<String> {
+            let dir = tempdir()?;
+            let path = dir.path().join("report.docx");
+            fs::write(
+                &path,
+                synthetic_test_docx(title, "", &format!("<w:p/>{first}")),
+            )?;
+            Ok(extract_docx(&path, &CancelToken::new())?.markdown)
+        };
+        let bold = |text: &str| {
+            format!(r#"<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#)
+        };
+        // The marks of runs that meet inside a word show in it.
+        let split = format!("<w:p>{}{}</w:p>", bold("Rep"), bold("ort"));
+        assert_eq!(markdown("Report", &split)?, "# Report\n\n**Rep****ort**");
+        // A heading ends at a line break.
+        let lines = r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r>
+            <w:t xml:space="preserve">Annual </w:t><w:br/><w:t>Report</w:t></w:r></w:p>"#;
+        assert_eq!(
+            markdown("Annual Report", lines)?,
+            "# Annual Report\n\n# Annual \nReport"
+        );
+        let whole = format!("<w:p>{}{}</w:p>", bold("Annual "), bold("Report"));
+        assert_eq!(markdown("Annual Report", &whole)?, "**Annual** **Report**");
         Ok(())
     }
 
