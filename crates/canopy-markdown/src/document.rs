@@ -574,15 +574,27 @@ impl DocumentSnapshot {
     }
     /// Materialize a displayed selection, expanding atomic cards.
     pub fn copy_range(&self, range: &ReadingRange) -> Option<String> {
-        let a = self.unit_position(range.start.unit_id)?;
-        let b = self.unit_position(range.end.unit_id)?;
-        let (start, end) = if (a, range.start.offset) <= (b, range.end.offset) {
-            ((a, range.start.offset), (b, range.end.offset))
-        } else {
-            ((b, range.end.offset), (a, range.start.offset))
+        self.selected(range)?
+            .try_fold(String::new(), |mut out, piece| {
+                out.extend(piece?);
+                Some(out)
+            })
+    }
+    /// Return what `range` selects of each unit in reading order: the
+    /// separator before the unit, which the first has none of, and its text.
+    /// An atomic unit is selected whole, and an offset past the end of a unit
+    /// takes its end. A text that would cut a character is `None`. Return
+    /// `None` when the document does not hold both units of `range`.
+    pub(crate) fn selected(
+        &self,
+        range: &ReadingRange,
+    ) -> Option<impl Iterator<Item = Option<[&str; 2]>>> {
+        let key = |position: ReadingPosition| {
+            Some((self.unit_position(position.unit_id)?, position.offset))
         };
-        let mut out = String::new();
-        for index in start.0..=end.0 {
+        let (a, b) = (key(range.start)?, key(range.end)?);
+        let (start, end) = if a <= b { (a, b) } else { (b, a) };
+        Some((start.0..=end.0).map(move |index| {
             let unit = &self.units[index];
             let from = if index == start.0 && !unit.atomic {
                 start.1.min(unit.text.len())
@@ -594,12 +606,13 @@ impl DocumentSnapshot {
             } else {
                 unit.text.len()
             };
-            if index > start.0 {
-                out.push_str(self.separator(index));
-            }
-            out.push_str(unit.text.get(from..to)?);
-        }
-        Some(out)
+            let separator = if index > start.0 {
+                self.separator(index)
+            } else {
+                ""
+            };
+            Some([separator, unit.text.get(from..to)?])
+        }))
     }
     /// Restore by identity, then containing source span, then the nearest
     /// source neighbor.

@@ -22,7 +22,7 @@ use canopy_widgets::regex_search::{CompiledQuery, SearchQuery};
 
 use crate::{
     PreparedDocument, ViewType,
-    document::{DocumentSnapshot, ObjectKind, ParseLimits, ReadingRange},
+    document::{DocumentSnapshot, ObjectKind, ParseLimits, ReadingPosition, ReadingRange},
     presentation::{GeometryKey, PresentationSnapshot, Supplied},
     search::{SearchLimits, SearchResults, search_document},
     source_store::SourceSnapshot,
@@ -1262,50 +1262,32 @@ fn serialize_copy(input: CopyInput, max_bytes: usize) -> Result<String, WorkErro
             selection,
         } => {
             let mut output = String::new();
-            let (start, end) = if let Some(selection) = selection {
-                let a = document
-                    .unit_position(selection.start.unit_id)
-                    .ok_or_else(|| WorkError::Failed("Missing copy selection start".into()))?;
-                let b = document
-                    .unit_position(selection.end.unit_id)
-                    .ok_or_else(|| WorkError::Failed("Missing copy selection end".into()))?;
-                let from = (a, selection.start.offset);
-                let to = (b, selection.end.offset);
-                if from <= to { (from, to) } else { (to, from) }
-            } else {
-                let Some(last) = document.units.last() else {
-                    return Ok(output);
-                };
-                ((0, 0), (document.units.len() - 1, last.text.len()))
+            let selection = match (selection, document.units.first(), document.units.last()) {
+                (Some(selection), ..) => selection,
+                (None, Some(first), Some(last)) => ReadingRange {
+                    start: ReadingPosition {
+                        unit_id: first.id,
+                        offset: 0,
+                    },
+                    end: ReadingPosition {
+                        unit_id: last.id,
+                        offset: last.text.len(),
+                    },
+                },
+                _ => return Ok(output),
             };
-            for index in start.0..=end.0 {
-                let unit = &document.units[index];
-                let from = if index == start.0 && !unit.atomic {
-                    start.1.min(unit.text.len())
-                } else {
-                    0
-                };
-                let to = if index == end.0 && !unit.atomic {
-                    end.1.min(unit.text.len())
-                } else {
-                    unit.text.len()
-                };
-                let part = unit
-                    .text
-                    .get(from..to)
-                    .ok_or_else(|| WorkError::Failed("Invalid readable selection".into()))?;
-                let separator = if index == start.0 {
-                    ""
-                } else {
-                    document.separator(index)
-                };
-                if separator.len().saturating_add(part.len())
-                    > max_bytes.saturating_sub(output.len())
-                {
-                    return Err(too_large());
+            let pieces = document
+                .selected(&selection)
+                .ok_or_else(|| WorkError::Failed("Missing copy selection".into()))?;
+            for piece in pieces {
+                let piece =
+                    piece.ok_or_else(|| WorkError::Failed("Invalid readable selection".into()))?;
+                for text in piece {
+                    if text.len() > max_bytes - output.len() {
+                        return Err(too_large());
+                    }
+                    output.push_str(text);
                 }
-                output.push_str(separator);
-                output.push_str(part);
             }
             Ok(output)
         }

@@ -1568,51 +1568,26 @@ fn valid_position(document: &DocumentSnapshot, position: ReadingPosition) -> boo
     })
 }
 
-/// Compare borrowed projection pieces, including separators. This scans
-/// selected bytes without allocating another copy of potentially large card
+/// Return whether `range` selects the same text in both documents. This scans
+/// the selected bytes without allocating another copy of potentially large card
 /// payloads.
 fn same_projection(old: &DocumentSnapshot, next: &DocumentSnapshot, range: &ReadingRange) -> bool {
-    /// Borrow selected projection slices and their inter-unit separators.
-    fn pieces<'a>(
+    /// The bytes that `range` selects in `document`, if both its ends are
+    /// valid there.
+    fn bytes<'a>(
         document: &'a DocumentSnapshot,
-        range: &ReadingRange,
-    ) -> Option<impl Iterator<Item = &'a str>> {
+        range: &'a ReadingRange,
+    ) -> Option<impl Iterator<Item = u8> + 'a> {
         if !valid_position(document, range.start) || !valid_position(document, range.end) {
             return None;
         }
-        let a = document.unit_position(range.start.unit_id)?;
-        let b = document.unit_position(range.end.unit_id)?;
-        let (start, end) = if (a, range.start.offset) <= (b, range.end.offset) {
-            ((a, range.start.offset), (b, range.end.offset))
-        } else {
-            ((b, range.end.offset), (a, range.start.offset))
-        };
-        Some((start.0..=end.0).flat_map(move |index| {
-            let unit = &document.units[index];
-            let from = if index == start.0 && !unit.atomic {
-                start.1
-            } else {
-                0
-            };
-            let to = if index == end.0 && !unit.atomic {
-                end.1
-            } else {
-                unit.text.len()
-            };
-            [
-                if index > start.0 {
-                    document.separator(index)
-                } else {
-                    ""
-                },
-                &unit.text[from..to],
-            ]
-        }))
+        let pieces = document.selected(range)?;
+        Some(pieces.flatten().flatten().flat_map(str::bytes))
     }
-    let (Some(old), Some(next)) = (pieces(old, range), pieces(next, range)) else {
-        return false;
-    };
-    old.flat_map(str::bytes).eq(next.flat_map(str::bytes))
+    match (bytes(old, range), bytes(next, range)) {
+        (Some(old), Some(next)) => old.eq(next),
+        _ => false,
+    }
 }
 
 /// Locate an object's inline reading span, or the start of its card unit.
