@@ -5,12 +5,7 @@
 //! converts headings, formatted runs, lists, blockquotes, hyperlinks, and Word
 //! tables into clean Markdown for `canopy-markdown`.
 
-use std::{
-    collections::{HashMap, HashSet},
-    fmt::Write as _,
-    mem,
-    path::Path,
-};
+use std::{collections::HashMap, fmt::Write as _, mem, path::Path};
 
 use roxmltree::{Children, Document, Node};
 
@@ -183,9 +178,6 @@ struct Level {
 struct Lists {
     /// The number of the last item of each ordered list at each level.
     counters: HashMap<(String, usize), usize>,
-    /// The lists that something else came after. Their numbers start again,
-    /// which may not be what the document shows.
-    cut: HashSet<String>,
     /// The items that the next one may nest in, the outer one first.
     open: Vec<OpenItem>,
 }
@@ -214,7 +206,6 @@ impl Lists {
         });
         let key = (num_id, level);
         let ordered = numbering.get(&key).is_some_and(|l| l.ordered);
-        let is_cut = self.cut.contains(&key.0);
         let mut sibling = None;
         while self.open.last().is_some_and(|open| open.level >= level) {
             sibling = self.open.pop();
@@ -229,7 +220,7 @@ impl Lists {
             // the other character after its number.
             let before = sibling.as_ref().and_then(|item| item.number);
             let (follows, delimiter) = match before {
-                Some((last, delimiter)) if last + 1 == *count || is_cut => (true, delimiter),
+                Some((last, delimiter)) if last + 1 == *count => (true, delimiter),
                 Some((_, '.')) => (false, ')'),
                 _ => (false, '.'),
             };
@@ -272,8 +263,7 @@ impl Lists {
 
     /// End every list, so that the next item starts one.
     fn end(&mut self) {
-        self.cut
-            .extend(self.counters.drain().map(|((num_id, _), _)| num_id));
+        self.counters.clear();
         self.open.clear();
     }
 }
@@ -1247,22 +1237,25 @@ mod tests {
             item(2, 0, "d"),
         ];
         assert_eq!(preview(&items.concat())?, "1. a\n2. b\n1) c\n\n3. d");
-        // The numbers of the first list start again after the paragraph.
-        let body = [
-            item(2, 0, "a"),
-            "<w:p><w:r><w:t>p</w:t></w:r></w:p>".to_owned(),
-        ]
-        .concat()
-            + &item(4, 0, "b")
-            + &item(2, 0, "c");
+        Ok(())
+    }
+
+    #[test]
+    fn no_item_joins_the_numbers_of_another_list() -> anyhow::Result<()> {
+        // In one Markdown list with the item before it, each last item here
+        // would show as 2.
+        let heading =
+            r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>h</w:t></w:r></w:p>"#;
+        let first = [item(4, 0, "a"), item(4, 1, "x"), heading.to_owned()].concat();
+        let body = [first.clone(), item(2, 0, "b"), item(4, 1, "y")];
         assert_eq!(
-            preview(&body)?,
-            "1. a
-
-p
-
-1. b
-1. c"
+            preview(&body.concat())?,
+            "1. a\n   1. x\n\n# h\n\n1. b\n   1. y"
+        );
+        let body = [first, item(2, 1, "b"), item(4, 1, "y")];
+        assert_eq!(
+            preview(&body.concat())?,
+            "1. a\n   1. x\n\n# h\n\n1. b\n1) y"
         );
         Ok(())
     }
