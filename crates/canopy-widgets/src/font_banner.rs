@@ -33,7 +33,7 @@ pub struct FontBanner {
     effects: FontEffects,
     /// The banner's own mosaic tier, or none to follow the terminal's glyphs.
     tier: Option<Tier>,
-    /// Cached layout keyed by size and text.
+    /// Cached layout, with everything that it was built from.
     cache: Option<LayoutCache>,
 }
 
