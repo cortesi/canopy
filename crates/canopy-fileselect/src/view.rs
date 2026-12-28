@@ -77,7 +77,7 @@ fn pane_layout_for_count(count: u32) -> Result<PaneLayout> {
 }
 
 /// Return the numeric pane count of `layout`.
-const fn pane_count_of(layout: PaneLayout) -> u32 {
+pub(crate) const fn pane_count_of(layout: PaneLayout) -> u32 {
     match layout {
         PaneLayout::One => 1,
         PaneLayout::Two => 2,

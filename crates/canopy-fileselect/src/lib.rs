@@ -1433,11 +1433,7 @@ impl FileSelect {
     #[command]
     #[must_use]
     pub fn panes(&self) -> u32 {
-        match self.pane_layout {
-            PaneLayout::One => 1,
-            PaneLayout::Two => 2,
-            PaneLayout::Three => 3,
-        }
+        view::pane_count_of(self.pane_layout)
     }
 
     /// Return the current column width policy for automation.
