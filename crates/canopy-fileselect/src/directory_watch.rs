@@ -40,10 +40,6 @@ impl ObservedDirectory {
             .is_some_and(|path| self.stamp != Stamp::read(path))
     }
 
-    fn observe(&mut self) {
-        self.stamp = self.path.as_deref().and_then(Stamp::read);
-    }
-
     fn accept(&mut self, stamp: Option<Stamp>) {
         self.stamp = stamp;
     }
@@ -93,9 +89,12 @@ impl DirectoryWatch {
         self.feeds = [None, None, None];
     }
 
+    /// Watch `path` as the viewed directory, from its state now.
     pub(crate) fn track_view(&mut self, path: Option<&Path>) {
-        self.view.track(path);
-        self.view.observe();
+        self.view = ObservedDirectory {
+            path: path.map(Path::to_path_buf),
+            stamp: path.and_then(Stamp::read),
+        };
     }
 
     /// Use the stamps captured before navigation read its new listings.
