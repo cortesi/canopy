@@ -116,15 +116,18 @@ impl Editor {
     /// Return a linewise range covering logical lines `first..=last` (excluding
     /// the trailing line break on `last`).
     pub(super) fn line_span(&self, first: usize, last: usize) -> TextRange {
-        let (first, last) = if first <= last {
-            (first, last)
-        } else {
-            (last, first)
-        };
         TextRange::new(
             TextPosition::new(first, 0),
             self.buffer.line_end_position(last, false),
         )
+    }
+
+    /// Return the linewise target of logical lines `first..=last`.
+    fn whole_lines(&self, first: usize, last: usize) -> ResolvedTarget {
+        ResolvedTarget::Range {
+            range: self.line_span(first, last),
+            linewise: true,
+        }
     }
 
     /// Resolve `(op, target)` from the current cursor.
@@ -137,10 +140,7 @@ impl Editor {
         match target {
             OperatorTarget::Line => {
                 let line = self.buffer.cursor().line;
-                Some(ResolvedTarget::Range {
-                    range: self.line_span(line, line),
-                    linewise: true,
-                })
+                Some(self.whole_lines(line, line))
             }
             OperatorTarget::Object(object, include) => {
                 let clamped = motion::clamp_to_char(&self.buffer, self.buffer.cursor());
@@ -155,10 +155,7 @@ impl Editor {
                         let first = area.anchor.min(area.cursor);
                         let last = area.anchor.max(area.cursor);
                         if area.linewise {
-                            Some(ResolvedTarget::Range {
-                                range: self.line_span(first.line, last.line),
-                                linewise: true,
-                            })
+                            Some(self.whole_lines(first.line, last.line))
                         } else {
                             Some(ResolvedTarget::Range {
                                 range: TextRange::new(first, self.after_char(last)),
@@ -199,24 +196,12 @@ impl Editor {
             }
             // In operator-pending mode, vertical motions always operate on
             // whole logical lines so edits never depend on viewport wrap width.
-            Motion::Down => (line + 1 < lines).then(|| ResolvedTarget::Range {
-                range: self.line_span(line, line + 1),
-                linewise: true,
-            }),
-            Motion::Up => (line > 0).then(|| ResolvedTarget::Range {
-                range: self.line_span(line - 1, line),
-                linewise: true,
-            }),
+            Motion::Down => (line + 1 < lines).then(|| self.whole_lines(line, line + 1)),
+            Motion::Up => (line > 0).then(|| self.whole_lines(line - 1, line)),
             // `j` and `k` after an operator are the line motions above.
             Motion::Row(_) => None,
-            Motion::Top => Some(ResolvedTarget::Range {
-                range: self.line_span(0, line),
-                linewise: true,
-            }),
-            Motion::Bottom => Some(ResolvedTarget::Range {
-                range: self.line_span(line, lines - 1),
-                linewise: true,
-            }),
+            Motion::Top => Some(self.whole_lines(0, line)),
+            Motion::Bottom => Some(self.whole_lines(line, lines - 1)),
             Motion::LineStart => Self::exclusive_between(TextPosition::new(line, 0), cursor),
             Motion::FirstNonBlank => {
                 let target = TextPosition::new(line, motion::first_non_blank(&self.buffer, line));
@@ -279,10 +264,7 @@ impl Editor {
         }
         let last = end.line - 1;
         if start.column <= motion::first_non_blank(&self.buffer, start.line) {
-            return Some(ResolvedTarget::Range {
-                range: self.line_span(start.line, last),
-                linewise: true,
-            });
+            return Some(self.whole_lines(start.line, last));
         }
         Self::exclusive_between(start, self.buffer.line_end_position(last, false))
     }
@@ -406,10 +388,7 @@ impl Editor {
             return self.exclusive_range(cursor, target);
         }
         if cursor.column == 0 {
-            return Some(ResolvedTarget::Range {
-                range: self.line_span(cursor.line, target.line),
-                linewise: true,
-            });
+            return Some(self.whole_lines(cursor.line, target.line));
         }
         Self::exclusive_between(cursor, self.after_char(target))
     }
