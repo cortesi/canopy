@@ -1,6 +1,6 @@
 {
   "title": "Canopy widgets",
-  "generated": 1798437123,
+  "generated": 1798446552,
   "font_size": 14.0,
   "scale": 2.0,
   "sizes": [
@@ -522,7 +522,7 @@
     {
       "id": "box-scroll-double",
       "title": "Double track",
-      "caption": "Both lines resume at the end of the solid thumb. Follow the two lines into the corners.",
+      "caption": "Follow the pane dividers into the outer rail above and below the dialog. The channel between the rails stays open. The first divider meets the bottom thumb without getting wider.",
       "script": "box.luau",
       "shots": [
         {
@@ -534,6 +534,26 @@
         {
           "size": "80x24",
           "file": "box-scroll-double-80x24.png",
+          "width": 1360,
+          "height": 888
+        }
+      ]
+    },
+    {
+      "id": "box-scroll-split",
+      "title": "Thumb starts on a divider",
+      "caption": "The thumb starts inside the first divider. Check where the two halves of the divider meet the thumb and the double rail.",
+      "script": "box.luau",
+      "shots": [
+        {
+          "size": "110x36",
+          "file": "box-scroll-split-110x36.png",
+          "width": 1870,
+          "height": 1332
+        },
+        {
+          "size": "80x24",
+          "file": "box-scroll-split-80x24.png",
           "width": 1360,
           "height": 888
         }
@@ -706,7 +726,7 @@
     {
       "id": "imgview",
       "title": "Image viewer",
-      "caption": "An image drawn in the terminal, in octants, sextants, and smooth mosaics.",
+      "caption": "The terminal displays the photograph with Kitty graphics. Compare the fine detail with the block rendering on the next page.",
       "script": "imgview.luau",
       "shots": [
         {
@@ -720,7 +740,7 @@
     {
       "id": "imgview-blocks",
       "title": "Image in block elements",
-      "caption": "The same image in the block elements alone, for a font without the mosaics: coarser edges.",
+      "caption": "The same photograph drawn with block elements. Look for the coarser edges along the diagonals.",
       "script": "imgview.luau",
       "shots": [
         {
@@ -1355,7 +1375,7 @@
     {
       "script": "imgview.luau",
       "title": "Imgview",
-      "summary": "The Image viewer gym, as it opens in the full tier, then in the block elements, then its chart of the glyphs of each tier."
+      "summary": "The image viewer opens with native graphics. Compare it with block elements and the chart of glyphs for each tier."
     },
     {
       "script": "markdown.luau",
