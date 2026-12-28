@@ -81,9 +81,7 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
 
     let rels = read_optional(&mut archive, "word/_rels/document.xml.rels", &mut budget);
     // The styles can be in a part of another name.
-    let has_styles = rels
-        .as_ref()
-        .is_some_and(|xml| xml.contains("/relationships/styles\""));
+    let has_styles = names_styles(rels.as_deref());
     let rels = rels.map_or_else(HashMap::new, |xml| parse_hyperlinks(&xml));
 
     let mut numbering = read_optional(&mut archive, "word/numbering.xml", &mut budget)
@@ -176,6 +174,15 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
 /// or packed in an unknown way counts as missing, so that the text still shows.
 fn read_optional(archive: &mut ZipArchive<File>, name: &str, budget: &mut usize) -> Option<String> {
     read_entry_text(archive, name, budget).ok().flatten()
+}
+
+/// Return whether the part `rels` names one with styles. Without `rels`, there
+/// can be styles that nothing names.
+fn names_styles(rels: Option<&str>) -> bool {
+    rels.is_none_or(|xml| {
+        let mut after = xml.split("/relationships/styles").skip(1);
+        after.any(|rest| rest.starts_with(['"', '\'']))
+    })
 }
 
 /// The target of an external link, as Markdown shows it after the text.
@@ -3175,11 +3182,16 @@ mod tests {
         assert!(parse_styles("<html/>", &Numbering::default()).is_none());
         // Here the paragraph is in no list, as far as the file goes.
         assert_eq!(number("Heading1", "", &|_| {})?, "2. y");
+        // Without a part that tells, it can be.
         let rename_both = |bytes: &mut Vec<u8>| {
             rename_styles(bytes);
             rename(bytes, "word/_rels/document.xml.rels");
         };
-        assert_eq!(number("Heading1", &heading, &rename_both)?, "2. y");
+        assert_eq!(number("Heading1", &heading, &rename_both)?, "1. y");
+        assert!(names_styles(Some("Type='a/relationships/styles' Target")));
+        assert!(!names_styles(Some(
+            "Type='a/relationships/stylesWithEffects'"
+        )));
         Ok(())
     }
 
