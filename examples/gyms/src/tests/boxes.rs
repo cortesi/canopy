@@ -1,12 +1,16 @@
-//! The box gym exercises incremental focus independently of geometry changes.
+//! The box gym moves focus, settings and a floating box over one mounted
+//! scene, in every frame mode.
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use canopy::{
     NodeId,
     error::Result,
     geom::{Point, PointI32, RectI32, Size},
-    input::{key, key::Key, mouse},
+    input::{
+        key::{self, Key},
+        mouse::{self, ScrollTrack},
+    },
     layout::{FrameMode, ScrollAxis},
     render::{EdgeRole, GraphicsCapabilities},
     runtime::{FrameCell, FrameCellTrace, FrameContent},
@@ -15,53 +19,57 @@ use canopy::{
 
 use crate::Demo;
 
-#[test]
-fn box_controls_preserve_focus_and_reset_the_layout() -> Result<()> {
-    for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
-        let mut h = Harness::from_canopy(Demo::Box.build(false)?, Size::new(80, 24))?;
-        h.canopy.set_frame_mode(mode);
+/// Every way to draw a frame.
+const MODES: [FrameMode; 3] = [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise];
+
+/// Mount the gym with the panes' dividers in columns 27 and 53.
+fn gym(mode: FrameMode) -> Result<Harness> {
+    let mut h = Harness::from_canopy(Demo::Box.build(false)?, Size::new(80, 24))?;
+    h.canopy.set_frame_mode(mode);
+    h.render()?;
+    Ok(h)
+}
+
+/// Press keys, separated by spaces, with a frame after each.
+fn keys(h: &mut Harness, specs: &str) -> Result<()> {
+    for spec in specs.split_whitespace() {
+        h.key(Key::parse_spec(spec)?)?;
         h.render()?;
-        let focus = h.canopy.with_root_view(|c| c.focused_node()).unwrap();
-        let start = h.buf().capture();
-        assert!(h.tbuf().contains_text("Middle"));
-        assert!(h.tbuf().contains_text("Double"));
-        h.key(Key::parse_spec("Right")?)?;
-        h.render()?;
-        assert_ne!(h.canopy.with_root_view(|c| c.focused_node()), Some(focus));
-        assert_ne!(start, h.buf().capture());
-        for key in ["g", "w", "r", "f", "p", "l", "0"] {
-            h.key(Key::parse_spec(key)?)?;
-            h.render()?;
-            let pane = h.find_nodes("**/columns/specimen")?;
-            assert_eq!(pane.len(), 3);
-            let selected = if key == "0" { 1 } else { 2 };
-            assert_eq!(
-                h.canopy.with_root_view(|c| c.focused_node()),
-                Some(pane[selected])
-            );
-        }
-        assert_eq!(start, h.buf().capture());
     }
     Ok(())
 }
 
-/// All coordinates are physical cells, including the status line.
-fn pointer(action: mouse::Action, button: mouse::Button, x: i32, y: i32) -> mouse::MouseEvent {
-    mouse::MouseEvent {
-        action,
-        button,
-        location: PointI32::new(x, y),
-        offset: None,
-        modifiers: key::Empty,
-    }
+/// Return the node with focus.
+fn focus(h: &Harness) -> NodeId {
+    h.canopy
+        .with_root_view(|c| c.focused_node())
+        .expect("a box has the focus")
 }
 
-/// Read each physical rectangle without performing another paint.
+/// Return the only node at a path.
+fn node(h: &Harness, path: &str) -> Result<NodeId> {
+    let nodes = h.find_nodes(path)?;
+    assert_eq!(nodes.len(), 1, "{path}");
+    Ok(nodes[0])
+}
+
+/// Read a physical rectangle without another paint.
 fn geometry(h: &Harness, node: NodeId) -> RectI32 {
     h.canopy.with_root_view(|c| c.view_of(node).unwrap().outer)
 }
 
-/// A trace must describe exactly the next publication.
+/// Return the bodies of the resting boxes, in reading order.
+fn bodies(h: &Harness) -> Result<Vec<NodeId>> {
+    let mut bodies = h.find_nodes("**/boxes/**/specimen")?;
+    bodies.extend(h.find_nodes("**/boxes/**/image_view")?);
+    bodies.sort_by_key(|&id| {
+        let rect = geometry(h, id);
+        (rect.top(), rect.left())
+    });
+    Ok(bodies)
+}
+
+/// Trace a cell of the next frame.
 fn inspect(h: &mut Harness, x: u32, y: u32) -> Result<Arc<FrameCell>> {
     let request = h.canopy.trace_frame_cell(Point::new(x, y))?;
     h.render()?;
@@ -71,277 +79,259 @@ fn inspect(h: &mut Harness, x: u32, y: u32) -> Result<Arc<FrameCell>> {
     Ok(cell)
 }
 
+/// Return the horizontal track of a frame around `body`.
+fn track(h: &Harness, body: NodeId) -> Result<ScrollTrack> {
+    Ok(h.canopy
+        .scroll_tracks()?
+        .into_iter()
+        .find(|t| t.axis == ScrollAxis::Horizontal && t.target == body)
+        .expect("the box scrolls sideways"))
+}
+
+/// Send a left-button event at a cell of the screen.
+fn pointer(h: &mut Harness, action: mouse::Action, x: i32, y: i32) -> Result<()> {
+    h.mouse(mouse::MouseEvent {
+        action,
+        button: mouse::Button::Left,
+        location: PointI32::new(x, y),
+        offset: None,
+        modifiers: key::Empty,
+    })
+}
+
 #[test]
-fn box_dialog_hit_targets_and_corners_follow_each_drag_and_mode_change() -> Result<()> {
-    use mouse::{
-        Action::{Down, Drag, Up},
-        Button::{Left, Right},
-    };
-    for size in [Size::new(80, 24), Size::new(110, 36)] {
-        let mut h = Harness::from_canopy(Demo::Box.build(false)?, size)?;
-        let panes = h.find_nodes("**/columns/specimen")?;
-        h.key(Key::parse_spec("b")?)?;
-        let positions = panes.iter().map(|&id| geometry(&h, id)).collect::<Vec<_>>();
-        h.key(Key::parse_spec("Left")?)?;
-        assert_eq!(
-            panes.iter().map(|&id| geometry(&h, id)).collect::<Vec<_>>(),
-            positions
-        );
-        let focus = h.canopy.with_root_view(|c| c.focused_node());
-        assert_eq!(focus, Some(panes[0]));
-        h.click_text("1 Help")?;
-        let frame = h
-            .find_nodes("**/holder/dialog/frame")?
-            .into_iter()
-            .find(|&id| !geometry(&h, id).is_empty())
-            .expect("Help has a visible frame");
-        let body = inspect(&mut h, 20, 9)?
-            .hit
-            .expect("Help body catches the drag");
-        assert_eq!(
-            geometry(&h, frame),
-            RectI32::new(17, 5, 40, 13),
-            "{}",
-            h.screen()
-        );
-        assert!(h.find_nodes("**/dialog/frame/body")?.contains(&body));
-        for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
-            h.mouse(pointer(Down, Left, 20, 9))?;
-            h.key(Key::parse_spec("m")?)?;
-            assert_eq!(h.canopy.frame_mode(), mode);
-            h.mouse(pointer(Drag, Left, 21, 10))?;
-            h.mouse(pointer(Up, Left, 21, 10))?;
-            assert_eq!(
-                geometry(&h, frame),
-                RectI32::new(17, 5, 40, 13),
-                "mode switch cancels the old drag"
-            );
-            assert_eq!(inspect(&mut h, 20, 9)?.hit, Some(body));
-            h.mouse(pointer(Down, Left, 20, 9))?;
-            h.mouse(pointer(Drag, Left, 21, 10))?;
-            h.mouse(pointer(Up, Left, 21, 10))?;
-            assert_eq!(geometry(&h, frame), RectI32::new(18, 6, 40, 13));
-            h.mouse(pointer(Down, Right, 21, 10))?;
-            h.mouse(pointer(Drag, Right, 22, 11))?;
-            h.mouse(pointer(Up, Right, 22, 11))?;
-            assert_eq!(geometry(&h, frame), RectI32::new(18, 6, 41, 14));
-            for (x, y) in [(18, 6), (58, 6), (18, 19), (58, 19)] {
-                let cell = inspect(&mut h, x, y)?;
-                if mode == FrameMode::Glyphs {
-                    assert_eq!(cell.content, FrameContent::Glyph);
-                } else {
-                    assert!(cell.rule.is_some_and(|r| r.radius > 0), "{x},{y}: {cell:?}");
-                }
+fn the_movement_keys_reach_every_box_and_move_nothing() -> Result<()> {
+    for [left, down, up, right] in [["h", "j", "k", "l"], ["Left", "Down", "Up", "Right"]] {
+        let mut h = gym(FrameMode::Precise)?;
+        let boxes = bodies(&h)?;
+        assert_eq!(boxes.len(), 12);
+        let places = |h: &Harness| boxes.iter().map(|&id| geometry(h, id)).collect::<Vec<_>>();
+        let (start, resting) = (h.buf().capture(), places(&h));
+        assert_eq!(focus(&h), boxes[0]);
+        for (row, back) in [(0..3, down), (3..7, down), (7..12, "")] {
+            let first = row.start;
+            for id in &boxes[row.start + 1..row.end] {
+                keys(&mut h, right)?;
+                assert_eq!(focus(&h), *id);
+                assert_ne!(h.buf().capture(), start);
             }
-            for key in ["a", "Up", "shift-Left", "shift-Up"] {
-                h.key(Key::parse_spec(key)?)?;
+            for id in boxes[row].iter().rev().skip(1) {
+                keys(&mut h, left)?;
+                assert_eq!(focus(&h), *id);
             }
-            assert_eq!(geometry(&h, frame), RectI32::new(17, 5, 40, 13));
+            assert_eq!(focus(&h), boxes[first]);
+            keys(&mut h, back)?;
         }
-        h.key(Key::parse_spec("2")?)?;
-        let nested = inspect(&mut h, 35, 12)?.hit;
-        assert!(nested.is_some() && nested != Some(body));
-        h.key(Key::parse_spec("x")?)?;
-        assert_eq!(inspect(&mut h, 35, 12)?.hit, Some(body));
-        h.key(Key::parse_spec("x")?)?;
-        assert_eq!(h.canopy.with_root_view(|c| c.focused_node()), focus);
-        assert_ne!(inspect(&mut h, 20, 9)?.hit, Some(body));
-        assert_eq!(panes, h.find_nodes("**/columns/specimen")?);
+        keys(&mut h, &format!("{up} {up}"))?;
+        assert_eq!(focus(&h), boxes[0]);
+        assert_eq!(places(&h), resting);
+        assert_eq!(h.buf().capture(), start);
     }
     Ok(())
 }
 
 #[test]
-fn box_double_track_meets_both_dividers_on_both_sides() -> Result<()> {
-    let mut h = Harness::from_canopy(Demo::Box.build(false)?, Size::new(80, 24))?;
-    h.canopy.set_frame_mode(FrameMode::Precise);
-    for key in ["h", "c", ".", ".", ".", "r", "r", "r", "s"] {
-        h.key(Key::parse_spec(key)?)?;
-    }
-    for x in [27, 53] {
-        for (y, arms) in [(5, 1792), (17, 2816)] {
-            let cell = inspect(&mut h, x, y)?;
-            let j = cell.rule.unwrap();
-            assert_eq!(j.arms, arms, "missing divider at {x},{y}");
-            assert!(cell.stem.is_some());
-            let thumb = x == 27 && y == 17;
-            assert_eq!(
-                cell.horizontal.unwrap().thickness,
-                if thumb { 9 } else { 3 }
-            );
-            // The right divider carries the pane's thumb into the top rail.
-            let pane_thumb = x == 53 && y == 5;
-            assert_eq!(
-                cell.vertical.unwrap().thickness,
-                if pane_thumb { 9 } else { 2 }
-            );
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn box_scroll_steps_cross_the_divider_and_reset() -> Result<()> {
-    for (size, dx) in [(Size::new(80, 24), 0), (Size::new(110, 36), 10)] {
-        let mut h = Harness::from_canopy(Demo::Box.build(false)?, size)?;
-        h.canopy.set_frame_mode(FrameMode::Precise);
-        let track = |h: &Harness| -> Result<mouse::ScrollTrack> {
-            Ok(h.canopy
-                .scroll_tracks()?
-                .into_iter()
-                .find(|t| t.axis == ScrollAxis::Horizontal)
-                .expect("scrolling dialog"))
-        };
-        for key in ["h", "c"] {
-            h.key(Key::parse_spec(key)?)?;
-        }
-        for _ in 0..dx {
-            h.key(Key::parse_spec("d")?)?;
-        }
-        let middle = h.find_nodes("**/columns/specimen")?[1];
-        let seam = (geometry(&h, middle).left() - 1) as u32;
-        assert_eq!(seam, 27 + dx);
-        assert!(inspect(&mut h, seam, 5)?.stem.is_some());
-        for (start, end) in [(0, 9), (4, 13), (8, 17), (13, 17)] {
-            if start > 0 {
-                h.key(Key::parse_spec(".")?)?;
+fn settings_apply_to_every_box_in_place_and_reset() -> Result<()> {
+    for mode in MODES {
+        let mut h = gym(mode)?;
+        let boxes = bodies(&h)?;
+        let start = h.buf().capture();
+        keys(&mut h, "j l l")?;
+        let dashed = focus(&h);
+        for (key, presses) in [
+            ("w", 4),
+            ("c", 5),
+            ("r", 4),
+            ("p", 3),
+            ("f", 2),
+            ("s", 2),
+            ("t", 3),
+        ] {
+            let before = h.buf().capture();
+            keys(&mut h, key)?;
+            // Glyphs have no clearance or radius, and thick glyphs start
+            // above the second width.
+            if mode == FrameMode::Precise || matches!(key, "p" | "f" | "s" | "t") {
+                assert_ne!(h.buf().capture(), before, "{key} in {mode:?}");
             }
-            let t = track(&h)?;
-            assert_eq!(t.thumb_steps(), start..start + 162);
-            let rule = inspect(&mut h, seam, 17)?.rule.unwrap();
-            assert_eq!(rule.width, 128);
-            assert_eq!(rule.arms, 2816);
-            assert_eq!(
-                rule.span.map(|s| s.cuts(17)),
-                (end < 17).then_some([0, end])
-            );
+            for _ in 1..presses {
+                keys(&mut h, key)?;
+            }
+            assert_eq!(h.buf().capture(), before, "{key} in {mode:?}");
+            assert_eq!(focus(&h), dashed);
         }
-        h.key(Key::parse_spec(",")?)?;
-        assert_eq!(track(&h)?.thumb_steps().start, 8);
-        h.key(Key::parse_spec("h")?)?;
-        assert!(track(&h)?.thumb_only);
-        for t in h.canopy.scroll_tracks()?.iter().filter(|t| t.thumb_only) {
-            let (x, y) = match t.axis {
-                ScrollAxis::Horizontal => (t.thumb_start, t.edge - 1),
-                ScrollAxis::Vertical => (t.edge - 1, t.thumb_start + t.thumb_len - 1),
-            };
-            let bare = inspect(&mut h, x, y)?;
-            assert_eq!(bare.content, FrameContent::Blank);
-            let rule = bare.rule.unwrap();
-            assert_eq!(rule.span.unwrap().width, 0);
-            assert_eq!([rule.ne, rule.sw, rule.se], [rule.nw; 3]);
-        }
-        for key in ["0", "h"] {
-            h.key(Key::parse_spec(key)?)?;
-        }
-        assert_eq!(track(&h)?.thumb_steps().start, 0);
+        keys(&mut h, "w c r p f s t J L Enter l 0")?;
+        assert_eq!(bodies(&h)?, boxes);
+        assert_eq!(h.buf().capture(), start, "{mode:?}");
     }
     Ok(())
 }
 
 #[test]
-fn box_help_replay_and_lens_use_the_composed_seam() -> Result<()> {
-    let mut h = Harness::from_canopy(Demo::Box.build(false)?, Size::new(80, 24))?;
-    let action = |h: &mut Harness, name: &str| {
-        h.script(&format!(
-        "canopy.run(command.box_gym.action('{name}'), assert(canopy.find_node('**/box_gym')))\ncanopy.prepare()"))
-    };
-    action(&mut h, "base")?;
-    let before = h.buf().capture();
-    let pane = h.find_nodes("**/columns/specimen")?[1];
-    assert_eq!(geometry(&h, pane).right(), 53, "{}", h.screen());
-    action(&mut h, "help")?;
-    action(&mut h, "thumb")?;
-    let cell = inspect(&mut h, 53, 5)?;
-    assert_eq!(cell.stem_role, Some(EdgeRole::Thumb), "{cell:?}");
-    assert!(cell.bar.is_some() && cell.bar != cell.stem);
-    action(&mut h, "blank")?;
-    assert!(inspect(&mut h, 27, 4)?.rule.is_none());
-    action(&mut h, "move")?;
-    assert!(inspect(&mut h, 27, 4)?.rule.is_some());
-    h.key(Key::parse_spec("i")?)?;
-    h.wait_until(Duration::from_secs(1), |h| {
-        Ok(h.locate("Simulated pixels").is_some())
-    })?;
-    h.key(Key::parse_spec("d")?)?;
-    h.wait_until(Duration::from_secs(1), |h| {
-        Ok(h.locate("(28, 5)").is_some())
-    })?;
-    h.key(Key::parse_spec("i")?)?;
-    action(&mut h, "dismiss")?;
-    action(&mut h, "idle")?;
-    assert!(
-        before == h.buf().capture(),
-        "dismissing Help must restore the original frame"
+fn a_floating_box_follows_the_keys_and_the_pointer() -> Result<()> {
+    use mouse::Action::{Down, Drag, Up};
+    let mut h = gym(FrameMode::Precise)?;
+    let boxes = bodies(&h)?;
+    let start = h.buf().capture();
+    keys(&mut h, "Enter")?;
+    let (frame, body) = (
+        node(&h, "**/floating/frame")?,
+        node(&h, "**/floating/**/specimen")?,
     );
+    assert_eq!(focus(&h), body);
+    assert_eq!(geometry(&h, frame), RectI32::new(20, 3, 40, 7));
+    // The keys that move focus move the box, which stops at the edges.
+    keys(&mut h, "h j")?;
+    assert_eq!(geometry(&h, frame), RectI32::new(19, 4, 40, 7));
+    keys(&mut h, &"k ".repeat(9))?;
+    keys(&mut h, "j l")?;
+    assert_eq!(geometry(&h, frame), RectI32::new(20, 1, 40, 7));
+    keys(&mut h, "j j")?;
+    for mode in MODES {
+        h.canopy.set_frame_mode(mode);
+        h.render()?;
+        pointer(&mut h, Down, 24, 5)?;
+        pointer(&mut h, Drag, 26, 6)?;
+        pointer(&mut h, Up, 26, 6)?;
+        assert_eq!(geometry(&h, frame), RectI32::new(22, 4, 40, 7));
+        assert_eq!(inspect(&mut h, 26, 6)?.hit, Some(body));
+        for (x, y) in [(22, 4), (61, 4), (22, 10), (61, 10)] {
+            let cell = inspect(&mut h, x, y)?;
+            if mode == FrameMode::Glyphs {
+                assert_eq!(cell.content, FrameContent::Glyph);
+            } else {
+                assert!(cell.rule.is_some_and(|r| r.radius > 0), "{x},{y}: {cell:?}");
+            }
+        }
+        keys(&mut h, "h h k")?;
+    }
+    // A click behind the box takes the focus and leaves the box there. The
+    // movement keys then act on the focus again.
+    pointer(&mut h, Down, 5, 5)?;
+    assert_eq!(focus(&h), boxes[0]);
+    keys(&mut h, "j")?;
+    assert_eq!(focus(&h), boxes[3]);
+    assert_eq!(geometry(&h, frame), RectI32::new(20, 3, 40, 7));
+    keys(&mut h, "k Esc")?;
+    assert_eq!(h.buf().capture(), start);
+    // The box goes back to the one that it copied.
+    keys(&mut h, "j j Enter")?;
+    assert!(h.tbuf().contains_text("Mixed"));
+    assert_eq!(focus(&h), body);
+    keys(&mut h, "Enter")?;
+    assert_eq!(focus(&h), boxes[7]);
     Ok(())
 }
 
 #[test]
-fn box_title_moves_from_text_across_a_divider_to_live_video() -> Result<()> {
-    for mode in [FrameMode::Glyphs, FrameMode::Gutters, FrameMode::Precise] {
-        let mut h = Harness::from_canopy(Demo::Box.build(false)?, Size::new(80, 24))?;
-        h.canopy.set_frame_mode(mode);
+fn a_double_box_meets_both_dividers_on_both_sides() -> Result<()> {
+    let mut h = gym(FrameMode::Precise)?;
+    // A separate title leaves the top rule whole.
+    keys(&mut h, "t j l Enter h h h L L L")?;
+    for x in [27, 53] {
+        for (y, arms) in [(3, 1792), (9, 2816)] {
+            let cell = inspect(&mut h, x, y)?;
+            assert_eq!(cell.rule.unwrap().arms, arms, "missing divider at {x},{y}");
+            assert!(cell.stem.is_some() && cell.bar != cell.stem);
+            // The thumb of the box covers the first divider below, and the
+            // thumb of the left pane reaches the rule above.
+            let thumb = |on| if on { 9 } else { 3 };
+            assert_eq!(cell.horizontal.unwrap().thickness, thumb(x == 27 && y == 9));
+            let behind = x == 27 && y == 3;
+            assert_eq!(cell.vertical.unwrap().thickness, if behind { 9 } else { 2 });
+            assert_eq!(cell.stem_role == Some(EdgeRole::Thumb), behind);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_thumb_crosses_a_divider_in_quarter_cells() -> Result<()> {
+    let mut h = gym(FrameMode::Precise)?;
+    keys(&mut h, "j Enter h h h")?;
+    let body = focus(&h);
+    for (start, end) in [(0, 9), (4, 13), (8, 17), (13, 17)] {
+        assert_eq!(track(&h, body)?.thumb_steps(), start..start + 162);
+        let rule = inspect(&mut h, 27, 9)?.rule.unwrap();
+        assert_eq!((rule.width, rule.arms), (128, 2816));
+        assert_eq!(
+            rule.span.map(|s| s.cuts(17)),
+            (end < 17).then_some([0, end])
+        );
+        keys(&mut h, "L")?;
+    }
+    keys(&mut h, "H H")?;
+    assert_eq!(track(&h, body)?.thumb_steps().start, 8);
+    // A box starts at the first column each time that it floats.
+    keys(&mut h, "Enter Enter")?;
+    assert_eq!(track(&h, body)?.thumb_steps().start, 0);
+    Ok(())
+}
+
+#[test]
+fn the_open_look_draws_thumbs_without_rules() -> Result<()> {
+    let mut h = gym(FrameMode::Precise)?;
+    let bare = h.canopy.scroll_tracks()?;
+    let bare = bare.iter().filter(|t| t.thumb_only);
+    assert_eq!(bare.count(), 2, "one look leaves two sides open");
+    // Two steps leave both thumbs with an end inside a cell.
+    keys(&mut h, "j j l l l Enter L L")?;
+    let body = focus(&h);
+    let mut tracks = h.canopy.scroll_tracks()?;
+    tracks.retain(|t| t.target == body);
+    assert_eq!(tracks.len(), 2);
+    for t in tracks {
+        assert!(t.thumb_only);
+        let (x, y) = match t.axis {
+            ScrollAxis::Horizontal => (t.thumb_start, t.edge - 1),
+            ScrollAxis::Vertical => (t.edge - 1, t.thumb_start + t.thumb_len - 1),
+        };
+        let cell = inspect(&mut h, x, y)?;
+        assert_eq!(cell.content, FrameContent::Blank);
+        let rule = cell.rule.unwrap();
+        assert_eq!(rule.span.unwrap().width, 0);
+        assert_eq!([rule.ne, rule.sw, rule.se], [rule.nw; 3]);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_title_covers_text_a_divider_and_a_picture() -> Result<()> {
+    for mode in MODES {
+        let mut h = gym(mode)?;
         h.canopy.set_graphics(GraphicsCapabilities {
             kitty_placeholders: true,
             cell_pixels: Some((17, 37)),
         });
-        h.key(Key::parse_spec("b")?)?;
-        let panes = h.find_nodes("**/columns/specimen")?;
-        assert_eq!(inspect(&mut h, 20, 5)?.content, FrameContent::Text);
-        assert_eq!(inspect(&mut h, 30, 5)?.content, FrameContent::Picture);
-        assert_eq!(geometry(&h, panes[1]).left() - 1, 27);
-        h.key(Key::parse_spec("t")?)?;
-        let scroll = |h: &Harness| {
-            h.canopy
-                .with_root_view(|c| c.view_of(panes[1]).unwrap().scroll.y)
-        };
-        let offset = scroll(&h);
-        assert!(offset > 0);
-        h.key(Key::parse_spec("1")?)?;
-        let body = inspect(&mut h, 20, 9)?.hit.unwrap();
-        let initial = geometry(&h, body);
-        assert_eq!(initial.h, 11, "{}", h.screen());
-        h.click_text("c Inline")?;
-        assert_eq!(geometry(&h, body).h, 10);
-        let title = h.locate("Help").unwrap().tl;
-        let separate = inspect(&mut h, title.x, title.y)?;
-        assert_eq!(separate.caption.as_ref().unwrap().effective, "separate");
-        assert!(separate.caption.as_ref().unwrap().tab.is_none());
-        h.key(Key::parse_spec("c")?)?;
-        assert_eq!(geometry(&h, body), initial);
-        h.click_text("k Panel")?;
-        for step in 0..=10 {
-            if step > 0 {
-                h.key(Key::parse_spec("d")?)?;
-            }
-            let title = h.locate("Help").unwrap().tl;
-            assert_eq!(title, Point::new(20 + step, 5));
+        assert_eq!(inspect(&mut h, 18, 3)?.content, FrameContent::Text);
+        assert_eq!(inspect(&mut h, 30, 3)?.content, FrameContent::Picture);
+        let ground = |h: &Harness, at| h.buf().get(at).unwrap().style.bg;
+        let tab = h.locate("Bands").unwrap().tl;
+        let amber = ground(&h, tab);
+        keys(&mut h, &format!("j j l Enter {}", "h ".repeat(9)))?;
+        for step in 0..=16 {
+            let title = h.locate("Bands").unwrap().tl;
+            assert_eq!(title, Point::new(14 + step, 3));
             let cell = inspect(&mut h, title.x, title.y)?;
             assert_eq!(cell.content, FrameContent::Caption);
+            assert!(cell.rule.is_none());
             let caption = cell.caption.as_ref().unwrap();
             assert_eq!(caption.effective, "inline");
-            assert_eq!(caption.text.tl, title);
             let tab = caption.tab.unwrap();
-            assert_eq!((tab.tl.x, tab.w), (title.x - 1, 6));
-            assert!(cell.rule.is_none());
+            assert_eq!((tab.tl.x, tab.w), (title.x - 1, 7));
             for x in tab.tl.x..tab.right() {
-                let bg = h.buf().get(Point::new(x, title.y)).unwrap().style.bg;
-                assert_eq!(bg, canopy::rgb!("ffce72"));
+                assert_eq!(ground(&h, Point::new(x, title.y)), amber);
             }
+            keys(&mut h, "l")?;
         }
-        h.key(Key::parse_spec("v")?)?;
-        assert!(h.buf().graphics().iter().any(|image| image.revision > 1));
-        assert_eq!(inspect(&mut h, 30, 5)?.content, FrameContent::Caption);
-        h.key(Key::parse_spec("k")?)?;
-        assert_eq!(
-            h.buf().get(Point::new(30, 5)).unwrap().style.bg,
-            canopy::rgb!("096379")
-        );
-        h.key(Key::parse_spec("x")?)?;
-        assert_eq!(inspect(&mut h, 30, 5)?.content, FrameContent::Picture);
-        assert_eq!(scroll(&h), offset);
-        assert_eq!(panes, h.find_nodes("**/columns/specimen")?);
+        keys(&mut h, "t")?;
+        let title = h.locate("Bands").unwrap().tl;
+        let cell = inspect(&mut h, title.x, title.y)?;
+        let caption = cell.caption.as_ref().unwrap();
+        assert_eq!(caption.effective, "separate");
+        assert!(caption.tab.is_none());
+        keys(&mut h, "Esc")?;
+        assert_eq!(inspect(&mut h, 30, 3)?.content, FrameContent::Picture);
     }
     Ok(())
 }

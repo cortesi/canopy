@@ -226,46 +226,35 @@ cargo run -p canopyctl -- eval --frame-mode precise \
 ```
 
 For interactive checks, run `cargo run -p gyms -- box` from the workspace
-root. Press **b** for the frame laboratory. Press **1** for Help and
-**2** for a second dialog. Use **a**, **d**, **Up** and **Down** to move
-the front dialog one cell. Hold **Shift** with an arrow to resize it.
-Press **i** to magnify the selected cell. The lens simulates the pixels.
+root. The box gym shows every look of a frame on one screen, below three
+connected panes. Settings such as width, clearance and padding apply to all
+of the boxes at once. Any look can also float over the others, so that its
+rules, title and thumbs cross text, a picture and the dividers of the panes.
+Move the floating box by keys or drag it. Help lists the keys.
 
-Use **m** to change the drawing mode. On a live terminal, Auto honors
-startup settings and the latest probe. A temporary switch to glyphs
-keeps the negotiated mouse units. Headless previews also offer gutters.
-Press **v** to step the video and **t** to move the thumb.
+The gym can switch between glyphs and the best frames of the terminal. On a
+live terminal, that honors startup settings and the latest probe, and a
+temporary switch to glyphs keeps the negotiated mouse units. Changing mode
+cancels an active drag.
 
 In the inspector press `i` to cycle frame details and `t` to trace the
 current cell. Use Left and Right for columns and Shift-Up and Shift-Down
 for rows. The trace describes the last Canopy publication. Compare it with
 the receiving terminal's border runs to check that the receiver stored it.
 
-In the box gym press `b` for the lab, `1` for Help and `2` for a second
-dialog. Move with `a`, `d`, Up and Down. Shift and the arrow keys resize.
-Use `c` for placement, `k` for tab colors, `t` for the thumb, `v` for
-the next video frame and `i` for simulated magnified pixels. Press `m`
-to switch modes. A live session returns to the latest probe on Auto
-and still respects `--glyph-frames`. Headless mode can simulate all three
-layouts. Changing mode cancels an active drag.
-
-Press `h` to open a scrolling dialog, then `,` or `.` to move one column
-at a time. The canvas is four times as wide as the viewport, so the thumb
-moves about a quarter cell per step. Press `h` again for bare scrollbars
-on both axes and once more to turn scrolling off. Use `g` for clearance. For patterned
-rails, cycle `r` to zero and press `s`. Press `0` to reset the scene.
-The [box gallery](gallery/index.html#box-scroll@80x24) shows both ends
-over text, a crossing at a divider, minimum clearance and each rail style.
-
-To reproduce a Help crossing from a script, start the box gym and run
-the same named actions as the offscreen fixture.
+To reproduce a crossing from a script, start the box gym, focus a look and
+float it. Its canvas is four times as wide as its view, so each column of
+scrolling moves the thumb by about a quarter of a cell. The
+[box gallery](gallery/index.html#box-float@80x24) shows such crossings.
 
 ```lua
 local gym = assert(canopy.find_node("**/box_gym"))
-for _, action in {"base", "help", "thumb", "blank", "move"} do
-    canopy.run(command.box_gym.action(action), gym)
+for _, key in { "j", "l", "Enter" } do
+    canopy.send_key(key)
     canopy.prepare()
 end
+canopy.run(command.box_gym.nudge(-3, 0), gym)
+canopy.prepare()
 ```
 
 See [Testing](./scripting.md#testing) for the border runs, caption text,

@@ -1,6 +1,6 @@
 {
   "title": "Canopy widgets",
-  "generated": 1798446552,
+  "generated": 1798449624,
   "font_size": 14.0,
   "scale": 2.0,
   "sizes": [
@@ -248,134 +248,144 @@
       ]
     },
     {
-      "id": "box-middle",
-      "title": "Connected boxes",
-      "caption": "Follow the middle frame into the two shared dividers. Each label gives the available content size in cells.",
+      "id": "box",
+      "title": "The box model",
+      "caption": "Three connected panes share their dividers. Each frame below them shows one look. The digits and letters mark the edges of the content.",
       "script": "box.luau",
       "shots": [
         {
           "size": "110x36",
-          "file": "box-middle-110x36.png",
+          "file": "box-110x36.png",
           "width": 1870,
-          "height": 1332
+          "height": 1332,
+          "missing": [
+            "界"
+          ]
         },
         {
           "size": "80x24",
-          "file": "box-middle-80x24.png",
+          "file": "box-80x24.png",
           "width": 1360,
-          "height": 888
+          "height": 888,
+          "missing": [
+            "界"
+          ]
         }
       ]
     },
     {
-      "id": "box-left",
-      "title": "Left pane",
-      "caption": "The left pane owns one arm at each end of the first divider.",
+      "id": "box-focus",
+      "title": "Focus",
+      "caption": "Focus recolors the rules and the ground of a box and moves nothing. The two colors of this box meet in square corners between its round ones.",
       "script": "box.luau",
       "shots": [
         {
           "size": "110x36",
-          "file": "box-left-110x36.png",
+          "file": "box-focus-110x36.png",
           "width": 1870,
-          "height": 1332
+          "height": 1332,
+          "missing": [
+            "界"
+          ]
         },
         {
           "size": "80x24",
-          "file": "box-left-80x24.png",
+          "file": "box-focus-80x24.png",
           "width": 1360,
-          "height": 888
-        }
-      ]
-    },
-    {
-      "id": "box-right",
-      "title": "Right pane",
-      "caption": "The second divider follows focus. The first divider returns to its resting color.",
-      "script": "box.luau",
-      "shots": [
-        {
-          "size": "110x36",
-          "file": "box-right-110x36.png",
-          "width": 1870,
-          "height": 1332
-        },
-        {
-          "size": "80x24",
-          "file": "box-right-80x24.png",
-          "width": 1360,
-          "height": 888
+          "height": 888,
+          "missing": [
+            "界"
+          ]
         }
       ]
     },
     {
       "id": "box-wide",
-      "title": "Wide lines",
-      "caption": "Greater clearance and a larger corner radius leave the same number of content cells.",
+      "title": "Wide rules",
+      "caption": "Wider rules with more clearance and larger corners leave the same number of content cells.",
       "script": "box.luau",
       "shots": [
         {
           "size": "110x36",
           "file": "box-wide-110x36.png",
           "width": 1870,
-          "height": 1332
+          "height": 1332,
+          "missing": [
+            "界"
+          ]
         },
         {
           "size": "80x24",
           "file": "box-wide-80x24.png",
           "width": 1360,
-          "height": 888
+          "height": 888,
+          "missing": [
+            "界"
+          ]
         }
       ]
     },
     {
-      "id": "box-lines",
-      "title": "Line styles",
-      "caption": "The lower samples have just two horizontal rules. Plus signs mark the four corners of each pane’s content area.",
+      "id": "box-clear",
+      "title": "Clear boxes",
+      "caption": "Square corners, no grounds and no scrollbars. The open look then has nothing on its right and bottom sides.",
       "script": "box.luau",
       "shots": [
         {
           "size": "110x36",
-          "file": "box-lines-110x36.png",
+          "file": "box-clear-110x36.png",
           "width": 1870,
-          "height": 1332
+          "height": 1332,
+          "missing": [
+            "界"
+          ]
         },
         {
           "size": "80x24",
-          "file": "box-lines-80x24.png",
+          "file": "box-clear-80x24.png",
           "width": 1360,
-          "height": 888
+          "height": 888,
+          "missing": [
+            "界"
+          ]
         }
       ]
     },
     {
       "id": "box-padding",
-      "title": "Padded boxes",
-      "caption": "A cell of padding on every side makes the bodies two columns narrower and two rows shorter.",
+      "title": "Padding and separate titles",
+      "caption": "A cell of padding surrounds the content, and each title takes a row of its own under an unbroken rule.",
       "script": "box.luau",
       "shots": [
         {
           "size": "110x36",
           "file": "box-padding-110x36.png",
           "width": 1870,
-          "height": 1332
+          "height": 1332,
+          "missing": [
+            "界"
+          ]
         },
         {
           "size": "80x24",
           "file": "box-padding-80x24.png",
           "width": 1360,
-          "height": 888
+          "height": 888,
+          "missing": [
+            "界"
+          ]
         }
       ]
     },
     {
-      "id": "box-inline",
-      "title": "Inline title",
-      "caption": "Help interrupts the top rule. The amber tab covers the text behind it, including a blank cell at either end. Eleven rows remain for content.",
+      "id": "box-glyphs",
+      "title": "Glyphs",
+      "caption": "The same boxes on a terminal without borders. Every box keeps its size.",
       "script": "box.luau",
       "shots": [
         {
           "size": "110x36",
-          "file": "box-inline-110x36.png",
+          "file": "box-glyphs-110x36.png",
           "width": 1870,
           "height": 1332,
           "missing": [
@@ -384,7 +394,7 @@
         },
         {
           "size": "80x24",
-          "file": "box-inline-80x24.png",
+          "file": "box-glyphs-80x24.png",
           "width": 1360,
           "height": 888,
           "missing": [
@@ -394,248 +404,184 @@
       ]
     },
     {
-      "id": "box-separate",
-      "title": "Separate title",
-      "caption": "The dialog stays the same size. A continuous rule now runs above the title, leaving ten rows for content.",
-      "script": "box.luau",
-      "shots": [
-        {
-          "size": "110x36",
-          "file": "box-separate-110x36.png",
-          "width": 1870,
-          "height": 1332,
-          "missing": [
-            "界"
-          ]
-        },
-        {
-          "size": "80x24",
-          "file": "box-separate-80x24.png",
-          "width": 1360,
-          "height": 888,
-          "missing": [
-            "界"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "box-scroll",
-      "title": "Thumb over text",
-      "caption": "Check both ends of the bottom thumb. The letters behind the dialog should stay visible with a strip of clear space next to the ink.",
-      "script": "box.luau",
-      "shots": [
-        {
-          "size": "110x36",
-          "file": "box-scroll-110x36.png",
-          "width": 1870,
-          "height": 1332
-        },
-        {
-          "size": "80x24",
-          "file": "box-scroll-80x24.png",
-          "width": 1360,
-          "height": 888
-        }
-      ]
-    },
-    {
-      "id": "box-scroll-edge",
-      "title": "One column later",
-      "caption": "The ruler has advanced one digit. The thumb has moved a quarter cell and its right end now lands on a cell boundary.",
-      "script": "box.luau",
-      "shots": [
-        {
-          "size": "110x36",
-          "file": "box-scroll-edge-110x36.png",
-          "width": 1870,
-          "height": 1332
-        },
-        {
-          "size": "80x24",
-          "file": "box-scroll-edge-80x24.png",
-          "width": 1360,
-          "height": 888
-        }
-      ]
-    },
-    {
-      "id": "box-scroll-tight",
-      "title": "Minimum clearance",
-      "caption": "With the smallest gap the thumb gets thinner. Check for space between the ink and the text on both sides of the rule.",
-      "script": "box.luau",
-      "shots": [
-        {
-          "size": "110x36",
-          "file": "box-scroll-tight-110x36.png",
-          "width": 1870,
-          "height": 1332
-        },
-        {
-          "size": "80x24",
-          "file": "box-scroll-tight-80x24.png",
-          "width": 1360,
-          "height": 888
-        }
-      ]
-    },
-    {
-      "id": "box-scroll-join",
+      "id": "box-float",
       "title": "Over a divider",
-      "caption": "The bottom thumb ends halfway across the first divider cell. The top rule meets the same divider in a T.",
+      "caption": "The thumb of the floating box ends inside the cell of the first divider. The divider stays thin, and the text on both sides keeps its clear space.",
       "script": "box.luau",
       "shots": [
         {
           "size": "110x36",
-          "file": "box-scroll-join-110x36.png",
+          "file": "box-float-110x36.png",
           "width": 1870,
-          "height": 1332
+          "height": 1332,
+          "missing": [
+            "界"
+          ]
         },
         {
           "size": "80x24",
-          "file": "box-scroll-join-80x24.png",
+          "file": "box-float-80x24.png",
           "width": 1360,
-          "height": 888
+          "height": 888,
+          "missing": [
+            "界"
+          ]
         }
       ]
     },
     {
-      "id": "box-scroll-cross",
-      "title": "Across the divider",
-      "caption": "Watch the right end advance another quarter cell across the divider. It should keep its length and leave the divider thin.",
+      "id": "box-float-step",
+      "title": "One column later",
+      "caption": "The rulers have advanced by one. The thumb has moved by a quarter of a cell and kept its length.",
       "script": "box.luau",
       "shots": [
         {
           "size": "110x36",
-          "file": "box-scroll-cross-110x36.png",
+          "file": "box-float-step-110x36.png",
           "width": 1870,
-          "height": 1332
+          "height": 1332,
+          "missing": [
+            "界"
+          ]
         },
         {
           "size": "80x24",
-          "file": "box-scroll-cross-80x24.png",
+          "file": "box-float-step-80x24.png",
           "width": 1360,
-          "height": 888
+          "height": 888,
+          "missing": [
+            "界"
+          ]
         }
       ]
     },
     {
-      "id": "box-scroll-double",
-      "title": "Double track",
-      "caption": "Follow the pane dividers into the outer rail above and below the dialog. The channel between the rails stays open. The first divider meets the bottom thumb without getting wider.",
+      "id": "box-float-double",
+      "title": "Double rails",
+      "caption": "Each divider meets the outer rail in a T, and the channel between the rails stays open. The thumb of the left pane reaches the upper rail without widening it.",
       "script": "box.luau",
       "shots": [
         {
           "size": "110x36",
-          "file": "box-scroll-double-110x36.png",
+          "file": "box-float-double-110x36.png",
           "width": 1870,
-          "height": 1332
+          "height": 1332,
+          "missing": [
+            "界"
+          ]
         },
         {
           "size": "80x24",
-          "file": "box-scroll-double-80x24.png",
+          "file": "box-float-double-80x24.png",
           "width": 1360,
-          "height": 888
+          "height": 888,
+          "missing": [
+            "界"
+          ]
         }
       ]
     },
     {
-      "id": "box-scroll-split",
-      "title": "Thumb starts on a divider",
-      "caption": "The thumb starts inside the first divider. Check where the two halves of the divider meet the thumb and the double rail.",
+      "id": "box-float-dashed",
+      "title": "Dashes",
+      "caption": "The dashes keep their spacing where the thumb covers a part of a cell.",
       "script": "box.luau",
       "shots": [
         {
           "size": "110x36",
-          "file": "box-scroll-split-110x36.png",
+          "file": "box-float-dashed-110x36.png",
           "width": 1870,
-          "height": 1332
+          "height": 1332,
+          "missing": [
+            "界"
+          ]
         },
         {
           "size": "80x24",
-          "file": "box-scroll-split-80x24.png",
+          "file": "box-float-dashed-80x24.png",
           "width": 1360,
-          "height": 888
+          "height": 888,
+          "missing": [
+            "界"
+          ]
         }
       ]
     },
     {
-      "id": "box-scroll-dashed",
-      "title": "Dashed track",
-      "caption": "Only the exposed part of each end cell shows the track. The dashes keep their spacing.",
+      "id": "box-float-dotted",
+      "title": "Dots",
+      "caption": "Compare the dots beside the thumbs with those farther along the rules.",
       "script": "box.luau",
       "shots": [
         {
           "size": "110x36",
-          "file": "box-scroll-dashed-110x36.png",
+          "file": "box-float-dotted-110x36.png",
           "width": 1870,
-          "height": 1332
+          "height": 1332,
+          "missing": [
+            "界"
+          ]
         },
         {
           "size": "80x24",
-          "file": "box-scroll-dashed-80x24.png",
+          "file": "box-float-dotted-80x24.png",
           "width": 1360,
-          "height": 888
+          "height": 888,
+          "missing": [
+            "界"
+          ]
         }
       ]
     },
     {
-      "id": "box-scroll-dotted",
-      "title": "Dotted track",
-      "caption": "Compare the dots around the thumb with those farther along the bottom edge.",
+      "id": "box-float-title",
+      "title": "Title over a divider",
+      "caption": "The title interrupts its rule and the divider behind it. Its ground covers the blank cell on either side of the text.",
       "script": "box.luau",
       "shots": [
         {
           "size": "110x36",
-          "file": "box-scroll-dotted-110x36.png",
+          "file": "box-float-title-110x36.png",
           "width": 1870,
-          "height": 1332
+          "height": 1332,
+          "missing": [
+            "界"
+          ]
         },
         {
           "size": "80x24",
-          "file": "box-scroll-dotted-80x24.png",
+          "file": "box-float-title-80x24.png",
           "width": 1360,
-          "height": 888
+          "height": 888,
+          "missing": [
+            "界"
+          ]
         }
       ]
     },
     {
-      "id": "box-scroll-bare",
-      "title": "Bare scrollbars",
-      "caption": "The bottom and right thumbs have no rails. Check for stray ink or patches of background color at their ends.",
+      "id": "box-float-open",
+      "title": "Bare thumbs",
+      "caption": "The right and bottom thumbs have no rules. Look for stray ink or patches of background at their ends.",
       "script": "box.luau",
       "shots": [
         {
           "size": "110x36",
-          "file": "box-scroll-bare-110x36.png",
+          "file": "box-float-open-110x36.png",
           "width": 1870,
-          "height": 1332
+          "height": 1332,
+          "missing": [
+            "界"
+          ]
         },
         {
           "size": "80x24",
-          "file": "box-scroll-bare-80x24.png",
+          "file": "box-float-open-80x24.png",
           "width": 1360,
-          "height": 888
-        }
-      ]
-    },
-    {
-      "id": "box-scroll-stem",
-      "title": "Thumb behind a dialog",
-      "caption": "Follow the vertical thumb down the right divider. The top rule of the dialog stays thin and joins the exposed end of the thumb in a T.",
-      "script": "box.luau",
-      "shots": [
-        {
-          "size": "110x36",
-          "file": "box-scroll-stem-110x36.png",
-          "width": 1870,
-          "height": 1332
-        },
-        {
-          "size": "80x24",
-          "file": "box-scroll-stem-80x24.png",
-          "width": 1360,
-          "height": 888
+          "height": 888,
+          "missing": [
+            "界"
+          ]
         }
       ]
     },
@@ -1350,7 +1296,7 @@
     {
       "script": "box.luau",
       "title": "Box",
-      "summary": "Focus moves without remounting the Columns widget."
+      "summary": "One scene shows every look. Settings apply to all of them, and a look can float over the others."
     },
     {
       "script": "cedit.luau",

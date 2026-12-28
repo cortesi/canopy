@@ -29,12 +29,13 @@ mod tests {
         Ok(frame)
     }
 
-    /// Deliver the request through the same command that the gym binds to keys.
-    async fn request(app: &TermHost, preference: &str) -> Result<()> {
-        app.eval(&format!(
+    /// Switch between glyphs and the best frames of the terminal, through the
+    /// command that the gym binds to a key.
+    async fn toggle_glyphs(app: &TermHost) -> Result<()> {
+        app.eval(
             r#"local gym = assert(canopy.find_node("**/box_gym"))
-           canopy.run(command.box_gym.mode("{preference}"), gym)"#
-        ))
+           canopy.run(command.box_gym.toggle_glyphs(), gym)"#,
+        )
         .await?;
         Ok(())
     }
@@ -87,13 +88,13 @@ mod tests {
                 assert_eq!(before["features"]["junction_style"], true);
                 assert_eq!(before["mouse_probe"], "fresh");
             }
-            request(&app, "glyphs").await?;
+            toggle_glyphs(&app).await?;
             let glyphs = session(&mut app, FrameMode::Glyphs).await?;
             assert_eq!(glyphs["preference"], "glyphs");
             assert_eq!(glyphs["fallback"], "requested");
             assert_eq!(glyphs["mouse"], before["mouse"]);
             assert_eq!(glyphs["features"], before["features"]);
-            request(&app, "auto").await?;
+            toggle_glyphs(&app).await?;
             assert_eq!(session(&mut app, mode).await?, before);
             app.stop().await?;
         }

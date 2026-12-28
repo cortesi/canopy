@@ -26,7 +26,7 @@ pub(crate) const HELP_LABEL: &str = "help";
 mod big;
 /// Markdown edited a block at a time, with a host copy of the text.
 mod blocks;
-/// Connected frames and stroke samples.
+/// Every variant of the box model.
 mod boxes;
 /// Char gym example nodes.
 mod char;
@@ -180,7 +180,7 @@ enum Demo {
     Big,
     /// Edit Markdown a block at a time, in place in the rendered view.
     Blocks,
-    /// Move focus between connected boxes and change their lines and spacing.
+    /// Compare every variant of the box model, and float one over the others.
     #[clap(name = "box", visible_alias = "boxes")]
     Box,
     /// Browse the character and glyph rendering gym.

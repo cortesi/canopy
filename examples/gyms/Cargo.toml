@@ -13,8 +13,7 @@ canopy-mcp.workspace = true
 canopy-markdown = { workspace = true, default-features = true }
 canopy-widgets = { workspace = true, default-features = true }
 clap.workspace = true
-itty-borders.workspace = true
-itty-protocol.workspace = true
+image.workspace = true
 unicode-width.workspace = true
 
 [dev-dependencies]
