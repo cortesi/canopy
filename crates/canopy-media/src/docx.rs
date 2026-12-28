@@ -933,15 +933,24 @@ fn shows_title(body: Node<'_, '_>, title: &str, ctx: &RenderCtx<'_>) -> bool {
     let is_title = |text: &str| text.eq_ignore_ascii_case(title);
     // The first text is the title, drawn whole and, in a paragraph, in one
     // line.
-    let mut blocks = drawn_blocks(body).map(|block| (block, drawn_text(block)));
+    let active = |_: &Node<'_, '_>| !ctx.cancel.is_cancelled();
+    let mut blocks = drawn_blocks(body)
+        .take_while(active)
+        .map(|block| (block, drawn_text(block)));
     if let Some((block, text)) = blocks.find(|(_, text)| !text.is_empty())
         && is_title(&text)
     {
         let in_cell = block.tag_name().name() == "tc";
-        let drawn = paragraphs(block).map(|p| render_inline_children(p, ctx, in_cell).text);
-        let drawn = drawn.collect::<Vec<_>>().join(" ");
-        let one_line = in_cell || !drawn.trim().contains('\n');
-        if one_line && is_whole(&drawn, &text) {
+        // One paragraph at a time, as each can end in the same long target of a
+        // link. The first link with a target ends the comparison.
+        if paragraphs(block).all(|p| {
+            if !active(&p) {
+                return false;
+            }
+            let drawn = render_inline_children(p, ctx, in_cell).text;
+            let one_line = in_cell || !drawn.trim().contains('\n');
+            one_line && is_whole(&drawn, &drawn_text(p))
+        }) {
             return true;
         }
     }
@@ -968,6 +977,7 @@ fn shows_title(body: Node<'_, '_>, title: &str, ctx: &RenderCtx<'_>) -> bool {
     is_title(text.trim())
         && drawn_blocks(body)
             .flat_map(paragraphs)
+            .take_while(active)
             .map(drawn_text)
             // The preview ends here at the latest.
             .take_while(|text| {
@@ -1683,6 +1693,35 @@ mod tests {
             let text = report_of(&format!("{empty}{}{title}", table_of(&long)))?;
             assert!(text.starts_with("# Report\n\n| xx"), "{}", &text[..20]);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_title_in_many_paragraphs_of_a_cell_shows_once() -> anyhow::Result<()> {
+        let title = ["a"; 100].join(" ");
+        let run = "<w:r><w:t>a</w:t></w:r>";
+        let plain = format!("<w:p>{run}</w:p><w:p/>").repeat(100);
+        let shown = format!("| {title} |\n| --- |");
+        assert_eq!(titled(&title, &table_of(&plain))?, shown);
+        // The marks of a link are no part of the title.
+        let link = format!(r#"<w:hyperlink r:id="rIdLink">{run}</w:hyperlink>"#);
+        let linked = titled(&title, &table_of(&plain.replacen(run, &link, 1)))?;
+        assert!(
+            linked.starts_with(&format!("# {title}\n\n| [a](")),
+            "{linked}"
+        );
+
+        // The check ends when the preview is cancelled.
+        let doc = Document::parse("<body><p><r><t>a</t></r></p></body>")?;
+        let cancel = CancelToken::new();
+        let ctx = RenderCtx {
+            rels: &HashMap::new(),
+            numbering: &Numbering::default(),
+            cancel: &cancel,
+        };
+        assert!(shows_title(doc.root_element(), "a", &ctx));
+        cancel.cancel();
+        assert!(!shows_title(doc.root_element(), "a", &ctx));
         Ok(())
     }
 
