@@ -1220,16 +1220,17 @@ impl PresentationSnapshot {
                 .saturating_sub(visible.tl.x)
                 .min(visible.w);
             fill_ground(render, row, ground, visible.tl.x, local_y, span)?;
-            for run in &row.runs {
+            for (at, run) in row.runs.iter().enumerate() {
                 stats.runs += 1;
                 let (grounded, ground_bg) = cell_ground(run.x, row, &ground_bg, &text_bg);
                 let whole_selected = grounded && whole_selected;
                 let whole_current = grounded && whole_current;
                 let whole_search = grounded && whole_search;
-                // A mark over any of an icon's text shows on the text.
-                let icon_marked = whole_selected
-                    || whole_current
-                    || whole_search
+                // A mark over any of an icon's text shows on the text. The icon
+                // of a label beside its alert's rail stays, on the ground of
+                // the mark, so the label keeps its column.
+                let railed = at > 0 && run.reading.is_none() && row.runs[at - 1].role == run.role;
+                let icon_marked = (whole_selected || whole_current || whole_search) && !railed
                     || run.reading.as_ref().is_some_and(|bytes| {
                         row_selection.is_some_and(|s| marks(s, bytes))
                             || index.is_some_and(|i| !matches_over(row_search, i, bytes).is_empty())

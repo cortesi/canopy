@@ -1220,6 +1220,50 @@ fn a_tab_takes_its_column_in_its_own_wrapped_line() {
 }
 
 #[test]
+fn the_label_of_a_marked_card_keeps_its_place_and_takes_the_mark() {
+    let p = || prepared("> [!warning]\n> ```\n> rm\n> ```\n", 30);
+    let document = p().document;
+    let unit = &document.units[0];
+    let at = |offset| ReadingPosition {
+        unit_id: unit.id,
+        offset,
+    };
+    let range = ReadingRange {
+        start: at(0),
+        end: at(unit.text.len()),
+    };
+    let search = |search_current| PaintOverlays {
+        search: vec![range.clone()],
+        search_current,
+        ..Default::default()
+    };
+    let selection = PaintOverlays {
+        selection: Some(range.clone()),
+        ..Default::default()
+    };
+    for (overlays, role) in [
+        (PaintOverlays::default(), "markdown/text"),
+        (selection, "markdown/selection"),
+        (search(Some(0)), view_search::CURRENT),
+        (search(None), view_search::MATCH),
+    ] {
+        let mut plain = mounted(p(), overlays.clone(), 30, 4);
+        plain.render().unwrap();
+        for (h, icon) in [(with_icons(p(), overlays), 2), (plain, 0)] {
+            let label = h.locate("WARNING").unwrap().tl;
+            assert_eq!(label, Point { x: 4 + icon, y: 0 }, "{role}\n{}", h.screen());
+            let cell = |x| h.buf().get(Point { x, y: 0 }).unwrap();
+            for x in 4..4 + icon {
+                assert_eq!(cell(x).ch, PLACEHOLDER_CHAR, "{role}");
+            }
+            let ground = |role: &str| h.canopy.style().resolve(role).bg.solid_color();
+            assert_eq!(Some(cell(label.x).style.bg), ground(role), "{role}");
+            assert_eq!(Some(cell(2).style.bg), ground("markdown/text"), "{role}");
+        }
+    }
+}
+
+#[test]
 fn a_long_alert_label_leaves_the_line_to_the_text() {
     let p = prepared(
         "> [!note] A title of more words than half a line\n> the text\n",
