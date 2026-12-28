@@ -1251,6 +1251,86 @@ fn two_focusable_root_children() -> Result<(Core, NodeId, NodeId)> {
     Ok((core, first, second))
 }
 
+/// Build a laid-out core whose root has one focusable child for each entry of
+/// `shows`, which says whether the layout gives the child an area.
+fn focusable_root_children(shows: &[bool]) -> Result<(Core, Vec<NodeId>)> {
+    let mut core = Core::new();
+    let children = shows
+        .iter()
+        .map(|_| core.create_detached(FocusableWidget))
+        .collect::<Result<Vec<_>>>()?;
+    core.set_children(core.root, children.clone())?;
+    core.set_layout_of(core.root, Layout::fill())?;
+    for (child, shows) in children.iter().zip(shows) {
+        let layout = Layout::fill();
+        let layout = if *shows {
+            layout
+        } else {
+            layout.fixed_height(0)
+        };
+        core.set_layout_of(*child, layout)?;
+    }
+    core.update_layout(Size::new(10, 10))?;
+    Ok((core, children))
+}
+
+#[test]
+fn a_focus_step_wraps_past_a_node_without_an_area() -> Result<()> {
+    let (mut core, nodes) = focusable_root_children(&[false, true, true, false])?;
+    let root = core.root;
+
+    core.set_focus(nodes[1])?;
+    core.focus_prev(root)?;
+    assert_eq!(core.focus, Some(nodes[2]), "back from the first that shows");
+
+    core.focus_next(root)?;
+    assert_eq!(core.focus, Some(nodes[1]), "on from the last that shows");
+    Ok(())
+}
+
+#[test]
+fn a_focus_step_takes_a_node_without_an_area_when_none_shows() -> Result<()> {
+    let (mut core, nodes) = focusable_root_children(&[false, false])?;
+    let root = core.root;
+
+    core.set_focus(nodes[0])?;
+    for expected in [nodes[1], nodes[0]] {
+        core.focus_next(root)?;
+        assert_eq!(core.focus, Some(expected));
+    }
+    for expected in [nodes[1], nodes[0]] {
+        core.focus_prev(root)?;
+        assert_eq!(core.focus, Some(expected));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_layout_moves_focus_to_a_node_that_shows() -> Result<()> {
+    let (mut core, nodes) = focusable_root_children(&[true, false, false])?;
+
+    core.set_focus(nodes[1])?;
+    core.update_layout(Size::new(10, 10))?;
+
+    assert_eq!(core.focus, Some(nodes[0]));
+    Ok(())
+}
+
+#[test]
+fn a_hidden_page_passes_focus_to_the_page_shown_after_it() -> Result<()> {
+    let (mut core, nodes) = focusable_root_children(&[true, true, true])?;
+    core.set_hidden(nodes[2], true)?;
+    core.update_layout(Size::new(10, 10))?;
+    core.set_focus(nodes[1])?;
+
+    // The page shown last has no view before the next layout.
+    core.set_hidden(nodes[2], false)?;
+    core.set_hidden(nodes[1], true)?;
+
+    assert_eq!(core.focus, Some(nodes[2]));
+    Ok(())
+}
+
 /// A container that takes no focus itself, and names the node that takes
 /// its focus, if any.
 struct Keyholder {

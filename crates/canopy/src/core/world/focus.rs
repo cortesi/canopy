@@ -162,23 +162,28 @@ impl Core {
     /// Focus the next node in the pre-order traversal of root. Focus stays
     /// where it is when the subtree has no node that takes it.
     pub fn focus_next(&mut self, root: NodeId) -> Result<ChangeOutcome> {
-        if let Some(current) = self.focus
-            && let Some(target) = find_next_focus(self, root, current)
-        {
-            return self.set_focus(target);
+        let target = match self.focus {
+            Some(current) => find_next_or_first(self, root, current),
+            None => first_focusable(self, root),
+        };
+        if let Some(target) = target {
+            self.set_focus(target)
+        } else {
+            Ok(ChangeOutcome::Unchanged)
         }
-        self.focus_first(root)
     }
 
     /// Focus the previous node in the pre-order traversal of `root`. Focus
     /// stays where it is when the subtree has no node that takes it.
     pub fn focus_prev(&mut self, root: NodeId) -> Result<ChangeOutcome> {
-        if let Some(current) = self.focus
-            && let Some(target) = find_prev_focus(self, root, current)
-        {
-            return self.set_focus(target);
-        }
-        if let Some(target) = find_last_focusable(self, root) {
+        // The search wraps before it takes a node without a view, as in
+        // `find_next_or_first`.
+        let target = prefer_view(false, |accept| {
+            self.focus
+                .and_then(|current| find_prev_with(self, root, Some(current), accept))
+                .or_else(|| find_prev_with(self, root, None, accept))
+        });
+        if let Some(target) = target {
             self.set_focus(target)
         } else {
             Ok(ChangeOutcome::Unchanged)
@@ -262,10 +267,16 @@ impl Core {
         }
         let candidate = match lost {
             Some(hint) => self.recovery_candidate(Some(hint), require_view),
-            None => self
-                .named_focus(focus, require_view)
-                .or_else(|| find_next_focus(self, self.root, focus))
-                .or_else(|| first_focusable(self, self.root)),
+            None => self.named_focus(focus, require_view).or_else(|| {
+                if require_view {
+                    find_next_or_first(self, self.root, focus)
+                } else {
+                    // A node shown since the last layout has no view yet, so
+                    // the next node wins over one that shows before `focus`.
+                    find_next_focus(self, self.root, focus)
+                        .or_else(|| first_focusable(self, self.root))
+                }
+            }),
         };
         self.transition_focus(candidate)
     }
@@ -505,10 +516,22 @@ fn prefer_view(admit_taken: bool, search: impl Fn(Candidates) -> Option<NodeId>)
 
 /// Return the first focusable node under `root`, preferring nodes with views.
 fn first_focusable(core: &Core, root: NodeId) -> Option<NodeId> {
+    prefer_view(false, |accept| find_first_with(core, root, accept))
+}
+
+/// Find the first node under `root` in pre-order that `accept` admits.
+fn find_first_with(core: &Core, root: NodeId, accept: Candidates) -> Option<NodeId> {
+    core.subtree_pre_order(root)
+        .into_iter()
+        .find(|id| accept.admits(core, *id))
+}
+
+/// Find the next focusable node after `target`, or else the first one under
+/// `root`. The search wraps to a node with a view before it takes one without.
+fn find_next_or_first(core: &Core, root: NodeId, target: NodeId) -> Option<NodeId> {
     prefer_view(false, |accept| {
-        core.subtree_pre_order(root)
-            .into_iter()
-            .find(|id| accept.admits(core, *id))
+        find_next_with(core, root, target, false, accept)
+            .or_else(|| find_first_with(core, root, accept))
     })
 }
 
@@ -544,19 +567,6 @@ fn find_next_with(
         }
     }
     None
-}
-
-/// Find the last focusable node before `target` in pre-order, preferring
-/// nodes with views.
-fn find_prev_focus(core: &Core, root: NodeId, target: NodeId) -> Option<NodeId> {
-    prefer_view(false, |accept| {
-        find_prev_with(core, root, Some(target), accept)
-    })
-}
-
-/// Find the last focusable node under `root`, preferring nodes with views.
-fn find_last_focusable(core: &Core, root: NodeId) -> Option<NodeId> {
-    prefer_view(false, |accept| find_prev_with(core, root, None, accept))
 }
 
 /// Find the last node that `accept` admits before `target` in pre-order, or
