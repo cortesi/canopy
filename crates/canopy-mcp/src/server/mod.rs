@@ -2,7 +2,7 @@ use std::{
     fmt::Display,
     fs, io,
     os::unix::{fs::FileTypeExt, net::UnixStream as StdUnixStream},
-    path::{Path, PathBuf},
+    path::Path,
     result,
     sync::{Arc, mpsc},
     thread,
@@ -278,11 +278,9 @@ pub fn serve_stdio(factory: AppFactory) -> Result<()> {
 
 /// Handle for a running live UDS MCP listener.
 pub struct UdsServerHandle {
-    /// Socket file path served by the listener.
-    socket_path: PathBuf,
     /// Shutdown signal for the listener thread.
     shutdown_tx: Option<oneshot::Sender<()>>,
-    /// Background listener thread.
+    /// Background listener thread, which removes the socket file at its end.
     thread: Option<thread::JoinHandle<Result<()>>>,
 }
 
@@ -292,18 +290,15 @@ impl UdsServerHandle {
         self.shutdown()
     }
 
-    /// Signal the listener, join its thread, and remove the socket file.
+    /// Signal the listener, and join its thread.
     fn shutdown(&mut self) -> Result<()> {
         if let Some(shutdown_tx) = self.shutdown_tx.take() {
             let _ignored = shutdown_tx.send(());
         }
-        let join_result = if let Some(thread) = self.thread.take() {
-            thread.join().map_err(|_| Error::ListenerThreadPanicked)?
-        } else {
-            Ok(())
-        };
-        let _ignored = fs::remove_file(&self.socket_path);
-        join_result
+        match self.thread.take() {
+            Some(thread) => thread.join().map_err(|_| Error::ListenerThreadPanicked)?,
+            None => Ok(()),
+        }
     }
 }
 
@@ -428,7 +423,6 @@ pub fn serve_uds(
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let (ready_tx, ready_rx) = mpsc::channel();
-    let listener_path = socket_path.clone();
     let thread = thread::spawn(move || {
         let runtime = match Builder::new_multi_thread().enable_all().build() {
             Ok(runtime) => runtime,
@@ -438,13 +432,13 @@ pub fn serve_uds(
             }
         };
         runtime.block_on(async move {
-            let listener = match UnixListener::bind(&listener_path) {
+            let listener = match UnixListener::bind(&socket_path) {
                 Ok(listener) => {
                     let _ignored = ready_tx.send(Ok(()));
                     listener
                 }
                 Err(error) => {
-                    let error = Error::file(&listener_path, &error);
+                    let error = Error::file(&socket_path, &error);
                     let _ignored = ready_tx.send(Err(error));
                     return Ok(());
                 }
@@ -465,7 +459,7 @@ pub fn serve_uds(
                 });
             };
             let result = listen(accept, serve, shutdown_rx).await;
-            let _ignored = fs::remove_file(&listener_path);
+            let _ignored = fs::remove_file(&socket_path);
             result
         })
     });
@@ -475,7 +469,6 @@ pub fn serve_uds(
         .map_err(|_| Error::ListenerReadinessClosed)??;
 
     Ok(UdsServerHandle {
-        socket_path,
         shutdown_tx: Some(shutdown_tx),
         thread: Some(thread),
     })
