@@ -1,6 +1,6 @@
 mod span;
 
-use std::{borrow::Cow, iter::repeat_n};
+use std::{borrow::Cow, iter::repeat_n, ops::Range};
 
 pub use span::{Span, SpanLine};
 use textwrap::{WordSeparator, WordSplitter, WrapAlgorithm, core::Word, word_splitters};
@@ -86,6 +86,7 @@ pub fn grapheme_indices(s: &str) -> impl Iterator<Item = (usize, &str)> {
 /// the window.
 pub fn slice_by_columns(s: &str, start: usize, max: usize) -> (Cow<'_, str>, usize) {
     let (blank, shown, width) = window(s, start, max);
+    let shown = &s[shown];
     if blank == 0 {
         return (Cow::Borrowed(shown), width);
     }
@@ -93,15 +94,18 @@ pub fn slice_by_columns(s: &str, start: usize, max: usize) -> (Cow<'_, str>, usi
     (Cow::Owned(shown), blank + width)
 }
 
-/// Return the characters that lie whole in a window of `max` display columns
-/// of `s` from column `start` on, and their width. Before them comes the
-/// number of blank columns that a wide character cut by the start leaves in
-/// the window.
-fn window(s: &str, start: usize, max: usize) -> (usize, &str, usize) {
+/// Return the bytes of the characters that lie whole in a window of `max`
+/// display columns of `s` from column `start` on, and their width. Before them
+/// comes the number of blank columns that a wide character cut by the start
+/// leaves in the window.
+///
+/// A character of no width at an edge of the window is outside it, so the
+/// bytes need not reach the start or the end of `s`.
+fn window(s: &str, start: usize, max: usize) -> (usize, Range<usize>, usize) {
     if printable_ascii(s) {
         let start = start.min(s.len());
         let end = start.saturating_add(max).min(s.len());
-        return (0, &s[start..end], end - start);
+        return (0, start..end, end - start);
     }
 
     let mut graphemes = grapheme_indices(s).peekable();
@@ -126,7 +130,7 @@ fn window(s: &str, start: usize, max: usize) -> (usize, &str, usize) {
         }
         (last, width) = (at + grapheme.len(), next);
     }
-    (blank, &s[first..last], width)
+    (blank, first..last, width)
 }
 
 /// Return the display width of a grapheme cluster, capped at terminal cell
@@ -259,7 +263,7 @@ pub fn split_start(s: &str, budget: usize) -> (&'static str, &str) {
     // A tail that would start inside a wide grapheme drops it, so the result
     // can be one column narrower than the budget, never wider.
     let tail = budget - cells(marker);
-    (marker, window(s, width - tail, tail).1)
+    (marker, &s[window(s, width - tail, tail).1.start..])
 }
 
 /// Shorten `s` to `budget` display columns, marking a dropped head.
@@ -293,7 +297,7 @@ pub fn split_end(s: &str, budget: usize) -> (&str, &'static str) {
         _ => END_MARKER,
     };
     let head = budget - cells(marker);
-    (window(s, 0, head).1, marker)
+    (&s[..window(s, 0, head).1.end], marker)
 }
 
 /// Shorten `s` to `budget` display columns, marking a dropped tail.
@@ -469,7 +473,7 @@ fn mark_cut(line: &str, width: usize) -> String {
         return ELLIPSIS.to_owned();
     }
     let (_, head, _) = window(line, 0, width - mark);
-    format!("{head}{END_MARKER}")
+    format!("{}{END_MARKER}", &line[head])
 }
 
 #[cfg(test)]
@@ -643,6 +647,22 @@ mod tests {
         // and a result narrower than its budget is what the budget promises.
         assert_eq!(truncate_start("a界b界c", 4), "… c");
         assert_eq!(truncate_end("a界b界c", 4), "a …");
+    }
+
+    /// A caller finds the cut from the length of the kept text, so the text
+    /// reaches the end of the whole, whatever stands there.
+    #[test]
+    fn a_kept_end_holds_its_characters_of_no_width() {
+        assert_eq!(
+            split_start("abcdef\u{200b}", 4),
+            ("… ", "ef\u{200b}"),
+            "a zero width space ends the text"
+        );
+        assert_eq!(
+            split_end("\u{feff}abcdef", 4),
+            ("\u{feff}ab", " …"),
+            "a byte order mark starts the text"
+        );
     }
 
     #[test]

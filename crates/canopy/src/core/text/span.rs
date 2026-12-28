@@ -409,6 +409,21 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_line_keeps_characters_of_no_width_at_its_ends() {
+        // Each character with a width takes two bytes, so a cut that is off by
+        // one byte falls inside a character.
+        for text in ["\u{feff}ééééé", "ééééé\u{200b}"] {
+            for truncate in [Truncate::End, Truncate::Start] {
+                for width in 1..=5 {
+                    let line = SpanLine::from(Span::new("a", text)).fit(width, truncate);
+                    assert_eq!(line.text(), truncate.apply(text, width as usize));
+                    assert!(line.width() <= width);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_width_of_two_or_less_holds_the_marker_alone() {
         for width in [1, 2] {
             assert_eq!(pairs(&sample().fit(width, Truncate::End)), [("a", "…")]);
