@@ -730,9 +730,8 @@ fn render_table(tbl: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
     format_markdown_table(&rows)
 }
 
-/// Return the text of the first paragraph of `body` that has any. The preview
-/// does not show the text of a text box, or text that moved away, so that text
-/// does not count.
+/// Return the text of the first paragraph of `body` that has any. Text that
+/// the preview does not show, such as that of a text box, does not count.
 fn first_paragraph_text(body: Node<'_, '_>) -> Option<String> {
     body.children()
         .filter(|n| n.is_element() && n.tag_name().name() == "p")
@@ -741,8 +740,19 @@ fn first_paragraph_text(body: Node<'_, '_>) -> Option<String> {
                 .descendants()
                 .filter(|n| n.is_element() && n.tag_name().name() == "t")
                 .filter(|t| {
-                    !t.ancestors()
-                        .any(|n| matches!(n.tag_name().name(), "txbxContent" | "moveFrom"))
+                    // These are what `collect_spans` finds text in.
+                    t.ancestors().skip(1).take_while(|n| *n != p).all(|n| {
+                        matches!(
+                            n.tag_name().name(),
+                            "r" | "hyperlink"
+                                | "ins"
+                                | "moveTo"
+                                | "fldSimple"
+                                | "smartTag"
+                                | "sdt"
+                                | "sdtContent"
+                        )
+                    })
                 })
                 .filter_map(|t| t.text())
                 .collect();
@@ -1273,6 +1283,26 @@ p
             "1. a\n   1. x\n\n      one\n\n      two\n\n   2. y\n2. b"
         );
         assert_eq!(preview(&item(0, 0, "alone"))?, "alone");
+        Ok(())
+    }
+
+    #[test]
+    fn a_title_in_text_that_does_not_show_leaves_the_title_property() -> anyhow::Result<()> {
+        let report = "<w:r><w:t>Report</w:t></w:r>";
+        let body = "<w:p><w:r><w:t>Body</w:t></w:r></w:p>";
+        let markdown = |first: &str| -> anyhow::Result<String> {
+            let dir = tempdir()?;
+            let path = dir.path().join("report.docx");
+            fs::write(
+                &path,
+                synthetic_test_docx("Report", "", &format!("<w:p/>{first}{body}")),
+            )?;
+            Ok(extract_docx(&path, &CancelToken::new())?.markdown)
+        };
+        let hidden = format!("<w:p><w:customXml>{report}</w:customXml></w:p>");
+        assert_eq!(markdown(&hidden)?, "# Report\n\nBody");
+        let shown = format!("<w:p><w:ins>{report}</w:ins></w:p>");
+        assert_eq!(markdown(&shown)?, "Report\n\nBody");
         Ok(())
     }
 
