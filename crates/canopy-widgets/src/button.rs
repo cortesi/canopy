@@ -1,6 +1,6 @@
 //! Button widget.
 
-use std::{borrow::Cow, ops::Range};
+use std::ops::Range;
 
 use canopy::{
     Context, Register, Setup, ViewContext, Widget,
@@ -254,24 +254,21 @@ impl Button {
             ButtonLook::Bordered(_) => area.w,
             _ => area.w.saturating_sub(PADDING * 2).max(1).min(area.w),
         };
-        let shown = text::truncate_end(&self.label, room as usize);
-        let width = text::width(&shown);
-        let line = area.centered(Size::new(width, 1)).line(0);
+        let (kept, marker) = text::split_end(&self.label, room as usize);
+        let shown = format!("{kept}{marker}");
+        let line = area.centered(Size::new(text::width(&shown), 1)).line(0);
         render.text(&format!("{prefix}{}", roles::TEXT), line, &shown)?;
+        // The marker of a cut takes the place of the characters after `kept`,
+        // so a key among those shows nowhere.
         let Some(range) = self
             .accelerator
             .and_then(|key| accelerator_range(&self.label, key))
+            .filter(|range| range.end <= kept.len())
         else {
             return Ok(());
         };
-        // A clipped label spends its last column on the marker, so only the
-        // columns before it still spell the original characters.
-        let kept = width.saturating_sub(u32::from(matches!(shown, Cow::Owned(_))));
         let column = text::width(&self.label[..range.start]);
         let key_width = text::width(&self.label[range.clone()]);
-        if column.saturating_add(key_width) > kept {
-            return Ok(());
-        }
         render.text(
             &format!("{prefix}{}", roles::KEY),
             Line::new(line.tl.x.saturating_add(column), line.tl.y, key_width),
@@ -1159,8 +1156,7 @@ mod tests {
     #[test]
     fn a_clipped_label_drops_an_accelerator_it_cannot_show() -> Result<()> {
         // Six columns leave room for the border, one column of padding on each
-        // side, and two label columns, so the marker takes the second and the
-        // key at column three is gone.
+        // side, and two label columns, which hold the marker alone.
         let harness = activating(Mnemonic("Rename", 'm'), 6, 5)?;
         let screen = harness.screen();
         assert!(
@@ -1174,6 +1170,14 @@ mod tests {
         assert!(
             !harness.tbuf().contains_text("m"),
             "a key clipped away is not painted somewhere else"
+        );
+        // One more column holds the first letter, and the blank cell of the
+        // marker takes the place of the key.
+        let harness = activating(Mnemonic("Save", 'a'), 7, 5)?;
+        assert!(
+            harness.tbuf().contains_text("S \u{2026}"),
+            "the key stays off the marker, got {}",
+            harness.screen()
         );
         Ok(())
     }
