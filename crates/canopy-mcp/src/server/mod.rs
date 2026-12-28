@@ -540,6 +540,63 @@ mod tests {
         Ok(())
     }
 
+    /// Return a copy of the socket on which this process listens at `path`.
+    #[cfg(target_os = "linux")]
+    fn listener_at(path: &Path) -> crate::Result<StdUnixListener> {
+        use rustix::process::{PidfdFlags, PidfdGetfdFlags, getpid, pidfd_getfd, pidfd_open};
+
+        let process = pidfd_open(getpid(), PidfdFlags::empty()).map_err(io::Error::from)?;
+        for entry in fs::read_dir("/proc/self/fd")? {
+            let Ok(number) = entry?.file_name().to_string_lossy().parse() else {
+                continue;
+            };
+            let Ok(copy) = pidfd_getfd(&process, number, PidfdGetfdFlags::empty()) else {
+                continue;
+            };
+            let listener = StdUnixListener::from(copy);
+            if listener
+                .local_addr()
+                .is_ok_and(|address| address.as_pathname() == Some(path))
+            {
+                return Ok(listener);
+            }
+        }
+        panic!("no socket listens at {}", path.display());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn regression_a_listener_that_failed_leaves_the_socket_of_a_later_app() -> crate::Result<()> {
+        use std::{net::Shutdown, os::fd::OwnedFd, time::Instant};
+
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("app.sock");
+        let server = serve_uds(
+            &path,
+            CanopyBuilder::new().build()?.automation_handle(),
+            AppMetadata::test(),
+        )?;
+        // A blocking accept fails on a listening socket that is shut down; a
+        // nonblocking one would only wait for a client.
+        let listener = listener_at(&path)?;
+        listener.set_nonblocking(false)?;
+        StdUnixStream::from(OwnedFd::from(listener)).shutdown(Shutdown::Both)?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !server
+            .thread
+            .as_ref()
+            .is_some_and(thread::JoinHandle::is_finished)
+        {
+            assert!(Instant::now() < deadline, "the listener ends");
+            thread::sleep(Duration::from_millis(1));
+        }
+        let later = StdUnixListener::bind(&path)?;
+        assert!(server.stop().is_err(), "the accept failed");
+        assert!(path.exists(), "the later app keeps its socket");
+        drop(later);
+        Ok(())
+    }
+
     #[test]
     fn uds_starts_new_and_replaces_stale_socket() -> crate::Result<()> {
         let directory = tempfile::tempdir()?;
