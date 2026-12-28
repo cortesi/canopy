@@ -50,7 +50,9 @@ mod tests {
         },
         error::{Error, Result},
         geom::{Point, RectI32},
-        layout::{Direction, Edges, Layout, LayoutOverride, MeasureConstraints, Measurement},
+        layout::{
+            Direction, Edges, Layout, LayoutOverride, MeasureConstraints, Measurement, RevealAlign,
+        },
     };
 
     #[test]
@@ -279,6 +281,15 @@ mod tests {
 
         scene.core.remove_subtree(scene.field)?;
         assert_eq!(scene.place(20, 10)?, centered, "removed");
+        Ok(())
+    }
+
+    #[test]
+    fn content_follows_an_anchor_that_a_reveal_moves() -> Result<()> {
+        let mut scene = Scene::new(3, 2, 3)?;
+        scene.core.nodes[scene.app].set_scroll(Point::new(0, 1));
+        scene.core.reveal_node(scene.field, RevealAlign::Nearest)?;
+        assert_eq!(scene.place(20, 10)?, RectI32::new(3, 3, 8, 3));
         Ok(())
     }
 

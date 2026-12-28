@@ -30,25 +30,53 @@ impl Core {
     /// reveals for frame preparation so a wheel or drag can supersede them.
     pub(crate) fn layout_views(&mut self, screen_size: Size, apply_reveals: bool) -> Result<()> {
         refresh_layouts(self)?;
-        let root = self.root;
         let anchored_scrolls = self.anchored_scrolls();
+        self.layout_pass(screen_size)?;
+        self.settle_insets(screen_size, anchored_scrolls)?;
+
+        // Focus recovery reads the published views. Reveals then run against
+        // the settled geometry, including the reveal of a recovered focus, and
+        // the views they move are published again.
+        self.ensure_focus_valid()?;
+        if apply_reveals && self.apply_reveals()? {
+            let root = self.root;
+            LayoutPass::new(self).update_views(root, screen_view(screen_size))?;
+            // The views they move can hold a floor or an anchor.
+            let anchored_scrolls = self.anchored_scrolls();
+            self.settle_insets(screen_size, anchored_scrolls)?;
+        }
+        self.layout_unobserved = true;
+        // The full check walks every node's ancestors, so release builds
+        // leave it to the tests.
+        if cfg!(debug_assertions) {
+            self.validate_invariants()?;
+        }
+
+        Ok(())
+    }
+
+    /// Lay out the tree on a screen of `screen_size` and publish its views.
+    fn layout_pass(&mut self, screen_size: Size) -> Result<()> {
+        let root = self.root;
         let mut pass = LayoutPass::new(self);
         pass.layout_node(root, screen_size, Overflow::none(), Some(screen_size.w))?;
-        let screen_view = View::new(
-            RectI32::new(0, 0, screen_size.w, screen_size.h),
-            RectI32::new(0, 0, screen_size.w, screen_size.h),
-            Point::ZERO,
-            screen_size,
-        );
-        pass.update_views(root, screen_view)?;
-        drop(pass);
+        pass.update_views(root, screen_view(screen_size))
+    }
 
+    /// Set the floor and anchor insets from the published views, with one more
+    /// pass for each kind that changed.
+    ///
+    /// `anchored_scrolls` is the scroll of the anchored content before a pass
+    /// clamped it.
+    fn settle_insets(
+        &mut self,
+        screen_size: Size,
+        anchored_scrolls: Vec<(NodeId, Point)>,
+    ) -> Result<()> {
         // A node with a floor reads the floor's published view. A changed
         // inset moves only the node's own content, so one more pass settles.
         if self.settle_floors()? {
-            let mut pass = LayoutPass::new(self);
-            pass.layout_node(root, screen_size, Overflow::none(), Some(screen_size.w))?;
-            pass.update_views(root, screen_view)?;
+            self.layout_pass(screen_size)?;
         }
 
         // An anchor can stand above a floor, so the anchors settle last. The
@@ -59,25 +87,8 @@ impl Core {
             for (node_id, scroll) in anchored_scrolls {
                 self.nodes[node_id].set_scroll(scroll);
             }
-            let mut pass = LayoutPass::new(self);
-            pass.layout_node(root, screen_size, Overflow::none(), Some(screen_size.w))?;
-            pass.update_views(root, screen_view)?;
+            self.layout_pass(screen_size)?;
         }
-
-        // Focus recovery reads the published views. Reveals then run against
-        // the settled geometry, including the reveal of a recovered focus, and
-        // the views they move are published again.
-        self.ensure_focus_valid()?;
-        if apply_reveals && self.apply_reveals()? {
-            LayoutPass::new(self).update_views(root, screen_view)?;
-        }
-        self.layout_unobserved = true;
-        // The full check walks every node's ancestors, so release builds
-        // leave it to the tests.
-        if cfg!(debug_assertions) {
-            self.validate_invariants()?;
-        }
-
         Ok(())
     }
 
@@ -260,6 +271,12 @@ impl Core {
             .unwrap_or(Rect::ZERO);
         locate_recursive(self, root, point, clip)
     }
+}
+
+/// Return the view that holds the root on a screen of `size`.
+fn screen_view(size: Size) -> View {
+    let screen = RectI32::new(0, 0, size.w, size.h);
+    View::new(screen, screen, Point::ZERO, size)
 }
 
 /// Refresh cached layout configurations for nodes marked dirty.

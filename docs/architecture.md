@@ -629,7 +629,8 @@ parent's canvas. At each view out to the active modal region or the root, it
 moves the view, clips the area to what the view now shows, and translates the
 result into the next canvas through the view's position and padding. A view
 with a newer stamp keeps its offset but still clips the area. Layout then
-publishes the moved views.
+publishes the moved views, and settles again the floors and the anchors that
+moved with them.
 
 `RevealAlign::Nearest` makes the smallest move and keeps a view that already
 lies inside a larger area. `RevealAlign::Center` centers each axis on which the
