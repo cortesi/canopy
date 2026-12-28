@@ -346,7 +346,8 @@ impl Bar {
             let trimmed = text.strip_prefix(' ').unwrap_or(text);
             let mut span_line = SpanLine::new();
             span_line.push(style, " ");
-            span_line.push_icon(style, icon.clone(), "  ");
+            // The span pads its fallback to the columns of the icon.
+            span_line.push_icon(style, icon.clone(), "");
             span_line.push(style, trimmed);
             rndr.spans(line, &span_line)?;
             return Ok(());
@@ -832,12 +833,14 @@ impl Widget for TabBar {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, mem, rc::Rc};
+    use std::{cell::RefCell, mem, rc::Rc, sync::Arc};
 
     use canopy::{
         Register, Setup,
         geom::{PointI32, Size},
+        icon::{IconProvider, IconRaster, IconRequest},
         input::{ModalOptions, ModalToken, key, mouse},
+        render::{GraphicId, GraphicsCapabilities, PLACEHOLDER_CHAR},
         testing::harness::Harness,
     };
 
@@ -1774,6 +1777,44 @@ mod tests {
                 bar.with_root_widget(|o: &mut BarOwner| mem::take(&mut o.selections)),
                 [1, 0]
             );
+        }
+        Ok(())
+    }
+
+    /// An icon set that draws every icon as one opaque square.
+    struct Squares;
+
+    impl IconProvider for Squares {
+        fn resolve(&mut self, _: IconRequest<'_>) -> Option<IconRaster> {
+            Some(IconRaster {
+                id: GraphicId::new(1).expect("an id above zero"),
+                revision: 1,
+                width: 1,
+                height: 1,
+                rgba: Arc::new(vec![255; 4]),
+            })
+        }
+    }
+
+    #[test]
+    fn a_tab_gives_its_icon_the_columns_that_the_icon_takes() -> Result<()> {
+        for cols in [1_u8, 2] {
+            let mut bar = TabBar::new();
+            let icon = Icon::new("file").with_cols(cols);
+            bar.set_tabs_with_icons(vec![("One".into(), Some(icon)), ("Two".into(), None)], 0);
+            let mut harness = Harness::builder(bar).size(20, 1).build()?;
+            harness.canopy.set_icon_provider(Some(Box::new(Squares)));
+            harness.canopy.set_graphics(GraphicsCapabilities {
+                kitty_placeholders: true,
+                cell_pixels: Some((8, 16)),
+            });
+            harness.render()?;
+            let cells: String = (0..20)
+                .map(|x| harness.buf().get(Point { x, y: 0 }).expect("cell").ch)
+                .map(|ch| if ch == PLACEHOLDER_CHAR { '#' } else { ch })
+                .collect();
+            let icon = "#".repeat(usize::from(cols));
+            assert_eq!(cells.trim_end(), format!(" {icon}One   Two"));
         }
         Ok(())
     }
