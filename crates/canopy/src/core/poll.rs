@@ -47,8 +47,11 @@ impl Clock for SystemClock {
 
     fn advance(&self, duration: Duration) -> Result<()> {
         let mut offset = self.offset.lock().unwrap_or_else(PoisonError::into_inner);
+        // `now` adds the offset to the system time, so the sum must be in the
+        // platform's instant range too.
         *offset = offset
             .checked_add(duration)
+            .filter(|offset| Instant::now().checked_add(*offset).is_some())
             .ok_or_else(|| Error::Invalid("clock offset overflow".into()))?;
         Ok(())
     }
@@ -312,6 +315,21 @@ mod tests {
         poller.retain(|stamp| stamp.attachment.is_none());
         assert!(poller.collect_due().is_empty());
         assert_eq!(poller.next_deadline(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_system_clock_refuses_an_advance_past_its_range() -> Result<()> {
+        let clock = SystemClock::default();
+        for duration in [Duration::MAX, Duration::from_secs(u64::MAX)] {
+            assert!(clock.advance(duration).is_err());
+        }
+
+        // The refused advances left the clock as it was.
+        let before = clock.now();
+        clock.advance(Duration::from_secs(60))?;
+        let moved = clock.now().duration_since(before);
+        assert!(moved >= Duration::from_secs(60) && moved < Duration::from_secs(120));
         Ok(())
     }
 
