@@ -10,6 +10,12 @@ use std::{path::Path, sync::Arc};
 
 use canopy_widgets::table::{TableColumn, TableData, TableRow};
 
+/// The most cells a table holds, with the empty ones that pad its short
+/// records. Records of one length have at most a cell for each byte of the
+/// text, which the view's bound keeps far below this, so only a text that is
+/// nearly all padding passes it.
+const MAX_CELLS: usize = 1 << 20;
+
 /// Return the field delimiter of a file whose extension names one.
 pub(crate) fn delimiter(path: &Path) -> Option<u8> {
     let extension = path.extension()?.to_str()?;
@@ -32,7 +38,8 @@ pub(crate) struct Table {
 
 /// Read `text`, delimited by `delimiter`, as a table. `partial` says that
 /// the text stops short of the file's end. Return why it is not a table
-/// when it holds no records or does not parse.
+/// when it holds no records, does not parse, or pads to more than
+/// [`MAX_CELLS`].
 pub(crate) fn parse(text: &str, delimiter: u8, partial: bool) -> Result<Table, String> {
     let mut records = csv::ReaderBuilder::new()
         .delimiter(delimiter)
@@ -61,6 +68,11 @@ pub(crate) fn parse(text: &str, delimiter: u8, partial: bool) -> Result<Table, S
         .chain([header.len()])
         .max()
         .unwrap_or(0);
+    // One long record among many short ones pads a small file to billions of
+    // cells, which no memory holds.
+    if width.saturating_mul(records.len()) > MAX_CELLS {
+        return Err("not a table · records too uneven".to_owned());
+    }
     let columns = (0..width)
         .map(|index| {
             let label = header.get(index).cloned().unwrap_or_default();
@@ -93,6 +105,7 @@ pub(crate) fn parse(text: &str, delimiter: u8, partial: bool) -> Result<Table, S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entry::FILE_VIEW_LIMIT;
 
     /// The header labels and the cells of each row.
     fn cells(table: &Table) -> (Vec<String>, Vec<Vec<String>>) {
@@ -140,6 +153,19 @@ mod tests {
         let (header, rows) = cells(&table);
         assert_eq!(header, ["a", "b", ""]);
         assert_eq!(rows, [["1", "", ""], ["1", "2", "3"]]);
+    }
+
+    #[test]
+    fn records_too_uneven_to_pad_are_not_a_table() {
+        let uneven = format!("{}\n{}", ",".repeat(4_000), "1\n".repeat(2_000));
+        assert_eq!(
+            parse(&uneven, b',', false).err().as_deref(),
+            Some("not a table · records too uneven")
+        );
+        // The most cells that records of one length can have in a view.
+        let row = format!("{}\n", ",".repeat(511));
+        let even = row.repeat(usize::try_from(FILE_VIEW_LIMIT).unwrap() / row.len());
+        assert_eq!(cells(&parse(&even, b',', false).unwrap()).1.len(), 511);
     }
 
     #[test]
