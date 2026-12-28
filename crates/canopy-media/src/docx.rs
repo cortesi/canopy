@@ -316,10 +316,12 @@ fn render_paragraph(
                 .children()
                 .find(|n| n.is_element() && n.tag_name().name() == "numId")
                 .and_then(|n| attr(n, "val"))
-                .unwrap_or("0")
+                .unwrap_or_default()
                 .to_owned();
             (num_id, ilvl)
         });
+    // The number 0 takes a paragraph out of the list that its style names.
+    let unlisted = list_info.as_ref().is_some_and(|(num_id, _)| num_id == "0");
 
     let inline = render_inline_children(p, ctx, false);
     let trimmed = inline.text.trim();
@@ -354,7 +356,7 @@ fn render_paragraph(
         }
     }
 
-    if let Some((num_id, ilvl)) = list_info {
+    if let Some((num_id, ilvl)) = list_info.filter(|_| !unlisted) {
         let ordered = ctx
             .numbering
             .get(&(num_id.clone(), ilvl))
@@ -366,7 +368,7 @@ fn render_paragraph(
         });
     }
 
-    if style.as_deref().is_some_and(|s| s.contains("listbullet")) {
+    if !unlisted && style.as_deref().is_some_and(|s| s.contains("listbullet")) {
         return Some(RenderedParagraph {
             text: lists.next_item(String::new(), 0, false) + trimmed,
             is_list: true,
@@ -1034,6 +1036,12 @@ mod tests {
             let bound = WALK_OUTPUT_LIMIT + 2 * url.len();
             assert!(text.len() <= bound, "{}", text.len());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_paragraph_whose_numbering_is_taken_away_is_no_list_item() -> anyhow::Result<()> {
+        assert_eq!(preview(&item(0, 0, "Plain"))?, "Plain");
         Ok(())
     }
 
