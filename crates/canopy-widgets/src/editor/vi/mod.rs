@@ -1253,7 +1253,8 @@ impl Editor {
             RepeatableEdit::DeleteChar => self.delete_char_forward(),
             RepeatableEdit::DeleteCharBackward => self.delete_char_backward(),
             RepeatableEdit::DeleteToEnd => {
-                self.delete_to_line_end();
+                let target = OperatorTarget::Motion(Motion::LineEnd);
+                self.run_operator(Operator::Delete, target, false, ctx);
                 true
             }
             RepeatableEdit::ReplaceChar(ch) => self.replace_char(*ch),

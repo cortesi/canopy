@@ -508,3 +508,22 @@ fn a_word_object_on_an_empty_line_keeps_the_line() {
         );
     }
 }
+
+#[test]
+fn the_delete_to_the_line_end_key_is_the_operator_with_its_motion() {
+    // Regression: `D` left the cursor after the last character, so a second
+    // one did nothing. The outcomes are Neovim's, and are those of `d$`.
+    for (keys, expected, column) in [
+        ("D", "ab", 1),
+        ("DD", "a", 0),
+        ("D.", "a", 0),
+        ("Dp", "abc", 2),
+        ("DP", "acb", 1),
+    ] {
+        for keys in [keys.to_string(), keys.replace('D', "d$")] {
+            let e = run("abc", (0, 2), &keys);
+            assert_eq!(e.text(), expected, "{keys}");
+            assert_eq!(e.cursor(), TextPosition::new(0, column), "{keys}");
+        }
+    }
+}
