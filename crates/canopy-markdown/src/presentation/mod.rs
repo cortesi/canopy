@@ -2189,7 +2189,7 @@ fn prepare_embed(
     };
     let rail_glyph = geometry.glyphs.pick("│ ", "| ");
     let text_width = room.saturating_sub(2).max(1);
-    let title = legible(&embed.link.label, geometry.glyphs);
+    let title = legible(&embed.link.label, text_width, geometry.glyphs);
     let mut lines = vec![(title, "markdown/embed/title")];
     for (index, paragraph) in paragraphs.iter().enumerate() {
         if index > 0 {
@@ -2203,7 +2203,9 @@ fn prepare_embed(
     }
     if lines.len() > EMBED_ROWS {
         lines.truncate(EMBED_ROWS);
-        lines.push((geometry.glyphs.pick("…", "...").into(), "markdown/embed"));
+        let more = geometry.glyphs.pick("…", "...");
+        let more = legible(more, text_width, geometry.glyphs);
+        lines.push((more, "markdown/embed"));
     }
     for (line, role) in lines {
         let mut row = make_row();
@@ -2217,7 +2219,7 @@ fn prepare_embed(
             object,
             geometry.glyphs,
         );
-        drawn(&mut row, card_inset + 2, &line, text_width, role, object);
+        drawn(&mut row, card_inset + 2, line, role, object);
         rows.push(row);
     }
 }
@@ -2672,7 +2674,7 @@ fn label_rows(
         .map(|(index, line)| {
             let mut row = make_row();
             let at = inset + indent;
-            drawn(&mut row, at, &line, body - indent, style, None);
+            drawn(&mut row, at, line, style, None);
             if index == 0
                 && let Some(icon_name) = icon
                 && let Some(run) = row.runs.last_mut()
@@ -2745,39 +2747,43 @@ fn safe(grapheme: &str, glyphs: GlyphPreset, column: u32) -> String {
     grapheme.to_owned()
 }
 
-/// Return `value` as [`decoration`] draws it. Only [`drawn`] adds the result to
-/// a row: `decoration` would mark its zero-width characters again.
-fn legible(value: &str, glyphs: GlyphPreset) -> String {
+/// Return what [`decoration`] draws of `value` in `room` cells. Only [`drawn`]
+/// adds the result to a row: `decoration` would mark its zero-width characters
+/// again.
+fn legible(value: &str, room: u32, glyphs: GlyphPreset) -> String {
+    let mut shown = String::new();
     let mut column = 0;
-    text::graphemes(value)
-        .map(|g| {
-            let safe = safe(g, glyphs, column);
-            column += text::width(&safe);
-            safe
-        })
-        .collect()
+    for g in text::graphemes(value) {
+        let safe = safe(g, glyphs, column);
+        column += text::width(&safe);
+        if column > room {
+            break;
+        }
+        shown.push_str(&safe);
+    }
+    shown
 }
 
-/// Wrap `value` as [`text::wrap`] does, and return [`legible`] lines, whose
-/// tabs take their columns in their own lines. `text::wrap` measures a tab as
-/// one cell and some controls as none, so a line can draw wider than `width`.
-/// Where that passes the `room` that a line has, the line of `value` wraps by
-/// what it draws, so that it loses no text.
+/// Wrap `value` as [`text::wrap`] does, and return what each line draws in
+/// `room` cells, with its tabs at their columns in that line. `text::wrap`
+/// measures a tab as one cell and some controls as none, so a line can draw
+/// wider than `width`. Where that passes `room`, the line of `value` wraps by
+/// what it draws, but only if every line then fits: `text::wrap` draws a line
+/// too wide before it leaves one almost empty, which could lose more text.
 fn wrap_legible(value: &str, width: u32, room: u32, glyphs: GlyphPreset) -> Vec<String> {
     let mut lines = Vec::new();
     for line in value.lines() {
-        let start = lines.len();
-        lines.extend(
-            text::wrap(line, width)
-                .iter()
-                .map(|line| legible(line, glyphs)),
-        );
+        let wrapped = text::wrap(line, width);
         // Blanks past the end of a line are no loss.
-        let fits = |line: &String| text::width(line.trim_end_matches(' ')) <= room;
-        if !lines[start..].iter().all(fits) {
-            lines.truncate(start);
-            wrap_drawn(line, width.max(1), glyphs, &mut lines);
+        let clips = |line: &String| drawn_width(line.trim_end_matches([' ', '\t'])) > room;
+        if wrapped.iter().any(clips) {
+            let whole = wrap_drawn(line, width.max(1), glyphs);
+            if whole.iter().all(|line| text::width(line) <= room) {
+                lines.extend(whole);
+                continue;
+            }
         }
+        lines.extend(wrapped.iter().map(|line| legible(line, room, glyphs)));
     }
     if lines.is_empty() {
         lines.push(String::new());
@@ -2785,10 +2791,11 @@ fn wrap_legible(value: &str, width: u32, room: u32, glyphs: GlyphPreset) -> Vec<
     lines
 }
 
-/// Wrap `line` to `width` cells of what it draws, and push its [`legible`]
-/// lines to `lines`. The text before a tab stays in its line, so the tab keeps
-/// its column: the text after it goes on there, or breaks at the tab or later.
-fn wrap_drawn(line: &str, width: u32, glyphs: GlyphPreset, lines: &mut Vec<String>) {
+/// Wrap `line` to `width` cells of what it draws, and return its [`legible`]
+/// lines. The text before a tab stays in its line, so the tab keeps its column:
+/// the text after it goes on there, or breaks at the tab or later.
+fn wrap_drawn(line: &str, width: u32, glyphs: GlyphPreset) -> Vec<String> {
+    let mut lines = Vec::new();
     let mut last = String::new();
     let mut column = 0;
     for (index, piece) in line.split('\t').enumerate() {
@@ -2797,7 +2804,7 @@ fn wrap_drawn(line: &str, width: u32, glyphs: GlyphPreset, lines: &mut Vec<Strin
             last.push_str(&" ".repeat(tab));
             column += tab as u32;
         }
-        let piece = legible(piece, glyphs);
+        let piece = legible(piece, u32::MAX, glyphs);
         let shown = piece.trim_end_matches(' ');
         let blanks = &piece[shown.len()..];
         if shown.is_empty() || column + text::width(shown) <= width {
@@ -2828,12 +2835,13 @@ fn wrap_drawn(line: &str, width: u32, glyphs: GlyphPreset, lines: &mut Vec<Strin
         column = text::width(&last);
     }
     lines.push(last.trim_end_matches(' ').to_owned());
+    lines
 }
 
 /// Return the cells that [`decoration`] draws `value` in. Each glyph preset
 /// draws a character in as many.
 fn drawn_width(value: &str) -> u32 {
-    text::width(&legible(value, GlyphPreset::Unicode))
+    text::width(&legible(value, u32::MAX, GlyphPreset::Unicode))
 }
 
 /// Append a run, merging adjacent compatible ranges when exact.
@@ -2903,18 +2911,11 @@ fn decoration(
     }
 }
 
-/// Add [`legible`] text as [`decoration`] adds raw text.
-fn drawn(
-    row: &mut PreparedRow,
-    x: u32,
-    value: &str,
-    budget: u32,
-    role: &'static str,
-    object: Option<u64>,
-) {
-    let (fitted, _) = text::slice_by_columns(value, 0, budget as usize);
-    if !fitted.is_empty() {
-        add(row, x, fitted.into_owned(), None, role, object, None);
+/// Add [`legible`] text, which is cut to its room, as [`decoration`] adds raw
+/// text.
+fn drawn(row: &mut PreparedRow, x: u32, value: String, role: &'static str, object: Option<u64>) {
+    if !value.is_empty() {
+        add(row, x, value, None, role, object, None);
     }
 }
 
