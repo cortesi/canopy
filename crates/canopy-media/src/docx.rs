@@ -32,11 +32,6 @@ pub const DOCX_EXTENSIONS: &[&str] = &["docx"];
 /// Deepest list level that a preview indents; deeper items show at it.
 const LIST_LEVEL_LIMIT: usize = 6;
 
-/// Most styles, each based on the next one, that a style takes its list from.
-/// Word itself stops well below this, and styles can name one another in a
-/// circle.
-const STYLE_CHAIN_LIMIT: usize = 32;
-
 /// Extracted DOCX preview as clean Markdown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocxDocument {
@@ -202,17 +197,30 @@ struct Numbering {
     /// The level of a definition whose items have a style, by the place of the
     /// definition and the style.
     links: HashMap<(usize, String), usize>,
-    /// The list and the level that each style gives its paragraphs. The style
-    /// of the paragraphs that name none is `""` here.
-    styles: HashMap<String, StyleList>,
+    styles: Styles,
 }
 
-/// The list and the level that a style names, or that the ones it is based on
-/// do.
+/// The lists that the styles of a document give its paragraphs.
+#[derive(Default)]
+struct Styles {
+    /// That of each style, by its name.
+    named: HashMap<String, StyleList>,
+    /// That of the paragraphs that name none of these styles.
+    default: StyleList,
+}
+
+/// What a style, or the ones that it is based on, says about the list of its
+/// paragraphs.
 #[derive(Clone, Copy, Default)]
 struct StyleList {
     list: Option<ListRef>,
+    /// The level that a `w:ilvl` names.
     level: Option<usize>,
+    /// The level of the list whose items have the style, and not one that is
+    /// based on it. The standard lets it
+    /// win over `level` (17.9.23), but Word writes the two alike, and where
+    /// they differ `LibreOffice` goes by `level`, as this preview does.
+    link: Option<usize>,
 }
 
 /// What a `w:numId` names.
@@ -235,6 +243,15 @@ impl Numbering {
             Some(&place) => ListRef::At(place),
             None => ListRef::Missing,
         })
+    }
+
+    /// Return the level of `list` whose items have the style `id`.
+    fn link(&self, list: Option<ListRef>, id: &str) -> Option<usize> {
+        let ListRef::At(place) = list? else {
+            return None;
+        };
+        let link = (self.lists[place].definition, id.to_owned());
+        self.links.get(&link).copied()
     }
 }
 
@@ -700,13 +717,15 @@ fn block_marker(line: &str) -> Option<usize> {
 /// it: those that it names, or else those of its style.
 fn list_of(ppr: Option<Node<'_, '_>>, numbering: &Numbering) -> (Option<ListRef>, usize) {
     let own = ppr.and_then(|ppr| child(ppr, "numPr"));
-    let style = ppr.and_then(|ppr| value(ppr, "pStyle")).unwrap_or_default();
-    let style = numbering.styles.get(style);
-    let list = own
-        .and_then(|own| numbering.list_in(own))
-        .or_else(|| style?.list);
-    let level = own.and_then(item_level).or_else(|| style?.level);
-    (list, level.unwrap_or(0))
+    let styles = &numbering.styles;
+    let style = ppr
+        .and_then(|ppr| styles.named.get(value(ppr, "pStyle")?))
+        .unwrap_or(&styles.default);
+    let own_list = own.and_then(|own| numbering.list_in(own));
+    let level = own.and_then(item_level).or(style.level);
+    // The style is for a level of its own list only.
+    let link = style.link.filter(|_| own_list.is_none());
+    (own_list.or(style.list), level.or(link).unwrap_or(0))
 }
 
 /// Return the level that the `w:numPr` `node` names.
@@ -1264,62 +1283,86 @@ fn parse_numbering(xml: &str) -> Numbering {
     result
 }
 
-/// Return the list and the level that each style of `xml` gives its paragraphs.
-fn parse_styles(xml: &str, numbering: &Numbering) -> HashMap<String, StyleList> {
+/// Return the lists that the styles of `xml` give their paragraphs.
+fn parse_styles(xml: &str, numbering: &Numbering) -> Styles {
     let Ok(doc) = Document::parse(xml) else {
-        return HashMap::new();
+        return Styles::default();
     };
-    // What each style names itself, and the name of the one that it is based
-    // on.
-    let mut own = Vec::new();
+    // What the properties of `node` name themselves.
+    let own_list = |node: Node<'_, '_>| {
+        let list = child(node, "pPr").and_then(|ppr| child(ppr, "numPr"));
+        StyleList {
+            list: list.and_then(|list| numbering.list_in(list)),
+            level: list.and_then(item_level),
+            link: None,
+        }
+    };
+    let elements = |name: &'static str| {
+        doc.descendants()
+            .filter(move |n| n.is_element() && n.tag_name().name() == name)
+    };
+    // Every style is based on this in the end.
+    let root = elements("pPrDefault").next().map_or_default(own_list);
+    // Each style with the name of the one that it is based on.
+    let mut styles: Vec<(&str, StyleList, Option<&str>)> = Vec::new();
     let mut places = HashMap::new();
     let mut default = None;
-    for style in doc.descendants().filter(|n| {
-        n.is_element()
-            && n.tag_name().name() == "style"
-            && attr(*n, "type").is_none_or(|kind| kind == "paragraph")
-    }) {
+    for style in
+        elements("style").filter(|n| attr(*n, "type").is_none_or(|kind| kind == "paragraph"))
+    {
         let id = attr(style, "styleId").unwrap_or_default();
-        let list = child(style, "pPr").and_then(|ppr| child(ppr, "numPr"));
-        let named = list.and_then(|list| numbering.list_in(list));
-        // The definition of the list can say which level the style is for.
-        let link = || {
-            let ListRef::At(place) = named? else {
-                return None;
-            };
-            let link = (numbering.lists[place].definition, id.to_owned());
-            numbering.links.get(&link).copied()
-        };
-        let level = list.and_then(item_level).or_else(link);
-        if attr(style, "default").is_some_and(|on| on == "1" || on == "true") {
-            default = Some(own.len());
+        let own = own_list(style);
+        let base = value(style, "basedOn");
+        let place = *places.entry(id).or_insert(styles.len());
+        // Two styles of one name are one, and the later wins.
+        if let Some((_, first, first_base)) = styles.get_mut(place) {
+            first.list = own.list.or(first.list);
+            first.level = own.level.or(first.level);
+            *first_base = base.or(*first_base);
+        } else {
+            styles.push((id, own, base));
         }
-        places.insert(id, own.len());
-        own.push((StyleList { list: named, level }, value(style, "basedOn")));
+        if attr(style, "default").is_some_and(|on| on == "1" || on == "true") {
+            default = Some(place);
+        }
     }
     // Many styles can share one long name, so look each up once.
-    let bases: Vec<Option<usize>> = own
+    let bases: Vec<Option<usize>> = styles
         .iter()
-        .map(|(_, base)| places.get((*base)?).copied())
+        .map(|(_, _, base)| places.get((*base)?).copied())
         .collect();
-    let resolve = |mut next: Option<usize>| {
-        let mut list = StyleList::default();
-        for _ in 0..STYLE_CHAIN_LIMIT {
-            let Some(place) = next else {
+    let mut lists: Vec<Option<StyleList>> = vec![None; styles.len()];
+    for start in 0..styles.len() {
+        // The styles from this one on, up to one whose list is known.
+        let mut chain = Vec::new();
+        let mut next = Some(start);
+        let mut list = root;
+        while let Some(place) = next {
+            if let Some(known) = lists[place] {
+                list = known;
                 break;
-            };
-            let (named, _) = own[place];
-            list.list = list.list.or(named.list);
-            list.level = list.level.or(named.level);
+            }
+            // Styles can name one another in a circle, which ends here.
+            lists[place] = Some(root);
+            chain.push(place);
             next = bases[place];
         }
-        list
-    };
-    let mut result = HashMap::from([(String::new(), resolve(default))]);
-    for (id, place) in places {
-        result.insert(id.to_owned(), resolve(Some(place)));
+        for place in chain.into_iter().rev() {
+            let (id, own, _) = styles[place];
+            list.list = own.list.or(list.list);
+            list.level = own.level.or(list.level);
+            list.link = numbering.link(list.list, id);
+            lists[place] = Some(list);
+        }
     }
-    result
+    let list_at = |place: usize| lists[place].unwrap_or_default();
+    Styles {
+        named: places
+            .iter()
+            .map(|(id, place)| ((*id).to_owned(), list_at(*place)))
+            .collect(),
+        default: default.map_or(root, list_at),
+    }
 }
 
 /// Return the number of a list, `id`, in one form for `1`, ` 1 `, `+1` and
@@ -2256,7 +2299,13 @@ mod tests {
         let styles = style("Named", "", r#"<w:ilvl w:val="1"/><w:numId w:val="1"/>"#)
             + &style("Linked", "", list)
             + &style("Based", "Linked", "");
-        for name in ["Named", "Linked", "Based"] {
+        for (name, items, last) in [
+            ("Named", "1. a\n   1. x\n2. b", 2),
+            // A link gives no level to an item that names its list itself.
+            ("Linked", "1. a\n2. x\n3. b", 2),
+            // Nor to a style that is based on the linked one.
+            ("Based", "1. a\n2. x\n3. b", 1),
+        ] {
             // An item that names its list, but not its level.
             let sub = format!(
                 r#"<w:p><w:pPr><w:pStyle w:val="{name}"/><w:numPr>{list}</w:numPr></w:pPr>
@@ -2271,7 +2320,7 @@ mod tests {
             ];
             assert_eq!(
                 preview_with(&body.concat(), &numbering, &styles)?,
-                "1. a\n   1. x\n2. b\n\nc\n\n2. y",
+                format!("{items}\n\nc\n\n{last}. y"),
                 "{name}"
             );
         }
@@ -2349,6 +2398,78 @@ mod tests {
             );
         }
         assert_eq!(preview_with(&two("x"), &list("abc"), "")?, "- a\n- a");
+        Ok(())
+    }
+
+    #[test]
+    fn a_style_gives_the_level_that_word_finds() -> anyhow::Result<()> {
+        // The level `link` is for the style `S`, and the level 1 for
+        // `Heading1`.
+        let links = |link: usize| {
+            let level = |level: usize, style: &str| {
+                format!(r#"<w:lvl w:ilvl="{level}"><w:pStyle w:val="{style}"/></w:lvl>"#)
+            };
+            format!(
+                r#"<w:abstractNum w:abstractNumId="1">{}{}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>"#,
+                level(link, "S"),
+                level(1, "Heading1"),
+            )
+        };
+        let list = r#"<w:numId w:val="1"/>"#;
+        let heading = style("Heading1", "", list);
+        let based = |id: &str, base: &str| style(id, base, "");
+        let chain: String = (0..100)
+            .map(|n| based(&format!("C{n}"), &format!("C{}", n + 1)))
+            .collect();
+        let default = format!(
+            r#"<w:style w:default="1" w:styleId="N"><w:pPr><w:numPr>{list}</w:numPr></w:pPr></w:style>"#
+        );
+        let all = format!(
+            "<w:docDefaults><w:pPrDefault><w:pPr><w:numPr>{list}</w:numPr></w:pPr></w:pPrDefault></w:docDefaults>"
+        );
+        // Each paragraph of the style counts at the first level, so the item
+        // after it is the first below it.
+        for (name, id, link, styles) in [
+            (
+                "a link of its own",
+                "S",
+                0,
+                heading.clone() + &based("S", "Heading1"),
+            ),
+            ("a long chain", "C0", 2, chain + &style("C100", "", list)),
+            (
+                "the first of two",
+                "T",
+                2,
+                style("T", "", list) + &based("T", ""),
+            ),
+            (
+                "the last of two",
+                "T",
+                2,
+                based("T", "") + &style("T", "", list),
+            ),
+            ("the default style", "Unknown", 2, default),
+            ("all paragraphs", "Unknown", 2, all),
+        ] {
+            let body = styled(id, "A") + &item(1, 1, "x") + &styled(id, "B") + &item(1, 1, "y");
+            assert_eq!(
+                preview_with(&body, &links(link), &styles)?,
+                "A\n\n1. x\n\nB\n\n1. y",
+                "{name}"
+            );
+        }
+        // The style is for the second level of its own list, not of another.
+        let other = numbered(2, "").replace(
+            "decimal\"/></w:lvl></w:abstractNum>",
+            "bullet\"/></w:lvl></w:abstractNum>",
+        );
+        let own = r#"<w:p><w:pPr><w:pStyle w:val="Normal2"/><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#;
+        let linked = links(2).replace("Heading1", "Normal2") + &other;
+        assert_eq!(
+            preview_with(&own.repeat(2), &linked, &style("Normal2", "", list))?,
+            "1. a\n2. a"
+        );
         Ok(())
     }
 
