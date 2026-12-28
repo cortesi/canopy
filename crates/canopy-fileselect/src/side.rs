@@ -47,14 +47,15 @@ impl FileSelect {
         Ok(previous)
     }
 
-    /// Give the side pane the navigation keys, when it shows.
+    /// Give the side pane the navigation keys, when it shows, once an open
+    /// modal gives them up.
     pub(crate) fn give_side_keys(&mut self, context: &mut dyn Context) -> Result<()> {
         // A move of the keys replaces any that a layout change left waiting.
         self.pending_keys = None;
         if !self.side_shown_now() {
             return Ok(());
         }
-        context.set_focus(self.nodes()?.side).map(|_| ())
+        context.focus_when_admitted(self.nodes()?.side)
     }
 
     /// Return whether the side pane shows in the current column layout.
@@ -342,6 +343,25 @@ mod tests {
             !browse(&mut harness, |browser, _| Ok(browser.flat()))?,
             "without a side pane, three panes return to directory browsing"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_side_pane_takes_the_keys_once_an_open_modal_closes() -> anyhow::Result<()> {
+        let (mut harness, _) = flat_with_side()?;
+        let side_focused = |harness: &mut Harness| {
+            browse(
+                harness,
+                |browser, context| Ok(browser.side_focused(context)),
+            )
+        };
+        browse(&mut harness, FileSelect::view_switcher)?;
+        browse(&mut harness, FileSelect::focus_side)?;
+        assert!(!side_focused(&mut harness)?, "the modal keeps the keys");
+        browse(&mut harness, |browser, context| {
+            browser.switcher_session.close(context).map(drop)
+        })?;
+        assert!(side_focused(&mut harness)?, "the side pane takes the keys");
         Ok(())
     }
 
