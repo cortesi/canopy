@@ -155,14 +155,23 @@ impl PdfDocument {
             reason = "page bounds are at most MAX_PDF_EDGE (2048)"
         )]
         let scale = (bound as f32 / max_pt).min(8.0);
+        // The short side of a very thin page keeps a pixel. The half more makes
+        // up for rounding, since the renderer cuts a size to whole pixels.
+        let side_scale = |points: f32| {
+            if points * scale < 1.0 {
+                1.5 / points
+            } else {
+                scale
+            }
+        };
 
         let rendered = catch_unwind(AssertUnwindSafe(|| {
             let cache = RenderCache::new();
             let interpreter_settings = InterpreterSettings::default();
             let render_settings = RenderSettings::default();
             let pixmap_settings = PixmapSettings {
-                x_scale: scale,
-                y_scale: scale,
+                x_scale: side_scale(width_pt),
+                y_scale: side_scale(height_pt),
                 bg_color: WHITE,
             };
             hayro::render(
@@ -437,21 +446,34 @@ mod tests {
         Ok(())
     }
 
+    /// Return a document of one page with the media box `media_box`, in an
+    /// object of the usual length, so that the offsets of the file still hold.
+    fn page_of(media_box: &str) -> anyhow::Result<PdfDocument> {
+        let usual = "/Parent 2 0 R /MediaBox [0 0 200 300]";
+        let other = format!("{:<1$}", format!("/MediaBox {media_box}"), usual.len());
+        let bytes = synthetic_test_pdf(&[(1.0, 0.0, 0.0)]);
+        let bytes = String::from_utf8(bytes)?.replace(usual, &other);
+        Ok(PdfDocument::from_bytes(bytes.into_bytes())?)
+    }
+
     #[test]
     fn a_very_large_page_renders_within_the_edge_bound() -> anyhow::Result<()> {
-        // The page is a hundred times its usual size, in an object of the
-        // same length, so that the offsets of the file still hold.
-        let small = "/Parent 2 0 R /MediaBox [0 0 200 300]";
-        let large = format!("{:<1$}", "/MediaBox [0 0 20000 30000]", small.len());
-        let bytes = synthetic_test_pdf(&[(1.0, 0.0, 0.0)]);
-        let bytes = String::from_utf8(bytes)?.replace(small, &large);
-        let page = PdfDocument::from_bytes(bytes.into_bytes())?.render_page(0, 300)?;
+        let page = page_of("[0 0 20000 30000]")?.render_page(0, 300)?;
         assert_eq!(page.page_size_pt, (20000.0, 30000.0));
         let (width, height) = page.image.dimensions();
         assert!(
             (190..=200).contains(&width) && (290..=300).contains(&height),
             "{width}x{height}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_very_thin_page_keeps_a_pixel_on_its_short_side() -> anyhow::Result<()> {
+        for (media_box, size) in [("[0 0 20000 14]", (300, 1)), ("[0 0 14 20000]", (1, 300))] {
+            let page = page_of(media_box)?.render_page(0, 300)?;
+            assert_eq!(page.image.dimensions(), size, "{media_box}");
+        }
         Ok(())
     }
 
