@@ -17,6 +17,8 @@ use crate::{
 
 /// Measured cell dimensions. Use the reference pitch for headless rendering.
 struct Geometry {
+    /// Attach an independently sized stem to a pattern or a moving thumb.
+    stems: bool,
     /// Widest thumb the receiver accepts.
     thumb_width: u8,
     /// Measured pitch or the headless reference.
@@ -147,6 +149,8 @@ struct Perimeter {
 /// Pass one keeps paint sources, including independent animations, until
 /// we know which exterior regions will hold images or text.
 struct Rule<'a> {
+    /// Independent stem on a decorated bar, if negotiated.
+    stem_width: Option<u8>,
     /// Track visible beyond the thumb's cut, with its independent color source.
     partial: Option<(JunctionSpan, Option<&'a Ink>)>,
     /// Geometry and default ink.
@@ -292,6 +296,7 @@ impl Rim {
             })
         });
         let mut rule = Rule {
+            stem_width: None,
             partial,
             band,
             arms: [None; 4],
@@ -396,10 +401,20 @@ impl<'a> Rule<'a> {
 
     /// Combine two straight perpendicular lines. A modal keeps its own
     /// ink and width. Only the exterior arm survives from the lower band.
-    fn join(&mut self, lower: &Self) -> bool {
-        // A T has one width and no cut. Keep a moving control straight
-        // so it keeps its length and never widens the lower stem.
-        if self.band.style != Style::Solid || self.band.ink.role >= EdgeRole::Mark {
+    fn join(&mut self, lower: &Self, geometry: &Geometry) -> bool {
+        // With no continuous rail there is nothing to attach to. Older
+        // receivers can only form a solid T of uniform width.
+        let decorated = self.band.style != Style::Solid || self.band.ink.role >= EdgeRole::Mark;
+        if decorated
+            && (!geometry.stems
+                || !self.fills.contains(&None)
+                || self.partial.is_some_and(|(s, _)| s.width == 0)
+                || self
+                    .arms
+                    .iter()
+                    .flatten()
+                    .any(|a| a.paint != self.band.ink.paint))
+        {
             return false;
         }
         let horizontal =
@@ -413,12 +428,12 @@ impl<'a> Rule<'a> {
             Some(Side::Right) if vertical(self) && horizontal(lower) => Direction::Right,
             _ => return false,
         };
-        // A thicker upper bar may consume all clearance on the other
-        // axis at a very small pitch. In that case a T cannot fit.
         let span = lower.band.travel + lower.band.thickness;
         let vertical_stem = matches!(stem, Direction::Up | Direction::Down);
         let mut position = if vertical_stem { lower.x } else { lower.y };
         let mut source = lower.arms[stem.index()];
+        let mut width = lower.band.width;
+        let mut style = lower.band.style;
         // The exposed end of a clipped stem can still be thin track.
         if let Some((slice, track)) = lower.partial
             && if matches!(stem, Direction::Up | Direction::Left) {
@@ -432,8 +447,19 @@ impl<'a> Rule<'a> {
             }
             position = slice.position;
             source = track;
+            width = slice.width;
+            style = slice.style;
         }
-        let thickness = self.band.thickness;
+        // A decorated T preserves the exposed segment's width. A plain
+        // T takes its width from the upper rule as before.
+        let thickness = if decorated {
+            if style != Style::Solid {
+                return false;
+            }
+            band_thickness(geometry.pitch.column, width, style)
+        } else {
+            self.band.thickness
+        };
         if !SnappedBand::new(span, thickness, position)
             .is_some_and(|band| band.start > 0 && band.start + band.thickness < span)
         {
@@ -445,6 +471,7 @@ impl<'a> Rule<'a> {
             self.y = position;
         }
         self.arms[stem.index()] = source;
+        self.stem_width = decorated.then_some(width);
         for (fill, below) in self.fills.iter_mut().zip(lower.fills) {
             if fill.is_none() {
                 *fill = below;
@@ -453,11 +480,10 @@ impl<'a> Rule<'a> {
         true
     }
 
-    /// A corner, parallel line or patterned bar cannot share its cell
-    /// with a lower frame. Use the panel facing the exterior instead.
-    fn over(&mut self, lower: Option<&Self>, rim: &'a Rim, frames: &[Frame]) {
+    /// If the two rules cannot join, use the panel facing the exterior.
+    fn over(&mut self, lower: Option<&Self>, rim: &'a Rim, frames: &[Frame], geometry: &Geometry) {
         self.text = None;
-        if lower.is_some_and(|line| self.join(line)) {
+        if lower.is_some_and(|line| self.join(line, geometry)) {
             return;
         }
         let pane = match self.face {
@@ -491,6 +517,7 @@ impl<'a> Rule<'a> {
         };
         if neighbor.is_some_and(|i| scene.title_at(i)) {
             self.arms[stem.index()] = None;
+            self.stem_width = None;
             for region in face {
                 self.fills[region.index()] = Some(ground);
             }
@@ -563,6 +590,7 @@ impl<'a> Rule<'a> {
             outside.color.outside()
         });
         let rule = Junction {
+            stem_width: self.stem_width,
             span: self.partial.map(|(mut span, track)| {
                 if color && let Some(ink) = track {
                     paint(Channel::Track, &ink.paint);
@@ -651,7 +679,7 @@ fn choose<'a>(
     for rim in &pending.levels {
         let mut upper = rim.resolve(frames, geometry);
         if let (Some(line), Some(below)) = (&mut upper, previous) {
-            line.over(rule.as_ref(), below, frames);
+            line.over(rule.as_ref(), below, frames, geometry);
         }
         rule = upper;
         previous = Some(rim);
@@ -837,6 +865,7 @@ pub(super) fn compose(
 ) {
     let (w, h) = features.pitch.unwrap_or(REFERENCE_PITCH);
     let geometry = Geometry {
+        stems: scene.features.junction_stem,
         thumb_width: scene.max_width(),
         pitch: Pitch {
             column: i32::from(w),

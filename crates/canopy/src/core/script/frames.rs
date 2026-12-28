@@ -30,6 +30,7 @@ fn session(registry: &mut DeclRegistry<'_>) {
         "junction_style",
         "wide_junction",
         "junction_span",
+        "junction_stem",
     ];
     registry.framework_alias(Alias::new(
         "FrameSession",

@@ -152,6 +152,35 @@ fn box_dialog_hit_targets_and_corners_follow_each_drag_and_mode_change() -> Resu
 }
 
 #[test]
+fn box_double_track_meets_both_dividers_on_both_sides() -> Result<()> {
+    let mut h = Harness::from_canopy(Demo::Box.build(false)?, Size::new(80, 24))?;
+    h.canopy.set_frame_mode(FrameMode::Precise);
+    for key in ["h", "c", ".", ".", ".", "r", "r", "r", "s"] {
+        h.key(Key::parse_spec(key)?)?;
+    }
+    for x in [27, 53] {
+        for (y, arms) in [(5, 1792), (17, 2816)] {
+            let cell = inspect(&mut h, x, y)?;
+            let j = cell.rule.unwrap();
+            assert_eq!(j.arms, arms, "missing divider at {x},{y}");
+            assert!(cell.stem.is_some());
+            let thumb = x == 27 && y == 17;
+            assert_eq!(
+                cell.horizontal.unwrap().thickness,
+                if thumb { 9 } else { 3 }
+            );
+            // The right divider carries the pane's thumb into the top rail.
+            let pane_thumb = x == 53 && y == 5;
+            assert_eq!(
+                cell.vertical.unwrap().thickness,
+                if pane_thumb { 9 } else { 2 }
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn box_scroll_steps_cross_the_divider_and_reset() -> Result<()> {
     for (size, dx) in [(Size::new(80, 24), 0), (Size::new(110, 36), 10)] {
         let mut h = Harness::from_canopy(Demo::Box.build(false)?, size)?;
@@ -181,6 +210,7 @@ fn box_scroll_steps_cross_the_divider_and_reset() -> Result<()> {
             assert_eq!(t.thumb_steps(), start..start + 162);
             let rule = inspect(&mut h, seam, 17)?.rule.unwrap();
             assert_eq!(rule.width, 128);
+            assert_eq!(rule.arms, 2816);
             assert_eq!(
                 rule.span.map(|s| s.cuts(17)),
                 (end < 17).then_some([0, end])

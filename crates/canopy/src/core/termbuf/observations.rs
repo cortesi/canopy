@@ -6,7 +6,7 @@ use std::{
     ops::Range,
 };
 
-use itty_protocol::{Arms, Direction, Pitch, band_thickness};
+use itty_protocol::{Arms, Direction, Junction, Pitch};
 
 use super::{CapturedJunction, TermBuf, border};
 use crate::{
@@ -325,15 +325,15 @@ impl TermBuf {
             .rule
             .and_then(|rule| {
                 let arms = rule.directions()?;
-                let thickness = band_thickness(pitch.column, rule.width, rule.style);
+                let [width, height] = Junction::from(rule).band_thicknesses(pitch.column);
                 let horizontal =
                     if arms.contains(Direction::Left) || arms.contains(Direction::Right) {
-                        pitch.horizontal(thickness, rule.y)
+                        pitch.horizontal(height, rule.y)
                     } else {
                         None
                     };
                 let vertical = if arms.contains(Direction::Up) || arms.contains(Direction::Down) {
-                    pitch.vertical(thickness, rule.x)
+                    pitch.vertical(width, rule.x)
                 } else {
                     None
                 };

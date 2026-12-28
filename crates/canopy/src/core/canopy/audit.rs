@@ -3,7 +3,7 @@
 
 use std::result;
 
-use itty_protocol::{Arms, Direction, Junction, SnappedBand, band_thickness};
+use itty_protocol::{Arms, Direction, Junction, SnappedBand};
 
 use super::Canopy;
 use crate::{
@@ -133,7 +133,7 @@ fn check_band(
     content: FrameContent,
 ) -> result::Result<(), &'static str> {
     let (column, row) = (i32::from(pitch.0), i32::from(pitch.1));
-    let thickness = band_thickness(column, rule.width, rule.style);
+    let [width, height] = rule.band_thicknesses(column);
     let arms = rule.directions().ok_or("invalid junction arms")?;
     let horizontal = arms.contains(Direction::Left) || arms.contains(Direction::Right);
     let vertical = arms.contains(Direction::Up) || arms.contains(Direction::Down);
@@ -143,9 +143,9 @@ fn check_band(
     if content == FrameContent::Picture && rule.gap.is_some() {
         return Err("unexpected text gap over an image");
     }
-    for (is_bar, present, span, position) in [
-        (true, horizontal, row, rule.y),
-        (false, vertical, column, rule.x),
+    for (is_bar, present, span, position, thickness) in [
+        (true, horizontal, row, rule.y, height),
+        (false, vertical, column, rule.x, width),
     ] {
         if !present {
             continue;
@@ -239,6 +239,7 @@ mod tests {
             overlay_fills: true,
             gap: panel,
             span: None,
+            stem_width: None,
             arm_colors: [None; 4],
             x: 128,
             y: 128,

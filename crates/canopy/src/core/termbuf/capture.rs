@@ -60,6 +60,9 @@ pub struct CapturedJunction {
     pub arms: u16,
     /// Thickness in 1/256 of the cell width.
     pub width: u8,
+    /// Independent divider thickness on a decorated T, in 1/256 of a column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stem_width: Option<u8>,
     /// Color at the intersection and on arms without an override.
     #[schemars(with = "schema::Color")]
     pub color: itty_protocol::Color,
@@ -131,6 +134,7 @@ impl From<CapturedJunction> for Junction {
             color: point.color,
             style: point.style,
             span: point.span,
+            stem_width: point.stem_width,
             arm_colors: [point.left, point.right, point.top, point.bottom],
             layer: Layer::Above,
             overlay_fills: true,
@@ -171,6 +175,7 @@ impl CapturedJunction {
             y: node.y,
             gap: node.gap,
             span: node.span,
+            stem_width: node.stem_width,
             left,
             right,
             top,
@@ -542,6 +547,7 @@ mod tests {
                 color: ink,
                 style: Style::Dashed,
                 span: None,
+                stem_width: None,
                 arm_colors: [Some(ink), None, None, None],
                 layer: Layer::Above,
                 overlay_fills: true,
@@ -574,6 +580,7 @@ mod tests {
             overlay_fills: true,
             gap: None,
             span: None,
+            stem_width: None,
             arm_colors: colors,
             fills,
         };

@@ -4875,6 +4875,9 @@ pub mod render {
         pub arms: u16,
         /// Thickness in 1/256 of the cell width.
         pub width: u8,
+        /// Independent divider thickness on a decorated T, in 1/256 of a column.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub stem_width: Option<u8>,
         /// Color at the intersection and on arms without an override.
         #[schemars(with = "schema::Color")]
         pub color: itty_protocol::Color,

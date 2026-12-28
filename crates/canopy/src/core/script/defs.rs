@@ -325,6 +325,8 @@ fn register_borders(registry: &mut DeclRegistry<'_>) {
                 Field::new("arms", Type::Number)
                     .doc("Left, right, top and bottom in bits 8 through 11."),
                 Field::new("width", Type::Number).doc("Thickness in 1/256 of the cell width."),
+                Field::new("stem_width", Type::Number.optional())
+                    .doc("Independent divider thickness on a decorated T."),
                 Field::new("color", color("Foreground")),
                 Field::new(
                     "style",

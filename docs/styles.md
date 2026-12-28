@@ -537,10 +537,11 @@ A thumb without a rail uses the dialog background across its strip.
 With `junction-span`, both ends move in device pixels up to 256 steps per
 cell. The thumb is at least one cell long. Its position uses the remaining
 travel, so the first and last scroll offsets meet the ends of the track.
-A drag uses the same positions. Where a thumb crosses a divider below
-it, the divider stops at the cell boundary. A T would force the two
-strokes to share a width and the thumb to fill the cell. An ordinary
-solid frame still forms a T over a scrolling pane.
+A drag uses the same positions. With `junction-stem`, a solid divider
+meets a double, dashed or dotted dialog rule and follows the edge of
+a moving thumb, even when the thumb ends partway across the divider.
+Without this feature, the divider stops at the cell boundary in those
+cases. An ordinary solid frame still forms a T over a scrolling pane.
 
 Older terminals keep quarter-column
 thumbs or whole-cell steps for the features they lack. Glyph mode keeps

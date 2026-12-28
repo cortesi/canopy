@@ -389,6 +389,7 @@ fn moving_overlay_thumb_keeps_its_cut_across_a_pane_divider() -> Result<()> {
         buf.compose_borders(FrameFeatures::default(), |_, _| false);
         let edge = buf.borders[&40];
         assert_eq!(edge.span.map(|s| s.start..s.end), Some(cut));
+        assert_eq!(edge.arms, 2816);
         assert_eq!(buf.borders[&22].arms, 1792);
         check_rules(&buf)?;
     }
@@ -1194,7 +1195,52 @@ fn nested_vertical_sides_continue_the_lower_horizontal_line_on_both_sides() -> R
 }
 
 #[test]
-fn patterned_modal_bars_use_the_divider_owners_solid_ground() -> Result<()> {
+fn decorated_tees_keep_the_track_and_both_pane_grounds() -> Result<()> {
+    let west = Some(Color::Red.outside());
+    let east = Some(Color::Blue.outside());
+    let inside = Some(Color::Magenta.outside());
+    for (pattern, style) in [
+        (Pattern::Dotted, Style::Dotted),
+        (Pattern::Dashed, Style::Dashed),
+        (Pattern::Double, Style::Double),
+    ] {
+        let mut buf = paint(|r| pair(r, 5, [1, 0], Some(1)).map(|_| ()))?;
+        buf.set_border_features(Some(itty_protocol::Features::ALL));
+        let mut arena = NodeArena::new();
+        buf.begin_node(arena.insert(()), true);
+        paint_on(&mut buf, |r| {
+            let id = panel(r, Rect::new(2, 1, 5, 3), EdgeStroke { pattern, ..LINE })?;
+            r.edge_span(
+                id,
+                Side::Bottom,
+                4..5,
+                EdgeStroke {
+                    role: EdgeRole::Thumb,
+                    width: 128,
+                    style: "thumb",
+                    ..LINE
+                },
+                0..120,
+            );
+            Ok(())
+        })?;
+        buf.compose_borders(FrameFeatures::default(), |_, _| false);
+        check_rules(&buf)?;
+        let top = buf.borders[&13];
+        assert_eq!((top.arms, top.style), (1792, style));
+        assert_eq!(top.fills, [west, east, inside, inside]);
+        let bottom = buf.borders[&31];
+        assert_eq!((bottom.arms, bottom.width), (2816, 128));
+        assert_eq!(bottom.fills, [inside, inside, east, west]);
+        let rest = bottom.span.unwrap();
+        assert_eq!((rest.start, rest.end, rest.style), (0, 120, style));
+        assert_eq!(rest.position, buf.borders[&30].y);
+    }
+    Ok(())
+}
+
+#[test]
+fn patterned_bars_without_stem_support_use_the_divider_owners_ground() -> Result<()> {
     for (pattern, style) in [
         (Pattern::Dotted, Style::Dotted),
         (Pattern::Dashed, Style::Dashed),
@@ -1205,6 +1251,10 @@ fn patterned_modal_bars_use_the_divider_owners_solid_ground() -> Result<()> {
                 pair(r, 5, [1, 0], Some(focus))?;
                 Ok(())
             })?;
+            buf.set_border_features(Some(itty_protocol::Features {
+                junction_stem: false,
+                ..itty_protocol::Features::ALL
+            }));
             let mut arena = NodeArena::new();
             buf.begin_node(arena.insert(()), true);
             paint_on(&mut buf, |r| {

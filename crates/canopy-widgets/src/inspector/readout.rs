@@ -143,6 +143,7 @@ fn session_rows(s: FrameSession) -> Vec<String> {
                     (f.junction_style, "join-style"),
                     (f.wide_junction, "wide"),
                     (f.junction_span, "span"),
+                    (f.junction_stem, "stem"),
                 ]),
             ]
         },

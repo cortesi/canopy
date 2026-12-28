@@ -749,6 +749,7 @@ mod tests {
             len: 1,
             junction: CapturedJunction {
                 span: None,
+                stem_width: None,
                 arms,
                 width: 30,
                 color: Ink::Rgb(128, 160, 192),
