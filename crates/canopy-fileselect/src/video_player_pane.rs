@@ -8,17 +8,20 @@
 
 use std::{
     cmp::Ordering,
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use canopy::{
-    Context, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget, derive_commands,
+    Context, EventOutcome, NodeId, NodeName, Register, Setup, TypedId, ViewContext, Widget,
+    derive_commands,
     error::Result,
     geom::{Line, Rect},
     icon::Icon,
-    layout::{Direction, Layout, LayoutOverride},
+    input::{Event, mouse},
+    layout::{Direction, Layout, LayoutOverride, ScrollAxis},
     render::Render,
     runtime::PollLifetime,
     status::StatusItem,
@@ -38,6 +41,30 @@ const TRANSPORT_TICK: Duration = Duration::from_millis(200);
 /// Settle delay before re-opening `ffmpeg` at a new target pixel resolution
 /// after a significant pane resize (e.g. entering 1-column view-alone mode).
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(180);
+
+/// Steps that a press resolves within one cell of the timeline.
+const TIMELINE_PITCH: u32 = 256;
+
+/// Return the mouse event of a press of the left button.
+pub(crate) fn primary_press(event: &Event) -> Option<mouse::MouseEvent> {
+    match event {
+        Event::Mouse(mouse)
+            if mouse.action == mouse::Action::Down && mouse.button == mouse::Button::Left =>
+        {
+            Some(*mouse)
+        }
+        _ => None,
+    }
+}
+
+/// What a press on the player does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Control {
+    /// Play or pause.
+    PlayPause,
+    /// Go to a fraction of the duration, in `0.0..=1.0`.
+    Seek(f64),
+}
 
 /// Coupled state held only while a video playback session is active.
 struct ActivePlayback {
@@ -293,11 +320,26 @@ impl VideoPlayerPane {
     /// Jump to `percent` (0..=100) of the video's duration.
     #[command]
     pub fn seek_percent(&mut self, context: &mut dyn Context, percent: u32) -> Result<()> {
+        self.seek_fraction(context, f64::from(percent.min(100)) / 100.0)
+    }
+
+    /// Act on a press of `control`, or of a part of the player without one.
+    /// The player takes the keys, as any pane does on a press.
+    fn press(&mut self, context: &mut dyn Context, control: Option<Control>) -> Result<()> {
+        context.set_focus(context.node_id())?;
+        match control {
+            Some(Control::PlayPause) => self.toggle_play(context),
+            Some(Control::Seek(fraction)) => self.seek_fraction(context, fraction),
+            None => Ok(()),
+        }
+    }
+
+    /// Jump to `fraction` (`0.0..=1.0`) of the video's duration, or to the
+    /// start when the duration is unknown.
+    fn seek_fraction(&mut self, context: &mut dyn Context, fraction: f64) -> Result<()> {
         if let Some(pb) = &mut self.playback {
             let status = pb.session.status();
-            let target = status
-                .duration_secs
-                .map_or(0.0, |dur| dur * (f64::from(percent.min(100)) / 100.0));
+            let target = status.duration_secs.map_or(0.0, |dur| dur * fraction);
             pb.session.seek(target);
             pb.last_status = pb.session.status();
             self.drain_frame(context)?;
@@ -432,7 +474,7 @@ impl Widget for VideoPlayerPane {
         let player = context.node_id();
         let image = context.add_child(player, ImageView::empty().with_focusable(false))?;
         context.set_layout_override(image, LayoutOverride::fill())?;
-        context.add_child(player, TransportBar { player })?;
+        context.add_child(player, TransportBar::new(player))?;
         self.image = Some(image);
         Ok(())
     }
@@ -504,6 +546,16 @@ impl Widget for VideoPlayerPane {
         Ok(())
     }
 
+    /// Play or pause on a press of the picture. The transport bar takes the
+    /// presses on itself.
+    fn on_event(&mut self, event: &Event, context: &mut dyn Context) -> Result<EventOutcome> {
+        if primary_press(event).is_none() || self.playback.is_none() {
+            return Ok(EventOutcome::Ignore);
+        }
+        self.press(context, Some(Control::PlayPause))?;
+        Ok(EventOutcome::Handle)
+    }
+
     fn accept_focus(&self, _context: &dyn ViewContext) -> bool {
         self.playback.is_some()
     }
@@ -545,6 +597,18 @@ impl Register for VideoPlayerPane {
 /// 1-row transport bar drawn cleanly below the video's [`ImageView`].
 struct TransportBar {
     player: NodeId,
+    /// The controls as last drawn, so a press acts on what the user sees.
+    controls: TransportControls,
+}
+
+impl TransportBar {
+    /// Create the bar of `player`.
+    fn new(player: NodeId) -> Self {
+        Self {
+            player,
+            controls: TransportControls::default(),
+        }
+    }
 }
 
 impl Widget for TransportBar {
@@ -562,19 +626,65 @@ impl Widget for TransportBar {
             Rect::new(area.tl.x, area.tl.y, area.w, 1),
             ' ',
         )?;
+        self.controls = TransportControls::default();
         let status = ctx.with_widget(self.player, |player: &VideoPlayerPane| {
             Ok(player.playback.as_ref().map(|pb| pb.last_status.clone()))
         })?;
         let Some(status) = status else {
             return Ok(());
         };
-        let line = format_transport_bar(&status, area.w, ctx.icons_active());
+        let (line, controls) = format_transport_bar(&status, area.w, ctx.icons_active());
+        self.controls = controls;
         render.spans_over(
             Line::new(area.tl.x, area.tl.y, area.w),
             "file_select/metadata",
             &line,
         )?;
         Ok(())
+    }
+
+    fn on_event(&mut self, event: &Event, ctx: &mut dyn Context) -> Result<EventOutcome> {
+        let Some(press) = primary_press(event) else {
+            return Ok(EventOutcome::Ignore);
+        };
+        // A press beside the controls also ends here, so that it does not
+        // count as one on the picture.
+        let control = self.controls.at(press);
+        ctx.with_widget_mut(self.player, |player: &mut VideoPlayerPane, ctx| {
+            player.press(ctx, control)
+        })?;
+        Ok(EventOutcome::Handle)
+    }
+}
+
+/// Columns of the transport bar that take a press.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct TransportControls {
+    /// The play/pause icon with the blank before it.
+    button: Range<u32>,
+    /// The timeline, empty while the duration is unknown.
+    timeline: Range<u32>,
+}
+
+impl TransportControls {
+    /// Return the control under `press`, which is local to the bar.
+    fn at(&self, press: mouse::MouseEvent) -> Option<Control> {
+        let column = u32::try_from(press.location.x).ok()?;
+        if self.button.contains(&column) {
+            return Some(Control::PlayPause);
+        }
+        if !self.timeline.contains(&column) {
+            return None;
+        }
+        // The knob stands on the first cell at the start and on the last cell
+        // at the end, so the fractions run between the centers of the two.
+        let step = press.track_step(ScrollAxis::Horizontal, TIMELINE_PITCH);
+        let within = f64::from(step) / f64::from(TIMELINE_PITCH) - 0.5;
+        let cells = f64::from(column - self.timeline.start) + within;
+        let last = self.timeline.end - self.timeline.start - 1;
+        Some(Control::Seek(
+            (cells / f64::from(last.max(1))).clamp(0.0, 1.0),
+        ))
     }
 }
 
@@ -608,16 +718,21 @@ fn format_mm_ss(secs: f64) -> String {
 }
 
 /// Build the styled transport bar spans for `status` sized to `width` display
-/// columns.
+/// columns, and the columns of its controls.
 ///
 /// When `icons_active` is true, volume states render with Lucide volume icons
 /// alongside compact labels; otherwise the plain-text labels (`vol 100%`,
 /// `muted`, `[no audio]`) are preserved verbatim.
-fn format_transport_bar(status: &MediaStatus, width: u32, icons_active: bool) -> SpanLine<'static> {
+fn format_transport_bar(
+    status: &MediaStatus,
+    width: u32,
+    icons_active: bool,
+) -> (SpanLine<'static>, TransportControls) {
     const STYLE: &str = "file_select/metadata";
 
     if let Some(error) = &status.error {
-        return SpanLine::from(Span::new(STYLE, format!(" ! {error}")));
+        let line = SpanLine::from(Span::new(STYLE, format!(" ! {error}")));
+        return (line, TransportControls::default());
     }
 
     let (icon_name, fallback) = play_pause_icon(status.playing);
@@ -634,6 +749,10 @@ fn format_transport_bar(status: &MediaStatus, width: u32, icons_active: bool) ->
     let mut left = SpanLine::new();
     left.push(STYLE, " ");
     left.push_icon(play_style, Icon::new(icon_name), fallback);
+    let mut controls = TransportControls {
+        button: 0..left.width(),
+        timeline: 0..0,
+    };
     left.push(STYLE, time_tail);
 
     #[expect(
@@ -670,14 +789,15 @@ fn format_transport_bar(status: &MediaStatus, width: u32, icons_active: bool) ->
     if width <= fixed.saturating_add(4) {
         let mut line = left;
         line.extend(right);
-        return line;
+        return (line, controls);
     }
 
     let track = usize::try_from(width - fixed).unwrap_or(0);
-    let frac = status
-        .duration_secs
-        .filter(|&d| d > 0.0 && d.is_finite())
-        .map_or(0.0, |d| (status.position_secs / d).clamp(0.0, 1.0));
+    let duration = status.duration_secs.filter(|&d| d > 0.0 && d.is_finite());
+    if duration.is_some() {
+        controls.timeline = left.width()..width - right.width();
+    }
+    let frac = duration.map_or(0.0, |d| (status.position_secs / d).clamp(0.0, 1.0));
     #[expect(
         clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
@@ -697,7 +817,7 @@ fn format_transport_bar(status: &MediaStatus, width: u32, icons_active: bool) ->
     let mut line = left;
     line.push(STYLE, track_text);
     line.extend(right);
-    line
+    (line, controls)
 }
 
 #[cfg(test)]
@@ -719,7 +839,7 @@ mod tests {
 
     #[test]
     fn transport_bar_preserves_plain_text_layout_when_icons_inactive() {
-        let bar = format_transport_bar(&sample_status(), 60, false);
+        let (bar, _) = format_transport_bar(&sample_status(), 60, false);
         assert_eq!(bar.width(), 60);
         let text = bar.text();
         assert!(text.starts_with(" ▶ 00:15 / 01:00 "), "got: {text:?}");
@@ -730,7 +850,7 @@ mod tests {
     #[test]
     fn transport_bar_uses_lucide_icons_when_active() {
         let mut status = sample_status();
-        let high = format_transport_bar(&status, 60, true);
+        let (high, _) = format_transport_bar(&status, 60, true);
         assert_eq!(high.width(), 60);
         let icon_names: Vec<_> = high
             .spans()
@@ -747,7 +867,7 @@ mod tests {
 
         status.playing = false;
         status.volume = 0.25;
-        let low = format_transport_bar(&status, 60, true);
+        let (low, _) = format_transport_bar(&status, 60, true);
         let icon_names: Vec<_> = low
             .spans()
             .iter()
@@ -762,7 +882,7 @@ mod tests {
         assert_eq!(pause_span.style, "file_select/metadata/paused");
 
         status.muted = true;
-        let muted = format_transport_bar(&status, 60, true);
+        let (muted, _) = format_transport_bar(&status, 60, true);
         assert!(
             muted
                 .spans()
@@ -771,7 +891,7 @@ mod tests {
         );
 
         status.has_audio = false;
-        let no_audio = format_transport_bar(&status, 60, true);
+        let (no_audio, _) = format_transport_bar(&status, 60, true);
         assert!(
             no_audio
                 .spans()
@@ -781,7 +901,7 @@ mod tests {
 
         // Narrow width omits progress track cleanly without panicking.
         status.duration_secs = None;
-        let narrow = format_transport_bar(&status, 18, true);
+        let (narrow, _) = format_transport_bar(&status, 18, true);
         assert!(!narrow.text().contains('●'));
     }
 
@@ -799,9 +919,13 @@ mod tests {
             self.status.clone()
         }
 
-        fn toggle_pause(&mut self) {}
+        fn toggle_pause(&mut self) {
+            self.status.playing = !self.status.playing;
+        }
         fn set_paused(&mut self, _paused: bool) {}
-        fn seek(&mut self, _target_secs: f64) {}
+        fn seek(&mut self, target_secs: f64) {
+            self.status.position_secs = target_secs;
+        }
         fn seek_by(&mut self, _delta_secs: f64) {}
         fn step_frame(&mut self, _delta: i32) {}
         fn toggle_mute(&mut self) {}
@@ -829,6 +953,90 @@ mod tests {
                 status: sample_status(),
             }))
         }
+    }
+
+    #[test]
+    fn a_press_plays_pauses_or_seeks_by_where_it_lands() -> anyhow::Result<()> {
+        use canopy::testing::harness::Harness;
+
+        use crate::test_support::mouse_at;
+
+        let mut harness = Harness::builder(VideoPlayerPane::new())
+            .register::<VideoPlayerPane>()
+            .size(60, 12)
+            .build()?;
+        let player: Arc<dyn MediaPlayer> = Arc::new(StubPlayer);
+        harness.with_root_widget_context(|pane: &mut VideoPlayerPane, ctx| {
+            pane.start(ctx, Path::new("clip.mp4"), &player, 15.0, None)
+        })?;
+        harness.render()?;
+        let bar = harness.tbuf().lines()[11].clone();
+        let column = |text: &str| {
+            let at = bar.find(text).expect("drawn on the bar");
+            i32::try_from(bar[..at].chars().count()).expect("a column")
+        };
+        let first = column("━");
+        let last = column(" vol") - 1;
+        let state = |harness: &mut Harness| {
+            harness.with_root_widget(|pane: &mut VideoPlayerPane| {
+                let status = pane.playback_status().expect("playback");
+                (status.playing, status.position_secs)
+            })
+        };
+        let mut press = |x: i32, y: i32| -> anyhow::Result<(bool, f64)> {
+            mouse_at(&mut harness, mouse::Action::Down, x, y)?;
+            mouse_at(&mut harness, mouse::Action::Up, x, y)?;
+            harness.render()?;
+            Ok(state(&mut harness))
+        };
+
+        // The picture and the icon both play and pause.
+        assert_eq!(press(30, 5)?, (false, 15.0));
+        assert_eq!(press(30, 5)?, (true, 15.0));
+        assert_eq!(press(1, 11)?, (false, 15.0));
+
+        // The timeline seeks, and a paused video stays paused.
+        assert_eq!(press(first, 11)?, (false, 0.0));
+        assert_eq!(press(last, 11)?, (false, 60.0));
+        let (_, middle) = press(i32::midpoint(first, last), 11)?;
+        assert!((middle - 30.0).abs() < 1.0, "middle: {middle}");
+
+        // The clock and the volume are not controls.
+        assert_eq!(press(5, 11)?, (false, middle));
+        assert_eq!(press(last + 3, 11)?, (false, middle));
+        Ok(())
+    }
+
+    #[test]
+    fn the_timeline_follows_the_pixel_and_needs_a_duration() {
+        let press = |x: i32, pixel: u16| mouse::MouseEvent {
+            offset: Some(mouse::CellOffset {
+                x: pixel,
+                y: 0,
+                width: 10,
+                height: 20,
+            }),
+            action: mouse::Action::Down,
+            button: mouse::Button::Left,
+            modifiers: canopy::input::key::Empty,
+            location: canopy::geom::PointI32 { x, y: 0 },
+        };
+        let mut status = sample_status();
+        let (_, controls) = format_transport_bar(&status, 60, false);
+        let seek = |x, pixel| match controls.at(press(x, pixel)) {
+            Some(Control::Seek(fraction)) => fraction,
+            other => panic!("not on the timeline: {other:?}"),
+        };
+        let start = i32::try_from(controls.timeline.start).expect("a column");
+        assert!(seek(start + 4, 1) < seek(start + 4, 8));
+        assert!(seek(start + 4, 8) < seek(start + 5, 1));
+
+        status.duration_secs = None;
+        let (_, controls) = format_transport_bar(&status, 60, false);
+        assert!(controls.timeline.is_empty() && !controls.button.is_empty());
+        status.error = Some("no decoder".into());
+        let (_, controls) = format_transport_bar(&status, 60, false);
+        assert_eq!(controls, TransportControls::default());
     }
 
     #[test]

@@ -857,6 +857,9 @@ impl FileSelect {
     pub fn call_flat_state() -> CommandCall;
 
     /// Build a positional call with typed user arguments.
+    pub fn call_flick_by(delta: i32) -> CommandCall;
+
+    /// Build a positional call with typed user arguments.
     pub fn call_focus_side() -> CommandCall;
 
     /// Build a positional call with typed user arguments.
@@ -1226,6 +1229,9 @@ impl FileSelect {
     pub fn callback_flat_state(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
+    pub fn callback_flick_by(ctx: &dyn ViewContext) -> Callback<i32>;
+
+    /// Build a callback on the node of `ctx`. The event gives the last user argument.
     pub fn callback_focus_side(ctx: &dyn ViewContext) -> Callback<()>;
 
     /// Build a callback on the node of `ctx`. The event gives the last user argument.
@@ -1593,6 +1599,9 @@ impl FileSelect {
 
     /// Return the command spec for this command.
     pub fn spec_flat_state() -> &'static CommandSpec;
+
+    /// Return the command spec for this command.
+    pub fn spec_flick_by() -> &'static CommandSpec;
 
     /// Return the command spec for this command.
     pub fn spec_focus_side() -> &'static CommandSpec;
@@ -2218,6 +2227,12 @@ impl FileSelect {
     /// "complete", or "partial" (unreadable entries).
     #[must_use]
     pub fn flat_state(&self) -> String;
+
+    /// Move the active listing's selection for one event of a wheel over the
+    /// view. A swipe sends many events and moves the selection once, then
+    /// slowly while it goes on. A zoomed image pans instead, so nothing moves.
+    /// @param delta Negative values move up; positive values move down.
+    pub fn flick_by(&mut self, context: &mut dyn Context, delta: i32) -> canopy::error::Result<()>;
 
     /// Give the navigation keys to the pane the host placed left of the
     /// flat listing, when it shows.

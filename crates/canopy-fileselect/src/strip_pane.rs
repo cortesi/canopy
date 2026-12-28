@@ -13,10 +13,11 @@ use std::{
 };
 
 use canopy::{
-    Context, NodeId, NodeName, TypedId, ViewContext, Widget,
+    Context, EventOutcome, NodeId, NodeName, TypedId, ViewContext, Widget,
     error::Result,
     geom::{Line, Point, Rect, Size},
     icon::Icon,
+    input::Event,
     layout::{CanvasContext, Layout, LayoutOverride, ScrollDirection, ScrollOp},
     render::{GraphicId, GraphicPlacement, MAX_PLACEHOLDER_DIM, Render},
     status::StatusItem,
@@ -30,7 +31,7 @@ use canopy_widgets::{
 
 use crate::{
     preview::{MediaPlayer, MediaStatus, PlaybackAudio, StripFrame, StripFrames},
-    video_player_pane::VideoPlayerPane,
+    video_player_pane::{VideoPlayerPane, primary_press},
 };
 
 /// Footer status priority for compact strip metadata (such as `"04:12 ·
@@ -1218,6 +1219,16 @@ impl Widget for FilmstripPane {
             return Ok(());
         }
         self.render_grid(render, ctx)
+    }
+
+    /// Play the video on a press, as the player pauses and resumes on one.
+    fn on_event(&mut self, event: &Event, context: &mut dyn Context) -> Result<EventOutcome> {
+        if primary_press(event).is_none() || self.playback_active(context) {
+            return Ok(EventOutcome::Ignore);
+        }
+        let return_focus = self.focusable.then(|| context.node_id());
+        let started = self.start_playback(context, return_focus)?;
+        Ok(EventOutcome::from_handled(started))
     }
 
     fn accept_focus(&self, _context: &dyn ViewContext) -> bool {

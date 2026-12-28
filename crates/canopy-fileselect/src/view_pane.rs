@@ -997,24 +997,40 @@ impl FileSelect {
                         .filter(|s| s.w > 0 && s.h > 0);
                     let media_path = Some(entry.path.clone());
                     let media_player = self.previews.media_player();
-                    let continue_playback = self.view_pane == ViewPane::Strip
-                        && context
-                            .with_widget(nodes.strip, |pane: &FilmstripPane| {
-                                Ok(pane.playback_active(context)
-                                    && pane.active_media_path(context).as_deref()
-                                        != Some(entry.path.as_path()))
-                            })
-                            .unwrap_or(false);
-                    if continue_playback && let Some(player) = media_player.as_ref() {
+                    // Another video that plays goes on as this one. One that
+                    // is paused or has ended gives way to the contact sheet.
+                    let (leaves, plays) = context
+                        .with_widget(nodes.strip, |pane: &FilmstripPane| {
+                            let open = pane.active_media_path(context);
+                            let status = pane.playback_status(context);
+                            Ok((
+                                open.is_some_and(|open| open != entry.path),
+                                status.is_some_and(|status| status.playing),
+                            ))
+                        })
+                        .unwrap_or_default();
+                    if leaves
+                        && plays
+                        && let Some(player) = media_player.as_ref()
+                    {
                         let take_focus = self.view_keeps_keys(context);
                         context.with_widget_mut(nodes.strip, |pane: &mut FilmstripPane, ctx| {
                             pane.switch_playback(ctx, &entry.path, player, take_focus)?;
                             Ok(())
                         })?;
                     } else {
-                        context.update(nodes.strip, |pane: &mut FilmstripPane| {
+                        let keys = context.keeps_focus(nodes.strip);
+                        context.with_widget_mut(nodes.strip, |pane: &mut FilmstripPane, ctx| {
+                            if leaves {
+                                pane.stop_playback(ctx, false)?;
+                                pane.clear_frames(ctx)?;
+                            }
                             pane.set_media_source(media_path, media_player);
+                            Ok(())
                         })?;
+                        if leaves && keys {
+                            context.focus_when_admitted(nodes.strip)?;
+                        }
                     }
                     // The media source is ready for a direct transition even
                     // before the host has laid out the new viewer.

@@ -1190,6 +1190,148 @@ mod tests {
         Ok(())
     }
 
+    /// Three videos and a text file in a browser that plays them, with the
+    /// clock that times its wheel.
+    fn video_browser() -> anyhow::Result<(
+        tempfile::TempDir,
+        Arc<canopy::testing::ManualClock>,
+        canopy::testing::harness::Harness,
+    )> {
+        let root = tempfile::tempdir()?;
+        for name in ["a.mp4", "b.mp4", "c.mp4", "d.txt"] {
+            std::fs::write(root.path().join(name), "content")?;
+        }
+        let registry = PreviewRegistry::new()
+            .with_handler(FakeStripHandler)
+            .with_media_player(Arc::new(Player(Arc::new(AtomicBool::new(true)))));
+        let browser = crate::FileSelect::new(root.path())?.with_previews(registry);
+        let clock = Arc::new(canopy::testing::ManualClock::new());
+        let mut harness = canopy::testing::harness::Harness::builder(browser)
+            .register::<crate::FileSelect>()
+            .size(120, 30)
+            .clock(Arc::clone(&clock))
+            .build()?;
+        harness.with_root_widget_context(|b: &mut crate::FileSelect, ctx| {
+            b.select_named(ctx, "a.mp4".into())
+        })?;
+        crate::test_support::wait_for_view(&mut harness)?;
+        Ok((root, clock, harness))
+    }
+
+    /// Return the selected name, whether a player is open, whether it plays,
+    /// and whether the view has the keys.
+    fn video_state(
+        harness: &mut canopy::testing::harness::Harness,
+    ) -> anyhow::Result<(String, bool, bool, bool)> {
+        Ok(
+            harness.with_root_widget_context(|b: &mut crate::FileSelect, ctx| {
+                Ok((
+                    b.selected_name(),
+                    b.view_playback_position(ctx).is_some(),
+                    b.view_playing(ctx),
+                    b.view_focused(ctx),
+                ))
+            })?,
+        )
+    }
+
+    #[test]
+    fn a_step_plays_the_next_video_only_while_this_one_plays() -> anyhow::Result<()> {
+        for focused in [false, true] {
+            let (_root, _clock, mut harness) = video_browser()?;
+            let step = |harness: &mut canopy::testing::harness::Harness| {
+                harness.with_root_widget_context(|b: &mut crate::FileSelect, ctx| {
+                    b.select_by(ctx, 1)
+                })?;
+                crate::test_support::wait_for_view(harness)
+            };
+            harness.with_root_widget_context(|b: &mut crate::FileSelect, ctx| {
+                b.start_playback(ctx)?;
+                if focused {
+                    Ok(())
+                } else {
+                    b.focus_listing(ctx)
+                }
+            })?;
+            step(&mut harness)?;
+            assert_eq!(
+                video_state(&mut harness)?,
+                ("b.mp4".into(), true, true, focused)
+            );
+            harness.with_root_widget_context(|b: &mut crate::FileSelect, ctx| {
+                b.toggle_playback(ctx)
+            })?;
+            step(&mut harness)?;
+            assert_eq!(
+                video_state(&mut harness)?,
+                ("c.mp4".into(), false, false, focused),
+                "a paused video gives way to the contact sheet"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_flick_steps_once_for_each_motion_of_the_wheel() -> anyhow::Result<()> {
+        let (_root, clock, mut harness) = video_browser()?;
+        harness.with_root_widget_context(|b: &mut crate::FileSelect, ctx| b.start_playback(ctx))?;
+        let flick = |harness: &mut canopy::testing::harness::Harness, delta| {
+            for _ in 0..12 {
+                harness.with_root_widget_context(|b: &mut crate::FileSelect, ctx| {
+                    b.flick_by(ctx, delta)
+                })?;
+                clock.advance(Duration::from_millis(16))?;
+            }
+            clock.advance(Duration::from_millis(300))?;
+            crate::test_support::wait_for_view(harness)
+        };
+        let playing = |name: &str| (name.to_owned(), true, true, true);
+        flick(&mut harness, 1)?;
+        assert_eq!(video_state(&mut harness)?, playing("b.mp4"));
+        flick(&mut harness, -1)?;
+        assert_eq!(video_state(&mut harness)?, playing("a.mp4"));
+        // At the end of the listing the video plays on.
+        flick(&mut harness, -1)?;
+        assert_eq!(video_state(&mut harness)?, playing("a.mp4"));
+        for _ in 0..3 {
+            flick(&mut harness, 1)?;
+        }
+        let (name, open, ..) = video_state(&mut harness)?;
+        assert_eq!((name.as_str(), open), ("d.txt", false));
+        Ok(())
+    }
+
+    #[test]
+    fn a_press_on_the_contact_sheet_plays_and_the_next_pauses() -> anyhow::Result<()> {
+        use canopy::input::mouse;
+
+        use crate::test_support::mouse_at;
+
+        let (_root, _clock, mut harness) = video_browser()?;
+        assert_eq!(
+            video_state(&mut harness)?,
+            ("a.mp4".into(), false, false, false)
+        );
+        let strip = harness.find_nodes("**/filmstrip")?[0];
+        let area = harness
+            .canopy
+            .with_root_view(|view| view.view_of(strip).expect("a contact sheet").content);
+        let (x, y) = (
+            area.tl.x + i32::try_from(area.w / 2)?,
+            area.tl.y + i32::try_from(area.h / 2)?,
+        );
+        for plays in [true, false, true] {
+            mouse_at(&mut harness, mouse::Action::Down, x, y)?;
+            mouse_at(&mut harness, mouse::Action::Up, x, y)?;
+            harness.render()?;
+            assert_eq!(
+                video_state(&mut harness)?,
+                ("a.mp4".into(), true, plays, true)
+            );
+        }
+        Ok(())
+    }
+
     struct FakePagedHandler;
 
     impl PreviewHandler for FakePagedHandler {

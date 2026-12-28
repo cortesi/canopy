@@ -139,7 +139,7 @@ A three-pane filesystem browser widget for Canopy.
 - Workspace dependencies: canopy, canopy-markdown, canopy-options, canopy-widgets, canopy-xmark
 - Workspace dependents: canopy-media
 - Unnameable: crate::trail::Crossing
-- Items: 834
+- Items: 838
 - Exposes: canopy, canopy-markdown, canopy-options, canopy-widgets
 
 ## canopy-media

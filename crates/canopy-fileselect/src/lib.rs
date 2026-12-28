@@ -72,6 +72,7 @@ mod view_loader;
 mod view_pane;
 mod view_watch;
 mod views;
+mod wheel;
 
 use std::{
     collections::HashMap,
@@ -253,6 +254,8 @@ pub struct FileSelect {
     pub(crate) location_generation: u64,
     /// Counts the moves of the user's own that select an entry.
     pub(crate) selection_moves: u64,
+    /// The wheel motion that steps the selection.
+    pub(crate) wheel: wheel::WheelMotion,
     /// Wake handle the host reads when the browser changes.
     pub(crate) host_wake: Option<NodeWakeHandle>,
     /// The host's watch service; without one, the browser checks what it
@@ -501,6 +504,7 @@ impl FileSelect {
             subheader_trailing: SpanLine::new(),
             location_generation: 0,
             selection_moves: 0,
+            wheel: wheel::WheelMotion::default(),
             host_wake: None,
             watch_feed: None,
             nodes: None,
@@ -543,6 +547,20 @@ impl FileSelect {
     #[command(group = "Listing")]
     pub fn select_by(&mut self, context: &mut dyn Context, delta: i32) -> Result<()> {
         self.move_selection(context, delta)
+    }
+
+    /// Move the active listing's selection for one event of a wheel over the
+    /// view. A swipe sends many events and moves the selection once, then
+    /// slowly while it goes on. A zoomed image pans instead, so nothing moves.
+    /// @param delta Negative values move up; positive values move down.
+    #[command(group = "Listing")]
+    pub fn flick_by(&mut self, context: &mut dyn Context, delta: i32) -> Result<()> {
+        if self.view_image_zoomed(context) || !self.wheel.event(context.now()) {
+            return Ok(());
+        }
+        let moved = self.move_selection(context, delta);
+        self.wheel.stepped(context.now());
+        moved
     }
 
     /// Select the first entry of the active listing.
