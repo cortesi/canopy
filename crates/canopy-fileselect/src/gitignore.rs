@@ -50,8 +50,10 @@ impl GitIgnores {
             .to_path_buf();
         let mut repository = Vec::new();
         if let Some(git_dir) = common_dir(&worktree) {
+            let path = git_dir.join("info/exclude");
             let mut exclude = GitignoreBuilder::new(&worktree);
-            if exclude.add(git_dir.join("info/exclude")).is_none()
+            if !is_fifo(&path)
+                && exclude.add(path).is_none()
                 && let Ok(exclude) = exclude.build()
             {
                 repository.push(exclude);
@@ -140,8 +142,11 @@ impl GitIgnores {
         if let Some(rules) = self.lock().get(directory) {
             return rules.clone();
         }
-        let (rules, _) = Gitignore::new(directory.join(GITIGNORE));
-        let rules = (!rules.is_empty()).then(|| Arc::new(rules));
+        let path = directory.join(GITIGNORE);
+        let rules = (!is_fifo(&path))
+            .then(|| Gitignore::new(path).0)
+            .filter(|rules| !rules.is_empty())
+            .map(Arc::new);
         self.lock().insert(directory.to_path_buf(), rules.clone());
         rules
     }
@@ -225,10 +230,29 @@ fn common_dir(worktree: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Return whether `path` names a FIFO, or links to one.
+///
+/// The open of a FIFO waits for a writer, and would hold the listing that
+/// asks for the rules. So a FIFO in place of a file with rules is not
+/// opened, and gives none, as an unreadable file does. Any other file opens.
+#[cfg(unix)]
+fn is_fifo(path: &Path) -> bool {
+    use std::os::unix::fs::FileTypeExt as _;
+    fs::metadata(path).is_ok_and(|metadata| metadata.file_type().is_fifo())
+}
+
+#[cfg(not(unix))]
+fn is_fifo(_path: &Path) -> bool {
+    false
+}
+
 /// The text of a small Git marker file, read at most 4 KiB.
 fn read_small(path: &Path) -> Option<String> {
     use std::io::Read as _;
 
+    if is_fifo(path) {
+        return None;
+    }
     let mut text = String::new();
     fs::File::open(path)
         .ok()?
@@ -240,11 +264,49 @@ fn read_small(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, io};
+    use std::{
+        collections::BTreeMap, fs, io, os::unix::fs::symlink, path::Path, process::Command,
+        sync::mpsc, thread, time::Duration,
+    };
 
-    use tempfile::tempdir;
+    use tempfile::{TempDir, tempdir};
 
     use super::{GitIgnores, Rules, watch_filter};
+
+    /// Each file that the rules of [`linked_worktree`] come from, with the
+    /// names its worktree still ignores when that file gives nothing.
+    const RULE_FILES: [(&str, &[&str]); 4] = [
+        ("tree/.gitignore", &["excluded"]),
+        ("tree/.git", &["local"]),
+        ("main/.git/worktrees/tree/commondir", &["local"]),
+        ("main/.git/info/exclude", &["local"]),
+    ];
+
+    /// Lay out a repository at `main` that excludes `excluded`, and a linked
+    /// worktree of it at `tree` that ignores `local`.
+    fn linked_worktree() -> io::Result<TempDir> {
+        let site = tempdir()?;
+        let main = site.path().join("main/.git");
+        let tree = site.path().join("tree");
+        fs::create_dir_all(main.join("info"))?;
+        fs::create_dir_all(main.join("worktrees/tree"))?;
+        fs::create_dir(&tree)?;
+        fs::write(main.join("info/exclude"), "excluded\n")?;
+        fs::write(main.join("worktrees/tree/commondir"), "../..\n")?;
+        fs::write(tree.join(".git"), "gitdir: ../main/.git/worktrees/tree\n")?;
+        fs::write(tree.join(".gitignore"), "local\n")?;
+        Ok(site)
+    }
+
+    /// The names the worktree of a [`linked_worktree`] at `site` ignores.
+    fn ignored_names(site: &Path) -> Vec<&'static str> {
+        let tree = site.join("tree");
+        let ignored = GitIgnores::new(&tree).expect("a worktree holds the root");
+        ["local", "excluded"]
+            .into_iter()
+            .filter(|name| ignored.ignores_entry(&tree.join(name), false))
+            .collect()
+    }
 
     #[test]
     fn the_rules_of_each_directory_and_the_repository_apply() -> io::Result<()> {
@@ -361,6 +423,68 @@ mod tests {
             return Ok(());
         }
         assert!(GitIgnores::new(&root).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_rule_file_gives_what_its_link_names_and_an_unreadable_one_nothing() -> io::Result<()> {
+        for (file, rest) in RULE_FILES {
+            let site = linked_worktree()?;
+            let path = site.path().join(file);
+            let all = ["local", "excluded"];
+            assert_eq!(ignored_names(site.path()), all, "{file} is a file");
+            let kept = site.path().join("kept");
+            fs::rename(&path, &kept)?;
+            symlink(&kept, &path)?;
+            assert_eq!(ignored_names(site.path()), all, "{file} links to a file");
+            fs::remove_file(&path)?;
+            symlink("/dev/null", &path)?;
+            assert_eq!(ignored_names(site.path()), rest, "{file} links to nothing");
+            fs::remove_file(&path)?;
+            fs::create_dir(&path)?;
+            assert_eq!(ignored_names(site.path()), rest, "{file} is a directory");
+            fs::remove_dir(&path)?;
+            // Without its `.git`, the tree is no worktree.
+            if file != "tree/.git" {
+                assert_eq!(ignored_names(site.path()), rest, "{file} is missing");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_fifo_in_place_of_a_rule_file_gives_nothing() -> io::Result<()> {
+        let mut sites = Vec::new();
+        let mut expected = BTreeMap::new();
+        let (sender, results) = mpsc::channel();
+        for (file, rest) in RULE_FILES {
+            for kind in ["a pipe", "a link to a pipe"] {
+                let site = linked_worktree()?;
+                let path = site.path().join(file);
+                let pipe = site.path().join("pipe");
+                let made = Command::new("mkfifo").arg(&pipe).status()?;
+                assert!(made.success(), "mkfifo makes a pipe");
+                fs::remove_file(&path)?;
+                if kind == "a pipe" {
+                    fs::rename(&pipe, &path)?;
+                } else {
+                    symlink(&pipe, &path)?;
+                }
+                expected.insert((file, kind), rest.to_vec());
+                let root = site.path().to_path_buf();
+                let sender = sender.clone();
+                // An open of a pipe never returns, so other threads risk it.
+                thread::spawn(move || sender.send(((file, kind), ignored_names(&root))));
+                sites.push(site);
+            }
+        }
+        drop(sender);
+        // The results end with the last thread, or when a thread hangs.
+        let mut found = BTreeMap::new();
+        while let Ok((case, names)) = results.recv_timeout(Duration::from_secs(5)) {
+            found.insert(case, names);
+        }
+        assert_eq!(found, expected, "a case that is absent waits for its pipe");
         Ok(())
     }
 }
