@@ -109,7 +109,7 @@ impl SvgDirIconSet {
             }
             candidates.push((stem.to_owned(), path));
         }
-        candidates.sort_by(|left, right| left.0.cmp(&right.0));
+        candidates.sort();
 
         let mut icons = HashMap::new();
         let mut total_bytes = 0usize;
@@ -118,6 +118,10 @@ impl SvgDirIconSet {
         for (name, path) in candidates {
             if icons.len() >= limits.max_files || total_bytes >= limits.max_total_bytes {
                 break;
+            }
+            // `play.svg` and `play.SVG` give one name, which the first takes.
+            if icons.contains_key(&name) {
+                continue;
             }
             let Ok(file) = File::open(&path) else {
                 continue;
@@ -204,6 +208,20 @@ mod tests {
         assert!(set.get("huge").is_none());
         assert!(set.get("nested").is_none());
         assert!(set.get("../play").is_none());
+    }
+
+    #[test]
+    fn regression_two_files_of_one_name_count_once() {
+        let tmp = TempDir::new().unwrap();
+        // The second write replaces the first on a file system that ignores
+        // case, and is a file of its own, which sorts first, on another.
+        fs::write(tmp.path().join("play.svg"), "<svg>lower</svg>").unwrap();
+        fs::write(tmp.path().join("play.SVG"), "<svg>up</svg>").unwrap();
+
+        let set = SvgDirIconSet::load(tmp.path()).unwrap();
+        assert_eq!(set.len(), 1);
+        assert_eq!(set.get("play"), Some(IconAsset::RawSvg("<svg>up</svg>")));
+        assert_eq!(set.total_bytes(), "<svg>up</svg>".len());
     }
 
     #[test]
