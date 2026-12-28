@@ -358,9 +358,9 @@ activity until it ends. After an idle release, the next call starts a
 headless app again, connects again to the socket of a live app, or fails
 for a launched app until `launch` starts it again. An explicit `disconnect`
 leaves nothing to follow, so the next call starts a headless app. A headless
-app that ends by itself, as in a crash, fails the call that runs with an error
-that gives its exit status, and the next call starts it again with the same
-default fixture.
+app that ends by itself, as in a crash, fails the call that runs, with an error
+that gives its exit status if it exits within a second, and the next call
+starts it again with the same default fixture.
 
 A `script_eval` can run for the whole of its `timeout_ms`. Without one, the
 call fails after 30 seconds. While `launch` waits for the app, it reports the
