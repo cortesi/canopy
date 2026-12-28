@@ -64,8 +64,11 @@ impl Geometry {
     /// between that text and the end of a wider decoration, even when
     /// the cut falls inside a cell. Use the same limit along the whole
     /// edge so passing over a space or a picture cannot move the thumb.
+    /// A frame with nothing behind it keeps the thumb that its clearance asks
+    /// for.
     fn text_clearance(&self, frame: &Frame, side: Side) -> Option<i32> {
-        if !self.color || frame.owner.surface == 0 || !matches!(side, Side::Top | Side::Bottom) {
+        let floats = frame.covers || frame.owner.surface != 0;
+        if !self.color || !floats || !matches!(side, Side::Top | Side::Bottom) {
             return None;
         }
         let (width, style) = frame.sides[side as usize]?;
@@ -289,7 +292,7 @@ impl Rim {
             } else {
                 h.travel - start
             };
-            (frame.owner.surface != 0 && outside > h.thickness).then_some(Perimeter {
+            (outside > h.thickness).then_some(Perimeter {
                 order: frame.owner.order,
                 frame: (!frame.shared.contains(&true)).then_some(owner.frame),
                 side,
@@ -621,7 +624,7 @@ impl<'a> Rule<'a> {
 }
 
 /// A continuation is occupied even though its base is in another column.
-fn occupied(buf: &TermBuf, index: usize) -> bool {
+pub(super) fn occupied(buf: &TermBuf, index: usize) -> bool {
     let cell = &buf.cells[index];
     !cell.is_empty() && (cell.ch != ' ' || !cell.suffix.is_empty())
 }

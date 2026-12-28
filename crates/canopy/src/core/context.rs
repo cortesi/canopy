@@ -1395,13 +1395,9 @@ impl dyn Context + '_ {
     }
 
     /// Make this node the owner of the overlay node `overlay`, a child of
-    /// the root or a descendant of this node. When this node is removed, or
-    /// its widget replaced, the overlay node is removed too. The root owns
-    /// nothing, since it is never removed.
-    ///
-    /// An overlay paints on its own surface, so the text behind it shows
-    /// through the top and bottom rules of its frame. A descendant keeps its
-    /// place in the input route of this node.
+    /// the root. When this node is removed, or its widget replaced, the
+    /// overlay node is removed too. The root owns nothing, since it is never
+    /// removed.
     ///
     /// # Errors
     ///

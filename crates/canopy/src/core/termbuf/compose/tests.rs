@@ -268,12 +268,20 @@ fn picture_rim_continues_across_the_ends_of_a_shared_divider() -> Result<()> {
 }
 
 #[test]
-fn modal_edges_keep_backdrop_letters_only_on_the_horizontal_rim() -> Result<()> {
-    let mut buf = paint(|render| render.fill("under", Rect::new(0, 0, 9, 5), 'q'))?;
-    let mut arena = NodeArena::new();
-    buf.begin_node(arena.insert(()), true);
-    paint_on(&mut buf, dialog)?;
-    buf.compose_borders(FrameFeatures::default(), |_, _| false);
+fn edges_keep_backdrop_letters_only_on_the_horizontal_rim() -> Result<()> {
+    for overlay in [false, true] {
+        let mut arena = NodeArena::new();
+        let mut buf = paint(|render| render.fill("under", Rect::new(0, 0, 9, 5), 'q'))?;
+        buf.begin_node(arena.insert(()), overlay);
+        paint_on(&mut buf, dialog)?;
+        buf.compose_borders(FrameFeatures::default(), |_, _| false);
+        check_letters_on_the_rim(&buf);
+    }
+    Ok(())
+}
+
+/// Check a dialog over a field of letters.
+fn check_letters_on_the_rim(buf: &TermBuf) {
     for index in 11..=15 {
         for edge in [index, index + 18] {
             assert_eq!(buf.cells[edge].ch, 'q');
@@ -293,18 +301,27 @@ fn modal_edges_keep_backdrop_letters_only_on_the_horizontal_rim() -> Result<()> 
     assert_eq!(bottom.fills[0], bottom.fills[1]);
     assert!(bottom.fills[0].is_some());
     assert_eq!(&bottom.fills[2..], &[None, None]);
-    Ok(())
 }
 
 #[test]
 fn horizontal_overlay_thumb_leaves_text_clear_at_both_ends() -> Result<()> {
+    check_thumb_clearance(true)
+}
+
+#[test]
+fn horizontal_thumb_over_other_content_leaves_text_clear_at_both_ends() -> Result<()> {
+    check_thumb_clearance(false)
+}
+
+/// Check the thumbs of a box over text at several pitches.
+fn check_thumb_clearance(overlay: bool) -> Result<()> {
     use itty_protocol::{Features, band_start, band_thickness};
     for (w, h) in [(17, 37), (16, 39), (9, 18), (8, 16)] {
         for cut in [0..256, 0..128, 128..256] {
             let mut buf = paint(|r| r.fill("under", Rect::new(0, 0, 9, 5), 'M'))?;
             buf.set_border_features(Some(Features::ALL));
             let mut arena = NodeArena::new();
-            buf.begin_node(arena.insert(()), true);
+            buf.begin_node(arena.insert(()), overlay);
             paint_on(&mut buf, |r| {
                 let box_id = panel(r, Rect::new(1, 1, 7, 3), LINE)?;
                 for side in [Side::Top, Side::Bottom] {
@@ -397,14 +414,9 @@ fn moving_overlay_thumb_keeps_its_cut_across_a_pane_divider() -> Result<()> {
 }
 
 #[test]
-fn text_overlay_requires_a_dialog_color_and_room_for_the_gap() -> Result<()> {
-    let original = paint(|r| r.fill("under", Rect::new(0, 0, 9, 5), 'q'))?;
+fn text_behind_a_rule_requires_color_and_room_for_the_gap() -> Result<()> {
     let mut arena = NodeArena::new();
-    let mut ordinary = original.clone();
-    paint_on(&mut ordinary, dialog)?;
-    ordinary.compose_borders(FrameFeatures::default(), |_, _| false);
-    assert_eq!(ordinary.cells[13].ch, ' ');
-    let mut scene = original;
+    let mut scene = paint(|r| r.fill("under", Rect::new(0, 0, 9, 5), 'q'))?;
     scene.begin_node(arena.insert(()), true);
     paint_on(&mut scene, dialog)?;
     for features in [
@@ -1613,11 +1625,18 @@ fn an_animated_arm_tracks_its_own_paint_through_a_color_match() -> Result<()> {
 
 #[test]
 fn corner_samples_and_motion_survive_a_wide_cut_at_the_left_edge() -> Result<()> {
+    // A corner over a letter keeps the letter, and its color fills the gap.
+    check_corner_samples(['a', 'b', 'c'])?;
+    check_corner_samples([' '; 3])
+}
+
+/// Check the colors outside the corners of a dialog over three cells.
+fn check_corner_samples(under: [char; 3]) -> Result<()> {
     let mut buf = paint(|r| {
         r.text("blink", Line::new(1, 1, 2), "界")?;
-        r.fill("east", Rect::new(6, 1, 1, 1), 'a')?;
-        r.fill("under", Rect::new(6, 3, 1, 1), 'b')?;
-        r.fill("panel", Rect::new(2, 3, 1, 1), 'c')?;
+        r.fill("east", Rect::new(6, 1, 1, 1), under[0])?;
+        r.fill("under", Rect::new(6, 3, 1, 1), under[1])?;
+        r.fill("panel", Rect::new(2, 3, 1, 1), under[2])?;
         dialog(r)
     })?;
     buf.compose_borders(FrameFeatures::default(), |_, _| false);
@@ -1630,9 +1649,18 @@ fn corner_samples_and_motion_survive_a_wide_cut_at_the_left_edge() -> Result<()>
     };
     buf.apply_motion(&start);
     assert_eq!(buf.borders[&11].fills[0], Some(Color::Red.outside()));
-    assert_eq!(buf.borders[&15].fills[1], Some(Color::Blue.outside()));
-    assert_eq!(buf.borders[&33].fills[2], Some(Color::Green.outside()));
-    assert_eq!(buf.borders[&29].fills[3], Some(Color::Magenta.outside()));
+    for (i, corner, color, ch) in [
+        (15, 1, Color::Blue, under[0]),
+        (33, 2, Color::Green, under[1]),
+        (29, 3, Color::Magenta, under[2]),
+    ] {
+        let rule = buf.borders[&i];
+        let color = Some(color.outside());
+        let blank = ch == ' ';
+        assert_eq!(buf.cells[i].ch, ch);
+        assert_eq!(rule.fills[corner], color.filter(|_| blank));
+        assert_eq!(rule.gap, color.filter(|_| !blank));
+    }
     assert_eq!(buf.cells[10].ch, ' ');
     assert_eq!(buf.next_motion_change(&start, tick), Some(later.now));
     let previous = buf.clone();

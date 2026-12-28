@@ -114,6 +114,9 @@ struct Frame {
     focused: bool,
     /// Center the top band, including its corners and divider ends.
     center_top: bool,
+    /// Some of the outline lies over the glyphs or pictures of a widget
+    /// that painted earlier. No widget has to declare that it floats.
+    covers: bool,
     /// Width and pattern of each supporting side, before track decoration.
     sides: [Option<(u8, Style)>; 4],
 }
@@ -305,6 +308,7 @@ impl TermBuf {
             shared,
             focused: false,
             center_top: false,
+            covers: false,
             sides: [None; 4],
         });
         slot
@@ -418,9 +422,11 @@ impl TermBuf {
         fill: Option<(ResolvedStyle, Option<Box<MotionStyle>>)>,
     ) {
         let Some(index) = self.idx(at) else { return };
-        let Some(info) = self.scene.frames.get(frame) else {
+        let covers = rules::occupied(self, index);
+        let Some(info) = self.scene.frames.get_mut(frame) else {
             return;
         };
+        info.covers |= covers;
         let owner = info.owner;
         if self
             .observations

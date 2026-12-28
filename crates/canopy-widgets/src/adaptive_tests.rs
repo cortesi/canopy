@@ -396,7 +396,7 @@ impl Widget for Underlay {
 }
 
 #[test]
-fn adaptive_unfilled_boxes_clear_whole_gutters_and_bands_only() -> Result<()> {
+fn adaptive_unfilled_boxes_cut_letters_on_the_edges_and_clear_the_sides_and_title() -> Result<()> {
     let mut spec = FrameSpec::framed();
     spec.fill = None;
     let mut harness = Harness::builder(Underlay).size(12, 5).build()?;
@@ -413,10 +413,18 @@ fn adaptive_unfilled_boxes_clear_whole_gutters_and_bands_only() -> Result<()> {
     })?;
     harness.render()?;
     let lines = harness.tbuf().lines();
-    assert_eq!(lines[0], "   T        ");
+    assert_eq!(lines[0], "xx T xxxxxxx");
     assert_eq!(lines[1], " xxxxxxxxxx ");
     assert_eq!(lines[2], " xxxxxxxxxx ");
-    assert_eq!(lines[4], "            ");
+    assert_eq!(lines[4], "xxxxxxxxxxxx");
+    // Each letter on an edge has a gap beside the rule. The sides need none.
+    let mut cut = 0;
+    for run in harness.buf().borders() {
+        let edge = run.y == 0 || run.y == 4;
+        assert_eq!(run.junction.gap.is_some(), edge, "{run:?}");
+        cut += if edge { run.len } else { 0 };
+    }
+    assert_eq!(cut, 9 + 12);
     let color = |x, y| harness.buf().get(Point::new(x, y)).unwrap().style.bg;
     assert_eq!(color(11, 0), Color::Red);
     assert_eq!(color(5, 4), Color::Red);

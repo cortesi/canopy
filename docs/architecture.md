@@ -719,10 +719,12 @@ The terminal paints the rule after the character and images.
 
 A photo or video reaches the outer curve of a dialog on all sides.
 Letters behind a horizontal edge can show through with one stroke width
-of their own background between them and the ink. Vertical sides stay
-clear of letters. A wide glyph must fit entirely on one visible edge.
-Covering part of an inline icon clears the entire icon. The dialog keeps
-the full hit target, including the strip where the backdrop shows.
+of their own background between them and the ink. This holds for every
+frame that covers what another widget painted, whether or not it is an
+overlay. Vertical sides stay clear of letters. A wide glyph must fit
+entirely on one visible edge. Covering part of an inline icon clears the
+entire icon. The dialog keeps the full hit target, including the strip
+where the backdrop shows.
 In monochrome mode Canopy uses the terminal colors and blanks the rim.
 
 ### A padded dialog
