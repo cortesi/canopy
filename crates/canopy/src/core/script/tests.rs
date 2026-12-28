@@ -840,6 +840,52 @@ fn script_identifier_exhaustion_is_reported() -> Result<()> {
 }
 
 #[test]
+fn an_evaluation_leaves_its_script_neither_in_the_cache_nor_in_the_vm() -> Result<()> {
+    /// Size of the string that each evaluation holds as a constant.
+    const TEXT_BYTES: usize = 256 * 1024;
+    /// Evaluations that would hold 16 MiB together.
+    const EVALUATIONS: usize = 64;
+
+    let mut canopy = CanopyBuilder::new().build()?;
+    let scripts = |canopy: &Canopy| canopy.script.host.state.borrow().scripts.scripts.len();
+    let heap = |canopy: &Canopy| {
+        let runtime = canopy.script.host.runtime.borrow();
+        runtime.as_ref().expect("a runtime").heap_used_bytes()
+    };
+    let before = scripts(&canopy);
+    canopy.eval_script(
+        r#"
+        local text = "kept"
+        canopy.bind({ key = "a", description = "Kept", action = function() print(text) end })
+        "#,
+    )?;
+    canopy.eval_script("canopy.wait_for(function() return true end, 10)")?;
+    assert!(canopy.eval_script("error('failed')").is_err());
+    assert_eq!(scripts(&canopy), before);
+
+    let heap_before = heap(&canopy);
+    let text = "x".repeat(TEXT_BYTES);
+    for index in 0..EVALUATIONS {
+        // The VM holds equal strings once, so each evaluation has its own, in
+        // a call that the compiler does not fold.
+        canopy.eval_script(&format!("return select('#', '{index}{text}')"))?;
+    }
+    let growth = heap(&canopy).saturating_sub(heap_before);
+    assert!(
+        growth < EVALUATIONS * TEXT_BYTES / 2,
+        "the VM collects the scripts that ran: it grew by {growth} bytes"
+    );
+
+    canopy.key(None, 'a')?;
+    assert_eq!(
+        canopy.take_script_logs(),
+        ["kept"],
+        "a callback outlives the evaluation that bound it"
+    );
+    Ok(())
+}
+
+#[test]
 fn wait_for_returns_when_predicate_is_truthy() -> Result<()> {
     run_ttree(|c, _, _| {
         let value = c.eval_script("return canopy.wait_for(function() return true end, 10)")?;

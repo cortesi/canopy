@@ -252,6 +252,8 @@ struct Script {
     runtime_source: Source,
     /// How far the script has come toward the retained runtime.
     load: ScriptLoad,
+    /// Whether the script is an evaluation, which runs once.
+    evaluation: bool,
 }
 
 impl Script {
@@ -300,9 +302,29 @@ impl ScriptCache {
             Script {
                 runtime_source,
                 load,
+                evaluation: false,
             },
         );
         Ok(id)
+    }
+
+    /// Mark a script as an evaluation, which leaves the cache as it starts.
+    fn set_evaluation(&mut self, id: ScriptId) {
+        if let Some(script) = self.scripts.get_mut(&id) {
+            script.evaluation = true;
+        }
+    }
+
+    /// Remove a script that is an evaluation. Return whether it was one.
+    fn remove_evaluation(&mut self, id: ScriptId) -> bool {
+        let evaluation = self
+            .scripts
+            .get(&id)
+            .is_some_and(|script| script.evaluation);
+        if evaluation {
+            self.scripts.remove(&id);
+        }
+        evaluation
     }
 
     /// Return true when the cache holds a script.
@@ -946,24 +968,28 @@ impl LuauHost {
         self.compile_source(&Source::text(ModuleId::new(b"canopy".to_vec()), source))
     }
 
-    /// Compile an evaluation's source. A typecheck failure returns its
-    /// diagnostics beside the error, so a caller can report both without
-    /// checking the source a second time.
+    /// Compile an evaluation's source, for one run: the start of its invocation
+    /// releases it. A typecheck failure returns its diagnostics beside the
+    /// error, so a caller can report both without checking the source a second
+    /// time.
     pub(crate) fn compile_eval(
         &self,
         source: &str,
     ) -> StdResult<ScriptId, (error::Error, Vec<ScriptCheckDiagnostic>)> {
         let source = Source::text(ModuleId::new(b"canopy".to_vec()), source);
-        self.compile_source_with(&source, &mut |error| {
-            (
-                prepare_graph_error_to_canopy(error),
-                prepare_graph_diagnostics(error),
-            )
-        })
-        .map_err(|error| match error {
-            CompileFailure::Prepare(failure) => failure,
-            CompileFailure::Other(error) => (error, Vec::new()),
-        })
+        let sid = self
+            .compile_source_with(&source, &mut |error| {
+                (
+                    prepare_graph_error_to_canopy(error),
+                    prepare_graph_diagnostics(error),
+                )
+            })
+            .map_err(|error| match error {
+                CompileFailure::Prepare(failure) => failure,
+                CompileFailure::Other(error) => (error, Vec::new()),
+            })?;
+        self.state.borrow_mut().scripts.set_evaluation(sid);
+        Ok(sid)
     }
 
     /// Compile a source while preserving its module identity and diagnostic

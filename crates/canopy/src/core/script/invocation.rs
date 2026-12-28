@@ -230,10 +230,15 @@ impl LuauHost {
         let active = self.begin_active_eval()?;
         let root = self.loaded_root(script)?;
         let label = self.state.borrow().scripts.label(script);
-        let handle = self
-            .runtime_mut("script VM re-entered without a live scope")?
-            .create_root_invocation(&root)
-            .map_err(|error| retained_runtime_error_to_canopy(&error, &label, None))?;
+        let mut runtime = self.runtime_mut("script VM re-entered without a live scope")?;
+        let created = runtime.create_root_invocation(&root);
+        if self.state.borrow_mut().scripts.remove_evaluation(script) {
+            // The invocation roots the code that it runs. A stale handle is the
+            // only failure: a source change unloaded the script.
+            let _stale = runtime.unload(&root);
+        }
+        let handle =
+            created.map_err(|error| retained_runtime_error_to_canopy(&error, &label, None))?;
         let print_lines = Arc::new(Mutex::new(Vec::new()));
         Ok(ScriptInvocation {
             host: self.clone(),
