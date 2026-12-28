@@ -776,7 +776,16 @@ impl FileSelect {
         selected: Option<&str>,
         trail: Option<Trail>,
     ) -> Result<()> {
-        if directory.is_dir() {
+        // Only a path that names no directory is gone. One the filesystem
+        // refuses to reach fails below, as one it refuses to list does.
+        let gone = match fs::metadata(directory) {
+            Ok(metadata) => !metadata.is_dir(),
+            Err(error) => matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ),
+        };
+        if !gone {
             return self.go_to_with(context, directory, selected, trail);
         }
         let floor = self.floor.clone();
@@ -1895,6 +1904,22 @@ mod link_tests {
         harness.with_root_widget(|browser: &mut FileSelect| {
             assert!(browser.trail.is_empty(), "no crossing remains");
         });
+        Ok(())
+    }
+
+    #[test]
+    fn a_directory_out_of_reach_is_not_gone() -> anyhow::Result<()> {
+        let tree = linked()?;
+        let mut harness = browser(&tree.store, 80, 12)?;
+        harness.render()?;
+        let before = spot(&mut harness);
+        // The names still list, but nothing below them can be reached.
+        fs::set_permissions(&tree.store, fs::Permissions::from_mode(0o444))?;
+        let result = enter(&mut harness, "sub");
+        fs::set_permissions(&tree.store, fs::Permissions::from_mode(0o755))?;
+        assert!(result.is_err(), "the directory cannot be reached");
+        assert!(harness.canopy.notices().is_empty(), "nothing is gone");
+        assert_eq!(spot(&mut harness), before, "the browser stays");
         Ok(())
     }
 
