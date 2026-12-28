@@ -785,6 +785,8 @@ impl Widget for BoxGym {
 
         let host = c.add_child(gym, Host.named("floating"))?;
         c.set_hidden(host, true)?;
+        // Only an overlay lets the text behind it show through its rim.
+        c.own_overlay(host)?;
         let floating = Framed::mount(c, host, Look::Solid)?;
         self.nodes = Some(Nodes {
             readout,

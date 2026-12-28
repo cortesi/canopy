@@ -296,6 +296,41 @@ fn the_open_look_draws_thumbs_without_rules() -> Result<()> {
 }
 
 #[test]
+fn letters_show_through_the_rim_of_a_floating_box_as_it_moves() -> Result<()> {
+    // Return the letters that the bottom rule cuts, and their columns.
+    fn cut(h: &mut Harness) -> Result<Vec<(u32, char)>> {
+        let frame = geometry(h, node(h, "**/floating/frame")?);
+        let y = frame.bottom() as u32 - 1;
+        let mut letters = Vec::new();
+        for x in frame.left() as u32..27 {
+            let cell = inspect(h, x, y)?;
+            if cell.content == FrameContent::Text {
+                assert!(cell.rule.is_some_and(|rule| rule.gap.is_some()));
+                letters.push((x, h.buf().get(Point::new(x, y)).unwrap().ch));
+            }
+        }
+        Ok(letters)
+    }
+    for mode in [FrameMode::Gutters, FrameMode::Precise] {
+        for look in ["j", "j l", "j l l", "j l l l", "j j", "j j l"] {
+            let mut h = gym(mode)?;
+            keys(&mut h, &format!("{look} Enter"))?;
+            // "across the" passes under the rim, from the corner to the
+            // divider.
+            let text = cut(&mut h)?.into_iter().map(|(_, ch)| ch);
+            assert_eq!(text.collect::<String>(), "ossthe");
+            keys(&mut h, "h")?;
+            assert_eq!(cut(&mut h)?[0], (19, 'r'));
+            keys(&mut h, "k")?;
+            assert_eq!(cut(&mut h)?[0], (19, 'e'));
+            // The sides hide whole letters.
+            assert_eq!(inspect(&mut h, 19, 5)?.content, FrameContent::Blank);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_title_covers_text_a_divider_and_a_picture() -> Result<()> {
     for mode in MODES {
         let mut h = gym(mode)?;
