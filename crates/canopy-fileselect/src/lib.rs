@@ -426,6 +426,9 @@ impl FileSelect {
         let mut selector = Self::new(&directory)?;
         selector.initial_trail = trail.clone();
         selector.trail = trail;
+        // The trail can lead back to a link's directory rather than the
+        // physical parent, which is what the listing above holds.
+        selector.reload_parent();
         let parent = selector.parent_place().map(|place| place.directory);
         selector.directory_watch.track_parent(parent.as_deref());
         Ok(selector)

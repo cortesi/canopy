@@ -1853,6 +1853,21 @@ mod link_tests {
     }
 
     #[test]
+    fn a_browser_opened_through_a_link_lists_the_way_back() -> anyhow::Result<()> {
+        let tree = linked()?;
+        let browser = FileSelect::new_walked(tree.repo.join("plans"))?;
+        assert_eq!(browser.current_dir, tree.store);
+        let parent = &browser.parent.entries;
+        assert!(
+            parent.iter().any(|entry| entry.name == "README.md"),
+            "the parent column lists the directory of the link"
+        );
+        let selected = browser.parent_selected.map(|index| &parent[index].path);
+        assert_eq!(selected, Some(&tree.repo.join("plans")));
+        Ok(())
+    }
+
+    #[test]
     fn the_way_back_shows_past_the_filters() -> anyhow::Result<()> {
         for name in [".plans", "plans"] {
             let tree = linked()?;
