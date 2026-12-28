@@ -450,3 +450,36 @@ fn a_new_table_drops_the_row_that_a_sideways_step_kept() {
     h.render().unwrap();
     assert!(h.tbuf().contains_text("Key0"), "{:?}", h.tbuf().lines());
 }
+
+/// A table of three rows, the middle one of `lines` lines, `line 00` and on.
+fn tall(lines: usize) -> Arc<TableData> {
+    let middle: Vec<String> = (0..lines).map(|line| format!("line {line:02}")).collect();
+    Arc::new(
+        TableData::builder("t", 1, ["Notes"])
+            .row("a", ["first".to_owned()])
+            .row("b", [middle.join("\n")])
+            .row("c", ["last".to_owned()])
+            .build()
+            .unwrap(),
+    )
+}
+
+#[test]
+fn pages_of_the_selection_read_through_a_row_taller_than_the_view() {
+    let mut h = harness(tall(30), 20, 8);
+    h.render().unwrap();
+    with(&mut h, |reader, ctx| reader.interact(ctx));
+    h.render().unwrap();
+    let mut screens = h.screen();
+    for _ in 0..12 {
+        with(&mut h, |reader, ctx| {
+            reader.navigate(ctx, NavIntent::PageDown)
+        });
+        h.render().unwrap();
+        screens.push_str(&h.screen());
+    }
+    assert_eq!(with(&mut h, |reader, _| reader.cursor()), Some((2, 0)));
+    for line in 0..30 {
+        assert!(screens.contains(&format!("line {line:02}")), "line {line}");
+    }
+}

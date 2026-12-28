@@ -112,6 +112,12 @@ impl Laid {
     fn row(&self, row: Option<usize>) -> u32 {
         self.label_rows() + self.flow.row_line(row).unwrap_or(0)
     }
+
+    /// Return the canvas row past a body row and the rule after it.
+    fn row_end(&self, row: usize) -> u32 {
+        let next = self.flow.row_line(Some(row + 1));
+        self.label_rows() + next.unwrap_or_else(|| self.flow.height())
+    }
 }
 
 /// What a reveal of the reader shows.
@@ -454,10 +460,18 @@ impl TableReader {
             let line = i64::from(laid.flow.row_line(Some(row)).unwrap_or(0));
             let first = i64::from(laid.body_start());
             let line = (line + page * i64::from(pages)).max(first);
-            laid.flow.row_at(u32::try_from(line).unwrap_or(u32::MAX))
+            let target = laid.flow.row_at(u32::try_from(line).unwrap_or(u32::MAX));
+            let target = target.unwrap_or(0);
+            // A row taller than a page keeps the selection while the pages
+            // scroll through it. Once its end shows, a page leaves it.
+            if pages > 0 && laid.row_end(row) <= view.scroll.y + view.content.h {
+                target.max(row + 1)
+            } else {
+                target
+            }
         };
         self.scroll(ctx, ScrollOp::pages(pages));
-        self.select(ctx, (target.unwrap_or(0), column));
+        self.select(ctx, (target, column));
     }
 
     /// Move by `nav`, as the reader's navigation intents do: the selected
@@ -696,13 +710,7 @@ impl Widget for TableReader {
             }
             Reveal::Cursor => {
                 let (row, _) = self.cursor?;
-                let top = laid.row(Some(row));
-                let end = if row + 1 < self.data.rows().len() {
-                    laid.row(Some(row + 1))
-                } else {
-                    laid.label_rows() + laid.flow.height()
-                };
-                Some(laid.beneath_pinned(top, end))
+                Some(laid.beneath_pinned(laid.row(Some(row)), laid.row_end(row)))
             }
             Reveal::Row(row) => {
                 let top = laid.row(Some(row));
