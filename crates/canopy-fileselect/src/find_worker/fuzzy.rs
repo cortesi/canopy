@@ -13,6 +13,7 @@
 //! stopped. A query that extends the last one ranks only that query's matches.
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     mem,
     path::{Path, PathBuf},
@@ -45,6 +46,9 @@ pub(super) struct Corpus {
     /// The paused walk, until it ends.
     walk: Option<ignore::Walk>,
     candidates: Vec<Candidate>,
+    /// The relative paths that are not UTF-8, by candidate index, as a
+    /// candidate's own path only spells them for display.
+    natives: HashMap<u32, PathBuf>,
     /// Entries the walk visited, including the ones it could not read.
     visited: usize,
     skipped: usize,
@@ -66,6 +70,7 @@ impl Corpus {
             filter,
             walk: None,
             candidates: Vec::new(),
+            natives: HashMap::new(),
             visited: 0,
             skipped: 0,
             limited: false,
@@ -80,7 +85,7 @@ impl Corpus {
     }
 
     /// Walk to the next entry and cache it, or return `None` at the end.
-    fn walk_next(&mut self, request: &Request) -> Option<usize> {
+    fn walk_next(&mut self, request: &Request) -> Option<u32> {
         let limits = request.limits;
         let walk = self
             .walk
@@ -112,11 +117,16 @@ impl Corpus {
                 self.skipped += 1;
                 continue;
             };
+            let index = u32::try_from(self.candidates.len()).unwrap_or(u32::MAX);
+            let path = relative.to_string_lossy();
+            if matches!(path, Cow::Owned(_)) {
+                self.natives.insert(index, relative.to_path_buf());
+            }
             self.candidates.push(Candidate {
-                path: relative.to_string_lossy().into(),
+                path: path.into(),
                 kind: entry_kind(&entry),
             });
-            return Some(self.candidates.len() - 1);
+            return Some(index);
         }
     }
 
@@ -153,9 +163,13 @@ impl Corpus {
         best.into_iter()
             .map(|(_, index)| {
                 let candidate = &self.candidates[index as usize];
+                let relative = self
+                    .natives
+                    .get(&index)
+                    .map_or(Path::new(&*candidate.path), PathBuf::as_path);
                 let entry = Entry {
                     name: candidate.path.to_string(),
-                    path: self.root.join(&*candidate.path),
+                    path: self.root.join(relative),
                     kind: candidate.kind,
                     metadata: None,
                 };
@@ -267,10 +281,8 @@ pub(super) fn run(shared: &Shared, request: &Request, query: &str, corpus: &mut 
         let Some(index) = corpus.walk_next(request) else {
             break;
         };
-        if let Some(score) = scorer.score(&corpus.candidates[index]) {
-            corpus
-                .matches
-                .push((score, u32::try_from(index).unwrap_or(u32::MAX)));
+        if let Some(score) = scorer.score(&corpus.candidates[index as usize]) {
+            corpus.matches.push((score, index));
             dirty = true;
         }
         if dirty && last_flush.elapsed() >= PARTIAL_BATCH_INTERVAL {
@@ -448,6 +460,23 @@ mod tests {
         let (entries, matched, _) = collect_rows(&mut worker);
         assert_eq!(matched, 1);
         assert!(entries[0].metadata.is_none());
+    }
+
+    // APFS refuses a name that is not UTF-8.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_is_not_utf8_keeps_its_path() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+
+        let root = TempDir::new().unwrap();
+        let path = root.path().join(OsStr::from_bytes(b"native-\xff.txt"));
+        touch(&path);
+        let mut worker = FindWorker::new(crate::test_support::wake_handle()).unwrap();
+        search(&mut worker, root.path(), "native", Limits::default());
+        let (entries, ..) = collect_rows(&mut worker);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "native-\u{fffd}.txt");
+        assert_eq!(entries[0].path, path);
     }
 
     #[test]
