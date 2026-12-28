@@ -256,16 +256,19 @@ pub struct PreparedRun {
     /// Optional inline image icon name associated with this run (such as a
     /// callout alert icon or task checkbox).
     icon: Option<&'static str>,
+    /// Whether the text draws a picture of its reading range, as the glyphs
+    /// of a big heading do, so no part of it reads as a part of the range.
+    picture: bool,
 }
 
 impl PreparedRun {
     /// The reading bytes of the grapheme of `len` bytes at byte `byte` of the
-    /// display text, or `None` for decoration. A run whose sanitized text
-    /// differs in length from its reading range maps each grapheme to the
-    /// whole range.
+    /// display text, or `None` for decoration. A picture, or a run whose
+    /// sanitized text differs in length from its reading range, maps each
+    /// grapheme to the whole range.
     pub(crate) fn reading_range(&self, byte: usize, len: usize) -> Option<Range<usize>> {
         let range = self.reading.as_ref()?;
-        Some(if self.text.len() == range.len() {
+        Some(if !self.picture && self.text.len() == range.len() {
             range.start + byte..range.start + byte + len
         } else {
             range.clone()
@@ -1955,15 +1958,17 @@ fn prepare_block(
                 for line in lines {
                     let mut row = make_row();
                     rail(&mut row, &rails, inset, body, geometry.glyphs);
-                    add(
-                        &mut row,
-                        card_inset,
-                        line.clone(),
-                        Some(0..unit.text.len()),
-                        "markdown/h1",
-                        None,
-                        None,
-                    );
+                    row.runs.push(PreparedRun {
+                        x: card_inset,
+                        width: text::width(line),
+                        text: line.clone(),
+                        role: "markdown/h1",
+                        reading: Some(0..unit.text.len()),
+                        object: None,
+                        syntax: None,
+                        icon: None,
+                        picture: true,
+                    });
                     rows.push(row);
                 }
             } else {
@@ -2800,6 +2805,7 @@ fn add(
         object,
         syntax,
         icon: None,
+        picture: false,
     });
 }
 

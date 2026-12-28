@@ -1107,6 +1107,34 @@ fn a_selection_and_a_match_show_over_the_icon_of_a_task() {
     }
 }
 
+#[test]
+fn each_cell_of_a_big_heading_reads_as_the_whole_heading() {
+    let mut parts = Vec::new();
+    // The bytes that draw a row can be as many as those of the title.
+    for words in 1..60 {
+        for word in ["title ", "日本語 "] {
+            let title = word.repeat(words);
+            let title = title.trim_end();
+            let p = prepared(&format!("# {title}\n"), 40);
+            for y in 0..p.content_height() {
+                for x in 0..40 {
+                    if let Some(reading) = p.hit(Point { x, y }).and_then(|hit| hit.reading)
+                        && ![0, title.len()].contains(&reading.offset)
+                    {
+                        parts.push((title.len(), Point { x, y }, reading.offset));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        parts.is_empty(),
+        "{} hits, such as {:?}",
+        parts.len(),
+        parts[0]
+    );
+}
+
 /// Return those of `lines` that `p` does not show, with its screen.
 fn unseen<'a>(p: PresentationSnapshot, lines: &[&'a str]) -> Option<(Vec<&'a str>, String)> {
     let screen = mounted(p, PaintOverlays::default(), 30, 4).screen();
