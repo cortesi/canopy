@@ -60,7 +60,7 @@ use std::{
 pub use canopy_derive::{ScriptEnum, ScriptRecord, command, derive_commands};
 pub use canopy_geom as geom;
 use canopy_geom::{Line, LineSegment, Point, PointI32, Rect, RectI32, Size};
-use itty_protocol::{Features, Junction, Outside};
+use itty_protocol::{Features, Junction, JunctionSpan, Outside};
 use ruau::{RuntimeError, Type};
 use ruau_declaration::{Alias, Text};
 use schemars::JsonSchema;
@@ -3661,6 +3661,12 @@ pub mod input {
             pub location: PointI32,
         }
 
+        impl MouseEvent {
+            /// Project the center of the reported pixel onto one cell of a scroll
+            /// track. A cell-only report points to the center of the cell.
+            pub fn track_step(&self, axis: ScrollAxis, pitch: u32) -> u32;
+        }
+
         impl Inject for MouseEvent {}
 
         impl Inject for MouseEvent {}
@@ -3693,8 +3699,19 @@ pub mod input {
             pub thumb_start: u32,
             /// Thumb length in cells.
             pub thumb_len: u32,
+            /// Steps per cell along the track. Glyph tracks use one.
+            pub thumb_pitch: u32,
+            /// Unoccupied steps at the start of the thumb's first cell.
+            pub thumb_lead: u32,
+            /// Unoccupied steps at the end of the thumb's last cell.
+            pub thumb_trail: u32,
             /// Whether only the thumb takes a press.
             pub thumb_only: bool,
+        }
+
+        impl ScrollTrack {
+            /// Occupied steps measured from the beginning of the logical track.
+            pub fn thumb_steps(&self) -> Range<u32>;
         }
 
         /// The scrollbar selected before routing a mouse event to its owner.
@@ -4874,6 +4891,10 @@ pub mod render {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(with = "Option<schema::Outside>")]
         pub gap: Option<Outside>,
+        /// Main stroke interval and the line outside it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<schema::Span>")]
+        pub span: Option<JunctionSpan>,
         /// Optional stroke color for the left arm.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(with = "Option<schema::Color>")]
@@ -4977,7 +4998,8 @@ pub mod render {
     pub struct EdgeStroke<'a> {
         /// Theme path.
         pub style: &'a str,
-        /// Thickness in 1/256 of the cell width, clamped to 1 through 64.
+        /// Thickness in 1/256 of the cell width, clamped to 1–128, or 1–64 without
+        /// wide junctions.
         pub width: u8,
         /// Line texture.
         pub pattern: Pattern,
@@ -5163,6 +5185,17 @@ pub mod render {
             side: Side,
             span: Range<u32>,
             stroke: EdgeStroke<'_>,
+        );
+
+        /// Cover part of each supporting cell with a thumb. The interval runs
+        /// from the top or left in 256ths of a cell. Keep the track elsewhere.
+        pub fn edge_span(
+            &mut self,
+            outline: Outline,
+            side: Side,
+            span: Range<u32>,
+            stroke: EdgeStroke<'_>,
+            portion: Range<u16>,
         );
 
         /// Record a fitted title and the tab that interrupts its rule, if any.

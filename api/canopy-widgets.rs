@@ -895,8 +895,9 @@ impl !Sync for ColumnChart {}
 /// and shortens to the room that the label leaves.
 ///
 /// `Columns` owns the scrollbars of its panes, so an enclosing frame draws none
-/// for them. Dividers use `columns/divider`, thumbs `columns/thumb`, and a
-/// thumb a drag holds `columns/thumb/active`.
+/// for them. Dividers use `columns/divider` and thumbs use `columns/thumb`.
+/// On either side of the marked box, the thumb uses the side's style
+/// with `/thumb` appended. A drag uses `columns/thumb/active`.
 ///
 /// `columns.default_bindings()` binds Tab and Shift+Tab to the next and the
 /// previous pane.
