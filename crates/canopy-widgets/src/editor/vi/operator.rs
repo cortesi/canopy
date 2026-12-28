@@ -382,7 +382,11 @@ impl Editor {
         let cursor = self.buffer.cursor();
         let mut vim = Vim::new(&self.buffer, cursor);
         let Some(ParagraphMove { target, hit_eof }) = vim.find_paragraph(forward) else {
-            return Self::charwise(op, cursor, cursor);
+            // `}` at the end of the text still covers the last character, and
+            // `{` at the start covers nothing.
+            let last = motion::clamp_to_char(&self.buffer, cursor);
+            let end = if forward { self.after_char(last) } else { last };
+            return Self::charwise(op, last, end);
         };
         if !forward {
             return self.exclusive_range(op, target, cursor);

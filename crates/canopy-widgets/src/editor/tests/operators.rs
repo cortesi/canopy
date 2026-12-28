@@ -470,3 +470,21 @@ fn a_change_that_covers_nothing_still_inserts() {
         assert_eq!(e.vi_mode(), Some(ViMode::Normal), "{keys} on {text:?}");
     }
 }
+
+#[test]
+fn a_paragraph_operator_takes_the_last_character_of_the_text() {
+    // Regression: `d}` did nothing there. The outcomes are Neovim's.
+    for (text, start, keys, expected) in [
+        ("a\nbc", (1, 1), "d}", "a\nb"),
+        ("a\nbc", (1, 1), "c}X<Esc>", "a\nbX"),
+        ("a\nbc", (1, 1), "y}P", "a\nbcc"),
+        ("a\nb", (1, 0), "d}", "a\n"),
+        ("a\n", (1, 0), "d}", "a\n"),
+    ] {
+        assert_eq!(
+            run(text, start, keys).text(),
+            expected,
+            "{keys} on {text:?}"
+        );
+    }
+}
