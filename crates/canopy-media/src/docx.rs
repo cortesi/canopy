@@ -254,6 +254,22 @@ impl Lists {
         self.open.last().map_or(0, |open| open.column)
     }
 
+    /// Indent the lines of `text` after the first to the text of the last item,
+    /// so that they stay in it after a blank line.
+    fn indent(&self, text: &str) -> String {
+        let mut out = String::new();
+        for (index, line) in text.lines().enumerate() {
+            if index > 0 {
+                out.push('\n');
+                if !line.trim().is_empty() {
+                    out.push_str(&" ".repeat(self.column()));
+                }
+            }
+            out.push_str(line);
+        }
+        out
+    }
+
     /// End every list, so that the next item starts one.
     fn end(&mut self) {
         self.cut
@@ -417,14 +433,14 @@ fn render_paragraph(
 
     if let Some((num_id, ilvl)) = list_info.filter(|_| !unlisted) {
         return Some(RenderedParagraph {
-            text: lists.next_item(num_id, ilvl, ctx.numbering) + trimmed,
+            text: lists.next_item(num_id, ilvl, ctx.numbering) + &lists.indent(trimmed),
             is_list: true,
         });
     }
 
     if !unlisted && style.as_deref().is_some_and(|s| s.contains("listbullet")) {
         return Some(RenderedParagraph {
-            text: lists.next_item(String::new(), 0, ctx.numbering) + trimmed,
+            text: lists.next_item(String::new(), 0, ctx.numbering) + &lists.indent(trimmed),
             is_list: true,
         });
     }
@@ -432,19 +448,8 @@ fn render_paragraph(
     // A paragraph taken out of a list goes on with the text of the item before
     // it, and so leaves the numbers and the nesting of the later items alone.
     if unlisted && lists.column() > 0 {
-        let indent = " ".repeat(lists.column());
-        let lines: Vec<_> = trimmed
-            .lines()
-            .map(|line| {
-                if line.trim().is_empty() {
-                    String::new()
-                } else {
-                    format!("{indent}{line}")
-                }
-            })
-            .collect();
         return Some(RenderedParagraph {
-            text: lines.join("\n"),
+            text: " ".repeat(lists.column()) + &lists.indent(trimmed),
             is_list: false,
         });
     }
@@ -1355,6 +1360,19 @@ p
         );
         let whole = format!("<w:p>{}{}</w:p>", bold("Annual "), bold("Report"));
         assert_eq!(markdown("Annual Report", &whole)?, "**Annual** **Report**");
+        Ok(())
+    }
+
+    #[test]
+    fn an_item_with_a_blank_line_in_its_text_keeps_its_sub_items() -> anyhow::Result<()> {
+        let mut items = vec![item(2, 0, "z"); 9];
+        items.push(item(2, 0, "a</w:t><w:br/><w:br/><w:t>A"));
+        items.push(item(1, 1, "b"));
+        let markdown = preview(&items.concat())?;
+        assert!(
+            markdown.ends_with("\n10. a\n\n    A\n    - b"),
+            "{markdown}"
+        );
         Ok(())
     }
 
