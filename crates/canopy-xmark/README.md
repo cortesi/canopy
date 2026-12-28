@@ -64,7 +64,8 @@ and keeps every byte offset:
 - A line that a comment hides entirely becomes blank.
 - On a line that keeps other text, a hidden byte becomes U+0001.
 
-A parser with `ENABLE_COMMENTS` removes these bytes from text. Where a
+A parser with `ENABLE_COMMENTS` removes these bytes from text, and from
+the title of a callout. Where a
 comment was between two words, one space stays. The parser drops a
 paragraph that held only comments. A `%%` with no partner shows as written.
 

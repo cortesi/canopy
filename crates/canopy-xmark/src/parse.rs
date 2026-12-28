@@ -3306,6 +3306,12 @@ impl<'input> ParserInner<'input> {
                                 }
                                 *text = shown.into();
                             }
+                            Event::Start(Tag::Callout(Callout {
+                                title: title @ Some(_),
+                                ..
+                            })) => {
+                                *title = title.take().and_then(shown_title);
+                            }
                             _ => {}
                         }
                     }
@@ -3315,6 +3321,16 @@ impl<'input> ParserInner<'input> {
             }
         }
     }
+}
+
+/// Return a callout's `title` without what comments hid in it, or nothing
+/// when they left only white space.
+fn shown_title(title: CowStr<'_>) -> Option<CowStr<'_>> {
+    if !title.as_bytes().contains(&comments::HIDDEN) {
+        return Some(title);
+    }
+    let shown = comments::strip_hidden(&title);
+    (!shown.bytes().all(is_ascii_whitespace_no_nl)).then(|| shown.into())
 }
 
 /// Whether `id` can be an Obsidian block id: ASCII letters, digits, and

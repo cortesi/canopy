@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use canopy_xmark::{Event, Options, Parser, Tag, TagEnd, hide_comments};
+use canopy_xmark::{CowStr, Event, Options, Parser, Tag, TagEnd, hide_comments};
 
 /// Parse `text` as Canopy and fh read it, with source ranges.
 fn events(text: &str) -> Vec<(Event<'static>, Range<usize>)> {
@@ -444,5 +444,39 @@ fn a_task_marker_that_ends_the_text_is_a_marker() {
     ] {
         assert_eq!(plain(text), plain(&format!("{text}\n")), "{text:?}");
         assert!(plain(text).contains(&marker), "{text:?}");
+    }
+}
+
+#[test]
+fn a_comment_leaves_no_trace_in_a_callout_title() {
+    let title = |text: &str| {
+        plain(text)
+            .into_iter()
+            .find_map(|event| match event {
+                Event::Start(Tag::Callout(callout)) => Some(callout.title),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no callout in {text:?}"))
+            .map(CowStr::into_string)
+    };
+    assert_eq!(
+        title("> [!note] Plan %%draft%% two\n").as_deref(),
+        Some("Plan two")
+    );
+    assert_eq!(title("> [!note] Plan %%draft%%\n").as_deref(), Some("Plan"));
+    for kept in ["A\tB", "A\u{a0}B"] {
+        assert_eq!(title(&format!("> [!note] {kept}\n")).as_deref(), Some(kept));
+        assert_eq!(
+            title(&format!("> [!note] {kept} %%draft%%\n")).as_deref(),
+            Some(kept)
+        );
+    }
+    for hidden in [
+        "%%a%%",
+        "%%a%% %%b%%",
+        "%%a%%\t%%b%%",
+        "%%a%%\u{b}\u{c}%%b%%",
+    ] {
+        assert_eq!(title(&format!("> [!note] {hidden}\n")), None, "{hidden:?}");
     }
 }
