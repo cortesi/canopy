@@ -461,7 +461,7 @@ fn a_change_that_covers_nothing_still_inserts() {
         // A motion that fails cancels the change.
         ("ab", (0, 0), "cb", "ab"),
         ("ab", (0, 0), "cFa", "ab"),
-        // Other operators have nothing to do.
+        // A delete has nothing to do.
         ("  ab", (0, 2), "d^", "  ab"),
         ("ab", (0, 0), "dh", "ab"),
     ] {

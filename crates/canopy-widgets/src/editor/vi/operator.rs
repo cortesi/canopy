@@ -260,7 +260,8 @@ impl Editor {
 
     /// Return the charwise target of `op` between two positions, in any order.
     /// Where they are the same, a change inserts text there, as in Vim, and
-    /// other operators have nothing to do.
+    /// the other operators do nothing. Vim still shifts the line for `>` and
+    /// `<`.
     fn charwise(op: Operator, a: TextPosition, b: TextPosition) -> Option<ResolvedTarget> {
         if a == b {
             return (op == Operator::Change).then_some(ResolvedTarget::EmptyInsert(a));
