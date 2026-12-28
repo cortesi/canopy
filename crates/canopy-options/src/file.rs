@@ -321,9 +321,17 @@ fn table_at<'a>(table: &'a mut Table, groups: &[&str]) -> &'a mut Table {
     };
     let item = table.entry(head).or_insert(TomlItem::None);
     // An inline table becomes a standard table in its place, which keeps its
-    // entries.
+    // entries, and the comment beside it.
     if let Some(inline) = item.as_inline_table() {
-        *item = TomlItem::Table(inline.clone().into_table());
+        let mut child = inline.clone().into_table();
+        if let Some(beside) = inline.decor().suffix() {
+            child.decor_mut().set_suffix(beside.clone());
+        }
+        *item = TomlItem::Table(child);
+        // The space before the = has no place in a header.
+        if let Some(mut key) = table.key_mut(head) {
+            key.leaf_decor_mut().set_suffix("");
+        }
     } else if !item.is_table() {
         let mut child = Table::new();
         child.set_implicit(!rest.is_empty());
@@ -627,6 +635,21 @@ mod tests {
         assert!(text.contains("order = \"size\""), "{text}");
         assert!(text.contains("metadata = [\"git\"]"), "{text}");
         assert!(!text.contains("view"), "{text}");
+    }
+
+    #[test]
+    fn regression_an_edit_in_an_inline_table_keeps_the_comments_around_it() {
+        let mut document: DocumentMut = "# Rows.\nlisting = { hidden = true } # on this screen\n"
+            .parse()
+            .unwrap();
+        apply_edits(
+            &mut document,
+            &[("listing.hidden".into(), Some(Value::Bool(false)))],
+        );
+        assert_eq!(
+            document.to_string(),
+            "# Rows.\n[listing] # on this screen\nhidden = false\n"
+        );
     }
 
     #[test]
