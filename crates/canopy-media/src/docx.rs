@@ -159,8 +159,17 @@ impl Target {
 
 struct RenderCtx<'a> {
     rels: &'a HashMap<String, Target>,
-    numbering: &'a HashMap<(String, usize), bool>,
+    numbering: &'a HashMap<(String, usize), Level>,
     cancel: &'a CancelToken,
+}
+
+/// How a list marks its items at one level.
+#[derive(Clone, Copy)]
+struct Level {
+    /// Whether the items have numbers, instead of bullets.
+    ordered: bool,
+    /// Whether the numbers start again after an item of a higher level.
+    restarts: bool,
 }
 
 /// The list items that the next one follows, which give its number and its
@@ -177,10 +186,19 @@ struct Lists {
 impl Lists {
     /// Return the indent and the marker of the next item of the list `num_id`
     /// at `level`.
-    fn next_item(&mut self, num_id: String, level: usize, ordered: bool) -> String {
-        // An item starts the numbers of the levels below it again.
-        self.counters
-            .retain(|(id, deeper), _| *id != num_id || *deeper <= level);
+    fn next_item(
+        &mut self,
+        num_id: String,
+        level: usize,
+        numbering: &HashMap<(String, usize), Level>,
+    ) -> String {
+        // An item starts the numbers of the levels below it again, except where
+        // the list says that a level never does.
+        self.counters.retain(|key, _| {
+            key.0 != num_id || key.1 <= level || numbering.get(key).is_some_and(|l| !l.restarts)
+        });
+        let key = (num_id, level);
+        let ordered = numbering.get(&key).is_some_and(|l| l.ordered);
         let items = self.open.len();
         while self.open.last().is_some_and(|(open, _)| *open >= level) {
             self.open.pop();
@@ -189,7 +207,7 @@ impl Lists {
         let nests = items > 0 && self.open.len() == items;
         let indent = self.open.last().map_or(0, |(_, column)| *column);
         let (gap, marker) = if ordered {
-            let count = self.counters.entry((num_id, level)).or_insert(0);
+            let count = self.counters.entry(key).or_insert(0);
             *count += 1;
             // Right below a line of text, Markdown starts a list only at 1.
             let gap = if nests && *count > 1 { "\n" } else { "" };
@@ -368,20 +386,15 @@ fn render_paragraph(
     }
 
     if let Some((num_id, ilvl)) = list_info.filter(|_| !unlisted) {
-        let ordered = ctx
-            .numbering
-            .get(&(num_id.clone(), ilvl))
-            .copied()
-            .unwrap_or(false);
         return Some(RenderedParagraph {
-            text: lists.next_item(num_id, ilvl, ordered) + trimmed,
+            text: lists.next_item(num_id, ilvl, ctx.numbering) + trimmed,
             is_list: true,
         });
     }
 
     if !unlisted && style.as_deref().is_some_and(|s| s.contains("listbullet")) {
         return Some(RenderedParagraph {
-            text: lists.next_item(String::new(), 0, false) + trimmed,
+            text: lists.next_item(String::new(), 0, ctx.numbering) + trimmed,
             is_list: true,
         });
     }
@@ -736,13 +749,13 @@ fn parse_hyperlinks(xml: &str) -> HashMap<String, Target> {
     map
 }
 
-/// Map `(numId, ilvl)` -> `true` for ordered lists, `false` for bullets.
-fn parse_numbering(xml: &str) -> HashMap<(String, usize), bool> {
+/// Map `(numId, ilvl)` to how that list marks its items at that level.
+fn parse_numbering(xml: &str) -> HashMap<(String, usize), Level> {
     let mut result = HashMap::new();
     let Ok(doc) = Document::parse(xml) else {
         return result;
     };
-    let mut abstract_formats: HashMap<String, HashMap<usize, bool>> = HashMap::new();
+    let mut abstract_formats: HashMap<String, HashMap<usize, Level>> = HashMap::new();
     for abs in doc
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "abstractNum")
@@ -768,7 +781,14 @@ fn parse_numbering(xml: &str) -> HashMap<(String, usize), bool> {
                 .find(|n| n.is_element() && n.tag_name().name() == "numFmt")
                 .and_then(|n| attr(n, "val"))
                 .is_some_and(|fmt| !fmt.eq_ignore_ascii_case("bullet") && fmt != "none");
-            levels.insert(ilvl, ordered);
+            // A restart after one certain level, a value above 0, counts as the
+            // usual restart after any.
+            let restarts = lvl
+                .children()
+                .find(|n| n.is_element() && n.tag_name().name() == "lvlRestart")
+                .and_then(|n| attr(n, "val"))
+                != Some("0");
+            levels.insert(ilvl, Level { ordered, restarts });
         }
         abstract_formats.insert(abs_id.to_owned(), levels);
     }
@@ -788,8 +808,8 @@ fn parse_numbering(xml: &str) -> HashMap<(String, usize), bool> {
             continue;
         };
         if let Some(levels) = abstract_formats.get(abs_id) {
-            for (&ilvl, &ordered) in levels {
-                result.insert((num_id.to_owned(), ilvl), ordered);
+            for (&ilvl, &level) in levels {
+                result.insert((num_id.to_owned(), ilvl), level);
             }
         }
     }
@@ -1010,7 +1030,8 @@ mod tests {
         let numbering = parse_numbering(&format!(
             r#"<numbering><abstractNum abstractNumId="1">{levels}</abstractNum>{lists}</numbering>"#
         ));
-        assert_eq!(numbering.get(&("99".to_owned(), 6)), Some(&true));
+        let last = numbering.get(&("99".to_owned(), 6));
+        assert!(last.is_some_and(|level| level.ordered));
         assert_eq!(numbering.len(), 700);
     }
 
@@ -1102,6 +1123,22 @@ mod tests {
         assert_eq!(
             preview(&items.concat())?,
             "1. A\n   1. x\n2. B\n\n   2. y\n   3. z"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_level_that_never_restarts_goes_on_counting() -> anyhow::Result<()> {
+        let items = [
+            item(3, 0, "A"),
+            item(3, 1, "x"),
+            item(3, 1, "y"),
+            item(3, 0, "B"),
+            item(3, 1, "z"),
+        ];
+        assert_eq!(
+            preview(&items.concat())?,
+            "1. A\n   1. x\n   2. y\n2. B\n\n   3. z"
         );
         Ok(())
     }
