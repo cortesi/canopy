@@ -12,7 +12,7 @@ use std::{
 
 use canopy::{ScriptEnum, commands::Variant};
 use canopy_widgets::format::Home;
-use toml_edit::{Array, DocumentMut, Item as TomlItem, Table, TableLike};
+use toml_edit::{Array, DocumentMut, Item as TomlItem, Key, Table, TableLike};
 
 use crate::model::{Group, Item, Kind, OptionGroup, Schema, Value, join_path};
 
@@ -484,7 +484,7 @@ fn write_group<T: OptionGroup>(out: &mut String, group: &Group, path: &str, defa
             value => value,
         };
         if let Some(value) = to_toml(&value) {
-            writeln!(out, "# {} = {}", leaf.name, value.to_string().trim()).ok();
+            writeln!(out, "# {} = {}", leaf.name, one_line(&value)).ok();
         }
         out.push('\n');
     }
@@ -492,6 +492,23 @@ fn write_group<T: OptionGroup>(out: &mut String, group: &Group, path: &str, defa
         if let Item::Group(child) = item {
             write_group(out, child, &join_path(path, child.name), defaults);
         }
+    }
+}
+
+/// Return `value` as TOML on one line, so that one `#` makes it a comment.
+fn one_line(value: &toml_edit::Value) -> String {
+    let default = value.to_string();
+    match value {
+        // A string with a line break takes several lines by default. A key has
+        // the form of a string too, and is always on one line.
+        toml_edit::Value::String(text) if default.contains('\n') => {
+            Key::new(text.value()).display_repr().into_owned()
+        }
+        toml_edit::Value::Array(items) if default.contains('\n') => {
+            let items: Vec<String> = items.iter().map(one_line).collect();
+            format!("[{}]", items.join(", "))
+        }
+        _ => default.trim().to_string(),
     }
 }
 
@@ -538,6 +555,8 @@ pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::symlink;
+
+    use proptest::{collection::vec, prelude::*};
 
     use super::*;
     use crate::tests::{Root, bounded, make_pipe};
@@ -705,6 +724,53 @@ mod tests {
             .join("\n");
         let document: DocumentMut = uncommented.parse().expect("the document parses");
         assert!(document.get("listing").is_some());
+    }
+
+    /// Options with line breaks in their defaults.
+    #[derive(crate::OptionGroup, Clone, Debug, PartialEq)]
+    struct Banner {
+        /// The text at the top.
+        #[option(default = "one\n\ntwo".into())]
+        text: String,
+        /// The argv that shows it.
+        #[option(default = vec!["show".into(), "a\nb".into()])]
+        argv: Vec<String>,
+    }
+
+    #[test]
+    fn regression_a_default_with_line_breaks_is_one_commented_line() {
+        let schema = Schema::of::<Banner>();
+        let text = default_document::<Banner>();
+        let document: DocumentMut = text.parse().expect("the document parses");
+        assert!(document.is_empty(), "each entry is a comment: {text}");
+        for (path, line) in [
+            ("text", r#"# text = "one\n\ntwo""#),
+            ("argv", r#"# argv = ["show", "a\nb"]"#),
+        ] {
+            assert!(text.lines().any(|found| found == line), "{text}");
+            // The user removes the # before the entry.
+            let set = text.replacen(line, line.trim_start_matches("# "), 1);
+            let set: DocumentMut = set.parse().expect("the entry parses");
+            let kind = &schema.leaf(path).unwrap().kind;
+            assert_eq!(from_toml(kind, &set[path]), Banner::default().get(path));
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn a_value_on_one_line_reads_back(
+            items in vec("([ -~]|[\\x00-\\x1f\\x7f]|[\"'\\\\]|\r?\n|\\PC){0,12}", 1..4)
+        ) {
+            for (kind, value) in [
+                (Kind::Text, Value::Text(items.concat())),
+                (Kind::List, Value::List(items)),
+            ] {
+                let value_line = one_line(&to_toml(&value).unwrap());
+                prop_assert!(!value_line.contains(['\n', '\r']), "{:?}", value_line);
+                let set: DocumentMut = format!("entry = {value_line}\n").parse().unwrap();
+                prop_assert_eq!(from_toml(&kind, &set["entry"]), Some(value));
+            }
+        }
     }
 
     #[test]
