@@ -20,7 +20,7 @@ use crate::{
     archive::{
         DOCUMENT_ARCHIVE_LIMIT, MARKDOWN_OUTPUT_LIMIT, NESTED_MARK_LIMIT, TOTAL_READ_LIMIT,
         TRUNCATION_NOTICE, WALK_OUTPUT_LIMIT, collapse_whitespace, escape_table_cell,
-        format_markdown_table, open_zip, push_bounded, read_entry_text,
+        format_markdown_table, open_zip, push_bounded, push_within, read_entry_text,
     },
 };
 
@@ -377,14 +377,16 @@ impl Lists {
         self.open.last().map_or(0, |open| open.column)
     }
 
-    /// Return the lines of `text`, a paragraph in the last item, so that they
-    /// show as they are and stay in it.
-    fn lines(&self, text: &str) -> String {
-        let mut out = String::new();
+    /// Return `out`, the marks before a paragraph in the last item, and the
+    /// lines of the paragraph, `text`, so that they show as they are and stay
+    /// in it.
+    fn lines(&self, mut out: String, text: &str) -> RenderedParagraph {
+        let mut marks = out.len();
         let mut blank = false;
         for (index, line) in text.lines().enumerate() {
-            // Many short lines would otherwise multiply the indent.
-            if out.len() > WALK_OUTPUT_LIMIT {
+            // The preview ends here. Many short lines would multiply the
+            // indent.
+            if out.len() - marks > MARKDOWN_OUTPUT_LIMIT {
                 break;
             }
             if index > 0 {
@@ -399,18 +401,24 @@ impl Lists {
             // Only there does a line need an indent to stay in the item.
             if blank {
                 out.push_str(&" ".repeat(self.column()));
+                marks += self.column();
                 blank = false;
             }
             match block_marker(line) {
                 Some(marker) => {
                     out.push_str(&line[..marker]);
                     out.push('\\');
+                    marks += 1;
                     out.push_str(&line[marker..]);
                 }
                 None => out.push_str(line),
             }
         }
-        out
+        RenderedParagraph {
+            text: out,
+            marks,
+            is_list: false,
+        }
     }
 
     /// End every Markdown list at a block that shows `text`, so that the next
@@ -439,6 +447,8 @@ fn render_block_children(
     let mut shown = false;
     // Each open container, and whether its last block was a list item.
     let mut open = vec![(container.children(), false)];
+    // The marks of the items do not count, so that they take no text away.
+    let mut limit = MARKDOWN_OUTPUT_LIMIT;
     while let Some((children, in_list)) = open.last_mut() {
         let Some(child) = children.find(Node::is_element) else {
             open.pop();
@@ -456,27 +466,28 @@ fn render_block_children(
                     continue;
                 };
                 let list_item = paragraph.is_list;
+                limit += paragraph.marks;
                 if *in_list && !list_item {
-                    *truncated |= !push_bounded(out, "\n");
+                    *truncated |= !push_within(out, "\n", limit);
                 }
                 if !list_item && !out.is_empty() && !out.ends_with("\n\n") {
-                    *truncated |= !push_bounded(out, "\n");
+                    *truncated |= !push_within(out, "\n", limit);
                 }
                 let start = out.len();
-                *truncated |= !push_bounded(out, &paragraph.text);
+                *truncated |= !push_within(out, &paragraph.text, limit);
                 shown |= block.is_some_and(|(p, title)| {
                     p == child && title_end(&paragraph.text, title) <= out.len() - start
                 });
                 if list_item {
-                    *truncated |= !push_bounded(out, "\n");
+                    *truncated |= !push_within(out, "\n", limit);
                 } else {
-                    *truncated |= !push_bounded(out, "\n\n");
+                    *truncated |= !push_within(out, "\n\n", limit);
                 }
                 *in_list = list_item;
             }
             "tbl" => {
                 if *in_list {
-                    *truncated |= !push_bounded(out, "\n");
+                    *truncated |= !push_within(out, "\n", limit);
                     *in_list = false;
                 }
                 lists.count_inside(child, ctx.numbering);
@@ -484,17 +495,17 @@ fn render_block_children(
                 if !table.is_empty() {
                     lists.end("");
                     if !out.is_empty() && !out.ends_with("\n\n") {
-                        *truncated |= !push_bounded(out, "\n");
+                        *truncated |= !push_within(out, "\n", limit);
                     }
                     let start = out.len();
-                    *truncated |= !push_bounded(out, &table);
+                    *truncated |= !push_within(out, &table, limit);
                     let cell = block.filter(|(tc, _)| tc.ancestors().nth(2) == Some(child));
                     shown |= cell.is_some_and(|(tc, title)| {
                         let cell = render_cell(tc, ctx, &mut 0);
                         let cell = &cell[..title_end(&cell, title)];
                         out[start..].contains(&format!("| {cell}"))
                     });
-                    *truncated |= !push_bounded(out, "\n");
+                    *truncated |= !push_within(out, "\n", limit);
                 }
             }
             "sdt" => {
@@ -516,8 +527,11 @@ fn sdt_content<'a, 'input>(sdt: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
         .find(|n| n.is_element() && n.tag_name().name() == "sdtContent")
 }
 
+#[derive(Default)]
 struct RenderedParagraph {
     text: String,
+    /// How many bytes of `text` are there only to show it in a list.
+    marks: usize,
     is_list: bool,
 }
 
@@ -554,7 +568,7 @@ fn render_paragraph(
             let hashes = "#".repeat(level);
             return Some(RenderedParagraph {
                 text: format!("{hashes} {trimmed}"),
-                is_list: false,
+                ..RenderedParagraph::default()
             });
         }
         if style_name.contains("quote") {
@@ -562,45 +576,44 @@ fn render_paragraph(
             let quoted: Vec<String> = trimmed.lines().map(|line| format!("> {line}")).collect();
             return Some(RenderedParagraph {
                 text: quoted.join("\n"),
-                is_list: false,
+                ..RenderedParagraph::default()
             });
         }
         if style_name == "subtitle" {
             lists.end(trimmed);
             return Some(RenderedParagraph {
                 text: format!("*{trimmed}*"),
-                is_list: false,
+                ..RenderedParagraph::default()
             });
         }
     }
 
     if own_list.is_some() && !unlisted {
+        let marks = lists.next_item(level, number);
         return Some(RenderedParagraph {
-            text: lists.next_item(level, number) + &lists.lines(trimmed),
             is_list: true,
+            ..lists.lines(marks, trimmed)
         });
     }
 
     if !unlisted && style.as_deref().is_some_and(|s| s.contains("listbullet")) {
+        let marks = lists.next_item(0, None);
         return Some(RenderedParagraph {
-            text: lists.next_item(0, None) + &lists.lines(trimmed),
             is_list: true,
+            ..lists.lines(marks, trimmed)
         });
     }
 
     // A paragraph taken out of a list goes on with the text of the item before
     // it, if there is one, and so leaves the nesting of the later items alone.
     if unlisted {
-        return Some(RenderedParagraph {
-            text: " ".repeat(lists.column()) + &lists.lines(trimmed),
-            is_list: false,
-        });
+        return Some(lists.lines(" ".repeat(lists.column()), trimmed));
     }
 
     lists.end(trimmed);
     Some(RenderedParagraph {
         text: trimmed.to_owned(),
-        is_list: false,
+        ..RenderedParagraph::default()
     })
 }
 
@@ -2361,6 +2374,38 @@ mod tests {
         let text = preview(&items.concat())?;
         assert_eq!(text.matches(&line).count(), 520 * 50);
         assert!(!text.contains(TRUNCATION_NOTICE.trim()));
+        Ok(())
+    }
+
+    #[test]
+    fn the_marks_of_items_take_no_text_from_the_preview() -> anyhow::Result<()> {
+        let line = "x".repeat(17);
+        let breaks = "</w:t><w:br/><w:br/><w:t>";
+        let above = item(2, 0, "a") + &item(2, 1, "b");
+        for (text, count) in [
+            (line.clone(), 21_000),
+            (vec![line.as_str(); 100].join(breaks), 270),
+            (
+                vec![format!("- {line}"); 100].join("</w:t><w:br/><w:t>"),
+                260,
+            ),
+        ] {
+            let items = item(2, 2, &text).repeat(count);
+            let shown = preview(&(above.clone() + &items))?;
+            let lines = text.matches(&line).count();
+            assert_eq!(shown.matches(&line).count(), count * lines);
+            assert!(!shown.contains(TRUNCATION_NOTICE.trim()));
+        }
+        // The text still counts, in many items as in one.
+        let text = vec!["xxxxxxxx"; 60_000].join(breaks);
+        let short = item(2, 2, &vec!["xxxxxxxx"; 100].join(breaks)).repeat(600);
+        for items in [item(2, 2, &text), short] {
+            let shown = preview(&(above.clone() + &items))?;
+            assert!(shown.ends_with(TRUNCATION_NOTICE.trim()));
+            let count = shown.matches("xxxxxxxx").count();
+            let most = MARKDOWN_OUTPUT_LIMIT / "xxxxxxxx\n\n".len();
+            assert!((most - 100..=most + 100).contains(&count), "{count}");
+        }
         Ok(())
     }
 

@@ -159,11 +159,17 @@ fn hex_val(byte: u8) -> Option<u8> {
 /// Append `chunk` to `out` without exceeding [`MARKDOWN_OUTPUT_LIMIT`].
 /// Returns `false` if the output limit was reached and truncated.
 pub(crate) fn push_bounded(out: &mut String, chunk: &str) -> bool {
-    if out.len() + chunk.len() <= MARKDOWN_OUTPUT_LIMIT {
+    push_within(out, chunk, MARKDOWN_OUTPUT_LIMIT)
+}
+
+/// Append `chunk` to `out` without exceeding `limit` bytes. Returns `false` if
+/// the limit was reached and truncated.
+pub(crate) fn push_within(out: &mut String, chunk: &str, limit: usize) -> bool {
+    if out.len() + chunk.len() <= limit {
         out.push_str(chunk);
         return true;
     }
-    let remaining = MARKDOWN_OUTPUT_LIMIT.saturating_sub(out.len());
+    let remaining = limit.saturating_sub(out.len());
     if remaining > 0 {
         let mut end = remaining.min(chunk.len());
         while end > 0 && !chunk.is_char_boundary(end) {
