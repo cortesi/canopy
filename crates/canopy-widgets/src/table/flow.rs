@@ -578,6 +578,25 @@ impl FlowTable {
     pub fn row_line(&self, row: Option<usize>) -> Option<u32> {
         self.row_lines.get(row.map_or(0, |row| row + 1)).copied()
     }
+    /// Return the display line that shows `byte` of a cell, whose row is `None`
+    /// for the header. A byte that the flow cuts takes the last line of its
+    /// cell, and a cell in a column that the flow cuts takes the first line of
+    /// its row.
+    pub(crate) fn byte_line(&self, row: Option<usize>, column: usize, byte: usize) -> Option<u32> {
+        let index = row.map_or(0, |row| row + 1);
+        let start = *self.row_lines.get(index)?;
+        let end = self.row_lines.get(index + 1);
+        let lines = &self.lines[start as usize..end.map_or(self.lines.len(), |&end| end as usize)];
+        let column = column.checked_sub(self.first);
+        // The end of the bytes of the cell that a line shows.
+        let shown = |line: &FlowLine| match line {
+            FlowLine::Cells { fragments, .. } => Some(fragments.get(column?)?.as_ref()?.bytes.end),
+            FlowLine::HeaderRule | FlowLine::Rule => None,
+        };
+        let before = lines.partition_point(|line| shown(line).is_some_and(|end| end <= byte));
+        let past = lines.get(before).and_then(shown).is_none();
+        Some(start + before.saturating_sub(usize::from(past)) as u32)
+    }
     /// Return the body row that display line `line` shows, or `None` for
     /// the header's lines. A line past the end belongs to the last row.
     pub(crate) fn row_at(&self, line: u32) -> Option<usize> {

@@ -498,3 +498,25 @@ fn interact_selects_the_row_that_fills_the_view() {
     assert_eq!(with(&mut h, |reader, _| reader.cursor()), Some((1, 0)));
     assert_eq!(h.tbuf().lines(), before, "the view stays");
 }
+
+#[test]
+fn a_match_on_a_late_line_of_a_row_shows() {
+    let mut h = harness(tall(30), 20, 9);
+    h.render().unwrap();
+    search(&mut h, "line 20");
+    let y = h
+        .locate("line 20")
+        .unwrap_or_else(|| panic!("{}", h.screen()))
+        .tl
+        .y;
+    assert!((4..=6).contains(&y), "{y} in\n{}", h.screen());
+    // A new search starts at the first line in view, not at the row that
+    // holds it.
+    let top = scroll(&mut h) as usize;
+    search(&mut h, "line");
+    // The first line of the row is two lines into the body.
+    assert_eq!(
+        with(&mut h, |reader, _| reader.search_position()),
+        top - 2 + 1
+    );
+}

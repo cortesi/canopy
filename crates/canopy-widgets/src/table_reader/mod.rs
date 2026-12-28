@@ -118,6 +118,14 @@ impl Laid {
         let next = self.flow.row_line(Some(row + 1));
         self.label_rows() + next.unwrap_or_else(|| self.flow.height())
     }
+
+    /// Return the canvas row of the line that shows the start of `found`.
+    fn match_line(&self, found: &CellRange) -> u32 {
+        let line = self
+            .flow
+            .byte_line(found.row, found.column, found.bytes.start);
+        self.label_rows() + line.unwrap_or(0)
+    }
 }
 
 /// What a reveal of the reader shows.
@@ -303,7 +311,7 @@ impl TableReader {
             0 => 0,
             scroll => scroll + laid.pinned(),
         };
-        view_search::first_at_or_below(self.matches.iter().map(|found| laid.row(found.row)), top)
+        view_search::first_at_or_below(self.matches.iter().map(|found| laid.match_line(found)), top)
     }
 
     /// Make another search match current and reveal it. While the reader
@@ -706,8 +714,8 @@ impl Widget for TableReader {
         let laid = self.laid(content.w);
         match self.reveal.get() {
             Reveal::Match => {
-                let found = self.current_match()?;
-                let top = laid.row(Some(found.row?));
+                let found = self.current_match().filter(|found| found.row.is_some())?;
+                let top = laid.match_line(found);
                 Some(laid.beneath_pinned(top, top + 1))
             }
             Reveal::Cursor => {
