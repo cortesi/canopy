@@ -721,7 +721,12 @@ impl Widget for TableReader {
         match self.reveal.get() {
             Reveal::Match => {
                 let found = self.current_match().filter(|found| found.row.is_some())?;
-                let top = laid.match_line(found);
+                let (row, line) = (laid.row(found.row), laid.match_line(found));
+                // The start of the row takes the center, unless the match
+                // then lies past the end of the view.
+                let above = laid.pinned() + laid.body_rows(content.h) / 2;
+                let shows = line < row.saturating_sub(above) + content.h;
+                let top = if shows { row } else { line };
                 Some(laid.beneath_pinned(top, top + 1))
             }
             Reveal::Cursor => {

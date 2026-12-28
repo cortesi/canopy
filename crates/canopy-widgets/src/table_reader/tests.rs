@@ -543,3 +543,19 @@ fn a_match_on_a_late_line_of_a_row_shows() {
         top - 2 + 1
     );
 }
+
+#[test]
+fn a_match_that_shows_with_the_start_of_its_row_keeps_the_row_in_place() {
+    let mut builder = TableData::builder("t", 1, ["Notes"]);
+    for row in 0..30 {
+        builder = builder.row(row.to_string(), [format!("head{row}\ntail{row}")]);
+    }
+    let mut h = harness(Arc::new(builder.build().unwrap()), 20, 12);
+    h.render().unwrap();
+    search(&mut h, "head15");
+    let head = scroll(&mut h);
+    assert!(head > 0);
+    search(&mut h, "tail15");
+    assert_eq!(scroll(&mut h), head);
+    assert!(h.tbuf().contains_text("tail15"), "{}", h.screen());
+}
