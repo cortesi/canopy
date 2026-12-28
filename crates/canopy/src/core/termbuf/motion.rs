@@ -532,6 +532,53 @@ mod tests {
         Ok(())
     }
 
+    /// An icon of two columns before a blank, over a ground that moves.
+    fn icon_over_a_moving_ground() -> Result<TermBuf> {
+        let mut buf = TermBuf::new(Size::new(3, 1), ' ', ground())?;
+        for (x, column) in [(0, '\u{305}'), (1, '\u{30d}')] {
+            buf.put_placeholder(Point { x, y: 0 }, '\u{305}', column, ground())?;
+        }
+        buf.set_icon_text(Point::ZERO, 2, "ab");
+        let rect = buf.rect();
+        let MotionStyle::Paint { fg, .. } = moving(rect) else {
+            unreachable!("the ground moves by a paint");
+        };
+        buf.set_motion(rect, |_| MotionStyle::Paint {
+            fg: Paint::Solid(Color::White),
+            bg: fg.clone(),
+            attrs: AttrSet::default(),
+            rect,
+            point: Point::ZERO,
+            coverage: None,
+        });
+        Ok(buf)
+    }
+
+    #[test]
+    fn a_cell_that_loses_its_icon_keeps_a_moving_ground() -> Result<()> {
+        let clocks = clocks_after(100);
+        let mut cut = icon_over_a_moving_ground()?;
+        cut.put(Point { x: 1, y: 0 }, 'x', ground())?;
+        assert_eq!(cut.motion.keys().copied().collect::<Vec<_>>(), [0, 2]);
+        cut.apply_motion(&clocks);
+        assert_eq!(cut.screen_text(), " x ");
+        assert_eq!(cut.cells[0].style.bg, Color::Blue);
+        assert_eq!(cut.cells[1].style, ground());
+
+        let mut blanked = icon_over_a_moving_ground()?;
+        blanked.blank(blanked.rect())?;
+        blanked.apply_motion(&clocks);
+        assert_eq!(blanked.screen_text(), "   ");
+        for cell in &blanked.cells {
+            assert_eq!(cell.style.bg, Color::Blue);
+        }
+
+        let mut filled = icon_over_a_moving_ground()?;
+        filled.fill(&ground(), filled.rect(), '.')?;
+        assert!(!filled.has_motion(), "a fill owns every cell");
+        Ok(())
+    }
+
     #[test]
     fn a_block_takes_the_candidate_with_the_most_contrast() {
         let dark = ResolvedStyle::new(Color::Grey, Color::Black, AttrSet::default());

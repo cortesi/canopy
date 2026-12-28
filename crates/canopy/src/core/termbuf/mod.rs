@@ -291,19 +291,17 @@ impl TermBuf {
     }
 
     /// Like a wide glyph, an inline icon cannot survive a partial overwrite.
-    /// Leave the original ground on the part outside the new writer.
+    /// Leave the original ground, and its motion, on the part outside the new
+    /// writer.
     fn clear_icon(&mut self, start: usize) {
         let Some((cols, _)) = self.icon_text.remove(&start) else {
             return;
         };
         let end = start.saturating_add(cols).min(self.cells.len());
         for index in start..end {
-            let cell = &mut self.cells[index];
-            if cell.ch == PLACEHOLDER_CHAR {
-                let bg = cell.style.bg;
-                cell.set(' ', ResolvedStyle::new(bg, bg, Default::default()));
+            if self.cells[index].ch == PLACEHOLDER_CHAR {
+                self.blank_backdrop(index..index + 1);
                 self.scene.invalidate(index..index + 1);
-                self.clear_motion(index);
             }
         }
     }
@@ -559,8 +557,9 @@ impl TermBuf {
             self.clear_for_write(start, *style);
             self.clear_for_write(end - 1, *style);
             self.cover(start..end);
-            self.clear_motion_range(start..end);
+            // An icon leaves the motion of its ground behind.
             self.clear_icon_text_range(start..end);
+            self.clear_motion_range(start..end);
             for cell in &mut self.cells[start..end] {
                 cell.set(ch, *style);
             }
