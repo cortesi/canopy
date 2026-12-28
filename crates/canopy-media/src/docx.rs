@@ -196,8 +196,9 @@ struct RenderCtx<'a> {
 struct Numbering {
     /// The levels of each definition.
     definitions: Vec<Levels>,
-    /// Each list, by its number.
-    lists: HashMap<i64, List>,
+    lists: Vec<List>,
+    /// The place of each list, by its number as [`list_id`] writes it.
+    ids: HashMap<String, usize>,
     /// The level of a definition whose items have a style, by the place of the
     /// definition and the style.
     links: HashMap<(usize, String), usize>,
@@ -210,17 +211,30 @@ struct Numbering {
 /// do.
 #[derive(Clone, Copy, Default)]
 struct StyleList {
-    num_id: Option<i64>,
+    list: Option<ListRef>,
     level: Option<usize>,
 }
 
+/// What a `w:numId` names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ListRef {
+    /// No list, by the number 0.
+    Off,
+    /// A list that the file does not define.
+    Missing,
+    /// The list at a place of [`Numbering::lists`].
+    At(usize),
+}
+
 impl Numbering {
-    /// Return the place of the definition of the list `num_id`, and the levels
-    /// of the list.
-    fn list(&self, num_id: i64) -> Option<(usize, &Levels)> {
-        let list = self.lists.get(&num_id)?;
-        let shared = &self.definitions[list.definition];
-        Some((list.definition, list.own.as_deref().unwrap_or(shared)))
+    /// Return the list that the `w:numPr` `node` names.
+    fn list_in(&self, node: Node<'_, '_>) -> Option<ListRef> {
+        let id = list_id(value(node, "numId")?);
+        Some(match self.ids.get(id) {
+            _ if id == "0" => ListRef::Off,
+            Some(&place) => ListRef::At(place),
+            None => ListRef::Missing,
+        })
     }
 }
 
@@ -269,7 +283,7 @@ struct Lists {
     /// Word, a list goes on counting after a paragraph, a heading or a table.
     counters: HashMap<usize, [Option<usize>; LIST_LEVEL_LIMIT + 1]>,
     /// The lists that took the start of their own, each at a level.
-    started: HashSet<(i64, usize)>,
+    started: HashSet<(usize, usize)>,
     /// The items that the next one may nest in, the outer one first.
     open: Vec<OpenItem>,
     /// Whether the text right before the next item has a line such as `1. a`,
@@ -286,14 +300,23 @@ struct OpenItem {
 }
 
 impl Lists {
-    /// Count an item of the list `num_id` at `level`, and return its number,
-    /// or none for a bullet.
-    fn count(&mut self, num_id: Option<i64>, level: usize, numbering: &Numbering) -> Option<usize> {
-        let num_id = num_id?;
-        let (definition, levels) = numbering.list(num_id)?;
+    /// Count an item of the list `named` at `level`, and return its number, or
+    /// none for a bullet.
+    fn count(
+        &mut self,
+        named: Option<ListRef>,
+        level: usize,
+        numbering: &Numbering,
+    ) -> Option<usize> {
+        let ListRef::At(place) = named? else {
+            return None;
+        };
+        let List { definition, own } = &numbering.lists[place];
+        let shared = &numbering.definitions[*definition];
+        let levels = own.as_deref().unwrap_or(shared);
         let format = levels[level];
-        let counters = self.counters.entry(definition).or_default();
-        let restarts = format.own_start && self.started.insert((num_id, level));
+        let counters = self.counters.entry(*definition).or_default();
+        let restarts = format.own_start && self.started.insert((place, level));
         let last = counters[level].filter(|_| !restarts);
         let number = last.map_or(usize::from(format.start), |last| last + 1);
         counters[level] = Some(number);
@@ -312,8 +335,8 @@ impl Lists {
         ppr: Option<Node<'_, '_>>,
         numbering: &Numbering,
     ) -> Option<usize> {
-        let (num_id, level) = list_of(ppr, numbering);
-        self.count(num_id, level, numbering)
+        let (list, level) = list_of(ppr, numbering);
+        self.count(list, level, numbering)
     }
 
     /// Count the paragraph `p`, which the preview does not draw, unless a
@@ -562,9 +585,9 @@ fn render_paragraph(
 
     // Only a paragraph with numbering of its own shows as an item.
     let own_list = ppr.and_then(|ppr| child(ppr, "numPr"));
-    let (num_id, level) = list_of(ppr, ctx.numbering);
+    let (list, level) = list_of(ppr, ctx.numbering);
     // The number 0 takes a paragraph out of the list that its style names.
-    let unlisted = own_list.is_some() && num_id == Some(0);
+    let unlisted = own_list.is_some() && list == Some(ListRef::Off);
 
     let inline = render_inline_children(p, ctx, false);
     let trimmed = inline.text.trim();
@@ -574,7 +597,7 @@ fn render_paragraph(
     }
     // A heading, a quote, or a paragraph that only its style puts in a list
     // counts too, although it shows as no item.
-    let number = lists.count(num_id, level, ctx.numbering);
+    let number = lists.count(list, level, ctx.numbering);
 
     // Check heading / quote styles first.
     if let Some(style_name) = style.as_deref() {
@@ -674,17 +697,16 @@ fn block_marker(line: &str) -> Option<usize> {
 }
 
 /// Return the list of a paragraph with the properties `ppr`, and its level in
-/// it: those that it names, or else those of its style. The number 0 is no
-/// list.
-fn list_of(ppr: Option<Node<'_, '_>>, numbering: &Numbering) -> (Option<i64>, usize) {
+/// it: those that it names, or else those of its style.
+fn list_of(ppr: Option<Node<'_, '_>>, numbering: &Numbering) -> (Option<ListRef>, usize) {
     let own = ppr.and_then(|ppr| child(ppr, "numPr"));
     let style = ppr.and_then(|ppr| value(ppr, "pStyle")).unwrap_or_default();
     let style = numbering.styles.get(style);
-    let num_id = own
-        .and_then(|own| number(own, "numId"))
-        .or_else(|| style?.num_id);
+    let list = own
+        .and_then(|own| numbering.list_in(own))
+        .or_else(|| style?.list);
     let level = own.and_then(item_level).or_else(|| style?.level);
-    (num_id, level.unwrap_or(0))
+    (list, level.unwrap_or(0))
 }
 
 /// Return the level that the `w:numPr` `node` names.
@@ -1212,7 +1234,7 @@ fn parse_numbering(xml: &str) -> Numbering {
         .filter(|n| n.is_element() && n.tag_name().name() == "num")
     {
         let abs_id = value(num, "abstractNumId");
-        let Some(num_id) = attr_number(num, "numId") else {
+        let Some(num_id) = attr(num, "numId") else {
             continue;
         };
         let Some(&definition) = abs_id.and_then(|id| definitions.get(id)) else {
@@ -1235,8 +1257,9 @@ fn parse_numbering(xml: &str) -> Numbering {
                 levels[ilvl].own_start = true;
             }
         }
-        let list = List { definition, own };
-        result.lists.insert(num_id, list);
+        let place = result.lists.len();
+        result.ids.insert(list_id(num_id).to_owned(), place);
+        result.lists.push(List { definition, own });
     }
     result
 }
@@ -1258,11 +1281,13 @@ fn parse_styles(xml: &str, numbering: &Numbering) -> HashMap<String, StyleList> 
     }) {
         let id = attr(style, "styleId").unwrap_or_default();
         let list = child(style, "pPr").and_then(|ppr| child(ppr, "numPr"));
-        let num_id = list.and_then(|list| number(list, "numId"));
+        let named = list.and_then(|list| numbering.list_in(list));
         // The definition of the list can say which level the style is for.
         let link = || {
-            let (definition, _) = numbering.list(num_id?)?;
-            let link = (definition, id.to_owned());
+            let ListRef::At(place) = named? else {
+                return None;
+            };
+            let link = (numbering.lists[place].definition, id.to_owned());
             numbering.links.get(&link).copied()
         };
         let level = list.and_then(item_level).or_else(link);
@@ -1270,7 +1295,7 @@ fn parse_styles(xml: &str, numbering: &Numbering) -> HashMap<String, StyleList> 
             default = Some(own.len());
         }
         places.insert(id, own.len());
-        own.push((StyleList { num_id, level }, value(style, "basedOn")));
+        own.push((StyleList { list: named, level }, value(style, "basedOn")));
     }
     // Many styles can share one long name, so look each up once.
     let bases: Vec<Option<usize>> = own
@@ -1284,7 +1309,7 @@ fn parse_styles(xml: &str, numbering: &Numbering) -> HashMap<String, StyleList> 
                 break;
             };
             let (named, _) = own[place];
-            list.num_id = list.num_id.or(named.num_id);
+            list.list = list.list.or(named.list);
             list.level = list.level.or(named.level);
             next = bases[place];
         }
@@ -1295,6 +1320,17 @@ fn parse_styles(xml: &str, numbering: &Numbering) -> HashMap<String, StyleList> 
         result.insert(id.to_owned(), resolve(Some(place)));
     }
     result
+}
+
+/// Return the number of a list, `id`, in one form for `1`, ` 1 `, `+1` and
+/// `01`. What is no number still names a list, as long as both sides agree.
+fn list_id(id: &str) -> &str {
+    let id = id.trim();
+    let id = id.strip_prefix('+').unwrap_or(id);
+    match id.trim_start_matches('0') {
+        "" if !id.is_empty() => "0",
+        digits => digits,
+    }
 }
 
 /// Return the level that `node` describes, if an item can name it.
@@ -1605,11 +1641,11 @@ mod tests {
         let numbering = parse_numbering(&format!(
             r#"<numbering><abstractNum abstractNumId="1">{levels}</abstractNum>{lists}</numbering>"#
         ));
-        let last = numbering.list(99);
-        assert!(last.is_some_and(|(_, levels)| levels.iter().all(|level| level.ordered)));
+        assert_eq!(numbering.ids.len(), 100);
         // The lists share the levels, as a file can hold a hundred thousand.
         assert_eq!(numbering.definitions.len(), 1);
-        assert!(numbering.lists.values().all(|list| list.own.is_none()));
+        assert!(numbering.definitions[0].iter().all(|level| level.ordered));
+        assert!(numbering.lists.iter().all(|list| list.own.is_none()));
     }
 
     #[test]
@@ -2289,6 +2325,30 @@ mod tests {
         assert_eq!(lists(2)?, "1. a\n   1. x\n2. b\n   1. y");
         assert_eq!(lists(3)?, "1. a\n\n   5. x\n2. b\n\n   5. y");
         assert_eq!(lists(4)?, "1. a\n   - x\n2. b\n   - y");
+        Ok(())
+    }
+
+    #[test]
+    fn a_list_can_have_a_number_that_is_none() -> anyhow::Result<()> {
+        let list =
+            |id: &str| numbered(1, "").replace(r#"w:numId="1""#, &format!(r#"w:numId="{id}""#));
+        let two = |id: &str| {
+            item(1, 0, "a")
+                .replace(r#"numId w:val="1""#, &format!(r#"numId w:val="{id}""#))
+                .repeat(2)
+        };
+        for (defined, named) in [
+            ("abc", "abc"),
+            ("99999999999999999999", "99999999999999999999"),
+            ("1", " +01 "),
+        ] {
+            assert_eq!(
+                preview_with(&two(named), &list(defined), "")?,
+                "1. a\n2. a",
+                "{named}"
+            );
+        }
+        assert_eq!(preview_with(&two("x"), &list("abc"), "")?, "- a\n- a");
         Ok(())
     }
 
