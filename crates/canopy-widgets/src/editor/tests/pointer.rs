@@ -346,3 +346,29 @@ fn the_pointer_changes_nothing_while_a_prompt_asks() {
         });
     }
 }
+
+#[test]
+fn a_range_of_insert_mode_ends_with_it() {
+    use mouse::Action::{Down, Drag, Up};
+
+    // Regression: Esc, or an undo of typing over the range, left the range
+    // selected in normal mode, and the next typed character replaced it.
+    for (keys, undoes) in [("", false), ("X", true)] {
+        let config = EditorConfig::new().with_mode(EditMode::Vi);
+        let mut harness = build_harness("one two", config, 20, 2);
+        harness.key('i').unwrap();
+        send(&mut harness, &[(Down, 0, 0), (Drag, 3, 0), (Up, 3, 0)]);
+        harness.keys(keys.chars()).unwrap();
+        harness.key(key::KeyCode::Esc).unwrap();
+        if undoes {
+            harness.key('u').unwrap();
+        }
+        assert_eq!(
+            editor_selection(&mut harness),
+            Selection::caret(TextPosition::new(0, 3)),
+            "{keys:?}"
+        );
+        harness.keys(['i', 'Y']).unwrap();
+        assert_eq!(editor_text(&mut harness), "oneY two", "{keys:?}");
+    }
+}

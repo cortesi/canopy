@@ -1055,9 +1055,10 @@ impl Editor {
     }
 
     /// Move the vi mode to `to`: the one writer of the mode. Leaving insert
-    /// mode commits the undo group of the session and records the session
-    /// for `.`. Entering it opens an undo group, which the edits of the
-    /// entry join. Every transition ends a pointer drag.
+    /// mode commits the undo group of the session, records the session for
+    /// `.`, and collapses a range that the pointer selected in it. Entering it
+    /// opens an undo group, which the edits of the entry join. Every transition
+    /// ends a pointer drag.
     pub(super) fn transition(&mut self, to: Target) {
         self.mouse.end_drag();
         let state = match to {
@@ -1069,6 +1070,7 @@ impl Editor {
         if let State::Insert(ended) = mem::replace(&mut self.vi.state, state) {
             self.buffer.commit_transaction();
             self.vi.record(ended.record());
+            self.buffer.set_cursor(self.buffer.cursor());
         }
         if let Target::Insert(_) = to {
             self.buffer.begin_transaction();

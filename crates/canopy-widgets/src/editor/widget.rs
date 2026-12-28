@@ -671,11 +671,15 @@ impl Editor {
 
     /// Follow an undo or a redo that moved the history: an open prompt
     /// closes, a waiting prefix ends, and an insert session repeats only the
-    /// typing after it.
+    /// typing after it. A range that insert mode typed over comes back as a
+    /// caret in normal mode, which selects nothing.
     fn history_moved(&mut self) {
         self.close_prompt();
         self.end_prefix();
         self.vi.restart_segment();
+        if self.vi_mode() == Some(ViMode::Normal) {
+            self.buffer.set_cursor(self.buffer.cursor());
+        }
     }
 
     /// Close an open prompt, whose state was built from the text. The
