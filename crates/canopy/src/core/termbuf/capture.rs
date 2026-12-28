@@ -417,26 +417,21 @@ impl TermBuf {
                     continue;
                 }
                 let style = CaptureStyle::of(cell.style);
-                let index = styles.iter().position(|known| *known == style);
-                let index = index.unwrap_or_else(|| {
+                if let Some(run) = runs.last_mut().filter(|run| styles[run.style] == style) {
+                    cell.push_text(&mut run.text);
+                    run.cells += 1;
+                    continue;
+                }
+                let known = styles.iter().position(|known| *known == style);
+                let style = known.unwrap_or_else(|| {
                     styles.push(style);
                     styles.len() - 1
                 });
-                match runs.last_mut() {
-                    Some(run) if run.style == index => {
-                        cell.push_text(&mut run.text);
-                        run.cells += 1;
-                    }
-                    _ => {
-                        let mut text = String::new();
-                        cell.push_text(&mut text);
-                        runs.push(CaptureRun {
-                            text,
-                            style: index,
-                            cells: 1,
-                        });
-                    }
-                }
+                runs.push(CaptureRun {
+                    text: cell.rendered_text(),
+                    style,
+                    cells: 1,
+                });
             }
             rows.push(runs);
         }
