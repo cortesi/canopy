@@ -370,10 +370,11 @@ impl Lists {
         self.open.last().map_or(0, |open| open.column)
     }
 
-    /// Indent the lines of `text` after the first to the text of the last item,
-    /// so that they stay in it after a blank line.
-    fn indent(&self, text: &str) -> String {
+    /// Return the lines of `text`, a paragraph in the last item, so that they
+    /// show as they are and stay in it.
+    fn lines(&self, text: &str) -> String {
         let mut out = String::new();
+        let mut blank = false;
         for (index, line) in text.lines().enumerate() {
             // Many short lines would otherwise multiply the indent.
             if out.len() > WALK_OUTPUT_LIMIT {
@@ -381,11 +382,26 @@ impl Lists {
             }
             if index > 0 {
                 out.push('\n');
-                if !line.trim().is_empty() {
-                    out.push_str(&" ".repeat(self.column()));
-                }
             }
-            out.push_str(line);
+            // After a blank line, the blanks of a tab would make a code block.
+            let line = line.trim_start_matches([' ', '\t']);
+            if line.is_empty() {
+                blank = true;
+                continue;
+            }
+            // Only there does a line need an indent to stay in the item.
+            if blank {
+                out.push_str(&" ".repeat(self.column()));
+                blank = false;
+            }
+            match block_marker(line) {
+                Some(marker) => {
+                    out.push_str(&line[..marker]);
+                    out.push('\\');
+                    out.push_str(&line[marker..]);
+                }
+                None => out.push_str(line),
+            }
         }
         out
     }
@@ -534,14 +550,14 @@ fn render_paragraph(
 
     if own_list.is_some() && !unlisted {
         return Some(RenderedParagraph {
-            text: lists.next_item(level, number) + &lists.indent(trimmed),
+            text: lists.next_item(level, number) + &lists.lines(trimmed),
             is_list: true,
         });
     }
 
     if !unlisted && style.as_deref().is_some_and(|s| s.contains("listbullet")) {
         return Some(RenderedParagraph {
-            text: lists.next_item(0, None) + &lists.indent(trimmed),
+            text: lists.next_item(0, None) + &lists.lines(trimmed),
             is_list: true,
         });
     }
@@ -550,7 +566,7 @@ fn render_paragraph(
     // it, and so leaves the numbers and the nesting of the later items alone.
     if unlisted && lists.column() > 0 {
         return Some(RenderedParagraph {
-            text: " ".repeat(lists.column()) + &lists.indent(trimmed),
+            text: " ".repeat(lists.column()) + &lists.lines(trimmed),
             is_list: false,
         });
     }
@@ -560,6 +576,46 @@ fn render_paragraph(
         text: trimmed.to_owned(),
         is_list: false,
     })
+}
+
+/// Return the place in `line`, a line of text in a list item, of a character
+/// that makes Markdown start a block there and not go on with the text. After a
+/// backslash the character is text.
+fn block_marker(line: &str) -> Option<usize> {
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    let rest = &line[digits..];
+    let first = rest.chars().next()?;
+    // Whether the text after the first `len` characters is no part of a word.
+    let ends = |len: usize| rest[len..].chars().next().is_none_or(char::is_whitespace);
+    let only = |marks: &str| {
+        rest.chars()
+            .all(|c| marks.contains(c) || c == ' ' || c == '\t')
+    };
+    let marks = match first {
+        // An item of an ordered list.
+        '.' | ')' if digits > 0 => ends(1),
+        _ if digits > 0 => false,
+        // An item, a rule, or the line under the head of a table.
+        '-' => ends(1) || only("-:|"),
+        ':' | '|' => only("-:|"),
+        '+' => ends(1),
+        '*' => ends(1) || only("*"),
+        '_' => only("_"),
+        // The line under a heading.
+        '=' => only("="),
+        '#' => ends(rest.bytes().take_while(|&c| c == b'#').count()),
+        '>' => true,
+        '`' => rest.starts_with("```"),
+        '~' => rest.starts_with("~~~"),
+        // A block of HTML.
+        '<' => rest[1..].starts_with(|c: char| c.is_ascii_alphabetic() || "/!?".contains(c)),
+        // The target of a link, or a footnote.
+        '[' => rest
+            .split_once(']')
+            .is_some_and(|(_, target)| target.starts_with(':')),
+        _ => false,
+    };
+    marks.then_some(digits)
 }
 
 /// Return the list of a paragraph with the properties `ppr`, and its level in
@@ -762,7 +818,17 @@ fn render_run(run: Node<'_, '_>) -> String {
 
     let mut styled = body.to_owned();
     if code && !styled.contains('`') {
-        styled = format!("`{styled}`");
+        // A line that starts a block would cut the code, so give each its own.
+        let starts_block = |line: &str| block_marker(line.trim_start()).is_some();
+        styled = if body.lines().skip(1).any(starts_block) {
+            let lines = body.lines().map(|line| match line.trim() {
+                "" => String::new(),
+                _ => format!("`{line}`"),
+            });
+            lines.collect::<Vec<_>>().join("\n")
+        } else {
+            format!("`{styled}`")
+        };
     } else {
         if strike {
             styled = format!("~~{styled}~~");
@@ -1920,6 +1986,92 @@ mod tests {
         let table = format!("<w:tbl><w:sdt><w:sdtContent>{row}</w:sdtContent></w:sdt></w:tbl>");
         let body = [item(1, 0, "a"), table, item(1, 1, "b")];
         assert_eq!(preview(&body.concat())?, "- a\n\n  - b");
+        Ok(())
+    }
+
+    #[test]
+    fn a_line_of_an_item_starts_no_block() -> anyhow::Result<()> {
+        let two = |first: &str, breaks: &str, second: &str| {
+            item(2, 0, &format!("{first}</w:t>{breaks}<w:t>{second}"))
+        };
+        for (line, shown) in [
+            ("-----", r"\-----"),
+            ("- b", r"\- b"),
+            ("-", r"\-"),
+            ("+ b", r"\+ b"),
+            ("* b", r"\* b"),
+            ("* * *", r"\* * *"),
+            ("***", r"\***"),
+            ("___", r"\___"),
+            ("1. b", r"1\. b"),
+            ("12) b", r"12\) b"),
+            ("## b", r"\## b"),
+            ("&gt; b", r"\> b"),
+            ("```", r"\```"),
+            ("~~~", r"\~~~"),
+            ("| --- |", r"\| --- |"),
+            (":-- | --:", r"\:-- | --:"),
+            ("&lt;div>", r"\<div>"),
+            ("&lt;!-- b", r"\<!-- b"),
+            ("=====", r"\====="),
+            ("[b]: c", r"\[b]: c"),
+            ("[^b]: c", r"\[^b]: c"),
+            // These start no block.
+            ("-b", "-b"),
+            ("*b*", "*b*"),
+            ("1.5", "1.5"),
+            ("#b", "#b"),
+            ("[b] c", "[b] c"),
+            ("&lt; b", "< b"),
+            ("| b", "| b"),
+        ] {
+            assert_eq!(
+                preview(&two("a", "<w:br/>", line))?,
+                format!("1. a\n{shown}")
+            );
+            assert_eq!(
+                preview(&two("a", "<w:br/><w:br/>", line))?,
+                format!("1. a\n\n   {shown}")
+            );
+            assert_eq!(
+                preview(&two(line, "<w:br/>", "a"))?,
+                format!("1. {shown}\na")
+            );
+        }
+        // A tab after a blank line makes no code, and ends the item nowhere.
+        assert_eq!(
+            preview(&(two("a", "<w:br/><w:br/><w:tab/>", "b") + &item(2, 1, "c")))?,
+            "1. a\n\n   b\n   1. c"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_line_of_code_in_an_item_starts_no_block() -> anyhow::Result<()> {
+        let code = |second: &str| {
+            format!(
+                r#"<w:p><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr><w:r>
+                <w:rPr><w:rFonts w:ascii="Courier New"/></w:rPr>
+                <w:t>a:</w:t><w:br/><w:t xml:space="preserve">{second}</w:t></w:r></w:p>"#
+            )
+        };
+        assert_eq!(preview(&code("b"))?, "1. `a:\nb`");
+        assert_eq!(preview(&code("  - b"))?, "1. `a:`\n`  - b`");
+        Ok(())
+    }
+
+    #[test]
+    fn the_lines_of_a_deep_item_take_no_indent() -> anyhow::Result<()> {
+        let line = "x".repeat(17);
+        let text = vec![line.as_str(); 50].join("</w:t><w:br/><w:t>");
+        let items = [
+            item(2, 0, "a"),
+            item(2, 1, "b"),
+            item(2, 2, &text).repeat(520),
+        ];
+        let text = preview(&items.concat())?;
+        assert_eq!(text.matches(&line).count(), 520 * 50);
+        assert!(!text.contains(TRUNCATION_NOTICE.trim()));
         Ok(())
     }
 
