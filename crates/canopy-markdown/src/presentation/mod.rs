@@ -1924,7 +1924,8 @@ fn prepare_block(
                 lead = 1;
             }
             if let BlockKind::Footnote { label } = &block.kind {
-                prefix.push(format!("[{label}] "), "markdown/structure");
+                let label = legible(&format!("[{label}] "), geometry.glyphs);
+                prefix.push(label, "markdown/structure");
             }
             // The Markdown markers name the level; wrapped lines hang under
             // the text.
@@ -2643,12 +2644,12 @@ fn alert_icon(tone: AlertTone) -> &'static str {
 
 /// Return the label that an alert's first block shows, and its style, which
 /// takes the colour of the alert's tone.
-fn block_label(block: &Block) -> Option<(&str, &'static str)> {
+fn block_label(block: &Block, glyphs: GlyphPreset) -> Option<(String, &'static str)> {
     let style = block
         .alerts
         .last()
         .map_or("markdown/structure", |alert| alert_style(alert.tone));
-    Some((block.quote_kind.as_deref()?, style))
+    Some((legible(block.quote_kind.as_deref()?, glyphs), style))
 }
 
 /// Return the label of `block` in rows of its own, wrapped inside the rails
@@ -2659,14 +2660,14 @@ fn label_rows(
     (inset, body): (u32, u32),
     geometry: GeometryKey,
 ) -> Vec<PreparedRow> {
-    let Some((label, style)) = block_label(block) else {
+    let glyphs = geometry.glyphs;
+    let Some((label, style)) = block_label(block, glyphs) else {
         return Vec::new();
     };
     let icon = block.alerts.last().map(|alert| alert_icon(alert.tone));
-    let glyphs = geometry.glyphs;
     let nesting = block_nesting(block, glyphs);
     let indent = nesting.width().min(body);
-    text::wrap(label, geometry.prose().saturating_sub(indent))
+    text::wrap(&label, geometry.prose().saturating_sub(indent))
         .into_iter()
         .enumerate()
         .map(|(index, line)| {
@@ -2706,7 +2707,7 @@ fn block_nesting(block: &Block, glyphs: GlyphPreset) -> Prefix {
 /// marker.
 fn block_prefix(block: &Block, labelled: bool, glyphs: GlyphPreset) -> Prefix {
     let mut prefix = block_nesting(block, glyphs);
-    if let Some((label, style)) = block_label(block).filter(|_| labelled) {
+    if let Some((label, style)) = block_label(block, glyphs).filter(|_| labelled) {
         prefix.push(label, style);
         prefix.push(" ", "markdown/structure");
     }
@@ -2743,6 +2744,19 @@ fn safe(grapheme: &str, glyphs: GlyphPreset, column: u32) -> String {
         return glyphs.pick("◌", "?").to_owned() + grapheme;
     }
     grapheme.to_owned()
+}
+
+/// Return `value` as [`decoration`] draws it, so its width is that of the
+/// cells it takes.
+fn legible(value: &str, glyphs: GlyphPreset) -> String {
+    let mut column = 0;
+    text::graphemes(value)
+        .map(|g| {
+            let safe = safe(g, glyphs, column);
+            column += text::width(&safe);
+            safe
+        })
+        .collect()
 }
 
 /// Append a run, merging adjacent compatible ranges when exact.

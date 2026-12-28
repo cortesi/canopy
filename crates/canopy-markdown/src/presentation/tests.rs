@@ -1107,6 +1107,35 @@ fn a_selection_and_a_match_show_over_the_icon_of_a_task() {
     }
 }
 
+/// Return those of `lines` that `p` does not show, with its screen.
+fn unseen<'a>(p: PresentationSnapshot, lines: &[&'a str]) -> Option<(Vec<&'a str>, String)> {
+    let screen = mounted(p, PaintOverlays::default(), 30, 4).screen();
+    let unseen: Vec<_> = lines
+        .iter()
+        .copied()
+        .filter(|line| !screen.contains(line))
+        .collect();
+    (!unseen.is_empty()).then_some((unseen, screen))
+}
+
+#[test]
+fn a_label_takes_the_cells_it_draws() {
+    let long = "a".repeat(20);
+    let card = format!("> [!note] {long}\tbbbb\n> ```\n> code\n> ```\n");
+    let unseen: Vec<_> = [
+        // The text starts after the whole label.
+        ("> [!note] a\tb\n> text\n", &["│ a   b text"][..]),
+        ("> [!note] a\u{2067}b\n> text\n", &["│ a�b text"]),
+        ("[^a\u{2067}b]: text\n", &["[a�b] text"]),
+        // A tab that leaves no room for the word after it wraps the word.
+        (&card, &[&long, "│ bbbb", "│ code"]),
+    ]
+    .into_iter()
+    .filter_map(|(text, lines)| unseen(prepared(text, 30), lines))
+    .collect();
+    assert!(unseen.is_empty(), "{unseen:#?}");
+}
+
 #[test]
 fn a_long_alert_label_leaves_the_line_to_the_text() {
     let p = prepared(
