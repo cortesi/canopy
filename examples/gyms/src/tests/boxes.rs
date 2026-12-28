@@ -7,7 +7,7 @@ use canopy::{
     error::Result,
     geom::{Point, PointI32, RectI32, Size},
     input::{key, key::Key, mouse},
-    layout::FrameMode,
+    layout::{FrameMode, ScrollAxis},
     render::{EdgeRole, GraphicsCapabilities},
     runtime::{FrameCell, FrameCellTrace, FrameContent},
     testing::harness::Harness,
@@ -147,6 +147,64 @@ fn box_dialog_hit_targets_and_corners_follow_each_drag_and_mode_change() -> Resu
         assert_eq!(h.canopy.with_root_view(|c| c.focused_node()), focus);
         assert_ne!(inspect(&mut h, 20, 9)?.hit, Some(body));
         assert_eq!(panes, h.find_nodes("**/columns/specimen")?);
+    }
+    Ok(())
+}
+
+#[test]
+fn box_scroll_steps_cross_the_divider_and_reset() -> Result<()> {
+    for (size, dx) in [(Size::new(80, 24), 0), (Size::new(110, 36), 10)] {
+        let mut h = Harness::from_canopy(Demo::Box.build(false)?, size)?;
+        h.canopy.set_frame_mode(FrameMode::Precise);
+        let track = |h: &Harness| -> Result<mouse::ScrollTrack> {
+            Ok(h.canopy
+                .scroll_tracks()?
+                .into_iter()
+                .find(|t| t.axis == ScrollAxis::Horizontal)
+                .expect("scrolling dialog"))
+        };
+        for key in ["h", "c"] {
+            h.key(Key::parse_spec(key)?)?;
+        }
+        for _ in 0..dx {
+            h.key(Key::parse_spec("d")?)?;
+        }
+        let middle = h.find_nodes("**/columns/specimen")?[1];
+        let seam = (geometry(&h, middle).left() - 1) as u32;
+        assert_eq!(seam, 27 + dx);
+        assert!(inspect(&mut h, seam, 5)?.stem.is_some());
+        for (start, end) in [(0, 9), (4, 13), (8, 17), (13, 17)] {
+            if start > 0 {
+                h.key(Key::parse_spec(".")?)?;
+            }
+            let t = track(&h)?;
+            assert_eq!(t.thumb_steps(), start..start + 162);
+            let rule = inspect(&mut h, seam, 17)?.rule.unwrap();
+            assert_eq!(rule.width, 128);
+            assert_eq!(
+                rule.span.map(|s| s.cuts(17)),
+                (end < 17).then_some([0, end])
+            );
+        }
+        h.key(Key::parse_spec(",")?)?;
+        assert_eq!(track(&h)?.thumb_steps().start, 8);
+        h.key(Key::parse_spec("h")?)?;
+        assert!(track(&h)?.thumb_only);
+        for t in h.canopy.scroll_tracks()?.iter().filter(|t| t.thumb_only) {
+            let (x, y) = match t.axis {
+                ScrollAxis::Horizontal => (t.thumb_start, t.edge - 1),
+                ScrollAxis::Vertical => (t.edge - 1, t.thumb_start + t.thumb_len - 1),
+            };
+            let bare = inspect(&mut h, x, y)?;
+            assert_eq!(bare.content, FrameContent::Blank);
+            let rule = bare.rule.unwrap();
+            assert_eq!(rule.span.unwrap().width, 0);
+            assert_eq!([rule.ne, rule.sw, rule.se], [rule.nw; 3]);
+        }
+        for key in ["0", "h"] {
+            h.key(Key::parse_spec(key)?)?;
+        }
+        assert_eq!(track(&h)?.thumb_steps().start, 0);
     }
     Ok(())
 }

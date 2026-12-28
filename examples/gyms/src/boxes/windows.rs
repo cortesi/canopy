@@ -4,9 +4,9 @@
 use canopy::{
     Context, EventOutcome, NodeId, TypedId, ViewContext, Widget,
     error::Result,
-    geom::{Line, PointI32, Rect},
+    geom::{Line, Point, PointI32, Rect, Size},
     input::{Event, mouse},
-    layout::{Direction, Edges, Layout, LayoutOverride},
+    layout::{CanvasContext, Direction, Edges, Layout, LayoutOverride, ScrollOp},
     render::Render,
     text::Truncate,
 };
@@ -41,6 +41,8 @@ pub(super) struct Window {
     host: TypedId<Holder>,
     /// The normal frame inside the dialog.
     pub(super) frame: TypedId<Frame>,
+    /// The same scrolling body handles keyboard and scrollbar input.
+    body: TypedId<Body>,
     /// Requested physical cells before fitting.
     pub(super) requested: Rect,
 }
@@ -59,12 +61,13 @@ impl Window {
     pub(super) fn mount(c: &mut dyn Context, index: usize) -> Result<Self> {
         let owner = c.node_id();
         let host = c.add_modal(Holder)?;
-        let (dialog, _) = Dialog::new().with_margin(Edges::all(0)).add(
+        let (dialog, body) = Dialog::new().with_margin(Edges::all(0)).add(
             c,
             host,
             Body {
                 owner,
                 index,
+                track: Track::Off,
                 drag: None,
             },
         )?;
@@ -73,13 +76,22 @@ impl Window {
         Ok(Self {
             host,
             frame,
+            body,
             requested: Self::initial(index),
         })
     }
 
+    /// Move the canvas by one column to reveal fractional thumb motion.
+    pub(super) fn scroll(&self, c: &mut dyn Context, dx: i32) -> Result<()> {
+        c.scroll_node(self.body, ScrollOp::By(dx, 0))?;
+        Ok(())
+    }
+
     /// Return to the reference position.
-    pub(super) fn reset(&mut self, index: usize) {
+    pub(super) fn reset(&mut self, c: &mut dyn Context, index: usize) -> Result<()> {
         self.requested = Self::initial(index);
+        c.scroll_node(self.body, ScrollOp::To(Point::ZERO))?;
+        Ok(())
     }
 
     /// Leave the toolbar available even when the user asks for a taller dialog.
@@ -127,7 +139,19 @@ impl Window {
         if spec.pattern == Pattern::Double {
             spec.fallback = BoxGlyphs::DOUBLE;
         }
-        let (title, style) = if index == 0 {
+        let track = if index == 0 { s.track } else { Track::Off };
+        spec.horizontal = track;
+        if track == Track::Thumb {
+            spec.sides.bottom = None;
+            spec.sides.right = None;
+            spec.vertical = Track::Thumb;
+        }
+        c.update(self.body, |body: &mut Body| body.track = track)?;
+        let (title, style) = if track == Track::Thumb {
+            ("Bare scrollbars", "box/help")
+        } else if track != Track::Off {
+            ("Horizontal scroll", "box/help")
+        } else if index == 0 {
             ("Help", "box/help")
         } else {
             ("Details", "box/detail")
@@ -150,6 +174,8 @@ impl Window {
 /// The dialog body owns its drag. Coordinates remain global as the window
 /// moves.
 struct Body {
+    /// A wide canvas for testing native and glyph scrollbars.
+    track: Track,
     /// The owning gym is outside this overlay's ancestry.
     owner: NodeId,
     /// Index in the dialog pair.
@@ -163,8 +189,61 @@ impl Widget for Body {
         Layout::fill()
     }
 
+    fn canvas(&self, view: Size, _: &CanvasContext) -> Size {
+        let wide = view.w.saturating_mul(4);
+        match self.track {
+            Track::Off => view,
+            Track::RuleAndThumb => Size::new(wide, view.h),
+            Track::Thumb => Size::new(wide, view.h.saturating_mul(4)),
+        }
+    }
+
     fn render(&mut self, r: &mut Render, c: &dyn ViewContext) -> Result<()> {
         let view = c.view().view_rect_local();
+        if self.track != Track::Off {
+            let offset = c.view().scroll.x;
+            let position = if self.track == Track::Thumb {
+                format!(" Column {} · row {}", offset + 1, c.view().scroll.y + 1)
+            } else {
+                format!(" Rule and thumb · column {}", offset + 1)
+            };
+            let labels = [
+                position,
+                " , .    Scroll one column".into(),
+                " h      Cycle track".into(),
+                " r      Cycle corner radius".into(),
+                " s      Pattern at zero radius".into(),
+                " i      Inspect a cell".into(),
+            ];
+            for (y, text) in labels
+                .iter()
+                .take(view.h.saturating_sub(2) as usize)
+                .enumerate()
+            {
+                r.text(
+                    "box/help",
+                    Line::new(view.tl.x, view.tl.y + y as u32, view.w),
+                    text,
+                )?;
+            }
+            // A ruler and a row of full-height letters expose even a one-pixel
+            // contact.
+            for (i, sample) in ["0123456789", "Hgwm WpqM "]
+                .iter()
+                .rev()
+                .enumerate()
+                .take(view.h as usize)
+            {
+                let start = offset as usize % sample.len();
+                let ruler = sample.repeat(view.w.div_ceil(10) as usize + 1);
+                r.text(
+                    "box/help",
+                    Line::new(view.tl.x, view.bottom() - 1 - i as u32, view.w),
+                    &ruler[start..],
+                )?;
+            }
+            return Ok(());
+        }
         let dims = format!(" Body {} × {}", view.w, view.h);
         let (style, rows) = if self.index == 0 {
             (

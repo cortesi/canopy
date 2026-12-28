@@ -249,6 +249,14 @@ to switch modes. A live session returns to the latest probe on Auto
 and still respects `--glyph-frames`. Headless mode can simulate all three
 layouts. Changing mode cancels an active drag.
 
+Press `h` to open a scrolling dialog, then `,` or `.` to move one column
+at a time. The canvas is four times as wide as the viewport, so the thumb
+moves about a quarter cell per step. Press `h` again for bare scrollbars
+on both axes and once more to turn scrolling off. Use `g` for clearance. For patterned
+rails, cycle `r` to zero and press `s`. Press `0` to reset the scene.
+The [box gallery](gallery/index.html#box-scroll@80x24) shows both ends
+over text, a crossing at a divider, minimum clearance and each rail style.
+
 To reproduce a Help crossing from a script, start the box gym and run
 the same named actions as the offscreen fixture.
 

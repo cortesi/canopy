@@ -56,6 +56,9 @@ canopy.keymap({
     { key = "2", description = "Toggle second dialog", action = command.box_gym.action("nested") },
     { key = "m", description = "Cycle frame mode", action = command.box_gym.action("mode") },
     { key = "t", description = "Advance thumb", action = command.box_gym.action("scroll") },
+    { key = "h", description = "Cycle horizontal track", action = command.box_gym.adjust("track") },
+    { key = ",", description = "Scroll the dialog left", action = command.box_gym.action("back") },
+    { key = ".", description = "Scroll the dialog right", action = command.box_gym.action("forward") },
     { key = "s", description = "Cycle dialog pattern", action = command.box_gym.adjust("pattern") },
     { key = "c", description = "Inline or separate title", action = command.box_gym.adjust("caption") },
     { key = "k", description = "Cycle title colors", action = command.box_gym.adjust("tab") },
@@ -110,6 +113,8 @@ struct Settings {
     lines: bool,
     /// Index in PATTERNS for the dialogs.
     pattern: usize,
+    /// Horizontal scrolling in the first dialog.
+    track: Track,
     /// Reserve a dedicated row inside the outline instead of an inline tab.
     separate: bool,
     /// Index in TABS for both dialogs.
@@ -252,6 +257,13 @@ impl BoxGym {
             "lines" => next.lines = !next.lines,
             "fill" => next.unfilled = !next.unfilled,
             "pattern" => next.pattern = (next.pattern + 1) % PATTERNS.len(),
+            "track" => {
+                next.track = match next.track {
+                    Track::Off => Track::RuleAndThumb,
+                    Track::RuleAndThumb => Track::Thumb,
+                    Track::Thumb => Track::Off,
+                }
+            }
             "caption" => next.separate = !next.separate,
             "tab" => next.tab = (next.tab + 1) % TABS.len(),
             "reset" => return self.reset(c, Settings::default()),
@@ -262,7 +274,7 @@ impl BoxGym {
                 "Patterns need square corners. Set radius to zero or choose Solid.".into(),
             ));
         }
-        if matches!(setting.as_str(), "caption" | "tab" | "pattern") {
+        if matches!(setting.as_str(), "caption" | "tab" | "pattern" | "track") {
             next.lab = true;
             self.depth = self.depth.max(1);
         }
@@ -333,6 +345,11 @@ impl BoxGym {
                 return self.mode(c, next.into());
             }
             "idle" => return Ok(()),
+            "back" | "forward" if self.settings.track != Track::Off && self.depth > 0 => {
+                let dx = if action == "back" { -1 } else { 1 };
+                return self.parts()?.windows[0].scroll(c, dx);
+            }
+            "back" | "forward" => return Ok(()),
             "inspect" => {
                 if self.inspecting {
                     self.hide_lens(c)?;
@@ -364,7 +381,7 @@ impl BoxGym {
                     if view.scroll.y >= last {
                         0
                     } else {
-                        (view.scroll.y + 4).min(last)
+                        (view.scroll.y + 1).min(last)
                     },
                 );
             }
@@ -437,7 +454,7 @@ impl BoxGym {
         self.hide_lens(c)?;
         if let Some(p) = &mut self.parts {
             for (i, w) in p.windows.iter_mut().enumerate() {
-                w.reset(i);
+                w.reset(c, i)?;
             }
         }
         self.apply(c)?;
@@ -473,7 +490,10 @@ impl BoxGym {
         c.update(p.title, |t: &mut Text| t.set_text(title))?;
         for &id in &p.panes {
             c.with_widget_mut(id, |pane: &mut Specimen, c| {
-                if !pane.settings.lab && s.lab {
+                if s.lab
+                    && s.track == Track::Off
+                    && (!pane.settings.lab || pane.settings.track != Track::Off)
+                {
                     c.request_poll()?;
                 }
                 pane.settings = s;

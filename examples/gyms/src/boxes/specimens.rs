@@ -12,7 +12,7 @@ use canopy::{
     render::{GraphicId, GraphicPlacement, Render},
     text::Span,
 };
-use canopy_widgets::Frame;
+use canopy_widgets::{Frame, Track};
 
 use super::{BoxGym, GAPS, PATTERNS, RADII, Settings, TABS, WIDTHS, Window};
 
@@ -91,6 +91,7 @@ impl Specimen {
         };
         let title = match i {
             0 => "Text",
+            1 if self.settings.track != Track::Off => "Text · thumb",
             1 => "Video · thumb",
             _ => "Still image",
         };
@@ -120,7 +121,23 @@ impl Specimen {
             view.w.min(256),
             (view.h - 2).min(256),
         );
-        if let Some(graphic) = &self.graphic {
+        if self.settings.track != Track::Off && i < 2 {
+            let samples = [
+                "Winding paths through the valley",
+                "Quick jumps over a narrow stream",
+                "Higher ground beyond the ridge",
+                "Long shadows across the meadow",
+            ];
+            for y in 0..dest.h {
+                let n = dest.tl.y + y;
+                let row = format!("{n:02}  {}", samples[n as usize % samples.len()]);
+                r.spans_over(
+                    Line::new(dest.tl.x, dest.tl.y + y, dest.w),
+                    bg,
+                    [Span::new(style, &row)],
+                )?;
+            }
+        } else if let Some(graphic) = &self.graphic {
             if c.graphics().kitty_placeholders && c.frame_session().color {
                 let mut image = graphic.clone();
                 image.cols = dest.w;
@@ -175,6 +192,7 @@ impl Widget for Specimen {
     fn poll(&mut self, c: &mut dyn Context) -> Result<Option<Duration>> {
         if self.settings.lab
             && self.pane == Some(1)
+            && self.settings.track == Track::Off
             && c.motion_active()
             && !c.frame_session().headless
         {
@@ -291,7 +309,7 @@ impl Widget for Toolbar {
                 "box/label",
                 Line::new(0, 0, view.w),
                 &format!(
-                    " ← → focus    l lines    0 reset    b frame lab    1 Help    m {:?}",
+                    " ← → focus   l lines   0 reset   b lab   1 Help   h scroll   m {:?}",
                     session.mode
                 ),
             );

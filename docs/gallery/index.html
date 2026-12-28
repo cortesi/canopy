@@ -346,7 +346,7 @@
 <script>
 const GALLERY = {
   "title": "Canopy widgets",
-  "generated": 1798409622,
+  "generated": 1798437123,
   "font_size": 14.0,
   "scale": 2.0,
   "sizes": [
@@ -762,6 +762,206 @@ const GALLERY = {
           "missing": [
             "界"
           ]
+        }
+      ]
+    },
+    {
+      "id": "box-scroll",
+      "title": "Thumb over text",
+      "caption": "Check both ends of the bottom thumb. The letters behind the dialog should stay visible with a strip of clear space next to the ink.",
+      "script": "box.luau",
+      "shots": [
+        {
+          "size": "110x36",
+          "file": "box-scroll-110x36.png",
+          "width": 1870,
+          "height": 1332
+        },
+        {
+          "size": "80x24",
+          "file": "box-scroll-80x24.png",
+          "width": 1360,
+          "height": 888
+        }
+      ]
+    },
+    {
+      "id": "box-scroll-edge",
+      "title": "One column later",
+      "caption": "The ruler has advanced one digit. The thumb has moved a quarter cell and its right end now lands on a cell boundary.",
+      "script": "box.luau",
+      "shots": [
+        {
+          "size": "110x36",
+          "file": "box-scroll-edge-110x36.png",
+          "width": 1870,
+          "height": 1332
+        },
+        {
+          "size": "80x24",
+          "file": "box-scroll-edge-80x24.png",
+          "width": 1360,
+          "height": 888
+        }
+      ]
+    },
+    {
+      "id": "box-scroll-tight",
+      "title": "Minimum clearance",
+      "caption": "With the smallest gap the thumb gets thinner. Check for space between the ink and the text on both sides of the rule.",
+      "script": "box.luau",
+      "shots": [
+        {
+          "size": "110x36",
+          "file": "box-scroll-tight-110x36.png",
+          "width": 1870,
+          "height": 1332
+        },
+        {
+          "size": "80x24",
+          "file": "box-scroll-tight-80x24.png",
+          "width": 1360,
+          "height": 888
+        }
+      ]
+    },
+    {
+      "id": "box-scroll-join",
+      "title": "Over a divider",
+      "caption": "The bottom thumb ends halfway across the first divider cell. The top rule meets the same divider in a T.",
+      "script": "box.luau",
+      "shots": [
+        {
+          "size": "110x36",
+          "file": "box-scroll-join-110x36.png",
+          "width": 1870,
+          "height": 1332
+        },
+        {
+          "size": "80x24",
+          "file": "box-scroll-join-80x24.png",
+          "width": 1360,
+          "height": 888
+        }
+      ]
+    },
+    {
+      "id": "box-scroll-cross",
+      "title": "Across the divider",
+      "caption": "Watch the right end advance another quarter cell across the divider. It should keep its length and leave the divider thin.",
+      "script": "box.luau",
+      "shots": [
+        {
+          "size": "110x36",
+          "file": "box-scroll-cross-110x36.png",
+          "width": 1870,
+          "height": 1332
+        },
+        {
+          "size": "80x24",
+          "file": "box-scroll-cross-80x24.png",
+          "width": 1360,
+          "height": 888
+        }
+      ]
+    },
+    {
+      "id": "box-scroll-double",
+      "title": "Double track",
+      "caption": "Both lines resume at the end of the solid thumb. Follow the two lines into the corners.",
+      "script": "box.luau",
+      "shots": [
+        {
+          "size": "110x36",
+          "file": "box-scroll-double-110x36.png",
+          "width": 1870,
+          "height": 1332
+        },
+        {
+          "size": "80x24",
+          "file": "box-scroll-double-80x24.png",
+          "width": 1360,
+          "height": 888
+        }
+      ]
+    },
+    {
+      "id": "box-scroll-dashed",
+      "title": "Dashed track",
+      "caption": "Only the exposed part of each end cell shows the track. The dashes keep their spacing.",
+      "script": "box.luau",
+      "shots": [
+        {
+          "size": "110x36",
+          "file": "box-scroll-dashed-110x36.png",
+          "width": 1870,
+          "height": 1332
+        },
+        {
+          "size": "80x24",
+          "file": "box-scroll-dashed-80x24.png",
+          "width": 1360,
+          "height": 888
+        }
+      ]
+    },
+    {
+      "id": "box-scroll-dotted",
+      "title": "Dotted track",
+      "caption": "Compare the dots around the thumb with those farther along the bottom edge.",
+      "script": "box.luau",
+      "shots": [
+        {
+          "size": "110x36",
+          "file": "box-scroll-dotted-110x36.png",
+          "width": 1870,
+          "height": 1332
+        },
+        {
+          "size": "80x24",
+          "file": "box-scroll-dotted-80x24.png",
+          "width": 1360,
+          "height": 888
+        }
+      ]
+    },
+    {
+      "id": "box-scroll-bare",
+      "title": "Bare scrollbars",
+      "caption": "The bottom and right thumbs have no rails. Check for stray ink or patches of background color at their ends.",
+      "script": "box.luau",
+      "shots": [
+        {
+          "size": "110x36",
+          "file": "box-scroll-bare-110x36.png",
+          "width": 1870,
+          "height": 1332
+        },
+        {
+          "size": "80x24",
+          "file": "box-scroll-bare-80x24.png",
+          "width": 1360,
+          "height": 888
+        }
+      ]
+    },
+    {
+      "id": "box-scroll-stem",
+      "title": "Thumb behind a dialog",
+      "caption": "Follow the vertical thumb down the right divider. The top rule of the dialog stays thin and joins the exposed end of the thumb in a T.",
+      "script": "box.luau",
+      "shots": [
+        {
+          "size": "110x36",
+          "file": "box-scroll-stem-110x36.png",
+          "width": 1870,
+          "height": 1332
+        },
+        {
+          "size": "80x24",
+          "file": "box-scroll-stem-80x24.png",
+          "width": 1360,
+          "height": 888
         }
       ]
     },
