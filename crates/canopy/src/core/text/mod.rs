@@ -3,7 +3,10 @@ mod span;
 use std::{borrow::Cow, iter::repeat_n, ops::Range};
 
 pub use span::{Span, SpanLine};
-use textwrap::{WordSeparator, WordSplitter, WrapAlgorithm, core::Word, word_splitters};
+use textwrap::{
+    WordSeparator, WordSplitter, WrapAlgorithm, core::Word, word_splitters,
+    wrap_algorithms::Penalties,
+};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -413,8 +416,9 @@ fn wrap_line(line: &str, width: usize, splitter: &WordSplitter, out: &mut Vec<St
     for word in word_splitters::split_words(found, splitter) {
         break_word(word, width, &mut words);
     }
+    let algorithm = WrapAlgorithm::OptimalFit(penalties(words.len(), width));
     let mut at = 0;
-    for fitted in WrapAlgorithm::new().wrap(&words, &[width]) {
+    for fitted in algorithm.wrap(&words, &[width]) {
         let Some(last) = fitted.last() else {
             out.push(String::new());
             continue;
@@ -428,6 +432,37 @@ fn wrap_line(line: &str, width: usize, splitter: &WordSplitter, out: &mut Vec<St
         text.push_str(last.penalty);
         out.push(text);
         at += len;
+    }
+}
+
+/// Return the penalties of `textwrap`, but with one for overflow that keeps
+/// `words` words, each at most `width` columns wide, within the width.
+///
+/// `textwrap` looks for the lines of the least total cost. A line costs
+/// `nline_penalty`, and the square of the gap at its end or, where it is too
+/// wide, `overflow_penalty` for each column past the width. By default a column
+/// costs 2500, so where a first line would leave a gap of 39 columns or more,
+/// the text overflows instead. A terminal cuts off what overflows.
+///
+/// One word to a line never overflows. It costs at most `nline_penalty` and
+/// `width²` for each word, and `short_last_line_penalty` once, which the
+/// default overflow penalty exceeds. With that bound added to the default, a
+/// single column of overflow costs more than those lines in all, so the lines
+/// of the least cost have none. The cost of lines that fit is unchanged, so a
+/// text that did not overflow before keeps its lines.
+///
+/// The one exception is a character wider than the whole width, which takes a
+/// line of its own. The sums stay finite, because the penalty saturates.
+fn penalties(words: usize, width: usize) -> Penalties {
+    let default = Penalties::new();
+    let line = width
+        .saturating_mul(width)
+        .saturating_add(default.nline_penalty);
+    Penalties {
+        overflow_penalty: line
+            .saturating_mul(words)
+            .saturating_add(default.overflow_penalty),
+        ..default
     }
 }
 
@@ -479,6 +514,8 @@ fn mark_cut(line: &str, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use std::str;
+
+    use proptest::prelude::*;
 
     use super::*;
 
@@ -755,5 +792,134 @@ mod tests {
             wrap("e\u{301}e\u{301}e\u{301}", 2),
             ["e\u{301}e\u{301}", "e\u{301}"]
         );
+    }
+
+    /// Wrap `s` without a line limit as [`wrap_with`] does, but under the
+    /// default penalties of `textwrap`, which let a line overflow by a few
+    /// columns before they leave one almost empty.
+    fn default_wrap(s: &str, width: u32, options: WrapOptions) -> Vec<String> {
+        let width = width as usize;
+        let splitter = if options.break_hyphens {
+            WordSplitter::HyphenSplitter
+        } else {
+            WordSplitter::NoHyphenation
+        };
+        let mut lines = Vec::new();
+        for line in s.strip_suffix('\n').unwrap_or(s).split('\n') {
+            if options.paragraphs && line.trim().is_empty() {
+                lines.push(String::new());
+                continue;
+            }
+            let found = WordSeparator::new().find_words(line);
+            let mut words = Vec::new();
+            for word in word_splitters::split_words(found, &splitter) {
+                break_word(word, width, &mut words);
+            }
+            for fitted in WrapAlgorithm::new().wrap(&words, &[width]) {
+                let mut text: String = fitted
+                    .iter()
+                    .flat_map(|word| [word.word, word.whitespace])
+                    .collect();
+                let blanks = fitted.last().map_or(0, |word| word.whitespace.len());
+                text.truncate(text.len() - blanks);
+                lines.push(text);
+            }
+        }
+        lines
+    }
+
+    /// Return whether `line` fits `width` columns, or is one character that no
+    /// line of that width can hold.
+    fn fits(line: &str, width: u32) -> bool {
+        let shown = || graphemes(line).filter(|grapheme| grapheme_width(grapheme) > 0);
+        super::width(line) <= width || (width == 1 && shown().count() == 1)
+    }
+
+    #[test]
+    fn a_line_never_overflows_to_save_an_almost_empty_one() {
+        // Opening brackets take two columns each and make one word.
+        let (x, wide) = (|n| "x".repeat(n), |n| "「".repeat(n));
+        // By default `textwrap` puts each text in one line, which is too wide
+        // by one column to four: a gap of 39 columns costs as much as one, of
+        // 64 as two, of 81 as three, and of 95 as four.
+        for (first, long, width) in [
+            (" ", x(39), 39),
+            ("a ", x(39), 40),
+            ("a ", x(40), 41),
+            ("  ", x(64), 64),
+            ("a ", x(65), 65),
+            ("   ", x(81), 81),
+            ("a  ", x(82), 82),
+            ("a   ", x(96), 96),
+            ("  ", wide(19), 39),
+            ("a ", wide(20), 41),
+            ("a  ", wide(32), 65),
+            ("a  ", wide(41), 82),
+        ] {
+            let text = format!("{first}{long}");
+            for options in [WrapOptions::PROSE, WrapOptions::PLAIN] {
+                let lines = wrap_with(&text, width, options);
+                assert_eq!(lines, [first.trim_end(), &long], "width {width}: {text:?}");
+                assert!(lines.iter().all(|line| super::width(line) <= width));
+            }
+        }
+        // A hyphen is such a break too.
+        assert_eq!(
+            wrap_with(&format!("a-{}", x(40)), 41, WrapOptions::PLAIN),
+            ["a-".to_owned(), x(40)]
+        );
+    }
+
+    /// Texts and the width to wrap them to. Their words take a few columns or
+    /// nearly a whole line.
+    fn wrap_cases() -> impl Strategy<Value = (String, u32)> {
+        (1u32..=130).prop_flat_map(|columns| {
+            let long = columns.saturating_sub(4).max(1)..=columns + 3;
+            let unit = prop::sample::select(vec!["x", "界", "「", "e\u{301}", "ab-", "x\u{200b}"]);
+            let word = (prop_oneof![2 => 1..=8u32, 1 => long], unit)
+                .prop_map(|(cells, unit)| unit.repeat(cells.div_ceil(super::width(unit)) as usize));
+            let gap = prop::sample::select(vec![" ", " ", " ", "  ", "    ", "-", "\n", "\n \n"]);
+            (prop::collection::vec((gap.clone(), word), 0..12), gap).prop_map(
+                move |(words, end)| {
+                    let text = words.iter().flat_map(|(gap, word)| [*gap, word]);
+                    (text.chain([end]).collect(), columns)
+                },
+            )
+        })
+    }
+
+    proptest! {
+        #[test]
+        fn wrapped_lines_fit_and_keep_the_text(
+            (text, columns) in wrap_cases(),
+            max in 0usize..6,
+        ) {
+            for options in [WrapOptions::PROSE, WrapOptions::PLAIN] {
+                let lines = wrap_with(&text, columns, options);
+                let mut rest = text.as_str();
+                for line in &lines {
+                    prop_assert!(fits(line, columns), "{line:?}");
+                    // Only the blanks and breaks between two lines go.
+                    let at = rest.find(line.as_str());
+                    let (gap, found) = rest.split_at(at.unwrap_or(rest.len()));
+                    prop_assert!(at.is_some() && gap.trim_matches([' ', '\n']).is_empty());
+                    rest = &found[line.len()..];
+                }
+                prop_assert!(rest.trim_matches([' ', '\n']).is_empty(), "{rest:?}");
+
+                // Lines that fit under the default penalties stay as they are.
+                let before = default_wrap(&text, columns, options);
+                if before.iter().all(|line| fits(line, columns)) {
+                    prop_assert_eq!(&lines, &before);
+                }
+
+                let limit = WrapOptions { max_lines: Some(max), ..options };
+                let cut = wrap_with(&text, columns, limit);
+                prop_assert!(cut.iter().all(|line| fits(line, columns)), "{cut:?}");
+                prop_assert_eq!(cut.len(), lines.len().min(max));
+                let whole = if lines.len() > max { max.saturating_sub(1) } else { max };
+                prop_assert!(cut.iter().take(whole).eq(lines.iter().take(whole)));
+            }
+        }
     }
 }
