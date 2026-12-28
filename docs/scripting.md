@@ -735,8 +735,11 @@ effects such as bindings, mode setup, and command calls inside `setup()`.
 Required modules loaded by startup scripts keep the ordinary paired `.d.luau`
 conformance contract; they do not need their own `setup`.
 
-A startup script that fails leaves the bindings of every tier, the modes, and the
-`on_start` callbacks as they were before it ran. Its other effects stay.
+A startup script that fails leaves the bindings of every tier and the modes as
+they were before it ran. The `on_start` callbacks that it registered and that
+still wait are released. Those from before it that still wait are kept, in their
+order. A callback that already ran, in a frame that the script prepared, stays
+run. The other effects of the script stay too.
 
 ### Default configuration
 
