@@ -45,8 +45,8 @@ use canopy_mcp::{
 use itty_core::backend::input::MouseButton;
 use itty_headless::{
     BorderCell, ChildExit, DriverError, DriverHandle, EnvironmentPolicy, GraphicPlacement,
-    GraphicsStats, HeadlessRequest, HeadlessTerminal, HostCapabilities, Key, KeyCode, MatchSpec,
-    Modifiers, Signal, WaitOptions,
+    GraphicsStats, HeadlessError, HeadlessRequest, HeadlessTerminal, HostCapabilities, Key,
+    KeyCode, MatchSpec, Modifiers, Signal, WaitOptions,
 };
 pub use ready::ReadySignal;
 use serde_json::Value as JsonValue;
@@ -466,16 +466,33 @@ impl TermHost {
         let Self {
             terminal, socket, ..
         } = self;
-        // Closing the terminal hangs up the app, as closing a window does. An
-        // app that has ended takes no signal, which is no failure.
+        // Closing the terminal hangs up the app, as closing a window does.
         let hung_up = terminal.handle().kill_child(Signal::Hup).await;
         let finished = terminal.finish(STOP_GRACE).await;
         // An app stopped by a signal leaves its socket behind.
         drop(fs::remove_file(&socket));
-        hung_up.context("hang up the app")?;
-        finished.context("stop the terminal")?;
-        Ok(())
+        stop_result(hung_up, finished.map(|outcome| outcome.exit))
     }
+}
+
+/// Return how a stop went, from the hangup of the app and the exit that the
+/// terminal then saw.
+///
+/// An app that has ended takes no signal, which is no failure. macOS refuses a
+/// signal to an app that has exited and still waits to be reaped, so a failed
+/// hangup counts only when no exit follows it.
+fn stop_result(
+    hung_up: StdResult<(), DriverError>,
+    exit: StdResult<ChildExit, HeadlessError>,
+) -> Result<()> {
+    if !matches!(
+        exit,
+        Ok(ChildExit::Exited { .. } | ChildExit::Signaled { .. })
+    ) {
+        hung_up.context("hang up the app")?;
+    }
+    exit.context("stop the terminal")?;
+    Ok(())
 }
 
 /// Return the value of the script that `report` describes, or say why the
@@ -641,9 +658,12 @@ fn terminal_request(command: &TermCommand, size: ScreenSize) -> HeadlessRequest 
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+
     use canopy_mcp::{
         ExecutionMetadata, READY_LINE, ScriptErrorInfo, ScriptErrorType, ScriptTiming,
     };
+    use itty_core::error::Error as CoreError;
     use serde_json::json;
     use tmcp::{Server, ToolError, ToolResult, mcp_server, schema::CallToolResult};
     use tokio::{
@@ -872,6 +892,27 @@ mod tests {
             "a killed app leaves its socket to the host"
         );
         Ok(())
+    }
+
+    #[test]
+    fn regression_a_refused_hangup_of_an_app_that_ended_is_no_failure() {
+        // macOS answers so for an app that exited and is not reaped yet.
+        let refused = || {
+            Err(DriverError::Inner(CoreError::Io(io::Error::from(
+                io::ErrorKind::PermissionDenied,
+            ))))
+        };
+        for exit in [
+            ChildExit::Exited { pid: 1, code: 0 },
+            ChildExit::Signaled { pid: 1, signal: 9 },
+        ] {
+            assert!(stop_result(refused(), Ok(exit)).is_ok(), "{exit:?}");
+        }
+        let running = ChildExit::Timeout { pid: 1 };
+        let error = stop_result(refused(), Ok(running)).expect_err("the app still runs");
+        assert_eq!(error.to_string(), "hang up the app");
+        // An app that ignores the hangup is forced, which is no failure.
+        assert!(stop_result(Ok(()), Ok(running)).is_ok());
     }
 
     #[test]
