@@ -1469,7 +1469,7 @@ impl<'input> ParserInner<'input> {
         &self,
         text: &'input str,
         start_ix: usize,
-        node: Option<TreeIndex>,
+        mut node: Option<TreeIndex>,
     ) -> Option<(usize, CowStr<'input>)> {
         let bytes = text.as_bytes();
         let open = match bytes.get(start_ix) {
@@ -1499,15 +1499,19 @@ impl<'input> ParserInner<'input> {
                 return None;
             }
 
-            if (c == b'\n' || c == b'\r')
-                && let Some(node_ix) = scan_nodes_to_ix(&self.tree, node, i + 1)
-                && self.tree[node_ix].item.start > i
-            {
-                title.push_str(&text[mark..i]);
-                title.push('\n');
-                i = self.tree[node_ix].item.start;
-                mark = i;
-                continue;
+            if c == b'\n' || c == b'\r' {
+                // Go on from the node of the line break before, so a title of
+                // many lines takes linear time.
+                node = scan_nodes_to_ix(&self.tree, node, i + 1);
+                if let Some(node_ix) = node
+                    && self.tree[node_ix].item.start > i
+                {
+                    title.push_str(&text[mark..i]);
+                    title.push('\n');
+                    i = self.tree[node_ix].item.start;
+                    mark = i;
+                    continue;
+                }
             }
             if c == b'&'
                 && let (n, Some(value)) = scan_entity(&bytes[i..])

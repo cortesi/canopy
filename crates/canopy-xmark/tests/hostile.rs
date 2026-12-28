@@ -96,3 +96,8 @@ fn lines_that_continue_a_deep_quote_take_linear_time() {
         "b\n".repeat(100_000)
     ));
 }
+
+#[test]
+fn a_link_title_of_many_lines_takes_linear_time() {
+    read(&format!("[a](u \"{}\")", "b\n".repeat(120_000)));
+}
