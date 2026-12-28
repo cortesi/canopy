@@ -278,6 +278,9 @@ impl TermBuf {
     }
 
     /// Record fallback text for an inline icon placeholder run starting at `p`.
+    ///
+    /// `fallback` takes `cols` columns, as the renderer pads and cuts it: the
+    /// text of a frame is read from it one column for each cell.
     pub(crate) fn set_icon_text(&mut self, p: Point, cols: u32, fallback: &str) {
         let Some(index) = self.idx(p) else {
             return;
@@ -306,14 +309,20 @@ impl TermBuf {
         }
     }
 
+    /// Return the first cell, the columns, and the fallback text of the inline
+    /// icon that covers cell `index`.
+    pub(super) fn icon_at(&self, index: usize) -> Option<(usize, usize, &str)> {
+        // Every write asks, and few frames show an icon.
+        if self.icon_text.is_empty() {
+            return None;
+        }
+        let (&start, (cols, fallback)) = self.icon_text.range(..=index).next_back()?;
+        (index - start < *cols).then_some((start, *cols, fallback.as_str()))
+    }
+
     /// Clear any inline icon overlapping cell `index`.
     fn clear_icon_text_at(&mut self, index: usize) {
-        if self.icon_text.is_empty() {
-            return;
-        }
-        if let Some((&start, &(cols, _))) = self.icon_text.range(..=index).next_back()
-            && start.saturating_add(cols) > index
-        {
+        if let Some((start, ..)) = self.icon_at(index) {
             self.clear_icon(start);
         }
     }
@@ -719,43 +728,19 @@ impl TermBuf {
     /// Return the text of the cells in `within`, one line for each row.
     pub(crate) fn text_in(&self, within: Rect) -> String {
         let mut out = String::new();
-        let width = self.size.w as usize;
         for y in within.tl.y..within.bottom().min(self.size.h) {
             if y > within.tl.y {
                 out.push('\n');
             }
-            let start = within.tl.x as usize;
-            let end = within.right().min(self.size.w) as usize;
             let row = self.row(y);
-            if self.icon_text.is_empty() {
-                for cell in row.get(start..end).unwrap_or_default() {
-                    cell.push_text(&mut out);
-                }
-                continue;
-            }
-            let row_base = y as usize * width;
-            let mut x = start;
+            let row_base = y as usize * row.len();
+            let mut x = within.tl.x as usize;
+            let end = within.right().min(self.size.w) as usize;
             while x < end {
-                if let Some((span_cols, fallback)) = self.icon_text.get(&(row_base + x)) {
-                    let avail = end - x;
-                    if *span_cols <= avail {
-                        out.push_str(fallback);
-                        x += *span_cols;
-                    } else {
-                        let (slice, _) = text::slice_by_columns(fallback, 0, avail);
-                        out.push_str(&slice);
-                        break;
-                    }
-                } else if row[x].ch == PLACEHOLDER_CHAR
-                    && let Some((&icon_start, (span_cols, fallback))) =
-                        self.icon_text.range(..=(row_base + x)).next_back()
-                    && icon_start >= row_base
-                    && icon_start + span_cols > row_base + x
-                {
-                    let skip = (row_base + x) - icon_start;
-                    let take = (icon_start + span_cols - (row_base + x)).min(end - x);
-                    let (slice, _) = text::slice_by_columns(fallback, skip, take);
-                    out.push_str(&slice);
+                if let Some((start, cols, fallback)) = self.icon_at(row_base + x) {
+                    let skip = row_base + x - start;
+                    let take = (cols - skip).min(end - x);
+                    out.push_str(&text::slice_by_columns(fallback, skip, take).0);
                     x += take;
                 } else {
                     row[x].push_text(&mut out);
@@ -791,55 +776,37 @@ impl TermBuf {
             .filter(|_| !text.is_empty())
             .unwrap_or_default();
         (within.tl.y..within.bottom()).flat_map(move |y| {
-            let row = self.row(y);
-            let row_base = y as usize * row.len();
             (within.tl.x..within.right()).filter_map(move |x| {
-                let end = if self.icon_text.is_empty() {
-                    text_end(row, x as usize, text)?
-                } else {
-                    self.text_end_with_icons(row, row_base, x as usize, text)?
-                };
-                let end = u32::try_from(end).ok()?;
+                let end = u32::try_from(self.text_end(y, x as usize, text)?).ok()?;
                 (end <= within.right()).then(|| Rect::new(x, y, end - x, 1))
             })
         })
     }
 
-    /// Like [`text_end`], resolving recorded inline icon fallback text.
-    fn text_end_with_icons(
-        &self,
-        row: &[Cell],
-        row_base: usize,
-        start: usize,
-        needle: &str,
-    ) -> Option<usize> {
-        let mut rest = needle;
+    /// Return the exclusive end of the graphemes of row `y` from cell `start`
+    /// that draw exactly `text`, or `None` when they draw something else. An
+    /// icon draws its fallback text, and `text` can end inside it.
+    fn text_end(&self, y: u32, start: usize, text: &str) -> Option<usize> {
+        let row = self.row(y);
+        let row_base = y as usize * row.len();
+        let mut rest = text;
         let mut x = start;
         while !rest.is_empty() {
-            if let Some((span_cols, fallback)) = self.icon_text.get(&(row_base + x)) {
-                if let Some(after) = rest.strip_prefix(fallback.as_str()) {
-                    rest = after;
-                    x += *span_cols;
-                    continue;
-                }
-                // Allow matching a grapheme prefix inside the icon's fallback
-                // (for example finding `"▶"` inside `"▶ "`).
-                let mut matched_cols = 0usize;
-                for grapheme in text::graphemes(fallback) {
-                    {
-                        let after = rest.strip_prefix(grapheme)?;
-                        rest = after;
-                        matched_cols += text::grapheme_width(grapheme);
-                        if rest.is_empty() {
-                            return Some(x + matched_cols.min(*span_cols));
-                        }
-                    }
-                }
-                return None;
-            }
             let cell = row.get(x).filter(|cell| !cell.continuation)?;
-            rest = rest.strip_prefix(cell.rendered_text().as_str())?;
-            x = grapheme_end(row, x + 1);
+            let Some((cols, fallback)) = self.icon_text.get(&(row_base + x)) else {
+                rest = rest.strip_prefix(cell.rendered_text().as_str())?;
+                x = grapheme_end(row, x + 1);
+                continue;
+            };
+            let mut matched = 0;
+            for grapheme in text::graphemes(fallback) {
+                rest = rest.strip_prefix(grapheme)?;
+                matched += text::grapheme_width(grapheme);
+                if rest.is_empty() {
+                    return Some(x + matched.min(*cols));
+                }
+            }
+            x += cols;
         }
         Some(x)
     }
@@ -988,19 +955,6 @@ fn grapheme_end(row: &[Cell], mut x: usize) -> usize {
         x += 1;
     }
     x
-}
-
-/// Return the exclusive end of the graphemes of `row` from cell `start` that
-/// draw exactly `text`, or `None` when they draw something else.
-fn text_end(row: &[Cell], start: usize, text: &str) -> Option<usize> {
-    let mut rest = text;
-    let mut x = start;
-    while !rest.is_empty() {
-        let cell = row.get(x).filter(|cell| !cell.continuation)?;
-        rest = rest.strip_prefix(cell.rendered_text().as_str())?;
-        x = grapheme_end(row, x + 1);
-    }
-    Some(x)
 }
 
 /// Return a cell range expanded to whole graphemes.

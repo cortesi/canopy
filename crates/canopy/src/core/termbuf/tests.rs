@@ -1229,6 +1229,30 @@ fn find_text_reads_an_empty_cell_as_a_space() {
 }
 
 #[test]
+fn text_reads_an_icon_as_its_fallback_where_the_bounds_cut_it() -> Result<()> {
+    let mut buf = drawn(5, &["....."]);
+    for (x, column) in [(1, '\u{305}'), (2, '\u{30d}'), (3, '\u{30e}')] {
+        buf.put_placeholder(Point { x, y: 0 }, '\u{305}', column, def_style())?;
+    }
+    buf.set_icon_text(Point { x: 1, y: 0 }, 3, "abc");
+    for (x, w, text) in [
+        (0, 5, ".abc."),
+        (0, 3, ".ab"),
+        (2, 1, "b"),
+        (2, 3, "bc."),
+        (3, 9, "c."),
+    ] {
+        assert_eq!(buf.text_in(Rect::new(x, 0, w, 1)), text);
+    }
+    let find = |text| buf.find_text(text, buf.rect());
+    assert_eq!(find("abc."), Some(Rect::new(1, 0, 4, 1)));
+    assert_eq!(find(".ab"), Some(Rect::new(0, 0, 3, 1)));
+    assert_eq!(find("bc"), None, "a match starts at the start of an icon");
+    assert_eq!(find("abd"), None);
+    Ok(())
+}
+
+#[test]
 fn a_caption_loses_both_columns_of_a_wide_character_cut_by_a_write() -> Result<()> {
     let style = def_style();
     let mut buf = TermBuf::new(Size::new(4, 1), ' ', style)?;

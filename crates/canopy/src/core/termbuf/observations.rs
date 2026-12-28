@@ -167,10 +167,7 @@ impl TermBuf {
 
     /// All placeholders of an inline icon need text clearance.
     pub(super) fn inline_icon_at(&self, index: usize) -> bool {
-        self.icon_text
-            .range(..=index)
-            .next_back()
-            .is_some_and(|(&start, (cols, _))| index - start < *cols)
+        self.icon_at(index).is_some()
     }
 
     /// Save the backdrop at the instant a visible panel was declared.
