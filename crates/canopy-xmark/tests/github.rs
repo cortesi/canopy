@@ -26,6 +26,17 @@ fn headings_carry_anchors_to_their_ids() {
 }
 
 #[test]
+fn a_heading_id_is_escaped_in_its_anchor() {
+    let mut html = String::new();
+    github::push_html(
+        &mut html,
+        Parser::new_ext("# Hello {#a\"b}\n", Options::ENABLE_HEADING_ATTRIBUTES),
+        |_, _| None,
+    );
+    assert!(html.contains("href=\"#a&quot;b\""), "{html}");
+}
+
+#[test]
 fn callouts_are_titled_boxes() {
     let html = render("> [!tip] Pack <light>\n> Take less.\n");
     assert!(

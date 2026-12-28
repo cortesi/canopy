@@ -10,7 +10,9 @@ use alloc::{borrow::ToOwned, format, string::String, vec::Vec};
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use crate::{
-    BlockQuoteKind, CodeBlockKind, CowStr, Event, Tag, TagEnd, escape::escape_html_body_text, html,
+    BlockQuoteKind, CodeBlockKind, CowStr, Event, Tag, TagEnd,
+    escape::{escape_html, escape_html_body_text},
+    html,
 };
 
 /// Write `events` to `out` as GitHub writes Markdown.
@@ -174,8 +176,10 @@ impl Rewriter<'_> {
                     classes,
                     attrs,
                 }) => {
+                    let mut target = String::new();
+                    escape_html(&mut target, &id).expect("writing to a string cannot fail");
                     let anchor = format!(
-                        "<a class=\"anchor\" aria-hidden=\"true\" href=\"#{id}\">\
+                        "<a class=\"anchor\" aria-hidden=\"true\" href=\"#{target}\">\
                          <span class=\"octicon octicon-link\"></span></a>"
                     );
                     out.push(Event::Start(Tag::Heading {
@@ -237,7 +241,7 @@ impl Rewriter<'_> {
                 }
                 Event::TaskState(state) => {
                     let mut state_html = String::new();
-                    crate::escape::escape_html(&mut state_html, state.encode_utf8(&mut [0; 4]))
+                    escape_html(&mut state_html, state.encode_utf8(&mut [0; 4]))
                         .expect("writing to a string cannot fail");
                     out.push(Event::InlineHtml(
                         format!(
