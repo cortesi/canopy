@@ -480,3 +480,24 @@ fn a_comment_leaves_no_trace_in_a_callout_title() {
         assert_eq!(title(&format!("> [!note] {hidden}\n")), None, "{hidden:?}");
     }
 }
+
+#[test]
+fn an_escaped_pipe_in_a_table_labels_a_wikilink() {
+    let targets = |text: &str| -> Vec<_> {
+        plain(text)
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Start(Tag::Link { dest_url, .. }) => Some((dest_url.into_string(), None)),
+                Event::Start(Tag::Embed(embed)) => Some((embed.target.into_string(), embed.width)),
+                _ => None,
+            })
+            .collect()
+    };
+    let row = "[[Note\\|label]] ![[a.png\\|100]]";
+    let table = format!("| a |\n| - |\n| {row} |\n");
+    assert_eq!(
+        targets(&table),
+        [("Note".to_owned(), None), ("a.png".to_owned(), Some(100))]
+    );
+    assert!(plain(&table).contains(&Event::Text("label".into())));
+}

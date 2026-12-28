@@ -1156,6 +1156,13 @@ impl<'input> ParserInner<'input> {
                 end_ix - start_ix,
             ) {
                 Some((rest, wikitext)) => {
+                    // In a table, `\|` is a pipe, so its backslash is no part
+                    // of the name.
+                    let wikitext = if self.tree.is_in_table() {
+                        wikitext.strip_suffix('\\').unwrap_or(wikitext)
+                    } else {
+                        wikitext
+                    };
                     // bail early if the wikiname would be empty
                     if wikitext.is_empty() {
                         return None;
