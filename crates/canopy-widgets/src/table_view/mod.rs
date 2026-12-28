@@ -117,8 +117,8 @@ struct BodyPaint {
     /// The geometry that shows: the publication, or for a wrapping table the
     /// publication refitted to the body's width.
     table: Arc<PreparedTable>,
-    /// The body width the shown geometry was fitted to.
-    fitted: Option<u32>,
+    /// The body width at the last layout, which a wrapping table fits.
+    width: Option<u32>,
     /// Stable keys of the current cursor.
     cursor: Option<CellKey>,
     /// Shared immutable axis membership.
@@ -127,6 +127,16 @@ struct BodyPaint {
     overlay: TableOverlay,
     /// Counters from the most recent visible body paint.
     stats: TablePaintStats,
+}
+impl BodyPaint {
+    /// Show the publication, refitted to the body's width when it wraps and
+    /// the width is known.
+    fn fit(&mut self) {
+        let width = self.width.filter(|_| self.base.wraps());
+        self.table = width
+            .and_then(|width| self.base.fit(width).ok())
+            .map_or_else(|| self.base.clone(), Arc::new);
+    }
 }
 /// The single scrolling canvas beneath TableView's fixed chrome.
 struct TableBody {
@@ -141,12 +151,9 @@ impl Widget for TableBody {
         let mut paint = self.paint.borrow_mut();
         // A wrapping table widens its cut-back columns into the body, so it
         // refits whenever the body's width changes.
-        if paint.base.wraps()
-            && paint.fitted != Some(view.w)
-            && let Ok(fitted) = paint.base.fit(view.w)
-        {
-            paint.table = Arc::new(fitted);
-            paint.fitted = Some(view.w);
+        if paint.width != Some(view.w) {
+            paint.width = Some(view.w);
+            paint.fit();
         }
         paint.table.size()
     }
@@ -243,7 +250,7 @@ impl TableView {
             cursor: cursor.and_then(|(r, c)| table.data().cell_key(r, c)),
             base: table.clone(),
             table: table.clone(),
-            fitted: None,
+            width: None,
             selection: TableSelection::default(),
             overlay: TableOverlay::default(),
             stats: Default::default(),
@@ -675,14 +682,7 @@ impl TableView {
             paint.overlay = TableOverlay::default();
             // A new table fits the body's width at once, so scrolling and
             // hits agree with what the next paint shows.
-            let fitted = paint
-                .fitted
-                .filter(|_| self.table.wraps())
-                .and_then(|width| Some((width, Arc::new(self.table.fit(width).ok()?))));
-            (paint.table, paint.fitted) = match fitted {
-                Some((width, table)) => (table, Some(width)),
-                None => (self.table.clone(), None),
-            };
+            paint.fit();
         }
         paint.cursor = self.cursor();
         paint.selection = self.selection.clone();

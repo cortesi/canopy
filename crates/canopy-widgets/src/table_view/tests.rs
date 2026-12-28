@@ -1502,3 +1502,36 @@ fn a_cell_drag_above_and_left_of_the_body_scrolls_to_the_cells_there() -> Result
     }
     Ok(())
 }
+
+#[test]
+fn a_revision_that_starts_to_wrap_keeps_the_top_row() -> Result<()> {
+    let notes = "one two three four five six seven eight nine ten";
+    let publication = |revision, wrap| -> Result<Arc<PreparedTable>> {
+        let mut builder = TableData::builder("w", revision, ["Key", "Notes"]);
+        for i in 0..20 {
+            builder = builder.row(format!("r{i}"), [format!("k{i}"), notes.to_owned()]);
+        }
+        let options = TableLayoutOptions {
+            wrap,
+            ..Default::default()
+        };
+        Ok(Arc::new(prepare(Arc::new(builder.build()?), options)?))
+    };
+    let mut h = bound(TableView::new(publication(1, false)?, Default::default()))
+        .size(30, 12)
+        .build()?;
+    h.render()?;
+    with(&mut h, |v, c| {
+        let body = v.body.expect("a mounted body");
+        c.scroll_node(body, ScrollOp::To(Point::new(0, 6)))?;
+        Ok(())
+    })?;
+    h.render()?;
+    let first = |h: &Harness| h.tbuf().lines()[1].clone();
+    assert!(first(&h).contains("k6"), "{}", h.screen());
+    let wrapped = publication(2, true)?;
+    with(&mut h, |v, c| v.publish(c, wrapped))?;
+    h.render()?;
+    assert!(first(&h).contains("k6"), "{}", h.screen());
+    Ok(())
+}
