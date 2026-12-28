@@ -429,16 +429,23 @@ fn render_html_element(node: Node<'_, '_>, tag: &str, out: &mut String) -> bool 
 struct OpenList<'a, 'input> {
     items: Children<'a, 'input>,
     ordered: bool,
+    /// Whether its items show their markers.
+    shown: bool,
     index: usize,
     /// What is left of the open item.
     item: Option<Children<'a, 'input>>,
 }
 
 impl<'a, 'input> OpenList<'a, 'input> {
-    fn new(node: Node<'a, 'input>, ordered: bool) -> Self {
+    /// Open a list inside those that `counts` holds: of bullets, and of
+    /// numbers.
+    fn new(node: Node<'a, 'input>, ordered: bool, counts: &mut [usize; 2]) -> Self {
+        let count = &mut counts[usize::from(ordered)];
+        *count += 1;
         Self {
             items: node.children(),
             ordered,
+            shown: *count <= NESTED_MARK_LIMIT,
             index: 0,
             item: None,
         }
@@ -448,12 +455,12 @@ impl<'a, 'input> OpenList<'a, 'input> {
 /// Append a list, and the lists in it, to `out`.
 fn render_html_list(node: Node<'_, '_>, ordered: bool, out: &mut String) {
     ensure_blank_line(out);
-    let mut lists = vec![OpenList::new(node, ordered)];
+    let mut counts = [0; 2];
+    let mut lists = vec![OpenList::new(node, ordered, &mut counts)];
     // The text of each open item that shows its marker.
     let mut texts: Vec<String> = Vec::new();
     loop {
         let depth = lists.len();
-        let shown = depth <= NESTED_MARK_LIMIT;
         let text = texts.last_mut().unwrap_or(&mut *out);
         let Some(list) = lists.last_mut() else { break };
         let Some(item) = &mut list.item else {
@@ -470,17 +477,18 @@ fn render_html_list(node: Node<'_, '_>, ordered: bool, out: &mut String) {
             if let Some(next) = next {
                 list.index += 1;
                 list.item = Some(next.children());
-                if shown {
+                if list.shown {
                     texts.push(String::new());
                 }
             } else {
+                counts[usize::from(list.ordered)] -= 1;
                 lists.pop();
             }
             continue;
         };
         let Some(sub) = item.next() else {
             list.item = None;
-            if shown {
+            if list.shown {
                 let marker = if list.ordered {
                     format!("{}.", list.index)
                 } else {
@@ -502,7 +510,7 @@ fn render_html_list(node: Node<'_, '_>, ordered: bool, out: &mut String) {
         match tag.as_str() {
             "ul" | "ol" => {
                 ensure_line_end(text);
-                lists.push(OpenList::new(sub, tag == "ol"));
+                lists.push(OpenList::new(sub, tag == "ol", &mut counts));
             }
             "p" | "div" => {
                 let para = render_inline_html(sub);
@@ -585,31 +593,40 @@ fn push_deep_cell(cell: &[String; 3], out: &mut String) {
     out.push_str(text);
 }
 
-/// The mark that an inline element puts around the text in it.
-enum Mark<'a> {
-    Wrap(&'static str),
-    /// A link, with its target if the preview shows it.
-    Link(Option<&'a str>),
+/// An element that puts a mark around the text in it.
+#[derive(Clone, Copy)]
+enum MarkTag {
+    Strong,
+    B,
+    Em,
+    I,
+    Del,
+    S,
+    A,
 }
 
-impl<'a> Mark<'a> {
-    fn of(node: Node<'a, '_>, tag: &str) -> Option<Self> {
+impl MarkTag {
+    /// How many there are.
+    const COUNT: usize = Self::A as usize + 1;
+
+    fn new(tag: &str) -> Option<Self> {
         Some(match tag {
-            "strong" | "b" => Self::Wrap("**"),
-            "em" | "i" => Self::Wrap("*"),
-            "del" | "s" => Self::Wrap("~~"),
-            "a" => Self::Link(
-                node.attribute("href")
-                    .filter(|h| h.starts_with("http://") || h.starts_with("https://")),
-            ),
+            "strong" => Self::Strong,
+            "b" => Self::B,
+            "em" => Self::Em,
+            "i" => Self::I,
+            "del" => Self::Del,
+            "s" => Self::S,
+            "a" => Self::A,
             _ => return None,
         })
     }
 }
 
 /// A mark that waits for the text in its element.
-struct OpenMark<'a> {
-    mark: Mark<'a>,
+struct OpenMark<'a, 'input> {
+    node: Node<'a, 'input>,
+    tag: MarkTag,
     /// How many elements are open around it.
     depth: usize,
     text: String,
@@ -619,7 +636,9 @@ struct OpenMark<'a> {
 /// the cells in it.
 fn render_inline_node(node: Node<'_, '_>, deep: &DeepCells, out: &mut String) {
     let mut open: Vec<Children<'_, '_>> = Vec::new();
-    let mut marks: Vec<OpenMark<'_>> = Vec::new();
+    let mut marks: Vec<OpenMark<'_, '_>> = Vec::new();
+    // How many marks of each tag are open.
+    let mut counts = [0; MarkTag::COUNT];
     let mut next = Some(node);
     loop {
         let text = marks.last_mut().map_or(&mut *out, |mark| &mut mark.text);
@@ -628,11 +647,13 @@ fn render_inline_node(node: Node<'_, '_>, deep: &DeepCells, out: &mut String) {
             if let Some(cell) = deep.get(&node.id()) {
                 push_deep_cell(cell, text);
             } else if !render_inline_leaf(node, &tag, text) {
-                if marks.len() < NESTED_MARK_LIMIT
-                    && let Some(mark) = Mark::of(node, &tag)
+                if let Some(tag) = MarkTag::new(&tag)
+                    && counts[tag as usize] < NESTED_MARK_LIMIT
                 {
+                    counts[tag as usize] += 1;
                     marks.push(OpenMark {
-                        mark,
+                        node,
+                        tag,
                         depth: open.len(),
                         text: String::new(),
                     });
@@ -642,6 +663,7 @@ fn render_inline_node(node: Node<'_, '_>, deep: &DeepCells, out: &mut String) {
         } else {
             open.pop();
             if let Some(mark) = marks.pop_if(|mark| mark.depth == open.len()) {
+                counts[mark.tag as usize] -= 1;
                 let text = marks.last_mut().map_or(&mut *out, |mark| &mut mark.text);
                 push_marked(&mark, text);
             }
@@ -704,59 +726,77 @@ fn render_inline_leaf(node: Node<'_, '_>, tag: &str, out: &mut String) -> bool {
     true
 }
 
-fn push_marked(open: &OpenMark<'_>, out: &mut String) {
+fn push_marked(open: &OpenMark<'_, '_>, out: &mut String) {
     let inner = &open.text;
     let trimmed = inner.trim();
     if trimmed.is_empty() {
         return;
     }
-    match open.mark {
-        Mark::Wrap(marker) => {
-            if inner.starts_with(char::is_whitespace) && !out.ends_with(char::is_whitespace) {
-                out.push(' ');
+    let marker = match open.tag {
+        MarkTag::Strong | MarkTag::B => "**",
+        MarkTag::Em | MarkTag::I => "*",
+        MarkTag::Del | MarkTag::S => "~~",
+        MarkTag::A => {
+            let external = open
+                .node
+                .attribute("href")
+                .filter(|h| h.starts_with("http://") || h.starts_with("https://"));
+            match external {
+                Some(url) => {
+                    let _ = write!(out, "[{trimmed}]({url})");
+                }
+                None => out.push_str(inner),
             }
-            out.push_str(marker);
-            out.push_str(trimmed);
-            out.push_str(marker);
-            if inner.ends_with(char::is_whitespace) {
-                out.push(' ');
-            }
+            return;
         }
-        Mark::Link(Some(url)) => {
-            let _ = write!(out, "[{trimmed}]({url})");
-        }
-        Mark::Link(None) => out.push_str(inner),
+    };
+    if inner.starts_with(char::is_whitespace) && !out.ends_with(char::is_whitespace) {
+        out.push(' ');
+    }
+    out.push_str(marker);
+    out.push_str(trimmed);
+    out.push_str(marker);
+    if inner.ends_with(char::is_whitespace) {
+        out.push(' ');
     }
 }
 
 /// Render the rows of `table`, and of the tables in its cells, whose text the
 /// outer cell holds too. A table inside many cells gives no rows of its own.
 fn render_html_table(table: Node<'_, '_>) -> String {
-    let is_cell = |n: &Node<'_, '_>| {
-        n.is_element()
-            && matches!(
-                n.tag_name().name().to_ascii_lowercase().as_str(),
-                "th" | "td"
-            )
-    };
+    let is_cell = |n: &Node<'_, '_>| cell_kind(n).is_some();
     let is_row =
         |n: &Node<'_, '_>| n.is_element() && n.tag_name().name().eq_ignore_ascii_case("tr");
     let mut rows = Vec::new();
-    // The text of the cells past the limit, which each row around them shows.
+    // The cells past the limit. Each row around them shows their text, so they
+    // are read once, and the rows in them show nowhere else.
     let mut deep = DeepCells::new();
-    // Where each cell around the node ends in the source.
-    let mut around: Vec<usize> = Vec::new();
+    let mut deep_end = 0;
+    // Where each cell around the node ends in the source, and its kind.
+    let mut around: Vec<(usize, usize)> = Vec::new();
+    let mut counts = [0; 2];
     for node in table.descendants() {
         let range = node.range();
-        while around.pop_if(|end| *end <= range.start).is_some() {}
-        if is_cell(&node) && node.parent().is_some_and(|parent| is_row(&parent)) {
-            around.push(range.end);
-            if around.len() == NESTED_MARK_LIMIT + 1 {
-                deep.insert(node.id(), render_deep_cell(node));
-            }
+        while let Some((_, kind)) = around.pop_if(|(end, _)| *end <= range.start) {
+            counts[kind] -= 1;
         }
-        if is_row(&node) && around.len() < NESTED_MARK_LIMIT {
-            rows.push(node);
+        if range.start < deep_end {
+            continue;
+        }
+        if is_row(&node) {
+            let mut kinds = node.children().filter_map(|n| cell_kind(&n));
+            if kinds.any(|kind| counts[kind] < NESTED_MARK_LIMIT) {
+                rows.push(node);
+            }
+        } else if let Some(kind) = cell_kind(&node)
+            && node.parent().is_some_and(|parent| is_row(&parent))
+        {
+            around.push((range.end, kind));
+            counts[kind] += 1;
+            if counts[kind] > NESTED_MARK_LIMIT {
+                deep.insert(node.id(), render_deep_cell(node));
+                deep_end = range.end;
+            }
         }
     }
     // The rows of nested tables repeat one text, so they stop to hold it where
@@ -779,6 +819,14 @@ fn render_html_table(table: Node<'_, '_>) -> String {
         }
     }
     format_markdown_table(&rendered)
+}
+
+/// Whether `node` is a table cell: 0 for `td` and 1 for `th`.
+fn cell_kind(node: &Node<'_, '_>) -> Option<usize> {
+    let name = node.tag_name().name();
+    ["td", "th"]
+        .iter()
+        .position(|cell| name.eq_ignore_ascii_case(cell))
 }
 
 fn collect_raw_text(node: Node<'_, '_>) -> String {
@@ -1300,6 +1348,32 @@ mod tests {
                 "{open}"
             );
         }
+    }
+
+    #[test]
+    fn each_kind_of_mark_counts_alone() {
+        // More than the limit together, but not of one kind.
+        let half = NESTED_MARK_LIMIT / 2 + 1;
+        let nested = |open: &str, inner: &str, close: &str| {
+            xhtml_to_markdown(&format!(
+                "<html><body><p>x</p>{}{inner}{}</body></html>",
+                open.repeat(half),
+                close.repeat(half)
+            ))
+        };
+        let marks = "*****".repeat(half);
+        assert_eq!(
+            nested("<span><b><strong><i>", "y", "</i></strong></b></span>"),
+            format!("x\n\n{marks}y{marks}\n\n")
+        );
+        let lists = nested("<ul><li><ol><li>", "y", "</li></ol></li></ul>");
+        assert_eq!(lists, format!("x\n\n{}y\n\n", "- 1. ".repeat(half)));
+        let tables = nested(
+            "<table><tr><td><table><tr><th>",
+            "y",
+            "</th></tr></table></td></tr></table>",
+        );
+        assert_eq!(tables.matches("| y |").count(), 2 * half);
     }
 
     #[test]
