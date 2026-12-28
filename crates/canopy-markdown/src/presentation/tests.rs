@@ -1300,21 +1300,15 @@ fn line_draws_right(line: &str, lines: &[String], width: u32, room: u32) -> bool
     if ink(&raw) == ink(&wrapped_raw(line, width, u32::MAX)) {
         return lines == raw;
     }
-    // `text::wrap` itself draws a line too wide before it leaves one almost
-    // empty: by one cell from a width of 39, by two from 64, by three from 81,
-    // and by more beyond. No wrap need save the text of such a line.
-    let overfills = width >= 39;
-    let limit = if overfills { room } else { width };
-    (overfills && lines == raw)
-        || (lines.iter().all(|line| text::width(line) <= limit) && keeps_stops(line, lines))
+    lines.iter().all(|line| text::width(line) <= width) && keeps_stops(line, lines)
 }
 
 /// Make a text of up to 14 parts: words, long words, words that about fill
-/// `width` cells, wide and zero-width characters, blanks, tabs, form feeds, and
-/// line breaks.
+/// `width` cells, some of them before one tab or two, wide and zero-width
+/// characters, blanks, tabs, form feeds, and line breaks.
 fn tabbed_text(random: &mut impl FnMut(usize) -> usize, width: usize) -> String {
     (0..1 + random(14))
-        .map(|_| match random(26) {
+        .map(|_| match random(28) {
             0..=7 => "abcdefghi"[..1 + random(9)].to_owned(),
             8 => "w".repeat(10 + random(50)),
             9 | 10 => "日本語".repeat(1 + random(4)),
@@ -1324,6 +1318,9 @@ fn tabbed_text(random: &mut impl FnMut(usize) -> usize, width: usize) -> String 
             19 => "  ".to_owned(),
             20 => "\t\t".to_owned(),
             21 | 22 => "v".repeat(1 + width.saturating_sub(12) + random(12)),
+            23 | 24 => {
+                "v".repeat(1 + width.saturating_sub(12) + random(12)) + &"\t".repeat(1 + random(2))
+            }
             _ => "\t".to_owned(),
         })
         .collect()
@@ -1423,8 +1420,9 @@ fn trimmed_rows(p: &PresentationSnapshot) -> Vec<String> {
 
 #[test]
 fn a_note_loses_no_more_beside_a_tab_than_its_raw_wrap_does() {
-    // `text::wrap` draws each long word in a line too wide with the word before
-    // it, unless the raw text after its tab is in the line as well.
+    // The raw wrap fits, but it counts the tab after each long word as one
+    // cell, so the text after the tab would pass the edge. It takes its own
+    // line.
     let (c82, c66) = ("c".repeat(82), "c".repeat(66));
     let rows = [
         with_note(&format!("label {c82}\tbbb"), 91),
@@ -1433,7 +1431,10 @@ fn a_note_loses_no_more_beside_a_tab_than_its_raw_wrap_does() {
     .map(|p| trimmed_rows(&p)[1..].join("\n"));
     assert_eq!(
         rows,
-        [format!("│ label\n│ {c82}  bb"), format!("│ aaa\n│ {c66}")]
+        [
+            format!("│ label\n│ {c82}\n│ bbb"),
+            format!("│ aaa\n│ {c66}\n│ b")
+        ]
     );
 }
 

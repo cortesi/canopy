@@ -2768,8 +2768,9 @@ fn legible(value: &str, room: u32, glyphs: GlyphPreset) -> String {
 /// `room` cells, with its tabs at their columns in that line. `text::wrap`
 /// measures a tab as one cell and some controls as none, so a line can draw
 /// wider than `width`. Where that passes `room`, the line of `value` wraps by
-/// what it draws, but only if every line then fits: `text::wrap` draws a line
-/// too wide before it leaves one almost empty, which could lose more text.
+/// what it draws, but only if every line then fits. Tabs and controls always
+/// do. A character wider than `width` does not, nor does any text without
+/// room, and no wrap can show either.
 fn wrap_legible(value: &str, width: u32, room: u32, glyphs: GlyphPreset) -> Vec<String> {
     let mut lines = Vec::new();
     for line in value.lines() {
