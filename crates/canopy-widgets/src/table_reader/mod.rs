@@ -351,10 +351,12 @@ impl TableReader {
                 .filter(|&(row, column)| shows(row) && laid.flow.columns().contains(&column));
             found.unwrap_or_else(|| {
                 let row = laid.flow.row_at(top).unwrap_or(0);
-                let row = if shows(row) {
-                    row
+                // The row that the top of the view cuts gives way to the next
+                // one, unless it fills the view.
+                let row = if !shows(row) && shows(row + 1) {
+                    row + 1
                 } else {
-                    (row + 1).min(self.data.rows().len() - 1)
+                    row
                 };
                 (row, self.first.get())
             })
