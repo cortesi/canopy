@@ -466,10 +466,37 @@ impl<'a, 'input> OpenList<'a, 'input> {
 }
 
 /// The text of an item that waits for its end.
+#[derive(Default)]
 struct OpenItem {
     text: String,
+    /// The markers in front of `text`, with the last character first.
+    markers: String,
+    /// How many blanks are left out in front of the markers.
+    dropped: usize,
     /// How long the texts around this one are.
     before: usize,
+}
+
+impl OpenItem {
+    /// How long the texts are up to the end of this one. The blanks left out
+    /// count too.
+    fn held(&self) -> usize {
+        self.before + self.dropped + self.markers.len() + self.text.len()
+    }
+
+    /// Start this item, which holds only blanks, with an item that ended. The
+    /// blanks and the indent do not show, and the text moves here as it is:
+    /// hundreds of levels can each start with one long text or indent.
+    fn start_with(&mut self, item: Self, marker: &str, indent: usize) {
+        self.dropped = self.text.len() + indent;
+        self.markers = item.markers;
+        self.markers.extend(marker.chars().rev());
+        self.text = item.text;
+        self.text.truncate(self.text.trim_end().len());
+        let blanks = self.text.len() - self.text.trim_start().len();
+        self.text.drain(..blanks);
+        self.text.push('\n');
+    }
 }
 
 /// Append a list, and the lists in it, to `out`.
@@ -479,17 +506,16 @@ fn render_html_list(node: Node<'_, '_>, ordered: bool, out: &mut String) {
     let mut lists = vec![OpenList::new(node, ordered, &mut counts)];
     // The text of each open item that shows its marker.
     let mut texts: Vec<OpenItem> = Vec::new();
+    let mut marker = String::new();
     loop {
         let depth = lists.len();
-        let (text, before) = texts
-            .last_mut()
-            .map_or((&mut *out, 0), |item| (&mut item.text, item.before));
+        let held = texts.last().map_or(out.len(), OpenItem::held);
+        let text = texts.last_mut().map_or(&mut *out, |item| &mut item.text);
         let Some(list) = lists.last_mut() else { break };
         let Some(item) = &mut list.item else {
             // The indent of an item grows with its level, so lists stop where
             // nothing more can show, also when the items drop their blanks and
             // the indents of the lists that they start with.
-            let held = before + text.len();
             let next = if held > WALK_OUTPUT_LIMIT + MARKDOWN_OUTPUT_LIMIT {
                 None
             } else {
@@ -501,8 +527,8 @@ fn render_html_list(node: Node<'_, '_>, ordered: bool, out: &mut String) {
                 list.item = Some(next.children());
                 if list.shown {
                     texts.push(OpenItem {
-                        text: String::new(),
                         before: held,
+                        ..OpenItem::default()
                     });
                 }
             } else {
@@ -514,18 +540,29 @@ fn render_html_list(node: Node<'_, '_>, ordered: bool, out: &mut String) {
         let Some(sub) = item.next() else {
             list.item = None;
             if list.shown {
-                let item = texts.pop().map_or_default(|item| item.text);
-                let trimmed = item.trim();
-                if !trimmed.is_empty() {
-                    let text = texts.last_mut().map_or(&mut *out, |item| &mut item.text);
-                    text.extend(iter::repeat_n("  ", depth - 1));
-                    if list.ordered {
-                        let _ = write!(text, "{}. ", list.index);
-                    } else {
-                        text.push_str("- ");
+                let item = texts.pop().unwrap_or_default();
+                let trimmed = item.text.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                marker.clear();
+                if list.ordered {
+                    let _ = write!(marker, "{}. ", list.index);
+                } else {
+                    marker.push_str("- ");
+                }
+                match texts.last_mut() {
+                    Some(around) if around.text.trim_end().is_empty() => {
+                        around.start_with(item, &marker, 2 * (depth - 1));
                     }
-                    text.push_str(trimmed);
-                    text.push('\n');
+                    around => {
+                        let text = around.map_or(&mut *out, |around| &mut around.text);
+                        text.extend(iter::repeat_n("  ", depth - 1));
+                        text.push_str(&marker);
+                        text.extend(item.markers.chars().rev());
+                        text.push_str(trimmed);
+                        text.push('\n');
+                    }
                 }
             } else {
                 ensure_line_end(text);
@@ -1592,6 +1629,53 @@ mod tests {
             .recv_timeout(Duration::from_secs(10))
             .expect("the table renders in time");
         assert!(table.len() > MARKDOWN_OUTPUT_LIMIT, "{}", table.len());
+    }
+
+    #[test]
+    fn an_item_that_starts_with_an_item_writes_no_indent_and_copies_no_text() {
+        let (levels, indent) = (500, 360_000);
+        let mut item = OpenItem {
+            text: "\n x \n".to_owned(),
+            ..OpenItem::default()
+        };
+        let buffer = item.text.as_ptr();
+        for _ in 0..levels {
+            let mut around = OpenItem {
+                text: "\n".to_owned(),
+                ..OpenItem::default()
+            };
+            around.start_with(item, "1. ", indent);
+            item = around;
+        }
+        assert_eq!((item.text.as_str(), item.text.as_ptr()), ("x\n", buffer));
+        assert_eq!(item.markers, " .1".repeat(levels));
+        // The limit counts the blanks of the last level too.
+        assert_eq!(item.held(), "\n".len() + indent + 3 * levels + "x\n".len());
+    }
+
+    #[test]
+    fn items_that_start_with_items_keep_the_order_of_their_markers() {
+        let inner = "<ul><li> <ul><li>x</li><li>y</li></ul>z</li></ul>";
+        let list = format!(
+            "<ul><li><br/><ol>{}<li>{inner}</li></ol></li></ul>",
+            "<li/>".repeat(11)
+        );
+        assert_eq!(
+            xhtml_to_markdown(&format!("<html><body>{list}</body></html>")).trim_end(),
+            "- 12. - - x\n      - y\nz"
+        );
+    }
+
+    #[test]
+    fn an_indent_counts_the_levels_that_show_no_marker() {
+        let levels = NESTED_MARK_LIMIT + 100;
+        let list = xhtml_to_markdown(&format!(
+            "<html><body>{}<ol><li>x</li><li>y</li></ol>{}</body></html>",
+            "<ul><li>".repeat(levels),
+            "</li></ul>".repeat(levels)
+        ));
+        let (markers, indent) = ("- ".repeat(NESTED_MARK_LIMIT), "  ".repeat(levels));
+        assert_eq!(list.trim_end(), format!("{markers}1. x\n{indent}2. y"));
     }
 
     #[test]
