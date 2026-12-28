@@ -340,7 +340,7 @@ impl TermBuf {
     /// Keep the owning pane's straight glyph alongside the original T.
     pub(crate) fn frame_tee(&mut self, at: Point, arms: Arms, horizontal: char) -> Result<()> {
         let Some(i) = self.idx(at) else { return Ok(()) };
-        super::validate_cell_character(horizontal)?;
+        let horizontal = super::cell_character(horizontal)?;
         self.observe_glyphs(Rect::new(at.x, at.y, 1, 1), arms, EdgeRole::Frame);
         self.scene.glyphs.insert(
             i,

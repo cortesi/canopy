@@ -105,6 +105,10 @@ fn single_cell_apis_reject_non_cell_characters() {
     let mut buf = TermBuf::new(Size::new(3, 3), '\0', def_style())
         .expect("test render target should allocate");
     assert!(matches!(
+        buf.put(Point::ZERO, '界', style),
+        Err(Error::InvalidCellCharacter { width: 2, .. })
+    ));
+    assert!(matches!(
         buf.fill(&style, Rect::new(0, 0, 1, 1), '界'),
         Err(Error::InvalidCellCharacter { width: 2, .. })
     ));
@@ -112,6 +116,53 @@ fn single_cell_apis_reject_non_cell_characters() {
         buf.fill(&style, Rect::new(0, 0, 1, 1), '\u{0301}'),
         Err(Error::InvalidCellCharacter { width: 0, .. })
     ));
+}
+
+#[test]
+fn control_characters_draw_blank() -> Result<()> {
+    let style = def_style();
+    let mut drawn = style;
+    drawn.bg = Color::Red;
+    // The character written and the character that the cell keeps. The line
+    // and paragraph separators are not control characters.
+    for (ch, kept) in [
+        ('\n', ' '),
+        ('\r', ' '),
+        ('\t', ' '),
+        ('\x1b', ' '),
+        ('\x7f', ' '),
+        ('\u{9b}', ' '),
+        ('\0', '\0'),
+        ('\u{2028}', '\u{2028}'),
+        ('\u{2029}', '\u{2029}'),
+        ('x', 'x'),
+    ] {
+        let blank = || TermBuf::new(Size::new(3, 1), '.', style);
+        let middle = Point { x: 1, y: 0 };
+        let area = Rect::new(1, 0, 1, 1);
+        let mut put = blank()?;
+        put.put(middle, ch, drawn)?;
+        let mut fill = blank()?;
+        fill.fill(&drawn, area, ch)?;
+        let mut fill_with = blank()?;
+        fill_with.fill_with(area, ch, |_| drawn)?;
+        for buf in [
+            &put,
+            &fill,
+            &fill_with,
+            &TermBuf::new(Size::new(3, 1), ch, drawn)?,
+        ] {
+            let cell = buf.get(middle).expect("missing cell");
+            assert_eq!((cell.ch, cell.style), (kept, drawn), "{ch:?}");
+        }
+
+        // Text shows the same as a single cell does.
+        let mut text = blank()?;
+        text.text(&drawn, Line::new(1, 0, 1), &ch.to_string())?;
+        assert_eq!(text.screen_text(), put.screen_text(), "{ch:?}");
+        assert_eq!(text.screen_text(), fill.screen_text(), "{ch:?}");
+    }
+    Ok(())
 }
 
 #[test]

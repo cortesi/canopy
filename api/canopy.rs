@@ -5529,7 +5529,8 @@ pub mod render {
             backend: &mut R,
         ) -> crate::error::Result<()>;
 
-        /// Fill a rectangle with a glyph and style.
+        /// Fill a rectangle with a glyph and style. A control character, such as a
+        /// line break or ESC, draws blanks.
         pub fn fill(
             &mut self,
             style: &ResolvedStyle,

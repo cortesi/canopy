@@ -210,17 +210,32 @@ impl Cell {
     }
 }
 
-/// Reject characters that cannot be represented by a single canonical cell.
-fn validate_cell_character(ch: char) -> Result<()> {
+/// Return what a cell draws for `grapheme`: a blank for a control character.
+///
+/// A control character stands alone in its grapheme, or in a CRLF pair. It
+/// measures one column, but a terminal would act on it, such as move its
+/// cursor, instead of drawing it.
+fn drawable(grapheme: &str) -> &str {
+    if grapheme.chars().any(char::is_control) {
+        " "
+    } else {
+        grapheme
+    }
+}
+
+/// Return the character that a single canonical cell keeps for `ch`, or reject
+/// one that does not take one column. NULL keeps the cell empty.
+fn cell_character(ch: char) -> Result<char> {
     if ch == NULL {
-        return Ok(());
+        return Ok(ch);
     }
     let mut encoded = [0; 4];
-    let width = text::grapheme_width(ch.encode_utf8(&mut encoded));
+    let grapheme = drawable(ch.encode_utf8(&mut encoded));
+    let width = text::grapheme_width(grapheme);
     if width != 1 {
         return Err(Error::InvalidCellCharacter { ch, width });
     }
-    Ok(())
+    Ok(grapheme.chars().next().unwrap_or(' '))
 }
 
 /// A 2D terminal buffer of styled cells.
@@ -372,7 +387,7 @@ impl TermBuf {
         limits: RenderLimits,
     ) -> Result<Self> {
         let size = size.into();
-        validate_cell_character(ch)?;
+        let ch = cell_character(ch)?;
         let cell = Cell::new(ch, style);
         let count = limits.cell_count(size)?;
         let mut cells = Vec::new();
@@ -405,7 +420,7 @@ impl TermBuf {
     ) -> Result<Self> {
         match spare {
             Some(mut buf) if buf.size == size => {
-                validate_cell_character(ch)?;
+                let ch = cell_character(ch)?;
                 limits.cell_count(size)?;
                 for cell in &mut buf.cells {
                     cell.set(ch, style);
@@ -503,9 +518,10 @@ impl TermBuf {
         }
     }
 
-    /// Write a single-cell character at a specific point.
+    /// Write a single-cell character at a specific point. A control character,
+    /// such as a line break or ESC, draws a blank.
     pub(crate) fn put(&mut self, p: Point, ch: char, style: ResolvedStyle) -> Result<()> {
-        validate_cell_character(ch)?;
+        let ch = cell_character(ch)?;
         let Some(index) = self.idx(p) else {
             return Ok(());
         };
@@ -525,14 +541,7 @@ impl TermBuf {
         if width == 0 {
             return Ok(0);
         }
-        // A control character stands alone in its grapheme. A line break
-        // measures one column, but a terminal would move its cursor instead
-        // of drawing it, so the column paints blank.
-        let grapheme = if grapheme.chars().any(char::is_control) {
-            " "
-        } else {
-            grapheme
-        };
+        let grapheme = drawable(grapheme);
         let Some(index) = self.idx(p) else {
             return Ok(0);
         };
@@ -551,9 +560,10 @@ impl TermBuf {
         Ok(width)
     }
 
-    /// Fill a rectangle with a glyph and style.
+    /// Fill a rectangle with a glyph and style. A control character, such as a
+    /// line break or ESC, draws blanks.
     pub fn fill(&mut self, style: &ResolvedStyle, r: Rect, ch: char) -> Result<()> {
-        validate_cell_character(ch)?;
+        let ch = cell_character(ch)?;
         let Some(isec) = self.rect().intersect(r) else {
             return Ok(());
         };
@@ -583,7 +593,7 @@ impl TermBuf {
         ch: char,
         style_at: impl Fn(Point) -> ResolvedStyle,
     ) -> Result<()> {
-        validate_cell_character(ch)?;
+        let ch = cell_character(ch)?;
         if let Some(isec) = self.rect().intersect(r) {
             let end_y = isec.bottom();
             let end_x = isec.right();
