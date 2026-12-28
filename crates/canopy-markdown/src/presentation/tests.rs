@@ -1137,6 +1137,25 @@ fn a_label_takes_the_cells_it_draws() {
 }
 
 #[test]
+fn a_supplied_note_wraps_at_the_cells_that_its_tabs_take() {
+    let note = format!("{}\tbbbb", "a".repeat(20));
+    let p = PresentationSnapshot::prepare(
+        document("![[note]]\n"),
+        GeometryKey {
+            width: 30,
+            spacing: 0,
+            ..Default::default()
+        },
+        None,
+        &Supplied {
+            embeds: HashMap::from([("note".to_owned(), EmbedInfo::Text(vec![note].into()))]),
+            ..Supplied::default()
+        },
+    );
+    assert_eq!(unseen(p, &["│ bbbb"]), None);
+}
+
+#[test]
 fn a_long_alert_label_leaves_the_line_to_the_text() {
     let p = prepared(
         "> [!note] A title of more words than half a line\n> the text\n",

@@ -2190,7 +2190,7 @@ fn prepare_embed(
             lines.push((String::new(), "markdown/embed"));
         }
         lines.extend(
-            text::wrap(paragraph, text_width)
+            text::wrap(&text::expand_tabs(paragraph, 4), text_width)
                 .into_iter()
                 .map(|wrapped| (wrapped, "markdown/embed")),
         );
