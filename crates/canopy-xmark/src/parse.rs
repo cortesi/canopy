@@ -1781,8 +1781,7 @@ pub fn scan_containers(
     update_flags: bool,
 ) -> usize {
     let mut i = 0;
-    let mut spine_iter = tree.walk_spine();
-    for &node_ix in &mut spine_iter {
+    for &node_ix in tree.walk_spine() {
         match tree[node_ix].item.body {
             // This fix is lifted, almost verbatim,
             // from https://github.com/commonmark/cmark/pull/520/changes
@@ -1843,13 +1842,6 @@ pub fn scan_containers(
             _ => (),
         }
         i += 1;
-    }
-    for &node_ix in &mut spine_iter {
-        if let ItemBody::List(ref list_flags, _, _) | ItemBody::DefinitionList(ref list_flags) =
-            tree[node_ix].item.body
-        {
-            list_flags.set(list_flags.get() & !ListFlags::LAST_LINE_EMPTY);
-        }
     }
     i
 }

@@ -87,3 +87,12 @@ fn a_block_among_many_takes_linear_time() {
     let text: String = (0..100_000).map(|id| format!("a ^{id}\n\n")).collect();
     assert!(section(&text, "^99999").is_some());
 }
+
+#[test]
+fn lines_that_continue_a_deep_quote_take_linear_time() {
+    read(&format!(
+        "{}a\n{}",
+        "> ".repeat(100_000),
+        "b\n".repeat(100_000)
+    ));
+}
