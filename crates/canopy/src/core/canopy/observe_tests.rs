@@ -10,7 +10,8 @@ use crate::{
     geom::{Point, PointI32, Rect, Size},
     input::{Event, key, mouse},
     layout::{
-        CanvasContext, Edges, Layout, LayoutOverride, RevealAlign, ScrollDirection, ScrollOp,
+        CanvasContext, Edges, FrameMode, Layout, LayoutOverride, MeasureConstraints, Measurement,
+        RevealAlign, ScrollDirection, ScrollOp,
     },
     render::Render,
     testing::ManualClock,
@@ -467,6 +468,43 @@ fn a_size_that_the_poll_changes_polls_in_the_next_frame() -> Result<()> {
     assert_eq!(resized.shown(), "[20]");
     assert_eq!(resized.turn(TurnInput::Wake)?, 1);
     assert_eq!(resized.shown(), "[6]");
+    assert_eq!(resized.turn(TurnInput::Wake)?, 0, "the size has settled");
+    Ok(())
+}
+
+/// A widget that is one column wide in glyphs, and two in every other mode.
+struct ModeSized;
+
+impl Widget for ModeSized {
+    fn layout(&self) -> Layout {
+        Layout::column()
+    }
+
+    fn measure(&self, constraints: MeasureConstraints) -> Measurement {
+        let width = match constraints.frame_mode {
+            FrameMode::Glyphs => 1,
+            FrameMode::Gutters | FrameMode::Precise => 2,
+        };
+        constraints.clamp(Size::new(width, 1))
+    }
+}
+
+#[test]
+fn regression_a_frame_mode_that_the_poll_selects_polls_in_the_next_frame() -> Result<()> {
+    let mut resized = Resized::new()?;
+    let core = &mut resized.canopy.core;
+    let sized = core.create_detached(ModeSized)?;
+    core.attach(resized.root, sized)?;
+    resized
+        .canopy
+        .with_context(resized.meter, |ctx| ctx.observe_layout(sized))?;
+    assert_eq!(resized.turn(TurnInput::Prepare)?, 1, "the first size");
+    resized.after_poll(|ctx| ctx.set_frame_preview(FrameMode::Glyphs))?;
+    let resize = Event::Resize(Size::new(20, 8));
+    assert_eq!(resized.turn(TurnInput::Events(vec![resize]))?, 1);
+    let width = resized.canopy.core.nodes[sized].view.outer.w;
+    assert_eq!(width, 1, "the frame has the selected mode");
+    assert_eq!(resized.turn(TurnInput::Wake)?, 1);
     assert_eq!(resized.turn(TurnInput::Wake)?, 0, "the size has settled");
     Ok(())
 }

@@ -408,6 +408,12 @@ impl Canopy {
         self.poll_owners(resized.iter().map(NodeWakeHandle::owner).collect())?;
         self.sync_tree()?;
         self.core.update_layout(screen_size)?;
+        self.wake_resized()
+    }
+
+    /// Wake the observers of the nodes that a layout resized after the polls
+    /// of the frame, so they poll in the next frame.
+    fn wake_resized(&mut self) -> Result<()> {
         for observer in self.core.take_resized() {
             observer.wake()?;
         }
@@ -472,6 +478,7 @@ impl Canopy {
         // geometry after the first layout.
         if self.apply_frame_request()? {
             self.core.update_layout(screen_size)?;
+            self.wake_resized()?;
         }
         // After the last callback of the frame, so a theme that a mount, a
         // poll, or a hook sets colors this frame.
