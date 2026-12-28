@@ -2219,10 +2219,13 @@ fn prepare_embed(
 /// and never above the image's own size.
 fn image_box(pixels: Size, image: &EmbedBlock, room: u32, cell_pixels: Option<(u16, u16)>) -> Size {
     let (width, height) = (pixels.w.max(1), pixels.h.max(1));
+    // A source can ask for no size, which still takes a cell.
     let cols = room
-        .max(1)
-        .min(image.width.map_or(u32::MAX, |w| w.div_ceil(8)));
-    let rows = IMAGE_ROWS.min(image.height.map_or(u32::MAX, |h| h.div_ceil(16)));
+        .min(image.width.map_or(u32::MAX, |w| w.div_ceil(8)))
+        .max(1);
+    let rows = IMAGE_ROWS
+        .min(image.height.map_or(u32::MAX, |h| h.div_ceil(16)))
+        .max(1);
     let aspect = cell_pixels.map_or(2.0, |(w, h)| f32::from(h.max(1)) / f32::from(w.max(1)));
     let zoom = (cols as f32 / width as f32)
         .min(aspect * rows as f32 / height as f32)

@@ -1625,6 +1625,36 @@ fn image_box_uses_terminal_cell_pixel_aspect_ratio() {
 }
 
 #[test]
+fn an_image_asked_for_at_no_size_takes_the_cells_that_show_it() {
+    let supplied = Supplied {
+        embeds: HashMap::from([(
+            "a.png".to_owned(),
+            EmbedInfo::Size {
+                width: 160,
+                height: 160,
+            },
+        )]),
+        ..Supplied::default()
+    };
+    for (size, cells) in [
+        ("0", Size::new(1, 1)),
+        ("0x0", Size::new(1, 1)),
+        ("40x0", Size::new(2, 1)),
+    ] {
+        let p = PresentationSnapshot::prepare(
+            document(&format!("![[a.png|{size}]]\n")),
+            GeometryKey::default(),
+            None,
+            &supplied,
+        );
+        let Extra::Image(image) = &p.blocks[0].extra else {
+            panic!("{size}: the block shows its image");
+        };
+        assert_eq!(image.size, cells, "{size}");
+    }
+}
+
+#[test]
 fn cap_kitty_upload_downsamples_oversized_images_without_alpha_fringe() {
     use canopy_widgets::image::{Rgba, RgbaImage};
 
