@@ -159,9 +159,17 @@ impl Editor {
                             Some(self.whole_lines(first.line, last.line))
                         } else {
                             // A word ends in its line, so one that ends on an
-                            // empty line leaves the line break.
+                            // empty line leaves the line break. A delete of
+                            // more lines with only blanks before them takes
+                            // it, as Vim then deletes whole lines.
                             let word = matches!(object, TextObject::Word | TextObject::BigWord);
-                            let end = if word && last.column >= self.buffer.line_char_len(last.line)
+                            let lines = op == Operator::Delete
+                                && first.line < last.line
+                                && first.column
+                                    <= motion::first_non_blank(&self.buffer, first.line);
+                            let end = if word
+                                && !lines
+                                && last.column >= self.buffer.line_char_len(last.line)
                             {
                                 last
                             } else {

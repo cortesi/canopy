@@ -559,3 +559,32 @@ fn an_exclusive_motion_from_an_indent_keeps_its_cursor() {
         );
     }
 }
+
+#[test]
+fn a_delete_of_a_word_object_over_empty_lines_leaves_none_of_them() {
+    // Regression: `daw` left one of the empty lines. The outcomes are
+    // Neovim's.
+    for (text, start, keys, expected, cursor) in [
+        ("a\n\n\nb", (1, 0), "daw", "a\nb", (1, 0)),
+        ("a\n\n\nb", (1, 0), "daW", "a\nb", (1, 0)),
+        ("foo\n   \n\nbar", (1, 0), "daw", "foo\nbar", (1, 0)),
+        ("a\n\n   \n\nb", (1, 0), "daw", "a\nb", (1, 0)),
+        ("a\n\n\nb", (1, 0), "dawP", "a\n\n\nb", (1, 0)),
+        ("a\n\n\nb", (1, 0), "dawu", "a\n\n\nb", (1, 0)),
+        ("a\n\n\n\n\nb", (1, 0), "daw.", "a\nb", (1, 0)),
+        ("a\n\n\n  b", (1, 0), "daw", "a\n  b", (1, 0)),
+        ("\n\n", (0, 0), "daw", "", (0, 0)),
+        // With text before it, the object leaves the last line break.
+        ("foo  \n\nb", (0, 3), "daw", "foo\nb", (0, 2)),
+        // A yank leaves the text.
+        ("a\n\n\nb", (1, 0), "yawP", "a\n\n\n\nb", (1, 0)),
+    ] {
+        let e = run(text, start, keys);
+        assert_eq!(e.text(), expected, "{keys} on {text:?}");
+        assert_eq!(
+            e.cursor(),
+            TextPosition::new(cursor.0, cursor.1),
+            "{keys} on {text:?}"
+        );
+    }
+}
