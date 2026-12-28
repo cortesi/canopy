@@ -181,19 +181,24 @@ impl Lists {
         // An item starts the numbers of the levels below it again.
         self.counters
             .retain(|(id, deeper), _| *id != num_id || *deeper <= level);
+        let items = self.open.len();
         while self.open.last().is_some_and(|(open, _)| *open >= level) {
             self.open.pop();
         }
+        // The first item of a nested list follows the text of its parent.
+        let nests = items > 0 && self.open.len() == items;
         let indent = self.open.last().map_or(0, |(_, column)| *column);
-        let marker = if ordered {
+        let (gap, marker) = if ordered {
             let count = self.counters.entry((num_id, level)).or_insert(0);
             *count += 1;
-            format!("{count}.")
+            // Right below a line of text, Markdown starts a list only at 1.
+            let gap = if nests && *count > 1 { "\n" } else { "" };
+            (gap, format!("{count}."))
         } else {
-            "-".to_owned()
+            ("", "-".to_owned())
         };
         self.open.push((level, indent + marker.len() + 1));
-        format!("{}{marker} ", " ".repeat(indent))
+        format!("{gap}{}{marker} ", " ".repeat(indent))
     }
 
     /// Leave the open items, so that the next item nests in none of them. Its
@@ -842,8 +847,14 @@ pub fn synthetic_test_docx(title: &str, author: &str, body_xml: &str) -> Vec<u8>
     <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl>
     <w:lvl w:ilvl="1"><w:numFmt w:val="decimal"/></w:lvl>
   </w:abstractNum>
+  <w:abstractNum w:abstractNumId="3">
+    <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl>
+    <w:lvl w:ilvl="1"><w:numFmt w:val="decimal"/><w:lvlRestart w:val="0"/></w:lvl>
+  </w:abstractNum>
   <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
   <w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num>
+  <w:num w:numId="3"><w:abstractNumId w:val="3"/></w:num>
+  <w:num w:numId="4"><w:abstractNumId w:val="2"/></w:num>
 </w:numbering>"#;
         let _ = zip.start_file("word/numbering.xml", opts);
         let _ = zip.write_all(numbering.as_bytes());
@@ -1074,6 +1085,24 @@ mod tests {
     fn a_paragraph_taken_out_of_a_list_leaves_its_numbers() -> anyhow::Result<()> {
         let items = [item(2, 0, "a"), item(0, 0, "cont"), item(2, 0, "b")];
         assert_eq!(preview(&items.concat())?, "1. a\n\ncont\n\n2. b");
+        Ok(())
+    }
+
+    #[test]
+    fn a_nested_list_that_goes_on_counting_stays_a_list() -> anyhow::Result<()> {
+        // Markdown reads a number other than 1 right below a line of text as
+        // part of that text.
+        let items = [
+            item(2, 0, "A"),
+            item(4, 1, "x"),
+            item(2, 0, "B"),
+            item(4, 1, "y"),
+            item(4, 1, "z"),
+        ];
+        assert_eq!(
+            preview(&items.concat())?,
+            "1. A\n   1. x\n2. B\n\n   2. y\n   3. z"
+        );
         Ok(())
     }
 
