@@ -131,7 +131,7 @@ pub fn app(inline: bool) -> Result<Canopy> {
         .bg("east", canopy::rgb!("284860"))
         .fg("rule", canopy::rgb!("aab8c8"))
         .fg("active", canopy::rgb!("78baff"))
-        .fg("columns/thumb", canopy::rgb!("e5c07b"))
+        .fg("active/thumb", canopy::rgb!("e5c07b"))
         .bg("dialog/background", canopy::rgb!("482854"))
         .bg("dialog/frame/title", title)
         .fg("dialog/frame/title", canopy::rgb!("ffffff"))
@@ -480,7 +480,7 @@ mod tests {
                 assert_eq!(layout.dividers.len(), 2);
                 let [a, b] = [layout.dividers[0], layout.dividers[1]];
                 let crossing = matches!(action, "thumb" | "blank");
-                assert_eq!(layout.thumb, Some([b, if crossing { 4 } else { 1 }, 3]));
+                assert_eq!(layout.thumb, Some([b, if crossing { 4 } else { 1 }, 4]));
                 if matches!(action, "dismiss" | "idle") {
                     assert_eq!(frame.buffer.capture(), base.buffer.capture());
                     continue;
@@ -520,9 +520,11 @@ mod tests {
                         assert_eq!(observed, region);
                     }
                 }
+                let thumb = at(b, 4).expect("thumb track").junction();
+                assert_eq!(thumb.width, 128);
                 assert_eq!(
-                    at(b, 4).expect("thumb track").junction.width,
-                    if crossing { 64 } else { 24 }
+                    thumb.span.map(|s| s.cuts(37)),
+                    (!crossing).then_some([0, 12])
                 );
             }
         }

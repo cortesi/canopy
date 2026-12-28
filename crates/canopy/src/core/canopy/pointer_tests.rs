@@ -354,6 +354,9 @@ impl Widget for FrameProbe {
             exposed_end: outer.h * 2 - 1,
             thumb_start: 1,
             thumb_len: 2,
+            thumb_pitch: 1,
+            thumb_lead: 0,
+            thumb_trail: 0,
             thumb_only: false,
         }])
     }

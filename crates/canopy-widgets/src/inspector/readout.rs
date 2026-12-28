@@ -141,6 +141,8 @@ fn session_rows(s: FrameSession) -> Vec<String> {
                     (f.overlay_fills, "fill"),
                     (f.overlay_gap, "gap"),
                     (f.junction_style, "join-style"),
+                    (f.wide_junction, "wide"),
+                    (f.junction_span, "span"),
                 ]),
             ]
         },

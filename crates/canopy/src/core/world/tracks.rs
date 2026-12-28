@@ -48,10 +48,15 @@ impl ScrollTrack {
 
     /// The thumb moves during a drag. The geometry and the target must stay.
     fn continues(self, held: Self) -> bool {
-        self == Self {
-            thumb_start: self.thumb_start,
-            ..held
-        }
+        self.thumb_steps().len() == held.thumb_steps().len()
+            && self
+                == Self {
+                    thumb_start: self.thumb_start,
+                    thumb_len: self.thumb_len,
+                    thumb_lead: self.thumb_lead,
+                    thumb_trail: self.thumb_trail,
+                    ..held
+                }
     }
 
     /// Return the distance and cell along a track under a press or wheel.
@@ -75,8 +80,11 @@ impl ScrollTrack {
         if position >= self.len
             || (self.thumb_only
                 && event.action == mouse::Action::Down
-                && !(self.thumb_start..self.thumb_start.saturating_add(self.thumb_len))
-                    .contains(&along))
+                && !self.thumb_steps().contains(
+                    &position
+                        .checked_mul(self.thumb_pitch)?
+                        .checked_add(event.track_step(self.axis, self.thumb_pitch))?,
+                ))
         {
             return None;
         }
@@ -270,6 +278,9 @@ mod tests {
             exposed_end: 18,
             thumb_start: 2,
             thumb_len: 2,
+            thumb_pitch: 1,
+            thumb_lead: 0,
+            thumb_trail: 0,
             thumb_only: false,
         }
     }

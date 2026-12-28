@@ -3,7 +3,8 @@
 use std::{collections::BTreeMap, iter, ptr};
 
 use itty_protocol::{
-    Color, Direction, Junction, Layer, Outside, Pitch, Quadrant, SnappedBand, Style, band_thickness,
+    Color, Direction, Junction, JunctionSpan, Layer, Outside, Pitch, Quadrant, SnappedBand, Style,
+    band_thickness,
 };
 
 use super::{
@@ -16,6 +17,8 @@ use crate::{
 
 /// Measured cell dimensions. Use the reference pitch for headless rendering.
 struct Geometry {
+    /// Widest thumb the receiver accepts.
+    thumb_width: u8,
     /// Measured pitch or the headless reference.
     pitch: Pitch,
     /// Can the terminal display colored fills?
@@ -54,7 +57,7 @@ impl Geometry {
         let mut band = (min..=ink.width).rev().find_map(|width| {
             let thickness = band_thickness(self.pitch.column, width, ink.style);
             let travel = span - thickness;
-            (travel >= 2).then_some(Band {
+            (travel >= 2 && thickness <= self.pitch.column.min(self.pitch.row)).then_some(Band {
                 ink,
                 width,
                 style: ink.style,
@@ -63,7 +66,8 @@ impl Geometry {
             })
         })?;
         if !self.color {
-            let thumb = band_thickness(self.pitch.column, 64, Style::Solid).min(span - 2);
+            let thumb =
+                band_thickness(self.pitch.column, self.thumb_width, Style::Solid).min(span - 2);
             if ink.role == EdgeRole::Mark
                 || (track && ink.role <= EdgeRole::Track && band.thickness == thumb)
             {
@@ -106,6 +110,8 @@ struct Perimeter {
 /// Pass one keeps paint sources, including independent animations, until
 /// we know which exterior regions will hold images or text.
 struct Rule<'a> {
+    /// Track visible beyond the thumb's cut, with its independent color source.
+    partial: Option<(JunctionSpan, Option<&'a Ink>)>,
     /// Geometry and default ink.
     band: Band<'a>,
     /// Arm paint sources in wire order, left, right, up, down.
@@ -208,7 +214,30 @@ impl Rim {
         let shared = owner.east.is_some();
         let horizontal = self.band(frames, geometry, false);
         let vertical = self.band(frames, geometry, true);
-        let (_, band) = horizontal.or(vertical)?;
+        let (side, band) = horizontal.or(vertical)?;
+        let partial = band
+            .ink
+            .partial
+            .as_ref()
+            .filter(|_| horizontal.is_none() || vertical.is_none())
+            .map(|part| {
+                let rest = part
+                    .track
+                    .as_ref()
+                    .and_then(|ink| geometry.fit(ink, vertical.is_some(), true));
+                let position = rest
+                    .filter(|_| !shared)
+                    .map_or(128, |r| r.position(geometry, frame, side));
+                let span = JunctionSpan {
+                    start: part.portion.start,
+                    end: part.portion.end,
+                    width: rest.map_or(0, |r| r.width),
+                    position,
+                    style: rest.map_or(Style::Solid, |r| r.style),
+                    color: Color::Foreground,
+                };
+                (span, rest.map(|r| r.ink))
+            });
         let x = vertical
             .filter(|_| !shared)
             .map_or(128, |(s, v)| v.position(geometry, frame, s));
@@ -233,6 +262,7 @@ impl Rim {
             })
         });
         let mut rule = Rule {
+            partial,
             band,
             arms: [None; 4],
             x,
@@ -352,7 +382,22 @@ impl<'a> Rule<'a> {
         // axis at a very small pitch. In that case a T cannot fit.
         let span = lower.band.travel + lower.band.thickness;
         let vertical_stem = matches!(stem, Direction::Up | Direction::Down);
-        let position = if vertical_stem { lower.x } else { lower.y };
+        let mut position = if vertical_stem { lower.x } else { lower.y };
+        let mut source = lower.arms[stem.index()];
+        // The exposed end of a clipped stem can still be thin track.
+        if let Some((slice, track)) = lower.partial
+            && if matches!(stem, Direction::Up | Direction::Left) {
+                slice.start > 0
+            } else {
+                slice.end < 256
+            }
+        {
+            if track.is_none() {
+                return false;
+            }
+            position = slice.position;
+            source = track;
+        }
         let thickness = self.band.thickness;
         if !SnappedBand::new(span, thickness, position)
             .is_some_and(|band| band.start > 0 && band.start + band.thickness < span)
@@ -364,7 +409,8 @@ impl<'a> Rule<'a> {
         } else {
             self.y = position;
         }
-        self.arms[stem.index()] = lower.arms[stem.index()];
+        self.arms[stem.index()] = source;
+        self.partial = None;
         for (fill, below) in self.fills.iter_mut().zip(lower.fills) {
             if fill.is_none() {
                 *fill = below;
@@ -483,6 +529,13 @@ impl<'a> Rule<'a> {
             outside.color.outside()
         });
         let rule = Junction {
+            span: self.partial.map(|(mut span, track)| {
+                if color && let Some(ink) = track {
+                    paint(Channel::Track, &ink.paint);
+                    span.color = ink.paint.color.border_color();
+                }
+                span
+            }),
             arms,
             x: self.x,
             y: self.y,
@@ -750,6 +803,7 @@ pub(super) fn compose(
 ) {
     let (w, h) = features.pitch.unwrap_or(REFERENCE_PITCH);
     let geometry = Geometry {
+        thumb_width: scene.max_width(),
         pitch: Pitch {
             column: i32::from(w),
             row: i32::from(h),

@@ -9,7 +9,7 @@ use super::{Attr, AttrSet, Color, Mix, PartialStyle, StyleMap};
 use crate::rgb;
 
 /// How far a scrollbar thumb leans from the theme's base toward the accent.
-const THUMB_ACCENT: f32 = 0.4;
+const THUMB_ACCENT: f32 = 0.65;
 /// How far the ground of a focused pane leans from the background toward the
 /// focus colour.
 const FOCUS_TINT: f32 = 0.07;
@@ -135,6 +135,9 @@ impl Palette {
         // toward the accent without becoming a highlight. A drag holds the full
         // accent, which reads as the thumb waking up.
         let thumb = p.frame_thumb.mix(p.accent, THUMB_ACCENT, Mix::Rgb);
+        // Keep the focus hue and increase contrast against the adjacent
+        // thin line. Light themes need a darker thumb.
+        let focused_thumb = p.focus.with_contrast(&[p.focus_bg(), p.focus], 1.5);
         c.rules()
             .style(
                 "/",
@@ -158,6 +161,7 @@ impl Palette {
             // A pane paints that ground inside the box of the marked pane.
             .bg("/pane/focused/background", p.focus_bg())
             .fg("/columns/thumb", thumb)
+            .fg("/columns/divider/focused/thumb", focused_thumb)
             .fg("/columns/thumb/active", p.accent)
             // A diff reads changed rows by their colour, and its chrome stays
             // quiet: gaps, the empty half of a one-sided change, and the divider.

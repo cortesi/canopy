@@ -748,6 +748,7 @@ mod tests {
             vertical: false,
             len: 1,
             junction: CapturedJunction {
+                span: None,
                 arms,
                 width: 30,
                 color: Ink::Rgb(128, 160, 192),
@@ -911,7 +912,7 @@ mod tests {
         let mut disconnected = run;
         disconnected.junction.nw = Some(Outside::Default);
         let mut thick = run;
-        thick.junction.width = 65;
+        thick.junction.width = 129;
         let mut shot = Screenshot::new(ScreenshotOptions::default())?;
         for invalid in [
             vec![BorderRun {

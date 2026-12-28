@@ -1442,6 +1442,150 @@ fn junction(harness: &Harness, x: u32, y: u32) -> Junction {
         .junction()
 }
 
+/// Both edges of the marked pane keep its ink, even where the previous
+/// pane's scroll thumb crosses the shared divider.
+#[test]
+fn column_thumbs_follow_the_marked_outline() -> Result<()> {
+    let (mut h, panes) = scene(40, 10, |ctx| {
+        let mut marked = FrameSpec::panel();
+        marked.set_outline("marked", 24)?;
+        let row = ctx.add_child(
+            ctx.node_id(),
+            Columns::new().with_frames(FrameSpec::panel(), marked)?,
+        )?;
+        let mut panes = Vec::new();
+        for _ in 0..3 {
+            let pane = ctx.add_child(row, Focusable)?;
+            surface(ctx, pane.into(), Size::new(10, 50))?;
+            panes.push(pane.into());
+        }
+        Ok(panes)
+    })?;
+    let focus = Color::Rgb {
+        r: 21,
+        g: 180,
+        b: 168,
+    };
+    let thumb = Color::Rgb {
+        r: 101,
+        g: 102,
+        b: 103,
+    };
+    h.canopy
+        .style_mut()
+        .rules()
+        .fg("marked", focus)
+        .fg("columns/thumb", thumb)
+        .apply();
+    for mode in [FrameMode::Precise, FrameMode::Gutters, FrameMode::Glyphs] {
+        h.canopy.set_frame_mode(mode);
+        for index in [1, 2, 0] {
+            h.canopy
+                .with_root_context(|ctx| ctx.set_focus(panes[index]))?;
+            h.render()?;
+            let tracks = h.canopy.scroll_tracks()?;
+            assert_eq!(tracks.len(), 3);
+            for (i, track) in tracks.iter().enumerate() {
+                let x = track.edge - 1;
+                let marked = index == i || index == i + 1;
+                let y = track.thumb_start;
+                let end = track.start + track.len - 1;
+                if mode == FrameMode::Glyphs {
+                    assert_eq!(color_at(&h, x, y), Some(if marked { focus } else { thumb }));
+                    assert_eq!(h.buf().get(Point::new(x, y)).unwrap().ch, '█');
+                } else {
+                    let head = junction(&h, x, y);
+                    let tail = junction(&h, x, end);
+                    assert_eq!((head.width, tail.width), (128, 24));
+                    if marked {
+                        assert_eq!(head.color, tail.color, "pane {index}, divider {i}");
+                        assert_eq!(head.color, Ink::Rgb(21, 180, 168));
+                    } else {
+                        assert_eq!(head.color, Ink::Rgb(101, 102, 103));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The first several offsets fall within one cell. A press above the cut
+/// misses a thumb-only track. A drag within that cell still scrolls.
+#[test]
+fn thumb_paint_press_and_drag_agree_within_one_row() -> Result<()> {
+    let (mut h, nodes) = scene(20, 10, |c| {
+        let mut spec = FrameSpec::outline("frame");
+        spec.vertical = Track::Thumb;
+        let frame = c.add_child(c.node_id(), Frame::from_spec(spec)?)?;
+        let body = surface(c, frame.into(), Size::new(10, 80))?;
+        Ok(vec![frame.into(), body])
+    })?;
+    let (frame, body) = (nodes[0], nodes[1]);
+    h.canopy.set_frame_mode(FrameMode::Precise);
+    for (scroll, cut) in [(0, 0), (1, 4), (2, 7)] {
+        h.canopy
+            .with_root_context(|ctx| ctx.scroll_node(body, ScrollOp::To(Point::new(0, scroll))))?;
+        h.render()?;
+        let track = h.canopy.scroll_tracks()?[0];
+        assert_eq!(track.thumb_steps(), cut..cut + 37);
+        if cut > 0 {
+            let head = junction(&h, 19, 1).span.unwrap();
+            let tail = junction(&h, 19, 2).span.unwrap();
+            assert_eq!(head.cuts(37), [cut as i32, 37]);
+            assert_eq!(tail.cuts(37), [0, cut as i32]);
+            assert_eq!((head.width, tail.width), (24, 24));
+        }
+    }
+    let at = |action, y| mouse::MouseEvent {
+        offset: Some(mouse::CellOffset {
+            x: 8,
+            y,
+            width: 17,
+            height: 37,
+        }),
+        ..pointer(action, 19, 1)
+    };
+    h.mouse(at(mouse::Action::Down, 6))?;
+    assert!(!captured(&mut h, frame)?);
+    h.mouse(at(mouse::Action::Down, 7))?;
+    assert!(captured(&mut h, frame)?);
+    h.mouse(at(mouse::Action::Drag, 14))?;
+    assert_eq!(scroll(&h, body).y, 4);
+    let mut above = at(mouse::Action::Drag, 36);
+    above.location.y = 0;
+    h.mouse(above)?;
+    assert_eq!(scroll(&h, body).y, 0);
+    assert!(captured(&mut h, frame)?);
+    h.mouse(at(mouse::Action::Up, 0))?;
+    assert!(!captured(&mut h, frame)?);
+    Ok(())
+}
+
+/// The short axis uses the column pitch. A one-cell thumb on a long
+/// document still reaches the far edge and moves back by a single pixel.
+#[test]
+fn horizontal_thumb_cuts_follow_the_column_pitch() -> Result<()> {
+    let (mut h, nodes) = scene(20, 10, |c| framed_surface(c, Size::new(324, 1)))?;
+    h.canopy.set_frame_mode(FrameMode::Precise);
+    for (offset, pixel) in [(0, 0), (1, 1), (153, 145), (305, 288), (306, 289)] {
+        h.canopy.with_root_context(|ctx| {
+            ctx.scroll_node(nodes[1], ScrollOp::To(Point::new(offset, 0)))
+        })?;
+        h.render()?;
+        let track = h.canopy.scroll_tracks()?[0];
+        assert_eq!(track.thumb_steps(), pixel..pixel + 17);
+        let rule = junction(&h, track.thumb_start, track.edge - 1);
+        assert_eq!(rule.width, 128);
+        if pixel % 17 != 0 {
+            assert_eq!(rule.span.unwrap().cuts(17), [(pixel % 17) as i32, 17]);
+        } else {
+            assert!(rule.span.is_none());
+        }
+    }
+    Ok(())
+}
+
 /// A different focused glyph leaves native geometry and input unchanged.
 fn drag_divider(marked: BoxGlyphs) -> Result<()> {
     let (mut harness, nodes) = scene(40, 10, move |c| {
@@ -1497,7 +1641,7 @@ fn drag_divider(marked: BoxGlyphs) -> Result<()> {
         let held = junction(&harness, 20, 1);
         assert_eq!(
             (held.arms, held.width, held.style),
-            (0b1100 << 8, 64, Style::Solid)
+            (0b1100 << 8, 128, Style::Solid)
         );
         assert_eq!(held.color, Ink::Rgb(17, 85, 119));
         let tee = junction(&harness, 20, 0);
@@ -1563,7 +1707,7 @@ fn adaptive_marks_keep_the_thumb_width_and_leave_corner_cells_alone() -> Result<
     assert_eq!((track.exposed_start, track.exposed_end), (2, 18));
     let thumb = junction(&harness, 19, 1);
     let mark = junction(&harness, 19, 8);
-    assert_eq!((thumb.arms, thumb.width), (0b1100 << 8, 64));
+    assert_eq!((thumb.arms, thumb.width), (0b1100 << 8, 128));
     assert_eq!((mark.arms, mark.width), (0b1100 << 8, 40));
     assert_eq!(thumb.color, Ink::Rgb(7, 8, 9));
     assert_eq!(thumb.color, mark.color);
@@ -1577,14 +1721,14 @@ fn adaptive_marks_keep_the_thumb_width_and_leave_corner_cells_alone() -> Result<
     harness.render()?;
     assert_eq!(first, corners(&harness));
     assert_eq!(junction(&harness, 19, 1).width, 40);
-    assert_eq!(junction(&harness, 19, 8).width, 64);
+    assert_eq!(junction(&harness, 19, 8).width, 128);
     let track = harness.canopy.scroll_tracks()?[0];
     assert_eq!((track.exposed_start, track.exposed_end), (2, 18));
     Ok(())
 }
 
 #[test]
-fn monochrome_distinguishes_equal_width_tracks_marks_and_thumbs() -> Result<()> {
+fn monochrome_distinguishes_tracks_marks_and_wider_thumbs() -> Result<()> {
     let (mut harness, _) = scene(20, 10, |ctx| {
         let mut spec = FrameSpec::framed();
         spec.set_outline("frame", 64)?;
@@ -1616,11 +1760,11 @@ fn monochrome_distinguishes_equal_width_tracks_marks_and_thumbs() -> Result<()> 
         for (x, y, width, style) in [
             // The top side has no track. Only the active intervals change ink.
             (10, 0, 64, Style::Solid),
-            (19, 1, 64, Style::Solid),
-            (19, 4, 64, Style::Dashed),
+            (19, 1, 128, Style::Solid),
+            (19, 4, 64, Style::Solid),
             (19, 8, 40, Style::Dashed),
-            (1, 9, 64, Style::Solid),
-            (10, 9, 64, Style::Dashed),
+            (1, 9, 128, Style::Solid),
+            (10, 9, 64, Style::Solid),
         ] {
             let rule = junction(&harness, x, y);
             assert_eq!(
@@ -1664,7 +1808,7 @@ fn an_unframed_track_draws_a_rule_only_when_requested() -> Result<()> {
             runs.iter().map(|run| run.len).sum::<u32>(),
             if rule { 10 } else { 1 }
         );
-        assert_eq!(junction(&harness, 19, 0).width, 64);
+        assert_eq!(junction(&harness, 19, 0).width, 128);
         if rule {
             assert_eq!(junction(&harness, 19, 4).width, 24);
         }

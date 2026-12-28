@@ -23,6 +23,8 @@ mod rules;
 pub(super) enum Channel {
     /// Center and arms with the same paint source.
     Junction,
+    /// Track outside a fractional thumb.
+    Track,
     /// Independently colored arm in protocol mask order.
     Arm(usize),
     /// One quadrant of the panel or exterior.
@@ -37,6 +39,11 @@ impl Channel {
         let style = motion.resolve(clocks);
         match self {
             Self::Junction => rule.color = style.fg.border_color(),
+            Self::Track => {
+                if let Some(span) = &mut rule.span {
+                    span.color = style.fg.border_color();
+                }
+            }
             Self::Arm(i) => rule.arm_colors[i] = Some(style.fg.border_color()),
             Self::Fill(i) => rule.fills[i] = Some(style.bg.outside()),
             Self::Gap => rule.gap = Some(style.bg.outside()),
@@ -122,6 +129,17 @@ struct Ink {
     paint: Ground,
     /// Interaction state, independent of pane ownership.
     role: EdgeRole,
+    /// Only the two cells at the ends of a moving thumb need a second ink.
+    partial: Option<Box<PartialInk>>,
+}
+
+/// The two paint sources at a thumb endpoint share the same pane grounds.
+#[derive(Clone, Debug, PartialEq)]
+struct PartialInk {
+    /// Thumb interval in 256ths of this cell.
+    portion: Range<u16>,
+    /// Underlying rule, absent on a thumb-only strip.
+    track: Option<Ink>,
 }
 
 /// A pane's contribution to a cell. A divider has two contributions.
@@ -183,6 +201,8 @@ enum Glyph {
 /// Temporary storage scales with the declared perimeter.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Scene {
+    /// Optional stroke extensions negotiated for this frame.
+    features: itty_protocol::Features,
     /// Current point in the widget traversal.
     painter: Painter,
     /// One entry per outline.
@@ -194,6 +214,11 @@ pub(super) struct Scene {
 }
 
 impl Scene {
+    /// Retain a narrower thumb on peers without half-column strokes.
+    fn max_width(&self) -> u8 {
+        if self.features.wide_junction { 128 } else { 64 }
+    }
+
     /// Identity bound to this render pass.
     pub(super) fn node(&self) -> Option<NodeId> {
         self.painter.node
@@ -471,6 +496,11 @@ impl TermBuf {
         }
     }
 
+    /// Limit the entire scene to strokes the receiver can display.
+    pub(crate) fn set_border_features(&mut self, features: Option<itty_protocol::Features>) {
+        self.scene.features = features.unwrap_or_default();
+    }
+
     /// Select one decoration per side. A plain track signals the need for
     /// a monochrome cue but keeps the underlying frame's ink.
     pub(crate) fn claim_edge(
@@ -479,10 +509,11 @@ impl TermBuf {
         at: Point,
         side: Side,
         stroke: EdgeStroke<'_>,
-        color: Color,
-        motion: Option<Box<MotionStyle>>,
+        (color, motion): (Color, Option<Box<MotionStyle>>),
+        portion: Range<u16>,
     ) {
         let Some(index) = self.idx(at) else { return };
+        let width = stroke.width.clamp(1, self.scene.max_width());
         let Some(pane) = self
             .scene
             .cells
@@ -492,7 +523,6 @@ impl TermBuf {
         else {
             return;
         };
-        let width = stroke.width.clamp(1, 64);
         let style = match stroke.pattern {
             Pattern::Solid => Style::Solid,
             Pattern::Double => Style::Double,
@@ -516,11 +546,22 @@ impl TermBuf {
                 return;
             }
         }
+        let partial = (self.scene.features.junction_span
+            && role >= EdgeRole::Thumb
+            && style == Style::Solid
+            && portion != (0..256))
+            .then(|| {
+                Box::new(PartialInk {
+                    portion,
+                    track: slot.take(),
+                })
+            });
         *slot = Some(Ink {
             width,
             style,
             paint: Ground { color, motion },
             role,
+            partial,
         });
     }
 

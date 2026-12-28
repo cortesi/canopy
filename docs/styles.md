@@ -526,9 +526,15 @@ wide as its text at its height.
 the frame, and its title with `frame/title`. Scroll thumbs on the right and
 bottom borders use `frame/thumb`. While a drag holds a thumb, the thumb uses
 `frame/thumb/active`, which falls back to `frame/thumb`. The built-in themes
-tint the thumb from the theme's base toward its accent, and give a held thumb
-the full accent, so the position carries a hint of colour without competing
-with selection. The built-in themes define every frame path.
+tint the thumb toward the accent and give a held thumb the full accent.
+
+On a terminal with `wide-junction`, a native thumb is half a column thick.
+With `junction-span`, both ends move in device pixels up to 256 steps per
+cell. The thumb is at least one cell long. Its position uses the remaining
+travel, so the first and last scroll offsets meet the ends of the track.
+A drag uses the same positions. Older terminals keep quarter-column
+thumbs or whole-cell steps for the features they lack. Glyph mode keeps
+its block characters.
 
 ## Buttons
 
@@ -603,7 +609,12 @@ dividers become the boxes' shared sides. The box of the marked pane uses
 `columns/divider/focused`. `Columns::marked_pane` names that pane: the pane on
 the focus path, or the home pane while focus is on the columns or above them.
 The built-in themes draw the box in the palette's `focus` colour on
-`Palette::focus_bg`.
+`Palette::focus_bg`. Both vertical sides use `columns/divider/focused/thumb`
+for the thumb, a higher-contrast shade of the focus colour. With custom
+frames, the thumb uses the marked side's style plus `/thumb` and inherits
+the side colour when that path has no rule. The pane on the left still
+owns the scroll position and the drag. Explicit marks and held thumbs
+retain their own colours.
 
 `Pane` paints the same ground inside the box. It pushes `pane`, and `focused`
 while it has the keys, and fills `background`. The built-in themes give

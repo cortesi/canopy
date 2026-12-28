@@ -1356,6 +1356,7 @@ fn divider() -> Junction {
         arms: 3072,
         overlay_fills: true,
         gap: None,
+        span: None,
         arm_colors: [None, None, Some(Color::Grey.border_color()), None],
         x: 128,
         y: 128,
@@ -1393,6 +1394,7 @@ fn decorate(buf: &mut TermBuf) {
                 Junction {
                     arms,
                     width: 24,
+                    span: None,
                     arm_colors: [None; 4],
                     fills: [None; 4],
                     ..divider()
@@ -1632,6 +1634,7 @@ fn border_replacement_and_clear_address_one_column_of_a_wide_glyph() -> Result<(
         Junction {
             arms: 2304,
             radius: 96,
+            span: None,
             arm_colors: [None; 4],
             fills: [None; 4],
             ..divider()

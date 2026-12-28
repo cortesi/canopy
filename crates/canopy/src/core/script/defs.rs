@@ -338,6 +338,21 @@ fn register_borders(registry: &mut DeclRegistry<'_>) {
                     .doc("Position from the top in 1/256 of vertical travel."),
                 Field::new("gap", color("Default").optional())
                     .doc("Color of one stroke width of clearance over background text."),
+                Field::new(
+                    "span",
+                    Type::table([
+                        Field::new("start", Type::Number),
+                        Field::new("end", Type::Number),
+                        Field::new("width", Type::Number),
+                        Field::new("position", Type::Number),
+                        Field::new("color", color("Foreground")),
+                        Field::new(
+                            "style",
+                            Type::literals(["Solid", "Double", "Dashed", "Dotted"]),
+                        ),
+                    ])
+                    .optional(),
+                ),
                 Field::new("left", color("Foreground").optional()),
                 Field::new("right", color("Foreground").optional()),
                 Field::new("top", color("Foreground").optional()),

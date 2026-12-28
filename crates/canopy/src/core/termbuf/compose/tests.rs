@@ -507,6 +507,44 @@ fn panel(r: &mut Render<'_>, rect: Rect, ink: EdgeStroke<'_>) -> Result<Outline>
 }
 
 #[test]
+fn thumb_width_and_span_follow_receiver_capabilities() -> Result<()> {
+    use itty_protocol::Features;
+    for (wide, partial, width) in [(false, false, 64), (true, false, 128), (true, true, 128)] {
+        let mut buf = paint(|_| Ok(()))?;
+        buf.set_border_features(Some(Features {
+            wide_junction: wide,
+            junction_span: partial,
+            ..Features::ALL
+        }));
+        paint_on(&mut buf, |r| {
+            let outline = panel(r, Rect::new(1, 0, 7, 5), LINE)?;
+            r.edge_span(
+                outline,
+                Side::Right,
+                1..2,
+                EdgeStroke {
+                    role: EdgeRole::Thumb,
+                    width: 128,
+                    style: "thumb",
+                    ..LINE
+                },
+                96..256,
+            );
+            Ok(())
+        })?;
+        buf.compose_borders(FrameFeatures::default(), |_, _| false);
+        let j = buf.borders[&16];
+        assert_eq!(j.width, width);
+        assert_eq!(
+            j.span.map(|s| (s.start, s.end, s.width)),
+            partial.then_some((96, 256, 24))
+        );
+        assert_eq!(buf.borders[&25].width, 24);
+    }
+    Ok(())
+}
+
+#[test]
 fn trace_distinguishes_the_modal_bar_from_a_pane_thumb_stem() -> Result<()> {
     use crate::{
         CanopyBuilder,

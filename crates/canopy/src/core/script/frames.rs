@@ -28,6 +28,8 @@ fn session(registry: &mut DeclRegistry<'_>) {
         "overlay_fills",
         "overlay_gap",
         "junction_style",
+        "wide_junction",
+        "junction_span",
     ];
     registry.framework_alias(Alias::new(
         "FrameSession",

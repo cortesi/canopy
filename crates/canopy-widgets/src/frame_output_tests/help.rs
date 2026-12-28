@@ -97,15 +97,15 @@ fn scroll_behind_help(placement: CaptionPlacement) -> Result<()> {
         Ok((dialog, token))
     })?;
     replay.draw(&mut h, "open Help", TurnInput::Prepare)?;
-    check_joins(&replay, placement, [64, 24]);
+    check_joins(&replay, placement, [128, 24]);
     // The middle pane's thumb crosses the upper bar, disappears behind
     // Help, and then emerges through the lower bar.
     for (scroll, upper, lower) in [
-        (9, 64, 24),
+        (9, 128, 24),
         (23, 24, 24),
-        (34, 24, 64),
-        (44, 24, 64),
-        (0, 64, 24),
+        (34, 24, 128),
+        (44, 24, 128),
+        (0, 128, 24),
     ] {
         h.canopy
             .with_root_context(|ctx| ctx.scroll_node(body, ScrollOp::To(Point::new(0, scroll))))?;
@@ -139,7 +139,7 @@ fn scroll_behind_help(placement: CaptionPlacement) -> Result<()> {
         )
     })?;
     replay.draw(&mut h, "move Help", TurnInput::Prepare)?;
-    check_joins(&replay, placement, [64, 24]);
+    check_joins(&replay, placement, [128, 24]);
     assert!(
         replay
             .peer

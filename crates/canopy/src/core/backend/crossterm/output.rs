@@ -882,6 +882,7 @@ mod tests {
             width: 24,
             color: itty_protocol::Color::Rgb(128, 128, 128),
             style: itty_protocol::Style::Solid,
+            span: None,
             arm_colors: [None; 4],
             layer: Layer::Above,
             radius: 0,

@@ -142,6 +142,7 @@ mod tests {
             width: 24,
             color: Color::Palette(4),
             style: Style::Solid,
+            span: None,
             arm_colors: [None; 4],
             layer: Layer::Above,
             overlay_fills: true,

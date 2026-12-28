@@ -1150,6 +1150,12 @@ pub(super) struct ScrollTrack {
     thumb_start: u32,
     /// Number of cells in the thumb.
     thumb_len: u32,
+    /// Steps per cell along the track. Glyph tracks use one.
+    thumb_pitch: u32,
+    /// Unoccupied steps at the start of the thumb's first cell.
+    thumb_lead: u32,
+    /// Unoccupied steps at the end of the thumb's last cell.
+    thumb_trail: u32,
     /// Whether only the thumb takes a press.
     thumb_only: bool,
 }
@@ -1167,6 +1173,9 @@ impl From<&input::mouse::ScrollTrack> for ScrollTrack {
             exposed_end: track.exposed_end,
             thumb_start: track.thumb_start,
             thumb_len: track.thumb_len,
+            thumb_pitch: track.thumb_pitch,
+            thumb_lead: track.thumb_lead,
+            thumb_trail: track.thumb_trail,
             thumb_only: track.thumb_only,
         }
     }

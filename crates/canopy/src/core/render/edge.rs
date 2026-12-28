@@ -62,7 +62,8 @@ pub enum EdgeRole {
 pub struct EdgeStroke<'a> {
     /// Theme path.
     pub style: &'a str,
-    /// Thickness in 1/256 of the cell width, clamped to 1 through 64.
+    /// Thickness in 1/256 of the cell width, clamped to 1–128, or 1–64 without
+    /// wide junctions.
     pub width: u8,
     /// Line texture.
     pub pattern: Pattern,
@@ -365,6 +366,22 @@ impl Render<'_> {
     /// Declare the stroke over an interval of columns (top or bottom) or
     /// rows (left or right). Clip in the original frame's coordinates.
     pub fn edge(&mut self, outline: Outline, side: Side, span: Range<u32>, stroke: EdgeStroke<'_>) {
+        self.edge_span(outline, side, span, stroke, 0..256);
+    }
+
+    /// Cover part of each supporting cell with a thumb. The interval runs
+    /// from the top or left in 256ths of a cell. Keep the track elsewhere.
+    pub fn edge_span(
+        &mut self,
+        outline: Outline,
+        side: Side,
+        span: Range<u32>,
+        stroke: EdgeStroke<'_>,
+        portion: Range<u16>,
+    ) {
+        if portion.is_empty() || portion.end > 256 {
+            return;
+        }
         self.buf.observe_clip(side, |screen| {
             let p = screen.translate(-self.origin.x, -self.origin.y);
             !self.clip.contains_point(p)
@@ -393,8 +410,8 @@ impl Render<'_> {
                 at,
                 side,
                 stroke,
-                fg.resolve(outline.rect, point),
-                motion,
+                (fg.resolve(outline.rect, point), motion),
+                portion.clone(),
             );
         }
     }

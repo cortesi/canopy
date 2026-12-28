@@ -309,6 +309,7 @@ impl Canopy {
             self.frame.render_limits,
         )?;
 
+        next.set_border_features(self.frame_session().features);
         next.observe_frames(self.core.trace.pending(), self.core.frame_audit);
         let mut effect_stack: Vec<Effect> = Vec::new();
         let mut cursors = Vec::new();

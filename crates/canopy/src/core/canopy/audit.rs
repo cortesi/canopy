@@ -238,6 +238,7 @@ mod tests {
             arms: 768,
             overlay_fills: true,
             gap: panel,
+            span: None,
             arm_colors: [None; 4],
             x: 128,
             y: 128,

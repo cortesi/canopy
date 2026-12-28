@@ -9,7 +9,7 @@ use canopy::{
     geom::Rect,
     input::{Event, mouse::ScrollTrack},
     layout::{Direction, Edges, FrameLayout, FrameMode, Layout, ScrollAxis},
-    render::{Arms, EdgeRole, Outline, Render},
+    render::{Arms, EdgeRole, Outline, Render, Side},
     runtime::WidgetSemantics,
     text::Truncate,
     tree::FocusScope,
@@ -53,8 +53,9 @@ canopy.keymap({
 /// and shortens to the room that the label leaves.
 ///
 /// `Columns` owns the scrollbars of its panes, so an enclosing frame draws none
-/// for them. Dividers use `columns/divider`, thumbs `columns/thumb`, and a
-/// thumb a drag holds `columns/thumb/active`.
+/// for them. Dividers use `columns/divider` and thumbs use `columns/thumb`.
+/// On either side of the marked box, the thumb uses the side's style
+/// with `/thumb` appended. A drag uses `columns/thumb/active`.
 ///
 /// `columns.default_bindings()` binds Tab and Shift+Tab to the next and the
 /// previous pane.
@@ -508,7 +509,7 @@ impl Columns {
     /// Only the pane on the left owns a shared vertical track.
     fn projections(ctx: &dyn ViewContext, boxes: &[PaneBox<'_>]) -> Result<Vec<Projection>> {
         let mut tracks = Vec::new();
-        for pane in boxes {
+        for (i, pane) in boxes.iter().enumerate() {
             let paint = &pane.paint;
             if let Some(mut track) = Projection::resolve(
                 ctx,
@@ -518,6 +519,20 @@ impl Columns {
                 ScrollAxis::Vertical,
             )? {
                 track.outline = pane.outline;
+                // The left pane scrolls, but either pane can own the ink.
+                if paint.focused && paint.layout.right {
+                    track.focus_side(pane.outline, Side::Right, paint.spec.sides.right.as_deref());
+                } else if paint.shared[1]
+                    && let Some(next) = boxes.get(i + 1)
+                    && next.paint.focused
+                    && next.paint.layout.left
+                {
+                    track.focus_side(
+                        next.outline,
+                        Side::Left,
+                        next.paint.spec.sides.left.as_deref(),
+                    );
+                }
                 tracks.push(track);
             }
         }

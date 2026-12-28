@@ -14,7 +14,7 @@ use canopy::{
     error::Result,
     geom::{Point, PointI32, Rect, RectI32, Size},
     input::mouse::{self, ScrollTrack},
-    layout::{FrameLayout, ScrollAxis, ScrollMark, ScrollOp, View},
+    layout::{FrameLayout, FrameMode, ScrollAxis, ScrollMark, ScrollOp, View},
     render::{Arms, EdgeRole, EdgeStroke, Outline, Pattern, Render, Side},
 };
 
@@ -265,6 +265,8 @@ pub(crate) struct Projection {
     local: Rect,
     /// No rule for an isolated thumb without an underlying side.
     rule: Option<TrackRule>,
+    /// Side of a marked column whose outline colors the idle thumb.
+    focused_thumb: Option<(Side, String)>,
 }
 
 impl Projection {
@@ -328,7 +330,7 @@ impl Projection {
             ScrollAxis::Vertical => (thumb.tl.y, thumb.h),
             ScrollAxis::Horizontal => (thumb.tl.x, thumb.w),
         };
-        let region = ScrollTrack {
+        let mut region = ScrollTrack {
             owner,
             target: target.node,
             axis,
@@ -337,11 +339,25 @@ impl Projection {
             len,
             thumb_start,
             thumb_len,
+            thumb_pitch: 1,
+            thumb_lead: 0,
+            thumb_trail: 0,
             thumb_only: policy == Track::Thumb,
             gutter: Some(rect),
             exposed_start: start.saturating_mul(2),
             exposed_end: start.saturating_add(len).saturating_mul(2),
         };
+        let session = ctx.frame_session();
+        if layout.mode != FrameMode::Glyphs
+            && session.features.is_some_and(|f| f.junction_span)
+            && let Some((w, h)) = session.pitch
+        {
+            let (pitch, canvas, visible, offset) = match axis {
+                ScrollAxis::Vertical => (h, view.canvas.h, view.content.h, view.scroll.y),
+                ScrollAxis::Horizontal => (w, view.canvas.w, view.content.w, view.scroll.x),
+            };
+            refine_thumb(&mut region, pitch, canvas, visible, offset);
+        }
         let rule = match side {
             Some(style) => Some(TrackRule {
                 style: style.clone(),
@@ -367,8 +383,52 @@ impl Projection {
             region,
             outline: None,
             rule,
+            focused_thumb: None,
         }))
     }
+
+    /// Paint against the marked pane's edge without changing the scroll target.
+    pub(crate) fn focus_side(&mut self, outline: Option<Outline>, side: Side, style: Option<&str>) {
+        if let Some(style) = style {
+            self.outline = outline;
+            self.focused_thumb = Some((side, format!("{style}/thumb")));
+        }
+    }
+
+    /// Keep the marked border continuous through the wider thumb.
+    fn thumb_style(&self) -> Option<&str> {
+        self.focused_thumb.as_ref().map(|(_, style)| style.as_str())
+    }
+}
+
+/// Round a proportional distance to the nearest step, including both ends.
+fn scale(at: u32, from: u32, to: u32) -> u32 {
+    if from == 0 {
+        return 0;
+    }
+    ((u64::from(at.min(from)) * u64::from(to) + u64::from(from / 2)) / u64::from(from)) as u32
+}
+
+/// A native thumb occupies at least one cell. Map the scroll range onto
+/// its remaining travel so the minimum length never hides the last offsets.
+fn refine_thumb(track: &mut ScrollTrack, pitch: u16, canvas: u32, visible: u32, offset: u32) {
+    let pitch = u32::from(pitch.min(256));
+    let Some(total) = track.len.checked_mul(pitch) else {
+        return;
+    };
+    if pitch < 2 || total == 0 || canvas <= visible {
+        return;
+    }
+    let length = scale(visible, canvas, total)
+        .max(pitch)
+        .min((total - 1).max(pitch));
+    let first = scale(offset, canvas - visible, total - length);
+    let end = first + length;
+    track.thumb_pitch = pitch;
+    track.thumb_start = track.start + first / pitch;
+    track.thumb_len = end.div_ceil(pitch) - first / pitch;
+    track.thumb_lead = first % pitch;
+    track.thumb_trail = (pitch - end % pitch) % pitch;
 }
 
 /// A drag that holds a thumb.
@@ -380,6 +440,10 @@ struct Drag {
     track: Rect,
     /// Pointer offset within the thumb.
     grip: u32,
+    /// Steps per cell along the axis.
+    pitch: u32,
+    /// Length of the held thumb in steps.
+    length: u32,
 }
 
 /// The drag state of a scrollbar.
@@ -520,24 +584,36 @@ impl Scrollbar {
             .map(|p| (p.region.target, p.local))
             .collect();
         self.validate_drag(ctx, &tracks);
-        let mut glyphs = false;
         for p in projections.iter().filter(|p| p.region.axis == self.axis) {
             if let Some(outline) = p.outline {
                 self.paint_edge(render, ctx, p, outline)?;
             } else {
-                glyphs = true;
                 if let Some(rule) = &p.rule
                     && let Some(glyph) = rule.glyph
                 {
                     render.fill(&rule.style, p.local, glyph)?;
                     render.frame_glyphs(p.local, self.glyph_arms(), EdgeRole::Track);
                 }
+                self.paint_glyphs(render, ctx, p.region.target, p.local, p.thumb_style())?;
             }
         }
-        if glyphs {
-            self.render(render, ctx, &tracks)?;
-        }
         Ok(())
+    }
+
+    /// A held thumb keeps its drag feedback even on a marked edge.
+    fn thumb_ink<'a>(
+        &self,
+        target: NodeId,
+        track: Rect,
+        style: Option<&'a str>,
+    ) -> (&'a str, EdgeRole) {
+        let held = matches!(self.drag, DragState::Held(drag)
+            if drag.target == target && drag.track == track);
+        if held {
+            (self.active.unwrap_or(self.thumb.0), EdgeRole::HeldThumb)
+        } else {
+            (style.unwrap_or(self.thumb.0), EdgeRole::Thumb)
+        }
     }
 
     /// Keep the thumb solid even when its foreground comes from the last
@@ -562,6 +638,7 @@ impl Scrollbar {
             ScrollAxis::Vertical => (Side::Right, p.local.tl.y),
             ScrollAxis::Horizontal => (Side::Bottom, p.local.tl.x),
         };
+        let side = p.focused_thumb.as_ref().map_or(side, |(side, _)| *side);
         if let Some(rule) = &p.rule {
             render.edge(
                 outline,
@@ -575,36 +652,39 @@ impl Scrollbar {
                 },
             );
         }
-        let held = matches!(self.drag, DragState::Held(drag)
-            if drag.target == region.target && drag.track == p.local);
-        let thumb_style = self.active.filter(|_| held).unwrap_or(self.thumb.0);
-        let thumb_role = if held {
-            EdgeRole::HeldThumb
-        } else {
-            EdgeRole::Thumb
-        };
+        let (thumb_style, thumb_role) = self.thumb_ink(region.target, p.local, p.thumb_style());
+        let steps = region.thumb_steps();
+        let pitch = region.thumb_pitch;
         for cell in 0..region.len {
             let at = start.saturating_add(cell);
-            let thumb = region
-                .start
-                .saturating_add(cell)
-                .checked_sub(region.thumb_start)
-                .is_some_and(|pos| pos < region.thumb_len);
+            let from = steps.start.saturating_sub(cell * pitch).min(pitch);
+            let to = steps.end.saturating_sub(cell * pitch).min(pitch);
             let mark = marks[cell as usize];
-            let (style, width, role) = if thumb {
-                (mark.unwrap_or(thumb_style), 64, thumb_role)
-            } else if let Some(style) = mark {
-                (style, 40, EdgeRole::Mark)
-            } else {
-                continue;
-            };
-            let ink = EdgeStroke {
-                style,
-                width,
-                role,
-                pattern: Pattern::Solid,
-            };
-            render.edge(outline, side, at..at.saturating_add(1), ink);
+            if let Some(style) = mark
+                && (from != 0 || to != pitch)
+            {
+                render.edge(
+                    outline,
+                    side,
+                    at..at + 1,
+                    EdgeStroke {
+                        style,
+                        width: 40,
+                        role: EdgeRole::Mark,
+                        pattern: Pattern::Solid,
+                    },
+                );
+            }
+            if from < to {
+                let ink = EdgeStroke {
+                    style: mark.unwrap_or(thumb_style),
+                    width: 128,
+                    role: thumb_role,
+                    pattern: Pattern::Solid,
+                };
+                let cut = |pos| scale(pos, pitch, 256) as u16;
+                render.edge_span(outline, side, at..at + 1, ink, cut(from)..cut(to));
+            }
         }
         Ok(())
     }
@@ -626,35 +706,36 @@ impl Scrollbar {
     ) -> Result<()> {
         self.validate_drag(ctx, tracks);
         for &(target, track) in tracks {
-            let Some(view) = ctx.view_of(target) else {
-                continue;
-            };
-            let Some((before, thumb, after)) = self.parts(&view, track) else {
-                continue;
-            };
-            if let Some((style, glyph)) = self.track {
-                render.fill(style, before, glyph)?;
-                render.fill(style, after, glyph)?;
-                render.frame_glyphs(before, self.glyph_arms(), EdgeRole::Track);
-                render.frame_glyphs(after, self.glyph_arms(), EdgeRole::Track);
-            }
-            let held = matches!(
-                self.drag,
-                DragState::Held(drag) if drag.target == target && drag.track == track
-            );
-            let style = match self.active {
-                Some(active) if held => active,
-                _ => self.thumb.0,
-            };
-            render.fill(style, thumb, self.thumb.1)?;
-            self.render_marks(render, ctx, target, &view, track, thumb)?;
-            let role = if held {
-                EdgeRole::HeldThumb
-            } else {
-                EdgeRole::Thumb
-            };
-            render.frame_glyphs(thumb, self.glyph_arms(), role);
+            self.paint_glyphs(render, ctx, target, track, None)?;
         }
+        Ok(())
+    }
+
+    /// Draw one glyph track with the same thumb colors as a native edge.
+    fn paint_glyphs(
+        &self,
+        render: &mut Render,
+        ctx: &dyn ViewContext,
+        target: NodeId,
+        track: Rect,
+        style: Option<&str>,
+    ) -> Result<()> {
+        let Some(view) = ctx.view_of(target) else {
+            return Ok(());
+        };
+        let Some((before, thumb, after)) = self.parts(&view, track) else {
+            return Ok(());
+        };
+        if let Some((style, glyph)) = self.track {
+            render.fill(style, before, glyph)?;
+            render.fill(style, after, glyph)?;
+            render.frame_glyphs(before, self.glyph_arms(), EdgeRole::Track);
+            render.frame_glyphs(after, self.glyph_arms(), EdgeRole::Track);
+        }
+        let (style, role) = self.thumb_ink(target, track, style);
+        render.fill(style, thumb, self.thumb.1)?;
+        self.render_marks(render, ctx, target, &view, track, thumb)?;
+        render.frame_glyphs(thumb, self.glyph_arms(), role);
         Ok(())
     }
 
@@ -768,7 +849,9 @@ impl Scrollbar {
                 return self.wheel_target(ctx, hit.track.target, delta);
             }
             if event.action == mouse::Action::Down && event.button == mouse::Button::Left {
-                return self.press_target(ctx, hit.track.target, track, hit.position);
+                let pos = hit.position * hit.track.thumb_pitch
+                    + event.track_step(self.axis, hit.track.thumb_pitch);
+                return self.press_target(ctx, hit.track.target, track, pos, Some(hit.track));
             }
         }
         if matches!(event.action, mouse::Action::Drag | mouse::Action::Up) {
@@ -810,8 +893,8 @@ impl Scrollbar {
                 };
                 // A captured drag can leave the widget, so clamp it to the
                 // widget's edges.
-                let pointer = view.viewport_to_outer(event.location).to_point();
-                self.drag_to(ctx, drag, pointer)?;
+                let pointer = view.viewport_to_outer(event.location);
+                self.drag_to(ctx, drag, pointer, event)?;
                 Ok(EventOutcome::Handle)
             }
             mouse::Action::Up if event.button == mouse::Button::Left && self.is_dragging() => {
@@ -904,16 +987,17 @@ impl Scrollbar {
             return Ok(EventOutcome::Ignore);
         };
         let (position, _, _) = self.along(pointer, track, track);
-        self.press_target(ctx, target, track, position)
+        self.press_target(ctx, target, track, position, None)
     }
 
-    /// Start a drag at a logical cell without repeating a rectangular hit test.
+    /// Start a drag at the routed position without repeating the hit test.
     fn press_target(
         &mut self,
         ctx: &mut dyn Context,
         target: NodeId,
         track: Rect,
         position: u32,
+        region: Option<ScrollTrack>,
     ) -> Result<EventOutcome> {
         let Some(view) = ctx.view_of(target) else {
             return Ok(EventOutcome::Ignore);
@@ -921,10 +1005,16 @@ impl Scrollbar {
         let Some((_, thumb, _)) = self.parts(&view, track) else {
             return Ok(EventOutcome::Ignore);
         };
-        let (_, thumb_start, thumb_len) = self.along(track.tl, track, thumb);
+        let (pitch, thumb_start, thumb_len) = if let Some(region) = region {
+            let steps = region.thumb_steps();
+            (region.thumb_pitch, steps.start, steps.end - steps.start)
+        } else {
+            let (_, start, len) = self.along(track.tl, track, thumb);
+            (1, start, len)
+        };
         // A thumb that fills its track cannot travel, and a node that already
         // holds capture is running another drag.
-        if thumb_len >= self.length(track) || ctx.has_mouse_capture() {
+        if thumb_len >= self.length(track) * pitch || ctx.has_mouse_capture() {
             return Ok(EventOutcome::Handle);
         }
         let on_thumb = position
@@ -936,29 +1026,55 @@ impl Scrollbar {
             thumb_len / 2
         };
         ctx.capture_mouse()?;
-        self.drag = DragState::Held(Drag {
+        let drag = Drag {
             target,
             track,
             grip,
-        });
+            pitch,
+            length: thumb_len,
+        };
+        self.drag = DragState::Held(drag);
         if !on_thumb {
             let start = position.saturating_sub(grip);
-            self.scroll(ctx, target, &view, track, thumb_len, start)?;
+            self.scroll(ctx, drag, &view, start)?;
         }
         Ok(EventOutcome::Handle)
     }
 
     /// Move a held thumb under the pointer, against the node's current range.
-    fn drag_to(&self, ctx: &mut dyn Context, drag: Drag, pointer: Point) -> Result<()> {
+    fn drag_to(
+        &self,
+        ctx: &mut dyn Context,
+        drag: Drag,
+        pointer: PointI32,
+        event: &mouse::MouseEvent,
+    ) -> Result<()> {
         let Some(view) = ctx.view_of(drag.target) else {
             return Ok(());
         };
         let Some((_, thumb, _)) = self.parts(&view, drag.track) else {
             return Ok(());
         };
-        let (position, _, thumb_len) = self.along(pointer, drag.track, thumb);
+        let (at, start, thumb_len) = match self.axis {
+            ScrollAxis::Vertical => (pointer.y, drag.track.tl.y, thumb.h),
+            ScrollAxis::Horizontal => (pointer.x, drag.track.tl.x, thumb.w),
+        };
+        // Clamp after including the subcell position. A pixel just before
+        // the track belongs to the previous cell, even at the screen edge.
+        let position = u32::try_from(at)
+            .ok()
+            .and_then(|cell| cell.checked_sub(start))
+            .map_or(0, |cell| {
+                cell.saturating_mul(drag.pitch)
+                    .saturating_add(event.track_step(self.axis, drag.pitch))
+            });
         let start = position.saturating_sub(drag.grip);
-        self.scroll(ctx, drag.target, &view, drag.track, thumb_len, start)
+        let length = if drag.pitch == 1 {
+            thumb_len
+        } else {
+            drag.length
+        };
+        self.scroll(ctx, Drag { length, ..drag }, &view, start)
     }
 
     /// Return the pointer position, thumb start, and thumb length along this
@@ -978,39 +1094,32 @@ impl Scrollbar {
         }
     }
 
-    /// Scroll `target` so its thumb starts `thumb_start` cells into `track`.
+    /// Invert the same travel used for painting. A motionless pointer
+    /// preserves the exact offset even when several offsets share a pixel.
     fn scroll(
         &self,
         ctx: &mut dyn Context,
-        target: NodeId,
+        drag: Drag,
         view: &View,
-        track: Rect,
-        thumb_len: u32,
         thumb_start: u32,
     ) -> Result<()> {
-        let (x, y) = match self.axis {
-            ScrollAxis::Vertical => (
-                view.scroll.x,
-                offset_for_thumb_start(
-                    thumb_start,
-                    track.h,
-                    thumb_len,
-                    view.canvas.h,
-                    view.content.h,
-                ),
-            ),
-            ScrollAxis::Horizontal => (
-                offset_for_thumb_start(
-                    thumb_start,
-                    track.w,
-                    thumb_len,
-                    view.canvas.w,
-                    view.content.w,
-                ),
-                view.scroll.y,
-            ),
+        let mut offset = view.scroll;
+        let (at, canvas, visible) = match self.axis {
+            ScrollAxis::Vertical => (&mut offset.y, view.canvas.h, view.content.h),
+            ScrollAxis::Horizontal => (&mut offset.x, view.canvas.w, view.content.w),
         };
-        ctx.scroll_node(target, ScrollOp::To(Point { x, y }))?;
+        let len = self.length(drag.track);
+        *at = if drag.pitch == 1 {
+            offset_for_thumb_start(thumb_start, len, drag.length, canvas, visible)
+        } else {
+            let travel = len * drag.pitch - drag.length;
+            let range = canvas.saturating_sub(visible);
+            if thumb_start == scale(*at, range, travel) {
+                return Ok(());
+            }
+            scale(thumb_start, travel, range)
+        };
+        ctx.scroll_node(drag.target, ScrollOp::To(offset))?;
         Ok(())
     }
 }

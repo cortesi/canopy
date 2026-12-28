@@ -76,6 +76,10 @@ pub struct CapturedJunction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<schema::Outside>")]
     pub gap: Option<Outside>,
+    /// Main stroke interval and the line outside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<schema::Span>")]
+    pub span: Option<itty_protocol::JunctionSpan>,
     /// Optional stroke color for the left arm.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<schema::Color>")]
@@ -126,6 +130,7 @@ impl From<CapturedJunction> for Junction {
             width: point.width,
             color: point.color,
             style: point.style,
+            span: point.span,
             arm_colors: [point.left, point.right, point.top, point.bottom],
             layer: Layer::Above,
             overlay_fills: true,
@@ -165,6 +170,7 @@ impl CapturedJunction {
             x: node.x,
             y: node.y,
             gap: node.gap,
+            span: node.span,
             left,
             right,
             top,
@@ -205,6 +211,23 @@ mod schema {
         Palette(u8),
         /// Default foreground.
         Foreground,
+    }
+
+    /// A partial straight stroke.
+    #[derive(JsonSchema)]
+    pub(super) struct Span {
+        /// First included position, in 256ths of a cell.
+        start: u16,
+        /// First excluded position.
+        end: u16,
+        /// Width of the line outside the interval.
+        width: u8,
+        /// Position of that line across the cell.
+        position: u16,
+        /// Ink outside the interval.
+        color: Color,
+        /// Pattern outside the interval.
+        style: Style,
     }
 
     /// Line pattern.
@@ -518,6 +541,7 @@ mod tests {
                 width: 24,
                 color: ink,
                 style: Style::Dashed,
+                span: None,
                 arm_colors: [Some(ink), None, None, None],
                 layer: Layer::Above,
                 overlay_fills: true,
@@ -549,6 +573,7 @@ mod tests {
             radius: 0,
             overlay_fills: true,
             gap: None,
+            span: None,
             arm_colors: colors,
             fills,
         };

@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, ops::Range};
 
 use crate::{
     NodeId,
@@ -223,8 +223,29 @@ pub struct ScrollTrack {
     pub thumb_start: u32,
     /// Thumb length in cells.
     pub thumb_len: u32,
+    /// Steps per cell along the track. Glyph tracks use one.
+    pub thumb_pitch: u32,
+    /// Unoccupied steps at the start of the thumb's first cell.
+    pub thumb_lead: u32,
+    /// Unoccupied steps at the end of the thumb's last cell.
+    pub thumb_trail: u32,
     /// Whether only the thumb takes a press.
     pub thumb_only: bool,
+}
+
+impl ScrollTrack {
+    /// Occupied steps measured from the beginning of the logical track.
+    pub fn thumb_steps(&self) -> Range<u32> {
+        let first = self.thumb_start.saturating_sub(self.start);
+        let start = first
+            .saturating_mul(self.thumb_pitch)
+            .saturating_add(self.thumb_lead);
+        let end = first
+            .saturating_add(self.thumb_len)
+            .saturating_mul(self.thumb_pitch)
+            .saturating_sub(self.thumb_trail);
+        start..end
+    }
 }
 
 /// The scrollbar selected before routing a mouse event to its owner.
@@ -277,6 +298,24 @@ pub struct MouseEvent {
     /// [`View::viewport_point`]: crate::layout::View::viewport_point
     /// [`View::content_point`]: crate::layout::View::content_point
     pub location: PointI32,
+}
+
+impl MouseEvent {
+    /// Project the center of the reported pixel onto one cell of a scroll
+    /// track. A cell-only report points to the center of the cell.
+    pub fn track_step(&self, axis: ScrollAxis, pitch: u32) -> u32 {
+        let Some(offset) = self.offset else {
+            return pitch / 2;
+        };
+        let (at, size) = match axis {
+            ScrollAxis::Vertical => (offset.y, offset.height),
+            ScrollAxis::Horizontal => (offset.x, offset.width),
+        };
+        if at >= size {
+            return pitch / 2;
+        }
+        ((2 * u64::from(at) + 1) * u64::from(pitch) / (2 * u64::from(size))) as u32
+    }
 }
 
 #[cfg(test)]

@@ -38,7 +38,8 @@
 /column_chart/reference fg=Some(Solid(Rgb { r: 128, g: 128, b: 128 })) bg=None attrs=None
 /columns/divider fg=Some(Solid(Rgb { r: 72, g: 72, b: 72 })) bg=None attrs=None
 /columns/divider/focused fg=Some(Solid(Rgb { r: 108, g: 188, b: 180 })) bg=Some(Solid(Rgb { r: 16, g: 22, b: 21 })) attrs=None
-/columns/thumb fg=Some(Solid(Rgb { r: 112, g: 126, b: 155 })) bg=None attrs=None
+/columns/divider/focused/thumb fg=Some(Solid(Rgb { r: 147, g: 227, b: 219 })) bg=None attrs=None
+/columns/thumb fg=Some(Solid(Rgb { r: 123, g: 146, b: 192 })) bg=None attrs=None
 /columns/thumb/active fg=Some(Solid(Rgb { r: 138, g: 173, b: 244 })) bg=None attrs=None
 /confirm/message fg=Some(Solid(Rgb { r: 238, g: 238, b: 238 })) bg=Some(Solid(Rgb { r: 26, g: 26, b: 26 })) attrs=None
 /cyan fg=Some(Solid(Rgb { r: 86, g: 182, b: 194 })) bg=None attrs=None
@@ -83,7 +84,7 @@
 /error/dialog/frame/title fg=Some(Solid(Rgb { r: 224, g: 108, b: 117 })) bg=Some(Solid(Rgb { r: 26, g: 26, b: 26 })) attrs=Some(AttrSet { bold: true, crossedout: false, dim: false, italic: false, overline: false, underline: false })
 /frame fg=Some(Solid(Rgb { r: 72, g: 72, b: 72 })) bg=None attrs=None
 /frame/focused fg=Some(Solid(Rgb { r: 128, g: 128, b: 128 })) bg=None attrs=None
-/frame/thumb fg=Some(Solid(Rgb { r: 112, g: 126, b: 155 })) bg=None attrs=None
+/frame/thumb fg=Some(Solid(Rgb { r: 123, g: 146, b: 192 })) bg=None attrs=None
 /frame/thumb/active fg=Some(Solid(Rgb { r: 138, g: 173, b: 244 })) bg=None attrs=None
 /frame/title fg=Some(Solid(Rgb { r: 238, g: 238, b: 238 })) bg=None attrs=None
 /green fg=Some(Solid(Rgb { r: 127, g: 216, b: 143 })) bg=None attrs=None
@@ -214,7 +215,8 @@
 /column_chart/reference fg=Some(Solid(Rgb { r: 88, g: 110, b: 117 })) bg=None attrs=None
 /columns/divider fg=Some(Solid(Rgb { r: 88, g: 110, b: 117 })) bg=None attrs=None
 /columns/divider/focused fg=Some(Solid(Rgb { r: 42, g: 161, b: 152 })) bg=Some(Solid(Rgb { r: 2, g: 51, b: 60 })) attrs=None
-/columns/thumb fg=Some(Solid(Rgb { r: 103, g: 152, b: 180 })) bg=None attrs=None
+/columns/divider/focused/thumb fg=Some(Solid(Rgb { r: 85, g: 196, b: 186 })) bg=None attrs=None
+/columns/thumb fg=Some(Solid(Rgb { r: 76, g: 146, b: 192 })) bg=None attrs=None
 /columns/thumb/active fg=Some(Solid(Rgb { r: 38, g: 139, b: 210 })) bg=None attrs=None
 /confirm/message fg=Some(Solid(Rgb { r: 131, g: 148, b: 150 })) bg=Some(Solid(Rgb { r: 7, g: 54, b: 66 })) attrs=None
 /cyan fg=Some(Solid(Rgb { r: 42, g: 161, b: 152 })) bg=None attrs=None
@@ -259,7 +261,7 @@
 /error/dialog/frame/title fg=Some(Solid(Rgb { r: 220, g: 50, b: 47 })) bg=Some(Solid(Rgb { r: 7, g: 54, b: 66 })) attrs=Some(AttrSet { bold: true, crossedout: false, dim: false, italic: false, overline: false, underline: false })
 /frame fg=Some(Solid(Rgb { r: 88, g: 110, b: 117 })) bg=None attrs=None
 /frame/focused fg=Some(Solid(Rgb { r: 38, g: 139, b: 210 })) bg=None attrs=None
-/frame/thumb fg=Some(Solid(Rgb { r: 103, g: 152, b: 180 })) bg=None attrs=None
+/frame/thumb fg=Some(Solid(Rgb { r: 76, g: 146, b: 192 })) bg=None attrs=None
 /frame/thumb/active fg=Some(Solid(Rgb { r: 38, g: 139, b: 210 })) bg=None attrs=None
 /frame/title fg=Some(Solid(Rgb { r: 253, g: 246, b: 227 })) bg=None attrs=None
 /green fg=Some(Solid(Rgb { r: 133, g: 153, b: 0 })) bg=None attrs=None
@@ -390,7 +392,8 @@
 /column_chart/reference fg=Some(Solid(Rgb { r: 147, g: 161, b: 161 })) bg=None attrs=None
 /columns/divider fg=Some(Solid(Rgb { r: 147, g: 161, b: 161 })) bg=None attrs=None
 /columns/divider/focused fg=Some(Solid(Rgb { r: 42, g: 161, b: 152 })) bg=Some(Solid(Rgb { r: 238, g: 240, b: 221 })) attrs=None
-/columns/thumb fg=Some(Solid(Rgb { r: 68, g: 121, b: 154 })) bg=None attrs=None
+/columns/divider/focused/thumb fg=Some(Solid(Rgb { r: 0, g: 129, b: 122 })) bg=None attrs=None
+/columns/thumb fg=Some(Solid(Rgb { r: 55, g: 128, b: 177 })) bg=None attrs=None
 /columns/thumb/active fg=Some(Solid(Rgb { r: 38, g: 139, b: 210 })) bg=None attrs=None
 /confirm/message fg=Some(Solid(Rgb { r: 101, g: 123, b: 131 })) bg=Some(Solid(Rgb { r: 238, g: 232, b: 213 })) attrs=None
 /cyan fg=Some(Solid(Rgb { r: 42, g: 161, b: 152 })) bg=None attrs=None
@@ -435,7 +438,7 @@
 /error/dialog/frame/title fg=Some(Solid(Rgb { r: 220, g: 50, b: 47 })) bg=Some(Solid(Rgb { r: 238, g: 232, b: 213 })) attrs=Some(AttrSet { bold: true, crossedout: false, dim: false, italic: false, overline: false, underline: false })
 /frame fg=Some(Solid(Rgb { r: 147, g: 161, b: 161 })) bg=None attrs=None
 /frame/focused fg=Some(Solid(Rgb { r: 38, g: 139, b: 210 })) bg=None attrs=None
-/frame/thumb fg=Some(Solid(Rgb { r: 68, g: 121, b: 154 })) bg=None attrs=None
+/frame/thumb fg=Some(Solid(Rgb { r: 55, g: 128, b: 177 })) bg=None attrs=None
 /frame/thumb/active fg=Some(Solid(Rgb { r: 38, g: 139, b: 210 })) bg=None attrs=None
 /frame/title fg=Some(Solid(Rgb { r: 0, g: 43, b: 54 })) bg=None attrs=None
 /green fg=Some(Solid(Rgb { r: 133, g: 153, b: 0 })) bg=None attrs=None
@@ -566,7 +569,8 @@
 /column_chart/reference fg=Some(Solid(Rgb { r: 98, g: 114, b: 164 })) bg=None attrs=None
 /columns/divider fg=Some(Solid(Rgb { r: 98, g: 114, b: 164 })) bg=None attrs=None
 /columns/divider/focused fg=Some(Solid(Rgb { r: 139, g: 233, b: 253 })) bg=Some(Solid(Rgb { r: 46, g: 55, b: 67 })) attrs=None
-/columns/thumb fg=Some(Solid(Rgb { r: 159, g: 198, b: 251 })) bg=None attrs=None
+/columns/divider/focused/thumb fg=Some(Solid(Rgb { r: 255, g: 255, b: 255 })) bg=None attrs=None
+/columns/thumb fg=Some(Solid(Rgb { r: 171, g: 177, b: 250 })) bg=None attrs=None
 /columns/thumb/active fg=Some(Solid(Rgb { r: 189, g: 147, b: 249 })) bg=None attrs=None
 /confirm/message fg=Some(Solid(Rgb { r: 248, g: 248, b: 242 })) bg=Some(Solid(Rgb { r: 68, g: 71, b: 90 })) attrs=None
 /cyan fg=Some(Solid(Rgb { r: 139, g: 233, b: 253 })) bg=None attrs=None
@@ -611,7 +615,7 @@
 /error/dialog/frame/title fg=Some(Solid(Rgb { r: 255, g: 85, b: 85 })) bg=Some(Solid(Rgb { r: 68, g: 71, b: 90 })) attrs=Some(AttrSet { bold: true, crossedout: false, dim: false, italic: false, overline: false, underline: false })
 /frame fg=Some(Solid(Rgb { r: 98, g: 114, b: 164 })) bg=None attrs=None
 /frame/focused fg=Some(Solid(Rgb { r: 189, g: 147, b: 249 })) bg=None attrs=None
-/frame/thumb fg=Some(Solid(Rgb { r: 159, g: 198, b: 251 })) bg=None attrs=None
+/frame/thumb fg=Some(Solid(Rgb { r: 171, g: 177, b: 250 })) bg=None attrs=None
 /frame/thumb/active fg=Some(Solid(Rgb { r: 189, g: 147, b: 249 })) bg=None attrs=None
 /frame/title fg=Some(Solid(Rgb { r: 248, g: 248, b: 242 })) bg=None attrs=None
 /green fg=Some(Solid(Rgb { r: 80, g: 250, b: 123 })) bg=None attrs=None
@@ -742,7 +746,8 @@
 /column_chart/reference fg=Some(Solid(Rgb { r: 146, g: 131, b: 116 })) bg=None attrs=None
 /columns/divider fg=Some(Solid(Rgb { r: 124, g: 111, b: 100 })) bg=None attrs=None
 /columns/divider/focused fg=Some(Solid(Rgb { r: 142, g: 192, b: 124 })) bg=Some(Solid(Rgb { r: 47, g: 50, b: 45 })) attrs=None
-/columns/thumb fg=Some(Solid(Rgb { r: 165, g: 170, b: 149 })) bg=None attrs=None
+/columns/divider/focused/thumb fg=Some(Solid(Rgb { r: 180, g: 232, b: 162 })) bg=None attrs=None
+/columns/thumb fg=Some(Solid(Rgb { r: 151, g: 168, b: 150 })) bg=None attrs=None
 /columns/thumb/active fg=Some(Solid(Rgb { r: 131, g: 165, b: 152 })) bg=None attrs=None
 /confirm/message fg=Some(Solid(Rgb { r: 235, g: 219, b: 178 })) bg=Some(Solid(Rgb { r: 60, g: 56, b: 54 })) attrs=None
 /cyan fg=Some(Solid(Rgb { r: 142, g: 192, b: 124 })) bg=None attrs=None
@@ -787,7 +792,7 @@
 /error/dialog/frame/title fg=Some(Solid(Rgb { r: 251, g: 73, b: 52 })) bg=Some(Solid(Rgb { r: 60, g: 56, b: 54 })) attrs=Some(AttrSet { bold: true, crossedout: false, dim: false, italic: false, overline: false, underline: false })
 /frame fg=Some(Solid(Rgb { r: 124, g: 111, b: 100 })) bg=None attrs=None
 /frame/focused fg=Some(Solid(Rgb { r: 131, g: 165, b: 152 })) bg=None attrs=None
-/frame/thumb fg=Some(Solid(Rgb { r: 165, g: 170, b: 149 })) bg=None attrs=None
+/frame/thumb fg=Some(Solid(Rgb { r: 151, g: 168, b: 150 })) bg=None attrs=None
 /frame/thumb/active fg=Some(Solid(Rgb { r: 131, g: 165, b: 152 })) bg=None attrs=None
 /frame/title fg=Some(Solid(Rgb { r: 251, g: 241, b: 199 })) bg=None attrs=None
 /green fg=Some(Solid(Rgb { r: 184, g: 187, b: 38 })) bg=None attrs=None
