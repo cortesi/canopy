@@ -642,6 +642,25 @@ fn interact_after_a_search_selects_the_cell_of_a_match_on_a_late_line() {
 }
 
 #[test]
+fn interact_selects_the_cell_of_a_match_whose_row_starts_in_view() {
+    let mut h = harness(lined(&[6, 1]), 24, 7);
+    h.render().unwrap();
+    search(&mut h, "r0l05");
+    assert!(scroll(&mut h) > 0);
+    with(&mut h, |reader, ctx| {
+        reader.scroll(ctx, ScrollOp::To(Point::ZERO))
+    });
+    h.render().unwrap();
+    // The cell shows from its first line, though the match lies below the view.
+    assert!(h.tbuf().contains_text("r0l00"), "{}", h.screen());
+    assert!(!h.tbuf().contains_text("r0l05"), "{}", h.screen());
+    with(&mut h, |reader, ctx| reader.interact(ctx));
+    h.render().unwrap();
+    assert_eq!(with(&mut h, |reader, _| reader.cursor()), Some((0, 1)));
+    assert_eq!(scroll(&mut h), 0);
+}
+
+#[test]
 fn interact_after_any_search_step_selects_the_cell_of_the_match_that_shows() {
     for heights in [&[6, 1][..], &[1, 20, 1], &[3, 1, 3], &[1, 1, 9, 2, 1]] {
         let steps = heights.iter().sum::<usize>() as i32;

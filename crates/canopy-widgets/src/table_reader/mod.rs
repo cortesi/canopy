@@ -329,8 +329,9 @@ impl TableReader {
 
     /// Select a cell, so the navigation intents move the selection instead
     /// of the rows. The selection starts at the current search match's cell
-    /// when it shows in the rows, and otherwise at the first cell in view. A
-    /// table with no rows has no cell to select.
+    /// when the match or the first line of the cell shows in the rows, and
+    /// otherwise at the first cell in view. A table with no rows has no cell
+    /// to select.
     #[command]
     pub fn interact(&mut self, ctx: &mut dyn Context) {
         if self.cursor.is_some() || !self.has_cells() {
@@ -353,7 +354,8 @@ impl TableReader {
                 let line = laid
                     .flow
                     .byte_line(found.row, found.column, found.bytes.start)?;
-                (in_view(line) && laid.flow.columns().contains(&found.column)).then_some(cell)
+                let shows = in_view(line) || shows(cell.0);
+                (shows && laid.flow.columns().contains(&cell.1)).then_some(cell)
             });
             found.unwrap_or_else(|| {
                 let row = laid.flow.row_at(top).unwrap_or(0);
