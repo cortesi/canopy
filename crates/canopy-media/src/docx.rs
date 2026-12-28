@@ -196,6 +196,12 @@ impl Lists {
         format!("{}{marker} ", " ".repeat(indent))
     }
 
+    /// Leave the open items, so that the next item nests in none of them. Its
+    /// list goes on counting.
+    fn leave(&mut self) {
+        self.open.clear();
+    }
+
     /// End every list, so that the next item starts one.
     fn end(&mut self) {
         self.counters.clear();
@@ -375,7 +381,11 @@ fn render_paragraph(
         });
     }
 
-    lists.end();
+    if unlisted {
+        lists.leave();
+    } else {
+        lists.end();
+    }
     Some(RenderedParagraph {
         text: trimmed.to_owned(),
         is_list: false,
@@ -1057,6 +1067,13 @@ mod tests {
         fs::write(&path, synthetic_test_docx("Report", "", body))?;
         let doc = extract_docx(&path, &CancelToken::new())?;
         assert_eq!(doc.markdown, "# Report");
+        Ok(())
+    }
+
+    #[test]
+    fn a_paragraph_taken_out_of_a_list_leaves_its_numbers() -> anyhow::Result<()> {
+        let items = [item(2, 0, "a"), item(0, 0, "cont"), item(2, 0, "b")];
+        assert_eq!(preview(&items.concat())?, "1. a\n\ncont\n\n2. b");
         Ok(())
     }
 
