@@ -21,9 +21,7 @@ use canopy::{
 
 use super::{
     EditMode, EditorConfig, LineNumbers, WrapMode,
-    layout::{
-        LayoutCache, LineLayout, Wrap, WrapSegment, layout_line, metrics, point_for_position,
-    },
+    layout::{LayoutCache, Wrap, WrapSegment, metrics, point_for_position},
     search::{PromptState, SearchDirection, SearchState},
     vi::{Entry, InsertKey, Motion, Press, Target, ViMode, ViState},
 };
@@ -1602,69 +1600,35 @@ impl Editor {
         self.search.current_index().map_or(0, |index| index + 1)
     }
 
-    /// Return one display row per match for the scrollbar track.
-    ///
-    /// Matches arrive in ascending order without spanning lines, so one
-    /// forward pass maps them all: lines are visited monotonically, and each
-    /// lays out at most twice, once while advancing and once for its own
-    /// matches. The layout cache answers when it is current for `content`;
-    /// otherwise lines lay out directly, which still costs a single scan no
-    /// matter how many matches share a line. Same-row matches collapse into
-    /// one mark, so marks never outnumber the rows they sit on. A match past
-    /// the end of the buffer belongs to a changed buffer and is skipped.
+    /// Return the display rows that hold matches, in ascending order, for the
+    /// scrollbar track. The layout cache answers when it is current for
+    /// `content`, and otherwise one layout of the text does. A match past the
+    /// end of the buffer belongs to a changed buffer and is skipped.
     fn match_rows(&self, content: Size) -> Vec<u32> {
-        if self.config.wrap == WrapMode::None {
-            let mut rows = Vec::new();
-            for range in self.search.matches() {
-                if range.start.line >= self.buffer.line_count() {
-                    continue;
-                }
-                let row = u32::try_from(range.start.line).unwrap_or(u32::MAX);
-                if rows.last() != Some(&row) {
-                    rows.push(row);
-                }
-            }
-            return rows;
+        if self.search.matches().is_empty() {
+            return Vec::new();
         }
-        let wrap = self.wrap(content.w);
-        let layout = &self.layout;
-        let buffer = &self.buffer;
-        let cached = layout.metrics_for(buffer, wrap).is_some();
-        let mut memo: Option<(usize, LineLayout)> = None;
-        let mut layout_of = |index: usize| -> LineLayout {
-            if let Some((line, laid_out)) = &memo
-                && *line == index
-            {
-                return laid_out.clone();
-            }
-            let laid_out = if cached {
-                layout.line(index).cloned()
+        let lines = self.buffer.line_count();
+        let starts = self.search.matches().iter().map(|range| range.start);
+        let starts = starts.filter(|start| start.line < lines);
+        let mut rows: Vec<u32> = if self.config.wrap == WrapMode::None {
+            starts
+                .map(|start| u32::try_from(start.line).unwrap_or(u32::MAX))
+                .collect()
+        } else {
+            let wrap = self.wrap(content.w);
+            let direct;
+            let layout = if self.layout.metrics_for(&self.buffer, wrap).is_some() {
+                &self.layout
             } else {
-                None
-            }
-            .unwrap_or_else(|| layout_line(&buffer.line_text(index), wrap));
-            memo = Some((index, laid_out.clone()));
-            laid_out
+                direct = LayoutCache::built(&self.buffer, wrap);
+                &direct
+            };
+            starts
+                .map(|start| layout.point_for_position(&self.buffer, start).y)
+                .collect()
         };
-        let mut rows = Vec::new();
-        let mut line_idx = 0usize;
-        let mut row = 0u32;
-        for range in self.search.matches() {
-            let line = range.start.line;
-            if line >= buffer.line_count() {
-                continue;
-            }
-            while line_idx < line {
-                row = row.saturating_add(layout_of(line_idx).display_lines() as u32);
-                line_idx += 1;
-            }
-            let column = buffer.column_for_position(range.start, wrap.tab_stop);
-            let segment = layout_of(line).segment_for_column(column) as u32;
-            let mark = row.saturating_add(segment);
-            if rows.last() != Some(&mark) {
-                rows.push(mark);
-            }
-        }
+        rows.dedup();
         rows
     }
 

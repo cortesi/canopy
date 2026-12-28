@@ -151,6 +151,14 @@ impl LayoutCache {
         }
     }
 
+    /// Construct a cache that is current for `buffer`, which keeps the change
+    /// that [`Self::sync`] takes.
+    pub fn built(buffer: &TextBuffer, wrap: Wrap) -> Self {
+        let mut layout = Self::new();
+        layout.rebuild_all(buffer, wrap);
+        layout
+    }
+
     /// Synchronize layout state with the buffer and wrapping parameters.
     pub fn sync(&mut self, buffer: &mut TextBuffer, wrap: Wrap) {
         let revision = buffer.revision();
