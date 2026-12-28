@@ -846,17 +846,11 @@ impl Canopy {
         baseline: ScriptJournalBaseline,
         result: &Result<T>,
     ) {
-        let duration_ms = u64::try_from(
-            self.now()
-                .saturating_duration_since(baseline.started)
-                .as_millis(),
-        )
-        .unwrap_or(u64::MAX);
         let mut logs = self.script.host.logs();
         let logs = logs.split_off(baseline.logs.min(logs.len()));
         let mut assertions = self.script.host.assertions();
         let assertions = assertions.split_off(baseline.assertions.min(assertions.len()));
-        self.push_journal_entry(origin, source, result, logs, assertions, duration_ms);
+        self.push_journal_entry(origin, source, baseline.started, result, logs, assertions);
     }
 
     /// Append a top-level evaluation to the journal, with the logs and the
@@ -869,28 +863,29 @@ impl Canopy {
         result: &Result<T>,
         output: &script::ScriptOutput,
     ) {
-        let duration_ms = u64::try_from(self.now().saturating_duration_since(started).as_millis())
-            .unwrap_or(u64::MAX);
         self.push_journal_entry(
             ScriptOrigin::Eval,
             source,
+            started,
             result,
             output.logs.clone(),
             output.assertions.clone(),
-            duration_ms,
         );
     }
 
-    /// Append one entry to the journal.
+    /// Append one entry to the journal, for a script that ran from `started`
+    /// until now.
     fn push_journal_entry<T>(
         &mut self,
         origin: ScriptOrigin,
         source: &str,
+        started: Instant,
         result: &Result<T>,
         logs: Vec<String>,
         assertions: Vec<script::ScriptAssertion>,
-        duration_ms: u64,
     ) {
+        let duration_ms = u64::try_from(self.now().saturating_duration_since(started).as_millis())
+            .unwrap_or(u64::MAX);
         let id = self.journal.allocate_id();
         self.journal.push(ScriptJournalEntry {
             id,
