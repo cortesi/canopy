@@ -57,7 +57,7 @@ use crate::{
     replay::{ReplayEnvelope, ReplayStep, load_replay, write_replay},
     screenshot::{Screenshot, ScreenshotOptions},
     session::{Session, SessionKind, SessionManager},
-    term::{Read, TermRequest},
+    term::{ControlSocket, Read, TermRequest},
 };
 
 /// How long an app may take to serve automation, builds included: the wait of
@@ -730,21 +730,36 @@ async fn host_command(config: &LoadedConfig, args: RunArgs, size: ScreenSize) ->
         |_| {},
     )
     .await?;
-    if let Some(fixture) = args.fixture {
-        Session::share_live(host.client())
-            .apply_fixture(fixture)
-            .await?;
-    }
-    let listener = term::bind_control(&host)?;
-    // The socket is the readiness signal a detached launcher reads.
-    println!("{}", socket.display());
-    io::stdout().flush()?;
-    term::serve_control(host, listener).await?;
+    let control = match open_host(&host, args.fixture).await {
+        Ok(control) => control,
+        Err(error) => {
+            // Only a stop removes the app's socket.
+            drop(host.stop().await);
+            return Err(error);
+        }
+    };
+    term::serve_control(host, control).await?;
     // A detached host logs only what fails, so a clean exit leaves no log.
     if detached {
         drop(fs::remove_file(term::log_path(&socket)));
     }
     Ok(())
+}
+
+/// Apply `fixture` to a hosted app, bind its control socket, and print the
+/// app's socket.
+async fn open_host(host: &TermHost, fixture: Option<String>) -> Result<ControlSocket> {
+    if let Some(fixture) = fixture {
+        Session::share_live(host.client())
+            .apply_fixture(fixture)
+            .await?;
+    }
+    let control = ControlSocket::bind(host.socket())?;
+    // The socket is the readiness signal a detached launcher reads.
+    let mut stdout = io::stdout();
+    writeln!(stdout, "{}", host.socket().display())?;
+    stdout.flush()?;
+    Ok(control)
 }
 
 /// Start a host in the background, wait until it serves its control socket,
@@ -1287,18 +1302,21 @@ mod tests {
     use canopy::{
         Canopy, CanopyBuilder, geom::Size, runtime::TurnInput, script::Fixture, testing::contracts,
     };
-    use canopy_mcp::{AppMetadata, BootstrapResponse, ExecutionMode, ResetPolicy, serve_uds};
+    use canopy_mcp::{
+        AppMetadata, BootstrapResponse, ExecutionMode, READY_LINE, ResetPolicy, serve_uds,
+    };
     use futures::{StreamExt, executor};
     use tmcp::{
         Arguments, Client, ClientCtx, ClientHandler,
         schema::{ClientRequest, ServerNotification, ToolResultMode},
     };
     use tokio::{
-        io::{duplex, split},
+        io::{AsyncWriteExt as _, duplex, split},
+        net::{UnixListener, UnixStream},
         runtime::Builder,
         sync::{Mutex, mpsc as async_mpsc, oneshot},
         task::{self, JoinHandle},
-        time::timeout,
+        time::{sleep, timeout},
     };
 
     #[test]
@@ -1314,20 +1332,71 @@ mod tests {
         Ok(())
     }
 
+    /// Return the arguments that run the shell script `script` as the app.
+    fn run_args(script: &str, fixture: Option<&str>) -> RunArgs {
+        RunArgs {
+            frame_mode: None,
+            fixture: fixture.map(str::to_owned),
+            pty: None,
+            detach: false,
+            ready_timeout: BOUND.as_secs(),
+            host_socket: None,
+            command: ["sh", "-c", script].map(str::to_owned).to_vec(),
+        }
+    }
+
+    /// Serve live automation for the app of `config`, which serves none
+    /// itself, once its launch waits for that. Return the app's socket and the
+    /// serving task.
+    async fn serve_for_app(config: &LoadedConfig) -> Result<(PathBuf, JoinHandle<()>)> {
+        let sockets = config.socket_dir();
+        let ready = timeout(BOUND, async {
+            loop {
+                let mut paths = fs::read_dir(&sockets)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|entry| Some(entry.ok()?.path()));
+                if let Some(ready) =
+                    paths.find(|path| path.extension().is_some_and(|name| name == "ready"))
+                {
+                    break ready;
+                }
+                sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .context("a launch waits for its app")?;
+        let socket = ready.with_extension("sock");
+        let server = serve_peer(UnixListener::bind(&socket)?, Peer::default());
+        UnixStream::connect(&ready)
+            .await?
+            .write_all(READY_LINE.as_bytes())
+            .await?;
+        Ok((socket, server))
+    }
+
+    #[tokio::test]
+    async fn regression_a_host_whose_fixture_fails_leaves_no_socket() -> Result<()> {
+        let project = tempfile::tempdir()?;
+        let config = LoadedConfig::from_toml("", project.path());
+        let args = run_args("exec cat", Some("bad"));
+        let (hosted, served) = tokio::join!(
+            host_command(&config, args, ScreenSize::default()),
+            serve_for_app(&config)
+        );
+        let (socket, server) = served?;
+        let error = hosted.expect_err("the app refuses the fixture");
+        assert!(error.to_string().contains("fixture rejected"), "{error}");
+        assert!(!socket.exists(), "the host removes the socket of its app");
+        server.abort();
+        Ok(())
+    }
+
     #[tokio::test]
     async fn regression_a_run_that_a_signal_ends_fails() -> Result<()> {
         let project = tempfile::tempdir()?;
         let config = LoadedConfig::from_toml("", project.path());
-        let args = RunArgs {
-            frame_mode: None,
-            fixture: None,
-            pty: None,
-            detach: false,
-            ready_timeout: 1,
-            host_socket: None,
-            command: ["sh", "-c", "kill -KILL $$"].map(str::to_owned).to_vec(),
-        };
-        let error = run_command(config, args)
+        let error = run_command(config, run_args("kill -KILL $$", None))
             .await
             .expect_err("the app has no status of its own");
         assert!(error.to_string().contains("signal: 9"), "{error}");
@@ -1365,7 +1434,9 @@ mod tests {
     use super::*;
     use crate::{
         replay::ReplayExpectation,
-        session::tests::{factory_session, manager_with_session, peer_session, request},
+        session::tests::{
+            Peer, factory_session, manager_with_session, peer_session, request, serve_peer,
+        },
     };
 
     #[test]

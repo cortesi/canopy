@@ -203,7 +203,7 @@ impl TermResponse {
 }
 
 /// The hosted app, as the control loop drives it.
-trait Host {
+pub trait Host {
     /// Press `keys`, then return what `read` asks for.
     async fn drive(&mut self, keys: &[String], read: &Read) -> Result<Option<Vec<String>>>;
     /// Return the decorated cells after processing the last frame.
@@ -257,27 +257,37 @@ impl Host for TermHost {
     }
 }
 
-/// Bind the control socket beside the app's socket, so clients can connect
-/// before [`serve_control`] runs.
-pub fn bind_control(host: &TermHost) -> Result<UnixListener> {
-    let path = control_path(host.socket());
-    UnixListener::bind(&path).with_context(|| format!("bind {}", path.display()))
+/// The control socket of a hosted app. Clients can connect once it is bound,
+/// before [`serve_control`] runs. The socket file goes when this drops.
+pub struct ControlSocket {
+    /// The listening socket.
+    listener: UnixListener,
+    /// Where the socket lives.
+    path: PathBuf,
+}
+
+impl ControlSocket {
+    /// Bind the control socket beside the app's automation socket.
+    pub fn bind(socket: &Path) -> Result<Self> {
+        let path = control_path(socket);
+        let listener =
+            UnixListener::bind(&path).with_context(|| format!("bind {}", path.display()))?;
+        Ok(Self { listener, path })
+    }
+}
+
+impl Drop for ControlSocket {
+    fn drop(&mut self) {
+        drop(fs::remove_file(&self.path));
+    }
 }
 
 /// Serve requests on the control socket until a request stops the host or
 /// the app exits, then stop the app and remove both sockets.
-pub async fn serve_control(host: TermHost, listener: UnixListener) -> Result<()> {
-    let path = control_path(host.socket());
-    serve_at(host, listener, &path).await
-}
-
-/// Accept control connections on `listener`, bound at `path`, until one
-/// stops the host or the app exits. Stop the host on every path, then remove
-/// `path`.
-async fn serve_at(mut host: impl Host, listener: UnixListener, path: &Path) -> Result<()> {
-    let result = run(&mut host, &listener).await;
+pub async fn serve_control(mut host: impl Host, control: ControlSocket) -> Result<()> {
+    let result = run(&mut host, &control.listener).await;
     let stopped = host.stop().await;
-    drop(fs::remove_file(path));
+    drop(control);
     result.and(stopped)
 }
 
@@ -536,12 +546,10 @@ mod tests {
         /// current local set.
         fn start() -> Result<Self> {
             let dir = tempfile::tempdir()?;
-            let path = dir.path().join("app.sock.term");
-            let listener = UnixListener::bind(&path)?;
+            let control = ControlSocket::bind(&dir.path().join("app.sock"))?;
+            let path = control.path.clone();
             let host = FakeHost::default();
-            let served = host.clone();
-            let at = path.clone();
-            let task = task::spawn_local(async move { serve_at(served, listener, &at).await });
+            let task = task::spawn_local(serve_control(host.clone(), control));
             Ok(Self {
                 _dir: dir,
                 path,

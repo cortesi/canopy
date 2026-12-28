@@ -695,8 +695,9 @@ pub mod tests {
     /// How long the peer runs the script `slow`.
     const SLOW: Duration = Duration::from_secs(60);
 
+    /// A stateful app, which refuses the fixture `bad`.
     #[derive(Clone, Default)]
-    struct Peer {
+    pub struct Peer {
         calls: Arc<Mutex<Vec<String>>>,
     }
 
@@ -917,7 +918,7 @@ pub mod tests {
     }
 
     /// Serve a stateful peer on `socket`, one connection after another.
-    fn serve_peer(listener: UnixListener, peer: Peer) -> JoinHandle<()> {
+    pub fn serve_peer(listener: UnixListener, peer: Peer) -> JoinHandle<()> {
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let peer = peer.clone();
