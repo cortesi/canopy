@@ -370,10 +370,10 @@ impl Editor {
                 if op == Operator::Change {
                     return self.resolve_change_word(cursor, line, line_len, bigword);
                 }
+                // On the last character of the text the motion fails, but it
+                // still covers that character, as in Vim.
                 let mut vim = Vim::new(&self.buffer, cursor).with_bigword(bigword);
-                if !vim.fwd_word(true) {
-                    return None;
-                }
+                vim.fwd_word(true);
                 let target = if vim.cursor().line > line {
                     TextPosition::new(line, line_len)
                 } else {
@@ -387,13 +387,11 @@ impl Editor {
             Motion::WordEnd | Motion::BigWordEnd => {
                 let start = motion::clamp_to_char(&self.buffer, cursor);
                 let mut vim = Vim::new(&self.buffer, start).with_bigword(bigword);
-                if !vim.end_word(false, false) {
-                    return None;
-                }
-                Some(ResolvedTarget::Range {
-                    range: TextRange::new(start, self.after_char(vim.cursor())),
-                    linewise: false,
-                })
+                // With no word end left, the motion covers the rest of the
+                // text, as in Vim.
+                vim.end_word(false, false);
+                let last = motion::clamp_to_char(&self.buffer, vim.cursor());
+                Self::exclusive_between(start, self.after_char(last))
             }
             Motion::WordBackward | Motion::BigWordBackward => {
                 let mut vim = Vim::new(&self.buffer, cursor).with_bigword(bigword);

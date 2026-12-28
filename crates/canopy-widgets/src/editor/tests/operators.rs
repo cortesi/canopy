@@ -368,3 +368,25 @@ fn x_deletes_characters_and_no_line_breaks() {
         assert_eq!(e.cursor(), cursor, "{keys} on {text:?}");
     }
 }
+
+#[test]
+fn word_operators_take_the_last_character_of_the_text() {
+    // Regression: `dw` and `de` did nothing there. The outcomes are Neovim's.
+    for (text, start, keys, expected) in [
+        ("foo b", (0, 4), "dw", "foo "),
+        ("foo b", (0, 4), "dW", "foo "),
+        ("foo bar", (0, 6), "de", "foo ba"),
+        ("foo bar  ", (0, 6), "dE", "foo ba"),
+        ("foo\n", (0, 2), "de", "fo"),
+        ("foo b", (0, 4), "ceX<Esc>", "foo X"),
+        ("foo b", (0, 4), "ywP", "foo bb"),
+        ("", (0, 0), "dw", ""),
+        ("", (0, 0), "de", ""),
+    ] {
+        assert_eq!(
+            run(text, start, keys).text(),
+            expected,
+            "{keys} on {text:?}"
+        );
+    }
+}
