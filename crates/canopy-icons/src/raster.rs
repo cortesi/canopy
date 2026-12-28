@@ -33,14 +33,10 @@ impl CanvasSize {
     }
 }
 
-/// Pre-rasterized monochrome alpha mask (`width * height` bytes) reusable
-/// across any foreground tint color without re-parsing the SVG.
+/// Pre-rasterized monochrome alpha mask of a [`CanvasSize`], reusable across
+/// any foreground tint color without re-parsing the SVG.
 #[derive(Clone, Debug)]
 pub struct AlphaMask {
-    /// Mask width in pixels.
-    pub(crate) width: u32,
-    /// Mask height in pixels.
-    pub(crate) height: u32,
     /// One coverage byte per pixel (`0..=255`).
     pub(crate) alpha: Vec<u8>,
 }
@@ -85,11 +81,7 @@ pub fn rasterize_stroked_inner(
         .iter()
         .map(|px| px[3])
         .collect();
-    Some(AlphaMask {
-        width: canvas.width,
-        height: canvas.height,
-        alpha,
-    })
+    Some(AlphaMask { alpha })
 }
 
 /// Rasterize an arbitrary user `.svg` document into unassociated-alpha RGBA8.

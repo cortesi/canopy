@@ -300,6 +300,35 @@ impl IconCache {
         self.use_seq
     }
 
+    /// Give the pixels `rgba` of a mask tinted with `fg` an image ID, and cache
+    /// them within the bounds.
+    fn insert_raster(
+        &mut self,
+        mask: MaskKey,
+        fg: (u8, u8, u8),
+        rgba: Vec<u8>,
+        stamp: u64,
+    ) -> IconRaster {
+        let raster = IconRaster {
+            id: GraphicId::allocate(),
+            revision: 1,
+            width: mask.canvas.width,
+            height: mask.canvas.height,
+            rgba: Arc::new(rgba),
+        };
+        self.raster_bytes = self.raster_bytes.saturating_add(raster.rgba.len());
+        self.rasters.insert(
+            RasterKey { mask, fg },
+            RasterEntry {
+                raster: raster.clone(),
+                last_frame: self.frame_epoch,
+                last_use: stamp,
+            },
+        );
+        self.evict_rasters();
+        raster
+    }
+
     /// Evict least-recently-used rasters from earlier frames until entry count
     /// and byte budget are within configured bounds.
     fn evict_rasters(&mut self) {
@@ -390,9 +419,8 @@ impl IconProvider for IconCache {
 
         // Level 1: exact tinted raster cache hit (zero heap allocation).
         let stamp = self.next_use();
-        let frame_epoch = self.frame_epoch;
         if let Some(entry) = self.rasters.get_mut(&raster_lookup as &dyn RasterKeyView) {
-            entry.last_frame = frame_epoch;
+            entry.last_frame = self.frame_epoch;
             entry.last_use = stamp;
             return Some(entry.raster.clone());
         }
@@ -406,29 +434,9 @@ impl IconProvider for IconCache {
         // Level 2: reusable alpha mask hit (cheap re-tint, no SVG re-parse).
         if let Some(mask_entry) = self.masks.get_mut(&mask_lookup as &dyn MaskKeyView) {
             mask_entry.last_use = stamp;
-            let rgba = Arc::new(mask_entry.mask.tint(request.fg));
-            let raster = IconRaster {
-                id: GraphicId::allocate(),
-                revision: 1,
-                width: mask_entry.mask.width,
-                height: mask_entry.mask.height,
-                rgba,
-            };
-            let owned_key = RasterKey {
-                mask: owned_mask_key(mask_lookup),
-                fg: request.fg,
-            };
-            self.raster_bytes = self.raster_bytes.saturating_add(raster.rgba.len());
-            self.rasters.insert(
-                owned_key,
-                RasterEntry {
-                    raster: raster.clone(),
-                    last_frame: frame_epoch,
-                    last_use: stamp,
-                },
-            );
-            self.evict_rasters();
-            return Some(raster);
+            let rgba = mask_entry.mask.tint(request.fg);
+            let mask = owned_mask_key(mask_lookup);
+            return Some(self.insert_raster(mask, request.fg, rgba, stamp));
         }
 
         // Level 3: rasterize from the highest-priority valid candidate source.
@@ -485,27 +493,7 @@ impl IconProvider for IconCache {
             self.evict_masks();
         }
 
-        let raster = IconRaster {
-            id: GraphicId::allocate(),
-            revision: 1,
-            width: canvas.width,
-            height: canvas.height,
-            rgba: Arc::new(rgba),
-        };
-        self.raster_bytes = self.raster_bytes.saturating_add(raster.rgba.len());
-        self.rasters.insert(
-            RasterKey {
-                mask: owned_mask,
-                fg: request.fg,
-            },
-            RasterEntry {
-                raster: raster.clone(),
-                last_frame: frame_epoch,
-                last_use: stamp,
-            },
-        );
-        self.evict_rasters();
-        Some(raster)
+        Some(self.insert_raster(owned_mask, request.fg, rgba, stamp))
     }
 }
 
