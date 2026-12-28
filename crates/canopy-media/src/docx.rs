@@ -73,7 +73,7 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
         .map_or_else(HashMap::new, |xml| parse_hyperlinks(&xml));
 
     let numbering = read_entry_text(&mut archive, "word/numbering.xml", &mut budget)?
-        .map_or_else(HashMap::new, |xml| parse_numbering(&xml));
+        .map_or_else(Numbering::default, |xml| parse_numbering(&xml));
 
     let Some(doc_xml) = read_entry_text(&mut archive, "word/document.xml", &mut budget)? else {
         return Err(PreviewError::Decode(
@@ -165,8 +165,18 @@ impl Target {
 
 struct RenderCtx<'a> {
     rels: &'a HashMap<String, Target>,
-    numbering: &'a HashMap<(String, usize), Level>,
+    numbering: &'a Numbering,
     cancel: &'a CancelToken,
+}
+
+/// The lists that a document defines.
+#[derive(Default)]
+struct Numbering {
+    /// Each list at each level.
+    levels: HashMap<(String, usize), Level>,
+    /// The list and the level of the paragraphs of each style that a
+    /// definition names, by its name in lower case.
+    styles: HashMap<String, (String, usize)>,
 }
 
 /// How a list marks and counts its items at one level.
@@ -211,14 +221,9 @@ struct OpenItem {
 impl Lists {
     /// Count an item of the list `num_id` at `level`, and return its number,
     /// or none for a bullet.
-    fn count(
-        &mut self,
-        num_id: String,
-        level: usize,
-        numbering: &HashMap<(String, usize), Level>,
-    ) -> Option<usize> {
+    fn count(&mut self, num_id: String, level: usize, numbering: &Numbering) -> Option<usize> {
         let mut key = (num_id, level);
-        let format = *numbering.get(&key)?;
+        let format = *numbering.levels.get(&key)?;
         let counters = self.counters.entry(format.definition).or_default();
         let last = counters[level].filter(|_| !format.own_start || self.started.contains(&key));
         let number = last.map_or(format.start, |last| last + 1);
@@ -228,7 +233,7 @@ impl Lists {
         }
         for (deeper, counter) in counters.iter_mut().enumerate().skip(level + 1) {
             key.1 = deeper;
-            let format = numbering.get(&key);
+            let format = numbering.levels.get(&key);
             if format.is_some_and(|format| level < format.restart) {
                 *counter = None;
             }
@@ -236,19 +241,28 @@ impl Lists {
         format.ordered.then_some(number)
     }
 
-    /// Count the item, if it is one, that the paragraph with the properties
-    /// `ppr` is, where the preview draws no item for it.
-    fn count_undrawn(&mut self, ppr: Node<'_, '_>, numbering: &HashMap<(String, usize), Level>) {
-        // A tracked change can take the paragraph away, with its number.
+    /// Count the paragraph with the properties `ppr` if it, or else its style,
+    /// names a list, and return its number.
+    fn count_paragraph(&mut self, ppr: Node<'_, '_>, numbering: &Numbering) -> Option<usize> {
+        let (num_id, level) = list_of(ppr).or_else(|| {
+            let style = child(ppr, "pStyle").and_then(|n| attr(n, "val"))?;
+            numbering.styles.get(&style.to_ascii_lowercase()).cloned()
+        })?;
+        self.count(num_id, level, numbering)
+    }
+
+    /// Count a paragraph that the preview does not draw, unless a tracked
+    /// change takes it away.
+    fn count_undrawn(&mut self, ppr: Node<'_, '_>, numbering: &Numbering) {
         let removed = child(ppr, "rPr")
             .is_some_and(|rpr| child(rpr, "del").or(child(rpr, "moveFrom")).is_some());
-        if !removed && let Some((num_id, level)) = list_of(ppr) {
-            self.count(num_id, level, numbering);
+        if !removed {
+            self.count_paragraph(ppr, numbering);
         }
     }
 
     /// Count the items in the cells of the table `tbl`, which show no number.
-    fn count_cells(&mut self, tbl: Node<'_, '_>, numbering: &HashMap<(String, usize), Level>) {
+    fn count_cells(&mut self, tbl: Node<'_, '_>, numbering: &Numbering) {
         let mut nodes = vec![tbl];
         while let Some(node) = nodes.pop() {
             if node.tag_name().name() != "p" {
@@ -434,10 +448,9 @@ fn render_paragraph(
         }
         return None;
     }
-    // A heading or a quote can be an item too, and counts as one.
-    let item = list_info
-        .filter(|_| !unlisted)
-        .map(|(num_id, level)| (level, lists.count(num_id, level, ctx.numbering)));
+    // A heading, a quote, or a paragraph that only its style puts in a list
+    // counts too, although it shows as no item.
+    let number = ppr.and_then(|ppr| lists.count_paragraph(ppr, ctx.numbering));
 
     // Check heading / quote styles first.
     if let Some(style_name) = style.as_deref() {
@@ -466,7 +479,7 @@ fn render_paragraph(
         }
     }
 
-    if let Some((level, number)) = item {
+    if let Some((_, level)) = list_info.filter(|_| !unlisted) {
         return Some(RenderedParagraph {
             text: lists.next_item(level, number) + &lists.indent(trimmed),
             is_list: true,
@@ -881,9 +894,8 @@ fn parse_hyperlinks(xml: &str) -> HashMap<String, Target> {
     map
 }
 
-/// Map `(numId, ilvl)` to how that list marks its items at that level.
-fn parse_numbering(xml: &str) -> HashMap<(String, usize), Level> {
-    let mut result = HashMap::new();
+fn parse_numbering(xml: &str) -> Numbering {
+    let mut result = Numbering::default();
     let Ok(doc) = Document::parse(xml) else {
         return result;
     };
@@ -893,7 +905,7 @@ fn parse_numbering(xml: &str) -> HashMap<(String, usize), Level> {
             .and_then(|v| v.parse::<u16>().ok())
             .map(usize::from)
     };
-    let mut definitions: HashMap<String, [Level; LIST_LEVEL_LIMIT + 1]> = HashMap::new();
+    let mut definitions = HashMap::new();
     for (definition, abs) in doc
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "abstractNum")
@@ -902,7 +914,8 @@ fn parse_numbering(xml: &str) -> HashMap<(String, usize), Level> {
         let Some(abs_id) = attr(abs, "abstractNumId") else {
             continue;
         };
-        let mut levels = array::from_fn(|ilvl| Level {
+        let mut styles = Vec::new();
+        let mut levels: [Level; LIST_LEVEL_LIMIT + 1] = array::from_fn(|ilvl| Level {
             ordered: false,
             definition,
             start: 1,
@@ -927,8 +940,11 @@ fn parse_numbering(xml: &str) -> HashMap<(String, usize), Level> {
                 .is_some_and(|fmt| !fmt.eq_ignore_ascii_case("bullet") && fmt != "none");
             level.start = number(lvl, "start").unwrap_or(1);
             level.restart = number(lvl, "lvlRestart").map_or(ilvl, |restart| restart.min(ilvl));
+            if let Some(style) = child(lvl, "pStyle").and_then(|n| attr(n, "val")) {
+                styles.push((style.to_ascii_lowercase(), ilvl));
+            }
         }
-        definitions.insert(abs_id.to_owned(), levels);
+        definitions.insert(abs_id.to_owned(), (levels, styles));
     }
 
     for num in doc
@@ -945,9 +961,14 @@ fn parse_numbering(xml: &str) -> HashMap<(String, usize), Level> {
         else {
             continue;
         };
-        let Some(mut levels) = definitions.get(abs_id).copied() else {
+        let Some((levels, styles)) = definitions.get_mut(abs_id) else {
             continue;
         };
+        // Any list of the definition counts for a style of it.
+        for (style, ilvl) in styles.drain(..) {
+            result.styles.insert(style, (num_id.to_owned(), ilvl));
+        }
+        let mut levels = *levels;
         for own in num
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == "lvlOverride")
@@ -961,7 +982,7 @@ fn parse_numbering(xml: &str) -> HashMap<(String, usize), Level> {
             }
         }
         for (ilvl, level) in levels.into_iter().enumerate() {
-            result.insert((num_id.to_owned(), ilvl), level);
+            result.levels.insert((num_id.to_owned(), ilvl), level);
         }
     }
     result
@@ -1031,6 +1052,10 @@ pub fn synthetic_test_docx(title: &str, author: &str, body_xml: &str) -> Vec<u8>
     <w:lvl w:ilvl="1"><w:start w:val="0"/><w:numFmt w:val="decimal"/></w:lvl>
     <w:lvl w:ilvl="2"><w:numFmt w:val="decimal"/><w:lvlRestart w:val="1"/></w:lvl>
   </w:abstractNum>
+  <w:abstractNum w:abstractNumId="6">
+    <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:pStyle w:val="Heading2"/></w:lvl>
+    <w:lvl w:ilvl="1"><w:numFmt w:val="decimal"/></w:lvl>
+  </w:abstractNum>
   <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
   <w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num>
   <w:num w:numId="3"><w:abstractNumId w:val="3"/></w:num>
@@ -1041,6 +1066,7 @@ pub fn synthetic_test_docx(title: &str, author: &str, body_xml: &str) -> Vec<u8>
     <w:lvlOverride w:ilvl="1"><w:startOverride w:val="4"/></w:lvlOverride>
   </w:num>
   <w:num w:numId="7"><w:abstractNumId w:val="5"/></w:num>
+  <w:num w:numId="8"><w:abstractNumId w:val="6"/></w:num>
 </w:numbering>"#;
         let _ = zip.start_file("word/numbering.xml", opts);
         let _ = zip.write_all(numbering.as_bytes());
@@ -1196,16 +1222,16 @@ mod tests {
         let numbering = parse_numbering(&format!(
             r#"<numbering><abstractNum abstractNumId="1">{levels}</abstractNum>{lists}</numbering>"#
         ));
-        let last = numbering.get(&("99".to_owned(), 6));
+        let last = numbering.levels.get(&("99".to_owned(), 6));
         assert!(last.is_some_and(|level| level.ordered));
-        assert_eq!(numbering.len(), 700);
+        assert_eq!(numbering.levels.len(), 700);
     }
 
     #[test]
     fn blanks_that_the_preview_drops_do_not_cut_later_text() -> anyhow::Result<()> {
         let ctx = RenderCtx {
             rels: &HashMap::new(),
-            numbering: &HashMap::new(),
+            numbering: &Numbering::default(),
             cancel: &CancelToken::new(),
         };
         let blanks = format!("<r><t>{}</t></r>", " ".repeat(MARKDOWN_OUTPUT_LIMIT + 1));
@@ -1226,7 +1252,7 @@ mod tests {
         let rels = HashMap::from([("a".to_owned(), Target::new(&url))]);
         let ctx = RenderCtx {
             rels: &rels,
-            numbering: &HashMap::new(),
+            numbering: &Numbering::default(),
             cancel: &CancelToken::new(),
         };
         let link = r#"<hyperlink id="a"><r><t>x</t></r></hyperlink>"#;
@@ -1479,6 +1505,29 @@ mod tests {
     }
 
     #[test]
+    fn a_paragraph_that_its_style_puts_in_a_list_counts() -> anyhow::Result<()> {
+        // List 8 names the style Heading2 for its first level.
+        let body = [
+            styled("Heading2", "a"),
+            item(8, 1, "x"),
+            item(8, 1, "y"),
+            styled("Heading2", "b"),
+            item(8, 1, "z"),
+            item(8, 0, "c"),
+        ];
+        assert_eq!(
+            preview(&body.concat())?,
+            "## a\n\n1. x\n2. y\n\n## b\n\n1. z\n\n3) c"
+        );
+        // The number 0 takes a heading out of the list of its style.
+        let unnumbered =
+            item(0, 0, "b").replace("<w:pPr>", r#"<w:pPr><w:pStyle w:val="Heading2"/>"#);
+        let body = [item(8, 1, "x"), unnumbered, item(8, 1, "y")];
+        assert_eq!(preview(&body.concat())?, "1. x\n\n## b\n\n2. y");
+        Ok(())
+    }
+
+    #[test]
     fn deep_items_count() -> anyhow::Result<()> {
         let deep = |open: &str, close: &str| {
             let body = [
@@ -1638,7 +1687,7 @@ mod tests {
         let url = format!("http://x{}y", " ".repeat(WALK_OUTPUT_LIMIT / 2));
         let ctx = RenderCtx {
             rels: &HashMap::from([("a".to_owned(), Target::new(&url))]),
-            numbering: &HashMap::new(),
+            numbering: &Numbering::default(),
             cancel: &CancelToken::new(),
         };
         let link = r#"<hyperlink id="a"><r><t>a</t></r></hyperlink>"#;
