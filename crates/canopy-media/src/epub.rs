@@ -6,7 +6,7 @@
 
 use std::{collections::HashMap, fmt::Write as _, path::Path};
 
-use roxmltree::{Children, Document, Node};
+use roxmltree::{Children, Document, Node, NodeId};
 
 use crate::{
     CancelToken, PreviewError,
@@ -514,7 +514,7 @@ fn render_html_list(node: Node<'_, '_>, ordered: bool, out: &mut String) {
                     text.push_str(trimmed_para);
                 }
             }
-            _ => render_inline_node(sub, text),
+            _ => render_inline_node(sub, &HashMap::new(), text),
         }
     }
     out.push('\n');
@@ -546,9 +546,15 @@ fn has_block_child(node: Node<'_, '_>) -> bool {
 }
 
 fn render_inline_html(node: Node<'_, '_>) -> String {
+    render_inline_with(node, &HashMap::new())
+}
+
+/// Render the inline content of `node`, with the text in `known` for the nodes
+/// that it names.
+fn render_inline_with(node: Node<'_, '_>, known: &HashMap<NodeId, String>) -> String {
     let mut out = String::new();
     for child in node.children() {
-        render_inline_node(child, &mut out);
+        render_inline_node(child, known, &mut out);
     }
     out
 }
@@ -583,8 +589,9 @@ struct OpenMark<'a> {
     text: String,
 }
 
-/// Append the inline Markdown of `node` to `out`.
-fn render_inline_node(node: Node<'_, '_>, out: &mut String) {
+/// Append the inline Markdown of `node` to `out`, with the text in `known` for
+/// the nodes that it names.
+fn render_inline_node(node: Node<'_, '_>, known: &HashMap<NodeId, String>, out: &mut String) {
     let mut open: Vec<Children<'_, '_>> = Vec::new();
     let mut marks: Vec<OpenMark<'_>> = Vec::new();
     let mut next = Some(node);
@@ -592,7 +599,9 @@ fn render_inline_node(node: Node<'_, '_>, out: &mut String) {
         let text = marks.last_mut().map_or(&mut *out, |mark| &mut mark.text);
         if let Some(node) = next {
             let tag = node.tag_name().name().to_ascii_lowercase();
-            if !render_inline_leaf(node, &tag, text) {
+            if let Some(known) = known.get(&node.id()) {
+                text.push_str(known);
+            } else if !render_inline_leaf(node, &tag, text) {
                 if marks.len() < NESTED_MARK_LIMIT
                     && let Some(mark) = Mark::of(node, &tag)
                 {
@@ -707,6 +716,8 @@ fn render_html_table(table: Node<'_, '_>) -> String {
     let is_row =
         |n: &Node<'_, '_>| n.is_element() && n.tag_name().name().eq_ignore_ascii_case("tr");
     let mut rows = Vec::new();
+    // The text of the cells past the limit, which each row around them shows.
+    let mut deep = HashMap::new();
     // Where each cell around the node ends in the source.
     let mut around: Vec<usize> = Vec::new();
     for node in table.descendants() {
@@ -714,20 +725,34 @@ fn render_html_table(table: Node<'_, '_>) -> String {
         while around.pop_if(|end| *end <= range.start).is_some() {}
         if is_cell(&node) && node.parent().is_some_and(|parent| is_row(&parent)) {
             around.push(range.end);
+            if around.len() == NESTED_MARK_LIMIT + 1 {
+                deep.insert(node.id(), render_inline_html(node));
+            }
         }
-        if !is_row(&node) || around.len() >= NESTED_MARK_LIMIT {
-            continue;
-        }
-        let cells: Vec<String> = node
-            .children()
-            .filter(is_cell)
-            .map(|cell| render_inline_html(cell).trim().to_owned())
-            .collect();
-        if !cells.is_empty() {
-            rows.push(cells);
+        if is_row(&node) && around.len() < NESTED_MARK_LIMIT {
+            rows.push(node);
         }
     }
-    format_markdown_table(&rows)
+    // The rows of nested tables repeat one text, so they stop to hold it where
+    // the table stops to show it. The blanks that a table drops do not count.
+    let mut bytes = 0;
+    let mut rendered = Vec::new();
+    for row in rows {
+        let mut cells = Vec::new();
+        for cell in row.children().filter(is_cell) {
+            let text = if bytes > MARKDOWN_OUTPUT_LIMIT {
+                String::new()
+            } else {
+                collapse_whitespace(&render_inline_with(cell, &deep))
+            };
+            bytes += text.len();
+            cells.push(text);
+        }
+        if !cells.is_empty() {
+            rendered.push(cells);
+        }
+    }
+    format_markdown_table(&rendered)
 }
 
 fn collect_raw_text(node: Node<'_, '_>) -> String {
@@ -1384,6 +1409,24 @@ mod tests {
         ));
         assert!(quoted.len() > WALK_OUTPUT_LIMIT, "{}", quoted.len());
         assert!(quoted.len() < WALK_OUTPUT_LIMIT + 1024, "{}", quoted.len());
+    }
+
+    #[test]
+    fn nested_tables_take_linear_time() {
+        let (sender, done) = mpsc::channel();
+        thread::spawn(move || {
+            let (start, end) = ("<table><tr><td>", "</td></tr></table>");
+            let text = "a ".repeat(500_000);
+            sender.send(xhtml_to_markdown(&format!(
+                "<html><body>{}{text}{}</body></html>",
+                start.repeat(50_000),
+                end.repeat(50_000)
+            )))
+        });
+        let table = done
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the table renders in time");
+        assert!(table.len() > MARKDOWN_OUTPUT_LIMIT, "{}", table.len());
     }
 
     #[test]
