@@ -444,10 +444,10 @@ fn render_block_children(
                     *truncated |= !push_bounded(out, "\n");
                     *in_list = false;
                 }
-                lists.end();
                 lists.count_inside(child, ctx.numbering);
                 let table = render_table(child, ctx);
                 if !table.is_empty() {
+                    lists.end();
                     if !out.is_empty() && !out.ends_with("\n\n") {
                         *truncated |= !push_bounded(out, "\n");
                     }
@@ -1911,6 +1911,15 @@ mod tests {
         let skipped = format!("<w:customXml>{}</w:customXml>", item(2, 0, "b"));
         let body = [item(2, 0, "a"), item(2, 1, "x"), skipped, item(2, 1, "y")];
         assert_eq!(preview(&body.concat())?, "1. a\n   1. x\n   1) y");
+        Ok(())
+    }
+
+    #[test]
+    fn a_table_that_the_preview_does_not_draw_ends_no_list() -> anyhow::Result<()> {
+        let row = "<w:tr><w:tc><w:p><w:r><w:t>c</w:t></w:r></w:p></w:tc></w:tr>";
+        let table = format!("<w:tbl><w:sdt><w:sdtContent>{row}</w:sdtContent></w:sdt></w:tbl>");
+        let body = [item(1, 0, "a"), table, item(1, 1, "b")];
+        assert_eq!(preview(&body.concat())?, "- a\n\n  - b");
         Ok(())
     }
 
