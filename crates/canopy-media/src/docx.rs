@@ -119,8 +119,8 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
         numbering: &numbering,
         cancel,
     };
-    let mut list_counters: HashMap<(String, usize), usize> = HashMap::new();
-    render_block_children(body, &ctx, &mut list_counters, &mut out, &mut truncated)?;
+    let mut lists = Lists::default();
+    render_block_children(body, &ctx, &mut lists, &mut out, &mut truncated)?;
 
     if truncated {
         out.push_str(TRUNCATION_NOTICE);
@@ -163,13 +163,53 @@ struct RenderCtx<'a> {
     cancel: &'a CancelToken,
 }
 
+/// The list items that the next one follows, which give its number and its
+/// indent.
+#[derive(Default)]
+struct Lists {
+    /// The number of the last item of each ordered list at each level.
+    counters: HashMap<(String, usize), usize>,
+    /// The level of each item that the next one may nest in, and the column
+    /// where the text of that item starts.
+    open: Vec<(usize, usize)>,
+}
+
+impl Lists {
+    /// Return the indent and the marker of the next item of the list `num_id`
+    /// at `level`.
+    fn next_item(&mut self, num_id: String, level: usize, ordered: bool) -> String {
+        // An item starts the numbers of the levels below it again.
+        self.counters
+            .retain(|(id, deeper), _| *id != num_id || *deeper <= level);
+        while self.open.last().is_some_and(|(open, _)| *open >= level) {
+            self.open.pop();
+        }
+        let indent = self.open.last().map_or(0, |(_, column)| *column);
+        let marker = if ordered {
+            let count = self.counters.entry((num_id, level)).or_insert(0);
+            *count += 1;
+            format!("{count}.")
+        } else {
+            "-".to_owned()
+        };
+        self.open.push((level, indent + marker.len() + 1));
+        format!("{}{marker} ", " ".repeat(indent))
+    }
+
+    /// End every list, so that the next item starts one.
+    fn end(&mut self) {
+        self.counters.clear();
+        self.open.clear();
+    }
+}
+
 /// Walk block-level children of `container`, the `w:body`, and those of each
 /// `w:sdtContent` in it. The walk keeps the open containers in a list, as a
 /// document can nest them deeper than the stack reaches.
 fn render_block_children(
     container: Node<'_, '_>,
     ctx: &RenderCtx<'_>,
-    list_counters: &mut HashMap<(String, usize), usize>,
+    lists: &mut Lists,
     out: &mut String,
     truncated: &mut bool,
 ) -> Result<(), PreviewError> {
@@ -188,7 +228,7 @@ fn render_block_children(
         }
         match child.tag_name().name() {
             "p" => {
-                let Some(block) = render_paragraph(child, ctx, list_counters) else {
+                let Some(block) = render_paragraph(child, ctx, lists) else {
                     continue;
                 };
                 let list_item = block.is_list;
@@ -211,7 +251,7 @@ fn render_block_children(
                     *truncated |= !push_bounded(out, "\n");
                     *in_list = false;
                 }
-                list_counters.clear();
+                lists.end();
                 let table = render_table(child, ctx);
                 if !table.is_empty() {
                     if !out.is_empty() && !out.ends_with("\n\n") {
@@ -246,7 +286,7 @@ struct RenderedParagraph {
 fn render_paragraph(
     p: Node<'_, '_>,
     ctx: &RenderCtx<'_>,
-    list_counters: &mut HashMap<(String, usize), usize>,
+    lists: &mut Lists,
 ) -> Option<RenderedParagraph> {
     let ppr = p
         .children()
@@ -290,7 +330,7 @@ fn render_paragraph(
     // Check heading / quote styles first.
     if let Some(style_name) = style.as_deref() {
         if let Some(level) = heading_level(style_name) {
-            list_counters.clear();
+            lists.end();
             let hashes = "#".repeat(level);
             return Some(RenderedParagraph {
                 text: format!("{hashes} {trimmed}"),
@@ -298,7 +338,7 @@ fn render_paragraph(
             });
         }
         if style_name.contains("quote") {
-            list_counters.clear();
+            lists.end();
             let quoted: Vec<String> = trimmed.lines().map(|line| format!("> {line}")).collect();
             return Some(RenderedParagraph {
                 text: quoted.join("\n"),
@@ -306,7 +346,7 @@ fn render_paragraph(
             });
         }
         if style_name == "subtitle" {
-            list_counters.clear();
+            lists.end();
             return Some(RenderedParagraph {
                 text: format!("*{trimmed}*"),
                 is_list: false,
@@ -315,33 +355,25 @@ fn render_paragraph(
     }
 
     if let Some((num_id, ilvl)) = list_info {
-        let indent = "  ".repeat(ilvl);
         let ordered = ctx
             .numbering
             .get(&(num_id.clone(), ilvl))
             .copied()
             .unwrap_or(false);
-        let marker = if ordered {
-            let count = list_counters.entry((num_id, ilvl)).or_insert(0);
-            *count += 1;
-            format!("{count}.")
-        } else {
-            "-".to_owned()
-        };
         return Some(RenderedParagraph {
-            text: format!("{indent}{marker} {trimmed}"),
+            text: lists.next_item(num_id, ilvl, ordered) + trimmed,
             is_list: true,
         });
     }
 
     if style.as_deref().is_some_and(|s| s.contains("listbullet")) {
         return Some(RenderedParagraph {
-            text: format!("- {trimmed}"),
+            text: lists.next_item(String::new(), 0, false) + trimmed,
             is_list: true,
         });
     }
 
-    list_counters.clear();
+    lists.end();
     Some(RenderedParagraph {
         text: trimmed.to_owned(),
         is_list: false,
@@ -795,9 +827,11 @@ pub fn synthetic_test_docx(title: &str, author: &str, body_xml: &str) -> Vec<u8>
 <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:abstractNum w:abstractNumId="1">
     <w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/></w:lvl>
+    <w:lvl w:ilvl="1"><w:numFmt w:val="bullet"/></w:lvl>
   </w:abstractNum>
   <w:abstractNum w:abstractNumId="2">
     <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl>
+    <w:lvl w:ilvl="1"><w:numFmt w:val="decimal"/></w:lvl>
   </w:abstractNum>
   <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
   <w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num>
@@ -914,6 +948,31 @@ mod tests {
                 .contains("| Key | Value |\n| --- | --- |\n| Mode | Fast |"),
             "{}",
             doc.markdown
+        );
+        Ok(())
+    }
+
+    /// Return a paragraph that is an item of the list `num_id` at `level`.
+    fn item(num_id: usize, level: usize, text: &str) -> String {
+        format!(
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="{num_id}"/></w:numPr></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        )
+    }
+
+    #[test]
+    fn nested_items_indent_past_their_parent_and_number_from_one() -> anyhow::Result<()> {
+        let items = [
+            item(2, 0, "One"),
+            item(2, 1, "First"),
+            item(2, 1, "Second"),
+            item(2, 0, "Two"),
+            item(2, 1, "First again"),
+            item(1, 0, "Bullet"),
+            item(1, 1, "Inner"),
+        ];
+        assert_eq!(
+            preview(&items.concat())?,
+            "1. One\n   1. First\n   2. Second\n2. Two\n   1. First again\n- Bullet\n  - Inner"
         );
         Ok(())
     }
