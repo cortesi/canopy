@@ -918,7 +918,7 @@ fn read_selector<'s>(
     let Some(table) = args.optional::<Table<'_>>("selector")? else {
         return Ok(inputmap::BindingSelector::default());
     };
-    option_fields(scope, &table, "binding selector", &SELECTOR_FIELDS)?;
+    check_fields(scope, &table, "binding selector", &SELECTOR_FIELDS)?;
     application_selector(scope, &table)
 }
 
@@ -931,7 +931,7 @@ fn read_rebind_selector<'s>(
     let Some(table) = args.optional::<Table<'_>>("selector")? else {
         return Ok(inputmap::BindingSelector::default());
     };
-    option_fields(
+    check_fields(
         scope,
         &table,
         "rebind selector",
@@ -984,15 +984,14 @@ fn application_selector<'s>(
     })
 }
 
-/// Check that an options table has only known fields, and return them.
-fn option_fields<'s>(
+/// Check that an options table has only known fields.
+fn check_fields<'s>(
     scope: &Scope<'s>,
     table: &Table<'s>,
     owner: &str,
     known: &[&str],
-) -> StdResult<Vec<(String, ScopedValue<'s>)>, RuntimeError> {
-    let mut fields = Vec::new();
-    for (key, value) in table.pairs(scope)? {
+) -> StdResult<(), RuntimeError> {
+    for (key, _) in table.pairs(scope)? {
         let ScopedValue::String(_) = key else {
             return Err(RuntimeError::runtime(format!(
                 "{owner} fields must be named"
@@ -1004,9 +1003,8 @@ fn option_fields<'s>(
                 "{owner} has an unknown field `{name}`"
             )));
         }
-        fields.push((name, value));
     }
-    Ok(fields)
+    Ok(())
 }
 
 /// Decode the next argument through its record or enum. An error names the
@@ -2157,7 +2155,7 @@ fn host_bind<'s>(
     const OWNER: &str = "binding";
     let mut args = HostArgCursor::new(scope, args);
     let table = args.required::<Table<'_>>(OWNER)?;
-    option_fields(
+    check_fields(
         scope,
         &table,
         OWNER,
@@ -2184,7 +2182,7 @@ fn host_keymap<'s>(
     let mut seen = HashSet::new();
     for (position, entry) in entries.iter().enumerate() {
         let label = format!("keymap entry {}", position + 1);
-        option_fields(scope, entry, &label, &ENTRY_FIELDS)?;
+        check_fields(scope, entry, &label, &ENTRY_FIELDS)?;
         planned.extend(plan_entry(scope, &label, entry, &shared, &mut seen)?);
     }
     install_planned(scope, planned)
