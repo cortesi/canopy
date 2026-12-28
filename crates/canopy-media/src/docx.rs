@@ -584,7 +584,7 @@ fn has_toggle(rpr: Node<'_, '_>, tag: &str) -> bool {
         .is_some_and(|node| {
             !matches!(
                 attr(node, "val").map(str::to_ascii_lowercase).as_deref(),
-                Some("0" | "false" | "none")
+                Some("0" | "false" | "off" | "none")
             )
         })
 }
@@ -1042,6 +1042,13 @@ mod tests {
     #[test]
     fn a_paragraph_whose_numbering_is_taken_away_is_no_list_item() -> anyhow::Result<()> {
         assert_eq!(preview(&item(0, 0, "Plain"))?, "Plain");
+        Ok(())
+    }
+
+    #[test]
+    fn a_style_that_a_run_sets_off_does_not_show() -> anyhow::Result<()> {
+        let body = r#"<w:p><w:r><w:rPr><w:b w:val="off"/></w:rPr><w:t>plain</w:t></w:r></w:p>"#;
+        assert_eq!(preview(body)?, "plain");
         Ok(())
     }
 
