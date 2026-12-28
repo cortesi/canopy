@@ -165,9 +165,10 @@ impl Resources {
                 image = Some((destination.clone(), pixels));
                 info
             }
-            Reply::Text(text) => {
-                EmbedInfo::Text(embedded_section(&text, target.fragment.as_deref()).into())
-            }
+            Reply::Text(text) => match embedded_section(&text, target.fragment.as_deref()) {
+                Ok(paragraphs) => EmbedInfo::Text(paragraphs.into()),
+                Err(reason) => EmbedInfo::Failed(reason),
+            },
             Reply::Missing => EmbedInfo::Failed("not found".into()),
             Reply::Found => EmbedInfo::Failed("nothing to show".into()),
             Reply::Refused(reason) | Reply::Failed(reason) => EmbedInfo::Failed(reason),
@@ -247,20 +248,17 @@ fn needs(document: &DocumentSnapshot) -> impl Iterator<Item = (ResourceKind, &Li
 /// The readable paragraphs of the section of `text` that `anchor` names: a
 /// block by its `^id`, a heading and what follows it up to the next heading
 /// as high, or the whole note without an anchor. A heading keeps its `#`
-/// markers.
-fn embedded_section(text: &str, anchor: Option<&str>) -> Vec<String> {
-    let Ok(store) = SourceStore::complete(text.to_owned()) else {
-        return Vec::new();
-    };
-    let document = parse_document(&store.snapshot(), &ParseLimits::default(), None);
+/// markers. The error tells why there is nothing to show.
+fn embedded_section(text: &str, anchor: Option<&str>) -> Result<Vec<String>, String> {
     let range = match anchor {
-        Some(anchor) => canopy_xmark::section(text, anchor),
-        None => Some(0..text.len()),
+        Some(anchor) => {
+            canopy_xmark::section(text, anchor).ok_or_else(|| format!("#{anchor} not found"))?
+        }
+        None => 0..text.len(),
     };
-    let Some(range) = range else {
-        return Vec::new();
-    };
-    document
+    let store = SourceStore::complete(text.to_owned()).map_err(|error| error.to_string())?;
+    let document = parse_document(&store.snapshot(), &ParseLimits::default(), None);
+    Ok(document
         .blocks
         .iter()
         .zip(&document.units)
@@ -272,7 +270,7 @@ fn embedded_section(text: &str, anchor: Option<&str>) -> Vec<String> {
             _ => unit.text.clone(),
         })
         .take(EMBED_PARAGRAPHS)
-        .collect()
+        .collect())
 }
 
 #[cfg(test)]
@@ -406,6 +404,27 @@ mod tests {
                 Some(EmbedInfo::Text(["# B".into(), "b".into()].into())),
             ),
             (
+                "![[n#Sub it c]]",
+                Reply::Text("# A\n\n## Sub *it* `c`\n\nb\n\n## D\n".into()),
+                Some(embed.clone()),
+                false,
+                Some(EmbedInfo::Text(["## Sub it c".into(), "b".into()].into())),
+            ),
+            (
+                "![[n#C]]",
+                Reply::Text("# A\n\na\n".into()),
+                Some(embed.clone()),
+                false,
+                failed("#C not found"),
+            ),
+            (
+                "![[n#^c]]",
+                Reply::Text("# A\n\na\n".into()),
+                Some(embed.clone()),
+                false,
+                failed("#^c not found"),
+            ),
+            (
                 "![[n]]",
                 Reply::Missing,
                 Some(embed.clone()),
@@ -504,11 +523,11 @@ mod tests {
     fn an_embedded_section_is_cut_by_its_anchor() {
         let note = "# Top\n\nIntro.\n\n## Plans\n\nShip it. ^ship\n\n### Detail\n\nMore.\n\n## Later\n\nNot now.\n";
         assert_eq!(
-            embedded_section(note, Some("Plans")),
+            embedded_section(note, Some("Plans")).unwrap(),
             ["## Plans", "Ship it.", "### Detail", "More."]
         );
-        assert_eq!(embedded_section(note, Some("^ship")), ["Ship it."]);
-        assert_eq!(embedded_section(note, None).len(), 8);
-        assert!(embedded_section(note, Some("Missing")).is_empty());
+        assert_eq!(embedded_section(note, Some("^ship")).unwrap(), ["Ship it."]);
+        assert_eq!(embedded_section(note, None).unwrap().len(), 8);
+        assert!(embedded_section(note, Some("Missing")).is_err());
     }
 }
