@@ -60,8 +60,9 @@ pub(in crate::editor) enum OperatorTarget {
 /// Resolved range for an operator invocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ResolvedTarget {
-    /// A buffer span to act on. For `linewise`, `range` runs from column 0 of
-    /// the first line to the end of the last line (before its line break).
+    /// A buffer span to act on. For `linewise`, the operator takes the whole
+    /// lines that `range` touches. A yank and an undo put the cursor at the
+    /// start of `range`, which may be in an indent.
     Range {
         /// Half-open span of text to operate on.
         range: TextRange,
@@ -270,11 +271,14 @@ impl Editor {
         if end.column > 0 || end.line <= start.line {
             return Self::charwise(op, start, end);
         }
-        let last = end.line - 1;
+        let end = self.buffer.line_end_position(end.line - 1, false);
         if start.column <= motion::first_non_blank(&self.buffer, start.line) {
-            return Some(self.whole_lines(start.line, last));
+            return Some(ResolvedTarget::Range {
+                range: TextRange::new(start, end),
+                linewise: true,
+            });
         }
-        Self::charwise(op, start, self.buffer.line_end_position(last, false))
+        Self::charwise(op, start, end)
     }
 
     /// Resolve `g0`, `g^`, or `g$` for an operator.
@@ -465,6 +469,11 @@ impl Editor {
                     self.set_yank(range, linewise);
                     self.buffer.set_cursor(range.start);
                     self.enter_insert(Entry::OperatorChange(target));
+                    let range = if linewise {
+                        self.line_span(range.start.line, range.end.line)
+                    } else {
+                        range
+                    };
                     if !range.is_empty() {
                         self.replace_range(range, "");
                     }
@@ -523,18 +532,18 @@ impl Editor {
         self.update_preferred_column();
     }
 
-    /// Delete the lines that `range` spans from start to end, with their line
-    /// break, into the yank register. Return the line that takes their place,
-    /// or the last line.
+    /// Delete the lines that `range` touches, with their line break, into the
+    /// yank register. Return the line that takes their place, or the last line.
     pub(super) fn delete_lines(&mut self, range: TextRange) -> usize {
         let (first, last) = (range.start.line, range.end.line);
         self.set_yank(range, true);
+        let lines = self.line_span(first, last);
         let delete = if last + 1 < self.buffer.line_count() {
-            TextRange::new(range.start, TextPosition::new(last + 1, 0))
+            TextRange::new(lines.start, TextPosition::new(last + 1, 0))
         } else if first > 0 {
-            TextRange::new(self.buffer.line_end_position(first - 1, false), range.end)
+            TextRange::new(self.buffer.line_end_position(first - 1, false), lines.end)
         } else {
-            range
+            lines
         };
         // A caret at the start is what undo restores.
         self.buffer.set_cursor(range.start);

@@ -527,3 +527,35 @@ fn the_delete_to_the_line_end_key_is_the_operator_with_its_motion() {
         }
     }
 }
+
+#[test]
+fn an_exclusive_motion_from_an_indent_keeps_its_cursor() {
+    // Regression: the operator takes whole lines there, and a yank and an undo
+    // then went to column 0. The outcomes are Neovim's.
+    let text = "  foo();\n  bar();\n\nx";
+    let back = "  bar\nbaz";
+    for (text, start, keys, expected, cursor) in [
+        (text, (0, 2), "y}", text, (0, 2)),
+        (text, (0, 1), "y}", text, (0, 1)),
+        (back, (1, 0), "yb", back, (0, 2)),
+        (back, (1, 0), "yB", back, (0, 2)),
+        ("a\n  bar\nbaz", (2, 0), "yb", "a\n  bar\nbaz", (1, 2)),
+        (text, (0, 2), "d}", "\nx", (0, 0)),
+        (text, (0, 2), "d}u", text, (0, 2)),
+        (text, (0, 1), "d}u", text, (0, 1)),
+        (back, (1, 0), "db", "baz", (0, 0)),
+        (back, (1, 0), "dbu", back, (0, 2)),
+        (back, (1, 0), "dBu", back, (0, 2)),
+        (back, (1, 0), "cbX<Esc>u", back, (0, 2)),
+        (back, (1, 0), "ybP", "  bar\n  bar\nbaz", (0, 2)),
+        (text, (0, 2), "d}P", text, (0, 2)),
+    ] {
+        let e = run(text, start, keys);
+        assert_eq!(e.text(), expected, "{keys} on {text:?}");
+        assert_eq!(
+            e.cursor(),
+            TextPosition::new(cursor.0, cursor.1),
+            "{keys} on {text:?}"
+        );
+    }
+}
