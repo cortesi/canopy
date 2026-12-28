@@ -354,10 +354,12 @@ impl Animation {
     }
 
     /// Return the position of a stop within a run, in nanoseconds, rounded to
-    /// whole microseconds so that an `f32` offset lands on its intended edge.
+    /// whole microseconds so that an `f32` offset lands on its intended edge,
+    /// but never past the end of the run, where no position reaches.
     fn edge(&self, offset: f32) -> u128 {
-        let micros = f64::from(offset) * self.duration.as_nanos() as f64 / 1000.0;
-        micros.round() as u128 * 1000
+        let duration = self.duration.as_nanos();
+        let micros = f64::from(offset) * duration as f64 / 1000.0;
+        (micros.round() as u128 * 1000).min(duration)
     }
 
     /// Return the color at a position within a run, in nanoseconds.
@@ -539,6 +541,26 @@ mod tests {
         assert!(fade.finished(&done));
         assert_eq!(fade.color(&done), Color::Rgb { r: 0, g: 0, b: 0 });
         assert_eq!(fade.next_change(&done, MS(33)), None);
+    }
+
+    #[test]
+    fn a_held_run_of_any_length_ends_at_its_last_stop() {
+        let t0 = Instant::now();
+        // Two thirds of a second round up to whole microseconds.
+        let duration = Duration::from_secs(2) / 3;
+        let held = Animation::fade(Color::White, Color::Black, duration).with_easing(Easing::Hold);
+        assert_eq!(held.rest(), Color::Black);
+        held.bind_shown(t0);
+        assert_eq!(held.color(&clocks(t0, 0)), Color::White);
+        assert_eq!(
+            held.next_change(&clocks(t0, 0), MS(33)),
+            Some(t0 + duration)
+        );
+        let done = MotionClocks {
+            now: t0 + duration,
+            ..MotionClocks::at(t0)
+        };
+        assert_eq!(held.color(&done), Color::Black);
     }
 
     #[test]
