@@ -1239,9 +1239,11 @@ fn read_eval_script(file: Option<&Path>, inline: Option<&str>) -> Result<String>
     }
 }
 
-/// Convert an arbitrary error into a tmcp tool error.
+/// Convert an error into a tmcp tool error, which names every cause.
 fn tool_error(error: impl Display) -> ToolError {
-    ToolError::new(error.to_string())
+    // The alternate form of an anyhow error holds the causes that its plain
+    // form leaves out.
+    ToolError::new(format!("{error:#}"))
 }
 
 /// Draw a frame from `canopy.capture()` as a PNG image. A line of text gives
@@ -1484,6 +1486,19 @@ mod tests {
         })
         .await
         .with_context(|| format!("the peer saw no {call:?}"))
+    }
+
+    #[tokio::test]
+    async fn regression_a_failed_tool_call_names_its_cause() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let sessions = SessionManager::new(LoadedConfig::from_toml("", directory.path()));
+        let (host, _messages, serving) = connect_host(Arc::new(sessions)).await?;
+        let params = serde_json::json!({ "socket": directory.path().join("gone.sock") });
+        let result = timeout(BOUND, host.call_tool("connect", params)).await??;
+        let error = result.error_message().context("no app is there")?;
+        assert!(error.contains("gone.sock: No such file"), "{error}");
+        serving.abort();
+        Ok(())
     }
 
     #[tokio::test]
