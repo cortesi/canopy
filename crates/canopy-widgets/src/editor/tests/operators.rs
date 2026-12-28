@@ -441,3 +441,32 @@ fn a_put_leaves_the_cursor_on_the_new_text() {
         assert_eq!(e.cursor(), cursor, "{keys} on {text:?}");
     }
 }
+
+#[test]
+fn a_change_that_covers_nothing_still_inserts() {
+    // Regression: only `c$` and `cw` did, and after the others the typed text
+    // ran as commands. The outcomes are Neovim's.
+    for (text, start, keys, expected) in [
+        ("  ab", (0, 2), "c^X<Esc>", "  Xab"),
+        ("ab", (0, 0), "c0X<Esc>", "Xab"),
+        ("ab", (0, 0), "chX<Esc>", "Xab"),
+        ("ab", (0, 0), "cg0X<Esc>", "Xab"),
+        ("ab", (0, 0), "cg^X<Esc>", "Xab"),
+        ("ab", (0, 0), "c{X<Esc>", "Xab"),
+        ("ab", (0, 1), "cTaX<Esc>", "aXb"),
+        ("\nb", (0, 0), "clX<Esc>", "X\nb"),
+        ("\nb", (0, 0), "cg$X<Esc>", "X\nb"),
+        ("a\n", (1, 0), "c}X<Esc>", "a\nX"),
+        ("a\n", (1, 0), "ceX<Esc>", "a\nX"),
+        // A motion that fails cancels the change.
+        ("ab", (0, 0), "cb", "ab"),
+        ("ab", (0, 0), "cFa", "ab"),
+        // Other operators have nothing to do.
+        ("  ab", (0, 2), "d^", "  ab"),
+        ("ab", (0, 0), "dh", "ab"),
+    ] {
+        let e = run(text, start, keys);
+        assert_eq!(e.text(), expected, "{keys} on {text:?}");
+        assert_eq!(e.vi_mode(), Some(ViMode::Normal), "{keys} on {text:?}");
+    }
+}

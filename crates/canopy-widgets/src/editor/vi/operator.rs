@@ -188,11 +188,11 @@ impl Editor {
         match motion {
             Motion::Left => {
                 let prev = TextPosition::new(line, motion::prev_column(&self.buffer, cursor));
-                Self::exclusive_between(prev, cursor)
+                Self::charwise(op, prev, cursor)
             }
             Motion::Right => {
                 let next = TextPosition::new(line, motion::next_column(&self.buffer, cursor));
-                Self::exclusive_between(cursor, next)
+                Self::charwise(op, cursor, next)
             }
             // In operator-pending mode, vertical motions always operate on
             // whole logical lines so edits never depend on viewport wrap width.
@@ -202,19 +202,12 @@ impl Editor {
             Motion::Row(_) => None,
             Motion::Top => Some(self.whole_lines(0, line)),
             Motion::Bottom => Some(self.whole_lines(line, lines - 1)),
-            Motion::LineStart => Self::exclusive_between(TextPosition::new(line, 0), cursor),
+            Motion::LineStart => Self::charwise(op, TextPosition::new(line, 0), cursor),
             Motion::FirstNonBlank => {
                 let target = TextPosition::new(line, motion::first_non_blank(&self.buffer, line));
-                Self::exclusive_between(cursor, target)
+                Self::charwise(op, cursor, target)
             }
-            Motion::LineEnd => {
-                let end = TextPosition::new(line, line_len);
-                if cursor == end {
-                    (op == Operator::Change).then_some(ResolvedTarget::EmptyInsert(end))
-                } else {
-                    Self::exclusive_between(cursor, end)
-                }
-            }
+            Motion::LineEnd => Self::charwise(op, cursor, TextPosition::new(line, line_len)),
             Motion::RowStart | Motion::RowFirstNonBlank | Motion::RowEnd => {
                 self.resolve_row_edge_operator(op, motion, ctx)
             }
@@ -224,11 +217,11 @@ impl Editor {
             | Motion::BigWordEnd
             | Motion::WordBackward
             | Motion::BigWordBackward => self.resolve_word_operator(op, motion),
-            Motion::ParagraphForward => self.resolve_paragraph_operator(true),
-            Motion::ParagraphBackward => self.resolve_paragraph_operator(false),
+            Motion::ParagraphForward => self.resolve_paragraph_operator(op, true),
+            Motion::ParagraphBackward => self.resolve_paragraph_operator(op, false),
             Motion::Find(kind, ch) => {
                 self.vi.last_find = Some(FindSpec { kind, ch });
-                self.resolve_find_operator(cursor, kind, ch, false)
+                self.resolve_find_operator(op, cursor, kind, ch, false)
             }
             Motion::RepeatFind(reverse) => {
                 let spec = self.vi.last_find?;
@@ -237,15 +230,19 @@ impl Editor {
                 } else {
                     spec.kind
                 };
-                self.resolve_find_operator(cursor, kind, spec.ch, true)
+                self.resolve_find_operator(op, cursor, kind, spec.ch, true)
             }
         }
     }
 
-    /// Return the charwise range between two positions, in any order, or
-    /// `None` when they are the same.
-    fn exclusive_between(a: TextPosition, b: TextPosition) -> Option<ResolvedTarget> {
-        (a != b).then(|| ResolvedTarget::Range {
+    /// Return the charwise target of `op` between two positions, in any order.
+    /// Where they are the same, a change inserts text there, as in Vim, and
+    /// other operators have nothing to do.
+    fn charwise(op: Operator, a: TextPosition, b: TextPosition) -> Option<ResolvedTarget> {
+        if a == b {
+            return (op == Operator::Change).then_some(ResolvedTarget::EmptyInsert(a));
+        }
+        Some(ResolvedTarget::Range {
             range: TextRange::new(a.min(b), a.max(b)),
             linewise: false,
         })
@@ -258,15 +255,20 @@ impl Editor {
     /// line before it, so the operator keeps that line break. If `start` is
     /// then at or before the first non-blank of its line, the operator takes
     /// whole lines.
-    fn exclusive_range(&self, start: TextPosition, end: TextPosition) -> Option<ResolvedTarget> {
+    fn exclusive_range(
+        &self,
+        op: Operator,
+        start: TextPosition,
+        end: TextPosition,
+    ) -> Option<ResolvedTarget> {
         if end.column > 0 || end.line <= start.line {
-            return Self::exclusive_between(start, end);
+            return Self::charwise(op, start, end);
         }
         let last = end.line - 1;
         if start.column <= motion::first_non_blank(&self.buffer, start.line) {
             return Some(self.whole_lines(start.line, last));
         }
-        Self::exclusive_between(start, self.buffer.line_end_position(last, false))
+        Self::charwise(op, start, self.buffer.line_end_position(last, false))
     }
 
     /// Resolve `g0`, `g^`, or `g$` for an operator.
@@ -279,17 +281,14 @@ impl Editor {
         let cursor = self.buffer.cursor();
         let target = self.row_edge(motion, ctx)?;
         if motion != Motion::RowEnd {
-            return Self::exclusive_between(cursor, target);
+            return Self::charwise(op, cursor, target);
         }
         let end = if target.column < self.buffer.line_char_len(target.line) {
             self.after_char(target)
         } else {
             target
         };
-        if cursor >= end {
-            return (op == Operator::Change).then_some(ResolvedTarget::EmptyInsert(cursor));
-        }
-        Self::exclusive_between(cursor, end)
+        Self::charwise(op, cursor, end.max(cursor))
     }
 
     /// Resolve `w`/`W`, `e`/`E`, or `b`/`B` for an operator, including Vim's
@@ -305,7 +304,7 @@ impl Editor {
         match motion {
             Motion::WordForward | Motion::BigWordForward => {
                 if cursor.column >= line_len {
-                    return (op == Operator::Change).then_some(ResolvedTarget::EmptyInsert(cursor));
+                    return Self::charwise(op, cursor, cursor);
                 }
                 if op == Operator::Change {
                     return self.resolve_change_word(cursor, line, line_len, bigword);
@@ -319,7 +318,7 @@ impl Editor {
                 } else {
                     vim.cursor()
                 };
-                Self::exclusive_between(cursor, target)
+                Self::charwise(op, cursor, target)
             }
             Motion::WordEnd | Motion::BigWordEnd => {
                 let start = motion::clamp_to_char(&self.buffer, cursor);
@@ -328,12 +327,14 @@ impl Editor {
                 // text, as in Vim.
                 vim.end_word(false, false);
                 let last = motion::clamp_to_char(&self.buffer, vim.cursor());
-                Self::exclusive_between(start, self.after_char(last))
+                Self::charwise(op, start, self.after_char(last))
             }
             Motion::WordBackward | Motion::BigWordBackward => {
                 let mut vim = Vim::new(&self.buffer, cursor).with_bigword(bigword);
-                vim.bck_word(false);
-                self.exclusive_range(vim.cursor(), cursor)
+                if !vim.bck_word(false) {
+                    return None;
+                }
+                self.exclusive_range(op, vim.cursor(), cursor)
             }
             _ => None,
         }
@@ -377,26 +378,29 @@ impl Editor {
     }
 
     /// Resolve `{` or `}` for an operator.
-    fn resolve_paragraph_operator(&self, forward: bool) -> Option<ResolvedTarget> {
+    fn resolve_paragraph_operator(&self, op: Operator, forward: bool) -> Option<ResolvedTarget> {
         let cursor = self.buffer.cursor();
         let mut vim = Vim::new(&self.buffer, cursor);
-        let ParagraphMove { target, hit_eof } = vim.find_paragraph(forward)?;
+        let Some(ParagraphMove { target, hit_eof }) = vim.find_paragraph(forward) else {
+            return Self::charwise(op, cursor, cursor);
+        };
         if !forward {
-            return self.exclusive_range(target, cursor);
+            return self.exclusive_range(op, target, cursor);
         }
         if !hit_eof {
-            return self.exclusive_range(cursor, target);
+            return self.exclusive_range(op, cursor, target);
         }
         if cursor.column == 0 {
             return Some(self.whole_lines(cursor.line, target.line));
         }
-        Self::exclusive_between(cursor, self.after_char(target))
+        Self::charwise(op, cursor, self.after_char(target))
     }
 
     /// Resolve an inline character find (`f`/`F`/`t`/`T`/`;`/`,`) for an
     /// operator. Forward finds are inclusive; backward finds are exclusive.
     fn resolve_find_operator(
         &self,
+        op: Operator,
         cursor: TextPosition,
         kind: motion::FindKind,
         ch: char,
@@ -413,7 +417,7 @@ impl Editor {
         } else {
             target
         };
-        Self::exclusive_between(start, end)
+        Self::charwise(op, start, end)
     }
 
     /// Run `op` on `target`, recording it for `.` when `record` is true.
