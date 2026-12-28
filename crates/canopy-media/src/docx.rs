@@ -656,22 +656,19 @@ fn render_table(tbl: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
     format_markdown_table(&rows)
 }
 
+/// Return the text of the first paragraph of `body` that has any.
 fn first_paragraph_text(body: Node<'_, '_>) -> Option<String> {
     body.children()
-        .find(|n| n.is_element() && n.tag_name().name() == "p")
+        .filter(|n| n.is_element() && n.tag_name().name() == "p")
         .map(|p| {
-            let mut s = String::new();
-            for t in p
+            let text: String = p
                 .descendants()
                 .filter(|n| n.is_element() && n.tag_name().name() == "t")
-            {
-                if let Some(text) = t.text() {
-                    s.push_str(text);
-                }
-            }
-            s.trim().to_owned()
+                .filter_map(|t| t.text())
+                .collect();
+            text.trim().to_owned()
         })
-        .filter(|s| !s.is_empty())
+        .find(|text| !text.is_empty())
 }
 
 fn attr<'a>(node: Node<'a, '_>, local_name: &str) -> Option<&'a str> {
@@ -1049,6 +1046,17 @@ mod tests {
     fn a_style_that_a_run_sets_off_does_not_show() -> anyhow::Result<()> {
         let body = r#"<w:p><w:r><w:rPr><w:b w:val="off"/></w:rPr><w:t>plain</w:t></w:r></w:p>"#;
         assert_eq!(preview(body)?, "plain");
+        Ok(())
+    }
+
+    #[test]
+    fn a_title_that_the_first_text_repeats_shows_once() -> anyhow::Result<()> {
+        let body = r#"<w:p/><w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>Report</w:t></w:r></w:p>"#;
+        let dir = tempdir()?;
+        let path = dir.path().join("report.docx");
+        fs::write(&path, synthetic_test_docx("Report", "", body))?;
+        let doc = extract_docx(&path, &CancelToken::new())?;
+        assert_eq!(doc.markdown, "# Report");
         Ok(())
     }
 
