@@ -975,6 +975,24 @@ fn an_alert_rail_and_label_take_its_tone() {
 }
 
 #[test]
+fn a_wrapped_line_repeats_only_the_rails_of_its_prefix() {
+    let rows = |text: &str| {
+        let p = prepared(text, 24);
+        (0..p.height())
+            .map(|row| row_text(&p, row).trim_end().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        rows("> [!note] A|B\n> some words that wrap\n"),
+        ["│ A|B some words that", "│     wrap"]
+    );
+    assert_eq!(
+        rows("a[^x|y]\n\n[^x|y]: some words that wrap\n"),
+        ["a[x|y]", "[x|y] some words that", "      wrap"]
+    );
+}
+
+#[test]
 fn an_alert_label_shows_above_what_holds_no_text() {
     let rows = |text: &str| {
         let p = prepared(text, 30);

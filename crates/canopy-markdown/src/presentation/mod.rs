@@ -2382,6 +2382,8 @@ fn card_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
 struct Prefix {
     /// Text and style of each part, left to right.
     parts: Vec<(String, &'static str)>,
+    /// How many parts, from the first, are quote rails.
+    rails: usize,
 }
 
 impl Prefix {
@@ -2401,20 +2403,20 @@ impl Prefix {
         let parts = self
             .parts
             .iter()
-            .map(|(text, style)| {
-                let blanked = text::graphemes(text)
-                    .map(|g| {
-                        if matches!(g, "│" | "|") {
-                            g.to_owned()
-                        } else {
-                            " ".repeat(text::grapheme_width(g))
-                        }
-                    })
-                    .collect();
-                (blanked, *style)
+            .enumerate()
+            .map(|(index, (text, style))| {
+                let text = if index < self.rails {
+                    text.clone()
+                } else {
+                    " ".repeat(text::width(text) as usize)
+                };
+                (text, *style)
             })
             .collect();
-        Self { parts }
+        Self {
+            parts,
+            rails: self.rails,
+        }
     }
 
     /// Draw the prefix into `row` from column `x`, within `width` cells.
@@ -2454,6 +2456,7 @@ fn quote_rails(block: &Block, depth: usize, glyphs: GlyphPreset) -> Prefix {
             .map_or("markdown/structure", |alert| alert_style(alert.tone));
         prefix.push(rail, style);
     }
+    prefix.rails = prefix.parts.len();
     prefix
 }
 
