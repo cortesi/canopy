@@ -548,6 +548,74 @@ fn dragging_a_thumb_scrolls_its_target_and_releases_capture() -> Result<()> {
 }
 
 #[test]
+fn a_held_thumb_scrolls_only_when_the_pointer_moves_along_its_track() -> Result<()> {
+    // Regression: a sideways drag went to the first offset of the thumb's cell.
+    let (mut harness, nodes) = scene(20, 10, |c| framed_surface(c, Size::new(1, 640)))?;
+    let (frame, body) = (nodes[0], nodes[1]);
+    let place = Point { x: 0, y: 300 };
+    harness
+        .canopy
+        .with_root_context(|c| c.scroll_node(body, ScrollOp::To(place)))?;
+    harness.render()?;
+    let thumb = rows_with(&harness, 19, 10, '█');
+    let [row] = thumb[..] else {
+        panic!("the thumb takes one cell: {thumb:?}");
+    };
+    let row = i32::try_from(row).expect("a row of the screen");
+    harness.mouse(pointer(mouse::Action::Down, 19, row))?;
+    assert!(captured(&mut harness, frame)?);
+    for x in [18, 5, 19] {
+        harness.mouse(pointer(mouse::Action::Drag, x, row))?;
+        assert_eq!(scroll(&harness, body), place, "the pointer at column {x}");
+    }
+    harness.mouse(pointer(mouse::Action::Drag, 19, row + 1))?;
+    assert!(scroll(&harness, body).y > place.y);
+    harness.mouse(pointer(mouse::Action::Up, 19, row + 1))?;
+
+    // A thumb that starts in the first cell still goes back to the top.
+    harness
+        .canopy
+        .with_root_context(|c| c.scroll_node(body, ScrollOp::To(Point { x: 0, y: 20 })))?;
+    harness.render()?;
+    assert_eq!(rows_with(&harness, 19, 10, '█'), [1]);
+    harness.mouse(pointer(mouse::Action::Down, 19, 1))?;
+    harness.mouse(pointer(mouse::Action::Drag, 19, 0))?;
+    assert_eq!(scroll(&harness, body), Point::ZERO);
+    Ok(())
+}
+
+#[test]
+fn a_native_thumb_in_its_first_pixel_goes_back_to_the_top() -> Result<()> {
+    // Regression: the first offsets share that pixel, so a drag that went
+    // before the track left the view a few rows down.
+    let (mut harness, nodes) = scene(20, 10, |c| framed_surface(c, Size::new(1, 10_000)))?;
+    let (frame, body) = (nodes[0], nodes[1]);
+    let place = Point { x: 0, y: 5 };
+    harness.canopy.set_frame_mode(FrameMode::Precise);
+    harness
+        .canopy
+        .with_root_context(|c| c.scroll_node(body, ScrollOp::To(place)))?;
+    harness.render()?;
+    assert_eq!(harness.canopy.scroll_tracks()?[0].thumb_steps().start, 0);
+    let at = |action, x, row| mouse::MouseEvent {
+        offset: Some(mouse::CellOffset {
+            x: 8,
+            y: 3,
+            width: 17,
+            height: 37,
+        }),
+        ..pointer(action, x, row)
+    };
+    harness.mouse(at(mouse::Action::Down, 19, 1))?;
+    assert!(captured(&mut harness, frame)?);
+    harness.mouse(at(mouse::Action::Drag, 5, 1))?;
+    assert_eq!(scroll(&harness, body), place, "the pointer moved sideways");
+    harness.mouse(at(mouse::Action::Drag, 19, 0))?;
+    assert_eq!(scroll(&harness, body), Point::ZERO);
+    Ok(())
+}
+
+#[test]
 fn a_thumb_in_a_modal_follows_the_pointer_out_of_it_until_the_release() -> Result<()> {
     // Regression: the thumb stayed held when the button went up outside.
     let (mut harness, nodes) = scene(20, 12, |c| {

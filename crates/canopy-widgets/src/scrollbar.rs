@@ -1035,8 +1035,8 @@ impl Scrollbar {
         };
         self.drag = DragState::Held(drag);
         if !on_thumb {
-            let start = position.saturating_sub(grip);
-            self.scroll(ctx, drag, &view, start)?;
+            let start = i64::from(position) - i64::from(grip);
+            self.scroll(ctx, drag, &view, thumb, start)?;
         }
         Ok(EventOutcome::Handle)
     }
@@ -1055,26 +1055,15 @@ impl Scrollbar {
         let Some((_, thumb, _)) = self.parts(&view, drag.track) else {
             return Ok(());
         };
-        let (at, start, thumb_len) = match self.axis {
-            ScrollAxis::Vertical => (pointer.y, drag.track.tl.y, thumb.h),
-            ScrollAxis::Horizontal => (pointer.x, drag.track.tl.x, thumb.w),
+        let (at, start) = match self.axis {
+            ScrollAxis::Vertical => (pointer.y, drag.track.tl.y),
+            ScrollAxis::Horizontal => (pointer.x, drag.track.tl.x),
         };
-        // Clamp after including the subcell position. A pixel just before
-        // the track belongs to the previous cell, even at the screen edge.
-        let position = u32::try_from(at)
-            .ok()
-            .and_then(|cell| cell.checked_sub(start))
-            .map_or(0, |cell| {
-                cell.saturating_mul(drag.pitch)
-                    .saturating_add(event.track_step(self.axis, drag.pitch))
-            });
-        let start = position.saturating_sub(drag.grip);
-        let length = if drag.pitch == 1 {
-            thumb_len
-        } else {
-            drag.length
-        };
-        self.scroll(ctx, Drag { length, ..drag }, &view, start)
+        // A pixel just before the track belongs to the previous cell, even at
+        // the screen edge.
+        let position = (i64::from(at) - i64::from(start)) * i64::from(drag.pitch)
+            + i64::from(event.track_step(self.axis, drag.pitch));
+        self.scroll(ctx, drag, &view, thumb, position - i64::from(drag.grip))
     }
 
     /// Return the pointer position, thumb start, and thumb length along this
@@ -1094,14 +1083,18 @@ impl Scrollbar {
         }
     }
 
+    /// Scroll so that the thumb, now at `thumb`, starts at `thumb_start` steps
+    /// from the start of its track, which can be before it.
+    ///
     /// Invert the same travel used for painting. A motionless pointer
-    /// preserves the exact offset even when several offsets share a pixel.
+    /// preserves the exact offset even when several offsets share a step.
     fn scroll(
         &self,
         ctx: &mut dyn Context,
         drag: Drag,
         view: &View,
-        thumb_start: u32,
+        thumb: Rect,
+        thumb_start: i64,
     ) -> Result<()> {
         let mut offset = view.scroll;
         let (at, canvas, visible) = match self.axis {
@@ -1109,14 +1102,21 @@ impl Scrollbar {
             ScrollAxis::Horizontal => (&mut offset.x, view.canvas.w, view.content.w),
         };
         let len = self.length(drag.track);
-        *at = if drag.pitch == 1 {
-            offset_for_thumb_start(thumb_start, len, drag.length, canvas, visible)
+        let travel = len * drag.pitch - drag.length;
+        let range = canvas.saturating_sub(visible);
+        let (_, cell, thumb_len) = self.along(thumb.tl, drag.track, thumb);
+        let painted = if drag.pitch == 1 {
+            cell
         } else {
-            let travel = len * drag.pitch - drag.length;
-            let range = canvas.saturating_sub(visible);
-            if thumb_start == scale(*at, range, travel) {
-                return Ok(());
-            }
+            scale(*at, range, travel)
+        };
+        if thumb_start == i64::from(painted) {
+            return Ok(());
+        }
+        let thumb_start = u32::try_from(thumb_start.max(0)).unwrap_or(u32::MAX);
+        *at = if drag.pitch == 1 {
+            offset_for_thumb_start(thumb_start, len, thumb_len, canvas, visible)
+        } else {
             scale(thumb_start, travel, range)
         };
         ctx.scroll_node(drag.target, ScrollOp::To(offset))?;
