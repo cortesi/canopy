@@ -5,7 +5,7 @@
 //! converts headings, formatted runs, lists, blockquotes, hyperlinks, and Word
 //! tables into clean Markdown for `canopy-markdown`.
 
-use std::{collections::HashMap, fmt::Write as _, path::Path};
+use std::{collections::HashMap, fmt::Write as _, mem, path::Path};
 
 use roxmltree::{Children, Document, Node};
 
@@ -13,7 +13,8 @@ use crate::{
     CancelToken, PreviewError,
     archive::{
         DOCUMENT_ARCHIVE_LIMIT, NESTED_MARK_LIMIT, TOTAL_READ_LIMIT, TRUNCATION_NOTICE,
-        WALK_OUTPUT_LIMIT, format_markdown_table, open_zip, push_bounded, read_entry_text,
+        WALK_OUTPUT_LIMIT, collapse_whitespace, format_markdown_table, open_zip, push_bounded,
+        read_entry_text,
     },
 };
 
@@ -139,8 +140,25 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
     })
 }
 
+/// The target of an external link, as Markdown shows it after the text.
+struct Target {
+    whole: String,
+    /// What a table cell shows of it, with each run of blanks as one space.
+    in_cell: String,
+}
+
+impl Target {
+    fn new(url: &str) -> Self {
+        let whole = format!("({url})");
+        Self {
+            in_cell: collapse_whitespace(&whole),
+            whole,
+        }
+    }
+}
+
 struct RenderCtx<'a> {
-    rels: &'a HashMap<String, String>,
+    rels: &'a HashMap<String, Target>,
     numbering: &'a HashMap<(String, usize), bool>,
     cancel: &'a CancelToken,
 }
@@ -263,8 +281,8 @@ fn render_paragraph(
             (num_id, ilvl)
         });
 
-    let inline = render_inline_children(p, ctx);
-    let trimmed = inline.trim();
+    let inline = render_inline_children(p, ctx, false);
+    let trimmed = inline.text.trim();
     if trimmed.is_empty() {
         return None;
     }
@@ -345,74 +363,124 @@ fn heading_level(style_lower: &str) -> Option<usize> {
     None
 }
 
+/// The text of a paragraph or of a link.
+#[derive(Default)]
+struct InlineText {
+    text: String,
+    /// How many blanks of link targets `text` leaves out.
+    dropped: usize,
+    /// How long the texts around this one are.
+    before: usize,
+}
+
+impl InlineText {
+    /// The length with the blanks that `text` leaves out.
+    fn full_len(&self) -> usize {
+        self.text.len() + self.dropped
+    }
+}
+
 /// A `w:hyperlink` that waits for the text in it.
 struct OpenLink<'a, 'input> {
     node: Node<'a, 'input>,
     /// How many elements are open around it.
     depth: usize,
-    text: String,
+    text: InlineText,
 }
 
 /// Render the runs in `parent`, and in the elements that can hold runs. The
 /// walk keeps the open elements in a list, as a document can nest them deeper
 /// than the stack reaches.
-fn render_inline_children(parent: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
-    let mut out = String::new();
-    let mut open: Vec<Children<'_, '_>> = vec![parent.children()];
+///
+/// A table cell drops blanks, and many links can repeat the blanks of one long
+/// target. The text of a cell leaves them out, but they count for the limit.
+fn render_inline_children(parent: Node<'_, '_>, ctx: &RenderCtx<'_>, in_cell: bool) -> InlineText {
+    let mut out = InlineText::default();
     let mut links: Vec<OpenLink<'_, '_>> = Vec::new();
-    while let Some(children) = open.last_mut() {
+    // What is left of the innermost element, and where its text starts.
+    let mut children = parent.children();
+    let mut start = 0;
+    // The same for the elements around it.
+    let mut open: Vec<(Children<'_, '_>, usize)> = Vec::new();
+    loop {
         let text = links.last_mut().map_or(&mut out, |link| &mut link.text);
-        let child = if text.len() > WALK_OUTPUT_LIMIT {
+        // Each element stops at the limit by itself, as text after it can still
+        // show in a cell. Nothing shows after the limit without the blanks.
+        let full = text.full_len() - start > WALK_OUTPUT_LIMIT
+            || text.before + text.text.len() > WALK_OUTPUT_LIMIT;
+        let child = if full {
             None
         } else {
             children.find(Node::is_element)
         };
         let Some(child) = child else {
-            open.pop();
+            let Some(around) = open.pop() else {
+                return out;
+            };
+            (children, start) = around;
             if let Some(link) = links.pop_if(|link| link.depth == open.len()) {
                 let text = links.last_mut().map_or(&mut out, |link| &mut link.text);
-                push_link(&link, ctx, text);
+                push_link(&link, ctx, in_cell, text);
             }
             continue;
         };
-        match child.tag_name().name() {
-            "r" => text.push_str(&render_run(child)),
-            "hyperlink" => {
-                if links.len() < NESTED_MARK_LIMIT {
-                    links.push(OpenLink {
-                        node: child,
-                        depth: open.len(),
-                        text: String::new(),
-                    });
-                }
-                open.push(child.children());
+        let name = child.tag_name().name();
+        let entered = match name {
+            "r" => {
+                text.text.push_str(&render_run(child));
+                None
             }
-            "ins" | "smartTag" => open.push(child.children()),
-            "sdt" => open.extend(sdt_content(child).map(|content| content.children())),
+            "hyperlink" | "ins" | "smartTag" => Some(child),
+            "sdt" => sdt_content(child),
             // Skip deleted tracked changes and properties.
-            _ => {}
+            _ => None,
+        };
+        let Some(entered) = entered else {
+            continue;
+        };
+        let mut entered_start = text.full_len();
+        if name == "hyperlink" {
+            let before = text.before + text.text.len();
+            if links.len() < NESTED_MARK_LIMIT {
+                entered_start = 0;
+                links.push(OpenLink {
+                    node: child,
+                    depth: open.len(),
+                    text: InlineText {
+                        before,
+                        ..InlineText::default()
+                    },
+                });
+            }
         }
+        open.push((
+            mem::replace(&mut children, entered.children()),
+            mem::replace(&mut start, entered_start),
+        ));
     }
-    out
 }
 
-fn push_link(link: &OpenLink<'_, '_>, ctx: &RenderCtx<'_>, out: &mut String) {
-    let trimmed = link.text.trim();
+fn push_link(link: &OpenLink<'_, '_>, ctx: &RenderCtx<'_>, in_cell: bool, out: &mut InlineText) {
+    let trimmed = link.text.text.trim();
     if trimmed.is_empty() {
         return;
     }
-    match attr(link.node, "id").and_then(|id| ctx.rels.get(id)) {
-        Some(url) if !url.is_empty() => {
-            out.push('[');
-            out.push_str(trimmed);
-            out.push_str("](");
-            // Nested links can name one long target many times.
-            if trimmed.len() <= WALK_OUTPUT_LIMIT {
-                out.push_str(url);
-            }
-            out.push(')');
-        }
-        _ => out.push_str(&link.text),
+    out.dropped += link.text.dropped;
+    let Some(target) = attr(link.node, "id").and_then(|id| ctx.rels.get(id)) else {
+        out.text.push_str(&link.text.text);
+        return;
+    };
+    out.text.push('[');
+    out.text.push_str(trimmed);
+    out.text.push(']');
+    // Nested links can name one long target many times.
+    if trimmed.len() + link.text.dropped > WALK_OUTPUT_LIMIT {
+        out.text.push_str("()");
+    } else if in_cell {
+        out.text.push_str(&target.in_cell);
+        out.dropped += target.whole.len() - target.in_cell.len();
+    } else {
+        out.text.push_str(&target.whole);
     }
 }
 
@@ -538,10 +606,10 @@ fn render_table(tbl: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
                 if bytes > WALK_OUTPUT_LIMIT {
                     break;
                 }
-                let text = render_inline_children(p, ctx);
-                let trimmed = text.trim();
+                let text = render_inline_children(p, ctx, true);
+                let trimmed = text.text.trim();
                 if !trimmed.is_empty() {
-                    bytes += trimmed.len();
+                    bytes += trimmed.len() + text.dropped;
                     parts.push(trimmed.to_owned());
                 }
             }
@@ -593,7 +661,7 @@ fn parse_core_props(xml: &str) -> (Option<String>, Option<String>, Option<String
     (find("title"), find("creator"), find("subject"))
 }
 
-fn parse_hyperlinks(xml: &str) -> HashMap<String, String> {
+fn parse_hyperlinks(xml: &str) -> HashMap<String, Target> {
     let mut map = HashMap::new();
     let Ok(doc) = Document::parse(xml) else {
         return map;
@@ -612,7 +680,11 @@ fn parse_hyperlinks(xml: &str) -> HashMap<String, String> {
             && is_external
             && let (Some(id), Some(target)) = (rel.attribute("Id"), rel.attribute("Target"))
         {
-            map.insert(id.to_owned(), target.to_owned());
+            if target.is_empty() {
+                map.remove(id);
+            } else {
+                map.insert(id.to_owned(), Target::new(target));
+            }
         }
     }
     map
@@ -872,8 +944,8 @@ mod tests {
         };
         let blanks = format!("<r><t>{}</t></r>", " ".repeat(MARKDOWN_OUTPUT_LIMIT + 1));
         let xml = format!("<p>{blanks}<r><t>x</t></r></p>");
-        let text = render_inline_children(Document::parse(&xml)?.root_element(), &ctx);
-        assert_eq!(text.trim(), "x");
+        let text = render_inline_children(Document::parse(&xml)?.root_element(), &ctx, false);
+        assert_eq!(text.text.trim(), "x");
 
         let first = format!("<tc><p><r><t>a</t></r>{blanks}<r><t>b</t></r></p></tc>");
         let xml = format!("<tbl><tr>{first}<tc><p><r><t>c</t></r></p></tc></tr></tbl>");
@@ -884,7 +956,8 @@ mod tests {
 
     #[test]
     fn links_to_one_long_target_stop_at_the_walk_limit() -> anyhow::Result<()> {
-        let rels = HashMap::from([("a".to_owned(), "u".repeat(64 * 1024))]);
+        let url = "u".repeat(64 * 1024);
+        let rels = HashMap::from([("a".to_owned(), Target::new(&url))]);
         let ctx = RenderCtx {
             rels: &rels,
             numbering: &HashMap::new(),
@@ -895,12 +968,39 @@ mod tests {
         let cells = format!("<tc><p>{link}</p></tc>").repeat(100);
         let table = format!("<tbl><tr>{cells}</tr></tbl>");
         for text in [
-            render_inline_children(Document::parse(&paragraph)?.root_element(), &ctx),
+            render_inline_children(Document::parse(&paragraph)?.root_element(), &ctx, false).text,
             render_table(Document::parse(&table)?.root_element(), &ctx),
         ] {
             assert!(text.len() > WALK_OUTPUT_LIMIT, "{}", text.len());
-            let bound = WALK_OUTPUT_LIMIT + 2 * rels["a"].len();
+            let bound = WALK_OUTPUT_LIMIT + 2 * url.len();
             assert!(text.len() <= bound, "{}", text.len());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn blanks_of_a_long_target_do_not_cut_the_text_of_a_cell() -> anyhow::Result<()> {
+        let url = format!("http://x{}y", " ".repeat(WALK_OUTPUT_LIMIT / 2));
+        let ctx = RenderCtx {
+            rels: &HashMap::from([("a".to_owned(), Target::new(&url))]),
+            numbering: &HashMap::new(),
+            cancel: &CancelToken::new(),
+        };
+        let link = r#"<hyperlink id="a"><r><t>a</t></r></hyperlink>"#;
+        let run = "<r><t>shown</t></r>";
+        for (open, close) in [
+            ("<ins>", "</ins>"),
+            ("<smartTag>", "</smartTag>"),
+            ("<sdt><sdtContent>", "</sdtContent></sdt>"),
+        ] {
+            let xml = format!(
+                "<tbl><tr><tc><p>{link}{open}{link}{run}{link}{link}{run}{close}{run}</p></tc></tr></tbl>"
+            );
+            assert_eq!(
+                render_table(Document::parse(&xml)?.root_element(), &ctx),
+                "| [a](http://x y)[a](http://x y)shown[a](http://x y) |\n| --- |\n",
+                "{open}"
+            );
         }
         Ok(())
     }
