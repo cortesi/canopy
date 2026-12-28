@@ -418,3 +418,19 @@ fn a_container_opens_through_the_end_of_its_line() {
     }
     read("::: note");
 }
+
+#[test]
+fn every_task_item_starts_at_its_list_marker() {
+    for (source, starts) in [
+        ("- [ ] \n- [x] \n", [0, 7]),
+        ("- [ ]\n\n- [x] done\n", [0, 7]),
+        ("- [ ] open\n- [x]\n", [0, 11]),
+    ] {
+        let found: Vec<_> = events(source)
+            .into_iter()
+            .filter(|(event, _)| matches!(event, Event::Start(Tag::Item)))
+            .map(|(_, range)| range.start)
+            .collect();
+        assert_eq!(found, starts, "{source:?}");
+    }
+}
