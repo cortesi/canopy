@@ -544,7 +544,6 @@ dependencies = [
 name = "canopy-options"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "canopy",
  "canopy-options-derive",
  "canopy-widgets",
