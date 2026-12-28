@@ -3018,7 +3018,7 @@ type CellStarts = HashMap<(Option<u64>, u64), usize>;
 /// readable text.
 fn cell_starts(document: Option<&DocumentSnapshot>, unit_id: u64) -> CellStarts {
     document
-        .and_then(|document| document.blocks.iter().find(|b| b.unit_id == unit_id))
+        .and_then(|document| document.blocks.get(document.unit_position(unit_id)?))
         .and_then(|block| match &block.kind {
             BlockKind::Table(table) => Some(
                 cell_spans(table)
