@@ -2196,7 +2196,7 @@ fn prepare_embed(
             lines.push((String::new(), "markdown/embed"));
         }
         lines.extend(
-            wrap_legible(paragraph, text_width, geometry.glyphs)
+            wrap_legible(paragraph, text_width, text_width, geometry.glyphs)
                 .into_iter()
                 .map(|wrapped| (wrapped, "markdown/embed")),
         );
@@ -2665,7 +2665,8 @@ fn label_rows(
     let glyphs = geometry.glyphs;
     let nesting = block_nesting(block, glyphs);
     let indent = nesting.width().min(body);
-    wrap_legible(label, geometry.prose().saturating_sub(indent), glyphs)
+    let width = geometry.prose().saturating_sub(indent);
+    wrap_legible(label, width, body - indent, glyphs)
         .into_iter()
         .enumerate()
         .map(|(index, line)| {
@@ -2757,32 +2758,76 @@ fn legible(value: &str, glyphs: GlyphPreset) -> String {
         .collect()
 }
 
-/// Wrap `value` as [`text::wrap`] does, but by the cells that it draws, and
-/// return [`legible`] lines. A tab takes its column in the line that holds it.
-fn wrap_legible(value: &str, width: u32, glyphs: GlyphPreset) -> Vec<String> {
+/// Wrap `value` as [`text::wrap`] does, and return [`legible`] lines, whose
+/// tabs take their columns in their own lines. `text::wrap` measures a tab as
+/// one cell and some controls as none, so a line can draw wider than `width`.
+/// Where that passes the `room` that a line has, the line of `value` wraps by
+/// what it draws, so that it loses no text.
+fn wrap_legible(value: &str, width: u32, room: u32, glyphs: GlyphPreset) -> Vec<String> {
     let mut lines = Vec::new();
     for line in value.lines() {
-        // The line that the next piece continues, whose width is the column of
-        // the tab between them.
-        let mut last = String::new();
-        for (index, piece) in line.split('\t').enumerate() {
-            if index > 0 {
-                let column = text::width(&last) as usize;
-                last.push_str(&" ".repeat(text::tab_width(column, 4)));
-            }
-            last.push_str(&legible(piece, glyphs));
-            // Wrapping drops the blanks at the end, which the tab counts.
-            let blanks = last.len() - last.trim_end_matches(' ').len();
-            lines.extend(text::wrap(&last, width));
-            last = lines.pop().unwrap_or_default();
-            last.push_str(&" ".repeat(blanks));
+        let start = lines.len();
+        lines.extend(
+            text::wrap(line, width)
+                .iter()
+                .map(|line| legible(line, glyphs)),
+        );
+        // Blanks past the end of a line are no loss.
+        let fits = |line: &String| text::width(line.trim_end_matches(' ')) <= room;
+        if !lines[start..].iter().all(fits) {
+            lines.truncate(start);
+            wrap_drawn(line, width.max(1), glyphs, &mut lines);
         }
-        lines.push(last.trim_end_matches(' ').to_owned());
     }
     if lines.is_empty() {
         lines.push(String::new());
     }
     lines
+}
+
+/// Wrap `line` to `width` cells of what it draws, and push its [`legible`]
+/// lines to `lines`. The text before a tab stays in its line, so the tab keeps
+/// its column: the text after it goes on there, or breaks at the tab or later.
+fn wrap_drawn(line: &str, width: u32, glyphs: GlyphPreset, lines: &mut Vec<String>) {
+    let mut last = String::new();
+    let mut column = 0;
+    for (index, piece) in line.split('\t').enumerate() {
+        if index > 0 {
+            let tab = text::tab_width(column as usize, 4);
+            last.push_str(&" ".repeat(tab));
+            column += tab as u32;
+        }
+        let piece = legible(piece, glyphs);
+        let shown = piece.trim_end_matches(' ');
+        let blanks = &piece[shown.len()..];
+        if shown.is_empty() || column + text::width(shown) <= width {
+            last.push_str(&piece);
+            column += text::width(&piece);
+            continue;
+        }
+        // One word of the same cells holds the place of the text before the
+        // tab, which ends in a blank of the tab.
+        let held = if column > 0 {
+            "x".repeat((column - 1).min(width) as usize) + " "
+        } else {
+            String::new()
+        };
+        let mut wrapped = text::wrap(&format!("{held}{piece}"), width);
+        if let Some(rest) = wrapped[0].get(held.len()..) {
+            last.push_str(rest);
+            wrapped.remove(0);
+        } else {
+            // Nothing fits after the tab, so the line breaks there.
+            wrapped = text::wrap(piece.trim_start_matches(' '), width);
+        }
+        for next in wrapped {
+            lines.push(last.trim_end_matches(' ').to_owned());
+            last = next;
+        }
+        last.push_str(blanks);
+        column = text::width(&last);
+    }
+    lines.push(last.trim_end_matches(' ').to_owned());
 }
 
 /// Return the cells that [`decoration`] draws `value` in. Each glyph preset

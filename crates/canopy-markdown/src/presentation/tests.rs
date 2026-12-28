@@ -1219,6 +1219,190 @@ fn a_tab_takes_its_column_in_its_own_wrapped_line() {
     assert_eq!(unseen(with_note(text), &lines), None);
 }
 
+/// Wrap `value` and draw its lines as labels and notes did before
+/// [`wrap_legible`]: wrap by the raw text, and then expand the tabs of each line
+/// and mark its controls. The lines here are not clipped.
+fn wrapped_raw(value: &str, width: u32) -> Vec<String> {
+    text::wrap(value, width)
+        .iter()
+        .map(|line| {
+            let mut drawn = String::new();
+            let mut col = 0;
+            for g in text::graphemes(line) {
+                let safe = safe(g, GlyphPreset::Unicode, col);
+                col += text::width(&safe);
+                drawn.push_str(&safe);
+            }
+            drawn
+        })
+        .collect()
+}
+
+/// Return whether `lines` lose nothing in `width` cells but blanks at an end.
+fn whole(lines: &[String], width: u32) -> bool {
+    lines
+        .iter()
+        .all(|line| text::width(line.trim_end_matches(' ')) <= width)
+}
+
+/// Return whether `lines` draw all of `source`, a line of text, in order, with
+/// the text after each tab at the tab's stop in its own line. The blanks and
+/// tabs at a wrap can go. Blanks after the last tab can also start the next
+/// line or, where they are many, make an empty line, as they do in
+/// [`text::wrap`].
+fn keeps_stops(source: &str, lines: &[String]) -> bool {
+    let rest = |at: usize, column: u32| -> String {
+        lines.get(at).map_or(String::new(), |line| {
+            text::slice_by_columns(line, column as usize, usize::MAX)
+                .0
+                .into_owned()
+        })
+    };
+    let (mut at, mut column, mut blanks) = (0, 0, 0);
+    for g in text::graphemes(source) {
+        let ended = rest(at, column).trim_matches(' ').is_empty();
+        if ended && matches!(g, " " | "\t") {
+            blanks = if g == " " { blanks + 1 } else { 0 };
+            continue;
+        }
+        if ended {
+            at += 1;
+            while blanks > 0 && lines.get(at).is_some_and(String::is_empty) {
+                at += 1;
+            }
+            let next = rest(at, 0);
+            let start = text::width(&next) - text::width(next.trim_start_matches(' '));
+            if start > blanks {
+                return false;
+            }
+            column = start;
+        }
+        blanks = 0;
+        let safe = safe(g, GlyphPreset::Unicode, column);
+        if !rest(at, column).starts_with(&safe) {
+            return false;
+        }
+        column += text::width(&safe);
+    }
+    at + 1 == lines.len() && rest(at, column).trim_matches(' ').is_empty()
+}
+
+/// Return whether `lines` are the raw wrap of `line`, a line of text, or where
+/// that loses text, a wrap of what `line` draws.
+fn line_draws_right(line: &str, lines: &[String], width: u32, room: u32) -> bool {
+    let raw = wrapped_raw(line, width);
+    if whole(&raw, room) {
+        return lines == raw;
+    }
+    // In 39 cells or more, `text::wrap` itself draws a line one cell too wide
+    // before it leaves one almost empty.
+    whole(lines, width + u32::from(width >= 39)) && keeps_stops(line, lines)
+}
+
+/// Make a text of up to 14 parts: words, long words, wide and zero-width
+/// characters, blanks, tabs, form feeds, and line breaks.
+fn tabbed_text(random: &mut impl FnMut(usize) -> usize) -> String {
+    (0..1 + random(14))
+        .map(|_| match random(24) {
+            0..=7 => "abcdefghi"[..1 + random(9)].to_owned(),
+            8 => "w".repeat(10 + random(50)),
+            9 | 10 => "日本語".repeat(1 + random(4)),
+            11 => ["\u{200b}", "\u{ad}", "\u{feff}", "\u{2067}", "e\u{301}"][random(5)].to_owned(),
+            12 => ["-", "/", "\u{c}", "\n", "\n\u{c}\n"][random(5)].to_owned(),
+            13..=18 => " ".to_owned(),
+            19 => "  ".to_owned(),
+            20 => "\t\t".to_owned(),
+            _ => "\t".to_owned(),
+        })
+        .collect()
+}
+
+#[test]
+fn a_text_that_fits_as_it_wraps_raw_draws_as_it_wraps_raw() {
+    let mut state = 1_u64;
+    let mut random = |n: usize| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) as usize % n
+    };
+    let (mut fitted, mut clipped) = (0, 0);
+    let mut wrong = Vec::new();
+    for _ in 0..3000 {
+        let value = tabbed_text(&mut random);
+        for (width, room) in [(2, 2), (5, 5), (9, 9), (25, 25), (25, 40), (40, 40)] {
+            let raw = wrapped_raw(&value, width);
+            let lines = wrap_legible(&value, width, room, GlyphPreset::Unicode);
+            let right = if whole(&raw, room) {
+                fitted += 1;
+                lines == raw
+            } else {
+                clipped += 1;
+                let each: Vec<_> = value
+                    .lines()
+                    .map(|line| (line, wrap_legible(line, width, room, GlyphPreset::Unicode)))
+                    .collect();
+                each.iter()
+                    .all(|(line, lines)| line_draws_right(line, lines, width, room))
+                    && each
+                        .into_iter()
+                        .flat_map(|(_, lines)| lines)
+                        .eq(lines.iter().cloned())
+            };
+            if !right {
+                wrong.push((value.clone(), width, raw, lines));
+            }
+        }
+    }
+    wrong.sort_by_key(|(value, ..)| value.len());
+    assert!(
+        wrong.is_empty(),
+        "{} of {fitted} fitted and {clipped} clipped, such as {:#?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(3)]
+    );
+    assert!(fitted > 10_000 && clipped > 2_000, "{fitted} {clipped}");
+}
+
+#[test]
+fn a_tab_stays_with_the_word_that_a_wrap_moves() {
+    let text = "configure everything ok\tyes";
+    let lines = ["│ configure everything ", "│ ok  yes"];
+    assert_eq!(unseen(with_note(text), &lines), None);
+    let card = format!("> [!note] {text}\n> ```\n> code\n> ```\n");
+    assert_eq!(unseen(prepared(&card, 30), &lines), None);
+}
+
+#[test]
+fn a_label_can_pass_the_prose_width_where_the_body_has_room() {
+    let word = "c".repeat(82);
+    let card = format!("> [!note] a\tb\t{word}\n> ```\n> code\n> ```\n");
+    let p = prepared(&card, 120);
+    let rows: Vec<_> = (0..p.content_height())
+        .map(|row| row_text(&p, row))
+        .collect();
+    assert_eq!(rows, [&format!("│ a   b   {word}"), "│ code"]);
+}
+
+#[test]
+fn a_line_of_a_form_feed_in_a_note_is_blank() {
+    let p = with_note("one\n\u{c}\ntwo");
+    let rows: Vec<_> = (0..p.content_height())
+        .map(|row| row_text(&p, row).trim_end().to_owned())
+        .collect();
+    assert_eq!(rows, ["│ note", "│ one", "│", "│ two"]);
+}
+
+#[test]
+fn a_long_run_of_tabs_wraps_in_one_pass() {
+    // A pass for each tab would take minutes.
+    let text = format!("a{}b", "\t".repeat(400_010));
+    assert_eq!(
+        wrap_legible(&text, 25, 25, GlyphPreset::Unicode),
+        ["a", "b"]
+    );
+}
+
 #[test]
 fn the_label_of_a_marked_card_keeps_its_place_and_takes_the_mark() {
     let p = || prepared("> [!warning]\n> ```\n> rm\n> ```\n", 30);
