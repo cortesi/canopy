@@ -177,7 +177,8 @@ struct OpfPackage {
 }
 
 fn parse_container_opf(xml: &str) -> Option<String> {
-    let doc = Document::parse(xml).ok()?;
+    let xml = strip_doctype(xml);
+    let doc = Document::parse(&xml).ok()?;
     doc.descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "rootfile")
         .and_then(|n| n.attribute("full-path"))
@@ -185,7 +186,8 @@ fn parse_container_opf(xml: &str) -> Option<String> {
 }
 
 fn parse_opf(xml: &str, opf_dir: &str) -> Result<OpfPackage, PreviewError> {
-    let doc = Document::parse(xml)
+    let xml = strip_doctype(xml);
+    let doc = Document::parse(&xml)
         .map_err(|error| PreviewError::Decode(format!("invalid EPUB OPF: {error}")))?;
 
     let mut title = None;
@@ -1029,6 +1031,18 @@ mod tests {
             "{}",
             doc.markdown
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_package_with_a_doctype_opens() -> anyhow::Result<()> {
+        let xml = r#"<?xml version="1.0"?>
+<!DOCTYPE package PUBLIC "+//ISBN 0-9673008-1-9//DTD OEB 1.2 Package//EN" "http://openebook.org/dtds/oeb-1.2/oebpkg12.dtd">
+<package>
+  <manifest><item id="one" href="one.html"/></manifest>
+  <spine><itemref idref="one"/></spine>
+</package>"#;
+        assert_eq!(parse_opf(xml, "OEBPS")?.spine_paths, ["OEBPS/one.html"]);
         Ok(())
     }
 
