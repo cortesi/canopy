@@ -434,3 +434,15 @@ fn every_task_item_starts_at_its_list_marker() {
         assert_eq!(found, starts, "{source:?}");
     }
 }
+
+#[test]
+fn a_task_marker_that_ends_the_text_is_a_marker() {
+    for (text, marker) in [
+        ("- [ ]", Event::TaskListMarker(false)),
+        ("- a\n- [x]", Event::TaskListMarker(true)),
+        ("1. [/]", Event::TaskState('/')),
+    ] {
+        assert_eq!(plain(text), plain(&format!("{text}\n")), "{text:?}");
+        assert!(plain(text).contains(&marker), "{text:?}");
+    }
+}

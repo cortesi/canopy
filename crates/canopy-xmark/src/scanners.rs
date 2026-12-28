@@ -498,11 +498,11 @@ impl<'a> LineStart<'a> {
             *self = save;
             return None;
         }
+        // The end of the text ends the marker's line, as a line ending does.
         if !self
             .bytes
             .get(self.ix)
-            .map(|&b| is_ascii_whitespace(b))
-            .unwrap_or(false)
+            .is_none_or(|&b| is_ascii_whitespace(b))
         {
             *self = save;
             return None;
