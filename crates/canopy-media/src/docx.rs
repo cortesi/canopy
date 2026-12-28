@@ -106,19 +106,11 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
         return Err(PreviewError::Decode("DOCX has no document body".into()));
     };
 
-    let mut out = String::new();
-    let mut truncated = false;
     let ctx = RenderCtx {
         rels: &rels,
         numbering: &numbering,
         cancel,
     };
-    let show_meta_title = title
-        .as_deref()
-        .is_some_and(|t| !t.is_empty() && !shows_title(body, t, &ctx));
-    if show_meta_title && let Some(t) = &title {
-        truncated |= !push_bounded(&mut out, &format!("# {t}\n\n"));
-    }
     let mut meta_parts = Vec::new();
     if let Some(a) = author.as_deref().filter(|s| !s.is_empty()) {
         meta_parts.push(a.to_owned());
@@ -126,15 +118,29 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
     if let Some(s) = subject.as_deref().filter(|s| !s.is_empty()) {
         meta_parts.push(s.to_owned());
     }
-    if !meta_parts.is_empty() && !truncated {
-        truncated |= !push_bounded(
-            &mut out,
-            &format!("*{}*\n\n---\n\n", meta_parts.join(" · ")),
-        );
+    let heading = title.as_deref().filter(|t| !t.is_empty());
+    // A heading above this block would repeat it.
+    let block = heading.and_then(|t| Some((title_block(body, t, &ctx)?, t)));
+    let render = |heading: Option<&str>| -> Result<_, PreviewError> {
+        let mut out = String::new();
+        let mut truncated = false;
+        if let Some(t) = heading {
+            truncated |= !push_bounded(&mut out, &format!("# {t}\n\n"));
+        }
+        if !meta_parts.is_empty() && !truncated {
+            truncated |= !push_bounded(
+                &mut out,
+                &format!("*{}*\n\n---\n\n", meta_parts.join(" · ")),
+            );
+        }
+        let shown = render_block_children(body, &ctx, block, &mut out, &mut truncated)?;
+        Ok((out, truncated, shown))
+    };
+    let (mut out, mut truncated, shown) = render(heading.filter(|_| block.is_none()))?;
+    if block.is_some() && !shown {
+        // The preview ends before the title in the block.
+        (out, truncated, _) = render(heading)?;
     }
-
-    let mut lists = Lists::default();
-    render_block_children(body, &ctx, &mut lists, &mut out, &mut truncated)?;
 
     if truncated {
         out.push_str(TRUNCATION_NOTICE);
@@ -420,14 +426,17 @@ impl Lists {
 
 /// Walk block-level children of `container`, the `w:body`, and those of each
 /// `w:sdtContent` in it. The walk keeps the open containers in a list, as a
-/// document can nest them deeper than the stack reaches.
+/// document can nest them deeper than the stack reaches. Return whether `out`
+/// shows the title that `block`, a paragraph or a table cell, holds.
 fn render_block_children(
     container: Node<'_, '_>,
     ctx: &RenderCtx<'_>,
-    lists: &mut Lists,
+    block: Option<(Node<'_, '_>, &str)>,
     out: &mut String,
     truncated: &mut bool,
-) -> Result<(), PreviewError> {
+) -> Result<bool, PreviewError> {
+    let mut lists = Lists::default();
+    let mut shown = false;
     // Each open container, and whether its last block was a list item.
     let mut open = vec![(container.children(), false)];
     while let Some((children, in_list)) = open.last_mut() {
@@ -443,17 +452,21 @@ fn render_block_children(
         }
         match child.tag_name().name() {
             "p" => {
-                let Some(block) = render_paragraph(child, ctx, lists) else {
+                let Some(paragraph) = render_paragraph(child, ctx, &mut lists) else {
                     continue;
                 };
-                let list_item = block.is_list;
+                let list_item = paragraph.is_list;
                 if *in_list && !list_item {
                     *truncated |= !push_bounded(out, "\n");
                 }
                 if !list_item && !out.is_empty() && !out.ends_with("\n\n") {
                     *truncated |= !push_bounded(out, "\n");
                 }
-                *truncated |= !push_bounded(out, &block.text);
+                let start = out.len();
+                *truncated |= !push_bounded(out, &paragraph.text);
+                shown |= block.is_some_and(|(p, title)| {
+                    p == child && title_end(&paragraph.text, title) <= out.len() - start
+                });
                 if list_item {
                     *truncated |= !push_bounded(out, "\n");
                 } else {
@@ -473,7 +486,14 @@ fn render_block_children(
                     if !out.is_empty() && !out.ends_with("\n\n") {
                         *truncated |= !push_bounded(out, "\n");
                     }
+                    let start = out.len();
                     *truncated |= !push_bounded(out, &table);
+                    let cell = block.filter(|(tc, _)| tc.ancestors().nth(2) == Some(child));
+                    shown |= cell.is_some_and(|(tc, title)| {
+                        let cell = render_cell(tc, ctx, &mut 0);
+                        let cell = &cell[..title_end(&cell, title)];
+                        out[start..].contains(&format!("| {cell}"))
+                    });
                     *truncated |= !push_bounded(out, "\n");
                 }
             }
@@ -487,7 +507,7 @@ fn render_block_children(
             _ => {}
         }
     }
-    Ok(())
+    Ok(shown)
 }
 
 /// The content of a `w:sdt`.
@@ -904,22 +924,7 @@ fn render_table(tbl: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == "tc")
         {
-            let mut parts = Vec::new();
-            for p in tc
-                .children()
-                .filter(|n| n.is_element() && n.tag_name().name() == "p")
-            {
-                if bytes > WALK_OUTPUT_LIMIT {
-                    break;
-                }
-                let text = render_inline_children(p, ctx, true);
-                let trimmed = text.text.trim();
-                if !trimmed.is_empty() {
-                    bytes += trimmed.len() + text.dropped;
-                    parts.push(trimmed.to_owned());
-                }
-            }
-            cells.push(escape_table_cell(&parts.join(" ")));
+            cells.push(render_cell(tc, ctx, &mut bytes));
         }
         if !cells.is_empty() {
             rows.push(cells);
@@ -928,8 +933,30 @@ fn render_table(tbl: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
     format_markdown_table(&rows)
 }
 
-/// Whether `body` shows `title` so that a heading above it would repeat it.
-fn shows_title(body: Node<'_, '_>, title: &str, ctx: &RenderCtx<'_>) -> bool {
+/// Render the table cell `tc`. The walk of a table stops after so many `bytes`.
+fn render_cell(tc: Node<'_, '_>, ctx: &RenderCtx<'_>, bytes: &mut usize) -> String {
+    let mut parts = Vec::new();
+    for p in paragraphs(tc) {
+        if *bytes > WALK_OUTPUT_LIMIT {
+            break;
+        }
+        let text = render_inline_children(p, ctx, true);
+        let trimmed = text.text.trim();
+        if !trimmed.is_empty() {
+            *bytes += trimmed.len() + text.dropped;
+            parts.push(trimmed.to_owned());
+        }
+    }
+    escape_table_cell(&parts.join(" "))
+}
+
+/// Return the paragraph or the table cell of `body` that shows `title` so that
+/// a heading above it would repeat it.
+fn title_block<'a, 'input>(
+    body: Node<'a, 'input>,
+    title: &str,
+    ctx: &RenderCtx<'_>,
+) -> Option<Node<'a, 'input>> {
     let is_title = |text: &str| text.eq_ignore_ascii_case(title);
     // The first text is the title, drawn whole and, in a paragraph, in one
     // line.
@@ -951,17 +978,14 @@ fn shows_title(body: Node<'_, '_>, title: &str, ctx: &RenderCtx<'_>) -> bool {
             let one_line = in_cell || !drawn.trim().contains('\n');
             one_line && is_whole(&drawn, &drawn_text(p))
         }) {
-            return true;
+            return Some(block);
         }
     }
     // The first paragraph is the title, wherever it is, and the preview shows
     // it there or further down. It can be in a text box, which the preview
     // skips.
     let is_t = |n: &Node<'_, '_>| n.is_element() && n.tag_name().name() == "t";
-    let Some(first) = child(body, "p") else {
-        return false;
-    };
-    let text: String = first
+    let text: String = child(body, "p")?
         .descendants()
         .filter(is_t)
         .filter_map(|t| t.text())
@@ -972,19 +996,26 @@ fn shows_title(body: Node<'_, '_>, title: &str, ctx: &RenderCtx<'_>) -> bool {
             .collect::<Vec<_>>()
             .join(" ")
     };
+    if !is_title(text.trim()) {
+        return None;
+    }
     let title = words(title);
-    let mut bytes = 0;
-    is_title(text.trim())
-        && drawn_blocks(body)
-            .flat_map(paragraphs)
-            .take_while(active)
-            .map(drawn_text)
-            // The preview ends here at the latest.
-            .take_while(|text| {
-                bytes += text.len();
-                bytes <= MARKDOWN_OUTPUT_LIMIT
-            })
-            .any(|text| words(&text) == title)
+    drawn_blocks(body)
+        .take_while(active)
+        .find(|block| paragraphs(*block).any(|p| words(&drawn_text(p)) == title))
+}
+
+/// Return where `title` ends in `text`, the Markdown of a block that holds it.
+/// Marks can be in between, and a long link target can follow.
+fn title_end(text: &str, title: &str) -> usize {
+    let mut letters = title.chars().filter(|c| !c.is_whitespace()).peekable();
+    let mut end = 0;
+    for (place, c) in text.char_indices() {
+        if letters.next_if(|t| t.eq_ignore_ascii_case(&c)).is_some() {
+            end = place + c.len_utf8();
+        }
+    }
+    end
 }
 
 /// Return the paragraphs and the table cells of `body` that the preview draws,
@@ -1697,6 +1728,72 @@ mod tests {
     }
 
     #[test]
+    fn a_title_that_the_preview_does_not_reach_shows_above_it() -> anyhow::Result<()> {
+        let title = styled("Normal", "Report");
+        let image = |alt: &str| {
+            format!(r#"<w:p><w:r><w:drawing><w:docPr descr="{alt}"/></w:drawing></w:r></w:p>"#)
+        };
+        // Neither the text of an image nor an empty cell is the first text.
+        let images = |count: usize| "<w:p/>".to_owned() + &image(&"i".repeat(540)).repeat(count);
+        let rows = |count: usize, last: &str| {
+            let empty = format!("<w:tr>{}</w:tr>", "<w:tc><w:p/></w:tc>".repeat(100));
+            let rows = empty.repeat(count);
+            format!("<w:p/><w:tbl>{rows}<w:tr><w:tc>{last}</w:tc></w:tr></w:tbl>")
+        };
+        for (body, heading) in [
+            (images(2) + &title, false),
+            (images(1_100) + &title, true),
+            (rows(2, "<w:p/>") + &title, false),
+            (rows(2_000, "<w:p/>") + &title, true),
+            (rows(2, &title), false),
+            (rows(2_000, &title), true),
+            // The preview ends after the title.
+            (title.clone() + &images(1_100), false),
+            (
+                format!("<w:p/>{}", table_of(&title)) + &images(1_100),
+                false,
+            ),
+        ] {
+            let text = report_of(&body)?;
+            assert_eq!(text.starts_with("# Report\n\n"), heading, "{}", &text[..40]);
+            assert_eq!(text.matches("Report").count(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_title_whose_link_target_the_preview_cuts_shows_once() -> anyhow::Result<()> {
+        let url = "u".repeat(MARKDOWN_OUTPUT_LIMIT);
+        let ctx = RenderCtx {
+            rels: &HashMap::from([("a".to_owned(), Target::new(&url))]),
+            numbering: &Numbering::default(),
+            cancel: &CancelToken::new(),
+        };
+        let run = |text: &str| format!("<r><t>{text}</t></r>");
+        let title = format!(r#"<p><hyperlink id="a">{}</hyperlink></p>"#, run("Report"));
+        let long = format!("<p>{}</p>", run(&"x".repeat(MARKDOWN_OUTPUT_LIMIT)));
+        // A text box in the first paragraph holds the title too.
+        let skipped = format!("<p><r><pict>{}</pict></r></p>", run("Report"));
+        let table = format!("<tbl><tr><tc>{title}</tc></tr></tbl>");
+        for (body, reached) in [
+            (title.clone(), true),
+            (format!("{skipped}{table}"), true),
+            (format!("{skipped}{long}{title}"), false),
+            (format!("{skipped}{long}{table}"), false),
+        ] {
+            let xml = format!("<body>{body}</body>");
+            let doc = Document::parse(&xml)?;
+            let body = doc.root_element();
+            let block = title_block(body, "Report", &ctx).map(|block| (block, "Report"));
+            assert!(block.is_some());
+            let (mut out, mut truncated) = (String::new(), false);
+            let shown = render_block_children(body, &ctx, block, &mut out, &mut truncated)?;
+            assert_eq!((shown, truncated), (reached, true));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_title_in_many_paragraphs_of_a_cell_shows_once() -> anyhow::Result<()> {
         let title = ["a"; 100].join(" ");
         let run = "<w:r><w:t>a</w:t></w:r>";
@@ -1719,9 +1816,9 @@ mod tests {
             numbering: &Numbering::default(),
             cancel: &cancel,
         };
-        assert!(shows_title(doc.root_element(), "a", &ctx));
+        assert!(title_block(doc.root_element(), "a", &ctx).is_some());
         cancel.cancel();
-        assert!(!shows_title(doc.root_element(), "a", &ctx));
+        assert!(title_block(doc.root_element(), "a", &ctx).is_none());
         Ok(())
     }
 
