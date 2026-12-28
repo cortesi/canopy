@@ -11,8 +11,9 @@ use roxmltree::{Document, Node};
 use crate::{
     CancelToken, PreviewError,
     archive::{
-        DOCUMENT_ARCHIVE_LIMIT, TOTAL_READ_LIMIT, TRUNCATION_NOTICE, collapse_whitespace,
-        format_markdown_table, open_zip, push_bounded, read_entry_text, resolve_relative,
+        DOCUMENT_ARCHIVE_LIMIT, MARKDOWN_OUTPUT_LIMIT, TOTAL_READ_LIMIT, TRUNCATION_NOTICE,
+        collapse_whitespace, format_markdown_table, open_zip, push_bounded, read_entry_text,
+        resolve_relative,
     },
 };
 
@@ -329,6 +330,11 @@ fn render_html_element(node: Node<'_, '_>, tag: &str, list_depth: usize, out: &m
             if !trimmed.is_empty() {
                 ensure_blank_line(out);
                 for line in trimmed.lines() {
+                    // Each level of quotes adds a mark to every line, so a
+                    // quote stops where the preview does.
+                    if out.len() > MARKDOWN_OUTPUT_LIMIT {
+                        break;
+                    }
                     if line.trim().is_empty() {
                         out.push_str(">\n");
                     } else {
@@ -1107,6 +1113,21 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("entities normalize in time");
         assert_eq!(escaped.len(), 5 * 1024 * 1024);
+    }
+
+    #[test]
+    fn nested_quotes_stop_at_the_output_limit() {
+        let (start, end) = ("<blockquote>".repeat(100), "</blockquote>".repeat(100));
+        let lines = "a\n".repeat(10_000);
+        let quoted = xhtml_to_markdown(&format!(
+            "<html><body>{start}<pre>{lines}</pre>{end}</body></html>"
+        ));
+        assert!(quoted.len() > MARKDOWN_OUTPUT_LIMIT, "{}", quoted.len());
+        assert!(
+            quoted.len() < MARKDOWN_OUTPUT_LIMIT + 1024,
+            "{}",
+            quoted.len()
+        );
     }
 
     #[test]
