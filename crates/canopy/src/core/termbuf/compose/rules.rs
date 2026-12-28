@@ -38,32 +38,72 @@ struct Band<'a> {
     thickness: i32,
     /// Distance over which the band can move.
     travel: i32,
+    /// Offset over the band's own travel, before centering shared dividers.
+    position: u16,
 }
 
 impl Geometry {
+    /// Keep one pixel inside the frame. Round clearance ties down.
+    fn position(&self, frame: &Frame, side: Side, travel: i32) -> u16 {
+        if side == Side::Top && frame.center_top {
+            return 128;
+        }
+        let desired = (i64::from(self.pitch.column) * i64::from(frame.clearance) + 127) / 256;
+        let gap = (desired as i32).clamp(1, travel - 1);
+        let near = ((256 * (travel - gap) + travel / 2) / travel).clamp(1, 255) as u16;
+        if matches!(side, Side::Top | Side::Left) {
+            near
+        } else {
+            256 - near
+        }
+    }
+
+    /// The rail masks one stroke width of backdrop text. Keep a pixel
+    /// between that text and the end of a wider decoration, even when
+    /// the cut falls inside a cell. Use the same limit along the whole
+    /// edge so passing over a space or a picture cannot move the thumb.
+    fn text_clearance(&self, frame: &Frame, side: Side) -> Option<i32> {
+        if !self.color || frame.owner.surface == 0 || !matches!(side, Side::Top | Side::Bottom) {
+            return None;
+        }
+        let (width, style) = frame.sides[side as usize]?;
+        let rail = band_thickness(self.pitch.column, width, style);
+        let travel = self.pitch.row - rail;
+        let pos = self.position(frame, side, travel);
+        let start = self.pitch.horizontal(rail, pos)?.start;
+        let outside = if side == Side::Top {
+            start
+        } else {
+            travel - start
+        };
+        (outside > rail).then_some(outside - rail + 1)
+    }
+
     /// Fit the largest safe track decoration. Ordinary frame sides have a
     /// fixed width, so omit the entire side when it cannot fit.
-    fn fit<'a>(&self, ink: &'a Ink, vertical: bool, track: bool) -> Option<Band<'a>> {
-        let span = if vertical {
+    fn fit<'a>(&self, ink: &'a Ink, frame: &Frame, side: Side, track: bool) -> Option<Band<'a>> {
+        let span = if matches!(side, Side::Left | Side::Right) {
             self.pitch.column
         } else {
             self.pitch.row
         };
-        let min = if ink.role >= EdgeRole::Mark {
-            1
+        let (min, outside) = if ink.role >= EdgeRole::Mark {
+            (1, self.text_clearance(frame, side))
         } else {
-            ink.width
+            (ink.width, None)
         };
         let mut band = (min..=ink.width).rev().find_map(|width| {
             let thickness = band_thickness(self.pitch.column, width, ink.style);
             let travel = span - thickness;
-            (travel >= 2 && thickness <= self.pitch.column.min(self.pitch.row)).then_some(Band {
-                ink,
-                width,
-                style: ink.style,
-                thickness,
-                travel,
-            })
+            (travel > outside.unwrap_or(1) && thickness <= self.pitch.column.min(self.pitch.row))
+                .then_some(Band {
+                    ink,
+                    width,
+                    style: ink.style,
+                    thickness,
+                    travel,
+                    position: 0,
+                })
         })?;
         if !self.color {
             let thumb =
@@ -76,22 +116,19 @@ impl Geometry {
                 band.travel = span - band.thickness;
             }
         }
-        Some(band)
-    }
-}
-
-impl Band<'_> {
-    /// Keep at least one pixel on either side. Round clearance ties down.
-    fn position(&self, geometry: &Geometry, frame: &Frame, side: Side) -> u16 {
-        let desired = (i64::from(geometry.pitch.column) * i64::from(frame.clearance) + 127) / 256;
-        let gap = (desired as i32).clamp(1, self.travel - 1);
-        let near =
-            ((256 * (self.travel - gap) + self.travel / 2) / self.travel).clamp(1, 255) as u16;
-        if matches!(side, Side::Top | Side::Left) {
-            near
-        } else {
-            256 - near
+        band.position = self.position(frame, side, band.travel);
+        if let Some(pixels) = outside {
+            // Invert band_start. Ties snap toward the top of the cell.
+            let top = side == Side::Top;
+            let limit =
+                (256 * pixels - if top { 127 } else { 128 } + band.travel - 1) / band.travel;
+            band.position = if top {
+                band.position.max(limit as u16)
+            } else {
+                band.position.min(256 - limit as u16)
+            };
         }
+        Some(band)
     }
 }
 
@@ -204,7 +241,8 @@ impl Rim {
             })
             .inspect(|(_, ink, _)| track |= ink.role == EdgeRole::Track)
             .max_by_key(|(_, _, rank)| *rank)?;
-        Some((side, geometry.fit(ink, vertical, track)?))
+        let frame = &frames[self.owner(frames).frame];
+        Some((side, geometry.fit(ink, frame, side, track)?))
     }
 
     /// Build a straight, an elbow or a divider end from the two axes.
@@ -224,10 +262,8 @@ impl Rim {
                 let rest = part
                     .track
                     .as_ref()
-                    .and_then(|ink| geometry.fit(ink, vertical.is_some(), true));
-                let position = rest
-                    .filter(|_| !shared)
-                    .map_or(128, |r| r.position(geometry, frame, side));
+                    .and_then(|ink| geometry.fit(ink, frame, side, true));
+                let position = rest.filter(|_| !shared).map_or(128, |r| r.position);
                 let span = JunctionSpan {
                     start: part.portion.start,
                     end: part.portion.end,
@@ -240,14 +276,8 @@ impl Rim {
             });
         let x = vertical
             .filter(|_| !shared)
-            .map_or(128, |(s, v)| v.position(geometry, frame, s));
-        let y = horizontal.map_or(128, |(side, band)| {
-            if side == Side::Top && frame.center_top {
-                128
-            } else {
-                band.position(geometry, frame, side)
-            }
-        });
+            .map_or(128, |(_, v)| v.position);
+        let y = horizontal.map_or(128, |(_, band)| band.position);
         let text = horizontal.and_then(|(side, h)| {
             let start = geometry.pitch.horizontal(h.thickness, y)?.start;
             let outside = if side == Side::Top {
@@ -273,6 +303,9 @@ impl Rim {
             text,
         };
         let panel = Some(&owner.ground);
+        // A bare thumb has no gap beyond its cut. Keep the same panel
+        // ground as the empty cells along this strip on both sides.
+        let exterior = (!shared && frame.sides[side as usize].is_none()).then_some(&owner.ground);
         if let Some((side, h)) = horizontal {
             for (arm, east) in [(Direction::Left, false), (Direction::Right, true)] {
                 rule.arms[arm.index()] = self
@@ -281,9 +314,9 @@ impl Rim {
                     .or(Some(h.ink));
             }
             if side == Side::Top {
-                rule.fills = [None, None, panel, panel];
+                rule.fills = [exterior, exterior, panel, panel];
             } else {
-                rule.fills = [panel, panel, None, None];
+                rule.fills = [panel, panel, exterior, exterior];
             }
         }
         let Some((side, v)) = vertical else {
@@ -319,9 +352,9 @@ impl Rim {
             rule.arms[Direction::Up.index()] = Some(v.ink);
             rule.arms[Direction::Down.index()] = Some(v.ink);
             rule.fills = if side == Side::Left {
-                [None, panel, panel, None]
+                [exterior, panel, panel, exterior]
             } else {
-                [panel, None, None, panel]
+                [panel, exterior, exterior, panel]
             };
         }
         Some(rule)
@@ -364,7 +397,9 @@ impl<'a> Rule<'a> {
     /// Combine two straight perpendicular lines. A modal keeps its own
     /// ink and width. Only the exterior arm survives from the lower band.
     fn join(&mut self, lower: &Self) -> bool {
-        if self.band.style != Style::Solid {
+        // A T has one width and no cut. Keep a moving control straight
+        // so it keeps its length and never widens the lower stem.
+        if self.band.style != Style::Solid || self.band.ink.role >= EdgeRole::Mark {
             return false;
         }
         let horizontal =
@@ -410,7 +445,6 @@ impl<'a> Rule<'a> {
             self.y = position;
         }
         self.arms[stem.index()] = source;
-        self.partial = None;
         for (fill, below) in self.fills.iter_mut().zip(lower.fills) {
             if fill.is_none() {
                 *fill = below;

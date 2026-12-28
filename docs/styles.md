@@ -528,11 +528,21 @@ bottom borders use `frame/thumb`. While a drag holds a thumb, the thumb uses
 `frame/thumb/active`, which falls back to `frame/thumb`. The built-in themes
 tint the thumb toward the accent and give a held thumb the full accent.
 
-On a terminal with `wide-junction`, a native thumb is half a column thick.
+On a terminal with `wide-junction`, a native thumb is up to half a column
+thick. On a dialog's horizontal rail, Canopy moves the thumb inward and
+narrows it only as needed to leave a pixel between its ends and the letters
+behind the dialog. The same placement applies across the whole rail.
+A thumb without a rail uses the dialog background across its strip.
+
 With `junction-span`, both ends move in device pixels up to 256 steps per
 cell. The thumb is at least one cell long. Its position uses the remaining
 travel, so the first and last scroll offsets meet the ends of the track.
-A drag uses the same positions. Older terminals keep quarter-column
+A drag uses the same positions. Where a thumb crosses a divider below
+it, the divider stops at the cell boundary. A T would force the two
+strokes to share a width and the thumb to fill the cell. An ordinary
+solid frame still forms a T over a scrolling pane.
+
+Older terminals keep quarter-column
 thumbs or whole-cell steps for the features they lack. Glyph mode keeps
 its block characters.
 

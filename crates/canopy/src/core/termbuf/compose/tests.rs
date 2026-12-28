@@ -297,6 +297,105 @@ fn modal_edges_keep_backdrop_letters_only_on_the_horizontal_rim() -> Result<()> 
 }
 
 #[test]
+fn horizontal_overlay_thumb_leaves_text_clear_at_both_ends() -> Result<()> {
+    use itty_protocol::{Features, band_start, band_thickness};
+    for (w, h) in [(17, 37), (16, 39), (9, 18), (8, 16)] {
+        for cut in [0..256, 0..128, 128..256] {
+            let mut buf = paint(|r| r.fill("under", Rect::new(0, 0, 9, 5), 'M'))?;
+            buf.set_border_features(Some(Features::ALL));
+            let mut arena = NodeArena::new();
+            buf.begin_node(arena.insert(()), true);
+            paint_on(&mut buf, |r| {
+                let box_id = panel(r, Rect::new(1, 1, 7, 3), LINE)?;
+                for side in [Side::Top, Side::Bottom] {
+                    r.edge_span(
+                        box_id,
+                        side,
+                        4..5,
+                        EdgeStroke {
+                            role: EdgeRole::Thumb,
+                            width: 128,
+                            style: "thumb",
+                            ..LINE
+                        },
+                        cut.clone(),
+                    );
+                }
+                Ok(())
+            })?;
+            buf.compose_borders(
+                FrameFeatures {
+                    pitch: Some((w, h)),
+                    ..Default::default()
+                },
+                |_, _| false,
+            );
+            let h = i32::from(h);
+            for (i, top) in [(13, true), (31, false)] {
+                let rail = buf.borders[&(i - 1)];
+                let thumb = buf.borders[&i];
+                for index in i - 1..=i + 1 {
+                    assert_eq!(buf.cells[index].ch, 'M');
+                    assert!(buf.borders[&index].gap.is_some());
+                }
+                let extent = |j: Junction| {
+                    let t = band_thickness(i32::from(w), j.width, j.style);
+                    let start = band_start(h, t, j.y).unwrap();
+                    let inner = if top { h - start - t } else { start };
+                    assert!(inner > 0);
+                    (inner + t, t)
+                };
+                let (edge, gap) = extent(rail);
+                let (end, thickness) = extent(thumb);
+                assert!(thickness > gap);
+                assert!(
+                    end < edge + gap,
+                    "{w}×{h}, top={top}, thumb ends at {end}, text begins at {}",
+                    edge + gap
+                );
+                if cut != (0..256) {
+                    let rest = thumb.span.unwrap();
+                    assert_eq!((rest.position, rest.width), (rail.y, rail.width));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn moving_overlay_thumb_keeps_its_cut_across_a_pane_divider() -> Result<()> {
+    for cut in [0..15, 0..128, 117..256, 245..256] {
+        let mut buf = sized(7, |r| pair(r, 7, [0, 1], Some(1)).map(|_| ()))?;
+        buf.set_border_features(Some(itty_protocol::Features::ALL));
+        let mut arena = NodeArena::new();
+        buf.begin_node(arena.insert(()), true);
+        paint_on(&mut buf, |r| {
+            let id = panel(r, Rect::new(1, 2, 7, 3), LINE)?;
+            r.edge_span(
+                id,
+                Side::Bottom,
+                4..5,
+                EdgeStroke {
+                    role: EdgeRole::Thumb,
+                    width: 128,
+                    style: "thumb",
+                    ..LINE
+                },
+                cut.clone(),
+            );
+            Ok(())
+        })?;
+        buf.compose_borders(FrameFeatures::default(), |_, _| false);
+        let edge = buf.borders[&40];
+        assert_eq!(edge.span.map(|s| s.start..s.end), Some(cut));
+        assert_eq!(buf.borders[&22].arms, 1792);
+        check_rules(&buf)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn text_overlay_requires_a_dialog_color_and_room_for_the_gap() -> Result<()> {
     let original = paint(|r| r.fill("under", Rect::new(0, 0, 9, 5), 'q'))?;
     let mut arena = NodeArena::new();
