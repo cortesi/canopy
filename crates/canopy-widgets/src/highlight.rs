@@ -1220,14 +1220,15 @@ mod syntect_highlighter {
         let mut spans = Vec::with_capacity(ranges.len());
         let mut offset = 0usize;
         for (style, slice) in ranges {
+            let start = offset;
+            offset = offset.saturating_add(slice.chars().count());
             // Trailing newlines are part of the slice but not of the rendered
             // line.
-            let len = slice.trim_end_matches(['\n', '\r']).chars().count();
-            if len == 0 {
+            let shown = slice.trim_end_matches(['\n', '\r']);
+            if shown.is_empty() {
                 continue;
             }
-            let range = offset..offset.saturating_add(len);
-            offset = offset.saturating_add(len);
+            let range = start..start.saturating_add(shown.chars().count());
             spans.push(HighlightSpan::fixed(range, map_style(*style)));
         }
         spans
@@ -1759,6 +1760,15 @@ mod syntect_highlighter {
                 .range
                 .end;
             assert_eq!(end, text.chars().count());
+        }
+
+        #[test]
+        fn a_carriage_return_inside_a_line_keeps_later_spans_in_place() {
+            let highlighter = SyntectHighlighter::new("rs");
+            let text = "x\rlet y;";
+            let spans = highlighter.highlight_line(0, text);
+            let end = spans.last().expect("spans").range.end;
+            assert_eq!(end, text.chars().count(), "{spans:?}");
         }
     }
 }
