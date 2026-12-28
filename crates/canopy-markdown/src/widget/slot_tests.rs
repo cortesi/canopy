@@ -328,6 +328,18 @@ fn a_command_is_offered_only_while_it_can_act() {
 }
 
 #[test]
+fn the_open_editor_leaves_the_reader_no_item_to_copy() {
+    let copy = [("copy", Markdown::call_copy_item())];
+    let (mut harness, manual) = editing(DOCUMENT, EditMode::Vi, 40, 20);
+    settle(&mut harness, &manual);
+    assert_eq!(offered(&mut harness, &copy), ["copy"]);
+    press(&mut harness, "e");
+    assert!(offered(&mut harness, &copy).is_empty());
+    press(&mut harness, "ctrl-x");
+    assert_eq!(offered(&mut harness, &copy), ["copy"]);
+}
+
+#[test]
 fn a_question_about_a_discard_ends_with_its_editor() {
     let replace: Step = |reader, ctx| {
         reader

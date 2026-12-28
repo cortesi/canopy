@@ -1932,7 +1932,8 @@ impl Markdown {
     /// object cursor's object, the unit the block cursor marks, or what an
     /// open inspector selects.
     pub fn has_item(&self, ctx: &dyn ViewContext) -> Result<bool> {
-        if self.doc.displayed.is_none() {
+        // While the block editor is open, `copy` leaves the marked unit alone.
+        if self.doc.displayed.is_none() || self.slot.is_open() {
             return Ok(false);
         }
         if let Some(open) = &self.inspector {
