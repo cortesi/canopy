@@ -347,6 +347,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                     if kind_length == 0 {
                         break;
                     } else {
+                        self.finish_list(start_ix);
                         let kind = unescape(
                             &self.text[kind_start..(kind_start + kind_length)],
                             self.tree.is_in_table(),

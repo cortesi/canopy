@@ -526,3 +526,25 @@ fn a_finished_link_leaves_no_opener_that_drops_text() {
         |event| matches!(event, Event::Start(Tag::Embed(embed)) if &*embed.target == "a.png")
     ));
 }
+
+#[test]
+fn a_container_after_a_list_is_not_in_the_list() {
+    for source in [
+        "- a\n\n:::note\ntext\n:::\n",
+        "- a\n:::note\ntext\n:::\n",
+        "-\n\n:::note\ntext\n:::\n",
+    ] {
+        let events: Vec<_> = Parser::new_ext(source, Options::ENABLE_CONTAINER_EXTENSIONS)
+            .filter(|event| {
+                matches!(
+                    event,
+                    Event::Start(Tag::ContainerBlock(..)) | Event::End(TagEnd::List(_))
+                )
+            })
+            .collect();
+        assert!(
+            matches!(events[..], [Event::End(_), Event::Start(_)]),
+            "{source:?} {events:?}"
+        );
+    }
+}
