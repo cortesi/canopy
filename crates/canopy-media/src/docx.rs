@@ -361,6 +361,10 @@ impl Lists {
         let counters = self.counters.entry(*definition).or_default();
         let restarts = format.own_start && self.started.insert((place, level));
         let last = counters[level].filter(|_| !restarts);
+        // The levels that an item skips count as if they had one.
+        for (counter, outer) in counters.iter_mut().zip(levels).take(level) {
+            counter.get_or_insert(usize::from(outer.start));
+        }
         let number = last.map_or(usize::from(format.start), |last| last + 1);
         counters[level] = Some(number);
         for (counter, deeper) in counters.iter_mut().zip(levels).skip(level + 1) {
@@ -2263,6 +2267,28 @@ mod tests {
     }
 
     #[test]
+    fn an_item_counts_the_levels_that_it_skips() -> anyhow::Result<()> {
+        // As LibreOffice counts, and as Word most likely does.
+        let body = [item(2, 1, "a"), item(2, 0, "b"), item(2, 0, "c")];
+        assert_eq!(preview(&body.concat())?, "1. a\n2. b\n3. c");
+        let body = [
+            item(2, 0, "a"),
+            item(2, 2, "b"),
+            item(2, 1, "c"),
+            item(2, 0, "d"),
+            item(2, 1, "e"),
+        ];
+        assert_eq!(
+            preview(&body.concat())?,
+            "1. a\n   - b\n\n   2. c\n2. d\n   1. e"
+        );
+        // The first level of list 7 starts at 5.
+        let body = [item(7, 2, "a"), item(7, 0, "b")];
+        assert_eq!(preview(&body.concat())?, "1. a\n\n6) b");
+        Ok(())
+    }
+
+    #[test]
     fn an_item_that_the_preview_does_not_draw_as_one_counts() -> anyhow::Result<()> {
         // A heading of the list starts the level below it again, too.
         let heading = |text: &str| {
@@ -2870,7 +2896,7 @@ mod tests {
         let text = |style: &str, line: &str| {
             styled(style, &format!("a</w:t><w:br/><w:br/><w:t>{line}")) + "<w:p/>"
         };
-        let items = item(2, 1, "x") + &item(2, 0, "y");
+        let items = item(2, 1, "x") + &item(4, 0, "y");
         for (line, shown) in [
             ("1. b", "1) x\n1. y"),
             ("1) b", "1. x\n1) y"),
@@ -2945,13 +2971,8 @@ mod tests {
             item(4, 0, "d"),
         ];
         assert_eq!(preview(&body.concat())?, "1. a\n2. b\n\np\n\n1. c\n\n3) d");
-        let body = [
-            item(4, 1, "a"),
-            styled("Normal", "p"),
-            item(2, 0, "b"),
-            item(4, 0, "c"),
-        ];
-        assert_eq!(preview(&body.concat())?, "1. a\n\np\n\n1. b\n1) c");
+        let body = item(2, 0, "b") + &item(4, 0, "c");
+        assert_eq!(preview(&body)?, "1. b\n1) c");
         Ok(())
     }
 
