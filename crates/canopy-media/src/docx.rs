@@ -412,7 +412,14 @@ impl Lists {
                 marks += self.column();
                 blank = false;
             }
-            match block_marker(line) {
+            // The reader ends an item at the text below a task mark alone, and
+            // takes a `^` as the name of a block, which it does not show.
+            let task_mark = index == 0 && text.len() > line.len() && {
+                let mark = line.trim_end();
+                mark.chars().count() == 3 && mark.starts_with('[') && mark.ends_with(']')
+            };
+            let other = (task_mark || line.starts_with('^')).then_some(0);
+            match block_marker(line).or(other) {
                 Some(marker) => {
                     out.push_str(&line[..marker]);
                     out.push('\\');
@@ -652,7 +659,8 @@ fn block_marker(line: &str) -> Option<usize> {
         '=' => only("="),
         '#' => ends(rest.bytes().take_while(|&c| c == b'#').count()),
         '>' => true,
-        '`' => rest.starts_with("```"),
+        // Another one later in the line makes it text.
+        '`' => rest.starts_with("```") && !rest.trim_start_matches('`').contains('`'),
         '~' => rest.starts_with("~~~"),
         // A block of HTML.
         '<' => rest[1..].starts_with(|c: char| c.is_ascii_alphabetic() || "/!?".contains(c)),
@@ -2390,6 +2398,17 @@ mod tests {
         };
         assert_eq!(preview(&code("b"))?, "1. `a:\nb`");
         assert_eq!(preview(&code("  - b"))?, "1. `a:`\n`  - b`");
+        Ok(())
+    }
+
+    #[test]
+    fn a_task_mark_and_a_caret_in_an_item_show_as_text() -> anyhow::Result<()> {
+        let body =
+            item(1, 0, "[x]</w:t><w:br/><w:t>- a") + &item(0, 0, "^abc") + &item(1, 0, "[x]");
+        assert_eq!(preview(&body)?, "- \\[x]\n\\- a\n\n  \\^abc\n\n- [x]");
+        // Without the first of its three marks, the line would show code.
+        let ticks = item(1, 0, "x</w:t><w:br/><w:t>``` (a) ``</w:t><w:br/><w:t>```");
+        assert_eq!(preview(&ticks)?, "- x\n``` (a) ``\n\\```");
         Ok(())
     }
 
