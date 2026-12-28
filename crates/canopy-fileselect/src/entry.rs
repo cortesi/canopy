@@ -314,7 +314,11 @@ struct CachedLines {
 /// modification time stay the same from being read again.
 static LINE_COUNTS: Mutex<BTreeMap<PathBuf, CachedLines>> = Mutex::new(BTreeMap::new());
 /// Paths the line count cache holds before it starts again empty.
-const LINE_COUNT_CACHE_LIMIT: usize = 16_384;
+///
+/// The current directory and the one in the view can both show the column.
+/// The cache holds the most entries of both with room to spare, or each poll
+/// would read all of their files again.
+const LINE_COUNT_CACHE_LIMIT: usize = 4 * DIRECTORY_ENTRY_LIMIT;
 
 /// Return the line count of the regular file at `path`, whose stat is
 /// `metadata`, from the cache when the file has not changed since its count.
@@ -1374,6 +1378,25 @@ mod tests {
             }),
             "a long file counts the bytes the view reads, as the view does"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_listing_at_its_limit_keeps_its_line_counts() -> anyhow::Result<()> {
+        let root = tempdir()?;
+        for entry in 0..DIRECTORY_ENTRY_LIMIT {
+            fs::write(root.path().join(entry.to_string()), "")?;
+        }
+        let options = ListingOptions {
+            metadata: Detail::Lines,
+            ..ListingOptions::plain(false)
+        };
+        let listing = read_listing(root.path(), options)?;
+        assert_eq!(listing.entries.len(), DIRECTORY_ENTRY_LIMIT);
+        // A poll reads each file again whose count is gone.
+        let kept = lock_line_counts();
+        let gone = |entry: &&Entry| !kept.contains_key(&entry.path);
+        assert_eq!(listing.entries.iter().filter(gone).count(), 0);
         Ok(())
     }
 
