@@ -184,10 +184,7 @@ impl OpenSlot {
     /// becomes in the edit: past the start of the range, and for a new
     /// block, past its lead and the prefixes of its lines.
     fn source_byte(&self, text: &str, offset: usize) -> usize {
-        let mut offset = offset.min(text.len());
-        while !text.is_char_boundary(offset) {
-            offset -= 1;
-        }
+        let offset = text.floor_char_boundary(offset);
         let draft = self.written(text, text.len());
         let in_draft = self.written(text, offset).len();
         self.range.start
