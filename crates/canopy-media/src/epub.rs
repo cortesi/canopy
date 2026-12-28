@@ -634,6 +634,9 @@ fn prepare_xhtml_for_xml(xhtml: &str) -> String {
     normalize_entities(&stripped, true)
 }
 
+/// The longest name of an entity reference, in bytes, that is decoded.
+const MAX_ENTITY_NAME: usize = 16;
+
 /// Normalize `&entity;` references in a single pass. When `for_xml` is true,
 /// the five built-in XML entities and numeric character references pass through
 /// untouched while unknown named entities are escaped (`&amp;name;`) so XML
@@ -645,7 +648,13 @@ fn normalize_entities(input: &str, for_xml: bool) -> String {
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         let after = &rest[amp + 1..];
-        let end = after.find(';').filter(|&idx| idx > 0 && idx <= 16);
+        // Look no further than the longest name, so that text with many `&` and
+        // no `;` is not read again for each.
+        let end = after
+            .bytes()
+            .take(MAX_ENTITY_NAME + 1)
+            .position(|byte| byte == b';')
+            .filter(|&idx| idx > 0);
         let Some(semi) = end else {
             out.push_str(if for_xml { "&amp;" } else { "&" });
             rest = after;
