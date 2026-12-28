@@ -579,10 +579,16 @@ impl Images {
         self.pending.is_some()
     }
 
-    /// Drop cached previews (for example when preview handlers change).
-    pub(crate) fn clear_cache(&mut self) {
-        self.cache = PreviewCache::default();
-        self.prefetched = None;
+    /// Forget every preview and load, as when the preview handlers change:
+    /// the keys name a handler by its place in its registry, so they would
+    /// give the old handlers' previews to the new ones.
+    pub(crate) fn reset(&mut self) {
+        *self = Self {
+            direction: self.direction,
+            held: self.held,
+            placeholder_delay: self.placeholder_delay,
+            ..Self::default()
+        };
     }
 
     /// Return the rendered Markdown text currently shown by an async preview
@@ -1117,11 +1123,12 @@ mod tests {
     use std::fs;
 
     use canopy::testing::harness::Harness;
+    use canopy_widgets::image::RgbaImage;
     use tempfile::{TempDir, tempdir};
 
     use super::*;
     use crate::{
-        View,
+        PagedFrame, PreviewRegistry, View,
         test_support::{browser, test_tree, wait_for_view},
     };
 
@@ -1602,6 +1609,65 @@ mod tests {
             harness.with_root_widget(|browser: &mut FileSelect| browser.images.direction),
             1
         );
+        Ok(())
+    }
+
+    /// A previewer that says every book has this many pages.
+    struct Books(usize);
+
+    impl PreviewHandler for Books {
+        fn meta(&self) -> PreviewMeta {
+            PreviewMeta {
+                kind: PreviewKind::Paged,
+                label: "book",
+                has_raw: false,
+                prefetch_in_listing: false,
+            }
+        }
+
+        fn extensions(&self) -> &'static [&'static str] {
+            &["book"]
+        }
+
+        fn matches(&self, _path: &Path) -> bool {
+            true
+        }
+
+        fn load(
+            &self,
+            _path: &Path,
+            params: PreviewParams,
+            _cancel: &PreviewCancel,
+        ) -> std::result::Result<PreviewOutput, String> {
+            Ok(PreviewOutput::Paged(PagedFrame {
+                page: params.page,
+                page_count: self.0,
+                image: RgbaImage::new(2, 2),
+            }))
+        }
+    }
+
+    #[test]
+    fn new_handlers_load_the_shown_file_again() -> anyhow::Result<()> {
+        let root = tempdir()?;
+        fs::write(root.path().join("a.book"), "")?;
+        let books = |pages| PreviewRegistry::new().with_handler(Books(pages));
+        let mut harness = Harness::builder(FileSelect::new(root.path())?.with_previews(books(1)))
+            .register::<FileSelect>()
+            .size(60, 12)
+            .build()?;
+        let pages = |harness: &mut Harness| {
+            harness.with_root_widget_context(|browser: &mut FileSelect, context| {
+                browser.view_page_count(context)
+            })
+        };
+        wait_for_view(&mut harness)?;
+        assert_eq!(pages(&mut harness)?, Some(1));
+        harness.with_root_widget_context(|browser: &mut FileSelect, context| {
+            browser.set_previews(context, books(2))
+        })?;
+        wait_for_view(&mut harness)?;
+        assert_eq!(pages(&mut harness)?, Some(2));
         Ok(())
     }
 

@@ -377,7 +377,7 @@ impl FileSelect {
         previews: preview::PreviewRegistry,
     ) -> Result<()> {
         self.previews = previews;
-        self.images.clear_cache();
+        self.images.reset();
         self.show_selected_view(context)
     }
 
