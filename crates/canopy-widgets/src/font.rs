@@ -2,6 +2,7 @@ use std::{
     cmp::{max, min},
     collections::{HashMap, HashSet},
     mem,
+    ops::Range,
     sync::Arc,
 };
 
@@ -184,30 +185,25 @@ impl FontRenderer {
         }
 
         let lines: Vec<&str> = text.split('\n').collect();
-        let Placed {
-            ascent,
-            descent,
-            line_advance,
-            lines: layout_lines,
-            width_px: content_width_px,
-            height_px: content_height_px,
-        } = self.place(&lines, size, effects);
+        let placed = self.place(&lines, size, effects);
         let sizes = mem::take(&mut self.sizes);
         self.cache.retain(|key, _| sizes.contains(&key.px_bits));
 
-        let content_width = content_width_px.div_ceil(COVERAGE_SCALE);
-        let content_height = content_height_px.div_ceil(COVERAGE_SCALE);
+        let content_width = placed.width_px.div_ceil(COVERAGE_SCALE);
+        let content_height = placed.height_px.div_ceil(COVERAGE_SCALE);
         let offset_x = options.h_align.offset(content_width, size.w) as i32;
         let offset_y = options.v_align.offset(content_height, size.h) as i32;
 
-        let buffer_width = size.w.saturating_mul(COVERAGE_SCALE);
-        let buffer_height = size.h.saturating_mul(COVERAGE_SCALE);
-        let mut buffer = vec![0u8; (buffer_width * buffer_height) as usize];
+        let canvas = Size::new(
+            size.w.saturating_mul(COVERAGE_SCALE),
+            size.h.saturating_mul(COVERAGE_SCALE),
+        );
+        let mut buffer = vec![0u8; (canvas.w * canvas.h) as usize];
         let offset_x_px = offset_x * COVERAGE_SCALE as i32;
         let offset_y_px = offset_y * COVERAGE_SCALE as i32;
 
-        for (line_idx, line) in layout_lines.iter().enumerate() {
-            let line_y = offset_y_px + line_idx as i32 * line_advance;
+        for (line_idx, line) in placed.lines.iter().enumerate() {
+            let line_y = offset_y_px + line_idx as i32 * placed.line_advance;
             for placement in &line.placements {
                 let glyph = &placement.glyph;
                 if glyph.width == 0 || glyph.height == 0 {
@@ -219,7 +215,7 @@ impl FontRenderer {
                 let glyph_height = glyph.height as i32;
                 for row in 0..glyph_height {
                     let y = base_y + row;
-                    if y < 0 || y >= buffer_height as i32 {
+                    if y < 0 || y >= canvas.h as i32 {
                         continue;
                     }
                     let row_start = row as usize * glyph.width as usize;
@@ -229,10 +225,10 @@ impl FontRenderer {
                             continue;
                         }
                         let x = base_x + col;
-                        if x < 0 || x >= buffer_width as i32 {
+                        if x < 0 || x >= canvas.w as i32 {
                             continue;
                         }
-                        let idx = y as usize * buffer_width as usize + x as usize;
+                        let idx = y as usize * canvas.w as usize + x as usize;
                         buffer[idx] = buffer[idx].max(coverage);
                     }
                 }
@@ -240,38 +236,21 @@ impl FontRenderer {
         }
 
         if effects.italic {
-            buffer = apply_italic(
-                &buffer,
-                buffer_width,
-                buffer_height,
-                &layout_lines,
-                line_advance,
-                offset_y_px,
-            );
+            let (top, line_height) = (offset_y_px as usize, placed.line_advance as usize);
+            apply_italic(&mut buffer, canvas.w as usize, top, line_height);
         }
-
         if effects.bold {
-            apply_bold(&mut buffer, buffer_width, buffer_height);
+            apply_bold(&mut buffer, canvas.w as usize);
         }
-
-        if effects.underline || effects.overline || effects.strike {
-            let mut line_ctx = EffectLineContext {
-                buffer: &mut buffer,
-                width: buffer_width,
-                height: buffer_height,
-                lines: &layout_lines,
-                line_advance,
-                offset_x_px,
-                offset_y_px,
-                ascent,
-                descent,
-                effects,
-            };
-            draw_effect_lines(&mut line_ctx);
-        }
-
+        draw_effect_lines(
+            &mut buffer,
+            canvas,
+            &placed,
+            (offset_x_px, offset_y_px),
+            effects,
+        );
         if effects.dim {
-            apply_dim(&mut buffer, 0.6);
+            apply_dim(&mut buffer);
         }
 
         let cells = match_cells(&buffer, size, options.crisp, tier);
@@ -546,161 +525,65 @@ fn italic_slant(line_height: i32) -> i32 {
     slant.max(1)
 }
 
-/// Shear the buffer to approximate italic glyphs.
-fn apply_italic(
-    buffer: &[u8],
-    width: u32,
-    height: u32,
-    lines: &[LineLayout],
-    line_advance: i32,
-    offset_y_px: i32,
-) -> Vec<u8> {
-    let mut output = vec![0u8; buffer.len()];
-    if width == 0 || height == 0 {
-        return output;
+/// Shear the lines of a buffer of `width` pixels to approximate italic glyphs.
+/// The first line starts at row `top`, and each takes `line_height` rows.
+fn apply_italic(buffer: &mut [u8], width: usize, top: usize, line_height: usize) {
+    let slant = italic_slant(line_height as i32) as usize;
+    let span = line_height - 1;
+    for (y, row) in buffer.chunks_exact_mut(width).skip(top).enumerate() {
+        let shift = ((span - y % line_height) * slant / span.max(1)).min(width);
+        row.copy_within(..width - shift, shift);
+        row[..shift].fill(0);
     }
-    let line_height = line_advance.max(1);
-    let slant = italic_slant(line_height);
-    let span = line_height.saturating_sub(1);
-
-    for (line_idx, _line) in lines.iter().enumerate() {
-        let line_top = offset_y_px + line_idx as i32 * line_advance;
-        for row in 0..line_height {
-            let y = line_top + row;
-            if y < 0 || y >= height as i32 {
-                continue;
-            }
-            let shift = if span == 0 {
-                0
-            } else {
-                (span - row) * slant / span
-            };
-            let row_start = y as usize * width as usize;
-            for x in 0..width {
-                let value = buffer[row_start + x as usize];
-                if value == 0 {
-                    continue;
-                }
-                let dest_x = x as i32 + shift;
-                if dest_x < 0 || dest_x >= width as i32 {
-                    continue;
-                }
-                let dest_idx = row_start + dest_x as usize;
-                output[dest_idx] = output[dest_idx].max(value);
-            }
-        }
-    }
-
-    output
 }
 
 /// Thicken strokes by copying coverage into the next column.
-fn apply_bold(buffer: &mut [u8], width: u32, height: u32) {
-    if width < 2 || height == 0 {
-        return;
-    }
-    for y in 0..height {
-        let row_start = y as usize * width as usize;
-        for x in (0..(width - 1)).rev() {
-            let idx = row_start + x as usize;
-            let value = buffer[idx];
-            if value == 0 {
-                continue;
-            }
-            let next_idx = row_start + x as usize + 1;
-            buffer[next_idx] = buffer[next_idx].max(value);
+fn apply_bold(buffer: &mut [u8], width: usize) {
+    for row in buffer.chunks_exact_mut(width) {
+        for x in (1..width).rev() {
+            row[x] = row[x].max(row[x - 1]);
         }
     }
 }
 
 /// Scale coverage values to simulate dim text.
-fn apply_dim(buffer: &mut [u8], factor: f32) {
-    if !(0.0..1.0).contains(&factor) {
-        return;
-    }
-    for value in buffer.iter_mut() {
-        let scaled = (*value as f32 * factor).round() as u32;
-        *value = scaled.min(u8::MAX as u32) as u8;
+fn apply_dim(buffer: &mut [u8]) {
+    for value in buffer {
+        *value = (f32::from(*value) * 0.6).round() as u8;
     }
 }
 
-/// Shared line metrics for drawing underline/overline/strike effects.
-struct EffectLineContext<'a> {
-    /// Target coverage buffer.
-    buffer: &'a mut [u8],
-    /// Buffer width in pixels.
-    width: u32,
-    /// Buffer height in pixels.
-    height: u32,
-    /// Line layout data.
-    lines: &'a [LineLayout],
-    /// Line advance in pixels.
-    line_advance: i32,
-    /// Horizontal offset in pixels.
-    offset_x_px: i32,
-    /// Vertical offset in pixels.
-    offset_y_px: i32,
-    /// Ascent in pixels.
-    ascent: i32,
-    /// Descent in pixels.
-    descent: i32,
-    /// Active font effects.
+/// Draw the underline, overline, and strike-through line of each placed line
+/// into a buffer of `canvas` pixels, for text that starts at `x`, `y`.
+fn draw_effect_lines(
+    buffer: &mut [u8],
+    canvas: Size,
+    placed: &Placed,
+    (x, y): (i32, i32),
     effects: FontEffects,
-}
-
-/// Draw underline, overline, and strike-through lines into the buffer.
-fn draw_effect_lines(ctx: &mut EffectLineContext<'_>) {
-    if ctx.width == 0 || ctx.height == 0 {
-        return;
-    }
-    let line_height = ctx.line_advance.max(1);
-    let thickness = (COVERAGE_SCALE / 4) as i32;
-    let slant = if ctx.effects.italic {
-        italic_slant(line_height)
+) {
+    let slant = if effects.italic {
+        italic_slant(placed.line_advance)
     } else {
         0
     };
-    let underline_offset = max(ctx.descent / 2, 1);
-    let strike_offset = ((ctx.ascent as f32) * 0.4).round() as i32;
-
-    for (line_idx, line) in ctx.lines.iter().enumerate() {
+    let underline_offset = max(placed.descent / 2, 1);
+    let strike_offset = (placed.ascent as f32 * 0.4).round() as i32;
+    for (index, line) in placed.lines.iter().enumerate() {
         if line.width == 0 {
             continue;
         }
-        let line_top = ctx.offset_y_px + line_idx as i32 * ctx.line_advance;
-        let baseline_y = line_top + line.baseline_offset;
-        let mut x_start = ctx.offset_x_px;
-        let mut x_end = ctx.offset_x_px + line.width as i32 + slant;
-        if ctx.effects.bold {
-            x_end = x_end.saturating_add(1);
-        }
-        if x_end <= x_start {
-            continue;
-        }
-        if x_start < 0 {
-            x_start = 0;
-        }
-        if x_end > ctx.width as i32 {
-            x_end = ctx.width as i32;
-        }
-
-        if ctx.effects.overline {
-            let y = baseline_y - ctx.ascent;
-            draw_centered_line(
-                ctx.buffer, ctx.width, ctx.height, y, thickness, x_start, x_end,
-            );
-        }
-        if ctx.effects.underline {
-            let y = baseline_y + underline_offset;
-            draw_centered_line(
-                ctx.buffer, ctx.width, ctx.height, y, thickness, x_start, x_end,
-            );
-        }
-        if ctx.effects.strike {
-            let y = baseline_y - strike_offset;
-            draw_centered_line(
-                ctx.buffer, ctx.width, ctx.height, y, thickness, x_start, x_end,
-            );
+        let baseline = y + index as i32 * placed.line_advance + line.baseline_offset;
+        let end = x + line.width as i32 + slant + i32::from(effects.bold);
+        let columns = x as usize..min(end, canvas.w as i32) as usize;
+        for (drawn, center_y) in [
+            (effects.overline, baseline - placed.ascent),
+            (effects.underline, baseline + underline_offset),
+            (effects.strike, baseline - strike_offset),
+        ] {
+            if drawn {
+                draw_centered_line(buffer, canvas, center_y, columns.clone());
+            }
         }
     }
 }
@@ -708,33 +591,13 @@ fn draw_effect_lines(ctx: &mut EffectLineContext<'_>) {
 /// Draw a horizontal line centered on the specified row, or as near to it as
 /// the top of the canvas allows: the overline of the first line is centered on
 /// the top edge, which would cut it to half its thickness.
-fn draw_centered_line(
-    buffer: &mut [u8],
-    width: u32,
-    height: u32,
-    center_y: i32,
-    thickness: i32,
-    x_start: i32,
-    x_end: i32,
-) {
-    if thickness <= 0 || x_end <= x_start {
-        return;
-    }
-    let half = thickness / 2;
-    let start_y = (center_y - half).max(0);
-    let end_y = start_y + thickness;
-    for y in start_y..end_y {
-        if y >= height as i32 {
-            continue;
-        }
-        let row_start = y as usize * width as usize;
-        for x in x_start..x_end {
-            if x < 0 || x >= width as i32 {
-                continue;
-            }
-            let idx = row_start + x as usize;
-            buffer[idx] = 255;
-        }
+fn draw_centered_line(buffer: &mut [u8], canvas: Size, center_y: i32, columns: Range<usize>) {
+    /// Pixel rows of a line.
+    const THICKNESS: i32 = COVERAGE_SCALE as i32 / 4;
+    let top = max(center_y - THICKNESS / 2, 0);
+    for y in top..min(top + THICKNESS, canvas.h as i32) {
+        let row = y as usize * canvas.w as usize;
+        buffer[row + columns.start..row + columns.end].fill(255);
     }
 }
 
