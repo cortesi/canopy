@@ -1063,6 +1063,38 @@ fn the_icon_of_an_alert_label_stands_between_its_rail_and_its_text() {
 }
 
 #[test]
+fn a_selection_shows_over_the_icon_of_a_task() {
+    let p = prepared("- [x] done\n", 30);
+    let unit = p.document.units[0].id;
+    let at = |offset| ReadingPosition {
+        unit_id: unit,
+        offset,
+    };
+    let range = Some(ReadingRange {
+        start: at(0),
+        end: at(8),
+    });
+    let icon = with_icons(prepared("- [x] done\n", 30), PaintOverlays::default());
+    let x = icon.locate("done").unwrap().tl.x;
+    assert_eq!(
+        icon.buf().get(Point { x: x - 2, y: 0 }).unwrap().ch,
+        PLACEHOLDER_CHAR
+    );
+    let h = with_icons(
+        p,
+        PaintOverlays {
+            selection: range,
+            ..Default::default()
+        },
+    );
+    let selected = h.canopy.style().resolve("markdown/selection").bg;
+    for x in x - 4..x + 2 {
+        let cell = h.buf().get(Point { x, y: 0 }).unwrap();
+        assert_eq!(Some(cell.style.bg), selected.solid_color(), "column {x}");
+    }
+}
+
+#[test]
 fn a_long_alert_label_leaves_the_line_to_the_text() {
     let p = prepared(
         "> [!note] A title of more words than half a line\n> the text\n",

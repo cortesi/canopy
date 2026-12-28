@@ -1220,9 +1220,15 @@ impl PresentationSnapshot {
                 let whole_selected = grounded && whole_selected;
                 let whole_current = grounded && whole_current;
                 let whole_search = grounded && whole_search;
-                if !whole_selected
-                    && !whole_current
-                    && !whole_search
+                // A mark over any of an icon's text shows on the text.
+                let icon_marked = whole_selected
+                    || whole_current
+                    || whole_search
+                    || run.reading.as_ref().is_some_and(|bytes| {
+                        row_selection.is_some_and(|s| marks(s, bytes))
+                            || index.is_some_and(|i| !matches_over(row_search, i, bytes).is_empty())
+                    });
+                if !icon_marked
                     && paint_icon_run(
                         render,
                         run,
