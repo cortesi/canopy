@@ -106,50 +106,30 @@ impl<'a> BufTest<'a> {
         self.locate(text).is_some()
     }
 
-    /// Does the buffer contain the supplied substring with the given style?
+    /// Return whether the screen holds `txt`, as [`Self::locate`] finds it,
+    /// with the given style in every cell. An animated or gradient paint
+    /// matches no cell.
     pub fn contains_text_style(&self, txt: &str, style: &PartialStyle) -> bool {
-        let tl = txt.chars().count() as u32;
-        if tl == 0 || tl > self.buf.size().w {
-            return false;
-        }
-        for y in 0..self.buf.size().h {
-            for x in 0..=self.buf.size().w.saturating_sub(tl) {
-                let mut m = true;
-                for (i, ch) in txt.chars().enumerate() {
-                    if let Some(cell) = self.buf.get(Point { x: x + i as u32, y }) {
-                        if cell.display_char() != ch {
-                            m = false;
-                            break;
-                        }
-                        // Check if the cell style matches the partial style
-                        let fg_matches = match &style.fg {
-                            None => true,
-                            Some(Paint::Solid(color)) => *color == cell.style.fg,
-                            Some(Paint::Gradient(_) | Paint::Animated(_)) => false,
-                        };
-                        let bg_matches = match &style.bg {
-                            None => true,
-                            Some(Paint::Solid(color)) => *color == cell.style.bg,
-                            Some(Paint::Gradient(_) | Paint::Animated(_)) => false,
-                        };
-                        let attr_matches =
-                            style.attrs.is_none() || style.attrs == Some(cell.style.attrs);
-                        let style_matches = fg_matches && bg_matches && attr_matches;
-                        if !style_matches {
-                            m = false;
-                            break;
-                        }
-                    } else {
-                        m = false;
-                        break;
-                    }
-                }
-                if m {
-                    return true;
-                }
-            }
-        }
-        false
+        self.buf
+            .text_matches(txt, self.buf.rect())
+            .any(|cells| self.has_style(cells, style))
+    }
+
+    /// Return whether every cell of `cells` has the parts of a style that
+    /// `style` sets.
+    fn has_style(&self, cells: Rect, style: &PartialStyle) -> bool {
+        let paints = |paint: &Option<Paint>, color| {
+            paint
+                .as_ref()
+                .is_none_or(|paint| *paint == Paint::Solid(color))
+        };
+        (cells.tl.x..cells.right())
+            .filter_map(|x| self.buf.get(Point { x, y: cells.tl.y }))
+            .all(|cell| {
+                paints(&style.fg, cell.style.fg)
+                    && paints(&style.bg, cell.style.bg)
+                    && style.attrs.is_none_or(|attrs| attrs == cell.style.attrs)
+            })
     }
 
     /// Return the contents of the buffer as lines of text, one character for
@@ -277,6 +257,25 @@ mod tests {
             &PartialStyle::new().fg(Color::Red).attr(Attr::Italic)
         ));
     }
+
+    #[test]
+    fn contains_text_style_matches_whole_graphemes_of_any_width() {
+        let red = ResolvedStyle::new(Color::Red, Color::Black, AttrSet::default());
+        let mut buf = TermBuf::new(Size::new(8, 1), ' ', test_style()).unwrap();
+        buf.text(&red, Line::new(1, 0, 5), "a界e\u{301}b").unwrap();
+        let bt = BufTest::new(&buf);
+        let (red, white) = (
+            PartialStyle::new().fg(Color::Red),
+            PartialStyle::new().fg(Color::White),
+        );
+        assert!(bt.contains_text_style("a界e\u{301}b", &red));
+        assert!(!bt.contains_text_style("界", &white));
+        assert!(
+            !bt.contains_text_style("e", &red),
+            "the base alone is part of a grapheme"
+        );
+    }
+
     #[test]
     fn contains_text_style_requires_every_character_and_component() {
         let base = test_style();

@@ -776,15 +776,25 @@ impl TermBuf {
     /// not match, and neither does a wide character that `within` cuts. `None`
     /// when no row holds the text, or it is empty.
     pub(crate) fn find_text(&self, text: &str, within: Rect) -> Option<Rect> {
-        if text.is_empty() {
-            return None;
-        }
-        let within = self.rect().intersect(within)?;
-        let buf_width = self.size.w as usize;
-        (within.tl.y..within.bottom()).find_map(|y| {
+        self.text_matches(text, within).next()
+    }
+
+    /// Return the cells of each `text` in `within`, in the order and by the
+    /// rules of [`Self::find_text`].
+    pub(crate) fn text_matches<'a>(
+        &'a self,
+        text: &'a str,
+        within: Rect,
+    ) -> impl Iterator<Item = Rect> + 'a {
+        let within = self
+            .rect()
+            .intersect(within)
+            .filter(|_| !text.is_empty())
+            .unwrap_or_default();
+        (within.tl.y..within.bottom()).flat_map(move |y| {
             let row = self.row(y);
-            let row_base = y as usize * buf_width;
-            (within.tl.x..within.right()).find_map(|x| {
+            let row_base = y as usize * row.len();
+            (within.tl.x..within.right()).filter_map(move |x| {
                 let end = if self.icon_text.is_empty() {
                     text_end(row, x as usize, text)?
                 } else {
