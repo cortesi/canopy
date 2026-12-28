@@ -101,12 +101,13 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
         numbering: &numbering,
         cancel,
     };
-    let first_heading = first_paragraph_text(body, &ctx);
+    let first_texts = [
+        first_paragraph_text(body, &ctx),
+        first_cell_text(body, &ctx),
+    ];
     let show_meta_title = title.as_deref().is_some_and(|t| {
-        !t.is_empty()
-            && first_heading
-                .as_deref()
-                .is_none_or(|h| !h.eq_ignore_ascii_case(t))
+        let mut texts = first_texts.iter().flatten();
+        !t.is_empty() && texts.all(|text| !text.eq_ignore_ascii_case(t))
     });
     if show_meta_title && let Some(t) = &title {
         truncated |= !push_bounded(&mut out, &format!("# {t}\n\n"));
@@ -815,16 +816,38 @@ fn first_paragraph_text(body: Node<'_, '_>, ctx: &RenderCtx<'_>) -> Option<Strin
         .map(|(_, (_, text))| text)
 }
 
-/// Return the text that the preview draws of the paragraph `node`. It draws
-/// none of a text box or a field, and none that moved here.
+/// Return the text of the first table cell of `body` that has any, if no
+/// other text comes before it and the preview draws its words whole.
+fn first_cell_text(body: Node<'_, '_>, ctx: &RenderCtx<'_>) -> Option<String> {
+    let has_text = |node: &Node<'_, '_>| !drawn_text(*node).is_empty();
+    let table = body
+        .children()
+        .find(has_text)
+        .filter(|first| first.tag_name().name() == "tbl")?;
+    let mut cells = table.children().flat_map(|row| row.children());
+    let cell = cells.find(has_text)?;
+    let (texts, drawn): (Vec<_>, Vec<_>) = cell
+        .children()
+        .filter(|n| n.tag_name().name() == "p")
+        .map(|p| (drawn_text(p), render_inline_children(p, ctx, true).text))
+        .filter(|(text, _)| !text.is_empty())
+        .unzip();
+    let text = texts.join(" ");
+    is_whole(&drawn.join(" "), &text).then_some(text)
+}
+
+/// Return the text that the preview draws of `node`, a paragraph or a block
+/// that holds some. It draws none of a text box or a field, and none that
+/// moved here.
 fn drawn_text(node: Node<'_, '_>) -> String {
     let mut text = String::new();
     let mut nodes: Vec<_> = node.children().rev().collect();
     while let Some(node) = nodes.pop() {
         match node.tag_name().name() {
             "t" => text.push_str(node.text().unwrap_or_default()),
-            // These are what `render_inline_children` finds text in.
-            "r" | "hyperlink" | "ins" | "smartTag" | "sdt" | "sdtContent" => {
+            // The blocks that hold paragraphs, and then what
+            // `render_inline_children` finds text in.
+            "tr" | "tc" | "p" | "r" | "hyperlink" | "ins" | "smartTag" | "sdt" | "sdtContent" => {
                 nodes.extend(node.children().rev());
             }
             _ => {}
@@ -1188,6 +1211,29 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn a_title_that_a_deep_first_cell_repeats_shows_once() -> anyhow::Result<()> {
+        let nest = |open: &str, inner: &str, close: &str| {
+            format!("{}{inner}{}", open.repeat(DEEP), close.repeat(DEEP))
+        };
+        let sdt = |inner: &str| nest("<w:sdt><w:sdtContent>", inner, "</w:sdtContent></w:sdt>");
+        let run = "<w:r><w:t>Report</w:t></w:r>";
+        let table = table_of(&format!("<w:p>{}</w:p>", sdt(run)));
+        assert_eq!(report_of(&table)?, "| Report |\n| --- |");
+        // The block before the table has text, or none.
+        let table = table_of(&styled("Normal", "Report"));
+        assert_eq!(report_of(&(sdt("<w:p/>") + &table))?, "| Report |\n| --- |");
+        assert_eq!(
+            report_of(&(sdt(&styled("Normal", "x")) + &table))?,
+            "# Report\n\nx\n\n| Report |\n| --- |"
+        );
+        // The preview does not draw a table in a cell.
+        let inner = styled("Normal", "Report");
+        let tables = nest("<w:tbl><w:tr><w:tc>", &inner, "</w:tc></w:tr></w:tbl>");
+        assert_eq!(report_of(&tables)?, "# Report\n\n|  |\n| --- |");
+        Ok(())
+    }
+
     /// Return a paragraph that is an item of the list `num_id` at `level`.
     fn item(num_id: usize, level: usize, text: &str) -> String {
         format!(
@@ -1304,6 +1350,38 @@ mod tests {
         assert_eq!(
             report_of(&styled("Normal", "Reports"))?,
             "# Report\n\nReports"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_title_that_the_first_table_cell_repeats_shows_once() -> anyhow::Result<()> {
+        let cell = |text: &str| format!("<w:tc>{}</w:tc>", styled("Normal", text));
+        let table = |cells: &[&str]| {
+            let cells = cells.iter().map(|text| cell(text)).collect::<String>();
+            format!("<w:tbl><w:tr>{cells}</w:tr></w:tbl>")
+        };
+        let body = styled("Normal", "Body");
+        for empty in ["", "<w:p/>"] {
+            let report = |first: String| report_of(&format!("{empty}{first}{body}"));
+            assert_eq!(
+                report(table(&["Report", "x"]))?,
+                "| Report | x |\n| --- | --- |\n\nBody"
+            );
+            // A cell without text does not count, and no later one does.
+            assert_eq!(
+                report(table(&["", "Report"]))?,
+                "|  | Report |\n| --- | --- |\n\nBody"
+            );
+            assert_eq!(
+                report(table(&["x", "Report"]))?,
+                "# Report\n\n| x | Report |\n| --- | --- |\n\nBody"
+            );
+        }
+        // The title is not at the top here, but it shows, and not twice.
+        assert_eq!(
+            report_of(&(table(&["Other"]) + &styled("Normal", "Report")))?,
+            "| Other |\n| --- |\n\nReport"
         );
         Ok(())
     }
