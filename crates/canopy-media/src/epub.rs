@@ -998,7 +998,7 @@ pub fn synthetic_test_epub(title: &str, author: &str, chapters: &[(&str, &str)])
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{fs, sync::mpsc, thread, time::Duration};
 
     use tempfile::tempdir;
 
@@ -1097,6 +1097,16 @@ mod tests {
         let err = extract_epub(&path, &CancelToken::new()).unwrap_err();
         assert!(matches!(err, PreviewError::Decode(_)), "{err:?}");
         Ok(())
+    }
+
+    #[test]
+    fn bare_ampersands_take_linear_time() {
+        let (sender, done) = mpsc::channel();
+        thread::spawn(move || sender.send(normalize_entities(&"&".repeat(1024 * 1024), true)));
+        let escaped = done
+            .recv_timeout(Duration::from_secs(5))
+            .expect("entities normalize in time");
+        assert_eq!(escaped.len(), 5 * 1024 * 1024);
     }
 
     #[test]
