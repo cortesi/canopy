@@ -1029,10 +1029,14 @@ fn parse_numbering(xml: &str) -> Numbering {
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == "lvlOverride")
         {
-            if let Some(ilvl) = level_index(change)
-                && let Some(start) = number(change, "startOverride")
-            {
-                let levels = own.get_or_insert_with(|| Box::new(result.definitions[definition]));
+            let Some(ilvl) = level_index(change) else {
+                continue;
+            };
+            let levels = own.get_or_insert_with(|| Box::new(result.definitions[definition]));
+            if let Some(lvl) = child(change, "lvl") {
+                levels[ilvl] = parse_level(lvl);
+            }
+            if let Some(start) = number(change, "startOverride") {
                 levels[ilvl].start = start;
                 levels[ilvl].own_start = true;
             }
@@ -1860,6 +1864,42 @@ mod tests {
         // An item with a picture counts, although the preview shows no text.
         let picture = "<w:r><w:drawing/></w:r>";
         assert_eq!(preview(&(ends(picture) + &item(2, 0, "x")))?, "2. x");
+        Ok(())
+    }
+
+    #[test]
+    fn a_list_can_replace_a_level_of_its_definition() -> anyhow::Result<()> {
+        let numbering = numbered(1, "").replace(
+            r#"<w:lvl w:ilvl="1">"#,
+            r#"<w:lvl w:ilvl="1"><w:lvlRestart w:val="0"/>"#,
+        );
+        let list = |id: usize, change: &str| {
+            format!(
+                r#"<w:num w:numId="{id}"><w:abstractNumId w:val="1"/>
+                <w:lvlOverride w:ilvl="1">{change}</w:lvlOverride></w:num>"#
+            )
+        };
+        let decimal = r#"<w:numFmt w:val="decimal"/>"#;
+        let numbering = [
+            numbering,
+            list(2, &format!(r#"<w:lvl w:ilvl="1">{decimal}</w:lvl>"#)),
+            list(
+                3,
+                &format!(r#"<w:lvl w:ilvl="1"><w:start w:val="5"/>{decimal}</w:lvl>"#),
+            ),
+            list(4, r#"<w:lvl w:ilvl="1"><w:numFmt w:val="bullet"/></w:lvl>"#),
+        ]
+        .concat();
+        let lists = |id: usize| {
+            let items = [(0, "a"), (1, "x"), (0, "b"), (1, "y")];
+            let body = items.map(|(level, text)| item(id, level, text));
+            preview_with(&body.concat(), &numbering, "")
+        };
+        // The level of the definition never starts again.
+        assert_eq!(lists(1)?, "1. a\n   1. x\n2. b\n\n   2. y");
+        assert_eq!(lists(2)?, "1. a\n   1. x\n2. b\n   1. y");
+        assert_eq!(lists(3)?, "1. a\n\n   5. x\n2. b\n\n   5. y");
+        assert_eq!(lists(4)?, "1. a\n   - x\n2. b\n   - y");
         Ok(())
     }
 
