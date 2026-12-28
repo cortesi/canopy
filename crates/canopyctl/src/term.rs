@@ -283,12 +283,22 @@ impl Drop for ControlSocket {
 }
 
 /// Serve requests on the control socket until a request stops the host or
-/// the app exits, then stop the app and remove both sockets.
+/// the app exits, then stop the app and remove both sockets. The request that
+/// stops the host gets its response after that.
 pub async fn serve_control(mut host: impl Host, control: ControlSocket) -> Result<()> {
     let result = run(&mut host, &control.listener).await;
     let stopped = host.stop().await;
     drop(control);
-    result.and(stopped)
+    if let Some(mut asked) = result? {
+        let response = match &stopped {
+            Ok(()) => TermResponse::default(),
+            Err(error) => TermResponse::failed(format!("{error:#}")),
+        };
+        if let Err(error) = asked.respond(&response).await {
+            eprintln!("control connection: write: {error:#}");
+        }
+    }
+    stopped
 }
 
 /// What the control loop sees next.
@@ -329,8 +339,9 @@ impl Connection {
 }
 
 /// Serve connections one at a time, watching the app's exit throughout.
-/// A failed connection is logged and the loop accepts the next one.
-async fn run(host: &mut impl Host, listener: &UnixListener) -> Result<()> {
+/// A failed connection is logged and the loop accepts the next one. Return
+/// the connection that asked for a stop, or none once the app has exited.
+async fn run(host: &mut impl Host, listener: &UnixListener) -> Result<Option<Connection>> {
     let mut connection: Option<Connection> = None;
     loop {
         let event = match &mut connection {
@@ -366,33 +377,31 @@ async fn run(host: &mut impl Host, listener: &UnixListener) -> Result<()> {
                 () = host.exited() => HostEvent::AppExited,
             },
         };
-        let (response, stop) = match event {
-            HostEvent::AppExited => return Ok(()),
+        let response = match event {
+            HostEvent::AppExited => return Ok(None),
             HostEvent::ConnectionLost => {
                 connection = None;
                 continue;
             }
-            HostEvent::Request(Err(error)) => (TermResponse::failed(error), false),
-            HostEvent::Request(Ok(TermRequest::Stop)) => (TermResponse::default(), true),
+            HostEvent::Request(Err(error)) => TermResponse::failed(error),
+            HostEvent::Request(Ok(TermRequest::Stop)) => return Ok(connection),
             HostEvent::Request(Ok(TermRequest::Borders { until })) => {
-                let response = match host.borders(until).await {
+                match host.borders(until).await {
                     Ok(cells) => TermResponse {
                         borders: Some(cells),
                         ..TermResponse::default()
                     },
                     Err(error) => TermResponse::failed(format!("{error:#}")),
-                };
-                (response, false)
+                }
             }
             HostEvent::Request(Ok(TermRequest::Drive { keys, read })) => {
-                let response = match host.drive(&keys, &read).await {
+                match host.drive(&keys, &read).await {
                     Ok(screen) => TermResponse {
                         screen,
                         ..TermResponse::default()
                     },
                     Err(error) => TermResponse::failed(format!("{error:#}")),
-                };
-                (response, false)
+                }
             }
         };
         if let Some(open) = &mut connection
@@ -400,9 +409,6 @@ async fn run(host: &mut impl Host, listener: &UnixListener) -> Result<()> {
         {
             eprintln!("control connection: write: {error:#}");
             connection = None;
-        }
-        if stop {
-            return Ok(());
         }
     }
 }
@@ -469,6 +475,8 @@ mod tests {
         exited: Rc<Cell<bool>>,
         /// How many times the loop stopped the host.
         stops: Rc<Cell<usize>>,
+        /// Whether a stop fails.
+        stuck: Rc<Cell<bool>>,
     }
 
     impl FakeHost {
@@ -525,6 +533,9 @@ mod tests {
 
         async fn stop(self) -> Result<()> {
             self.stops.set(self.stops.get() + 1);
+            if self.stuck.get() {
+                bail!("the app is stuck");
+            }
             Ok(())
         }
     }
@@ -750,6 +761,21 @@ mod tests {
             let host = served.stop().await?;
             assert_eq!(host.stops.get(), 1);
             assert!(!path.exists());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn regression_a_stop_answers_with_how_the_app_stopped() -> Result<()> {
+        local(async || {
+            let served = Served::start()?;
+            served.host.stuck.set(true);
+            let response = served.send(&TermRequest::Stop).await?;
+            assert_eq!(response, TermResponse::failed("the app is stuck".into()));
+            assert_eq!(served.host.stops.get(), 1);
+            assert!(!served.path.exists(), "the control socket went first");
+            let ended = timeout(BOUND, served.task).await??;
+            assert!(ended.is_err(), "the host fails too");
             Ok(())
         })
     }
