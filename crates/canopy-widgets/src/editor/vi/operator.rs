@@ -97,38 +97,18 @@ pub(super) fn resolve_text_object(
     include: bool,
 ) -> ObjectMatch {
     let mut vim = Vim::new(buffer, area.cursor);
-    match object {
-        TextObject::Word => {
-            if vim.current_word(area, include) {
-                ObjectMatch::Matched
-            } else {
-                ObjectMatch::None
-            }
-        }
-        TextObject::BigWord => {
-            let mut vim = vim.with_bigword(true);
-            if vim.current_word(area, include) {
-                ObjectMatch::Matched
-            } else {
-                ObjectMatch::None
-            }
-        }
-        TextObject::Sentence => {
-            if vim.current_sent(area, include) {
-                ObjectMatch::Matched
-            } else {
-                ObjectMatch::None
-            }
-        }
-        TextObject::Paragraph => {
-            if vim.current_par(area, include) {
-                ObjectMatch::Matched
-            } else {
-                ObjectMatch::None
-            }
-        }
-        TextObject::Quote(quote) => vim.current_quote(area, quote, include),
-        TextObject::Block(open, close) => vim.current_block(area, open, close, include),
+    let matched = match object {
+        TextObject::Word => vim.current_word(area, include),
+        TextObject::BigWord => vim.with_bigword(true).current_word(area, include),
+        TextObject::Sentence => vim.current_sent(area, include),
+        TextObject::Paragraph => vim.current_par(area, include),
+        TextObject::Quote(quote) => return vim.current_quote(area, quote, include),
+        TextObject::Block(open, close) => return vim.current_block(area, open, close, include),
+    };
+    if matched {
+        ObjectMatch::Matched
+    } else {
+        ObjectMatch::None
     }
 }
 
