@@ -921,6 +921,7 @@ impl<'input> ParserInner<'input> {
                                     max(self.tree[next_node_ix].item.start, next_ix);
                             }
 
+                            self.wikilink_stack.disable_from(tos.node - 1);
                             if tos.ty == LinkStackTy::Link {
                                 self.disable_all_links();
                             }
@@ -1057,6 +1058,7 @@ impl<'input> ParserInner<'input> {
                                     prev = Some(footnote_ix);
                                     cur = next;
                                     self.link_stack.clear();
+                                    self.wikilink_stack.disable_from(tos.node - 1);
                                     continue;
                                 }
                             } else if let Some((ReferenceLabel::Link(link_label), end)) = label
@@ -1101,6 +1103,7 @@ impl<'input> ParserInner<'input> {
                                 cur = Some(tos.node);
                                 cur_ix = tos.node;
 
+                                self.wikilink_stack.disable_from(tos.node - 1);
                                 if tos.ty == LinkStackTy::Link {
                                     self.disable_all_links();
                                 }
@@ -1235,6 +1238,7 @@ impl<'input> ParserInner<'input> {
                 self.tree[tos.node].child = Some(body_node);
                 self.tree[tos.node].next = self.tree[next_ix].next;
                 self.tree[tos.node].item.end = end_ix + 2;
+                self.link_stack.disable_from(tos.node);
                 self.disable_all_links();
                 return Some(tos.node);
             }
@@ -2179,6 +2183,21 @@ impl LinkStack {
     fn clear(&mut self) {
         self.inner.clear();
         self.disabled_ix = 0;
+    }
+
+    /// Disable every opener from `node` on, images too.
+    ///
+    /// A finished link holds these nodes, so an opener among them that found
+    /// a closing bracket later would take the link apart and lose its text.
+    /// The two brackets that open a wikilink are nodes of their own, and
+    /// either can open the link: for wikilinks, start one node early.
+    fn disable_from(&mut self, node: TreeIndex) {
+        for el in self.inner.iter_mut().rev() {
+            if el.node < node {
+                break;
+            }
+            el.ty = LinkStackTy::Disabled;
+        }
     }
 
     fn disable_all_links(&mut self) {

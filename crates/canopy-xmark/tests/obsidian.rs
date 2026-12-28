@@ -501,3 +501,28 @@ fn an_escaped_pipe_in_a_table_labels_a_wikilink() {
     );
     assert!(plain(&table).contains(&Event::Text("label".into())));
 }
+
+#[test]
+fn a_finished_link_leaves_no_opener_that_drops_text() {
+    for (source, kept) in [
+        ("[![[a.png]]](u) rest", "a.png"),
+        ("![[a.png]] and b](u) rest", "a.png"),
+        ("![[b] c](u) de*f* g]] rest", "de"),
+        ("![[b](u) c]] rest", "b"),
+        ("[[a ![x ![b]] c](u) rest", "](u) rest"),
+        ("[^1]: n\n\n![[^1] x]] rest", "![ x]] rest"),
+    ] {
+        let text: String = plain(source)
+            .into_iter()
+            .map(|event| match event {
+                Event::Text(text) => text.into_string(),
+                _ => String::new(),
+            })
+            .collect();
+        assert!(text.contains(kept), "{source:?} {text:?}");
+        assert!(text.ends_with(" rest"), "{source:?} {text:?}");
+    }
+    assert!(plain("[![[a.png]]](u)").iter().any(
+        |event| matches!(event, Event::Start(Tag::Embed(embed)) if &*embed.target == "a.png")
+    ));
+}
