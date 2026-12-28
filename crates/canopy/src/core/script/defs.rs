@@ -42,7 +42,9 @@ pub(super) fn render_definitions(
     if !fixtures.is_empty() {
         output.push_str("\n-- ===== Fixtures =====\n");
         for fixture in fixtures {
-            output.push_str(&format!("-- {}: {}\n", fixture.name, fixture.description));
+            for line in format!("{}: {}", fixture.name, fixture.description).lines() {
+                output.push_str(&format!("-- {line}\n"));
+            }
         }
     }
     output

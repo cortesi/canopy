@@ -1873,6 +1873,23 @@ fn script_discovery_separates_disabled_state_and_missing_input() -> Result<()> {
 }
 
 #[test]
+fn the_api_comments_out_every_line_of_a_fixture_description() -> Result<()> {
+    let canopy = CanopyBuilder::new()
+        .configure(|setup| {
+            setup.register_fixture(Fixture::new(
+                "busy",
+                "A full list.\nThe last row shows.",
+                |_| Ok(()),
+            ))
+        })
+        .build()?;
+    let api = canopy.script_api()?;
+    let (_, fixtures) = api.split_once("===== Fixtures =====\n").expect("fixtures");
+    assert_eq!(fixtures, "-- busy: A full list.\n-- The last row shows.\n");
+    Ok(())
+}
+
+#[test]
 fn host_phases_run_once_in_order() -> Result<()> {
     let host = LuauHost::new();
     let commands = CommandSet::default();
