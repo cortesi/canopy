@@ -1063,34 +1063,47 @@ fn the_icon_of_an_alert_label_stands_between_its_rail_and_its_text() {
 }
 
 #[test]
-fn a_selection_shows_over_the_icon_of_a_task() {
-    let p = prepared("- [x] done\n", 30);
-    let unit = p.document.units[0].id;
+fn a_selection_and_a_match_show_over_the_icon_of_a_task() {
+    let p = || prepared("- [x] done\n", 30);
+    let unit = p().document.units[0].id;
     let at = |offset| ReadingPosition {
         unit_id: unit,
         offset,
     };
-    let range = Some(ReadingRange {
+    let range = ReadingRange {
         start: at(0),
         end: at(8),
-    });
-    let icon = with_icons(prepared("- [x] done\n", 30), PaintOverlays::default());
+    };
+    let icon = with_icons(p(), PaintOverlays::default());
     let x = icon.locate("done").unwrap().tl.x;
     assert_eq!(
         icon.buf().get(Point { x: x - 2, y: 0 }).unwrap().ch,
         PLACEHOLDER_CHAR
     );
-    let h = with_icons(
-        p,
-        PaintOverlays {
-            selection: range,
-            ..Default::default()
-        },
-    );
-    let selected = h.canopy.style().resolve("markdown/selection").bg;
-    for x in x - 4..x + 2 {
-        let cell = h.buf().get(Point { x, y: 0 }).unwrap();
-        assert_eq!(Some(cell.style.bg), selected.solid_color(), "column {x}");
+    let selection = PaintOverlays {
+        selection: Some(range.clone()),
+        ..Default::default()
+    };
+    let search = |search_current| PaintOverlays {
+        search: vec![range.clone()],
+        search_current,
+        ..Default::default()
+    };
+    for (overlays, role) in [
+        (selection, "markdown/selection"),
+        (search(Some(0)), view_search::CURRENT),
+        (search(None), view_search::MATCH),
+    ] {
+        let h = with_icons(p(), overlays);
+        let marked = h.canopy.style().resolve(role).bg;
+        for x in x - 4..x + 2 {
+            let cell = h.buf().get(Point { x, y: 0 }).unwrap();
+            assert_eq!(
+                Some(cell.style.bg),
+                marked.solid_color(),
+                "{role} column {x}"
+            );
+        }
     }
 }
 
@@ -1201,9 +1214,10 @@ fn a_layout_that_continues_from_a_cut_one_is_cut_where_a_new_one_is() {
         let supplied = Supplied {
             embeds: rows
                 .map(|rows| {
+                    // A row shows two pixels of an image that fits its box.
                     let size = EmbedInfo::Size {
                         width: 8,
-                        height: 16 * rows,
+                        height: 2 * rows,
                     };
                     ("a.png".to_owned(), size)
                 })
@@ -1225,6 +1239,12 @@ fn a_layout_that_continues_from_a_cut_one_is_cut_where_a_new_one_is() {
     for rows in [Some(3), Some(9), Some(9), None] {
         let next = prepare(rows, Some(&last));
         let new = prepare(rows, None);
+        if let Some(rows) = rows {
+            let Extra::Image(image) = &new.blocks[0].extra else {
+                panic!("{rows}: the first block shows its image");
+            };
+            assert_eq!(image.size.h, rows);
+        }
         assert!(next.truncated, "{rows:?}");
         assert_eq!(next.height(), new.height(), "{rows:?}");
         for row in [0, 4, 12, new.height() - 2, new.height() - 1] {
