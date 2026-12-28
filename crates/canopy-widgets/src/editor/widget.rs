@@ -1292,12 +1292,7 @@ impl Editor {
 
         let segment_text = line.chars(segment.start_char, segment.end_char);
 
-        let text_style = ctx.styles.text.clone();
-        let selection_style = ctx.styles.selection.clone();
-        let search_current_style = ctx.styles.search_current.clone();
-        let search_match_style = ctx.styles.search_match.clone();
-        let mark_style = ctx.styles.mark.clone();
-
+        let styles = &ctx.styles;
         run_paint::paint_run(
             ctx.r,
             segment_text,
@@ -1312,23 +1307,23 @@ impl Editor {
             line_rect,
             |render, g_start, g_end| {
                 if selection_on_line && g_start < line_end_sel && g_end > line_start_sel {
-                    selection_style.clone()
+                    styles.selection.clone()
                 } else if current_search_range
                     .is_some_and(|(start, end)| g_start < end && g_end > start)
                 {
-                    search_current_style.clone()
+                    styles.search_current.clone()
                 } else if search_ranges
                     .iter()
                     .any(|range| g_start < range.end.column && g_end > range.start.column)
                 {
-                    search_match_style.clone()
+                    styles.search_match.clone()
                 } else if marked
                     .iter()
                     .any(|&(start, end)| g_start < end && g_end > start)
                 {
-                    mark_style.clone()
+                    styles.mark.clone()
                 } else {
-                    span_walk.style(render, &text_style, g_start, g_end)
+                    span_walk.style(render, &styles.text, g_start, g_end)
                 }
             },
         )?;
@@ -1346,7 +1341,7 @@ impl Editor {
                     y: line_y,
                 };
                 ctx.r
-                    .put_cell(selection_style.resolve_at(line_rect, cell), cell, ' ')?;
+                    .put_cell(styles.selection.resolve_at(line_rect, cell), cell, ' ')?;
             }
         }
         Ok(())
