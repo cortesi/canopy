@@ -3,6 +3,7 @@
 use std::{
     num::NonZeroUsize,
     path::{Path, PathBuf},
+    process::ExitStatus,
     sync::{Arc, Mutex as StdMutex, MutexGuard as StdMutexGuard, PoisonError},
     time::Duration,
 };
@@ -23,7 +24,7 @@ use tokio::{
     net::UnixStream,
     process::Child,
     sync::{MappedMutexGuard, Mutex, MutexGuard, Notify},
-    time::{Instant, sleep_until},
+    time::{Instant, sleep_until, timeout},
 };
 
 use crate::{
@@ -36,6 +37,10 @@ use crate::{
 const CLIENT_NAME: &str = "canopyctl";
 /// MCP client version reported to spawned or connected servers.
 const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// How long a headless app that closed its connection has to exit. It answers
+/// nothing any more, so this only bounds the wait for its exit status.
+const EXIT_GRACE: Duration = Duration::from_secs(1);
 
 /// Active headless or live MCP client session.
 pub struct Session {
@@ -51,7 +56,7 @@ enum Transport {
     Headless {
         /// The server's process; `None` for an in-process test peer that
         /// speaks the headless protocol without a process.
-        child: Option<Box<Child>>,
+        child: Option<Box<Mutex<Child>>>,
         /// Default fixture applied to future evals.
         default_fixture: Option<String>,
     },
@@ -101,21 +106,47 @@ impl Session {
         Ok(Self {
             client: Arc::new(client),
             transport: Transport::Headless {
-                child: Some(Box::new(spawned.process)),
+                child: Some(Box::new(Mutex::new(spawned.process))),
                 default_fixture: None,
             },
         })
     }
 
-    /// Return whether the process of a headless session has ended, so that
-    /// the session answers no more calls.
-    fn has_ended(&mut self) -> bool {
-        match &mut self.transport {
-            Transport::Headless {
-                child: Some(child), ..
-            } => matches!(child.try_wait(), Ok(Some(_))),
-            Transport::Headless { child: None, .. } | Transport::Live => false,
+    /// Return how the process of a headless session exited, or none while it
+    /// runs. One that closed its connection is ending, so this waits for it.
+    async fn exit_status(&self) -> Option<ExitStatus> {
+        let Transport::Headless {
+            child: Some(child), ..
+        } = &self.transport
+        else {
+            return None;
+        };
+        let mut child = child.lock().await;
+        if self.client.is_connected() {
+            child.try_wait().ok().flatten()
+        } else {
+            timeout(EXIT_GRACE, child.wait()).await.ok()?.ok()
         }
+    }
+
+    /// Return whether the app of a headless session has ended, so that the
+    /// session answers no more calls.
+    async fn has_ended(&self) -> bool {
+        self.kind() == SessionKind::Headless
+            && (self.exit_status().await.is_some() || !self.client.is_connected())
+    }
+
+    /// Return the result of `call`. When the headless app ended during it, the
+    /// error says so.
+    async fn answer<T>(&self, call: impl IntoFuture<Output = tmcp::Result<T>>) -> Result<T> {
+        let error = match call.await {
+            Ok(result) => return Ok(result),
+            Err(error) => anyhow::Error::from(error),
+        };
+        Err(match self.exit_status().await {
+            Some(status) => error.context(format!("the headless app ended ({status})")),
+            None => error,
+        })
     }
 
     /// Take the default fixture of a headless session, which a later
@@ -143,10 +174,10 @@ impl Session {
     /// Shut down the session and any managed child process.
     pub async fn shutdown(self) {
         if let Transport::Headless {
-            child: Some(mut child),
-            ..
+            child: Some(child), ..
         } = self.transport
         {
+            let mut child = child.into_inner();
             let _ignored = child.kill().await;
             let _ignored = child.wait().await;
         }
@@ -177,14 +208,16 @@ impl Session {
         if let Some(timeout) = timeout {
             call = call.with_timeout(timeout.saturating_add(EVAL_MARGIN));
         }
-        call.await?
+        self.answer(call)
+            .await?
             .extract_as::<EvalReport>(ToolResultMode::Structured)
             .context("decode structured script_eval outcome")
     }
 
     /// Request shared API discovery.
     pub async fn api(&self, query: &ScriptApiQuery) -> Result<CallToolResult> {
-        Ok(self.client.call_tool("script_api", query).await?)
+        self.answer(self.client.call_tool("script_api", query))
+            .await
     }
 
     /// Return the explicitly selected transport mode.
@@ -197,11 +230,8 @@ impl Session {
 
     /// Request bootstrap information at an optional headless screen.
     pub async fn bootstrap(&self, request: BootstrapRequest) -> Result<BootstrapResponse> {
-        Ok(self
-            .client
-            .call_tool("bootstrap", request)
-            .structured()
-            .await?)
+        self.answer(self.client.call_tool("bootstrap", request).structured())
+            .await
     }
 
     /// Apply or remember a fixture for the session.
@@ -579,7 +609,7 @@ impl SessionManager {
     pub async fn session(&self) -> Result<MappedMutexGuard<'_, Session>> {
         let mut state = self.state.lock().await;
         if let Some(Current::Headless(session)) = state.as_mut()
-            && session.has_ended()
+            && session.has_ended().await
         {
             let default_fixture = session.take_default_fixture();
             *state = Some(Current::Released {
@@ -627,6 +657,7 @@ impl SessionManager {
 pub mod tests {
     use std::{
         fs, future,
+        process::Stdio,
         sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
@@ -837,6 +868,27 @@ pub mod tests {
         Ok((session, peer))
     }
 
+    /// Bounds a step that ends on a signal, so a regression fails instead of
+    /// hanging.
+    const BOUND: Duration = Duration::from_secs(10);
+
+    /// Return the transport of a headless app whose process is `app`.
+    fn headless(app: Child, default_fixture: Option<String>) -> Transport {
+        Transport::Headless {
+            child: Some(Box::new(Mutex::new(app))),
+            default_fixture,
+        }
+    }
+
+    /// Start an app that exits with code 3 only once something waits for it,
+    /// because the wait closes its input.
+    fn ending_app() -> Result<Child> {
+        Ok(Command::new("sh")
+            .args(["-c", "read line; exit 3"])
+            .stdin(Stdio::piped())
+            .spawn()?)
+    }
+
     pub fn request(script: &str) -> ScriptEvalRequest {
         ScriptEvalRequest::new(script.to_owned())
     }
@@ -1029,24 +1081,53 @@ pub mod tests {
 
     #[tokio::test]
     async fn regression_a_headless_app_that_ended_is_started_again() -> Result<()> {
-        let (mut session, peer) = headless_peer_session().await?;
-        peer.abort();
         let mut ended = Command::new("true").spawn()?;
         ended.wait().await?;
-        session.transport = Transport::Headless {
-            child: Some(Box::new(ended)),
-            default_fixture: Some("seed".to_owned()),
+        // The second app closed its connection, and has yet to exit.
+        for app in [ended, ending_app()?] {
+            let (mut session, peer) = headless_peer_session().await?;
+            session.transport = headless(app, Some("seed".to_owned()));
+            peer.abort();
+            timeout(BOUND, async {
+                while session.client.is_connected() {
+                    task::yield_now().await;
+                }
+            })
+            .await?;
+            let manager = manager_with_session(session).await?;
+            let (next, next_peer) = headless_peer_session().await?;
+            *manager
+                .next_headless
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(next);
+            let report = manager.session().await?.eval(request("success")).await?;
+            assert_eq!(report.value(), Some(&json!("seed")));
+            manager.disconnect().await?;
+            next_peer.abort();
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn regression_a_call_says_how_the_headless_app_ended() -> Result<()> {
+        let (mut session, calls, peer) = peer_session().await?;
+        session.transport = headless(ending_app()?, None);
+        let ending = async {
+            while calls.lock().await.is_empty() {
+                task::yield_now().await;
+            }
+            peer.abort();
         };
-        let manager = manager_with_session(session).await?;
-        let (next, next_peer) = headless_peer_session().await?;
-        *manager
-            .next_headless
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(next);
-        let report = manager.session().await?.eval(request("success")).await?;
-        assert_eq!(report.value(), Some(&json!("seed")));
-        manager.disconnect().await?;
-        next_peer.abort();
+        let call = async { tokio::join!(session.eval(request("block")), ending).0 };
+        let error = timeout(BOUND, call).await?.expect_err("the app ended");
+        assert_eq!(error.to_string(), "the headless app ended (exit status: 3)");
+        assert!(
+            matches!(
+                error.downcast_ref::<tmcp::Error>(),
+                Some(tmcp::Error::ConnectionClosed)
+            ),
+            "{error:#}"
+        );
         Ok(())
     }
 
