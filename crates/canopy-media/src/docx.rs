@@ -317,9 +317,10 @@ impl Lists {
         }
     }
 
-    /// Count the items in the cells of the table `tbl`, which show no number.
-    fn count_cells(&mut self, tbl: Node<'_, '_>, numbering: &Numbering) {
-        let mut nodes = vec![tbl];
+    /// Count the items in `block`, a table or another block in which they show
+    /// no number.
+    fn count_inside(&mut self, block: Node<'_, '_>, numbering: &Numbering) {
+        let mut nodes = vec![block];
         while let Some(node) = nodes.pop() {
             if node.tag_name().name() == "p" {
                 self.count_undrawn(node, numbering);
@@ -444,7 +445,7 @@ fn render_block_children(
                     *in_list = false;
                 }
                 lists.end();
-                lists.count_cells(child, ctx.numbering);
+                lists.count_inside(child, ctx.numbering);
                 let table = render_table(child, ctx);
                 if !table.is_empty() {
                     if !out.is_empty() && !out.ends_with("\n\n") {
@@ -459,6 +460,8 @@ fn render_block_children(
                     open.push((content.children(), false));
                 }
             }
+            // The preview does not draw this block, but its items count.
+            "customXml" => lists.count_inside(child, ctx.numbering),
             _ => {}
         }
     }
@@ -1900,6 +1903,14 @@ mod tests {
         assert_eq!(lists(2)?, "1. a\n   1. x\n2. b\n   1. y");
         assert_eq!(lists(3)?, "1. a\n\n   5. x\n2. b\n\n   5. y");
         assert_eq!(lists(4)?, "1. a\n   - x\n2. b\n   - y");
+        Ok(())
+    }
+
+    #[test]
+    fn an_item_in_a_block_that_the_preview_skips_counts() -> anyhow::Result<()> {
+        let skipped = format!("<w:customXml>{}</w:customXml>", item(2, 0, "b"));
+        let body = [item(2, 0, "a"), item(2, 1, "x"), skipped, item(2, 1, "y")];
+        assert_eq!(preview(&body.concat())?, "1. a\n   1. x\n   1) y");
         Ok(())
     }
 
