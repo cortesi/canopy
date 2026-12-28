@@ -34,6 +34,11 @@ pub(crate) const MARKDOWN_OUTPUT_LIMIT: usize = 512 * 1024;
 #[expect(clippy::cast_possible_truncation, reason = "the entry limit is 4 MiB")]
 pub(crate) const WALK_OUTPUT_LIMIT: usize = MARKDOWN_OUTPUT_LIMIT + ENTRY_READ_LIMIT as usize;
 
+/// Most links, quotes, lists, tables, or marks such as `strong` that a preview
+/// shows inside one another. Each level copies the text in it once more, so
+/// deeper ones give their text alone.
+pub(crate) const NESTED_MARK_LIMIT: usize = 512;
+
 /// Notice appended when a document exceeds [`MARKDOWN_OUTPUT_LIMIT`] or
 /// [`TOTAL_READ_LIMIT`].
 pub(crate) const TRUNCATION_NOTICE: &str = "\n\n---\n\n*Preview truncated — document continues…*\n";

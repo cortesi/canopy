@@ -7,13 +7,13 @@
 
 use std::{collections::HashMap, fmt::Write as _, path::Path};
 
-use roxmltree::{Document, Node};
+use roxmltree::{Children, Document, Node};
 
 use crate::{
     CancelToken, PreviewError,
     archive::{
-        DOCUMENT_ARCHIVE_LIMIT, TOTAL_READ_LIMIT, TRUNCATION_NOTICE, WALK_OUTPUT_LIMIT,
-        format_markdown_table, open_zip, push_bounded, read_entry_text,
+        DOCUMENT_ARCHIVE_LIMIT, NESTED_MARK_LIMIT, TOTAL_READ_LIMIT, TRUNCATION_NOTICE,
+        WALK_OUTPUT_LIMIT, format_markdown_table, open_zip, push_bounded, read_entry_text,
     },
 };
 
@@ -145,7 +145,9 @@ struct RenderCtx<'a> {
     cancel: &'a CancelToken,
 }
 
-/// Walk block-level children of `container` (`w:body` or `w:sdtContent`).
+/// Walk block-level children of `container`, the `w:body`, and those of each
+/// `w:sdtContent` in it. The walk keeps the open containers in a list, as a
+/// document can nest them deeper than the stack reaches.
 fn render_block_children(
     container: Node<'_, '_>,
     ctx: &RenderCtx<'_>,
@@ -153,8 +155,13 @@ fn render_block_children(
     out: &mut String,
     truncated: &mut bool,
 ) -> Result<(), PreviewError> {
-    let mut in_list = false;
-    for child in container.children().filter(Node::is_element) {
+    // Each open container, and whether its last block was a list item.
+    let mut open = vec![(container.children(), false)];
+    while let Some((children, in_list)) = open.last_mut() {
+        let Some(child) = children.find(Node::is_element) else {
+            open.pop();
+            continue;
+        };
         if ctx.cancel.is_cancelled() {
             return Err(PreviewError::Cancelled);
         }
@@ -167,7 +174,7 @@ fn render_block_children(
                     continue;
                 };
                 let list_item = block.is_list;
-                if in_list && !list_item {
+                if *in_list && !list_item {
                     *truncated |= !push_bounded(out, "\n");
                 }
                 if !list_item && !out.is_empty() && !out.ends_with("\n\n") {
@@ -179,12 +186,12 @@ fn render_block_children(
                 } else {
                     *truncated |= !push_bounded(out, "\n\n");
                 }
-                in_list = list_item;
+                *in_list = list_item;
             }
             "tbl" => {
-                if in_list {
+                if *in_list {
                     *truncated |= !push_bounded(out, "\n");
-                    in_list = false;
+                    *in_list = false;
                 }
                 list_counters.clear();
                 let table = render_table(child, ctx);
@@ -197,17 +204,20 @@ fn render_block_children(
                 }
             }
             "sdt" => {
-                if let Some(content) = child
-                    .children()
-                    .find(|n| n.is_element() && n.tag_name().name() == "sdtContent")
-                {
-                    render_block_children(content, ctx, list_counters, out, truncated)?;
+                if let Some(content) = sdt_content(child) {
+                    open.push((content.children(), false));
                 }
             }
             _ => {}
         }
     }
     Ok(())
+}
+
+/// The content of a `w:sdt`.
+fn sdt_content<'a, 'input>(sdt: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
+    sdt.children()
+        .find(|n| n.is_element() && n.tag_name().name() == "sdtContent")
 }
 
 struct RenderedParagraph {
@@ -335,48 +345,75 @@ fn heading_level(style_lower: &str) -> Option<usize> {
     None
 }
 
+/// A `w:hyperlink` that waits for the text in it.
+struct OpenLink<'a, 'input> {
+    node: Node<'a, 'input>,
+    /// How many elements are open around it.
+    depth: usize,
+    text: String,
+}
+
+/// Render the runs in `parent`, and in the elements that can hold runs. The
+/// walk keeps the open elements in a list, as a document can nest them deeper
+/// than the stack reaches.
 fn render_inline_children(parent: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
     let mut out = String::new();
-    for child in parent.children().filter(Node::is_element) {
-        if out.len() > WALK_OUTPUT_LIMIT {
-            break;
-        }
+    let mut open: Vec<Children<'_, '_>> = vec![parent.children()];
+    let mut links: Vec<OpenLink<'_, '_>> = Vec::new();
+    while let Some(children) = open.last_mut() {
+        let text = links.last_mut().map_or(&mut out, |link| &mut link.text);
+        let child = if text.len() > WALK_OUTPUT_LIMIT {
+            None
+        } else {
+            children.find(Node::is_element)
+        };
+        let Some(child) = child else {
+            open.pop();
+            if let Some(link) = links.pop_if(|link| link.depth == open.len()) {
+                let text = links.last_mut().map_or(&mut out, |link| &mut link.text);
+                push_link(&link, ctx, text);
+            }
+            continue;
+        };
         match child.tag_name().name() {
-            "r" => out.push_str(&render_run(child)),
+            "r" => text.push_str(&render_run(child)),
             "hyperlink" => {
-                let text = render_inline_children(child, ctx);
-                let trimmed = text.trim();
-                if !trimmed.is_empty() {
-                    let target = attr(child, "id").and_then(|id| ctx.rels.get(id));
-                    match target {
-                        Some(url) if !url.is_empty() => {
-                            out.push('[');
-                            out.push_str(trimmed);
-                            out.push_str("](");
-                            // Nested links can name one long target many times.
-                            if trimmed.len() <= WALK_OUTPUT_LIMIT {
-                                out.push_str(url);
-                            }
-                            out.push(')');
-                        }
-                        _ => out.push_str(&text),
-                    }
+                if links.len() < NESTED_MARK_LIMIT {
+                    links.push(OpenLink {
+                        node: child,
+                        depth: open.len(),
+                        text: String::new(),
+                    });
                 }
+                open.push(child.children());
             }
-            "ins" | "smartTag" => out.push_str(&render_inline_children(child, ctx)),
-            "sdt" => {
-                if let Some(content) = child
-                    .children()
-                    .find(|n| n.is_element() && n.tag_name().name() == "sdtContent")
-                {
-                    out.push_str(&render_inline_children(content, ctx));
-                }
-            }
+            "ins" | "smartTag" => open.push(child.children()),
+            "sdt" => open.extend(sdt_content(child).map(|content| content.children())),
             // Skip deleted tracked changes and properties.
             _ => {}
         }
     }
     out
+}
+
+fn push_link(link: &OpenLink<'_, '_>, ctx: &RenderCtx<'_>, out: &mut String) {
+    let trimmed = link.text.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    match attr(link.node, "id").and_then(|id| ctx.rels.get(id)) {
+        Some(url) if !url.is_empty() => {
+            out.push('[');
+            out.push_str(trimmed);
+            out.push_str("](");
+            // Nested links can name one long target many times.
+            if trimmed.len() <= WALK_OUTPUT_LIMIT {
+                out.push_str(url);
+            }
+            out.push(')');
+        }
+        _ => out.push_str(&link.text),
+    }
 }
 
 fn render_run(run: Node<'_, '_>) -> String {
@@ -709,6 +746,59 @@ mod tests {
 
     use super::*;
     use crate::archive::MARKDOWN_OUTPUT_LIMIT;
+
+    /// More levels than a walk that recurses finds stack for.
+    const DEEP: usize = 20_000;
+
+    /// The preview of a document whose body is `body`.
+    fn preview(body: &str) -> anyhow::Result<String> {
+        let dir = tempdir()?;
+        let path = dir.path().join("deep.docx");
+        fs::write(&path, synthetic_test_docx("", "", body))?;
+        Ok(extract_docx(&path, &CancelToken::new())?.markdown)
+    }
+
+    #[test]
+    fn deep_block_content_keeps_its_place() -> anyhow::Result<()> {
+        let paragraph = |text: &str| format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
+        let body = [
+            paragraph("before"),
+            "<w:sdt><w:sdtContent>".repeat(DEEP),
+            paragraph("deep"),
+            "</w:sdtContent></w:sdt>".repeat(DEEP),
+            paragraph("after"),
+        ];
+        assert_eq!(preview(&body.concat())?, "before\n\ndeep\n\nafter");
+        Ok(())
+    }
+
+    #[test]
+    fn deep_inline_content_keeps_its_place_and_marks() -> anyhow::Result<()> {
+        let deep = |open: &str, close: &str| {
+            preview(&format!(
+                "<w:p><w:r><w:t>a</w:t></w:r>{}<w:r><w:rPr><w:b/></w:rPr><w:t>b</w:t></w:r>{}\
+                 <w:r><w:t>c</w:t></w:r></w:p>",
+                open.repeat(DEEP),
+                close.repeat(DEEP)
+            ))
+        };
+        for (open, close) in [
+            ("<w:ins>", "</w:ins>"),
+            ("<w:smartTag>", "</w:smartTag>"),
+            ("<w:sdt><w:sdtContent>", "</w:sdtContent></w:sdt>"),
+        ] {
+            assert_eq!(deep(open, close)?, "a**b**c", "{open}");
+        }
+        assert_eq!(
+            deep(r#"<w:hyperlink r:id="rIdLink">"#, "</w:hyperlink>")?,
+            format!(
+                "a{}**b**{}c",
+                "[".repeat(NESTED_MARK_LIMIT),
+                "](https://example.com)".repeat(NESTED_MARK_LIMIT)
+            )
+        );
+        Ok(())
+    }
 
     #[test]
     fn extracts_headings_formatting_lists_links_and_tables() -> anyhow::Result<()> {
