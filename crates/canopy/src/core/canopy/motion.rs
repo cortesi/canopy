@@ -111,9 +111,11 @@ impl MotionState {
         }
     }
 
-    /// Record an input event.
+    /// Record an input event. Input ends a pause and restarts the cursor even
+    /// when no frame follows it, so a sample falls due at once.
     pub fn input(&mut self, now: Instant) {
         self.last_input = Some(now);
+        self.next_sample = Some(now);
     }
 
     /// Record a change of terminal focus. Regaining focus restarts the

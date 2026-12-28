@@ -12,7 +12,7 @@ use crate::{
     input::{Event, key},
     layout::Layout,
     render::Render,
-    runtime::TurnInput,
+    runtime::{TurnInput, TurnOutcome},
     style::{
         Animation, Color, Drift, GradientSpec, GradientStop, Paint, Pause, ResolvedStyle, themes,
     },
@@ -99,6 +99,21 @@ fn live(root: Spot, width: u32, style: Option<Paint>) -> Result<(Canopy, Arc<Man
     }
     canopy.set_motion_live(true);
     Ok((canopy, clock))
+}
+
+/// Run a turn, and emit only when its outcome asks for it, as the terminal
+/// adapter does.
+fn drive(canopy: &mut Canopy, backend: &mut TestRender, work: TurnInput) -> Result<TurnOutcome> {
+    let outcome = canopy.turn(work)?;
+    if outcome.frame.is_some() || outcome.motion {
+        canopy.emit_frame(backend)?;
+    }
+    Ok(outcome)
+}
+
+/// A key that nothing handles, so it changes no frame.
+fn unhandled_key() -> TurnInput {
+    TurnInput::Events(vec![Event::Key(key::KeyCode::Char('z').into())])
 }
 
 /// Return the style of one cell of the last emitted buffer.
@@ -245,11 +260,23 @@ fn repeating_motion_rests_after_the_idle_pause() -> Result<()> {
     assert_eq!(emitted(&canopy, 0).fg, Color::Red);
     assert_eq!(canopy.next_deadline(), None);
 
-    // Input resumes it.
-    let key = Event::Key(key::KeyCode::Char('z').into());
-    canopy.turn(TurnInput::Events(vec![key]))?;
-    canopy.emit_frame(&mut backend)?;
-    assert!(canopy.next_deadline().is_some());
+    // Input resumes it, also input that changes no frame.
+    let outcome = drive(&mut canopy, &mut backend, unhandled_key())?;
+    assert!(outcome.frame.is_none());
+    assert!(outcome.motion);
+    assert_eq!(emitted(&canopy, 0).fg, Color::Blue);
+    assert_eq!(canopy.next_deadline(), Some(t0 + ms(400)));
+
+    // Input that finds the resting color on the screen writes nothing, and
+    // still resumes the schedule.
+    clock.advance(ms(300))?;
+    drive(&mut canopy, &mut backend, TurnInput::Wake)?;
+    assert_eq!(emitted(&canopy, 0).fg, Color::Red);
+    assert_eq!(canopy.next_deadline(), None);
+    clock.advance(ms(200))?;
+    let outcome = drive(&mut canopy, &mut backend, unhandled_key())?;
+    assert!(!outcome.motion);
+    assert_eq!(canopy.next_deadline(), Some(t0 + ms(900)));
     Ok(())
 }
 
@@ -415,9 +442,7 @@ fn a_blinking_cursor_hides_then_restarts_on_input() -> Result<()> {
         "secondary cursors stay"
     );
 
-    let key = Event::Key(key::KeyCode::Char('z').into());
-    canopy.turn(TurnInput::Events(vec![key]))?;
-    canopy.emit_frame(&mut backend)?;
+    drive(&mut canopy, &mut backend, unhandled_key())?;
     assert_eq!(
         emitted(&canopy, 1).bg,
         palette.green,
