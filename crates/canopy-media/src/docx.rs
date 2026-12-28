@@ -796,46 +796,50 @@ fn render_table(tbl: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
     format_markdown_table(&rows)
 }
 
-/// Return the text of the first paragraph of `body` that has any. Text that
-/// the preview does not show, such as that of a text box, does not count.
+/// Return the text of the first paragraph of `body` that has any.
 ///
 /// Return none if that paragraph is a later one, after empty ones, and the
-/// preview does not draw its words whole.
+/// preview does not draw its words whole and in one line.
 fn first_paragraph_text(body: Node<'_, '_>, ctx: &RenderCtx<'_>) -> Option<String> {
     body.children()
         .filter(|n| n.is_element() && n.tag_name().name() == "p")
+        .map(|p| (p, drawn_text(p)))
         .enumerate()
-        .map(|(index, p)| {
-            let text: String = p
-                .descendants()
-                .filter(|n| n.is_element() && n.tag_name().name() == "t")
-                .filter(|t| {
-                    // These are what `render_inline_children` finds text in. It
-                    // draws no field and no text that moved here.
-                    t.ancestors().skip(1).take_while(|n| *n != p).all(|n| {
-                        matches!(
-                            n.tag_name().name(),
-                            "r" | "hyperlink" | "ins" | "smartTag" | "sdt" | "sdtContent"
-                        )
-                    })
-                })
-                .filter_map(|t| t.text())
-                .collect();
-            (index, p, text.trim().to_owned())
+        .find(|(_, (_, text))| !text.is_empty())
+        .filter(|(index, (p, text))| {
+            *index == 0 || {
+                let drawn = render_inline_children(*p, ctx, false).text;
+                !drawn.trim().contains('\n') && is_whole(&drawn, text)
+            }
         })
-        .find(|(_, _, text)| !text.is_empty())
-        .filter(|(index, p, text)| *index == 0 || draws_whole(*p, text, ctx))
-        .map(|(_, _, text)| text)
+        .map(|(_, (_, text))| text)
 }
 
-/// Whether the preview draws `text`, the text of `p`, in one line and with no
-/// marks inside its words, as there are where two styled runs meet in one.
-fn draws_whole(p: Node<'_, '_>, text: &str, ctx: &RenderCtx<'_>) -> bool {
-    let drawn = render_inline_children(p, ctx, false).text;
-    let words = drawn
+/// Return the text that the preview draws of the paragraph `node`. It draws
+/// none of a text box or a field, and none that moved here.
+fn drawn_text(node: Node<'_, '_>) -> String {
+    let mut text = String::new();
+    let mut nodes: Vec<_> = node.children().rev().collect();
+    while let Some(node) = nodes.pop() {
+        match node.tag_name().name() {
+            "t" => text.push_str(node.text().unwrap_or_default()),
+            // These are what `render_inline_children` finds text in.
+            "r" | "hyperlink" | "ins" | "smartTag" | "sdt" | "sdtContent" => {
+                nodes.extend(node.children().rev());
+            }
+            _ => {}
+        }
+    }
+    text.trim().to_owned()
+}
+
+/// Whether `drawn` shows the words of `text` with no marks inside them, as
+/// there are where two styled runs meet in one.
+fn is_whole(drawn: &str, text: &str) -> bool {
+    drawn
         .split_whitespace()
-        .map(|word| word.trim_matches(['*', '~', '`']));
-    !drawn.trim().contains('\n') && words.eq(text.split_whitespace())
+        .map(|word| word.trim_matches(['*', '~', '`']))
+        .eq(text.split_whitespace())
 }
 
 /// Return the first child element of `node` with the name `name`.
@@ -1276,14 +1280,31 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn a_title_that_the_first_text_repeats_shows_once() -> anyhow::Result<()> {
-        let body = r#"<w:p/><w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>Report</w:t></w:r></w:p>"#;
+    /// Return the Markdown of a document with the title `Report` whose body
+    /// is `body`.
+    fn report_of(body: &str) -> anyhow::Result<String> {
         let dir = tempdir()?;
         let path = dir.path().join("report.docx");
         fs::write(&path, synthetic_test_docx("Report", "", body))?;
-        let doc = extract_docx(&path, &CancelToken::new())?;
-        assert_eq!(doc.markdown, "# Report");
+        Ok(extract_docx(&path, &CancelToken::new())?.markdown)
+    }
+
+    #[test]
+    fn a_title_that_the_first_text_repeats_shows_once() -> anyhow::Result<()> {
+        for (first, shown) in [
+            (styled("Title", "Report"), "# Report"),
+            (styled("Normal", "Report"), "Report"),
+            (styled("Normal", "REPORT"), "REPORT"),
+            (item(1, 0, "Report"), "- Report"),
+            (item(2, 1, "Report"), "1. Report"),
+        ] {
+            assert_eq!(report_of(&first)?, shown);
+            assert_eq!(report_of(&format!("<w:p/>{first}"))?, shown);
+        }
+        assert_eq!(
+            report_of(&styled("Normal", "Reports"))?,
+            "# Report\n\nReports"
+        );
         Ok(())
     }
 
@@ -1618,6 +1639,34 @@ mod tests {
         assert_eq!(markdown(&hidden)?, "# Report\n\nBody");
         let shown = format!("<w:p><w:ins>{report}</w:ins></w:p>");
         assert_eq!(markdown(&shown)?, "Report\n\nBody");
+        Ok(())
+    }
+
+    #[test]
+    fn a_title_that_a_deep_first_text_repeats_shows_once() -> anyhow::Result<()> {
+        for (open, close) in [
+            ("<w:ins>", "</w:ins>"),
+            ("<w:smartTag>", "</w:smartTag>"),
+            ("<w:hyperlink>", "</w:hyperlink>"),
+            ("<w:sdt><w:sdtContent>", "</w:sdtContent></w:sdt>"),
+        ] {
+            let (open, close) = (open.repeat(DEEP), close.repeat(DEEP));
+            let first = format!("<w:p>{open}<w:r><w:t>Report</w:t></w:r>{close}</w:p>");
+            assert_eq!(report_of(&first)?, "Report");
+            // The preview draws a later paragraph to compare it.
+            assert_eq!(report_of(&format!("<w:p/>{first}"))?, "Report");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_first_text_takes_linear_time_in_nested_elements() -> anyhow::Result<()> {
+        let (open, close) = ("<ins>".repeat(DEEP), "</ins>".repeat(DEEP));
+        let runs = "<r><t>x</t></r>".repeat(100_000);
+        let xml = format!("<body><p>{open}{runs}{close}</p></body>");
+        let doc = Document::parse(&xml)?;
+        let p = child(doc.root_element(), "p").unwrap();
+        assert_eq!(drawn_text(p).len(), 100_000);
         Ok(())
     }
 
