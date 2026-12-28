@@ -559,3 +559,67 @@ fn a_match_that_shows_with_the_start_of_its_row_keeps_the_row_in_place() {
     assert_eq!(scroll(&mut h), head);
     assert!(h.tbuf().contains_text("tail15"), "{}", h.screen());
 }
+
+/// A table of rows of `heights` lines in its second column, each line named
+/// for its row and its place in the row.
+fn lined(heights: &[usize]) -> Arc<TableData> {
+    let mut rows = TableData::builder("t", 1, ["A", "B"]);
+    for (row, height) in heights.iter().enumerate() {
+        let lines: Vec<String> = (0..*height)
+            .map(|line| format!("r{row}l{line:02}"))
+            .collect();
+        rows = rows.row(row.to_string(), [format!("a{row}"), lines.join("\n")]);
+    }
+    Arc::new(rows.build().unwrap())
+}
+
+#[test]
+fn interact_after_a_search_selects_the_cell_of_a_match_on_a_late_line() {
+    for (table, height, pattern, cell) in [
+        (lined(&[6, 1]), 7, "r0l05", (0, 1)),
+        (tall(30), 9, "line 28", (1, 0)),
+        // The row fills the view, so only its column tells the cells apart.
+        (lined(&[1, 30, 1]), 9, "r1l15", (1, 1)),
+    ] {
+        let mut h = harness(table, 24, height);
+        h.render().unwrap();
+        search(&mut h, pattern);
+        assert!(h.tbuf().contains_text(pattern), "{}", h.screen());
+        with(&mut h, |reader, ctx| reader.interact(ctx));
+        h.render().unwrap();
+        assert_eq!(with(&mut h, |reader, _| reader.cursor()), Some(cell));
+        assert!(h.tbuf().contains_text(pattern), "{}", h.screen());
+    }
+}
+
+#[test]
+fn interact_after_any_search_step_selects_the_cell_of_the_match_that_shows() {
+    for heights in [&[6, 1][..], &[1, 20, 1], &[3, 1, 3], &[1, 1, 9, 2, 1]] {
+        let steps = heights.iter().sum::<usize>() as i32;
+        for height in 3..12 {
+            let mut h = harness(lined(heights), 24, height);
+            h.render().unwrap();
+            search(&mut h, r"r\dl\d\d");
+            for step in 0..2 * steps {
+                let found = with(&mut h, |reader, _| {
+                    reader.current_match().cloned().expect("a current match")
+                });
+                let (row, line) = (found.row.expect("a body row"), found.bytes.start / 6);
+                let case = format!("{heights:?} at {height}, row {row} line {line}");
+                let text = format!("r{row}l{line:02}");
+                assert!(h.tbuf().contains_text(&text), "{case}:\n{}", h.screen());
+                with(&mut h, |reader, ctx| reader.interact(ctx));
+                h.render().unwrap();
+                let cell = with(&mut h, |reader, _| reader.cursor());
+                assert_eq!(cell, Some((row, 1)), "{case}");
+                assert!(h.tbuf().contains_text(&text), "{case}:\n{}", h.screen());
+                with(&mut h, |reader, ctx| {
+                    reader.leave_interact(ctx);
+                    reader.search_next(ctx, if step < steps { 1 } else { -1 })
+                })
+                .unwrap();
+                h.render().unwrap();
+            }
+        }
+    }
+}

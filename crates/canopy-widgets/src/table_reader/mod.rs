@@ -346,17 +346,18 @@ impl TableReader {
             // rows.
             let top = laid.body_start() + view.scroll.y;
             let bottom = top + laid.body_rows(view.content.h);
-            // Before layout gives the view a height, every row past the top
+            // Before layout gives the view a height, every line past the top
             // counts as in view.
-            let shows = |row: usize| {
-                laid.flow
-                    .row_line(Some(row))
-                    .is_some_and(|line| line >= top && (line < bottom || bottom <= top))
-            };
-            let found = self
-                .current_match()
-                .and_then(|found| Some((found.row?, found.column)))
-                .filter(|&(row, column)| shows(row) && laid.flow.columns().contains(&column));
+            let in_view = |line: u32| line >= top && (line < bottom || bottom <= top);
+            let shows = |row: usize| laid.flow.row_line(Some(row)).is_some_and(in_view);
+            // A match can show on a late line of a row whose start does not.
+            let found = self.current_match().and_then(|found| {
+                let cell = (found.row?, found.column);
+                let line = laid
+                    .flow
+                    .byte_line(found.row, found.column, found.bytes.start)?;
+                (in_view(line) && laid.flow.columns().contains(&found.column)).then_some(cell)
+            });
             found.unwrap_or_else(|| {
                 let row = laid.flow.row_at(top).unwrap_or(0);
                 // The row that the top of the view cuts gives way to the next
@@ -546,9 +547,10 @@ impl TableReader {
         }
     }
 
-    /// Show the current match's column and centre its row, once layout has
-    /// settled the reader's width. While the reader selects a cell, a match
-    /// in the rows selects its cell.
+    /// Show the current match's column and centre its row, or its line where
+    /// the row would leave it out of view, once layout has settled the
+    /// reader's width. While the reader selects a cell, a match in the rows
+    /// selects its cell.
     fn reveal(&mut self, ctx: &mut dyn Context) {
         let Some(found) = self.current_match() else {
             return;
