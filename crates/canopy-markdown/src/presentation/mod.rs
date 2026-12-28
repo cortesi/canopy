@@ -2080,7 +2080,7 @@ fn prepare_image(
     (inset, card_inset, body, rails): (u32, u32, u32, &Prefix),
     geometry: GeometryKey,
 ) -> Option<ImagePlacement> {
-    let budget = body.min(geometry.prose_width.clamp(1, 65535));
+    let budget = geometry.prose();
     let room = budget.saturating_sub(card_inset - inset);
     if let Some(EmbedInfo::Size { width, height }) = info {
         let size = image_box(
@@ -2169,7 +2169,7 @@ fn prepare_embed(
     (inset, card_inset, body, rails): (u32, u32, u32, &Prefix),
     geometry: GeometryKey,
 ) {
-    let budget = body.min(geometry.prose_width.clamp(1, 65535));
+    let budget = geometry.prose();
     let room = budget.saturating_sub(card_inset - inset);
     let Some(EmbedInfo::Text(paragraphs)) = info else {
         let layout = TextLayout {
