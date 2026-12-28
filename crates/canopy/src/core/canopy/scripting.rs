@@ -9,7 +9,7 @@ use std::{
     time::Instant,
 };
 
-use ruau::{filesystem::DirectoryMountsError, source::SourceProvider};
+use ruau::{filesystem::DirectoryMountsError, source::SourceProvider, vm::Scope};
 
 use super::Canopy;
 #[cfg(any(test, feature = "testing"))]
@@ -941,8 +941,9 @@ impl Canopy {
         Ok(())
     }
 
-    /// Execute and release all queued startup hooks.
-    pub(super) fn run_on_start_hooks(&mut self) -> Result<bool> {
+    /// Execute and release all queued startup hooks, in the live scope when one
+    /// is active.
+    pub(super) fn run_on_start_hooks(&mut self, scope: Option<&Scope<'_>>) -> Result<bool> {
         let host = self.script.host.clone();
         let mut ran = false;
         while host.has_on_start_hooks() {
@@ -951,7 +952,7 @@ impl Canopy {
             let mut hooks = hooks.into_iter();
             while let Some(hook) = hooks.next() {
                 let root_id = self.core.root;
-                let result = host.call_function(self, root_id, hook);
+                let result = self.execute_binding_with_scope(root_id, hook, scope);
                 host.release_function(hook);
                 if let Err(error) = result {
                     for pending in hooks {

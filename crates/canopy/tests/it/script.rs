@@ -2399,6 +2399,168 @@ mod tests {
     }
 
     #[test]
+    fn on_start_runs_in_the_frame_that_its_own_evaluation_prepares() -> Result<()> {
+        for (call, shown) in [
+            ("canopy.prepare()", 7),
+            ("canopy.screen_text()", 7),
+            ("canopy.capture()", 7),
+            ("canopy.shot('start')", 7),
+            ("canopy.assert(canopy.shows('7'))", 7),
+            // The click lands after the frame, and sets the leaf to 21.
+            ("canopy.send_click({ x = 0, y = 0 })", 21),
+        ] {
+            let mut harness = Harness::builder(ApiLeaf::new())
+                .register::<ApiLeaf>()
+                .size(8, 1)
+                .build()?;
+            let outcome = harness.canopy.eval(EvalRequest::new(format!(
+                "canopy.on_start(function()\n\
+                     canopy.log('start')\n\
+                     api_leaf.set(7)\n\
+                 end)\n\
+                 {call}\n\
+                 canopy.log(canopy.screen_text())\n\
+                 canopy.prepare()\n\
+                 return api_leaf.get()"
+            )))?;
+            let logs: Vec<_> = outcome.logs.iter().map(|line| line.trim()).collect();
+            assert_eq!(
+                logs,
+                ["start".to_owned(), shown.to_string()],
+                "{call}: {:?}",
+                outcome.result
+            );
+            assert_eq!(
+                outcome.into_result()?,
+                ArgValue::Int(shown),
+                "{call}: the evaluation completes"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_failing_on_start_in_its_own_evaluation_raises_and_releases_the_rest() -> Result<()> {
+        let hooks = r#"canopy.on_start(function() api_leaf.add(1) end)
+canopy.on_start(function()
+    canopy.on_start(function() api_leaf.add(10) end)
+    error("hook failed")
+end)
+canopy.on_start(function() api_leaf.add(100) end)
+"#;
+        let mut harness = Harness::builder(ApiLeaf::new())
+            .register::<ApiLeaf>()
+            .size(8, 1)
+            .build()?;
+        let error = harness
+            .canopy
+            .eval_script(&format!("{hooks}canopy.prepare()"))
+            .expect_err("the hook fails the call that runs it");
+        assert!(
+            error.to_string().starts_with("canopy:4: hook failed"),
+            "{error}"
+        );
+        let caught = harness.canopy.eval_script(&format!(
+            "{hooks}local ok = pcall(canopy.prepare)\n\
+             canopy.prepare()\n\
+             return `{{ok}} {{api_leaf.get()}}`"
+        ))?;
+        assert_eq!(caught, ArgValue::String("false 2".into()));
+        harness.render()?;
+        assert_eq!(
+            harness.canopy.eval_script("return api_leaf.get()")?,
+            ArgValue::Int(2),
+            "no released hook runs later"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_on_start_function_can_register_another_and_prepare_a_frame() -> Result<()> {
+        let nested = r#"
+            canopy.on_start(function()
+                api_leaf.set(1)
+                canopy.on_start(function() api_leaf.set(api_leaf.get() + 1) end)
+                canopy.prepare()
+                api_leaf.set(api_leaf.get() * 10)
+            end)
+        "#;
+        // The frame at the end of the evaluation runs the first, and then the
+        // frame that the evaluation prepares.
+        for prepare in ["", "canopy.prepare()"] {
+            let mut harness = Harness::builder(ApiLeaf::new())
+                .register::<ApiLeaf>()
+                .size(8, 1)
+                .build()?;
+            harness.canopy.eval_script(&format!("{nested}{prepare}"))?;
+            harness.render()?;
+            assert_eq!(
+                harness.canopy.eval_script("return api_leaf.get()")?,
+                ArgValue::Int(20),
+                "`{prepare}`"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_on_start_function_that_prepares_itself_again_ends_in_an_error() -> Result<()> {
+        let mut harness = Harness::builder(ApiLeaf::new())
+            .register::<ApiLeaf>()
+            .size(8, 1)
+            .build()?;
+        harness
+            .canopy
+            .eval_script(
+                "local function again()\n\
+                     canopy.on_start(again)\n\
+                     canopy.prepare()\n\
+                 end\n\
+                 again()",
+            )
+            .expect_err("the nested frames have a limit");
+        assert_eq!(harness.canopy.eval_script("return 1")?, ArgValue::Int(1));
+        Ok(())
+    }
+
+    /// Build an application whose first startup script registers a function
+    /// that adds 1, and whose second runs `body`.
+    fn startup_after_a_hook(body: &'static str) -> Result<Canopy> {
+        let mut canopy = leaf_builder()
+            .configure(move |setup| {
+                setup.register_startup_script(
+                    "first",
+                    "function setup() canopy.on_start(function() api_leaf.add(1) end) end",
+                )?;
+                setup.register_startup_script("second", body)
+            })
+            .build()?;
+        canopy.set_screen_size(Size::new(8, 1))?;
+        Ok(canopy)
+    }
+
+    #[test]
+    fn a_startup_script_that_prepares_runs_each_on_start_function_once() -> Result<()> {
+        let mut canopy = startup_after_a_hook(
+            r#"
+            function setup()
+                canopy.on_start(function() api_leaf.add(10) end)
+                canopy.prepare()
+                canopy.assert(api_leaf.get() == 11, "the frame ran both functions")
+                canopy.on_start(function() api_leaf.add(100) end)
+            end
+            "#,
+        )?;
+        canopy.turn(TurnInput::Prepare)?;
+        canopy.turn(TurnInput::Prepare)?;
+        assert_eq!(
+            canopy.eval_script("return api_leaf.get()")?,
+            ArgValue::Int(111)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn recursive_command_arg_declarations_terminate() -> Result<()> {
         let canopy = CanopyBuilder::new()
             .configure(ScriptTarget::register)

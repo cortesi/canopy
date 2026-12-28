@@ -473,7 +473,7 @@ impl Canopy {
         let mut diagnostics = Vec::new();
         self.script.clear_waits();
         let prepared = (|| {
-            self.prepare_frame(false)?;
+            self.prepare_frame(false, None)?;
             let deadline = request
                 .timeout
                 .map(|d| {
@@ -692,7 +692,7 @@ impl Canopy {
         let failure = self.service_turn().err();
         let prepared = match failure {
             Some(_) => Ok(()),
-            None => self.prepare_frame(false),
+            None => self.prepare_frame(false, None),
         };
         let settled = self.settle_eval(failure, prepared, &mut outcome);
         dispatch_error.map_or(settled, Err)?;

@@ -26,7 +26,7 @@ use super::{
     PathFilter, RectI32, ReentrantCanopyGuard, Result, ScreenArea, ScreenTarget, ScriptCommandCall,
     ScriptMenu, base_api, commands, defs, dispatch_call, display_type, error, find_text,
     host_return, host_unit, host_value, inputmap, key, luau_global_owner_name, mouse,
-    named_to_arg_value, node_handle_type, node_id_from_value, owned_truthy,
+    named_to_arg_value, node_handle_type, node_id_from_value, owned_truthy, prepare,
     records::{self, script_callback_label},
     ret_arg, screen_capture, screen_text, type_mismatch, userdata_clone, validate_node_handle,
     values_to_args, with_current_canopy,
@@ -1638,7 +1638,7 @@ fn send_mouse_inputs<'s>(
     inputs: &[(mouse::Mouse, ScreenTarget)],
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     host_unit(scope, |canopy, _| {
-        canopy.prepare()?;
+        prepare(scope, canopy)?;
         let events = inputs
             .iter()
             .map(|(input, at)| {
@@ -2329,7 +2329,9 @@ fn host_capture<'s>(
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     host_value(scope, |canopy, _| {
-        Ok(commands::serde_to_arg_value(screen_capture(canopy)?)?)
+        Ok(commands::serde_to_arg_value(screen_capture(
+            scope, canopy,
+        )?)?)
     })
 }
 
@@ -2345,7 +2347,7 @@ fn host_shot<'s>(
     host_unit(scope, |canopy, _| {
         // A refused shot prepares no frame.
         canopy.script.host.ensure_shot_room()?;
-        let capture = screen_capture(canopy)?;
+        let capture = screen_capture(scope, canopy)?;
         let shot = options.unwrap_or_default().shot(id, capture);
         canopy.script.host.push_shot(shot)
     })
@@ -2357,7 +2359,7 @@ fn host_prepare<'s>(
     scope: &Scope<'s>,
     _args: MultiValue<'s>,
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
-    host_unit(scope, |canopy, _| canopy.prepare())
+    host_unit(scope, |canopy, _| prepare(scope, canopy))
 }
 
 /// `canopy.screen_text`: return the published frame's text, whole or
@@ -2368,7 +2370,7 @@ fn host_screen_text<'s>(
 ) -> StdResult<MultiValue<'s>, RuntimeError> {
     let within = HostArgCursor::new(scope, args).optional::<ScreenArea>("within")?;
     host_value(scope, |canopy, _| {
-        screen_text(canopy, within).map(ArgValue::String)
+        screen_text(scope, canopy, within).map(ArgValue::String)
     })
 }
 
@@ -2381,7 +2383,7 @@ fn search_screen<'s>(
     let text = args.required::<String>("text")?;
     let within = args.optional::<ScreenArea>("within")?;
     Ok(with_current_canopy(scope, |canopy, _| {
-        find_text(canopy, &text, within)
+        find_text(scope, canopy, &text, within)
     })?)
 }
 

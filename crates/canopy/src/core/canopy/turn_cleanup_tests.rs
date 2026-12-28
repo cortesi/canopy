@@ -491,7 +491,7 @@ fn regression_a_turn_runs_after_a_caught_panic_in_a_turn() -> Result<()> {
     assert!(caught.is_err());
     canopy.turn(TurnInput::Events(vec![Event::Key('y'.into())]))?;
     assert_eq!(probe.keys.get(), 2);
-    canopy.prepare()?;
+    canopy.prepare(None)?;
     Ok(())
 }
 

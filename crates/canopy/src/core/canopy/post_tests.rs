@@ -386,7 +386,7 @@ impl Site {
     /// Lay the site out on a small screen, so mouse events can land.
     fn lay_out(&mut self) -> Result<()> {
         self.canopy.set_screen_size(Size::new(20, 4))?;
-        self.canopy.prepare()
+        self.canopy.prepare(None)
     }
 
     /// Press the left button on `node`.

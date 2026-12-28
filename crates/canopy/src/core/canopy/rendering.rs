@@ -2,6 +2,8 @@
 
 use std::{any::type_name, ptr, sync::Arc};
 
+use ruau::vm::Scope;
+
 use super::{Canopy, FrameId, motion::PrimaryCursor, scripting::Startup};
 use crate::{
     NodeId,
@@ -445,8 +447,10 @@ impl Canopy {
         Ok(track.map(|t| t.track.owner).or(hit))
     }
 
-    /// Prepare and publish pending state without writing to a backend.
-    pub(super) fn prepare_frame(&mut self, force: bool) -> Result<()> {
+    /// Prepare and publish pending state without writing to a backend. A script
+    /// that prepares the frame passes its live `scope`, in which the `on_start`
+    /// functions of the frame then run.
+    pub(super) fn prepare_frame(&mut self, force: bool, scope: Option<&Scope<'_>>) -> Result<()> {
         if self.driver.startup == Startup::Pending {
             self.run_startup_scripts()?;
         }
@@ -469,7 +473,7 @@ impl Canopy {
         }
         // A layout moves the focus off a node that no longer shows, and the
         // hooks follow the focus in this frame.
-        if self.run_on_start_hooks()? || self.state_hooks_pending() {
+        if self.run_on_start_hooks(scope)? || self.state_hooks_pending() {
             self.sync_tree()?;
             self.core.update_layout(screen_size)?;
         }
@@ -594,7 +598,7 @@ impl Canopy {
 
     /// Prepare and render the widget tree explicitly.
     pub fn render<R: RenderBackend>(&mut self, be: &mut R) -> Result<()> {
-        self.prepare_frame(true)?;
+        self.prepare_frame(true, None)?;
         self.emit_frame(be)
     }
 }

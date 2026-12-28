@@ -12,6 +12,7 @@ use std::{
 };
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use ruau::vm::Scope;
 
 use super::{
     frame_session::{FrameRequest, FrameSession},
@@ -675,14 +676,15 @@ impl Canopy {
     ///
     /// This is the synchronous boundary for native callers that need snapshots
     /// or geometry before the next driver turn. `turn(TurnInput::Prepare)` also
-    /// services queued automation and advances the driver lifecycle.
-    pub(crate) fn prepare(&mut self) -> Result<()> {
+    /// services queued automation and advances the driver lifecycle. A script
+    /// host call passes its live `scope`.
+    pub(crate) fn prepare(&mut self, scope: Option<&Scope<'_>>) -> Result<()> {
         if self.core.callback_depth != 0 {
             return Err(error::Error::InvalidPhase {
                 operation: "prepare",
             });
         }
-        self.prepare_frame(false)
+        self.prepare_frame(false, scope)
     }
 
     /// Run a closure against the root context.

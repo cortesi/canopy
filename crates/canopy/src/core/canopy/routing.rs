@@ -894,9 +894,9 @@ impl Canopy {
         Ok(())
     }
 
-    /// Call a bound Luau closure, re-entering the live scope when one is
-    /// active.
-    fn execute_binding_with_scope(
+    /// Call a bound Luau closure or an `on_start` function, re-entering the
+    /// live scope when one is active.
+    pub(super) fn execute_binding_with_scope(
         &mut self,
         node_id: NodeId,
         binding: LuauFunctionId,

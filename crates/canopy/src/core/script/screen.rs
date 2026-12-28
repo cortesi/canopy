@@ -6,8 +6,8 @@ use std::{iter, result::Result as StdResult};
 use ruau::vm::{FromLua, RuntimeError, Scope, ScopedValue, Table};
 
 use super::{
-    Canopy, NodeId, RectI32, Result, ScreenCapture, error, node_id_from_value, type_mismatch,
-    validate_node_handle,
+    Canopy, NodeId, RectI32, ReentrantCanopyGuard, Result, ScreenCapture, error,
+    node_id_from_value, type_mismatch, validate_node_handle,
 };
 use crate::{
     core::termbuf::TermBuf,
@@ -172,10 +172,21 @@ fn published(canopy: &Canopy) -> Result<&TermBuf> {
         .ok_or_else(|| error::Error::script("screen unavailable before render"))
 }
 
+/// Prepare pending changes in a host call. The `on_start` functions of the
+/// frame run in its live scope, and their own host calls reach `canopy`.
+pub(super) fn prepare(scope: &Scope<'_>, canopy: &mut Canopy) -> Result<()> {
+    let _reentrant = ReentrantCanopyGuard::push(canopy);
+    canopy.prepare(Some(scope))
+}
+
 /// Prepare pending changes, and return the published frame with the part of
 /// `area` that shows in it. Without an area, that is the whole screen.
-fn read_frame(canopy: &mut Canopy, area: Option<ScreenArea>) -> Result<(&TermBuf, Option<Rect>)> {
-    canopy.prepare()?;
+fn read_frame<'c>(
+    scope: &Scope<'_>,
+    canopy: &'c mut Canopy,
+    area: Option<ScreenArea>,
+) -> Result<(&'c TermBuf, Option<Rect>)> {
+    prepare(scope, canopy)?;
     let canopy = &*canopy;
     let buffer = published(canopy)?;
     let shown = match area {
@@ -188,6 +199,7 @@ fn read_frame(canopy: &mut Canopy, area: Option<ScreenArea>) -> Result<(&TermBuf
 /// Prepare pending changes, and return the cells of the first `text` in the
 /// part of `within` that shows, as [`TermBuf::find_text`] does.
 pub(super) fn find_text(
+    scope: &Scope<'_>,
     canopy: &mut Canopy,
     text: &str,
     within: Option<ScreenArea>,
@@ -197,7 +209,7 @@ pub(super) fn find_text(
             "a text to find is one line and not empty, got {text:?}"
         )));
     }
-    let (buffer, within) = read_frame(canopy, within)?;
+    let (buffer, within) = read_frame(scope, canopy, within)?;
     within
         .and_then(|within| buffer.find_text(text, within))
         .map(|cells| {
@@ -213,14 +225,18 @@ pub(super) fn find_text(
 
 /// Prepare pending changes, and return the text of the part of `area` that
 /// shows, one line for each row.
-pub(super) fn screen_text(canopy: &mut Canopy, area: Option<ScreenArea>) -> Result<String> {
-    let (buffer, shown) = read_frame(canopy, area)?;
+pub(super) fn screen_text(
+    scope: &Scope<'_>,
+    canopy: &mut Canopy,
+    area: Option<ScreenArea>,
+) -> Result<String> {
+    let (buffer, shown) = read_frame(scope, canopy, area)?;
     Ok(shown.map_or_else(String::new, |shown| buffer.text_in(shown)))
 }
 
 /// Prepare pending changes, and return the frame as styled text.
-pub(super) fn screen_capture(canopy: &mut Canopy) -> Result<ScreenCapture> {
-    canopy.prepare()?;
+pub(super) fn screen_capture(scope: &Scope<'_>, canopy: &mut Canopy) -> Result<ScreenCapture> {
+    prepare(scope, canopy)?;
     if canopy.core.frame_audit {
         canopy.check_frame_clearance()?;
     }

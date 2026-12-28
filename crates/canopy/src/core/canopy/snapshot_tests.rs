@@ -54,17 +54,17 @@ fn immutable_reads_keep_old_nodes_values_and_frame_ids() -> Result<()> {
         calls: calls.clone(),
         fail,
     })?;
-    app.prepare()?;
+    app.prepare(None)?;
     let old = app.snapshot().unwrap();
     let count = calls.get();
     for _ in 0..3 {
         assert!(Arc::ptr_eq(&old, &app.snapshot().unwrap()));
     }
-    app.prepare()?;
+    app.prepare(None)?;
     assert!(Arc::ptr_eq(&old, &app.snapshot().unwrap()));
     assert_eq!(calls.get(), count);
     app.core.remove_subtree(node)?;
-    app.prepare()?;
+    app.prepare(None)?;
     let new = app.snapshot().unwrap();
     assert!(new.frame_id.0 > old.frame_id.0);
     assert!(!new.nodes.iter().any(|entry| entry.id == node));
@@ -91,18 +91,18 @@ fn failed_capture_preserves_publication_and_pending_changes() -> Result<()> {
         calls: Rc::new(Cell::new(0)),
         fail: fail.clone(),
     })?;
-    app.prepare()?;
+    app.prepare(None)?;
     let old = app.snapshot().unwrap();
     let text = app.published_buf().unwrap().screen_text();
     fail.set(true);
     app.core.invalidate(Invalidation::Semantics);
-    assert!(app.prepare().is_err());
+    assert!(app.prepare(None).is_err());
     assert!(Arc::ptr_eq(&old, &app.snapshot().unwrap()));
     assert_eq!(app.published_buf().unwrap().screen_text(), text);
     assert_eq!(FrameId(app.driver.publication.generation()), old.frame_id);
     assert!(app.core.changes.is_pending());
     fail.set(false);
-    app.prepare()?;
+    app.prepare(None)?;
     assert_eq!(app.snapshot().unwrap().frame_id.0, old.frame_id.0 + 1);
     Ok(())
 }
@@ -113,7 +113,7 @@ fn prepare_rejects_an_active_empty_widget_cell_before_preparation() -> Result<()
     let root = app.core.root;
     let slot = app.core.nodes[root].widget.clone();
     let widget = slot.borrow_mut().take();
-    let result = app.enter_callback().prepare();
+    let result = app.enter_callback().prepare(None);
     *slot.borrow_mut() = widget;
     assert!(matches!(
         result,
@@ -122,7 +122,7 @@ fn prepare_rejects_an_active_empty_widget_cell_before_preparation() -> Result<()
         })
     ));
     assert!(app.snapshot().is_none());
-    app.prepare()?;
+    app.prepare(None)?;
     Ok(())
 }
 
@@ -135,7 +135,7 @@ fn capture_distinguishes_attachment_visibility_and_accumulated_clipping() -> Res
     let detached = app.core.create_detached(Leaf)?;
     app.core.attach(root, parent)?;
     app.core.attach(parent, child)?;
-    app.prepare()?;
+    app.prepare(None)?;
     // Explicit cached geometry isolates the observation contract from layout.
     app.core.nodes[parent].view.outer = RectI32::new(0, 0, 2, 2);
     app.core.nodes[parent].view.content = RectI32::new(0, 0, 2, 2);
@@ -198,7 +198,7 @@ fn one_trace_paints_an_idle_frame_and_reads_never_refresh_it() -> Result<()> {
     };
 
     let mut app = app()?;
-    app.prepare()?;
+    app.prepare(None)?;
     let first = app.snapshot().unwrap();
     assert!(first.buffer.observations().is_none());
     let a = app.trace_frame_cell(Point::ZERO)?;
@@ -207,7 +207,7 @@ fn one_trace_paints_an_idle_frame_and_reads_never_refresh_it() -> Result<()> {
     assert!(matches!(app.frame_cell(a), FrameCellTrace::Stale));
     assert!(matches!(app.frame_cell(b), FrameCellTrace::Pending));
     assert_eq!(first.frame_id, app.snapshot().unwrap().frame_id);
-    app.prepare()?;
+    app.prepare(None)?;
     let FrameCellTrace::Ready(cell) = app.frame_cell(b) else {
         panic!("missing published trace")
     };
@@ -218,11 +218,11 @@ fn one_trace_paints_an_idle_frame_and_reads_never_refresh_it() -> Result<()> {
     assert!(cell.rule.is_none());
     assert_eq!(cell.neighbors.len(), 3);
     assert_eq!(first.buffer, app.snapshot().unwrap().buffer);
-    app.prepare()?;
+    app.prepare(None)?;
     assert_eq!(cell.frame_id, app.snapshot().unwrap().frame_id);
     app.core.invalidate(Invalidation::Paint);
     assert!(matches!(app.frame_cell(b), FrameCellTrace::Stale));
-    app.prepare()?;
+    app.prepare(None)?;
     assert!(matches!(app.frame_cell(b), FrameCellTrace::Stale));
     let request = app.trace_frame_cell(Point::new(7, 3))?;
     app.set_screen_size(Size::new(6, 2))?;
@@ -241,24 +241,24 @@ fn failed_capture_does_not_publish_a_trace_or_wake_a_widget() -> Result<()> {
         calls: Rc::new(Cell::new(0)),
         fail: fail.clone(),
     })?;
-    app.prepare()?;
+    app.prepare(None)?;
     let old = app.snapshot().unwrap();
     fail.set(true);
     let request = app.trace_frame_cell(Point::ZERO)?;
-    assert!(app.prepare().is_err());
+    assert!(app.prepare(None).is_err());
     assert!(matches!(app.frame_cell(request), FrameCellTrace::Pending));
     assert_eq!(app.snapshot().unwrap().frame_id, old.frame_id);
     let receiver = app.with_root_context(|ctx| ctx.watch_frame_cell(Point::new(1, 1)))?;
-    assert!(app.prepare().is_err());
+    assert!(app.prepare(None).is_err());
     assert!(receiver.try_recv().is_err());
     fail.set(false);
-    app.prepare()?;
+    app.prepare(None)?;
     let copy = receiver.try_recv().unwrap();
     assert_eq!(copy.frame_id, app.snapshot().unwrap().frame_id);
     assert_eq!(copy.neighbors.len(), 8);
     assert!(matches!(app.frame_cell(request), FrameCellTrace::Stale));
     app.core.invalidate(Invalidation::Layout);
-    app.prepare()?;
+    app.prepare(None)?;
     assert_ne!(copy.frame_id, app.snapshot().unwrap().frame_id);
     Ok(())
 }
@@ -266,7 +266,7 @@ fn failed_capture_does_not_publish_a_trace_or_wake_a_widget() -> Result<()> {
 #[test]
 fn luau_traces_report_the_published_cell_and_synthetic_session() -> Result<()> {
     let mut app = app()?;
-    app.prepare()?;
+    app.prepare(None)?;
     app.eval_script(
         r#"
         local session = canopy.frame_session()

@@ -230,7 +230,7 @@ fn failed_output_repaints_even_when_the_next_frame_reverts() -> Result<()> {
         let mut backend = FailingBackend::default();
         canopy.render(&mut backend)?;
         paint(&mut canopy, 'b')?;
-        canopy.prepare()?;
+        canopy.prepare(None)?;
 
         backend.fail_at = Some(operation);
         assert!(matches!(
@@ -243,7 +243,7 @@ fn failed_output_repaints_even_when_the_next_frame_reverts() -> Result<()> {
         // The failed output may already have painted 'b'. A diff against the
         // last successful 'a' would leave that cell unchanged on the terminal.
         paint(&mut canopy, 'a')?;
-        canopy.prepare()?;
+        canopy.prepare(None)?;
         canopy.emit_frame(&mut backend)?;
         assert_eq!(backend.capture.text, ["a"], "failed at {operation:?}");
         assert_eq!(
@@ -369,7 +369,7 @@ fn border_snapshot_and_failed_repair_do_not_advance_the_terminal() -> Result<()>
     assert_eq!(backend.borders, [24]);
     canopy
         .with_root_context(|ctx| ctx.update(ctx.node_id(), |line: &mut Underline| line.0 = 48))?;
-    canopy.prepare()?;
+    canopy.prepare(None)?;
     assert_eq!(
         canopy.published_buf().unwrap().borders()[0].junction.width,
         48
