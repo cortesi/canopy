@@ -1437,9 +1437,10 @@ call, so the command runs with the focus back, and can open a modal of its own.
 
 Removing or replacing a subtree retires modals whose owner or modal widget
 no longer belongs to the tree. Hiding a modal, or a node around it, closes it at
-once, because a modal that nobody sees would still take every key. So a switch of
-tabs ends a dialog inside the page that it leaves. A modal in the overlay layer
-still shows when its owner is hidden, and stays open.
+once, and so does an edit that moves it under a hidden node, because a modal that
+nobody sees would still take every key. So a switch of tabs ends a dialog inside
+the page that it leaves. A modal in the overlay layer still shows when its owner
+is hidden, and stays open.
 
 A close takes effect when the dispatch that queued it ends, but the modal reads
 closed at once: `modal_is_open` is false while a close of it, or of an older

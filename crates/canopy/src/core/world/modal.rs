@@ -660,6 +660,9 @@ impl Core {
             .position(|(index, scope)| {
                 !self.modal_identity_live(scope.owner)
                     || !self.modal_identity_live(scope.modal)
+                    // The edit moved the modal under a hidden node, where it
+                    // would still take every key.
+                    || !is_shown(self, scope.modal.node())
                     || !(scope.overlay
                         || self.is_ancestor_or_self(scope.owner.node(), scope.modal.node()))
                     || (index > 0
@@ -1207,6 +1210,19 @@ mod tests {
             let woken = core.wake_registry.drain()?;
             assert!(woken.iter().any(|owner| owner.node() == tree.a));
             assert!(woken.iter().any(|owner| owner.node() == tree.a_b));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_move_under_a_hidden_node_closes_the_modal_inside() -> Result<()> {
+        run_ttree(|canopy, _, tree| {
+            let core = &mut canopy.core;
+            core.set_hidden(tree.b, true)?;
+            let token = core.open_modal(ModalOptions::new(tree.a, tree.a_a, tree.a_a))?;
+            core.set_children(tree.b, vec![tree.b_a, tree.b_b, tree.a])?;
+            assert!(core.modal_retired(token), "nobody sees the modal");
+            assert!(core.modal_admits(tree.root));
             Ok(())
         })
     }
