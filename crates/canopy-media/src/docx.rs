@@ -303,13 +303,16 @@ impl Lists {
         self.count(num_id, level, numbering)
     }
 
-    /// Count a paragraph that the preview does not draw, unless a tracked
-    /// change takes it away.
-    fn count_undrawn(&mut self, ppr: Option<Node<'_, '_>>, numbering: &Numbering) {
+    /// Count the paragraph `p`, which the preview does not draw, unless a
+    /// tracked change takes it away or it only ends a section.
+    fn count_undrawn(&mut self, p: Node<'_, '_>, numbering: &Numbering) {
+        let ppr = child(p, "pPr");
         let removed = ppr
             .and_then(|ppr| child(ppr, "rPr"))
             .is_some_and(|rpr| child(rpr, "del").or(child(rpr, "moveFrom")).is_some());
-        if !removed {
+        let ends_section = ppr.is_some_and(|ppr| child(ppr, "sectPr").is_some())
+            && !p.descendants().any(|n| n.tag_name().name() == "r");
+        if !removed && !ends_section {
             self.count_paragraph(ppr, numbering);
         }
     }
@@ -319,7 +322,7 @@ impl Lists {
         let mut nodes = vec![tbl];
         while let Some(node) = nodes.pop() {
             if node.tag_name().name() == "p" {
-                self.count_undrawn(child(node, "pPr"), numbering);
+                self.count_undrawn(node, numbering);
             } else {
                 nodes.extend(node.children().rev());
             }
@@ -492,7 +495,7 @@ fn render_paragraph(
     let inline = render_inline_children(p, ctx, false);
     let trimmed = inline.text.trim();
     if trimmed.is_empty() {
-        lists.count_undrawn(ppr, ctx.numbering);
+        lists.count_undrawn(p, ctx.numbering);
         return None;
     }
     // A heading, a quote, or a paragraph that only its style puts in a list
@@ -1843,6 +1846,20 @@ mod tests {
                 "{name}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_section_break_in_a_list_does_not_count() -> anyhow::Result<()> {
+        let ends = |runs: &str| {
+            format!(
+                r#"<w:p><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr><w:sectPr/></w:pPr>{runs}</w:p>"#
+            )
+        };
+        assert_eq!(preview(&(ends("") + &item(2, 0, "x")))?, "1. x");
+        // An item with a picture counts, although the preview shows no text.
+        let picture = "<w:r><w:drawing/></w:r>";
+        assert_eq!(preview(&(ends(picture) + &item(2, 0, "x")))?, "2. x");
         Ok(())
     }
 
