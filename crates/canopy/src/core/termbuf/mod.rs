@@ -301,7 +301,7 @@ impl TermBuf {
         for index in start..end {
             if self.cells[index].ch == PLACEHOLDER_CHAR {
                 self.blank_backdrop(index..index + 1);
-                self.scene.invalidate(index..index + 1);
+                self.invalidate(index..index + 1);
             }
         }
     }
@@ -473,7 +473,7 @@ impl TermBuf {
             // The new writer owns only the column it actually paints.
             // Erasing the rest of the glyph must not hide a pending rule.
             self.cover(index..index + 1);
-            self.scene.invalidate(range.clone());
+            self.invalidate(range.clone());
             if self.scene.intersects(range.clone()) {
                 self.blank_backdrop(range);
                 self.clear_motion(index);

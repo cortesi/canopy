@@ -63,10 +63,15 @@ pub struct FrameObservations {
 }
 
 impl FrameObservations {
-    /// A later opaque write takes the cell, including a blank.
-    fn cover(&mut self, index: usize) {
+    /// Drop the role of the glyph in a cell.
+    fn forget(&mut self, index: usize) {
         self.glyphs.remove(&index);
         self.captions.remove(&index);
+    }
+
+    /// A later opaque write takes the cell, including a blank.
+    fn cover(&mut self, index: usize) {
+        self.forget(index);
         if let Some(sample) = &mut self.sample
             && sample.index == index
         {
@@ -120,6 +125,17 @@ impl TermBuf {
             }
         }
         self.scene.cover(range);
+    }
+
+    /// Forget the roles of an erased glyph. Its writer owns only the columns
+    /// that it paints, so a sample outside them keeps its owners.
+    pub(super) fn invalidate(&mut self, range: Range<usize>) {
+        if let Some(obs) = self.observations.as_mut() {
+            for index in range.clone() {
+                obs.forget(index);
+            }
+        }
+        self.scene.invalidate(range);
     }
 
     /// Identify a single cell without guessing from a box-drawing codepoint.

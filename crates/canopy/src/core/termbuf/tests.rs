@@ -11,6 +11,7 @@ use crate::{
     buf,
     core::{cursor::CursorShape, testing::model::trace_result, text::grapheme_width},
     geom::Line,
+    runtime::FrameContent,
     style::{AttrSet, Color, PartialStyle},
     testing::buf::BufTest,
 };
@@ -1225,6 +1226,29 @@ fn find_text_reads_an_empty_cell_as_a_space() {
         buf.find_text(" a ", buf.rect()),
         Some(Rect::new(0, 0, 3, 1))
     );
+}
+
+#[test]
+fn a_caption_loses_both_columns_of_a_wide_character_cut_by_a_write() -> Result<()> {
+    let style = def_style();
+    let mut buf = TermBuf::new(Size::new(4, 1), ' ', style)?;
+    buf.observe_frames(None, true);
+    buf.text(&style, Line::new(0, 0, 4), "a界")?;
+    buf.observe_caption(Rect::new(0, 0, 3, 1), None, "separate", "separate");
+    buf.put(Point { x: 2, y: 0 }, 'x', style)?;
+    let content: Vec<_> = (0..4)
+        .filter_map(|x| buf.frame_content(Point { x, y: 0 }))
+        .collect();
+    assert_eq!(
+        content,
+        [
+            FrameContent::Caption,
+            FrameContent::Blank,
+            FrameContent::Text,
+            FrameContent::Blank,
+        ]
+    );
+    Ok(())
 }
 
 /// A receiving grid that applies a blank pen to printed graphemes. Shift
