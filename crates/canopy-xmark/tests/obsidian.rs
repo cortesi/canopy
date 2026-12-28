@@ -397,3 +397,24 @@ fn a_table_past_the_limit_of_filled_cells_ends_before_what_follows() {
     assert_eq!(paragraph, Event::Start(Tag::Paragraph));
     assert_eq!(rest.start, table.end);
 }
+
+#[test]
+fn a_container_opens_through_the_end_of_its_line() {
+    let read = |text: &str| -> Vec<_> {
+        Parser::new_ext(text, Options::ENABLE_CONTAINER_EXTENSIONS)
+            .into_offset_iter()
+            .map(|(event, range)| {
+                assert!(text.get(range.clone()).is_some(), "{text:?} {range:?}");
+                event.into_static()
+            })
+            .collect()
+    };
+    let expected = read("> ::: spoiler Title\n> text\n");
+    for text in [
+        "> ::: spoiler Title  \n> text\n",
+        "> ::: spoiler Title\r\n> text\r\n",
+    ] {
+        assert_eq!(read(text), expected, "{text:?}");
+    }
+    read("::: note");
+}
