@@ -1242,10 +1242,22 @@ mod tests {
 
     #[test]
     fn highlights_follow_their_letters_into_a_trimmed_path() -> anyhow::Result<()> {
+        check_trimmed_highlights("zq.txt")
+    }
+
+    #[test]
+    fn highlights_follow_their_letters_in_a_name_that_ends_in_a_zero_width_space()
+    -> anyhow::Result<()> {
+        check_trimmed_highlights("zq.txt\u{200b}")
+    }
+
+    /// Find `zq` in a deep directory that holds only `name`, and check that
+    /// the trimmed row marks those two letters and no others.
+    fn check_trimmed_highlights(name: &str) -> anyhow::Result<()> {
         let root = tempdir()?;
         let deep = root.path().join("a".repeat(40));
         fs::create_dir_all(&deep)?;
-        fs::write(deep.join("zq.txt"), "")?;
+        fs::write(deep.join(name), "")?;
         let mut harness = harness(root.path(), 60)?;
         harness.script(
             r#"
@@ -1273,6 +1285,7 @@ mod tests {
             .collect();
         let row: String = cells.iter().map(|cell| cell.ch).collect();
         assert!(row.starts_with(" … "), "the path is trimmed: {row:?}");
+        assert!(row.contains("/zq.txt"), "the name is shown: {row:?}");
         for cell in &cells {
             let marked = cell.style.attrs.bold && cell.style.attrs.underline;
             assert_eq!(marked, matches!(cell.ch, 'z' | 'q'), "{row:?}: {cell:?}");
