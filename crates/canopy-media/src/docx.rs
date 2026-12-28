@@ -5,7 +5,13 @@
 //! converts headings, formatted runs, lists, blockquotes, hyperlinks, and Word
 //! tables into clean Markdown for `canopy-markdown`.
 
-use std::{collections::HashMap, fmt::Write as _, mem, path::Path};
+use std::{
+    array,
+    collections::{HashMap, HashSet},
+    fmt::Write as _,
+    mem,
+    path::Path,
+};
 
 use roxmltree::{Children, Document, Node};
 
@@ -163,21 +169,33 @@ struct RenderCtx<'a> {
     cancel: &'a CancelToken,
 }
 
-/// How a list marks its items at one level.
+/// How a list marks and counts its items at one level.
 #[derive(Clone, Copy)]
 struct Level {
     /// Whether the items have numbers, instead of bullets.
     ordered: bool,
-    /// Whether the numbers start again after an item of a higher level.
-    restarts: bool,
+    /// The definition of the list. Lists of one definition count together.
+    definition: usize,
+    /// The first number, and the one after a restart.
+    start: usize,
+    /// Whether `start` is the list's own, and not that of its definition. The
+    /// first item of such a list does not count on from the lists before it.
+    own_start: bool,
+    /// The numbers start again after an item whose level is less than this. The
+    /// numbers of a level with a 0 here never do.
+    restart: usize,
 }
 
 /// The list items that the next one follows, which give its number and its
 /// indent.
 #[derive(Default)]
 struct Lists {
-    /// The number of the last item of each ordered list at each level.
-    counters: HashMap<(String, usize), usize>,
+    /// The number of the last item of each definition at each level, or none
+    /// where the next item is the first. Only an item changes a number: as in
+    /// Word, a list goes on counting after a paragraph, a heading or a table.
+    counters: HashMap<usize, [Option<usize>; LIST_LEVEL_LIMIT + 1]>,
+    /// The lists that took the start of their own, each at a level.
+    started: HashSet<(String, usize)>,
     /// The items that the next one may nest in, the outer one first.
     open: Vec<OpenItem>,
 }
@@ -191,51 +209,87 @@ struct OpenItem {
 }
 
 impl Lists {
-    /// Return the indent and the marker of the next item of the list `num_id`
-    /// at `level`.
-    fn next_item(
+    /// Count an item of the list `num_id` at `level`, and return its number,
+    /// or none for a bullet.
+    fn count(
         &mut self,
         num_id: String,
         level: usize,
         numbering: &HashMap<(String, usize), Level>,
-    ) -> String {
-        // An item starts the numbers of the levels below it again, except where
-        // the list says that a level never does.
-        self.counters.retain(|key, _| {
-            key.0 != num_id || key.1 <= level || numbering.get(key).is_some_and(|l| !l.restarts)
-        });
-        let key = (num_id, level);
-        let ordered = numbering.get(&key).is_some_and(|l| l.ordered);
+    ) -> Option<usize> {
+        let mut key = (num_id, level);
+        let format = *numbering.get(&key)?;
+        let counters = self.counters.entry(format.definition).or_default();
+        let last = counters[level].filter(|_| !format.own_start || self.started.contains(&key));
+        let number = last.map_or(format.start, |last| last + 1);
+        counters[level] = Some(number);
+        if format.own_start {
+            self.started.insert(key.clone());
+        }
+        for (deeper, counter) in counters.iter_mut().enumerate().skip(level + 1) {
+            key.1 = deeper;
+            let format = numbering.get(&key);
+            if format.is_some_and(|format| level < format.restart) {
+                *counter = None;
+            }
+        }
+        format.ordered.then_some(number)
+    }
+
+    /// Count the item, if it is one, that the paragraph with the properties
+    /// `ppr` is, where the preview draws no item for it.
+    fn count_undrawn(&mut self, ppr: Node<'_, '_>, numbering: &HashMap<(String, usize), Level>) {
+        // A tracked change can take the paragraph away, with its number.
+        let removed = child(ppr, "rPr")
+            .is_some_and(|rpr| child(rpr, "del").or(child(rpr, "moveFrom")).is_some());
+        if !removed && let Some((num_id, level)) = list_of(ppr) {
+            self.count(num_id, level, numbering);
+        }
+    }
+
+    /// Count the items in the cells of the table `tbl`, which show no number.
+    fn count_cells(&mut self, tbl: Node<'_, '_>, numbering: &HashMap<(String, usize), Level>) {
+        let mut nodes = vec![tbl];
+        while let Some(node) = nodes.pop() {
+            if node.tag_name().name() != "p" {
+                nodes.extend(node.children().rev());
+            } else if let Some(ppr) = child(node, "pPr") {
+                self.count_undrawn(ppr, numbering);
+            }
+        }
+    }
+
+    /// Return the indent and the marker of the next item, at `level` and with
+    /// `number` if it has one.
+    fn next_item(&mut self, level: usize, number: Option<usize>) -> String {
         let mut sibling = None;
         while self.open.last().is_some_and(|open| open.level >= level) {
             sibling = self.open.pop();
         }
         let indent = self.column();
-        let (mut gap, mut marker, mut number) = ("", "-".to_owned(), None);
-        if ordered {
-            let count = self.counters.entry(key).or_insert(0);
-            *count += 1;
+        let (mut gap, mut marker, mut shown) = ("", "-".to_owned(), None);
+        if let Some(number) = number {
             // A reader counts from the first item of a Markdown list on, so an
             // item with another number than that starts a list of its own, by
             // the other character after its number.
             let before = sibling.as_ref().and_then(|item| item.number);
             let (follows, delimiter) = match before {
-                Some((last, delimiter)) if last + 1 == *count => (true, delimiter),
+                Some((last, delimiter)) if last + 1 == number => (true, delimiter),
                 Some((_, '.')) => (false, ')'),
                 _ => (false, '.'),
             };
             // Right below a line of text, Markdown starts a list only at 1.
-            if !follows && *count > 1 && (sibling.is_some() || !self.open.is_empty()) {
+            if !follows && number != 1 && (sibling.is_some() || !self.open.is_empty()) {
                 gap = "\n";
             }
-            marker = format!("{count}{delimiter}");
-            number = Some((*count, delimiter));
+            marker = format!("{number}{delimiter}");
+            shown = Some((number, delimiter));
         }
         let column = indent + marker.len() + 1;
         self.open.push(OpenItem {
             level,
             column,
-            number,
+            number: shown,
         });
         format!("{gap}{}{marker} ", " ".repeat(indent))
     }
@@ -250,6 +304,10 @@ impl Lists {
     fn indent(&self, text: &str) -> String {
         let mut out = String::new();
         for (index, line) in text.lines().enumerate() {
+            // Many short lines would otherwise multiply the indent.
+            if out.len() > WALK_OUTPUT_LIMIT {
+                break;
+            }
             if index > 0 {
                 out.push('\n');
                 if !line.trim().is_empty() {
@@ -261,9 +319,8 @@ impl Lists {
         out
     }
 
-    /// End every list, so that the next item starts one.
+    /// End every Markdown list, so that the next item starts one.
     fn end(&mut self) {
-        self.counters.clear();
         self.open.clear();
     }
 }
@@ -317,6 +374,7 @@ fn render_block_children(
                     *in_list = false;
                 }
                 lists.end();
+                lists.count_cells(child, ctx.numbering);
                 let table = render_table(child, ctx);
                 if !table.is_empty() {
                     if !out.is_empty() && !out.ends_with("\n\n") {
@@ -364,35 +422,22 @@ fn render_paragraph(
         .and_then(|s| attr(s, "val"))
         .map(str::to_ascii_lowercase);
 
-    let list_info = ppr
-        .and_then(|pr| {
-            pr.children()
-                .find(|n| n.is_element() && n.tag_name().name() == "numPr")
-        })
-        .map(|num_pr| {
-            let ilvl = num_pr
-                .children()
-                .find(|n| n.is_element() && n.tag_name().name() == "ilvl")
-                .and_then(|n| attr(n, "val"))
-                .and_then(|v| v.parse::<usize>().ok())
-                .unwrap_or(0)
-                .min(LIST_LEVEL_LIMIT);
-            let num_id = num_pr
-                .children()
-                .find(|n| n.is_element() && n.tag_name().name() == "numId")
-                .and_then(|n| attr(n, "val"))
-                .unwrap_or_default()
-                .to_owned();
-            (num_id, ilvl)
-        });
+    let list_info = ppr.and_then(list_of);
     // The number 0 takes a paragraph out of the list that its style names.
     let unlisted = list_info.as_ref().is_some_and(|(num_id, _)| num_id == "0");
 
     let inline = render_inline_children(p, ctx, false);
     let trimmed = inline.text.trim();
     if trimmed.is_empty() {
+        if let Some(ppr) = ppr {
+            lists.count_undrawn(ppr, ctx.numbering);
+        }
         return None;
     }
+    // A heading or a quote can be an item too, and counts as one.
+    let item = list_info
+        .filter(|_| !unlisted)
+        .map(|(num_id, level)| (level, lists.count(num_id, level, ctx.numbering)));
 
     // Check heading / quote styles first.
     if let Some(style_name) = style.as_deref() {
@@ -421,16 +466,16 @@ fn render_paragraph(
         }
     }
 
-    if let Some((num_id, ilvl)) = list_info.filter(|_| !unlisted) {
+    if let Some((level, number)) = item {
         return Some(RenderedParagraph {
-            text: lists.next_item(num_id, ilvl, ctx.numbering) + &lists.indent(trimmed),
+            text: lists.next_item(level, number) + &lists.indent(trimmed),
             is_list: true,
         });
     }
 
     if !unlisted && style.as_deref().is_some_and(|s| s.contains("listbullet")) {
         return Some(RenderedParagraph {
-            text: lists.next_item(String::new(), 0, ctx.numbering) + &lists.indent(trimmed),
+            text: lists.next_item(0, None) + &lists.indent(trimmed),
             is_list: true,
         });
     }
@@ -449,6 +494,19 @@ fn render_paragraph(
         text: trimmed.to_owned(),
         is_list: false,
     })
+}
+
+/// Return the list that a paragraph with the properties `ppr` names, `"0"` for
+/// none, and its level in it.
+fn list_of(ppr: Node<'_, '_>) -> Option<(String, usize)> {
+    let num_pr = child(ppr, "numPr")?;
+    let level = child(num_pr, "ilvl")
+        .and_then(|n| attr(n, "val"))
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(LIST_LEVEL_LIMIT);
+    let num_id = child(num_pr, "numId").and_then(|n| attr(n, "val"));
+    Some((num_id.unwrap_or_default().to_owned(), level))
 }
 
 fn heading_level(style_lower: &str) -> Option<usize> {
@@ -767,6 +825,12 @@ fn draws_whole(p: Node<'_, '_>, text: &str, ctx: &RenderCtx<'_>) -> bool {
     !drawn.trim().contains('\n') && words.eq(text.split_whitespace())
 }
 
+/// Return the first child element of `node` with the name `name`.
+fn child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
+    node.children()
+        .find(|n| n.is_element() && n.tag_name().name() == name)
+}
+
 fn attr<'a>(node: Node<'a, '_>, local_name: &str) -> Option<&'a str> {
     node.attributes()
         .find(|a| a.name() == local_name)
@@ -823,15 +887,28 @@ fn parse_numbering(xml: &str) -> HashMap<(String, usize), Level> {
     let Ok(doc) = Document::parse(xml) else {
         return result;
     };
-    let mut abstract_formats: HashMap<String, HashMap<usize, Level>> = HashMap::new();
-    for abs in doc
+    let number = |node: Node<'_, '_>, name: &str| {
+        child(node, name)
+            .and_then(|n| attr(n, "val"))
+            .and_then(|v| v.parse::<u16>().ok())
+            .map(usize::from)
+    };
+    let mut definitions: HashMap<String, [Level; LIST_LEVEL_LIMIT + 1]> = HashMap::new();
+    for (definition, abs) in doc
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "abstractNum")
+        .enumerate()
     {
         let Some(abs_id) = attr(abs, "abstractNumId") else {
             continue;
         };
-        let mut levels = HashMap::new();
+        let mut levels = array::from_fn(|ilvl| Level {
+            ordered: false,
+            definition,
+            start: 1,
+            own_start: false,
+            restart: ilvl,
+        });
         for lvl in abs
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == "lvl")
@@ -844,21 +921,14 @@ fn parse_numbering(xml: &str) -> HashMap<(String, usize), Level> {
             else {
                 continue;
             };
-            let ordered = lvl
-                .children()
-                .find(|n| n.is_element() && n.tag_name().name() == "numFmt")
+            let level = &mut levels[ilvl];
+            level.ordered = child(lvl, "numFmt")
                 .and_then(|n| attr(n, "val"))
                 .is_some_and(|fmt| !fmt.eq_ignore_ascii_case("bullet") && fmt != "none");
-            // A restart after one certain level, a value above 0, counts as the
-            // usual restart after any.
-            let restarts = lvl
-                .children()
-                .find(|n| n.is_element() && n.tag_name().name() == "lvlRestart")
-                .and_then(|n| attr(n, "val"))
-                != Some("0");
-            levels.insert(ilvl, Level { ordered, restarts });
+            level.start = number(lvl, "start").unwrap_or(1);
+            level.restart = number(lvl, "lvlRestart").map_or(ilvl, |restart| restart.min(ilvl));
         }
-        abstract_formats.insert(abs_id.to_owned(), levels);
+        definitions.insert(abs_id.to_owned(), levels);
     }
 
     for num in doc
@@ -875,10 +945,23 @@ fn parse_numbering(xml: &str) -> HashMap<(String, usize), Level> {
         else {
             continue;
         };
-        if let Some(levels) = abstract_formats.get(abs_id) {
-            for (&ilvl, &level) in levels {
-                result.insert((num_id.to_owned(), ilvl), level);
+        let Some(mut levels) = definitions.get(abs_id).copied() else {
+            continue;
+        };
+        for own in num
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name() == "lvlOverride")
+        {
+            let ilvl = attr(own, "ilvl").and_then(|v| v.parse::<usize>().ok());
+            if let Some(level) = ilvl.and_then(|ilvl| levels.get_mut(ilvl))
+                && let Some(start) = number(own, "startOverride")
+            {
+                level.start = start;
+                level.own_start = true;
             }
+        }
+        for (ilvl, level) in levels.into_iter().enumerate() {
+            result.insert((num_id.to_owned(), ilvl), level);
         }
     }
     result
@@ -939,10 +1022,25 @@ pub fn synthetic_test_docx(title: &str, author: &str, body_xml: &str) -> Vec<u8>
     <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl>
     <w:lvl w:ilvl="1"><w:numFmt w:val="decimal"/><w:lvlRestart w:val="0"/></w:lvl>
   </w:abstractNum>
+  <w:abstractNum w:abstractNumId="4">
+    <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl>
+    <w:lvl w:ilvl="1"><w:numFmt w:val="decimal"/></w:lvl>
+  </w:abstractNum>
+  <w:abstractNum w:abstractNumId="5">
+    <w:lvl w:ilvl="0"><w:start w:val="5"/><w:numFmt w:val="decimal"/></w:lvl>
+    <w:lvl w:ilvl="1"><w:start w:val="0"/><w:numFmt w:val="decimal"/></w:lvl>
+    <w:lvl w:ilvl="2"><w:numFmt w:val="decimal"/><w:lvlRestart w:val="1"/></w:lvl>
+  </w:abstractNum>
   <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
   <w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num>
   <w:num w:numId="3"><w:abstractNumId w:val="3"/></w:num>
-  <w:num w:numId="4"><w:abstractNumId w:val="2"/></w:num>
+  <w:num w:numId="4"><w:abstractNumId w:val="4"/></w:num>
+  <w:num w:numId="5"><w:abstractNumId w:val="2"/></w:num>
+  <w:num w:numId="6"><w:abstractNumId w:val="2"/>
+    <w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride>
+    <w:lvlOverride w:ilvl="1"><w:startOverride w:val="4"/></w:lvlOverride>
+  </w:num>
+  <w:num w:numId="7"><w:abstractNumId w:val="5"/></w:num>
 </w:numbering>"#;
         let _ = zip.start_file("word/numbering.xml", opts);
         let _ = zip.write_all(numbering.as_bytes());
@@ -1240,23 +1338,189 @@ mod tests {
         Ok(())
     }
 
+    /// Return a paragraph of `style` that is no list item.
+    fn styled(style: &str, text: &str) -> String {
+        format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        )
+    }
+
+    /// Return a table of one cell that holds `content`.
+    fn table_of(content: &str) -> String {
+        format!("<w:tbl><w:tr><w:tc>{content}</w:tc></w:tr></w:tbl>")
+    }
+
+    #[test]
+    fn a_list_goes_on_counting_after_anything_that_is_no_item() -> anyhow::Result<()> {
+        for (between, shown) in [
+            (styled("Normal", "p"), "p"),
+            (styled("Heading1", "p"), "# p"),
+            (styled("Subtitle", "p"), "*p*"),
+            (styled("Quote", "p"), "> p"),
+            (table_of(&styled("Normal", "p")), "| p |\n| --- |"),
+        ] {
+            let body = [
+                item(2, 0, "a"),
+                item(2, 0, "b"),
+                item(2, 1, "x"),
+                between,
+                item(2, 1, "y"),
+                item(2, 0, "c"),
+                item(2, 1, "z"),
+            ];
+            assert_eq!(
+                preview(&body.concat())?,
+                format!("1. a\n2. b\n   1. x\n\n{shown}\n\n2. y\n3. c\n   1. z")
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn lists_of_one_definition_count_together() -> anyhow::Result<()> {
+        let body = [
+            item(2, 0, "a"),
+            item(5, 0, "b"),
+            item(5, 1, "x"),
+            styled("Normal", "p"),
+            item(2, 1, "y"),
+            item(2, 0, "c"),
+            item(5, 1, "z"),
+        ];
+        assert_eq!(
+            preview(&body.concat())?,
+            "1. a\n2. b\n   1. x\n\np\n\n2. y\n3. c\n   1. z"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_list_with_a_start_of_its_own_restarts_once() -> anyhow::Result<()> {
+        let body = [
+            item(2, 0, "a"),
+            item(2, 0, "b"),
+            styled("Normal", "p"),
+            item(6, 0, "c"),
+            item(6, 1, "x"),
+            styled("Normal", "q"),
+            item(6, 0, "d"),
+            item(6, 1, "y"),
+            styled("Normal", "r"),
+            item(2, 0, "e"),
+            item(6, 0, "f"),
+        ];
+        assert_eq!(
+            preview(&body.concat())?,
+            "1. a\n2. b\n\np\n\n1. c\n\n   4. x\n\nq\n\n2. d\n\n   4. y\n\nr\n\n3. e\n4. f"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_level_starts_and_restarts_where_its_definition_says() -> anyhow::Result<()> {
+        let body = [
+            item(7, 0, "a"),
+            item(7, 1, "b"),
+            item(7, 2, "c"),
+            item(7, 1, "d"),
+            item(7, 2, "e"),
+            item(7, 0, "f"),
+            item(7, 1, "g"),
+            item(7, 2, "h"),
+        ];
+        assert_eq!(
+            preview(&body.concat())?,
+            "5. a\n\n   0. b\n      1. c\n   1. d\n\n      2. e\n6. f\n\n   0. g\n      1. h"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_item_that_the_preview_does_not_draw_as_one_counts() -> anyhow::Result<()> {
+        // A heading of the list starts the level below it again, too.
+        let heading = |text: &str| {
+            item(2, 0, text).replace("<w:pPr>", r#"<w:pPr><w:pStyle w:val="Heading1"/>"#)
+        };
+        let body = [heading("a"), item(2, 1, "x"), heading("b"), item(2, 1, "y")];
+        assert_eq!(preview(&body.concat())?, "# a\n\n1. x\n\n# b\n\n1. y");
+        let body = [
+            item(2, 0, "a"),
+            item(2, 0, ""),
+            styled("Normal", "p"),
+            table_of(&item(2, 0, "cell")),
+            item(2, 0, "b"),
+        ];
+        assert_eq!(
+            preview(&body.concat())?,
+            "1. a\n\np\n\n| cell |\n| --- |\n\n4. b"
+        );
+        // The old list in a tracked change does not count, and neither does an
+        // item in a text box.
+        let old = "<w:pPrChange>".to_owned() + &item(2, 0, "") + "</w:pPrChange>";
+        let old = old
+            .replace("<w:p>", "")
+            .replace("<w:r><w:t></w:t></w:r></w:p>", "");
+        let cell = item(2, 0, "cell").replace("</w:pPr>", &format!("{old}</w:pPr>"));
+        let boxed = format!(
+            "<w:p><w:r><w:pict><w:txbxContent>{}</w:txbxContent></w:pict></w:r></w:p>",
+            item(2, 0, "boxed")
+        );
+        let body = [item(2, 0, "a"), table_of(&(cell + &boxed)), item(2, 0, "b")];
+        assert_eq!(
+            preview(&body.concat())?,
+            "1. a\n\n| cell |\n| --- |\n\n3. b"
+        );
+        // An item that a tracked change takes away is no item any more.
+        let gone = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr>
+            <w:rPr><w:del/></w:rPr></w:pPr><w:del><w:r><w:delText>x</w:delText></w:r></w:del></w:p>"#;
+        let body = [item(2, 0, "a"), gone.to_owned(), item(2, 0, "b")];
+        assert_eq!(preview(&body.concat())?, "1. a\n2. b");
+        Ok(())
+    }
+
+    #[test]
+    fn deep_items_count() -> anyhow::Result<()> {
+        let deep = |open: &str, close: &str| {
+            let body = [
+                item(2, 0, "a"),
+                open.repeat(DEEP),
+                item(2, 0, "x"),
+                close.repeat(DEEP),
+                item(2, 0, "b"),
+            ];
+            preview(&body.concat())
+        };
+        assert_eq!(
+            deep("<w:sdt><w:sdtContent>", "</w:sdtContent></w:sdt>")?,
+            "1. a\n2. x\n3. b"
+        );
+        // The preview does not draw a table in a cell.
+        assert_eq!(
+            deep("<w:tbl><w:tr><w:tc>", "</w:tc></w:tr></w:tbl>")?,
+            "1. a\n\n|  |\n| --- |\n\n3. b"
+        );
+        Ok(())
+    }
+
     #[test]
     fn no_item_joins_the_numbers_of_another_list() -> anyhow::Result<()> {
         // In one Markdown list with the item before it, each last item here
         // would show as 2.
-        let heading =
-            r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>h</w:t></w:r></w:p>"#;
-        let first = [item(4, 0, "a"), item(4, 1, "x"), heading.to_owned()].concat();
-        let body = [first.clone(), item(2, 0, "b"), item(4, 1, "y")];
-        assert_eq!(
-            preview(&body.concat())?,
-            "1. a\n   1. x\n\n# h\n\n1. b\n   1. y"
-        );
-        let body = [first, item(2, 1, "b"), item(4, 1, "y")];
-        assert_eq!(
-            preview(&body.concat())?,
-            "1. a\n   1. x\n\n# h\n\n1. b\n1) y"
-        );
+        let body = [
+            item(4, 0, "a"),
+            item(4, 0, "b"),
+            styled("Normal", "p"),
+            item(2, 0, "c"),
+            item(4, 0, "d"),
+        ];
+        assert_eq!(preview(&body.concat())?, "1. a\n2. b\n\np\n\n1. c\n\n3) d");
+        let body = [
+            item(4, 1, "a"),
+            styled("Normal", "p"),
+            item(2, 0, "b"),
+            item(4, 0, "c"),
+        ];
+        assert_eq!(preview(&body.concat())?, "1. a\n\np\n\n1. b\n1) c");
         Ok(())
     }
 
