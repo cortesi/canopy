@@ -83,10 +83,14 @@ impl FileSelect {
             }
             return Ok(());
         }
-        let selected = self
-            .selected_entry()
-            .filter(|entry| !active || !entry.leads_to_directory())
-            .map(|entry| entry.path.clone());
+        let selected = if active {
+            self.selected_entry()
+                .filter(|entry| !entry.leads_to_directory())
+                .map(|entry| entry.path.clone())
+        } else {
+            // The listing may still seek its path.
+            self.selected_path()
+        };
         self.cancel_find();
         if active {
             let worker = FlatWorker::new(context.wake_handle(PollLifetime::Node)?)
@@ -1300,6 +1304,34 @@ mod tests {
         assert!(
             harness.with_root_widget(|b: &mut FileSelect| b.view.columns.get(crate::Column::Size)),
             "leaving flat mode keeps implied columns in sync with restored order"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_path_still_sought_survives_a_refresh_and_leaving_flat_style() -> anyhow::Result<()> {
+        let root = tempdir()?;
+        for name in ["a.txt", "b.txt"] {
+            fs::write(root.path().join(name), "")?;
+        }
+        let mut harness = browser(root.path(), 80, 12)?;
+        harness.render()?;
+        // Nothing polls between the calls, so no page has answered the seek.
+        harness.with_root_widget_context(|browser: &mut FileSelect, context| {
+            browser.select_named(context, "b.txt".into())?;
+            browser.set_flat(context, true)?;
+            browser.refresh(context)?;
+            assert!(
+                browser
+                    .seeking()
+                    .is_some_and(|path| path.ends_with("b.txt")),
+                "a refresh keeps the path the listing seeks"
+            );
+            browser.set_flat(context, false)
+        })?;
+        assert_eq!(
+            harness.with_root_widget(|browser: &mut FileSelect| browser.selected_name()),
+            "b.txt"
         );
         Ok(())
     }

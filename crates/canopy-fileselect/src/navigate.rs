@@ -239,9 +239,23 @@ impl FileSelect {
                 .selected
                 .and_then(|index| find.listing.entries.get(index));
         }
+        self.listing_row()
+    }
+
+    /// Return the row the current listing selects, which an open find leaves
+    /// alone.
+    pub(crate) fn listing_row(&self) -> Option<&Entry> {
         self.selected
             .and_then(|index| self.directory.entries.get(index))
             .or_else(|| self.flat.as_ref().and_then(|flat| flat.pager.selected()))
+    }
+
+    /// Return the path a restart of the flat listing seeks: the one it
+    /// seeks already, or the one it selects. An open find leaves both alone.
+    pub(crate) fn flat_selection(&self) -> Option<PathBuf> {
+        self.flat_seeking()
+            .or_else(|| self.listing_row().map(|entry| entry.path.as_path()))
+            .map(Path::to_path_buf)
     }
 
     /// List native `directory` with `selected` selected, or its first entry.
@@ -842,11 +856,7 @@ impl FileSelect {
             if self.check_trail() {
                 self.reload_parent();
             }
-            let selected = self
-                .selected
-                .and_then(|index| self.directory.entries.get(index))
-                .map(|entry| entry.path.clone());
-            self.restart_flat(selected);
+            self.restart_flat(self.flat_selection());
             self.rerun_find(context)?;
             return context.request_poll();
         }

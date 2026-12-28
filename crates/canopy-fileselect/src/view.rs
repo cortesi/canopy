@@ -349,7 +349,7 @@ impl FileSelect {
         let selected = if self.view.change_text.is_some() {
             None
         } else {
-            self.selected_path()
+            self.flat_selection()
         };
         self.restart_flat(selected);
         let seeded = if self.listing_shown() {
@@ -376,14 +376,14 @@ impl FileSelect {
         }
     }
 
-    /// Reload the active directory or flat corpus, keeping the selection, and
-    /// push the columns and panes.
+    /// Reload the active directory or flat corpus, keeping its own selection
+    /// under an open find too, and push the columns and panes.
     pub(crate) fn reload_active(&mut self, context: &mut dyn Context) -> Result<()> {
         if self.flat() {
-            self.restart_flat(self.selected_path());
+            self.restart_flat(self.flat_selection());
             self.publish_flat(context)?;
         } else {
-            let selected = self.selected_entry().map(|entry| entry.name.clone());
+            let selected = self.listing_row().map(|entry| entry.name.clone());
             self.reload(selected.as_deref())?;
         }
         self.apply_columns(context)?;
@@ -409,7 +409,7 @@ impl FileSelect {
     ) -> Result<()> {
         if self.flat() {
             if previous.keys().ne(self.view.changes.keys()) {
-                self.restart_flat(self.selected_path());
+                self.restart_flat(self.flat_selection());
                 self.publish_flat(context)?;
             }
             return Ok(());
@@ -423,10 +423,7 @@ impl FileSelect {
                 || previous.keys().any(|path| flipped(path, &changes))
         };
         if moved_in(&self.current_dir) {
-            let selected = self
-                .selected
-                .and_then(|index| self.directory.entries.get(index))
-                .map(|entry| entry.path.clone());
+            let selected = self.listing_row().map(|entry| entry.path.clone());
             let listing = read_listing(&self.current_dir, self.view.options())
                 .map_err(|error| crate::path::io_error(&self.current_dir, &error))?;
             self.directory.replace(listing);

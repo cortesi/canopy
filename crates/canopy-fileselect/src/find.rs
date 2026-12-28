@@ -2719,6 +2719,26 @@ mod tests {
     }
 
     #[test]
+    fn a_new_order_under_find_keeps_the_selected_entry() -> anyhow::Result<()> {
+        let root = tempdir()?;
+        for name in ["a.txt", "b.txt"] {
+            fs::write(root.path().join(name), "")?;
+        }
+        let mut harness = harness(root.path(), 90)?;
+        harness.with_root_widget_context(|browser: &mut FileSelect, context| {
+            browser.select_named(context, "b.txt".into())?;
+            browser.set_find_glob(context, "a*".into())?;
+            browser.set_order(context, crate::Order::Size)?;
+            browser.close_find(context)
+        })?;
+        assert_eq!(
+            harness.with_root_widget(|browser: &mut FileSelect| browser.selected_name()),
+            "b.txt"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn an_invalid_edit_keeps_the_running_search() -> anyhow::Result<()> {
         let root = tempdir()?;
         for name in ["a.txt", "b.txt"] {
