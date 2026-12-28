@@ -8,7 +8,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fmt::Write as _,
-    mem,
+    iter, mem,
     path::Path,
     str::FromStr,
 };
@@ -18,9 +18,9 @@ use roxmltree::{Children, Document, Node};
 use crate::{
     CancelToken, PreviewError,
     archive::{
-        DOCUMENT_ARCHIVE_LIMIT, NESTED_MARK_LIMIT, TOTAL_READ_LIMIT, TRUNCATION_NOTICE,
-        WALK_OUTPUT_LIMIT, collapse_whitespace, escape_table_cell, format_markdown_table, open_zip,
-        push_bounded, read_entry_text,
+        DOCUMENT_ARCHIVE_LIMIT, MARKDOWN_OUTPUT_LIMIT, NESTED_MARK_LIMIT, TOTAL_READ_LIMIT,
+        TRUNCATION_NOTICE, WALK_OUTPUT_LIMIT, collapse_whitespace, escape_table_cell,
+        format_markdown_table, open_zip, push_bounded, read_entry_text,
     },
 };
 
@@ -113,14 +113,9 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
         numbering: &numbering,
         cancel,
     };
-    let first_texts = [
-        first_paragraph_text(body, &ctx),
-        first_cell_text(body, &ctx),
-    ];
-    let show_meta_title = title.as_deref().is_some_and(|t| {
-        let mut texts = first_texts.iter().flatten();
-        !t.is_empty() && texts.all(|text| !text.eq_ignore_ascii_case(t))
-    });
+    let show_meta_title = title
+        .as_deref()
+        .is_some_and(|t| !t.is_empty() && !shows_title(body, t, &ctx));
     if show_meta_title && let Some(t) = &title {
         truncated |= !push_bounded(&mut out, &format!("# {t}\n\n"));
     }
@@ -922,63 +917,112 @@ fn render_table(tbl: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
     format_markdown_table(&rows)
 }
 
-/// Return the text of the first paragraph of `body` that has any.
-///
-/// Return none if that paragraph is a later one, after empty ones, and the
-/// preview does not draw its words whole and in one line.
-fn first_paragraph_text(body: Node<'_, '_>, ctx: &RenderCtx<'_>) -> Option<String> {
-    body.children()
-        .filter(|n| n.is_element() && n.tag_name().name() == "p")
-        .map(|p| (p, drawn_text(p)))
-        .enumerate()
-        .find(|(_, (_, text))| !text.is_empty())
-        .filter(|(index, (p, text))| {
-            *index == 0 || {
-                let drawn = render_inline_children(*p, ctx, false).text;
-                !drawn.trim().contains('\n') && is_whole(&drawn, text)
-            }
-        })
-        .map(|(_, (_, text))| text)
-}
-
-/// Return the text of the first table cell of `body` that has any, if no
-/// other text comes before it and the preview draws its words whole.
-fn first_cell_text(body: Node<'_, '_>, ctx: &RenderCtx<'_>) -> Option<String> {
-    let has_text = |node: &Node<'_, '_>| !drawn_text(*node).is_empty();
-    let table = body
-        .children()
-        .find(has_text)
-        .filter(|first| first.tag_name().name() == "tbl")?;
-    let mut cells = table.children().flat_map(|row| row.children());
-    let cell = cells.find(has_text)?;
-    let (texts, drawn): (Vec<_>, Vec<_>) = cell
-        .children()
-        .filter(|n| n.tag_name().name() == "p")
-        .map(|p| (drawn_text(p), render_inline_children(p, ctx, true).text))
-        .filter(|(text, _)| !text.is_empty())
-        .unzip();
-    let text = texts.join(" ");
-    is_whole(&drawn.join(" "), &text).then_some(text)
-}
-
-/// Return the text that the preview draws of `node`, a paragraph or a block
-/// that holds some. It draws none of a text box or a field, and none that
-/// moved here.
-fn drawn_text(node: Node<'_, '_>) -> String {
-    let mut text = String::new();
-    let mut nodes: Vec<_> = node.children().rev().collect();
-    while let Some(node) = nodes.pop() {
-        match node.tag_name().name() {
-            "t" => text.push_str(node.text().unwrap_or_default()),
-            // The blocks that hold paragraphs, and then what
-            // `render_inline_children` finds text in.
-            "tr" | "tc" | "p" | "r" | "hyperlink" | "ins" | "smartTag" | "sdt" | "sdtContent" => {
-                nodes.extend(node.children().rev());
-            }
-            _ => {}
+/// Whether `body` shows `title` so that a heading above it would repeat it.
+fn shows_title(body: Node<'_, '_>, title: &str, ctx: &RenderCtx<'_>) -> bool {
+    let is_title = |text: &str| text.eq_ignore_ascii_case(title);
+    // The first text is the title, drawn whole and, in a paragraph, in one
+    // line.
+    let mut blocks = drawn_blocks(body).map(|block| (block, drawn_text(block)));
+    if let Some((block, text)) = blocks.find(|(_, text)| !text.is_empty())
+        && is_title(&text)
+    {
+        let in_cell = block.tag_name().name() == "tc";
+        let drawn = paragraphs(block).map(|p| render_inline_children(p, ctx, in_cell).text);
+        let drawn = drawn.collect::<Vec<_>>().join(" ");
+        let one_line = in_cell || !drawn.trim().contains('\n');
+        if one_line && is_whole(&drawn, &text) {
+            return true;
         }
     }
-    text.trim().to_owned()
+    // The first paragraph is the title, wherever it is, and the preview shows
+    // it there or further down. It can be in a text box, which the preview
+    // skips.
+    let is_t = |n: &Node<'_, '_>| n.is_element() && n.tag_name().name() == "t";
+    let Some(first) = child(body, "p") else {
+        return false;
+    };
+    let text: String = first
+        .descendants()
+        .filter(is_t)
+        .filter_map(|t| t.text())
+        .collect();
+    let words = |text: &str| {
+        text.to_ascii_lowercase()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let title = words(title);
+    let mut bytes = 0;
+    is_title(text.trim())
+        && drawn_blocks(body)
+            .flat_map(paragraphs)
+            .map(drawn_text)
+            // The preview ends here at the latest.
+            .take_while(|text| {
+                bytes += text.len();
+                bytes <= MARKDOWN_OUTPUT_LIMIT
+            })
+            .any(|text| words(&text) == title)
+}
+
+/// Return the paragraphs and the table cells of `body` that the preview draws,
+/// in the order in which it does.
+fn drawn_blocks<'a, 'input>(body: Node<'a, 'input>) -> impl Iterator<Item = Node<'a, 'input>> {
+    let mut open = vec![body.children()];
+    iter::from_fn(move || {
+        while let Some(children) = open.last_mut() {
+            let Some(node) = children.next() else {
+                open.pop();
+                continue;
+            };
+            let parent = node.parent().map_or("", |parent| parent.tag_name().name());
+            match (parent, node.tag_name().name()) {
+                ("tr", "tc") => return Some(node),
+                ("tbl", "tr") => open.push(node.children()),
+                ("tbl" | "tr", _) => {}
+                (_, "p") => return Some(node),
+                (_, "tbl") => open.push(node.children()),
+                (_, "sdt") => open.extend(sdt_content(node).map(|content| content.children())),
+                _ => {}
+            }
+        }
+        None
+    })
+}
+
+/// Return the paragraphs that the preview draws of `block`, a paragraph or a
+/// table cell.
+fn paragraphs<'a, 'input>(block: Node<'a, 'input>) -> impl Iterator<Item = Node<'a, 'input>> {
+    let is_p = |n: &Node<'_, '_>| n.is_element() && n.tag_name().name() == "p";
+    let own = Some(block).filter(is_p);
+    let inner = block.children().filter(move |n| own.is_none() && is_p(n));
+    own.into_iter().chain(inner)
+}
+
+/// Return the text that the preview draws of `block`, a paragraph or a table
+/// cell. It draws none of a text box or a field, and none that moved here.
+fn drawn_text(block: Node<'_, '_>) -> String {
+    let texts = paragraphs(block).map(|p| {
+        let mut text = String::new();
+        let mut nodes: Vec<_> = p.children().rev().collect();
+        while let Some(node) = nodes.pop() {
+            match node.tag_name().name() {
+                "t" => text.push_str(node.text().unwrap_or_default()),
+                // What `render_inline_children` finds text in.
+                "r" | "hyperlink" | "ins" | "smartTag" => nodes.extend(node.children().rev()),
+                "sdt" => nodes.extend(
+                    sdt_content(node)
+                        .into_iter()
+                        .flat_map(|n| n.children().rev()),
+                ),
+                _ => {}
+            }
+        }
+        text.trim().to_owned()
+    });
+    let texts: Vec<_> = texts.filter(|text| !text.is_empty()).collect();
+    texts.join(" ")
 }
 
 /// Whether `drawn` shows the words of `text` with no marks inside them, as
@@ -1303,7 +1347,6 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
-    use crate::archive::MARKDOWN_OUTPUT_LIMIT;
 
     /// More levels than a walk that recurses finds stack for.
     const DEEP: usize = 20_000;
@@ -1524,9 +1567,15 @@ mod tests {
     /// Return the Markdown of a document with the title `Report` whose body
     /// is `body`.
     fn report_of(body: &str) -> anyhow::Result<String> {
+        titled("Report", body)
+    }
+
+    /// Return the Markdown of a document with the title `title` whose body is
+    /// `body`.
+    fn titled(title: &str, body: &str) -> anyhow::Result<String> {
         let dir = tempdir()?;
         let path = dir.path().join("report.docx");
-        fs::write(&path, synthetic_test_docx("Report", "", body))?;
+        fs::write(&path, synthetic_test_docx(title, "", body))?;
         Ok(extract_docx(&path, &CancelToken::new())?.markdown)
     }
 
@@ -1578,6 +1627,63 @@ mod tests {
             report_of(&(table(&["Other"]) + &styled("Normal", "Report")))?,
             "| Other |\n| --- |\n\nReport"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_title_that_is_not_the_first_text_shows_above_it() -> anyhow::Result<()> {
+        let title = styled("Normal", "Report");
+        let sdt = |inner: &str| format!("<w:sdt><w:sdtContent>{inner}</w:sdtContent></w:sdt>");
+        let other = styled("Normal", "Other");
+        // The first paragraph is empty, so another text is the first one.
+        for (first, shown) in [
+            (table_of(&other), "| Other |\n| --- |"),
+            (sdt(&other), "Other"),
+        ] {
+            assert_eq!(
+                report_of(&format!("<w:p/>{first}{title}"))?,
+                format!("# Report\n\n{shown}\n\nReport")
+            );
+        }
+        // The first text can be in a control.
+        assert_eq!(report_of(&(sdt(&title) + &other))?, "Report\n\nOther");
+        // The preview ends before the title.
+        let long = styled("Normal", &"x".repeat(MARKDOWN_OUTPUT_LIMIT));
+        let deep = format!(
+            "<w:p>{}<w:r><w:t>Report</w:t></w:r>{}</w:p>",
+            "<w:ins>".repeat(DEEP),
+            "</w:ins>".repeat(DEEP)
+        );
+        for (empty, title) in [("", &title), ("<w:p/>", &title), ("<w:p/>", &deep)] {
+            let text = report_of(&format!("{empty}{}{title}", table_of(&long)))?;
+            assert!(text.starts_with("# Report\n\n| xx"), "{}", &text[..20]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_title_in_a_skipped_first_paragraph_shows_once() -> anyhow::Result<()> {
+        let title = styled("Normal", "Report");
+        let run = "<w:r><w:t>Report</w:t></w:r>";
+        let other = styled("Normal", "Other");
+        for skipped in [
+            format!(
+                "<w:p><w:r><w:pict><w:txbxContent>{title}</w:txbxContent></w:pict></w:r></w:p>"
+            ),
+            format!("<w:p><w:moveTo>{run}</w:moveTo></w:p>"),
+        ] {
+            let body = format!("{skipped}{other}{title}");
+            assert_eq!(report_of(&body)?, "Other\n\nReport");
+            // Nothing else shows it here.
+            assert_eq!(report_of(&(skipped.clone() + &other))?, "# Report\n\nOther");
+            // With other blanks, and with more text in its cell.
+            let skipped = skipped.replace("Report", "Annual Report");
+            let cell = table_of(&(styled("Normal", "Annual\u{a0} Report") + &other));
+            assert_eq!(
+                titled("Annual Report", &format!("{skipped}{other}{cell}"))?,
+                "Other\n\n| Annual Report Other |\n| --- |"
+            );
+        }
         Ok(())
     }
 
