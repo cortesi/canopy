@@ -20,6 +20,9 @@ use crate::{
 /// File extensions treated as Word documents.
 pub const DOCX_EXTENSIONS: &[&str] = &["docx"];
 
+/// Deepest list level that a preview indents; deeper items show at it.
+const LIST_LEVEL_LIMIT: usize = 6;
+
 /// Extracted DOCX preview as clean Markdown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocxDocument {
@@ -240,7 +243,7 @@ fn render_paragraph(
                 .and_then(|n| attr(n, "val"))
                 .and_then(|v| v.parse::<usize>().ok())
                 .unwrap_or(0)
-                .min(6);
+                .min(LIST_LEVEL_LIMIT);
             let num_id = num_pr
                 .children()
                 .find(|n| n.is_element() && n.tag_name().name() == "numId")
@@ -586,7 +589,12 @@ fn parse_numbering(xml: &str) -> HashMap<(String, usize), bool> {
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == "lvl")
         {
-            let Some(ilvl) = attr(lvl, "ilvl").and_then(|v| v.parse::<usize>().ok()) else {
+            // Every list copies the levels of its definition, so keep only the
+            // ones that an item can name.
+            let Some(ilvl) = attr(lvl, "ilvl")
+                .and_then(|v| v.parse::<usize>().ok())
+                .filter(|&ilvl| ilvl <= LIST_LEVEL_LIMIT)
+            else {
                 continue;
             };
             let ordered = lvl
@@ -734,6 +742,23 @@ mod tests {
             doc.markdown
         );
         Ok(())
+    }
+
+    #[test]
+    fn numbering_keeps_only_the_levels_that_a_list_reads() {
+        let levels = (0..100)
+            .map(|level| format!(r#"<lvl ilvl="{level}"><numFmt val="decimal"/></lvl>"#))
+            .collect::<Vec<_>>()
+            .concat();
+        let lists = (0..100)
+            .map(|list| format!(r#"<num numId="{list}"><abstractNumId val="1"/></num>"#))
+            .collect::<Vec<_>>()
+            .concat();
+        let numbering = parse_numbering(&format!(
+            r#"<numbering><abstractNum abstractNumId="1">{levels}</abstractNum>{lists}</numbering>"#
+        ));
+        assert_eq!(numbering.get(&("99".to_owned(), 6)), Some(&true));
+        assert_eq!(numbering.len(), 700);
     }
 
     #[test]
