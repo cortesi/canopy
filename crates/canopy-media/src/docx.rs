@@ -387,10 +387,13 @@ impl Lists {
         let mut known = true;
         let mut nodes = vec![block];
         while let Some(node) = nodes.pop() {
-            if node.tag_name().name() == "p" {
-                known &= self.count_undrawn(node, numbering);
-            } else {
-                nodes.extend(node.children().rev());
+            match node.tag_name().name() {
+                "p" => known &= self.count_undrawn(node, numbering),
+                // Only one of the versions is in the document.
+                "AlternateContent" => {
+                    nodes.extend(child(node, "Choice").or(child(node, "Fallback")));
+                }
+                _ => nodes.extend(node.children().rev()),
             }
         }
         known
@@ -593,7 +596,7 @@ fn render_block_children(
                 }
             }
             // The preview does not draw this block, but its items count.
-            "customXml" => {
+            "customXml" | "AlternateContent" => {
                 lists.count_inside(child, ctx.numbering);
             }
             _ => {}
@@ -2532,9 +2535,23 @@ mod tests {
 
     #[test]
     fn an_item_in_a_block_that_the_preview_skips_counts() -> anyhow::Result<()> {
-        let skipped = format!("<w:customXml>{}</w:customXml>", item(2, 0, "b"));
-        let body = [item(2, 0, "a"), item(2, 1, "x"), skipped, item(2, 1, "y")];
-        assert_eq!(preview(&body.concat())?, "1. a\n   1. x\n   1) y");
+        let b = item(2, 0, "b");
+        // The two versions are of one paragraph.
+        let choice = format!(
+            r#"<mc:AlternateContent xmlns:mc="mc"><mc:Choice>{b}</mc:Choice><mc:Fallback>{b}</mc:Fallback></mc:AlternateContent>"#
+        );
+        let fallback = choice.replace(&format!("<mc:Choice>{b}</mc:Choice>"), "");
+        for skipped in [
+            format!("<w:customXml>{b}</w:customXml>"),
+            choice.clone(),
+            fallback,
+        ] {
+            let body = [item(2, 0, "a"), item(2, 1, "x"), skipped, item(2, 1, "y")];
+            let body = body.concat() + &styled("Normal", "p") + &item(2, 0, "c");
+            assert_eq!(preview(&body)?, "1. a\n   1. x\n   1) y\n\np\n\n3. c");
+        }
+        let body = item(2, 0, "a") + &table_of(&choice) + &item(2, 0, "c");
+        assert_eq!(preview(&body)?.lines().last(), Some("3. c"));
         Ok(())
     }
 
