@@ -75,11 +75,6 @@ pub fn is_cjk_character(ch: char) -> bool {
     )
 }
 
-#[allow(dead_code)]
-pub fn is_cjk_punctuation_character(ch: char) -> bool {
-    is_cjk_character(ch) && is_punctuation(ch)
-}
-
 #[derive(Clone, Copy)]
 pub struct CjkFriendlySequence {
     pub(crate) is_cjk: bool,
