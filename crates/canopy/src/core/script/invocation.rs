@@ -103,7 +103,7 @@ impl fmt::Debug for ScriptInvocation {
 impl ScriptInvocation {
     /// Preserve the requested budget while individual polls use the remaining
     /// time.
-    pub(crate) fn set_reporting_timeout(&mut self, timeout: Option<Duration>) {
+    pub(crate) fn set_reporting_timeout(&self, timeout: Option<Duration>) {
         self.host.state.borrow_mut().eval_timeout = timeout;
     }
 
