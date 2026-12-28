@@ -745,13 +745,10 @@ impl Editor {
     fn visual_yank(&mut self, mode: VisualMode) {
         let range = self.visual_range(mode);
         let cursor = self.buffer.cursor();
+        self.set_yank(range, mode == VisualMode::Line);
         let target = match mode {
-            VisualMode::Character => {
-                self.set_yank(range, false);
-                range.start
-            }
+            VisualMode::Character => range.start,
             VisualMode::Line => {
-                self.set_yank(self.linewise_range(range), true);
                 // The cursor moves to the start of the first line, unless it
                 // is already before it.
                 let top = TextPosition::new(self.buffer.selection().anchor().line, 0);
@@ -790,19 +787,8 @@ impl Editor {
             }
             VisualMode::Line => {
                 let column = self.preferred_column;
-                let (first, last) = self.visual_lines();
-                self.set_yank(self.linewise_range(range), true);
-                let delete = if last + 1 < self.buffer.line_count() {
-                    TextRange::new(range.start, TextPosition::new(last + 1, 0))
-                } else if first > 0 {
-                    TextRange::new(self.buffer.line_end_position(first - 1, false), range.end)
-                } else {
-                    range
-                };
                 self.transition(Target::Normal);
-                self.buffer.set_cursor(range.start);
-                self.replace_range(delete, "");
-                let line = first.min(self.buffer.line_count().saturating_sub(1));
+                let line = self.delete_lines(range);
                 let cursor = motion::clamp_to_char(&self.buffer, self.column_in(line));
                 self.buffer.set_cursor(cursor);
                 self.preferred_column = column;
@@ -820,11 +806,7 @@ impl Editor {
             return;
         }
         let range = self.visual_range(mode);
-        let yanked = match mode {
-            VisualMode::Character => range,
-            VisualMode::Line => self.linewise_range(range),
-        };
-        self.set_yank(yanked, mode == VisualMode::Line);
+        self.set_yank(range, mode == VisualMode::Line);
         let extent = self.visual_extent(mode);
         // A caret at the start is what undo restores.
         self.buffer.set_cursor(range.start);

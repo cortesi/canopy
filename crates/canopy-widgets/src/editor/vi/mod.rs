@@ -1120,27 +1120,15 @@ impl Editor {
         self.update_preferred_column();
     }
 
-    /// Expand a range to full line boundaries, including trailing newline.
-    pub(super) fn linewise_range(&self, range: TextRange) -> TextRange {
-        let range = range.normalized();
-        let start = TextPosition::new(range.start.line, 0);
-        let end = self.buffer.line_end_position(range.end.line, true);
-        TextRange::new(start, end)
-    }
-
     /// Yank the current line, and delete its text but not the line.
     fn clear_line(&mut self) {
         if self.config.interaction.read_only() {
             return;
         }
         let line = self.buffer.cursor().line;
-        let start = TextPosition::new(line, 0);
-        self.set_yank(
-            TextRange::new(start, self.buffer.line_end_position(line, true)),
-            true,
-        );
-        let end = self.buffer.line_end_position(line, false);
-        self.replace_range(TextRange::new(start, end), "");
+        let range = self.line_span(line, line);
+        self.set_yank(range, true);
+        self.replace_range(range, "");
         self.update_preferred_column();
     }
 
@@ -1160,8 +1148,16 @@ impl Editor {
         self.update_preferred_column();
     }
 
-    /// Update the yank register with a range.
+    /// Put the text of `range` in the yank register, or, when `linewise`, the
+    /// lines that it touches with their line breaks.
     pub(super) fn set_yank(&mut self, range: TextRange, linewise: bool) {
+        let range = if linewise {
+            let range = range.normalized();
+            let end = self.buffer.line_end_position(range.end.line, true);
+            TextRange::new(TextPosition::new(range.start.line, 0), end)
+        } else {
+            range
+        };
         self.yank = self.buffer.range_text(range);
         self.yank_linewise = linewise;
     }

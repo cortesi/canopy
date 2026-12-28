@@ -135,7 +135,7 @@ pub(super) fn resolve_text_object(
 impl Editor {
     /// Return a linewise range covering logical lines `first..=last` (excluding
     /// the trailing line break on `last`).
-    fn line_span(&self, first: usize, last: usize) -> TextRange {
+    pub(super) fn line_span(&self, first: usize, last: usize) -> TextRange {
         let (first, last) = if first <= last {
             (first, last)
         } else {
@@ -547,12 +547,7 @@ impl Editor {
                     self.update_preferred_column();
                 }
                 ResolvedTarget::Range { range, linewise } => {
-                    let yanked = if linewise {
-                        self.linewise_range(range)
-                    } else {
-                        range
-                    };
-                    self.set_yank(yanked, linewise);
+                    self.set_yank(range, linewise);
                     self.buffer.set_cursor(range.start);
                     self.enter_insert(Entry::OperatorChange(target));
                     if !range.is_empty() {
@@ -565,12 +560,7 @@ impl Editor {
                 let ResolvedTarget::Range { range, linewise } = resolved else {
                     return false;
                 };
-                let yanked = if linewise {
-                    self.linewise_range(range)
-                } else {
-                    range
-                };
-                self.set_yank(yanked, linewise);
+                self.set_yank(range, linewise);
                 if target != OperatorTarget::Line {
                     let landing = motion::clamp_to_char(&self.buffer, range.start);
                     self.buffer.set_cursor(landing);
@@ -612,9 +602,18 @@ impl Editor {
             self.update_preferred_column();
             return;
         }
-        let first = range.start.line;
-        let last = range.end.line;
-        self.set_yank(self.linewise_range(range), true);
+        let line = self.delete_lines(range);
+        let col = motion::first_non_blank(&self.buffer, line);
+        self.buffer.set_cursor(TextPosition::new(line, col));
+        self.update_preferred_column();
+    }
+
+    /// Delete the lines that `range` spans from start to end, with their line
+    /// break, into the yank register. Return the line that takes their place,
+    /// or the last line.
+    pub(super) fn delete_lines(&mut self, range: TextRange) -> usize {
+        let (first, last) = (range.start.line, range.end.line);
+        self.set_yank(range, true);
         let delete = if last + 1 < self.buffer.line_count() {
             TextRange::new(range.start, TextPosition::new(last + 1, 0))
         } else if first > 0 {
@@ -622,12 +621,10 @@ impl Editor {
         } else {
             range
         };
+        // A caret at the start is what undo restores.
         self.buffer.set_cursor(range.start);
         self.replace_range(delete, "");
-        let line = first.min(self.buffer.line_count().saturating_sub(1));
-        let col = motion::first_non_blank(&self.buffer, line);
-        self.buffer.set_cursor(TextPosition::new(line, col));
-        self.update_preferred_column();
+        first.min(self.buffer.line_count().saturating_sub(1))
     }
 
     /// Indent (`right`) or outdent logical lines `first..=last` by one tab stop
