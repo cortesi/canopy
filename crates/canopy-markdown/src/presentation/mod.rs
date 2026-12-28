@@ -2661,7 +2661,6 @@ fn label_rows(
         .enumerate()
         .map(|(index, line)| {
             let mut row = make_row();
-            rail(&mut row, &nesting, inset, body, glyphs);
             let at = inset + indent;
             decoration(&mut row, at, &line, body - indent, style, None, glyphs);
             if index == 0
@@ -2670,6 +2669,10 @@ fn label_rows(
             {
                 run.icon = Some(icon_name);
             }
+            // The rails go in last, as runs of their own: a rail of the
+            // label's style would join its run, and the icon stands before the
+            // whole run.
+            rail(&mut row, &nesting, inset, body, glyphs);
             row
         })
         .collect()

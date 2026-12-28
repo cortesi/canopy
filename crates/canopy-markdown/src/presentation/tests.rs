@@ -4,7 +4,9 @@ use canopy::{
     ViewContext, Widget,
     error::Result,
     geom::Size,
+    icon::{IconProvider, IconRaster, IconRequest},
     layout::{CanvasContext, Layout},
+    render::{GraphicsCapabilities, PLACEHOLDER_CHAR},
     style::PartialStyle,
     testing::harness::Harness,
 };
@@ -1021,6 +1023,43 @@ fn an_alert_label_shows_above_what_holds_no_text() {
             .iter()
             .all(|run| run.role == "markdown/alert/warning")
     );
+}
+
+/// An icon set that draws every icon as one opaque square.
+struct Squares;
+
+impl IconProvider for Squares {
+    fn resolve(&mut self, _: IconRequest<'_>) -> Option<IconRaster> {
+        Some(IconRaster {
+            id: GraphicId::new(1).unwrap(),
+            revision: 1,
+            width: 1,
+            height: 1,
+            rgba: Arc::new(vec![255; 4]),
+        })
+    }
+}
+
+/// Mount `text` in a terminal that draws icons, with `overlays` over it.
+fn with_icons(p: PresentationSnapshot, overlays: PaintOverlays) -> Harness {
+    let mut h = mounted(p, overlays, 30, 4);
+    h.canopy.set_icon_provider(Some(Box::new(Squares)));
+    h.canopy.set_graphics(GraphicsCapabilities {
+        kitty_placeholders: true,
+        cell_pixels: Some((8, 16)),
+    });
+    h.render().unwrap();
+    h
+}
+
+#[test]
+fn the_icon_of_an_alert_label_stands_between_its_rail_and_its_text() {
+    let p = prepared("> [!warning]\n> ```\n> rm\n> ```\n", 30);
+    let h = with_icons(p, PaintOverlays::default());
+    let cell = |x, y| h.buf().get(Point { x, y }).unwrap().ch;
+    assert_eq!([cell(2, 0), cell(2, 1)], ['│', '│'], "\n{}", h.screen());
+    assert_eq!([cell(4, 0), cell(5, 0)], [PLACEHOLDER_CHAR; 2]);
+    assert_eq!(cell(6, 0), 'W');
 }
 
 #[test]
