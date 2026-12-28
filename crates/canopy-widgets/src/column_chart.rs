@@ -498,11 +498,12 @@ impl ColumnChart {
             return;
         }
         let latest = count.saturating_sub(cells);
+        let offset = self.offset.min(latest);
         self.offset = match self.cursor() {
             None => latest,
-            Some(cursor) if cursor < self.offset => cursor,
-            Some(cursor) if cursor >= self.offset + cells => cursor + 1 - cells,
-            Some(_) => self.offset.min(latest),
+            Some(cursor) if cursor < offset => cursor,
+            Some(cursor) if cursor >= offset + cells => cursor + 1 - cells,
+            Some(_) => offset,
         };
         let end = (self.offset + cells).min(count);
         self.slots = (self.offset..end)
@@ -1317,6 +1318,23 @@ mod tests {
         })?;
         assert_eq!(view(&mut harness)?, (0, 4), "fewer columns than cells");
         Ok(())
+    }
+
+    #[test]
+    fn fewer_columns_fill_the_cells_with_the_newest() -> Result<()> {
+        let mut harness = harness(ColumnChart::new().with_scale_labels(false), 5, 6)?;
+        chart(&mut harness, |chart, _| {
+            chart.set_columns(bars(20), Scale::linear(8.0), Scale::linear(8.0));
+            chart.set_cursor(Some(19));
+            Ok(())
+        })?;
+        harness.with_unique(|chart: &mut ColumnChart, _| {
+            assert_eq!(chart.in_view(), (15, 5));
+            chart.set_columns(bars(10), Scale::linear(8.0), Scale::linear(8.0));
+            assert_eq!(chart.cursor(), Some(9));
+            assert_eq!(chart.in_view(), (5, 5), "no cell stays empty");
+            Ok(())
+        })
     }
 
     #[test]
