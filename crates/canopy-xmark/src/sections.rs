@@ -90,7 +90,9 @@ fn outline(text: &str) -> (Vec<Heading>, Vec<(String, Range<usize>)>) {
                 }
             }
             Event::End(end) => {
-                if let (TagEnd::Heading(_), Some(done)) = (end, heading.take()) {
+                if matches!(end, TagEnd::Heading(_))
+                    && let Some(done) = heading.take()
+                {
                     headings.push(done);
                 }
                 if is_block_end(end)
@@ -170,6 +172,32 @@ mod tests {
             assert_eq!(section(NOTE, anchor), section(NOTE, "Plans"));
         }
         assert_eq!(section(NOTE, "Missing"), None);
+    }
+
+    #[test]
+    fn a_heading_with_markup_names_its_section() {
+        for (heading, anchor) in [
+            ("Sub *it* c", "Sub it c"),
+            ("Sub **it** c", "Sub it c"),
+            ("Sub `it` c", "Sub it c"),
+            ("Sub ~~it~~ c", "Sub it c"),
+            ("Sub [it](u) c", "Sub it c"),
+            ("Sub [[it]] c", "Sub it c"),
+            ("Sub [[note|it]] c", "Sub it c"),
+            ("Sub ![it](u.png) c", "Sub it c"),
+            ("Sub *it* `c`", "Sub it c"),
+            ("***Sub*** it c", "Sub it c"),
+        ] {
+            let start = "# Note\n\n";
+            let body = format!("## {heading}\n\nIn. ^in\n\n### Deep *er*\n\nMore.\n\n");
+            let note = format!("{start}{body}## Next *one*\n\nOut.\n");
+            let whole = Some(start.len()..start.len() + body.len());
+            for anchor in [anchor, "sub-it-c", "SUB IT C"] {
+                assert_eq!(section(&note, anchor), whole, "{heading:?} {anchor:?}");
+            }
+            let block = section(&note, "^in").expect("a block");
+            assert_eq!(&note[block], "In. ^in\n", "{heading:?}");
+        }
     }
 
     #[test]
