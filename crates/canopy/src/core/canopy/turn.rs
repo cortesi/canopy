@@ -401,6 +401,15 @@ impl EvalSlot {
             Self::Parked(active) | Self::Finishing(active, _) => Some(active),
         }
     }
+
+    /// Take the evaluation in any state, unless it answers a ticket.
+    fn take_unticketed(&mut self) -> Option<ActiveEval> {
+        let unticketed = matches!(
+            self,
+            Self::Parked(active) | Self::Finishing(active, _) if active.reply.is_none()
+        );
+        if unticketed { self.take() } else { None }
+    }
 }
 
 /// Runtime scheduling state, held independently of adapters.
@@ -952,8 +961,11 @@ impl Canopy {
     }
 
     /// Release pending work and preserve its diagnostics on driver failure.
+    ///
+    /// The turn in which the headless evaluation ends can admit a queued
+    /// ticket. That evaluation is not the headless driver's, so it stays.
     fn abort_headless_eval<T>(&mut self, result: &Result<T>) {
-        if let Some(mut active) = self.driver.eval.take() {
+        if let Some(mut active) = self.driver.eval.take_unticketed() {
             if let Some(error) = self.abort_eval(&mut active) {
                 tracing::error!(%error, "aborting failed headless evaluation");
             }

@@ -420,6 +420,23 @@ fn regression_a_ticket_queued_after_a_dropped_one_is_admitted() -> Result<()> {
 }
 
 #[test]
+fn regression_a_headless_eval_that_fails_to_start_keeps_the_queued_ticket() -> Result<()> {
+    let source = "canopy.wait_for(function() return false end)";
+    let (mut canopy, _) = application()?;
+    let mut ticket = canopy
+        .automation_handle()
+        .submit_eval(EvalRequest::new(source))?;
+    // The turn that rejects this source admits the ticket.
+    let rejected = canopy.eval(EvalRequest::new("return ="))?;
+    assert!(rejected.result.is_err());
+    let settled = ticket.completion.try_recv().expect("the ticket is live");
+    assert!(settled.is_none());
+    assert!(canopy.script.host.is_eval_active());
+    canopy.turn(TurnInput::CancelEval(ticket.id))?;
+    assert_settled(&mut canopy, ticket, source, "cancelled")
+}
+
+#[test]
 fn regression_failed_abort_settles_the_ticket() -> Result<()> {
     let source = "canopy.wait_for(function() return false end)";
     let (mut canopy, _probe, ticket) = parked_ticket(source)?;
