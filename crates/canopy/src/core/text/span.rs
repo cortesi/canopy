@@ -311,6 +311,12 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::{
+        core::termbuf::TermBuf,
+        error::Result,
+        geom::{Line, Size},
+        style::{Color, ResolvedStyle},
+    };
 
     /// The styles and texts of `line`.
     fn pairs<'l>(line: &'l SpanLine<'_>) -> Vec<(&'l str, &'l str)> {
@@ -421,6 +427,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A cut that is off by the length of the first character can fall
+    /// between two characters, where it loses text and does not panic.
+    #[test]
+    fn a_line_cut_after_a_leading_zero_width_space_keeps_its_text() -> Result<()> {
+        let line = SpanLine::from(Span::new("a", "\u{200b}abcdef")).fit(5, Truncate::End);
+        assert_eq!(pairs(&line), [("a", "\u{200b}abc"), ("a", " …")]);
+
+        let style = ResolvedStyle::new(Color::White, Color::Black, Default::default());
+        let mut buf = TermBuf::new(Size::new(5, 1), '.', style)?;
+        buf.text(&style, Line::new(0, 0, 5), &line.text())?;
+        assert_eq!(buf.screen_text(), "abc …");
+        Ok(())
     }
 
     #[test]
