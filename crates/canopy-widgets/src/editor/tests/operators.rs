@@ -416,3 +416,27 @@ fn an_exclusive_motion_to_the_start_of_a_line_keeps_the_break_before_it() {
         assert_eq!(e.cursor(), cursor, "{keys} on {text:?}");
     }
 }
+
+#[test]
+fn a_put_leaves_the_cursor_on_the_new_text() {
+    // Regression: the cursor went past the new text, so a second `p` put its
+    // text after the next character or line. The outcomes are Neovim's.
+    for (text, start, keys, expected, cursor) in [
+        ("ab", (0, 0), "ylpp", "aaab", (0, 2)),
+        ("abc\nxyz", (0, 2), "ylpp", "abccc\nxyz", (0, 4)),
+        ("abc", (0, 0), "xpxp", "bca", (0, 2)),
+        ("ab cd", (0, 0), "ywP", "ab ab cd", (0, 2)),
+        ("a\nb", (0, 0), "yypp", "a\na\na\nb", (2, 0)),
+        ("a\nb", (1, 0), "yyp.", "a\nb\nb\nb", (3, 0)),
+        ("a\nb", (0, 0), "yyPP", "a\na\na\nb", (0, 0)),
+        ("  a\nb", (0, 2), "yyp", "  a\n  a\nb", (1, 2)),
+        // Text with a line break takes the cursor at its start.
+        ("ab\ncd", (0, 1), "vjyp", "abb\ncd\ncd", (0, 2)),
+        ("ab\ncd", (0, 1), "vjyP", "ab\ncdb\ncd", (0, 1)),
+    ] {
+        let e = run(text, start, keys);
+        assert_eq!(e.text(), expected, "{keys} on {text:?}");
+        let cursor = TextPosition::new(cursor.0, cursor.1);
+        assert_eq!(e.cursor(), cursor, "{keys} on {text:?}");
+    }
+}

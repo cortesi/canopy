@@ -1165,6 +1165,10 @@ impl Editor {
     }
 
     /// Put the yank register contents before or after the cursor.
+    ///
+    /// The cursor lands on the new text as in Vim, so a repeated put adds a
+    /// copy next to it: on the first non-blank of whole lines, at the start of
+    /// other text with a line break, and else on the last character.
     pub(super) fn put_yank(&mut self, before: bool) {
         if self.config.interaction.read_only() || self.yank.is_empty() {
             return;
@@ -1194,7 +1198,18 @@ impl Editor {
             } else if !before {
                 let _ = transaction.move_right(false);
             }
+            let start = transaction.cursor();
             transaction.insert_text(&content);
+            if linewise && multiline {
+                // Lines put after the last line start below its end.
+                let line = start.line + usize::from(start.column > 0);
+                let column = motion::first_non_blank(&transaction, line);
+                transaction.set_cursor(TextPosition::new(line, column));
+            } else if content.contains('\n') {
+                transaction.set_cursor(start);
+            } else {
+                let _ = transaction.move_left(false);
+            }
         }
         self.update_preferred_column();
     }
