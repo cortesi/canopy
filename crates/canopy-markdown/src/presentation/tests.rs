@@ -1392,7 +1392,7 @@ fn a_layout_that_continues_from_a_cut_one_is_cut_where_a_new_one_is() {
     // then keeps them.
     let mut last = prepare(Some(9), None);
     assert!(last.truncated);
-    for rows in [Some(3), Some(9), Some(9), None] {
+    for (rows, reused) in [(Some(3), 0), (Some(9), 1), (Some(9), 2), (None, 0)] {
         let next = prepare(rows, Some(&last));
         let new = prepare(rows, None);
         if let Some(rows) = rows {
@@ -1403,6 +1403,10 @@ fn a_layout_that_continues_from_a_cut_one_is_cut_where_a_new_one_is() {
         }
         assert!(next.truncated, "{rows:?}");
         assert_eq!(next.height(), new.height(), "{rows:?}");
+        assert_eq!(next.stats.reused_blocks, reused, "{rows:?}");
+        let (code, expected) = (&next.blocks[1], &new.blocks[1]);
+        assert_eq!(code.reading_ends, expected.reading_ends, "{rows:?}");
+        assert_eq!(code.content, expected.content, "{rows:?}");
         for row in [0, 4, 12, new.height() - 2, new.height() - 1] {
             assert_eq!(row_text(&next, row), row_text(&new, row), "{rows:?} {row}");
         }

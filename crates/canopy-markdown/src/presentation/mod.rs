@@ -751,10 +751,10 @@ impl PresentationSnapshot {
                 result.truncated = true;
                 break;
             }
-            // Rows that the limit cut are reused only where it leaves them the
-            // same room.
+            // Rows that the limit cut are reused only where it leaves them no
+            // more room than before.
             let mut layout = if let Some(old) = old_blocks.get(&block.id).filter(|old| {
-                old.signature == signature && (!old.cut || old.rows.len() == remaining)
+                old.signature == signature && (!old.cut || old.rows.len() >= remaining)
             }) {
                 result.stats.reused_blocks += 1;
                 BlockLayout::clone(old)
