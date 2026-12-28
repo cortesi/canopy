@@ -225,14 +225,15 @@ impl Editor {
             }),
             // In operator-pending mode, vertical motions always operate on
             // whole logical lines so edits never depend on viewport wrap width.
-            Motion::Down | Motion::Row(1) => (line + 1 < lines).then(|| ResolvedTarget::Range {
+            Motion::Down => (line + 1 < lines).then(|| ResolvedTarget::Range {
                 range: self.line_span(line, line + 1),
                 linewise: true,
             }),
-            Motion::Up | Motion::Row(-1) => (line > 0).then(|| ResolvedTarget::Range {
+            Motion::Up => (line > 0).then(|| ResolvedTarget::Range {
                 range: self.line_span(line - 1, line),
                 linewise: true,
             }),
+            // `j` and `k` after an operator are the line motions above.
             Motion::Row(_) => None,
             Motion::Top => Some(ResolvedTarget::Range {
                 range: self.line_span(0, line),
@@ -325,52 +326,19 @@ impl Editor {
         ctx: &dyn Context,
     ) -> Option<ResolvedTarget> {
         let cursor = self.buffer.cursor();
-        let line = cursor.line;
-        let line_len = self.buffer.line_char_len(line);
-        match motion {
-            Motion::RowStart => {
-                let target = match self.current_row_segment(ctx) {
-                    Some((_, seg_line, segment)) => TextPosition::new(seg_line, segment.start_char),
-                    None => TextPosition::new(line, 0),
-                };
-                Self::exclusive_between(cursor, target)
-            }
-            Motion::RowFirstNonBlank => {
-                let target = match self.current_row_segment(ctx) {
-                    Some((_, seg_line, segment)) => TextPosition::new(
-                        seg_line,
-                        motion::first_non_blank_in(
-                            &self.buffer,
-                            seg_line,
-                            segment.start_char,
-                            segment.end_char,
-                        ),
-                    ),
-                    None => TextPosition::new(line, motion::first_non_blank(&self.buffer, line)),
-                };
-                Self::exclusive_between(cursor, target)
-            }
-            Motion::RowEnd => {
-                let target = match self.current_row_segment(ctx) {
-                    Some((row, _, _)) => self.layout.position_in_row(&self.buffer, row, usize::MAX),
-                    None => TextPosition::new(line, line_len),
-                };
-                let end = if target.column < self.buffer.line_char_len(target.line) {
-                    self.after_char(target)
-                } else {
-                    target
-                };
-                if cursor >= end {
-                    (op == Operator::Change).then_some(ResolvedTarget::EmptyInsert(cursor))
-                } else {
-                    Some(ResolvedTarget::Range {
-                        range: TextRange::new(cursor, end),
-                        linewise: false,
-                    })
-                }
-            }
-            _ => None,
+        let target = self.row_edge(motion, ctx)?;
+        if motion != Motion::RowEnd {
+            return Self::exclusive_between(cursor, target);
         }
+        let end = if target.column < self.buffer.line_char_len(target.line) {
+            self.after_char(target)
+        } else {
+            target
+        };
+        if cursor >= end {
+            return (op == Operator::Change).then_some(ResolvedTarget::EmptyInsert(cursor));
+        }
+        Self::exclusive_between(cursor, end)
     }
 
     /// Resolve `w`/`W`, `e`/`E`, or `b`/`B` for an operator, including Vim's

@@ -459,6 +459,32 @@ impl Editor {
         })
     }
 
+    /// Return the target of `g0`, `g^`, or `g$` in the display row of the
+    /// cursor, or in its line without wrapping. Other motions have none.
+    pub(super) fn row_edge(&mut self, motion: Motion, ctx: &dyn Context) -> Option<TextPosition> {
+        let line = self.buffer.cursor().line;
+        let row = self.current_row_segment(ctx);
+        Some(match (motion, row) {
+            (Motion::RowStart, Some((_, line, segment))) => {
+                TextPosition::new(line, segment.start_char)
+            }
+            (Motion::RowStart, None) => TextPosition::new(line, 0),
+            (Motion::RowFirstNonBlank, Some((_, line, segment))) => {
+                let (start, end) = (segment.start_char, segment.end_char);
+                let column = motion::first_non_blank_in(&self.buffer, line, start, end);
+                TextPosition::new(line, column)
+            }
+            (Motion::RowFirstNonBlank, None) => {
+                TextPosition::new(line, motion::first_non_blank(&self.buffer, line))
+            }
+            (Motion::RowEnd, Some((row, ..))) => {
+                self.layout.position_in_row(&self.buffer, row, usize::MAX)
+            }
+            (Motion::RowEnd, None) => self.buffer.line_end_position(line, false),
+            _ => return None,
+        })
+    }
+
     /// Move the cursor by `motion`. In visual mode the anchor stays.
     pub(in crate::editor) fn apply_motion(&mut self, motion: Motion, ctx: &mut dyn Context) {
         let visual = self.visual_mode().is_some();
@@ -476,47 +502,15 @@ impl Editor {
                 self.ensure_cursor_visible(ctx);
                 return;
             }
-            Motion::RowStart => {
-                let target = match self.current_row_segment(ctx) {
-                    Some((_, line, segment)) => TextPosition::new(line, segment.start_char),
-                    None => TextPosition::new(self.buffer.cursor().line, 0),
+            Motion::RowStart | Motion::RowFirstNonBlank | Motion::RowEnd => {
+                let Some(target) = self.row_edge(motion, ctx) else {
+                    return;
                 };
                 self.place_cursor(target);
                 self.update_preferred_column();
-                self.ensure_cursor_visible(ctx);
-                return;
-            }
-            Motion::RowFirstNonBlank => {
-                let target = match self.current_row_segment(ctx) {
-                    Some((_, line, segment)) => TextPosition::new(
-                        line,
-                        motion::first_non_blank_in(
-                            &self.buffer,
-                            line,
-                            segment.start_char,
-                            segment.end_char,
-                        ),
-                    ),
-                    None => {
-                        let line = self.buffer.cursor().line;
-                        TextPosition::new(line, motion::first_non_blank(&self.buffer, line))
-                    }
-                };
-                self.place_cursor(target);
-                self.update_preferred_column();
-                self.ensure_cursor_visible(ctx);
-                return;
-            }
-            Motion::RowEnd => {
-                let target = match self.current_row_segment(ctx) {
-                    Some((row, _, _)) => self.layout.position_in_row(&self.buffer, row, usize::MAX),
-                    None => self
-                        .buffer
-                        .line_end_position(self.buffer.cursor().line, false),
-                };
-                self.place_cursor(target);
-                self.update_preferred_column();
-                self.row_goal = Some(usize::MAX);
+                if motion == Motion::RowEnd {
+                    self.row_goal = Some(usize::MAX);
+                }
                 self.ensure_cursor_visible(ctx);
                 return;
             }
