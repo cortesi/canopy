@@ -449,7 +449,9 @@ impl ListingColumn {
         {
             return;
         }
-        let moved = self.selected != selected;
+        // A restart returns to the top, so its selection shows again even in
+        // the row where the last search left one.
+        let moved = reset || self.selected != selected;
         let changed = reset || reranked || self.listing.entries.len() != entries.len();
         if reset {
             self.listing = Listing::default();

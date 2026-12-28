@@ -1014,7 +1014,7 @@ mod tests {
     use super::*;
     use crate::{
         entry::{Entry, EntryKind},
-        test_support::{browser, test_tree},
+        test_support::{browser, numbered_browser, test_tree},
     };
 
     fn assert_find_phase(
@@ -2097,6 +2097,28 @@ mod tests {
                 "{name} uses the ordinary listing color"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_reopened_jump_reveals_its_selection_again() -> anyhow::Result<()> {
+        let (_root, mut harness) = numbered_browser(60, 90, 12)?;
+        let mut jump = || -> anyhow::Result<Point> {
+            harness.with_root_widget_context(|browser: &mut FileSelect, context| {
+                browser.close_find(context)?;
+                browser.select_named(context, "file-050.txt".into())?;
+                browser.start_jump(context)
+            })?;
+            harness.render()?;
+            let results =
+                harness.with_root_widget(|browser: &mut FileSelect| browser.nodes.unwrap());
+            Ok(harness
+                .canopy
+                .with_root_view(|view| view.view_of(results.find_results).unwrap().scroll))
+        };
+        let first = jump()?;
+        assert!(first.y > 0, "the selection lies below the first page");
+        assert_eq!(jump()?, first);
         Ok(())
     }
 
