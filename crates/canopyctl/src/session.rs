@@ -107,6 +107,17 @@ impl Session {
         })
     }
 
+    /// Return whether the process of a headless session has ended, so that
+    /// the session answers no more calls.
+    fn has_ended(&mut self) -> bool {
+        match &mut self.transport {
+            Transport::Headless {
+                child: Some(child), ..
+            } => matches!(child.try_wait(), Ok(Some(_))),
+            Transport::Headless { child: None, .. } | Transport::Live => false,
+        }
+    }
+
     /// Take the default fixture of a headless session, which a later
     /// headless session can carry on with.
     fn take_default_fixture(&mut self) -> Option<String> {
@@ -563,9 +574,18 @@ impl SessionManager {
 
     /// Lock the active session. With none connected, start a headless one,
     /// or follow what an idle release ended: connect to a released live app
-    /// again, or fail for a released hosted app.
+    /// again, or fail for a released hosted app. A headless app that ended by
+    /// itself, as in a crash, starts again as after an idle release.
     pub async fn session(&self) -> Result<MappedMutexGuard<'_, Session>> {
         let mut state = self.state.lock().await;
+        if let Some(Current::Headless(session)) = state.as_mut()
+            && session.has_ended()
+        {
+            let default_fixture = session.take_default_fixture();
+            *state = Some(Current::Released {
+                was: Released::Headless { default_fixture },
+            });
+        }
         match state.as_ref() {
             None => *state = Some(Current::Headless(self.spawn_headless(None).await?)),
             Some(Current::Released {
@@ -623,6 +643,7 @@ pub mod tests {
     use tokio::{
         io::{duplex, split},
         net::UnixListener,
+        process::Command,
         sync::oneshot,
         task::{self, JoinHandle, block_in_place},
         time::sleep,
@@ -1002,6 +1023,29 @@ pub mod tests {
         assert_eq!(report.value(), Some(&json!("seed")));
         manager.disconnect().await?;
         peer.abort();
+        next_peer.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn regression_a_headless_app_that_ended_is_started_again() -> Result<()> {
+        let (mut session, peer) = headless_peer_session().await?;
+        peer.abort();
+        let mut ended = Command::new("true").spawn()?;
+        ended.wait().await?;
+        session.transport = Transport::Headless {
+            child: Some(Box::new(ended)),
+            default_fixture: Some("seed".to_owned()),
+        };
+        let manager = manager_with_session(session).await?;
+        let (next, next_peer) = headless_peer_session().await?;
+        *manager
+            .next_headless
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(next);
+        let report = manager.session().await?.eval(request("success")).await?;
+        assert_eq!(report.value(), Some(&json!("seed")));
+        manager.disconnect().await?;
         next_peer.abort();
         Ok(())
     }
