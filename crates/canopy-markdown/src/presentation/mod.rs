@@ -1927,8 +1927,7 @@ fn prepare_block(
                 lead = 1;
             }
             if let BlockKind::Footnote { label } = &block.kind {
-                let label = legible(&format!("[{label}] "), geometry.glyphs);
-                prefix.push(label, "markdown/structure");
+                prefix.push(format!("[{label}] "), "markdown/structure");
             }
             // The Markdown markers name the level; wrapped lines hang under
             // the text.
@@ -2410,7 +2409,7 @@ impl Prefix {
 
     /// Return the display width.
     fn width(&self) -> u32 {
-        self.parts.iter().map(|(text, _)| text::width(text)).sum()
+        self.parts.iter().map(|(text, _)| drawn_width(text)).sum()
     }
 
     /// Return the prefix of a wrapped line: the rails stay, in their styles,
@@ -2424,7 +2423,7 @@ impl Prefix {
                 let text = if index < self.rails {
                     text.clone()
                 } else {
-                    " ".repeat(text::width(text) as usize)
+                    " ".repeat(drawn_width(text) as usize)
                 };
                 (text, *style)
             })
@@ -2443,7 +2442,7 @@ impl Prefix {
                 break;
             }
             decoration(row, x + column, text, width - column, style, None, glyphs);
-            column = column.saturating_add(text::width(text));
+            column = column.saturating_add(drawn_width(text));
         }
     }
 }
@@ -2649,12 +2648,12 @@ fn alert_icon(tone: AlertTone) -> &'static str {
 
 /// Return the label that an alert's first block shows, and its style, which
 /// takes the colour of the alert's tone.
-fn block_label(block: &Block, glyphs: GlyphPreset) -> Option<(String, &'static str)> {
+fn block_label(block: &Block) -> Option<(&str, &'static str)> {
     let style = block
         .alerts
         .last()
         .map_or("markdown/structure", |alert| alert_style(alert.tone));
-    Some((legible(block.quote_kind.as_deref()?, glyphs), style))
+    Some((block.quote_kind.as_deref()?, style))
 }
 
 /// Return the label of `block` in rows of its own, wrapped inside the rails
@@ -2665,33 +2664,36 @@ fn label_rows(
     (inset, body): (u32, u32),
     geometry: GeometryKey,
 ) -> Vec<PreparedRow> {
-    let glyphs = geometry.glyphs;
-    let Some((label, style)) = block_label(block, glyphs) else {
+    let Some((label, style)) = block_label(block) else {
         return Vec::new();
     };
     let icon = block.alerts.last().map(|alert| alert_icon(alert.tone));
+    let glyphs = geometry.glyphs;
     let nesting = block_nesting(block, glyphs);
     let indent = nesting.width().min(body);
-    text::wrap(&label, geometry.prose().saturating_sub(indent))
-        .into_iter()
-        .enumerate()
-        .map(|(index, line)| {
-            let mut row = make_row();
-            let at = inset + indent;
-            decoration(&mut row, at, &line, body - indent, style, None, glyphs);
-            if index == 0
-                && let Some(icon_name) = icon
-                && let Some(run) = row.runs.last_mut()
-            {
-                run.icon = Some(icon_name);
-            }
-            // The rails go in last, as runs of their own: a rail of the
-            // label's style would join its run, and the icon stands before the
-            // whole run.
-            rail(&mut row, &nesting, inset, body, glyphs);
-            row
-        })
-        .collect()
+    text::wrap(
+        &legible(label, glyphs),
+        geometry.prose().saturating_sub(indent),
+    )
+    .into_iter()
+    .enumerate()
+    .map(|(index, line)| {
+        let mut row = make_row();
+        let at = inset + indent;
+        drawn(&mut row, at, &line, body - indent, style, None);
+        if index == 0
+            && let Some(icon_name) = icon
+            && let Some(run) = row.runs.last_mut()
+        {
+            run.icon = Some(icon_name);
+        }
+        // The rails go in last, as runs of their own: a rail of the
+        // label's style would join its run, and the icon stands before the
+        // whole run.
+        rail(&mut row, &nesting, inset, body, glyphs);
+        row
+    })
+    .collect()
 }
 
 /// Return the quote rails of `block` and the indent of its lists. An alert's
@@ -2712,7 +2714,7 @@ fn block_nesting(block: &Block, glyphs: GlyphPreset) -> Prefix {
 /// marker.
 fn block_prefix(block: &Block, labelled: bool, glyphs: GlyphPreset) -> Prefix {
     let mut prefix = block_nesting(block, glyphs);
-    if let Some((label, style)) = block_label(block, glyphs).filter(|_| labelled) {
+    if let Some((label, style)) = block_label(block).filter(|_| labelled) {
         prefix.push(label, style);
         prefix.push(" ", "markdown/structure");
     }
@@ -2751,8 +2753,8 @@ fn safe(grapheme: &str, glyphs: GlyphPreset, column: u32) -> String {
     grapheme.to_owned()
 }
 
-/// Return `value` as [`decoration`] draws it, so its width is that of the
-/// cells it takes.
+/// Return `value` as [`decoration`] draws it. Only [`drawn`] adds the result to
+/// a row: `decoration` would mark its zero-width characters again.
 fn legible(value: &str, glyphs: GlyphPreset) -> String {
     let mut column = 0;
     text::graphemes(value)
@@ -2762,6 +2764,12 @@ fn legible(value: &str, glyphs: GlyphPreset) -> String {
             safe
         })
         .collect()
+}
+
+/// Return the cells that [`decoration`] draws `value` in. Each glyph preset
+/// draws a character in as many.
+fn drawn_width(value: &str) -> u32 {
+    text::width(&legible(value, GlyphPreset::Unicode))
 }
 
 /// Append a run, merging adjacent compatible ranges when exact.
@@ -2828,6 +2836,21 @@ fn decoration(
         }
         add(row, x + col, safe, None, role, object, None);
         col += w;
+    }
+}
+
+/// Add [`legible`] text as [`decoration`] adds raw text.
+fn drawn(
+    row: &mut PreparedRow,
+    x: u32,
+    value: &str,
+    budget: u32,
+    role: &'static str,
+    object: Option<u64>,
+) {
+    let (fitted, _) = text::slice_by_columns(value, 0, budget as usize);
+    if !fitted.is_empty() {
+        add(row, x, fitted.into_owned(), None, role, object, None);
     }
 }
 

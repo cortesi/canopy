@@ -1184,6 +1184,21 @@ fn a_supplied_note_wraps_at_the_cells_that_its_tabs_take() {
 }
 
 #[test]
+fn a_zero_width_character_in_a_label_draws_as_one_mark() {
+    let mut wrong = Vec::new();
+    for c in ['\u{200b}', '\u{ad}', '\u{200e}', '\u{2060}', '\u{feff}'] {
+        for (text, line) in [
+            (format!("> [!note] a{c}b\n> text\n"), "│ a◌b text"),
+            (format!("[^a{c}b]: text\n"), "[a◌b] text"),
+            (format!("> [!note] a{c}b\n> ```\n> code\n> ```\n"), "│ a◌b "),
+        ] {
+            wrong.extend(unseen(prepared(&text, 30), &[line]).map(|unseen| (text, unseen)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
 fn a_long_alert_label_leaves_the_line_to_the_text() {
     let p = prepared(
         "> [!note] A title of more words than half a line\n> the text\n",
