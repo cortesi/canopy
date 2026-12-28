@@ -583,12 +583,9 @@ impl Editor {
     /// Classify the key after a visual-mode prefix.
     fn visual_pending_command(pending: PendingKey, character: char) -> VisualCommand {
         match (pending, character) {
-            (PendingKey::G, 'g') => VisualCommand::Motion(Motion::Top),
-            (PendingKey::G, 'j') => VisualCommand::Motion(Motion::Down),
-            (PendingKey::G, 'k') => VisualCommand::Motion(Motion::Up),
-            (PendingKey::G, '0') => VisualCommand::Motion(Motion::RowStart),
-            (PendingKey::G, '^') => VisualCommand::Motion(Motion::RowFirstNonBlank),
-            (PendingKey::G, '$') => VisualCommand::Motion(Motion::RowEnd),
+            (PendingKey::G, ch) => {
+                Motion::after_g(ch).map_or(VisualCommand::ClearPending, VisualCommand::Motion)
+            }
             (PendingKey::Find(kind), ch) => VisualCommand::Motion(Motion::Find(kind, ch)),
             (PendingKey::ReplaceChar, ch) => VisualCommand::ReplaceChar(ch),
             (PendingKey::Object(include), ch) => TextObject::from_char(ch)

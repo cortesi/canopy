@@ -356,6 +356,21 @@ pub(super) enum Motion {
     RowEnd,
 }
 
+impl Motion {
+    /// Return the motion that `character` names after a `g` prefix.
+    pub(super) fn after_g(character: char) -> Option<Self> {
+        Some(match character {
+            'g' => Self::Top,
+            'j' => Self::Down,
+            'k' => Self::Up,
+            '0' => Self::RowStart,
+            '^' => Self::RowFirstNonBlank,
+            '$' => Self::RowEnd,
+            _ => return None,
+        })
+    }
+}
+
 /// One pending multi-key vi command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PendingCommand {
@@ -655,12 +670,7 @@ impl Editor {
     fn pending_command(pending: PendingKey, key: key::Key) -> Option<PendingCommand> {
         match pending {
             PendingKey::G => match key.key {
-                key::KeyCode::Char('g') => Some(PendingCommand::Motion(Motion::Top)),
-                key::KeyCode::Char('j') => Some(PendingCommand::Motion(Motion::Down)),
-                key::KeyCode::Char('k') => Some(PendingCommand::Motion(Motion::Up)),
-                key::KeyCode::Char('0') => Some(PendingCommand::Motion(Motion::RowStart)),
-                key::KeyCode::Char('^') => Some(PendingCommand::Motion(Motion::RowFirstNonBlank)),
-                key::KeyCode::Char('$') => Some(PendingCommand::Motion(Motion::RowEnd)),
+                key::KeyCode::Char(ch) => Motion::after_g(ch).map(PendingCommand::Motion),
                 _ => None,
             },
             PendingKey::Find(kind) => match key.key {
@@ -699,18 +709,11 @@ impl Editor {
                 other => Self::operator_motion(other)
                     .map(|motion| PendingCommand::Operate(op, OperatorTarget::Motion(motion))),
             },
-            PendingKey::OperatorG(op) => {
-                let motion = match key.key {
-                    key::KeyCode::Char('g') => Motion::Top,
-                    key::KeyCode::Char('j') => Motion::Down,
-                    key::KeyCode::Char('k') => Motion::Up,
-                    key::KeyCode::Char('0') => Motion::RowStart,
-                    key::KeyCode::Char('^') => Motion::RowFirstNonBlank,
-                    key::KeyCode::Char('$') => Motion::RowEnd,
-                    _ => return None,
-                };
-                Some(PendingCommand::Operate(op, OperatorTarget::Motion(motion)))
-            }
+            PendingKey::OperatorG(op) => match key.key {
+                key::KeyCode::Char(ch) => Motion::after_g(ch)
+                    .map(|motion| PendingCommand::Operate(op, OperatorTarget::Motion(motion))),
+                _ => None,
+            },
             PendingKey::OperatorObject(op, include) => match key.key {
                 key::KeyCode::Char(ch) => TextObject::from_char(ch)
                     .map(|obj| PendingCommand::Operate(op, OperatorTarget::Object(obj, include))),
