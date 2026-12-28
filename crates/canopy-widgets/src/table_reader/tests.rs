@@ -661,6 +661,49 @@ fn interact_selects_the_cell_of_a_match_whose_row_starts_in_view() {
 }
 
 #[test]
+fn interact_passes_the_rule_that_fills_a_view_of_one_line() {
+    let mut h = harness(lined(&[1, 2]), 24, 3);
+    h.render().unwrap();
+    with(&mut h, |reader, ctx| {
+        reader.scroll(ctx, ScrollOp::To(Point::new(0, 1)))
+    });
+    h.render().unwrap();
+    assert!(h.tbuf().lines()[2].contains('─'), "{}", h.screen());
+    with(&mut h, |reader, ctx| reader.interact(ctx));
+    h.render().unwrap();
+    assert_eq!(with(&mut h, |reader, _| reader.cursor()), Some((1, 0)));
+    assert_eq!(scroll(&mut h), 2);
+    assert!(h.tbuf().contains_text("r1l00"), "{}", h.screen());
+}
+
+#[test]
+fn interact_selects_a_cell_that_shows_in_a_view_of_one_line() {
+    // Rows of one line each have no rules between them.
+    let shapes = (0..27).map(|shape| [shape / 9 + 1, shape / 3 % 3 + 1, shape % 3 + 1]);
+    for heights in shapes {
+        let lines = heights.iter().sum::<usize>();
+        let rules = if lines > 3 { 2 } else { 0 };
+        for offset in 0..(lines + rules) as u32 {
+            let mut h = harness(lined(&heights), 24, 3);
+            h.render().unwrap();
+            with(&mut h, |reader, ctx| {
+                reader.scroll(ctx, ScrollOp::To(Point::new(0, offset)))
+            });
+            h.render().unwrap();
+            assert_eq!(scroll(&mut h), offset, "{heights:?}");
+            with(&mut h, |reader, ctx| reader.interact(ctx));
+            h.render().unwrap();
+            let (row, _) = with(&mut h, |reader, _| reader.cursor()).expect("a selection");
+            assert!(
+                h.tbuf().contains_text(&format!("r{row}l")),
+                "{heights:?} from {offset}, row {row}:\n{}",
+                h.screen()
+            );
+        }
+    }
+}
+
+#[test]
 fn interact_after_any_search_step_selects_the_cell_of_the_match_that_shows() {
     for heights in [&[6, 1][..], &[1, 20, 1], &[3, 1, 3], &[1, 1, 9, 2, 1]] {
         let steps = heights.iter().sum::<usize>() as i32;

@@ -4919,8 +4919,11 @@ impl TableReader {
 
     /// Select a cell, so the navigation intents move the selection instead
     /// of the rows. The selection starts at the current search match's cell
-    /// when it shows in the rows, and otherwise at the first cell in view. A
-    /// table with no rows has no cell to select.
+    /// when the line where the match starts, or the first line of its cell,
+    /// shows in the rows, and otherwise at the first cell in view. There, a
+    /// row that the top of the view cuts gives way to the next one when that
+    /// one starts in view, or when only the rule above it shows. A table with
+    /// no rows has no cell to select.
     pub fn interact(&mut self, ctx: &mut dyn Context);
 
     /// Return whether the reader selects a cell.

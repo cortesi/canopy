@@ -329,9 +329,11 @@ impl TableReader {
 
     /// Select a cell, so the navigation intents move the selection instead
     /// of the rows. The selection starts at the current search match's cell
-    /// when the match or the first line of the cell shows in the rows, and
-    /// otherwise at the first cell in view. A table with no rows has no cell
-    /// to select.
+    /// when the line where the match starts, or the first line of its cell,
+    /// shows in the rows, and otherwise at the first cell in view. There, a
+    /// row that the top of the view cuts gives way to the next one when that
+    /// one starts in view, or when only the rule above it shows. A table with
+    /// no rows has no cell to select.
     #[command]
     pub fn interact(&mut self, ctx: &mut dyn Context) {
         if self.cursor.is_some() || !self.has_cells() {
@@ -360,12 +362,12 @@ impl TableReader {
             found.unwrap_or_else(|| {
                 let row = laid.flow.row_at(top).unwrap_or(0);
                 // The row that the top of the view cuts gives way to the next
-                // one, unless it fills the view.
-                let row = if !shows(row) && shows(row + 1) {
-                    row + 1
-                } else {
-                    row
-                };
+                // one, unless it fills the view. The rule after a row counts
+                // as its last line, so a view of one line can show no more of
+                // the row than that.
+                let next = laid.flow.row_line(Some(row + 1));
+                let passes = next.is_some_and(|line| line == top + 1 || in_view(line));
+                let row = if !shows(row) && passes { row + 1 } else { row };
                 (row, self.first.get())
             })
         };
