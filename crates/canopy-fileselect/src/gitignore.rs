@@ -52,9 +52,13 @@ impl GitIgnores {
         if let Some(git_dir) = common_dir(&worktree) {
             let path = git_dir.join("info/exclude");
             let mut exclude = GitignoreBuilder::new(&worktree);
-            if !is_fifo(&path)
-                && exclude.add(path).is_none()
-                && let Ok(exclude) = exclude.build()
+            if !is_fifo(&path) {
+                // An unreadable file adds nothing. A line that does not parse
+                // leaves the others to apply, as it does in a `.gitignore`.
+                exclude.add(path);
+            }
+            if let Ok(exclude) = exclude.build()
+                && !exclude.is_empty()
             {
                 repository.push(exclude);
             }
@@ -448,6 +452,21 @@ mod tests {
             if file != "tree/.git" {
                 assert_eq!(ignored_names(site.path()), rest, "{file} is missing");
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_line_that_is_no_glob_leaves_the_other_rules_of_its_file() -> io::Result<()> {
+        for (file, name) in [
+            ("tree/.gitignore", "local"),
+            ("main/.git/info/exclude", "excluded"),
+        ] {
+            let site = linked_worktree()?;
+            // A range that runs backwards does not parse.
+            fs::write(site.path().join(file), format!("[z-a]\n{name}\n[z-a]\n"))?;
+            let all = ["local", "excluded"];
+            assert_eq!(ignored_names(site.path()), all, "{file}");
         }
         Ok(())
     }
