@@ -136,6 +136,19 @@ impl EvalOutcome {
     pub fn into_result(self) -> Result<ArgValue> {
         self.result
     }
+
+    /// Return a failure that carries no output.
+    fn failed(id: EvalId, error: Error) -> Self {
+        Self {
+            id,
+            result: Err(error),
+            logs: Vec::new(),
+            assertions: Vec::new(),
+            shots: Vec::new(),
+            diagnostics: Vec::new(),
+            screen: None,
+        }
+    }
 }
 /// Observable effects of one turn.
 #[derive(Default)]
@@ -480,22 +493,16 @@ impl Canopy {
         let (deadline, invocation) = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
-                let result = Err(error);
+                let outcome = EvalOutcome {
+                    diagnostics,
+                    ..EvalOutcome::failed(id, error)
+                };
                 self.record_eval_journal(
                     &request.source,
                     started,
-                    &result,
+                    &outcome.result,
                     &script::ScriptOutput::default(),
                 );
-                let outcome = EvalOutcome {
-                    id,
-                    result,
-                    logs: Vec::new(),
-                    assertions: Vec::new(),
-                    shots: Vec::new(),
-                    diagnostics,
-                    screen: None,
-                };
                 return match reply {
                     Some(sender) => {
                         let _closed = sender.send(outcome);
@@ -538,15 +545,7 @@ impl Canopy {
                         debug_assert!(answered.is_none(), "a ticket's outcome goes to its reply");
                     }
                     Err(error) => {
-                        let _closed = sender.send(EvalOutcome {
-                            id,
-                            result: Err(error),
-                            logs: Vec::new(),
-                            assertions: Vec::new(),
-                            shots: Vec::new(),
-                            diagnostics: Vec::new(),
-                            screen: None,
-                        });
+                        let _closed = sender.send(EvalOutcome::failed(id, error));
                     }
                 }
             }
@@ -1105,17 +1104,8 @@ impl Drop for Canopy {
         if let Some(mut active) = self.driver.eval.take()
             && let Some(sender) = active.reply.take()
         {
-            let _closed = sender.send(EvalOutcome {
-                id: active.id,
-                result: Err(Error::Driver(
-                    "application stopped before evaluation completed".into(),
-                )),
-                logs: Vec::new(),
-                assertions: Vec::new(),
-                shots: Vec::new(),
-                diagnostics: Vec::new(),
-                screen: None,
-            });
+            let error = Error::Driver("application stopped before evaluation completed".into());
+            let _closed = sender.send(EvalOutcome::failed(active.id, error));
         }
     }
 }
