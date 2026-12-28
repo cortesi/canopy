@@ -1179,8 +1179,8 @@ impl Editor {
         let linewise = self.yank_linewise;
         {
             let mut transaction = self.buffer.transaction();
+            let cursor = transaction.cursor();
             if linewise {
-                let cursor = transaction.cursor();
                 if multiline {
                     if !before && cursor.line + 1 == transaction.line_count() {
                         if transaction.line_char_len(cursor.line) > 0 {
@@ -1202,8 +1202,11 @@ impl Editor {
             let start = transaction.cursor();
             transaction.insert_text(&content);
             if linewise && multiline {
-                // Lines put after the last line start below its end.
-                let line = start.line + usize::from(start.column > 0);
+                // Lines put after the last line start below its end. Those put
+                // after an empty last line take its place, and only empty ones
+                // leave an empty line above them.
+                let below_empty = !before && start == cursor && content.lines().all(str::is_empty);
+                let line = start.line + usize::from(start.column > 0 || below_empty);
                 let column = motion::first_non_blank(&transaction, line);
                 transaction.set_cursor(TextPosition::new(line, column));
             } else if content.contains('\n') {

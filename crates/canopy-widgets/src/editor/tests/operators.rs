@@ -607,3 +607,22 @@ fn a_yank_or_change_of_an_object_that_covers_nothing_empties_the_register() {
         assert_eq!(run(text, (0, 0), keys).yank, yank, "{keys} on {text:?}");
     }
 }
+
+#[test]
+fn an_empty_line_put_after_an_empty_last_line_takes_the_cursor() {
+    // Regression: the cursor stayed on the line before it. The outcomes are
+    // Neovim's.
+    for (text, start, keys, expected, line) in [
+        ("\n", (0, 0), "ddp", "\n", 1),
+        ("\n", (0, 0), "ddP", "\n", 0),
+        ("\n\n", (0, 0), "yyGp", "\n\n\n", 3),
+        ("\n\n", (0, 0), "yyGpp", "\n\n\n\n", 4),
+        ("\n\n", (0, 0), "yjGp", "\n\n\n\n", 3),
+        // Not on the last line, the empty line goes below the cursor.
+        ("\n\n", (0, 0), "yyp", "\n\n\n", 1),
+    ] {
+        let e = run(text, start, keys);
+        assert_eq!(e.text(), expected, "{keys} on {text:?}");
+        assert_eq!(e.cursor(), TextPosition::new(line, 0), "{keys} on {text:?}");
+    }
+}
