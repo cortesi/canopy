@@ -684,7 +684,9 @@ fn render_table(tbl: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
     format_markdown_table(&rows)
 }
 
-/// Return the text of the first paragraph of `body` that has any.
+/// Return the text of the first paragraph of `body` that has any. The preview
+/// does not show the text of a text box, or text that moved away, so that text
+/// does not count.
 fn first_paragraph_text(body: Node<'_, '_>) -> Option<String> {
     body.children()
         .filter(|n| n.is_element() && n.tag_name().name() == "p")
@@ -692,6 +694,10 @@ fn first_paragraph_text(body: Node<'_, '_>) -> Option<String> {
             let text: String = p
                 .descendants()
                 .filter(|n| n.is_element() && n.tag_name().name() == "t")
+                .filter(|t| {
+                    !t.ancestors()
+                        .any(|n| matches!(n.tag_name().name(), "txbxContent" | "moveFrom"))
+                })
                 .filter_map(|t| t.text())
                 .collect();
             text.trim().to_owned()
@@ -1140,6 +1146,19 @@ mod tests {
             preview(&items.concat())?,
             "1. A\n   1. x\n   2. y\n2. B\n\n   3. z"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_title_in_a_text_box_does_not_hide_the_title_property() -> anyhow::Result<()> {
+        // The preview does not show the text of a text box.
+        let body = "<w:p/><w:p><w:r><w:pict><w:txbxContent><w:p><w:r><w:t>Report</w:t></w:r></w:p>\
+                    </w:txbxContent></w:pict></w:r></w:p><w:p><w:r><w:t>Body</w:t></w:r></w:p>";
+        let dir = tempdir()?;
+        let path = dir.path().join("report.docx");
+        fs::write(&path, synthetic_test_docx("Report", "", body))?;
+        let doc = extract_docx(&path, &CancelToken::new())?;
+        assert_eq!(doc.markdown, "# Report\n\nBody");
         Ok(())
     }
 
