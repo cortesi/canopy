@@ -50,6 +50,11 @@ use crate::{
 // https://spec.commonmark.org/0.29/#link-destination
 pub const LINK_MAX_NESTED_PARENS: usize = 32;
 
+/// How many wikilinks can be open at once. A wikilink reads its whole target
+/// when it closes, so images nested without a limit would cost the square of
+/// their number.
+const WIKILINK_MAX_NESTED: usize = 32;
+
 #[derive(Debug, Default, Clone)]
 pub struct Item {
     pub start: usize,
@@ -829,7 +834,7 @@ impl<'input> ParserInner<'input> {
                         .map(|ix| self.tree[ix].item.body == ItemBody::MaybeLinkOpen)
                         .unwrap_or(false);
                     if self.options.contains(Options::ENABLE_WIKILINKS) && link_open_doubled {
-                        self.wikilink_stack.push(LinkStackEl {
+                        self.wikilink_stack.push_innermost(LinkStackEl {
                             node: cur_ix,
                             ty: LinkStackTy::Link,
                         });
@@ -848,7 +853,7 @@ impl<'input> ParserInner<'input> {
                         .map(|ix| self.tree[ix].item.body == ItemBody::MaybeLinkOpen)
                         .unwrap_or(false);
                     if self.options.contains(Options::ENABLE_WIKILINKS) && link_open_doubled {
-                        self.wikilink_stack.push(LinkStackEl {
+                        self.wikilink_stack.push_innermost(LinkStackEl {
                             node: cur_ix,
                             ty: LinkStackTy::Image,
                         });
@@ -2147,6 +2152,15 @@ struct LinkStack {
 impl LinkStack {
     fn push(&mut self, el: LinkStackEl) {
         self.inner.push(el);
+    }
+
+    /// Push a wikilink, dropping the outermost one past the limit.
+    fn push_innermost(&mut self, el: LinkStackEl) {
+        if self.inner.len() == WIKILINK_MAX_NESTED {
+            self.inner.remove(0);
+            self.disabled_ix = self.disabled_ix.saturating_sub(1);
+        }
+        self.push(el);
     }
 
     fn pop(&mut self) -> Option<LinkStackEl> {
