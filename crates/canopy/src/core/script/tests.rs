@@ -1,6 +1,9 @@
 //! Tests for the Luau scripting host.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+};
 
 use proptest::{
     prelude::*,
@@ -21,6 +24,8 @@ use crate::{
     },
     derive_commands,
     error::Result,
+    geom::Size,
+    input::Event,
     render::MotionSettings,
     runtime::TurnInput,
     testing::ttree::{get_state, run_ttree},
@@ -839,6 +844,17 @@ fn script_identifier_exhaustion_is_reported() -> Result<()> {
     })
 }
 
+/// Return how many scripts the script host keeps.
+fn cached_scripts(host: &LuauHost) -> usize {
+    host.state.borrow().scripts.scripts.len()
+}
+
+/// Return the bytes that the script VM holds.
+fn vm_heap(canopy: &Canopy) -> usize {
+    let runtime = canopy.script.host.runtime.borrow();
+    runtime.as_ref().expect("a runtime").heap_used_bytes()
+}
+
 #[test]
 fn an_evaluation_leaves_its_script_neither_in_the_cache_nor_in_the_vm() -> Result<()> {
     /// Size of the string that each evaluation holds as a constant.
@@ -847,12 +863,7 @@ fn an_evaluation_leaves_its_script_neither_in_the_cache_nor_in_the_vm() -> Resul
     const EVALUATIONS: usize = 64;
 
     let mut canopy = CanopyBuilder::new().build()?;
-    let scripts = |canopy: &Canopy| canopy.script.host.state.borrow().scripts.scripts.len();
-    let heap = |canopy: &Canopy| {
-        let runtime = canopy.script.host.runtime.borrow();
-        runtime.as_ref().expect("a runtime").heap_used_bytes()
-    };
-    let before = scripts(&canopy);
+    let before = cached_scripts(&canopy.script.host);
     canopy.eval_script(
         r#"
         local text = "kept"
@@ -861,16 +872,18 @@ fn an_evaluation_leaves_its_script_neither_in_the_cache_nor_in_the_vm() -> Resul
     )?;
     canopy.eval_script("canopy.wait_for(function() return true end, 10)")?;
     assert!(canopy.eval_script("error('failed')").is_err());
-    assert_eq!(scripts(&canopy), before);
+    assert_eq!(cached_scripts(&canopy.script.host), before);
 
-    let heap_before = heap(&canopy);
+    let heap_before = vm_heap(&canopy);
     let text = "x".repeat(TEXT_BYTES);
     for index in 0..EVALUATIONS {
         // The VM holds equal strings once, so each evaluation has its own, in
         // a call that the compiler does not fold.
         canopy.eval_script(&format!("return select('#', '{index}{text}')"))?;
     }
-    let growth = heap(&canopy).saturating_sub(heap_before);
+    let growth = vm_heap(&canopy).saturating_sub(heap_before);
+    // Ruau frees an old script in a major collection, which is due after 4 MiB
+    // of growth (`GC_MAJOR_STEP_BYTES`). The bound of 8 MiB leaves room for it.
     assert!(
         growth < EVALUATIONS * TEXT_BYTES / 2,
         "the VM collects the scripts that ran: it grew by {growth} bytes"
@@ -881,6 +894,79 @@ fn an_evaluation_leaves_its_script_neither_in_the_cache_nor_in_the_vm() -> Resul
         canopy.take_script_logs(),
         ["kept"],
         "a callback outlives the evaluation that bound it"
+    );
+    Ok(())
+}
+
+/// The start of an evaluation unloads its script, so while the evaluation waits
+/// only its invocation keeps the code that it still has to run.
+#[test]
+fn a_parked_evaluation_keeps_its_code_and_its_module_across_a_collection() -> Result<()> {
+    /// Size of a string that a callback allocates. It is past the 4 MiB of
+    /// growth after which Ruau runs a major collection
+    /// (`GC_MAJOR_STEP_BYTES`).
+    const TEXT_BYTES: usize = 8 * 1024 * 1024;
+
+    let modules = tempfile::tempdir().map_err(error::Error::app)?;
+    fs::write(
+        modules.path().join("counter.luau"),
+        "local counter = { count = 40 }\nreturn counter\n",
+    )
+    .map_err(error::Error::app)?;
+    let mut canopy = CanopyBuilder::new()
+        .user_script_root(modules.path().to_owned(), ScriptTrust::TrustedLocal)
+        .build()?;
+    canopy.set_screen_size(Size::new(10, 2))?;
+    canopy.eval_script(&format!(
+        r#"
+        local held = ""
+        canopy.bind({{ key = "h", description = "Hold", action = function()
+            held = string.rep("h", {TEXT_BYTES})
+        end }})
+        canopy.bind({{ key = "d", description = "Drop", action = function()
+            held = string.rep("d", {TEXT_BYTES})
+            held = ""
+        end }})
+        "#
+    ))?;
+
+    let parked = canopy.turn(TurnInput::StartEval(EvalRequest::new(
+        r#"local counter = require("@user/counter")
+counter.count += 1
+canopy.wait_for(function() return canopy.input_count() >= 3 end)
+local function late(): string return "a late constant" end
+counter.count += 1
+canopy.log(`{late()} {counter.count}`)
+error("raised late")"#,
+    )))?;
+    assert!(parked.completed.is_empty(), "the evaluation waits");
+
+    let press = |canopy: &mut Canopy, key: char| {
+        canopy.turn(TurnInput::Events(vec![Event::Key(key.into())]))
+    };
+    let before = vm_heap(&canopy);
+    assert!(press(&mut canopy, 'h')?.completed.is_empty());
+    let held = vm_heap(&canopy);
+    assert!(held > before + TEXT_BYTES, "{before} {held}");
+    assert!(press(&mut canopy, 'd')?.completed.is_empty());
+    let after = vm_heap(&canopy);
+    assert!(
+        after < before + TEXT_BYTES / 2,
+        "a major collection runs while the evaluation waits: {before} {held} {after}"
+    );
+
+    let mut completed = press(&mut canopy, 'x')?.completed;
+    for _ in 0..4 {
+        if completed.is_empty() {
+            completed = canopy.turn(TurnInput::Wake)?.completed;
+        }
+    }
+    let outcome = completed.pop().expect("the evaluation resumes and ends");
+    assert_eq!(outcome.logs, ["a late constant 42"]);
+    let error = outcome.into_result().expect_err("the evaluation raises");
+    assert!(
+        error.to_string().starts_with("canopy:7: raised late"),
+        "{error}"
     );
     Ok(())
 }
