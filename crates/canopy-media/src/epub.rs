@@ -11,9 +11,9 @@ use roxmltree::{Children, Document, Node};
 use crate::{
     CancelToken, PreviewError,
     archive::{
-        DOCUMENT_ARCHIVE_LIMIT, NESTED_MARK_LIMIT, TOTAL_READ_LIMIT, TRUNCATION_NOTICE,
-        WALK_OUTPUT_LIMIT, collapse_whitespace, format_markdown_table, open_zip, push_bounded,
-        read_entry_text, resolve_relative,
+        DOCUMENT_ARCHIVE_LIMIT, MARKDOWN_OUTPUT_LIMIT, NESTED_MARK_LIMIT, TOTAL_READ_LIMIT,
+        TRUNCATION_NOTICE, WALK_OUTPUT_LIMIT, collapse_whitespace, format_markdown_table, open_zip,
+        push_bounded, read_entry_text, resolve_relative,
     },
 };
 
@@ -457,9 +457,16 @@ fn render_html_list(node: Node<'_, '_>, ordered: bool, out: &mut String) {
         let text = texts.last_mut().unwrap_or(&mut *out);
         let Some(list) = lists.last_mut() else { break };
         let Some(item) = &mut list.item else {
-            let next = list
-                .items
-                .find(|n| n.is_element() && n.tag_name().name().eq_ignore_ascii_case("li"));
+            // The indent of an item grows with its level, so lists stop where
+            // nothing more can show, also when the items drop their blanks and
+            // the indents of the lists that they start with.
+            let held = out.len() + texts.iter().map(String::len).sum::<usize>();
+            let next = if held > WALK_OUTPUT_LIMIT + MARKDOWN_OUTPUT_LIMIT {
+                None
+            } else {
+                list.items
+                    .find(|n| n.is_element() && n.tag_name().name().eq_ignore_ascii_case("li"))
+            };
             if let Some(next) = next {
                 list.index += 1;
                 list.item = Some(next.children());
@@ -1149,7 +1156,6 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
-    use crate::archive::MARKDOWN_OUTPUT_LIMIT;
 
     /// More levels than a walk that recurses finds stack for.
     const DEEP: usize = 20_000;
@@ -1378,6 +1384,18 @@ mod tests {
         ));
         assert!(quoted.len() > WALK_OUTPUT_LIMIT, "{}", quoted.len());
         assert!(quoted.len() < WALK_OUTPUT_LIMIT + 1024, "{}", quoted.len());
+    }
+
+    #[test]
+    fn nested_lists_stop_at_the_walk_limit() {
+        let (start, end) = ("<ul><li>a".repeat(100), "</li></ul>".repeat(100));
+        let items = "<li>a</li>".repeat(60_000);
+        let listed = xhtml_to_markdown(&format!(
+            "<html><body>{start}<ul>{items}</ul>{end}</body></html>"
+        ));
+        assert!(listed.len() > WALK_OUTPUT_LIMIT, "{}", listed.len());
+        let bound = WALK_OUTPUT_LIMIT + MARKDOWN_OUTPUT_LIMIT + 64 * 1024;
+        assert!(listed.len() < bound, "{}", listed.len());
     }
 
     #[test]
