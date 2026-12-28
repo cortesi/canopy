@@ -29,24 +29,32 @@ impl<'a> BufTest<'a> {
         Self { buf }
     }
 
-    /// Return one row as a string, rendering NULL cells as the NULL marker.
-    fn row_string(&self, y: u32) -> String {
+    /// Return the grapheme of each cell of row `y`, with the NULL marker for a
+    /// NULL cell and for the second cell of a wide character.
+    fn row_cells(&self, y: u32) -> impl Iterator<Item = String> {
         (0..self.buf.size().w)
-            .filter_map(|x| self.buf.get(Point { x, y }))
+            .filter_map(move |x| self.buf.get(Point { x, y }))
             .map(|cell| match cell.display_char() {
-                '\0' => NULL_MARKER,
-                ch => ch,
+                '\0' => NULL_MARKER.to_string(),
+                _ => cell.rendered_text(),
             })
+    }
+
+    /// Return the rows that a match compares.
+    fn rows(&self) -> Vec<String> {
+        (0..self.buf.size().h)
+            .map(|y| self.row_cells(y).collect())
             .collect()
     }
 
     /// Returns true if the buffer content matches the expected lines.
     fn matches(&self, expected: &[&str]) -> bool {
-        expected.len() == self.buf.size().h as usize
-            && expected
+        let rows = self.rows();
+        rows.len() == expected.len()
+            && rows
                 .iter()
-                .enumerate()
-                .all(|(y, line)| self.row_string(y as u32).trim_end() == line.trim_end())
+                .zip(expected)
+                .all(|(row, line)| row.trim_end() == line.trim_end())
     }
 
     /// Assert that the buffer matches the expected lines with pretty printed
@@ -59,7 +67,6 @@ impl<'a> BufTest<'a> {
     /// output on failure, with optional context information.
     pub fn assert_matches_with_context(&self, expected: &[&str], context: Option<&str>) {
         if !self.matches(expected) {
-            let actual_lines = self.lines();
             let width = expected.first().map(|l| l.len()).unwrap_or(10).max(10);
 
             if let Some(ctx) = context {
@@ -75,7 +82,7 @@ impl<'a> BufTest<'a> {
 
             println!("\nActual:");
             println!("┌{}┐", "─".repeat(width));
-            for line in &actual_lines {
+            for line in self.rows() {
                 println!("│{line:width$}│");
             }
             println!("└{}┘", "─".repeat(width));
@@ -136,7 +143,13 @@ impl<'a> BufTest<'a> {
     /// each cell, with `X` for a NULL cell and for the second cell of a wide
     /// character.
     pub fn lines(&self) -> Vec<String> {
-        (0..self.buf.size().h).map(|y| self.row_string(y)).collect()
+        (0..self.buf.size().h)
+            .map(|y| {
+                self.row_cells(y)
+                    .filter_map(|cell| cell.chars().next())
+                    .collect()
+            })
+            .collect()
     }
 }
 
@@ -169,6 +182,17 @@ mod tests {
         let matcher = BufTest::new(&buf);
         assert!(matcher.matches(&["hello", "XXXXX", "XXXXX"]));
         assert!(!matcher.matches(&["world", "XXXXX", "XXXXX"]));
+    }
+
+    #[test]
+    fn a_match_compares_whole_graphemes() {
+        let mut buf = TermBuf::new(Size::new(4, 1), ' ', test_style()).unwrap();
+        buf.text(&test_style(), Line::new(0, 0, 4), "e\u{301}界")
+            .unwrap();
+        let bt = BufTest::new(&buf);
+        assert!(bt.matches(&["e\u{301}界X"]));
+        assert!(!bt.matches(&["e界X"]), "the base alone is another text");
+        assert_eq!(bt.lines(), ["e界X "]);
     }
 
     #[test]
