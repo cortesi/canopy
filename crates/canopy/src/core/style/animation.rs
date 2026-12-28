@@ -365,6 +365,12 @@ impl Animation {
     /// Return the color at a position within a run, in nanoseconds.
     fn color_at(&self, run: u128) -> Color {
         let first = &self.stops[0];
+        let duration = self.duration.as_nanos();
+        // Runs of no length never leave the first stop, as a drift or a cursor
+        // of no period holds still.
+        if duration == 0 && self.repeats() {
+            return first.color;
+        }
         if self.easing == Easing::Hold {
             return self
                 .stops
@@ -374,7 +380,6 @@ impl Animation {
                 .unwrap_or(first)
                 .color;
         }
-        let duration = self.duration.as_nanos();
         let position = if duration == 0 {
             1.0
         } else {
@@ -614,6 +619,23 @@ mod tests {
         };
         assert_eq!(held.color(&after), Color::White);
         assert_eq!(held.next_change(&after, sample), Some(t0 + MS(2250)));
+    }
+
+    #[test]
+    fn a_repeating_animation_of_no_length_holds_its_first_color() {
+        let clocks = clocks(Instant::now(), 100);
+        for held in [
+            Animation::blink(Color::White, Color::Black, Duration::ZERO, Duration::ZERO),
+            Animation::pulse(Color::White, Color::Black, Duration::ZERO),
+        ] {
+            assert_eq!(held.rest(), Color::White);
+            assert_eq!(held.color(&clocks), Color::White);
+            assert_eq!(held.next_change(&clocks, MS(33)), None);
+        }
+        // A single run of no length is over at once.
+        let fade = Animation::fade(Color::White, Color::Black, Duration::ZERO);
+        assert_eq!(fade.rest().rgb(), (0, 0, 0));
+        assert_eq!(fade.color(&clocks).rgb(), (0, 0, 0));
     }
 
     #[test]
