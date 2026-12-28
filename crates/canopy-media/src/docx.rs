@@ -321,9 +321,9 @@ struct Lists {
     started: HashSet<(usize, usize)>,
     /// The items that the next one may nest in, the outer one first.
     open: Vec<OpenItem>,
-    /// Whether the text right before the next item has a line such as `1. a`,
-    /// which makes a Markdown list too.
-    typed: bool,
+    /// The Markdown list that the text right before the next item leaves open,
+    /// by a line such as `1. a`: its last number and the character after that.
+    typed: Option<(usize, char)>,
 }
 
 struct OpenItem {
@@ -418,11 +418,10 @@ impl Lists {
             // A reader counts from the first item of a Markdown list on, so an
             // item with another number than that starts a list of its own, by
             // the other character after its number.
-            let before = sibling.as_ref().and_then(|item| item.number);
+            let before = sibling.as_ref().map_or(self.typed, |item| item.number);
             let (follows, delimiter) = match before {
                 Some((last, delimiter)) if last + 1 == number => (true, delimiter),
                 Some((_, '.')) => (false, ')'),
-                None if self.typed => (false, ')'),
                 _ => (false, '.'),
             };
             // Right below a line of text, Markdown starts a list only at 1.
@@ -432,7 +431,7 @@ impl Lists {
             marker = format!("{number}{delimiter}");
             shown = Some((number, delimiter));
         }
-        self.typed = false;
+        self.typed = None;
         let column = indent + marker.len() + 1;
         self.open.push(OpenItem {
             level,
@@ -498,17 +497,14 @@ impl Lists {
         }
     }
 
-    /// End every Markdown list at a block that shows `text` and is in `list`,
-    /// so that the next item starts one.
-    fn end(&mut self, text: &str, list: Option<ListRef>) {
+    /// End every Markdown list at a block that is in `list`, so that the next
+    /// item starts one.
+    fn end(&mut self, list: Option<ListRef>) {
         if list == Some(ListRef::Unknown) {
             self.restart();
         }
         self.open.clear();
-        self.typed = text.lines().any(|line| {
-            let line = line.trim_start();
-            block_marker(line).is_some_and(|marker| line[marker..].starts_with('.'))
-        });
+        self.typed = None;
     }
 }
 
@@ -575,7 +571,7 @@ fn render_block_children(
                 }
                 let table = render_table(child, ctx);
                 if !table.is_empty() {
-                    lists.end("", None);
+                    lists.end(None);
                     if !out.is_empty() && !out.ends_with("\n\n") {
                         *truncated |= !push_within(out, "\n", limit);
                     }
@@ -647,26 +643,21 @@ fn render_paragraph(
 
     // Check heading / quote styles first.
     if let Some(style_name) = style.as_deref() {
-        if let Some(level) = heading_level(style_name) {
-            lists.end(trimmed, list);
-            let hashes = "#".repeat(level);
-            return Some(RenderedParagraph {
-                text: format!("{hashes} {trimmed}"),
-                ..RenderedParagraph::default()
-            });
-        }
-        if style_name.contains("quote") {
-            lists.end(trimmed, list);
+        let text = if let Some(level) = heading_level(style_name) {
+            Some(format!("{} {trimmed}", "#".repeat(level)))
+        } else if style_name.contains("quote") {
             let quoted: Vec<String> = trimmed.lines().map(|line| format!("> {line}")).collect();
+            Some(quoted.join("\n"))
+        } else if style_name == "subtitle" {
+            Some(format!("*{trimmed}*"))
+        } else {
+            None
+        };
+        if let Some(text) = text {
+            lists.end(list);
+            (_, lists.typed) = typed_lists(None, &text, false);
             return Some(RenderedParagraph {
-                text: quoted.join("\n"),
-                ..RenderedParagraph::default()
-            });
-        }
-        if style_name == "subtitle" {
-            lists.end(trimmed, list);
-            return Some(RenderedParagraph {
-                text: format!("*{trimmed}*"),
+                text,
                 ..RenderedParagraph::default()
             });
         }
@@ -691,14 +682,105 @@ fn render_paragraph(
     // A paragraph taken out of a list goes on with the text of the item before
     // it, if there is one, and so leaves the nesting of the later items alone.
     if unlisted {
+        lists.typed = None;
         return Some(lists.lines(" ".repeat(lists.column()), trimmed));
     }
 
-    lists.end(trimmed, list);
+    // The numbers beside a list of the file show as the text spells them out.
+    let before = lists.open.first().map_or(lists.typed, |item| item.number);
+    let keep = !lists.counters.is_empty();
+    lists.end(list);
+    let (text, typed) = typed_lists(before, trimmed, keep);
+    lists.typed = typed;
     Some(RenderedParagraph {
-        text: trimmed.to_owned(),
-        ..RenderedParagraph::default()
+        marks: text.len() - trimmed.len(),
+        text,
+        is_list: false,
     })
+}
+
+/// Return the number that `line` starts with and the character after it, if the
+/// reader takes the line for an item of an ordered list.
+fn typed_number(line: &str) -> Option<(usize, char)> {
+    let digits = block_marker(line).filter(|digits| (1..=9).contains(digits))?;
+    let mut rest = line[digits..].chars();
+    let delimiter = rest.next()?;
+    let ends = rest.next().is_none_or(|c| matches!(c, ' ' | '\t' | '\n'));
+    ends.then_some((line[..digits].parse().ok()?, delimiter))
+}
+
+/// Return `text`, the lines of a paragraph, and the ordered list that the
+/// reader still has open after it, by its last number and the character after
+/// that. Before the paragraph it has `list` open. The reader counts on from the
+/// first item of a list, so with `keep`, a line that would show with another
+/// number than its own gets a backslash, which makes it text.
+fn typed_lists(
+    mut list: Option<(usize, char)>,
+    text: &str,
+    keep: bool,
+) -> (String, Option<(usize, char)>) {
+    let mut out = String::with_capacity(text.len());
+    // Whether the line before is in an item or a quote, which any item ends,
+    // and the column from which a line is in that item too.
+    let (mut nested, mut column) = (false, 4);
+    // Whether a line can go on with the text of the one before it. In such text
+    // outside an item, only text after a 1 makes a list.
+    let mut in_text = false;
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        let rest = line.trim_start_matches([' ', '\t']);
+        let blanks = &line[..line.len() - rest.len()];
+        let indent = blanks.chars().fold(0, |column, c| match c {
+            '\t' => (column / 4 + 1) * 4,
+            _ => column + 1,
+        });
+        out.push_str(blanks);
+        let mut chars = rest.chars();
+        let first = chars.next();
+        let is_item = chars.next().is_none_or(|c| matches!(c, ' ' | '\t'));
+        let typed = typed_number(rest).filter(|&(number, delimiter)| {
+            let has_text = || !rest.trim_end().ends_with(delimiter);
+            nested || !in_text || (number == 1 && has_text())
+        });
+        match (first, typed) {
+            (None, _) => in_text = false,
+            _ if indent >= column => in_text |= nested,
+            (_, Some((number, delimiter))) => {
+                let joined = list.filter(|(_, open)| *open == delimiter);
+                let shown = joined.map_or(number, |(last, _)| last + 1);
+                let digits = rest.find(delimiter).unwrap_or_default();
+                if keep && shown != number {
+                    out.push_str(&rest[..digits]);
+                    out.push('\\');
+                    out.push_str(&rest[digits..]);
+                    if !in_text {
+                        (list, nested, column) = (None, false, 4);
+                    }
+                    in_text = true;
+                    continue;
+                }
+                list = Some((shown, delimiter));
+                (nested, column, in_text) = (true, digits + 2, true);
+            }
+            (Some('-' | '*' | '+'), _) if is_item => {
+                (list, nested, column, in_text) = (None, true, 2, true);
+            }
+            (Some('>'), _) => (list, nested, column, in_text) = (None, true, 4, true),
+            (Some('-' | '*' | '#' | '`' | '~' | '<' | '_'), _) if block_marker(rest).is_some() => {
+                (list, nested, column, in_text) = (None, false, 4, false);
+            }
+            _ => {
+                if !in_text {
+                    (list, nested, column) = (None, false, 4);
+                }
+                in_text = true;
+            }
+        }
+        out.push_str(rest);
+    }
+    (out, list)
 }
 
 /// Return the place in `line`, a line of text in a list item, of a character
@@ -2705,6 +2787,62 @@ mod tests {
             preview(&(item(2, 0, "x") + &text + &item(2, 1, "y")))?,
             "1. x\n\n   \\# a\n\n   b\n\\---\n\n   1. y"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_typed_number_and_an_item_leave_each_other_as_they_are() -> anyhow::Result<()> {
+        let x = || item(2, 0, "x");
+        let typed = |text: &str| styled("Normal", &text.replace('|', "</w:t><w:br/><w:t>"));
+        let heading = |text: &str| styled("Heading3", text);
+        for (body, shown) in [
+            // A heading or a quote opens no list, and neither does the text
+            // after another number than 1.
+            (
+                [heading("1. a"), x(), typed("1) b")],
+                "### 1. a\n\n1. x\n\n1) b",
+            ),
+            (
+                [styled("Quote", "1. a"), x(), typed("1) b")],
+                "> 1. a\n\n1. x\n\n1) b",
+            ),
+            (
+                [typed("see|2. a"), x(), typed("1) b")],
+                "see\n2. a\n\n1. x\n\n1) b",
+            ),
+            (
+                [typed("1.\u{a0}a"), x(), typed("1) b")],
+                "1.\u{a0}a\n\n1. x\n\n1) b",
+            ),
+            // Only the last of two lists is open.
+            ([typed("1. a|1) b"), x(), x()], "1. a\n1) b\n\n1. x\n2. x"),
+            ([typed("1. a||b"), x(), x()], "1. a\n\nb\n\n1. x\n2. x"),
+            ([typed("1. a|- b"), x(), x()], "1. a\n- b\n\n1. x\n2. x"),
+            // These would be one list.
+            (
+                [typed("see|1. a"), x(), typed("1) b")],
+                "see\n1. a\n\n1) x\n\n1\\) b",
+            ),
+            ([typed("1. a"), typed("2. b"), x()], "1. a\n\n2. b\n\n1) x"),
+            ([x(), typed("1. b"), x()], "1. x\n\n1\\. b\n\n2. x"),
+            (
+                [x(), typed("1. b|5. c"), typed("4. d")],
+                "1. x\n\n1\\. b\n5. c\n\n4. d",
+            ),
+            (
+                [typed("- a|b|5. c"), x(), typed("4. d|9. e")],
+                "- a\nb\n5. c\n\n1) x\n\n4. d\n9\\. e",
+            ),
+            // The tab makes the first line code, which does not go on.
+            (
+                [typed("a||\t3. b|10. c"), x(), x()],
+                "a\n\n\t3. b\n10. c\n\n1) x\n2) x",
+            ),
+            // And these are one with the numbers that they have.
+            ([x(), typed("2. b"), typed("3. c")], "1. x\n\n2. b\n\n3. c"),
+        ] {
+            assert_eq!(preview(&body.concat())?, shown);
+        }
         Ok(())
     }
 
