@@ -240,22 +240,24 @@ fn rewrite_root_stroke_width(svg: &str, stroke_tenths: u8) -> Cow<'_, str> {
 /// Locate the byte offset of the opening `<svg` tag (skipping XML
 /// prolog/comments).
 fn find_root_svg_tag_start(svg: &str) -> Option<usize> {
-    let bytes = svg.as_bytes();
     let mut pos = 0;
-    while pos + 4 <= bytes.len() {
-        if bytes[pos] == b'<'
-            && bytes
-                .get(pos + 1..pos + 4)
-                .is_some_and(|s| s.eq_ignore_ascii_case(b"svg"))
-            && bytes
-                .get(pos + 4)
+    loop {
+        pos += svg[pos..].find('<')?;
+        let tag = &svg.as_bytes()[pos + 1..];
+        if tag.starts_with(b"!--") {
+            pos += svg[pos..].find("-->")?;
+        } else if tag
+            .get(..3)
+            .is_some_and(|name| name.eq_ignore_ascii_case(b"svg"))
+            && tag
+                .get(3)
                 .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
         {
             return Some(pos);
+        } else {
+            pos += 1;
         }
-        pos += 1;
     }
-    None
 }
 
 /// Find the byte range of the value inside `attr="..."` or `attr='...'` within
@@ -334,6 +336,13 @@ mod tests {
         assert!(
             rewritten.contains(r#"stroke-width="5.00""#),
             "expected 2.5 * (48/24) = 5.00, got: {rewritten}"
+        );
+
+        // A tag in a comment before the root is not the root.
+        let comment = r#"<?xml version="1.0"?><!-- <svg stroke-width="1"> -->"#;
+        assert_eq!(
+            rewrite_root_stroke_width(&format!("{comment}{svg48}"), 25),
+            format!("{comment}{rewritten}")
         );
 
         // Fill-only SVG without root stroke-width stays untouched.
