@@ -8,12 +8,14 @@
 use std::{
     collections::{HashMap, HashSet},
     fmt::Write as _,
+    fs::File,
     iter, mem,
     path::Path,
     str::FromStr,
 };
 
 use roxmltree::{Children, Document, Node};
+use zip::ZipArchive;
 
 use crate::{
     CancelToken, PreviewError,
@@ -67,17 +69,17 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
     let mut archive = open_zip(path)?;
     let mut budget = TOTAL_READ_LIMIT;
 
-    let (title, author, subject) = read_entry_text(&mut archive, "docProps/core.xml", &mut budget)?
+    let (title, author, subject) = read_optional(&mut archive, "docProps/core.xml", &mut budget)
         .map_or((None, None, None), |xml| parse_core_props(&xml));
 
     if cancel.is_cancelled() {
         return Err(PreviewError::Cancelled);
     }
 
-    let rels = read_entry_text(&mut archive, "word/_rels/document.xml.rels", &mut budget)?
+    let rels = read_optional(&mut archive, "word/_rels/document.xml.rels", &mut budget)
         .map_or_else(HashMap::new, |xml| parse_hyperlinks(&xml));
 
-    let mut numbering = read_entry_text(&mut archive, "word/numbering.xml", &mut budget)?
+    let mut numbering = read_optional(&mut archive, "word/numbering.xml", &mut budget)
         .map_or_else(Numbering::default, |xml| parse_numbering(&xml));
 
     let Some(doc_xml) = read_entry_text(&mut archive, "word/document.xml", &mut budget)? else {
@@ -88,7 +90,7 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
 
     // The styles come last, so that they take nothing from the text.
     if !numbering.lists.is_empty()
-        && let Some(xml) = read_entry_text(&mut archive, "word/styles.xml", &mut budget)?
+        && let Some(xml) = read_optional(&mut archive, "word/styles.xml", &mut budget)
     {
         numbering.styles = parse_styles(&xml, &numbering);
     }
@@ -158,6 +160,12 @@ pub fn extract_docx(path: &Path, cancel: &CancelToken) -> Result<DocxDocument, P
         author,
         markdown,
     })
+}
+
+/// Read a part that the preview can do without. One that is damaged, encrypted,
+/// or packed in an unknown way counts as missing, so that the text still shows.
+fn read_optional(archive: &mut ZipArchive<File>, name: &str, budget: &mut usize) -> Option<String> {
+    read_entry_text(archive, name, budget).ok().flatten()
 }
 
 /// The target of an external link, as Markdown shows it after the text.
@@ -2674,6 +2682,39 @@ mod tests {
                 "| [a](http://x y)[a](http://x y)shown[a](http://x y) |\n| --- |\n",
                 "{open}"
             );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_damaged_part_does_not_hide_the_text() -> anyhow::Result<()> {
+        let heading = style("Heading1", "", r#"<w:numId w:val="1"/>"#);
+        let body = styled("Heading1", "A") + &item(1, 0, "x");
+        let whole = test_docx(["Title", ""], &body, &numbered(1, ""), &heading);
+        for part in [
+            "docProps/core.xml",
+            "word/_rels/document.xml.rels",
+            "word/numbering.xml",
+            "word/styles.xml",
+        ] {
+            // The bytes of the local and of the central header of the part.
+            for (local, central, bits) in [(14, 16, 0xff), (8, 10, 0x63), (6, 8, 1)] {
+                let mut bytes = whole.clone();
+                for place in 46..bytes.len() - part.len() {
+                    if bytes[place..].starts_with(part.as_bytes()) {
+                        if bytes[place - 46..].starts_with(b"PK\x01\x02") {
+                            bytes[place - 46 + central] ^= bits;
+                        } else {
+                            bytes[place - 30 + local] ^= bits;
+                        }
+                    }
+                }
+                let dir = tempdir()?;
+                let path = dir.path().join("damaged.docx");
+                fs::write(&path, bytes)?;
+                let text = extract_docx(&path, &CancelToken::new())?.markdown;
+                assert!(text.contains("# A\n\n"), "{part}: {text}");
+            }
         }
         Ok(())
     }
