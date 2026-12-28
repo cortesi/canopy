@@ -514,7 +514,7 @@ fn render_html_list(node: Node<'_, '_>, ordered: bool, out: &mut String) {
                     text.push_str(trimmed_para);
                 }
             }
-            _ => render_inline_node(sub, &HashMap::new(), text),
+            _ => render_inline_node(sub, &DeepCells::new(), text),
         }
     }
     out.push('\n');
@@ -545,18 +545,44 @@ fn has_block_child(node: Node<'_, '_>) -> bool {
     })
 }
 
+/// The text of the cells past [`NESTED_MARK_LIMIT`] others. The blanks at the
+/// start of a cell depend on what comes before it, so each cell has a text to
+/// follow nothing, a blank, and a word.
+type DeepCells = HashMap<NodeId, [String; 3]>;
+
 fn render_inline_html(node: Node<'_, '_>) -> String {
-    render_inline_with(node, &HashMap::new())
+    render_inline_with(node, &DeepCells::new())
 }
 
-/// Render the inline content of `node`, with the text in `known` for the nodes
-/// that it names.
-fn render_inline_with(node: Node<'_, '_>, known: &HashMap<NodeId, String>) -> String {
+/// Render the inline content of `node`, with the text in `deep` for its cells.
+fn render_inline_with(node: Node<'_, '_>, deep: &DeepCells) -> String {
     let mut out = String::new();
     for child in node.children() {
-        render_inline_node(child, known, &mut out);
+        render_inline_node(child, deep, &mut out);
     }
     out
+}
+
+/// Render the inline content of `cell` for each text that can come before it.
+fn render_deep_cell(cell: Node<'_, '_>) -> [String; 3] {
+    ["", " ", "x"].map(|before| {
+        let mut text = before.to_owned();
+        for child in cell.children() {
+            render_inline_node(child, &DeepCells::new(), &mut text);
+        }
+        text.split_off(before.len())
+    })
+}
+
+/// Append the text in `cell` that follows the end of `out`.
+fn push_deep_cell(cell: &[String; 3], out: &mut String) {
+    let [first, after_blank, after_word] = cell;
+    let text = match out.chars().last() {
+        None => first,
+        Some(last) if last.is_whitespace() => after_blank,
+        Some(_) => after_word,
+    };
+    out.push_str(text);
 }
 
 /// The mark that an inline element puts around the text in it.
@@ -589,9 +615,9 @@ struct OpenMark<'a> {
     text: String,
 }
 
-/// Append the inline Markdown of `node` to `out`, with the text in `known` for
-/// the nodes that it names.
-fn render_inline_node(node: Node<'_, '_>, known: &HashMap<NodeId, String>, out: &mut String) {
+/// Append the inline Markdown of `node` to `out`, with the text in `deep` for
+/// the cells in it.
+fn render_inline_node(node: Node<'_, '_>, deep: &DeepCells, out: &mut String) {
     let mut open: Vec<Children<'_, '_>> = Vec::new();
     let mut marks: Vec<OpenMark<'_>> = Vec::new();
     let mut next = Some(node);
@@ -599,8 +625,8 @@ fn render_inline_node(node: Node<'_, '_>, known: &HashMap<NodeId, String>, out: 
         let text = marks.last_mut().map_or(&mut *out, |mark| &mut mark.text);
         if let Some(node) = next {
             let tag = node.tag_name().name().to_ascii_lowercase();
-            if let Some(known) = known.get(&node.id()) {
-                text.push_str(known);
+            if let Some(cell) = deep.get(&node.id()) {
+                push_deep_cell(cell, text);
             } else if !render_inline_leaf(node, &tag, text) {
                 if marks.len() < NESTED_MARK_LIMIT
                     && let Some(mark) = Mark::of(node, &tag)
@@ -717,7 +743,7 @@ fn render_html_table(table: Node<'_, '_>) -> String {
         |n: &Node<'_, '_>| n.is_element() && n.tag_name().name().eq_ignore_ascii_case("tr");
     let mut rows = Vec::new();
     // The text of the cells past the limit, which each row around them shows.
-    let mut deep = HashMap::new();
+    let mut deep = DeepCells::new();
     // Where each cell around the node ends in the source.
     let mut around: Vec<usize> = Vec::new();
     for node in table.descendants() {
@@ -726,7 +752,7 @@ fn render_html_table(table: Node<'_, '_>) -> String {
         if is_cell(&node) && node.parent().is_some_and(|parent| is_row(&parent)) {
             around.push(range.end);
             if around.len() == NESTED_MARK_LIMIT + 1 {
-                deep.insert(node.id(), render_inline_html(node));
+                deep.insert(node.id(), render_deep_cell(node));
             }
         }
         if is_row(&node) && around.len() < NESTED_MARK_LIMIT {
@@ -1409,6 +1435,27 @@ mod tests {
         ));
         assert!(quoted.len() > WALK_OUTPUT_LIMIT, "{}", quoted.len());
         assert!(quoted.len() < WALK_OUTPUT_LIMIT + 1024, "{}", quoted.len());
+    }
+
+    #[test]
+    fn a_cell_past_the_limit_keeps_the_blanks_around_its_text() {
+        let (start, end) = ("<table><tr><td>", "</td></tr></table>");
+        let outer = NESTED_MARK_LIMIT;
+        for (before, inner, after, expected) in [
+            ("one", " two", " three", "one two three"),
+            ("one ", " two ", "three", "one two three"),
+            ("one", "two", "three", "onetwothree"),
+            ("one", "<b><br/>two</b>", "", "one **two**"),
+            ("one<b>", "<b><br/>two</b>", "</b>", "one ****two****"),
+        ] {
+            let table = xhtml_to_markdown(&format!(
+                "<html><body>{}{before}{start}{inner}{end}{after}{}</body></html>",
+                start.repeat(outer),
+                end.repeat(outer)
+            ));
+            let row = table.lines().next().unwrap_or_default();
+            assert_eq!(row, format!("| {expected} |"), "{before}{inner}{after}");
+        }
     }
 
     #[test]
