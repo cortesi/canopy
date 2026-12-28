@@ -964,13 +964,18 @@ fn list_of(ppr: Option<Node<'_, '_>>, numbering: &Numbering) -> (Option<ListRef>
     let level = own.and_then(item_level).or(style.level);
     // The style is for a level of its own list only.
     let link = style.link.filter(|_| own_list.is_none());
-    (own_list.or(style.list), level.or(link).unwrap_or(0))
+    let list = own_list.or(style.list);
+    match level.or(link).unwrap_or(0) {
+        level @ 0..=8 => (list, level.min(LIST_LEVEL_LIMIT)),
+        // Word has nine levels, and an item of any other counts nowhere.
+        _ if matches!(list, Some(ListRef::At(_))) => (Some(ListRef::Missing), 0),
+        _ => (list, 0),
+    }
 }
 
-/// Return the level that the `w:numPr` `node` names.
+/// Return the level that the `w:numPr` `node` names, in any number.
 fn item_level(node: Node<'_, '_>) -> Option<usize> {
-    let level: usize = number(node, "ilvl")?;
-    Some(level.min(LIST_LEVEL_LIMIT))
+    number(node, "ilvl")
 }
 
 fn heading_level(style_lower: &str) -> Option<usize> {
@@ -2393,6 +2398,9 @@ mod tests {
             preview(&body.concat())?,
             "1. a\n   - b\n\n   2. c\n2. d\n   1. e"
         );
+        // There is no level 9, so that item skips none and does not count.
+        let body = [item(2, 0, "a"), item(2, 9, "b"), item(2, 0, "c")];
+        assert_eq!(preview(&body.concat())?, "1. a\n- b\n\n2. c");
         // The first level of list 7 starts at 5.
         let body = [item(7, 2, "a"), item(7, 0, "b")];
         assert_eq!(preview(&body.concat())?, "1. a\n\n6) b");
