@@ -186,7 +186,9 @@ pub(crate) fn escape_table_cell(text: &str) -> String {
     collapse_whitespace(text).replace('|', "\\|")
 }
 
-/// Render rows of strings as a GFM Markdown table.
+/// Render rows of strings as a GFM Markdown table, up to the first row that
+/// passes [`MARKDOWN_OUTPUT_LIMIT`]: a row is as wide as the widest one, so
+/// short rows can grow far past the text that they hold.
 pub(crate) fn format_markdown_table(rows: &[Vec<String>]) -> String {
     let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
     if rows.is_empty() || cols == 0 {
@@ -211,7 +213,30 @@ pub(crate) fn format_markdown_table(rows: &[Vec<String>]) -> String {
     }
     out.push('\n');
     for row in &rows[1..] {
+        if out.len() > MARKDOWN_OUTPUT_LIMIT {
+            break;
+        }
         write_row(&mut out, row);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_of_short_rows_under_a_wide_one_stops_at_the_output_limit() {
+        let cols = 2_000;
+        let mut rows = vec![vec!["head".to_owned(); cols]];
+        rows.extend(vec![vec!["cell".to_owned()]; 2_000]);
+        let table = format_markdown_table(&rows);
+        assert!(table.len() > MARKDOWN_OUTPUT_LIMIT, "{}", table.len());
+        let row = cols * "| head ".len() + "|\n".len();
+        assert!(
+            table.len() <= MARKDOWN_OUTPUT_LIMIT + row,
+            "{}",
+            table.len()
+        );
+    }
 }
