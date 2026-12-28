@@ -390,3 +390,29 @@ fn word_operators_take_the_last_character_of_the_text() {
         );
     }
 }
+
+#[test]
+fn an_exclusive_motion_to_the_start_of_a_line_keeps_the_break_before_it() {
+    // Regression: `d}` and `db` joined two lines. The outcomes are Neovim's.
+    for (text, start, keys, expected, cursor) in [
+        ("ab cd\n\nx", (0, 3), "d}", "ab \n\nx", (0, 2)),
+        ("ab cd\nef\n\nx", (0, 3), "d}", "ab \n\nx", (0, 2)),
+        ("ab cd\n\nx", (0, 3), "c}X<Esc>", "ab X\n\nx", (0, 4)),
+        ("foo bar\nbaz", (1, 0), "db", "foo \nbaz", (0, 3)),
+        ("foo x\nbar", (1, 0), "db.", " \nbar", (0, 0)),
+        ("foo x\n  \nbar", (2, 0), "dB", "foo \nbar", (0, 3)),
+        ("foo bar\nbaz", (1, 0), "cbX<Esc>", "foo X\nbaz", (0, 5)),
+        // From the indent of a line, the motion takes whole lines.
+        ("  ab cd\nef\n\nx", (0, 2), "d}", "\nx", (0, 0)),
+        ("  bar\nbaz", (1, 0), "db", "baz", (0, 0)),
+        ("foo bar\n\nbaz", (2, 0), "db", "foo bar\nbaz", (1, 0)),
+        // A motion that ends inside a line keeps its end.
+        ("foo bar\n  baz", (1, 2), "db", "foo baz", (0, 4)),
+        ("ab\n\ncd ef", (2, 3), "d{", "ab\nef", (1, 0)),
+    ] {
+        let e = run(text, start, keys);
+        assert_eq!(e.text(), expected, "{keys} on {text:?}");
+        let cursor = TextPosition::new(cursor.0, cursor.1);
+        assert_eq!(e.cursor(), cursor, "{keys} on {text:?}");
+    }
+}

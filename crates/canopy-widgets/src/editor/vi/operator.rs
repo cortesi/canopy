@@ -296,6 +296,27 @@ impl Editor {
         })
     }
 
+    /// Return what an operator covers with an exclusive motion between `start`
+    /// and a later `end`.
+    ///
+    /// As in Vim, an `end` at the start of a line moves back to the end of the
+    /// line before it, so the operator keeps that line break. If `start` is
+    /// then at or before the first non-blank of its line, the operator takes
+    /// whole lines.
+    fn exclusive_range(&self, start: TextPosition, end: TextPosition) -> Option<ResolvedTarget> {
+        if end.column > 0 || end.line <= start.line {
+            return Self::exclusive_between(start, end);
+        }
+        let last = end.line - 1;
+        if start.column <= motion::first_non_blank(&self.buffer, start.line) {
+            return Some(ResolvedTarget::Range {
+                range: self.line_span(start.line, last),
+                linewise: true,
+            });
+        }
+        Self::exclusive_between(start, self.buffer.line_end_position(last, false))
+    }
+
     /// Resolve `g0`, `g^`, or `g$` for an operator.
     fn resolve_row_edge_operator(
         &mut self,
@@ -395,14 +416,8 @@ impl Editor {
             }
             Motion::WordBackward | Motion::BigWordBackward => {
                 let mut vim = Vim::new(&self.buffer, cursor).with_bigword(bigword);
-                if !vim.bck_word(false) {
-                    return None;
-                }
-                let target = vim.cursor();
-                (target < cursor).then(|| ResolvedTarget::Range {
-                    range: TextRange::new(target, cursor),
-                    linewise: false,
-                })
+                vim.bck_word(false);
+                self.exclusive_range(vim.cursor(), cursor)
             }
             _ => None,
         }
@@ -450,39 +465,19 @@ impl Editor {
         let cursor = self.buffer.cursor();
         let mut vim = Vim::new(&self.buffer, cursor);
         let ParagraphMove { target, hit_eof } = vim.find_paragraph(forward)?;
-        if forward {
-            if cursor.column == 0 && !hit_eof && target.line > cursor.line {
-                Some(ResolvedTarget::Range {
-                    range: self.line_span(cursor.line, target.line - 1),
-                    linewise: true,
-                })
-            } else if cursor.column == 0 && hit_eof {
-                Some(ResolvedTarget::Range {
-                    range: self.line_span(cursor.line, target.line),
-                    linewise: true,
-                })
-            } else {
-                let end = if hit_eof {
-                    self.after_char(target)
-                } else {
-                    target
-                };
-                Some(ResolvedTarget::Range {
-                    range: TextRange::new(cursor, end),
-                    linewise: false,
-                })
-            }
-        } else if cursor.column == 0 && target.line < cursor.line {
-            Some(ResolvedTarget::Range {
-                range: self.line_span(target.line, cursor.line - 1),
-                linewise: true,
-            })
-        } else {
-            Some(ResolvedTarget::Range {
-                range: TextRange::new(target, cursor),
-                linewise: false,
-            })
+        if !forward {
+            return self.exclusive_range(target, cursor);
         }
+        if !hit_eof {
+            return self.exclusive_range(cursor, target);
+        }
+        if cursor.column == 0 {
+            return Some(ResolvedTarget::Range {
+                range: self.line_span(cursor.line, target.line),
+                linewise: true,
+            });
+        }
+        Self::exclusive_between(cursor, self.after_char(target))
     }
 
     /// Resolve an inline character find (`f`/`F`/`t`/`T`/`;`/`,`) for an
