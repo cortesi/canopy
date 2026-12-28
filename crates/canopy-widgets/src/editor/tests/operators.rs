@@ -333,3 +333,21 @@ fn read_only_allows_yank_and_finds_but_declines_all_edits() {
     assert_eq!(editor.text(), "hello \"world\" foo\nbar");
     assert_eq!(editor.buffer().revision(), 0);
 }
+
+#[test]
+fn append_and_put_stay_in_the_line_of_the_cursor() {
+    // Regression: on an empty line, and from the end of a line, `a` typed at
+    // the start of the next line, and `p` put the text there.
+    for (text, start, keys, expected) in [
+        ("\nx", (0, 0), "aY<Esc>", "Y\nx"),
+        ("\nx", (0, 0), "ifoo<Esc>abar<Esc>", "foobar\nx"),
+        ("ab\n\ncd", (0, 0), "yljp", "ab\na\ncd"),
+        ("ab\ncd", (0, 0), "ylA!<Esc>p", "ab!a\ncd"),
+    ] {
+        assert_eq!(
+            run(text, start, keys).text(),
+            expected,
+            "{keys} on {text:?}"
+        );
+    }
+}

@@ -1090,7 +1090,7 @@ impl Editor {
         match entry {
             Entry::Insert | Entry::VisualChange(_) | Entry::OperatorChange(_) => return,
             Entry::Append => {
-                let _ = self.buffer.move_right(self.config.multiline);
+                let _ = self.buffer.move_right(false);
             }
             Entry::InsertLineStart => self.buffer.move_line_start(),
             Entry::AppendLineEnd => self.buffer.move_line_end(),
@@ -1192,7 +1192,7 @@ impl Editor {
                 };
                 transaction.set_cursor(target);
             } else if !before {
-                let _ = transaction.move_right(multiline);
+                let _ = transaction.move_right(false);
             }
             transaction.insert_text(&content);
         }
