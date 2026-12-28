@@ -189,20 +189,14 @@ impl Editor {
         let lines = self.buffer.line_count().max(1);
 
         match motion {
-            Motion::Left => (cursor.column > 0).then(|| {
+            Motion::Left => {
                 let prev = TextPosition::new(line, motion::prev_column(&self.buffer, cursor));
-                ResolvedTarget::Range {
-                    range: TextRange::new(prev, cursor),
-                    linewise: false,
-                }
-            }),
-            Motion::Right => (cursor.column < line_len).then(|| {
+                Self::exclusive_between(prev, cursor)
+            }
+            Motion::Right => {
                 let next = TextPosition::new(line, motion::next_column(&self.buffer, cursor));
-                ResolvedTarget::Range {
-                    range: TextRange::new(cursor, next),
-                    linewise: false,
-                }
-            }),
+                Self::exclusive_between(cursor, next)
+            }
             // In operator-pending mode, vertical motions always operate on
             // whole logical lines so edits never depend on viewport wrap width.
             Motion::Down => (line + 1 < lines).then(|| ResolvedTarget::Range {
@@ -223,10 +217,7 @@ impl Editor {
                 range: self.line_span(line, lines - 1),
                 linewise: true,
             }),
-            Motion::LineStart => (cursor.column > 0).then(|| ResolvedTarget::Range {
-                range: TextRange::new(TextPosition::new(line, 0), cursor),
-                linewise: false,
-            }),
+            Motion::LineStart => Self::exclusive_between(TextPosition::new(line, 0), cursor),
             Motion::FirstNonBlank => {
                 let target = TextPosition::new(line, motion::first_non_blank(&self.buffer, line));
                 Self::exclusive_between(cursor, target)
@@ -236,10 +227,7 @@ impl Editor {
                 if cursor == end {
                     (op == Operator::Change).then_some(ResolvedTarget::EmptyInsert(end))
                 } else {
-                    Some(ResolvedTarget::Range {
-                        range: TextRange::new(cursor, end),
-                        linewise: false,
-                    })
+                    Self::exclusive_between(cursor, end)
                 }
             }
             Motion::RowStart | Motion::RowFirstNonBlank | Motion::RowEnd => {
@@ -269,7 +257,8 @@ impl Editor {
         }
     }
 
-    /// Return an exclusive charwise range between two distinct positions.
+    /// Return the charwise range between two positions, in any order, or
+    /// `None` when they are the same.
     fn exclusive_between(a: TextPosition, b: TextPosition) -> Option<ResolvedTarget> {
         (a != b).then(|| ResolvedTarget::Range {
             range: TextRange::new(a.min(b), a.max(b)),
@@ -348,10 +337,7 @@ impl Editor {
                 } else {
                     vim.cursor()
                 };
-                (target > cursor).then(|| ResolvedTarget::Range {
-                    range: TextRange::new(cursor, target),
-                    linewise: false,
-                })
+                Self::exclusive_between(cursor, target)
             }
             Motion::WordEnd | Motion::BigWordEnd => {
                 let start = motion::clamp_to_char(&self.buffer, cursor);
@@ -443,24 +429,12 @@ impl Editor {
             cursor
         };
         let target = motion::find_char(&self.buffer, start, kind, ch, repeat)?;
-        if kind.is_forward() {
-            let end = self.after_char(target);
-            if end <= start {
-                return None;
-            }
-            Some(ResolvedTarget::Range {
-                range: TextRange::new(start, end),
-                linewise: false,
-            })
+        let end = if kind.is_forward() {
+            self.after_char(target)
         } else {
-            if target >= start {
-                return None;
-            }
-            Some(ResolvedTarget::Range {
-                range: TextRange::new(target, start),
-                linewise: false,
-            })
-        }
+            target
+        };
+        Self::exclusive_between(start, end)
     }
 
     /// Run `op` on `target`, recording it for `.` when `record` is true.
