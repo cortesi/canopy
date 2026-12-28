@@ -1285,12 +1285,7 @@ pub fn synthetic_test_epub(title: &str, author: &str, chapters: &[(&str, &str)])
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs,
-        sync::mpsc,
-        thread,
-        time::{Duration, Instant},
-    };
+    use std::{fs, sync::mpsc, thread, time::Duration};
 
     use tempfile::tempdir;
 
@@ -1600,24 +1595,23 @@ mod tests {
     }
 
     #[test]
-    fn an_item_takes_the_same_time_in_a_deep_list() {
-        let time = |levels: usize| {
-            let (start, end) = ("<ul><li>a<ol><li>b", "</li></ol></li></ul>");
-            let list = format!(
-                "<html><body>{}<ul>{}</ul>{}</body></html>",
-                start.repeat(levels),
-                "<li/>".repeat(100_000),
-                end.repeat(levels)
-            );
-            let run = |_| {
-                let begun = Instant::now();
-                assert!(xhtml_to_markdown(&list).contains("- a"));
-                begun.elapsed()
-            };
-            (0..3).map(run).min().unwrap_or_default()
-        };
-        let (flat, deep) = (time(1), time(500));
-        assert!(deep < 3 * flat, "{deep:?} against {flat:?}");
+    fn a_deep_list_stops_at_the_item_where_its_open_texts_pass_the_limit() {
+        // The walk adds up the open texts as it opens items. The total holds
+        // the text before the list, and the text of each open item once.
+        let levels = 100;
+        let own = "a".repeat(20_000);
+        let list = xhtml_to_markdown(&format!(
+            "<html><body><ul><li>first</li></ul>{}<ul>{}</ul>{}</body></html>",
+            format!("<ul><li>{own}").repeat(levels),
+            "<li>x</li>".repeat(30_000),
+            "</li><li>last</li></ul>".repeat(levels)
+        ));
+        let before = "- first\n\n".len() + levels * (own.len() + "\n".len());
+        let item = 2 * levels + "- x\n".len();
+        let room = WALK_OUTPUT_LIMIT + MARKDOWN_OUTPUT_LIMIT - before;
+        assert_eq!(list.matches("- x\n").count(), room / item + 1);
+        // The text of an item that ends stays in the total.
+        assert_eq!(list.matches("last").count(), 0);
     }
 
     #[test]
