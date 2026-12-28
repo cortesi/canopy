@@ -431,3 +431,22 @@ fn any_count_of_pages_stops_at_an_end() {
         assert!(h.tbuf().contains_text(row), "{:?}", h.tbuf().lines());
     }
 }
+
+#[test]
+fn a_new_table_drops_the_row_that_a_sideways_step_kept() {
+    let columns = ["Alpha", "Bravo", "Charlie", "Delta", "Echo"];
+    let mut h = harness(data(&columns, 40), 24, 8);
+    h.render().unwrap();
+    with(&mut h, |reader, ctx| {
+        reader.scroll(ctx, ScrollOp::Lines(ScrollDirection::Down, 20))
+    });
+    h.render().unwrap();
+    // The new table arrives before the frame that shows the step, and it has
+    // no such row.
+    with(&mut h, |reader, ctx| {
+        reader.shift_columns(ctx, 1);
+        reader.set_data(data(&["Key"], 2));
+    });
+    h.render().unwrap();
+    assert!(h.tbuf().contains_text("Key0"), "{:?}", h.tbuf().lines());
+}

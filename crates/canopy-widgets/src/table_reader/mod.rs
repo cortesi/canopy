@@ -218,6 +218,9 @@ impl TableReader {
         self.matches.clear();
         self.current = None;
         self.cursor = None;
+        // A reveal that waits for the next frame can name a row of the table
+        // before, which this one need not have.
+        self.reveal.set(Reveal::Match);
     }
 
     /// Return the first column shown.
