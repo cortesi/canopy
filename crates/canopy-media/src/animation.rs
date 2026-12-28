@@ -10,7 +10,7 @@ use std::{
 };
 
 use image::{
-    AnimationDecoder as _, RgbaImage,
+    AnimationDecoder as _, Frames, ImageDecoder, Limits, RgbaImage,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
     imageops::{FilterType, resize},
 };
@@ -25,6 +25,10 @@ pub const ANIMATION_VIEW_LIMIT: u64 = 32 * 1024 * 1024;
 
 /// Default maximum pixel edge for decoded animation frames.
 pub const DEFAULT_ANIMATION_MAX_EDGE: u32 = 800;
+
+/// Largest canvas decoded, in pixels: the limit of a still image. The header
+/// alone sets the canvas, so a file of a few bytes can ask for gigabytes.
+const ANIMATION_MAX_PIXELS: u64 = 32 * 1024 * 1024;
 
 /// Maximum decoded RGBA8 bytes retained across all frames of one animation (48
 /// MiB).
@@ -97,12 +101,12 @@ pub fn is_animated_image(path: &Path) -> bool {
     };
     let reader = BufReader::new(file);
     match ext.as_deref() {
-        Some("webp") => WebPDecoder::new(reader).is_ok_and(|decoder| decoder.has_animation()),
+        Some("webp") => WebPDecoder::new(reader)
+            .is_ok_and(|decoder| decoder.has_animation() && check_canvas(&decoder).is_ok()),
         Some("gif") => {
-            let Ok(decoder) = GifDecoder::new(reader) else {
+            let Ok(mut frames) = gif_frames(reader) else {
                 return false;
             };
-            let mut frames = decoder.into_frames();
             frames.next().is_some_and(|first| {
                 first.is_ok() && frames.next().is_some_and(|second| second.is_ok())
             })
@@ -149,22 +153,43 @@ pub fn decode_animation_progressive(
     let max_edge = max_edge.clamp(64, 1600);
 
     match ext.as_deref() {
-        Some("gif") => {
-            let decoder = GifDecoder::new(reader)
-                .map_err(|error| PreviewError::Decode(format!("invalid GIF: {error}")))?;
-            collect_frames(decoder.into_frames(), max_edge, cancel, on_progress)
-        }
+        Some("gif") => collect_frames(gif_frames(reader)?, max_edge, cancel, on_progress),
         Some("webp") => {
             let decoder = WebPDecoder::new(reader)
                 .map_err(|error| PreviewError::Decode(format!("invalid WebP: {error}")))?;
+            check_canvas(&decoder)?;
             collect_frames(decoder.into_frames(), max_edge, cancel, on_progress)
         }
         _ => Err(PreviewError::Decode("unsupported animation format".into())),
     }
 }
 
+/// Refuse a canvas past [`ANIMATION_MAX_PIXELS`] before a frame allocates it.
+fn check_canvas(decoder: &impl ImageDecoder) -> Result<(), PreviewError> {
+    let (width, height) = decoder.dimensions();
+    if u64::from(width) * u64::from(height) > ANIMATION_MAX_PIXELS {
+        return Err(PreviewError::Decode(format!(
+            "animation limited to {ANIMATION_MAX_PIXELS} pixels"
+        )));
+    }
+    Ok(())
+}
+
+/// Open the frames of a GIF within the pixel limit.
+fn gif_frames(reader: BufReader<File>) -> Result<Frames<'static>, PreviewError> {
+    let invalid = |error| PreviewError::Decode(format!("invalid GIF: {error}"));
+    let mut decoder = GifDecoder::new(reader).map_err(invalid)?;
+    check_canvas(&decoder)?;
+    // A frame has a size of its own, which can pass the canvas. The decoder
+    // holds the canvas, the frame, and the two composed.
+    let mut limits = Limits::no_limits();
+    limits.max_alloc = Some(3 * 4 * ANIMATION_MAX_PIXELS);
+    decoder.set_limits(limits).map_err(invalid)?;
+    Ok(decoder.into_frames())
+}
+
 fn collect_frames(
-    frames_iter: image::Frames<'_>,
+    frames_iter: Frames<'_>,
     max_edge: u32,
     cancel: &CancelToken,
     on_progress: &mut dyn FnMut(AnimationFrames),
@@ -290,6 +315,7 @@ pub fn synthetic_test_gif(colors: &[[u8; 4]], delay_ms: u16) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use image::{ExtendedColorType, codecs::webp::WebPEncoder};
     use tempfile::tempdir;
 
     use super::*;
@@ -332,6 +358,58 @@ mod tests {
         assert!(decoded.complete);
         assert_eq!(progress_counts.first().copied(), Some(1));
         assert!(decoded.frames[0].delay >= Duration::from_millis(20));
+        Ok(())
+    }
+
+    /// Write a GIF of two 1 by 1 frames on a canvas of `side` pixels an edge.
+    fn sparse_gif(side: u16) -> Vec<u8> {
+        let mut gif = synthetic_test_gif(&[[0, 0, 0, 255], [255, 255, 255, 255]], 80);
+        gif[6..8].copy_from_slice(&side.to_le_bytes());
+        gif[8..10].copy_from_slice(&side.to_le_bytes());
+        gif
+    }
+
+    /// Write an animated WebP of two 1 by 1 frames on a canvas of `side`
+    /// pixels an edge.
+    fn sparse_webp(side: u32) -> anyhow::Result<Vec<u8>> {
+        let chunk = |name: &[u8; 4], body: &[u8]| -> anyhow::Result<Vec<u8>> {
+            let mut chunk = name.to_vec();
+            chunk.extend(u32::try_from(body.len())?.to_le_bytes());
+            chunk.extend(body);
+            Ok(chunk)
+        };
+        let mut still = Vec::new();
+        WebPEncoder::new_lossless(&mut still).encode(&[1; 4], 1, 1, ExtendedColorType::Rgba8)?;
+        let edge = &(side - 1).to_le_bytes()[..3];
+        let frame = [&[0; 12][..], &[80, 0, 0, 0], &still[12..]].concat();
+        let body = [
+            b"WEBP".to_vec(),
+            chunk(b"VP8X", &[&[2, 0, 0, 0], edge, edge].concat())?,
+            chunk(b"ANIM", &[0; 6])?,
+            chunk(b"ANMF", &frame)?,
+            chunk(b"ANMF", &frame)?,
+        ];
+        chunk(b"RIFF", &body.concat())
+    }
+
+    #[test]
+    fn a_canvas_past_the_pixel_limit_is_refused_before_it_is_allocated() -> anyhow::Result<()> {
+        let dir = tempdir()?;
+        for (name, small, large) in [
+            ("sparse.gif", sparse_gif(32), sparse_gif(8192)),
+            ("sparse.webp", sparse_webp(32)?, sparse_webp(32_768)?),
+        ] {
+            let path = dir.path().join(name);
+            let decode = || decode_animation(&path, 800, &CancelToken::new());
+            fs::write(&path, small)?;
+            assert!(is_animated_image(&path), "{name}");
+            assert_eq!(decode()?.frames.len(), 2, "{name}");
+
+            fs::write(&path, large)?;
+            assert!(!is_animated_image(&path), "{name}");
+            let error = decode().unwrap_err().to_string();
+            assert!(error.contains("pixels"), "{name}: {error}");
+        }
         Ok(())
     }
 
