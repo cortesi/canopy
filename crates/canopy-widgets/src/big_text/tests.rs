@@ -7,7 +7,7 @@ use canopy::{
     geom::Point,
     layout::{Constraint, Edges, LayoutOverride},
     render::Glyphs,
-    style::{Color, ResolvedStyle},
+    style::{Color, GradientSpec, GradientStop, ResolvedStyle},
     testing::{ManualClock, harness::Harness},
 };
 
@@ -387,6 +387,34 @@ fn the_block_centers_vertically_in_half_rows() -> Result<()> {
     // Five half rows in eight leave three: one above, two below.
     let lines = harness.tbuf().lines();
     assert_eq!(lines, ["▄▄▄", "█ █", "█▄█", "   "]);
+    Ok(())
+}
+
+#[test]
+fn a_gradient_ends_with_the_text_wherever_the_text_starts_in_a_cell() -> Result<()> {
+    // Five half rows take three cell rows, from the top of a cell or from its
+    // middle.
+    let colors = |align| -> Result<Vec<Color>> {
+        let text = compact("0").with_vertical_align(align);
+        let mut harness = Harness::builder(text)
+            .size(3, 3)
+            .configure(|setup| {
+                setup.widget_styles(|_palette, rules| {
+                    let stops = vec![
+                        GradientStop::new(0.0, Color::Black),
+                        GradientStop::new(1.0, Color::White),
+                    ];
+                    rules
+                        .fg("big_text/text", GradientSpec::with_stops(90.0, stops))
+                        .apply();
+                });
+                Ok(())
+            })
+            .build()?;
+        harness.render()?;
+        Ok((0..3).map(|y| cell_at(&harness, 0, y).1.fg).collect())
+    };
+    assert_eq!(colors(Align::End)?, colors(Align::Start)?);
     Ok(())
 }
 

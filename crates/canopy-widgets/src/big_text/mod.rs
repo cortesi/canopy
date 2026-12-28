@@ -585,15 +585,15 @@ impl Widget for BigText {
         let lines = self.frame(ctx.now(), ctx.motion_active(), &resolved);
         let placement = Placement::new(&resolved, &lines, area.size(), self.align, self.vertical);
         // Gradients span the block of text, not each row of it.
-        let size = resolved.size();
-        let (across, down) = (resolved.grid.across(), resolved.grid.down());
+        let (laid, scale, grid) = (&resolved.laid, resolved.scale, resolved.grid);
         let left = placement.lefts.iter().copied().min().unwrap_or(0);
+        let (x, w) = cells(left, laid.width().saturating_mul(scale), grid.across());
+        let (y, h) = cells(placement.top, laid.grid_rows(scale, grid), grid.down());
         let block = Rect::new(
-            area.tl.x.saturating_add(left / across),
-            area.tl.y.saturating_add(placement.top / down),
-            size.w.saturating_add(u32::from(left % across != 0)),
-            size.h
-                .saturating_add(u32::from(!placement.top.is_multiple_of(down))),
+            area.tl.x.saturating_add(x),
+            area.tl.y.saturating_add(y),
+            w,
+            h,
         );
         let styles: Vec<Style> = self
             .spans
@@ -643,6 +643,13 @@ impl Widget for BigText {
         self.wake = Some(ctx.wake_handle(PollLifetime::Node)?);
         Ok(())
     }
+}
+
+/// Returns the first cell that `length` grid pixels touch from `start` on, and
+/// how many cells they touch, where a cell holds `per_cell` of them.
+fn cells(start: u32, length: u32, per_cell: u32) -> (u32, u32) {
+    let count = (start % per_cell).saturating_add(length).div_ceil(per_cell);
+    (start / per_cell, count)
 }
 
 /// Returns one line of a roll at `progress`, from 0 to 1, for line boxes of
