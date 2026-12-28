@@ -270,7 +270,7 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
-    use futures::{channel::mpsc, executor::block_on, stream};
+    use futures::{StreamExt, channel::mpsc, executor::block_on, stream};
 
     use super::*;
     use crate::{
@@ -445,6 +445,46 @@ mod tests {
             InterruptPolicy::Exit130
         );
         assert!(RunOptions::default().interrupt_dump);
+        Ok(())
+    }
+
+    #[test]
+    fn caps_lock_changes_no_key_that_exits() -> Result<()> {
+        use cevent::KeyModifiers as Held;
+
+        for (c, held, expected_exit) in [
+            // Shift raises the letter, so the chord is not Ctrl+C.
+            ('c', Held::CONTROL | Held::SHIFT, None),
+            ('c', Held::CONTROL, Some(130)),
+            ('q', Held::CONTROL | Held::ALT, Some(130)),
+        ] {
+            let (_tx, rx) = mpsc::unbounded();
+            let terminal = stream::iter([Ok(cevent::Event::Key(
+                cevent::KeyEvent::new_with_kind_and_state(
+                    cevent::KeyCode::Char(c),
+                    held,
+                    cevent::KeyEventKind::Press,
+                    cevent::KeyEventState::CAPS_LOCK,
+                ),
+            ))])
+            .chain(stream::pending());
+            let work = block_on(EventSource::new(terminal, rx).next_input())?;
+            let mut session = TerminalSession::new(Box::new(PolicyBackend(Arc::default())))?;
+            let (rest, exit) = intercept_interrupt(
+                &mut session,
+                &mut CanopyBuilder::new().build()?,
+                work,
+                RunOptions {
+                    emergency_exit: Some(key::Ctrl + key::Alt + 'q'),
+                    ..RunOptions::default()
+                },
+            )?;
+            assert_eq!(exit, expected_exit, "{held:?} {c}");
+            assert!(
+                matches!(&rest, TurnInput::Events(kept) if kept.is_empty() == exit.is_some()),
+                "{held:?} {c}: a key that does not exit reaches the application"
+            );
+        }
         Ok(())
     }
 

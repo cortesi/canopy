@@ -265,13 +265,18 @@ fn translate_button(b: cevent::MouseButton) -> mouse::Button {
     }
 }
 
-/// Return the character a key types under caps lock.
+/// Return the character of a key pressed under caps lock.
 ///
 /// A terminal that reports every key as an escape code sends a letter's base
 /// key and reports caps lock as key state, so the letter is raised here. A
-/// letter typed with shift already arrives as its shifted key.
-fn caps_locked(c: char, state: cevent::KeyEventState) -> char {
-    if !state.contains(cevent::KeyEventState::CAPS_LOCK) {
+/// chord with Ctrl or Alt and without Shift types no character, so it keeps
+/// its base key, and Ctrl+C stays Ctrl+C. With Shift, a letter usually arrives
+/// as its shifted key. A terminal can leave that key out when it equals the
+/// base key, and then the letter is raised, in a chord too.
+fn caps_locked(c: char, modifiers: cevent::KeyModifiers, state: cevent::KeyEventState) -> char {
+    let chord = modifiers.intersects(cevent::KeyModifiers::CONTROL | cevent::KeyModifiers::ALT)
+        && !modifiers.contains(cevent::KeyModifiers::SHIFT);
+    if chord || !state.contains(cevent::KeyEventState::CAPS_LOCK) {
         return c;
     }
     let mut upper = c.to_uppercase();
@@ -307,7 +312,9 @@ fn translate_event(e: cevent::Event) -> Event {
                 cevent::KeyCode::Delete => key::KeyCode::Delete,
                 cevent::KeyCode::Insert => key::KeyCode::Insert,
                 cevent::KeyCode::F(x) => key::KeyCode::F(x),
-                cevent::KeyCode::Char(c) => key::KeyCode::Char(caps_locked(c, k.state)),
+                cevent::KeyCode::Char(c) => {
+                    key::KeyCode::Char(caps_locked(c, k.modifiers, k.state))
+                }
                 cevent::KeyCode::Null => key::KeyCode::Null,
                 cevent::KeyCode::Esc => key::KeyCode::Esc,
                 cevent::KeyCode::CapsLock => key::KeyCode::CapsLock,
@@ -772,22 +779,28 @@ mod tests {
         Ok(())
     }
 
+    /// Return the canopy key of a pressed terminal key.
+    fn translate(
+        code: cevent::KeyCode,
+        modifiers: cevent::KeyModifiers,
+        state: cevent::KeyEventState,
+    ) -> key::Key {
+        let event = translate_event(cevent::Event::Key(
+            cevent::KeyEvent::new_with_kind_and_state(
+                code,
+                modifiers,
+                cevent::KeyEventKind::Press,
+                state,
+            ),
+        ));
+        let Event::Key(key) = event else {
+            panic!("expected a key, got {event:?}");
+        };
+        key
+    }
+
     #[test]
     fn typed_keys_keep_shift_on_space_and_take_caps_lock() {
-        let translate = |code, modifiers, state| {
-            let event = translate_event(cevent::Event::Key(
-                cevent::KeyEvent::new_with_kind_and_state(
-                    code,
-                    modifiers,
-                    cevent::KeyEventKind::Press,
-                    state,
-                ),
-            ));
-            let Event::Key(key) = event else {
-                panic!("expected a key, got {event:?}");
-            };
-            key
-        };
         let char_key = |c, shift| key::Key {
             mods: key::Mods {
                 shift,
@@ -818,6 +831,40 @@ mod tests {
                 cevent::KeyEventState::CAPS_LOCK
             ),
             char_key('1', false)
+        );
+    }
+
+    #[test]
+    fn caps_lock_raises_the_letter_of_a_chord_only_with_shift() {
+        use cevent::KeyModifiers as Held;
+
+        // Each chord as a terminal sends it with no shifted key, such as
+        // `CSI 99;69u` for Ctrl+c.
+        let chords = [
+            ('c', Held::ALT),                               // 67
+            ('c', Held::ALT | Held::SHIFT),                 // 68
+            ('c', Held::CONTROL),                           // 69
+            ('c', Held::CONTROL | Held::SHIFT),             // 70
+            ('c', Held::CONTROL | Held::ALT),               // 71
+            ('c', Held::CONTROL | Held::ALT | Held::SHIFT), // 72
+            ('é', Held::CONTROL),
+            ('é', Held::CONTROL | Held::SHIFT),
+        ];
+        assert_eq!(
+            chords.map(|(c, held)| {
+                let code = cevent::KeyCode::Char(c);
+                translate(code, held, cevent::KeyEventState::CAPS_LOCK).to_string()
+            }),
+            [
+                "Alt+c",
+                "Alt+Shift+C",
+                "Ctrl+c",
+                "Ctrl+Shift+C",
+                "Ctrl+Alt+c",
+                "Ctrl+Alt+Shift+C",
+                "Ctrl+é",
+                "Ctrl+Shift+É",
+            ]
         );
     }
 
