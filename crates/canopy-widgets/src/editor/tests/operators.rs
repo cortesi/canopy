@@ -351,3 +351,20 @@ fn append_and_put_stay_in_the_line_of_the_cursor() {
         );
     }
 }
+
+#[test]
+fn x_deletes_characters_and_no_line_breaks() {
+    // Regression: `x` on an empty line, and again at the end of a line,
+    // joined the next line. The outcomes are Neovim's.
+    for (text, start, keys, expected, cursor) in [
+        ("ab\n\nx", (1, 0), "x", "ab\n\nx", (1, 0)),
+        ("ab\ncd", (0, 1), "xx", "\ncd", (0, 0)),
+        ("ab\ncd", (0, 1), "x.x", "\ncd", (0, 0)),
+        ("abc", (0, 2), "xp", "abc", (0, 2)),
+    ] {
+        let e = run(text, start, keys);
+        assert_eq!(e.text(), expected, "{keys} on {text:?}");
+        let cursor = TextPosition::new(cursor.0, cursor.1);
+        assert_eq!(e.cursor(), cursor, "{keys} on {text:?}");
+    }
+}

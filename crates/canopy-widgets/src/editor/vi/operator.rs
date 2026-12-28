@@ -664,6 +664,34 @@ impl Editor {
         }
     }
 
+    /// Return the range of the grapheme under the cursor, which is the last one
+    /// of the line from the end of a line, or `None` on an empty line.
+    fn char_under_cursor(&self) -> Option<TextRange> {
+        let cursor = motion::clamp_to_char(&self.buffer, self.buffer.cursor());
+        if cursor.column >= self.buffer.line_char_len(cursor.line) {
+            return None;
+        }
+        let start = motion::grapheme_start(&self.buffer, cursor);
+        let end = TextPosition::new(start.line, motion::next_column(&self.buffer, start));
+        Some(TextRange::new(start, end))
+    }
+
+    /// `x`: delete the grapheme under the cursor.
+    pub(super) fn delete_char_forward(&mut self) -> bool {
+        if self.config.interaction.read_only() {
+            return false;
+        }
+        let Some(range) = self.char_under_cursor() else {
+            return false;
+        };
+        self.set_yank(range, false);
+        self.replace_range(range, "");
+        let cursor = motion::clamp_to_char(&self.buffer, range.start);
+        self.buffer.set_cursor(cursor);
+        self.update_preferred_column();
+        true
+    }
+
     /// `X`: delete the grapheme before the cursor on the current line.
     pub(super) fn delete_char_backward(&mut self) -> bool {
         if self.config.interaction.read_only() {
@@ -687,17 +715,13 @@ impl Editor {
         if self.config.interaction.read_only() {
             return false;
         }
-        let cursor = motion::clamp_to_char(&self.buffer, self.buffer.cursor());
-        let len = self.buffer.line_char_len(cursor.line);
-        if cursor.column >= len {
+        let Some(range) = self.char_under_cursor() else {
             return false;
-        }
-        let start = motion::grapheme_start(&self.buffer, cursor);
-        let end = TextPosition::new(start.line, motion::next_column(&self.buffer, start));
+        };
         let mut buf = [0u8; 4];
         let replacement = ch.encode_utf8(&mut buf);
-        self.replace_range(TextRange::new(start, end), replacement);
-        self.buffer.set_cursor(start);
+        self.replace_range(range, replacement);
+        self.buffer.set_cursor(range.start);
         self.update_preferred_column();
         true
     }
@@ -770,14 +794,10 @@ impl Editor {
         if self.config.interaction.read_only() {
             return false;
         }
-        let cursor = motion::clamp_to_char(&self.buffer, self.buffer.cursor());
-        let len = self.buffer.line_char_len(cursor.line);
-        if cursor.column >= len {
+        let Some(range) = self.char_under_cursor() else {
             return false;
-        }
-        let start = motion::grapheme_start(&self.buffer, cursor);
-        let end = TextPosition::new(start.line, motion::next_column(&self.buffer, start));
-        let range = TextRange::new(start, end);
+        };
+        let start = range.start;
         let toggled = flip_case(&self.buffer.range_text(range));
         let delta = toggled.chars().count();
         self.replace_range(range, &toggled);
@@ -816,16 +836,11 @@ impl Editor {
     /// `s`: delete the grapheme under the cursor on the current line (called
     /// inside an open insert transaction).
     pub(super) fn substitute_char_in_insert(&mut self) {
-        let cursor = motion::clamp_to_char(&self.buffer, self.buffer.cursor());
-        let len = self.buffer.line_char_len(cursor.line);
-        if cursor.column >= len {
+        let Some(range) = self.char_under_cursor() else {
             return;
-        }
-        let start = motion::grapheme_start(&self.buffer, cursor);
-        let end = TextPosition::new(start.line, motion::next_column(&self.buffer, start));
-        let range = TextRange::new(start, end);
+        };
         self.set_yank(range, false);
-        self.buffer.set_cursor(start);
+        self.buffer.set_cursor(range.start);
         self.replace_range(range, "");
     }
 }

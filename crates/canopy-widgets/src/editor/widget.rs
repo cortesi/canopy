@@ -965,24 +965,6 @@ impl Editor {
         deleted
     }
 
-    /// Delete the grapheme under the cursor and update yank register.
-    pub(super) fn delete_char_forward(&mut self) -> bool {
-        if self.config.interaction.read_only() {
-            return false;
-        }
-        let cursor = self.buffer.cursor();
-        let Some(range) = self
-            .buffer
-            .forward_delete_range(cursor, self.config.multiline)
-        else {
-            return false;
-        };
-        self.set_yank(range, false);
-        self.replace_range(range, "");
-        self.update_preferred_column();
-        true
-    }
-
     /// Return whether `key` edits text in text-entry mode.
     fn is_text_edit_key(key: key::Key) -> bool {
         matches!(

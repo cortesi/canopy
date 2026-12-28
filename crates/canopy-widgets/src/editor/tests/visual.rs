@@ -908,10 +908,11 @@ fn undo_of_a_line_after_a_carriage_return_keeps_it() {
 #[test]
 fn a_delete_that_joins_a_carriage_return_to_a_break_keeps_the_cursor_in_the_line() {
     // Found by the `vi_keys` fuzz target: the cursor landed between the
-    // two chars of the new CRLF pair, past the end of the line.
+    // two chars of the new CRLF pair, past the end of the line. `x` leaves
+    // it on the last character.
     let editor = run("ab\rx\ny", (0, 3), "x");
     assert_eq!(editor.text(), "ab\r\ny");
-    assert_eq!(editor.cursor(), TextPosition::new(0, 2));
+    assert_eq!(editor.cursor(), TextPosition::new(0, 1));
 }
 
 #[test]
