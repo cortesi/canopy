@@ -811,13 +811,35 @@ fn html_named_entity(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Return where the document type declaration of `input` starts. A comment and
+/// character data may quote one.
+fn find_doctype(input: &str) -> Option<usize> {
+    let mut from = 0;
+    loop {
+        let start = from + input[from..].find("<!")?;
+        let rest = &input[start..];
+        let quote = if rest.starts_with("<!--") {
+            Some("-->")
+        } else if rest.starts_with("<![CDATA[") {
+            Some("]]>")
+        } else {
+            None
+        };
+        from = match quote {
+            Some(end) => start + rest.find(end)?,
+            None if rest
+                .get(..9)
+                .is_some_and(|word| word.eq_ignore_ascii_case("<!doctype")) =>
+            {
+                return Some(start);
+            }
+            None => start + 2,
+        };
+    }
+}
+
 fn strip_doctype(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let needle = b"<!doctype";
-    let Some(start) = bytes
-        .windows(needle.len())
-        .position(|w| w.eq_ignore_ascii_case(needle))
-    else {
+    let Some(start) = find_doctype(input) else {
         return input.to_owned();
     };
     let rest = &input[start..];
@@ -1053,6 +1075,18 @@ mod tests {
 </package>"#;
         assert_eq!(parse_opf(xml, "OEBPS")?.spine_paths, ["OEBPS/one.html"]);
         Ok(())
+    }
+
+    #[test]
+    fn a_doctype_in_a_comment_or_in_character_data_is_text() {
+        let comment = "<!-- was <!DOCTYPE package>, don't add it --><package id='one'/>";
+        assert_eq!(strip_doctype(comment), comment);
+        let data = "<package><![CDATA[<!DOCTYPE html> isn't it]]></package>";
+        assert_eq!(strip_doctype(data), data);
+        assert_eq!(
+            strip_doctype(&format!("<!-- <!DOCTYPE a> --><!DOCTYPE b>{data}")),
+            format!("<!-- <!DOCTYPE a> -->{data}")
+        );
     }
 
     #[test]
