@@ -1018,6 +1018,30 @@ fn results_paint_the_trail_quietly_and_mark_the_matched_letters() -> Result<()> 
 }
 
 #[test]
+fn a_comma_in_the_chain_of_a_result_reads_as_a_key() -> Result<()> {
+    let comma = tree(
+        vec![menu_binding(1, ',', "Settings", "settings")],
+        vec![(
+            "settings",
+            vec![binding(2, 'x', "theme", BindingPhase::AfterWidget)],
+        )],
+    );
+    let harness = search_harness(30, 1, comma, "theme")?;
+    harness
+        .tbuf()
+        .assert_matches(buf![" , x  Settings › theme         "]);
+    let cell = |x: u32| {
+        harness
+            .buf()
+            .get(Point { x, y: 0 })
+            .expect("the result row")
+            .style
+    };
+    assert_eq!(cell(1), cell(3), "both keys of the chain look the same");
+    Ok(())
+}
+
+#[test]
 fn wrapped_results_mark_the_letters_of_each_line() -> Result<()> {
     let harness = search_harness(12, 4, go_tree(), "home")?;
     harness.tbuf().assert_matches(buf![

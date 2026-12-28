@@ -18,7 +18,7 @@ use canopy::{
         CanvasContext, Constraint, Edges, Layout, MeasureConstraints, MeasureOverflow, Measurement,
     },
     render::Render,
-    text::{self, SpanLine, WrapOptions},
+    text::{self, Span, SpanLine, WrapOptions},
 };
 
 use super::index::{self, HelpEntry, HelpTree};
@@ -397,8 +397,14 @@ pub(super) fn render_line(
     width: u32,
 ) -> Result<()> {
     let start = match (&line.key, &line.matched) {
-        (Some(key), _) => {
-            render_keys(render, key, Line::new(x, y, width))?;
+        (Some(key), matched) => {
+            let line = Line::new(x, y, width);
+            if matched.is_some() {
+                // A result shows one chain, where a comma is a key.
+                render.spans(line, [Span::new("key", key.as_str())])?;
+            } else {
+                render_keys(render, key, line)?;
+            }
             text::width(key).saturating_add(2)
         }
         (None, Some(matched)) => matched.indent,
