@@ -7,7 +7,7 @@
 
 use std::{
     cmp::Ordering,
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     ffi::OsString,
     fmt,
     fmt::Write as _,
@@ -112,7 +112,11 @@ fn entry_kind(code: i64) -> EntryKind {
 pub(super) struct Cache {
     db: Connection,
     root: Option<PathBuf>,
+    /// What the page's walk, or the walk of its index, could not read.
     skipped: usize,
+    /// The directories `skipped` counts, as one page walks some of them more
+    /// than once.
+    unreadable: HashSet<Vec<u8>>,
     index: Option<IndexOptions>,
     /// Git's ignore rules below the root, which mark the rows Git ignores,
     /// or nothing when no worktree holds the root.
@@ -128,6 +132,8 @@ struct IndexOptions {
     order: Order,
     random_seed: u64,
     changes: Option<Arc<BTreeMap<PathBuf, crate::ChangeLabel>>>,
+    /// What the walk that built the index could not read.
+    skipped: usize,
 }
 
 impl IndexOptions {
@@ -184,6 +190,7 @@ impl Cache {
             db,
             root: None,
             skipped: 0,
+            unreadable: HashSet::new(),
             index: None,
             ignored: None,
             rules: 0,
@@ -268,6 +275,7 @@ impl Cache {
             .progress_handler(1024, Some(move || cancel.cancelled()))
             .map_err(error)?;
         self.skipped = 0;
+        self.unreadable.clear();
         // New ignore rules mark the rows again: an ignore file edited in
         // place leaves its directory's stamp as it was.
         if self.root.as_ref() != Some(&options.root) || self.rules != options.rules {
@@ -278,12 +286,12 @@ impl Cache {
             self.ignored = GitIgnores::new(&options.root);
         }
         let indexed = options.changes.is_some() || options.order.uses_index();
-        if indexed
-            && !self
-                .index
-                .as_ref()
-                .is_some_and(|index| index.matches(options))
-        {
+        if !indexed {
+            return Ok(false);
+        }
+        if let Some(index) = self.index.as_ref().filter(|index| index.matches(options)) {
+            self.skipped = index.skipped;
+        } else {
             // Clear the signature before building: cancelled indexes never pass
             // as complete on a later request with the same options.
             self.invalidate();
@@ -296,9 +304,10 @@ impl Cache {
                 order: options.order,
                 random_seed: options.random_seed,
                 changes: options.changes.clone(),
+                skipped: self.skipped,
             });
         }
-        Ok(indexed)
+        Ok(true)
     }
 
     fn collect_around(
@@ -457,7 +466,9 @@ impl Cache {
             let path = decode(&child.native);
             if self.ensure_directory(&path, options, token).is_err() {
                 token.check()?;
-                self.skipped = self.skipped.saturating_add(1);
+                if self.unreadable.insert(child.native) {
+                    self.skipped = self.skipped.saturating_add(1);
+                }
                 continue;
             }
             self.push_cursor(&child.native, options, reverse, anchor, None)?;

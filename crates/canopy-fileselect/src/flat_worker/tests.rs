@@ -304,6 +304,34 @@ fn revisiting_cached_directory_refreshes_its_stamp() -> anyhow::Result<()> {
 }
 
 #[test]
+#[cfg(unix)]
+fn each_page_counts_an_unreadable_directory_once() -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let root = tempdir()?;
+    let locked = root.path().join("a-locked");
+    fs::create_dir(&locked)?;
+    fs::write(root.path().join("b.txt"), "")?;
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000))?;
+    let token = Token::default();
+    let mut cache = cache::Cache::new().map_err(anyhow::Error::msg)?;
+    let mut options = options(root.path());
+    let mut skipped = Vec::new();
+    // The second page by size comes from the index that the first one built.
+    for order in [Order::Alphabetic, Order::Size, Order::Size] {
+        options.order = order;
+        skipped.push(
+            cache
+                .page(&options, &Seek::First, &token)
+                .map(|page| page.skipped),
+        );
+    }
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755))?;
+    assert_eq!(skipped, [Ok(1), Ok(1), Ok(1)]);
+    Ok(())
+}
+
+#[test]
 fn metadata_sort_is_global_and_deleted_values_trail() -> anyhow::Result<()> {
     let root = tempdir()?;
     fs::create_dir(root.path().join("dir"))?;
