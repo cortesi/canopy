@@ -11,7 +11,7 @@ use roxmltree::{Document, Node};
 use crate::{
     CancelToken, PreviewError,
     archive::{
-        DOCUMENT_ARCHIVE_LIMIT, MARKDOWN_OUTPUT_LIMIT, TOTAL_READ_LIMIT, TRUNCATION_NOTICE,
+        DOCUMENT_ARCHIVE_LIMIT, TOTAL_READ_LIMIT, TRUNCATION_NOTICE, WALK_OUTPUT_LIMIT,
         collapse_whitespace, format_markdown_table, open_zip, push_bounded, read_entry_text,
         resolve_relative,
     },
@@ -323,6 +323,9 @@ fn render_html_element(node: Node<'_, '_>, tag: &str, list_depth: usize, out: &m
                 out.push_str("\n\n");
             }
         }
+        // Each level of quotes adds a mark to every line, so quotes stop where
+        // nothing more can show.
+        "blockquote" if out.len() > WALK_OUTPUT_LIMIT => {}
         "blockquote" => {
             let mut inner = String::new();
             render_html_children(node, list_depth, &mut inner);
@@ -330,9 +333,7 @@ fn render_html_element(node: Node<'_, '_>, tag: &str, list_depth: usize, out: &m
             if !trimmed.is_empty() {
                 ensure_blank_line(out);
                 for line in trimmed.lines() {
-                    // Each level of quotes adds a mark to every line, so a
-                    // quote stops where the preview does.
-                    if out.len() > MARKDOWN_OUTPUT_LIMIT {
+                    if out.len() > WALK_OUTPUT_LIMIT {
                         break;
                     }
                     if line.trim().is_empty() {
@@ -1009,6 +1010,7 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+    use crate::archive::MARKDOWN_OUTPUT_LIMIT;
 
     #[test]
     fn extracts_epub_metadata_and_streams_chapters_progressively() -> anyhow::Result<()> {
@@ -1116,18 +1118,25 @@ mod tests {
     }
 
     #[test]
-    fn nested_quotes_stop_at_the_output_limit() {
+    fn blanks_that_the_preview_drops_do_not_cut_a_later_quote() {
+        let blanks = "<br/>".repeat(MARKDOWN_OUTPUT_LIMIT + 1);
+        assert_eq!(
+            xhtml_to_markdown(&format!(
+                "<html><body><p>a</p>{blanks}<blockquote><p>b</p></blockquote></body></html>"
+            )),
+            "a\n\n> b\n\n"
+        );
+    }
+
+    #[test]
+    fn nested_quotes_stop_at_the_walk_limit() {
         let (start, end) = ("<blockquote>".repeat(100), "</blockquote>".repeat(100));
-        let lines = "a\n".repeat(10_000);
+        let lines = "a\n".repeat(40_000);
         let quoted = xhtml_to_markdown(&format!(
             "<html><body>{start}<pre>{lines}</pre>{end}</body></html>"
         ));
-        assert!(quoted.len() > MARKDOWN_OUTPUT_LIMIT, "{}", quoted.len());
-        assert!(
-            quoted.len() < MARKDOWN_OUTPUT_LIMIT + 1024,
-            "{}",
-            quoted.len()
-        );
+        assert!(quoted.len() > WALK_OUTPUT_LIMIT, "{}", quoted.len());
+        assert!(quoted.len() < WALK_OUTPUT_LIMIT + 1024, "{}", quoted.len());
     }
 
     #[test]

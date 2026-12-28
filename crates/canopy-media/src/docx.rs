@@ -12,7 +12,7 @@ use roxmltree::{Document, Node};
 use crate::{
     CancelToken, PreviewError,
     archive::{
-        DOCUMENT_ARCHIVE_LIMIT, MARKDOWN_OUTPUT_LIMIT, TOTAL_READ_LIMIT, TRUNCATION_NOTICE,
+        DOCUMENT_ARCHIVE_LIMIT, TOTAL_READ_LIMIT, TRUNCATION_NOTICE, WALK_OUTPUT_LIMIT,
         format_markdown_table, open_zip, push_bounded, read_entry_text,
     },
 };
@@ -338,7 +338,7 @@ fn heading_level(style_lower: &str) -> Option<usize> {
 fn render_inline_children(parent: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
     let mut out = String::new();
     for child in parent.children().filter(Node::is_element) {
-        if out.len() > MARKDOWN_OUTPUT_LIMIT {
+        if out.len() > WALK_OUTPUT_LIMIT {
             break;
         }
         match child.tag_name().name() {
@@ -349,15 +349,14 @@ fn render_inline_children(parent: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
                 if !trimmed.is_empty() {
                     let target = attr(child, "id").and_then(|id| ctx.rels.get(id));
                     match target {
-                        // Many links can name one long target.
-                        Some(url)
-                            if !url.is_empty()
-                                && text.len() + url.len() <= MARKDOWN_OUTPUT_LIMIT =>
-                        {
+                        Some(url) if !url.is_empty() => {
                             out.push('[');
                             out.push_str(trimmed);
                             out.push_str("](");
-                            out.push_str(url);
+                            // Nested links can name one long target many times.
+                            if trimmed.len() <= WALK_OUTPUT_LIMIT {
+                                out.push_str(url);
+                            }
                             out.push(')');
                         }
                         _ => out.push_str(&text),
@@ -499,7 +498,7 @@ fn render_table(tbl: Node<'_, '_>, ctx: &RenderCtx<'_>) -> String {
                 .children()
                 .filter(|n| n.is_element() && n.tag_name().name() == "p")
             {
-                if bytes > MARKDOWN_OUTPUT_LIMIT {
+                if bytes > WALK_OUTPUT_LIMIT {
                     break;
                 }
                 let text = render_inline_children(p, ctx);
@@ -709,6 +708,7 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+    use crate::archive::MARKDOWN_OUTPUT_LIMIT;
 
     #[test]
     fn extracts_headings_formatting_lists_links_and_tables() -> anyhow::Result<()> {
@@ -774,7 +774,26 @@ mod tests {
     }
 
     #[test]
-    fn links_to_one_long_target_stop_at_the_output_limit() -> anyhow::Result<()> {
+    fn blanks_that_the_preview_drops_do_not_cut_later_text() -> anyhow::Result<()> {
+        let ctx = RenderCtx {
+            rels: &HashMap::new(),
+            numbering: &HashMap::new(),
+            cancel: &CancelToken::new(),
+        };
+        let blanks = format!("<r><t>{}</t></r>", " ".repeat(MARKDOWN_OUTPUT_LIMIT + 1));
+        let xml = format!("<p>{blanks}<r><t>x</t></r></p>");
+        let text = render_inline_children(Document::parse(&xml)?.root_element(), &ctx);
+        assert_eq!(text.trim(), "x");
+
+        let first = format!("<tc><p><r><t>a</t></r>{blanks}<r><t>b</t></r></p></tc>");
+        let xml = format!("<tbl><tr>{first}<tc><p><r><t>c</t></r></p></tc></tr></tbl>");
+        let table = render_table(Document::parse(&xml)?.root_element(), &ctx);
+        assert_eq!(table, "| a b | c |\n| --- | --- |\n");
+        Ok(())
+    }
+
+    #[test]
+    fn links_to_one_long_target_stop_at_the_walk_limit() -> anyhow::Result<()> {
         let rels = HashMap::from([("a".to_owned(), "u".repeat(64 * 1024))]);
         let ctx = RenderCtx {
             rels: &rels,
@@ -789,8 +808,8 @@ mod tests {
             render_inline_children(Document::parse(&paragraph)?.root_element(), &ctx),
             render_table(Document::parse(&table)?.root_element(), &ctx),
         ] {
-            assert!(text.len() > MARKDOWN_OUTPUT_LIMIT, "{}", text.len());
-            let bound = MARKDOWN_OUTPUT_LIMIT + 2 * rels["a"].len();
+            assert!(text.len() > WALK_OUTPUT_LIMIT, "{}", text.len());
+            let bound = WALK_OUTPUT_LIMIT + 2 * rels["a"].len();
             assert!(text.len() <= bound, "{}", text.len());
         }
         Ok(())

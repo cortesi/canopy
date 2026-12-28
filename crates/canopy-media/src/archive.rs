@@ -28,6 +28,12 @@ pub(crate) const TOTAL_READ_LIMIT: usize = 16 * 1024 * 1024;
 /// Maximum generated Markdown output bytes for one document preview (512 KiB).
 pub(crate) const MARKDOWN_OUTPUT_LIMIT: usize = 512 * 1024;
 
+/// Most Markdown that a walk keeps of one part of a document: what the preview
+/// shows, and all the blanks that an entry can hold, since the preview drops
+/// blanks later. Text past it can never show.
+#[expect(clippy::cast_possible_truncation, reason = "the entry limit is 4 MiB")]
+pub(crate) const WALK_OUTPUT_LIMIT: usize = MARKDOWN_OUTPUT_LIMIT + ENTRY_READ_LIMIT as usize;
+
 /// Notice appended when a document exceeds [`MARKDOWN_OUTPUT_LIMIT`] or
 /// [`TOTAL_READ_LIMIT`].
 pub(crate) const TRUNCATION_NOTICE: &str = "\n\n---\n\n*Preview truncated — document continues…*\n";
