@@ -551,7 +551,7 @@ pub struct DiffView {
     /// The view width that the order of the matches is for.
     match_width: u32,
     /// Match indices for each source line of each section, including both
-    /// halves of context rows.
+    /// halves of context rows, in the order of the matches in the line.
     match_lines: BTreeMap<(usize, Side, usize), Vec<usize>>,
     /// Match index selected for navigation and stronger highlighting.
     current_match: Option<usize>,
@@ -853,6 +853,11 @@ impl DiffView {
                     .or_default()
                     .push(index);
             }
+        }
+        // The rows of a line's matches ascend, unless one is inside a
+        // character that measures less as a whole than cut there.
+        for line in self.match_lines.values_mut() {
+            line.sort_by_key(|&index| self.matches[index].columns.start);
         }
     }
 
@@ -1308,7 +1313,11 @@ impl DiffView {
         let model = held.model();
         let text = side.line(&model.diff, line);
         let spans = held.highlight(side, line, text);
-        let matches = self.match_lines.get(&(section, side, line));
+        // The matches of the line that end past the start of the grapheme.
+        let mut matches = self
+            .match_lines
+            .get(&(section, side, line))
+            .map_or(&[][..], Vec::as_slice);
         let search_current = rndr.resolve_style(view_search::CURRENT);
         let search_match = rndr.resolve_style(view_search::MATCH);
         let mut span_walk = SpanWalk::new(&spans);
@@ -1342,13 +1351,17 @@ impl DiffView {
             y,
             line_rect,
             |render, g_start, g_end| {
-                if let Some(index) = matches.and_then(|indices| {
-                    indices.iter().find(|&&index| {
-                        let found = &self.matches[index];
-                        g_start < found.columns.end && g_end > found.columns.start
-                    })
-                }) {
-                    return if Some(*index) == self.current_match {
+                let columns = |index: usize| &self.matches[index].columns;
+                while let Some((&first, rest)) = matches.split_first()
+                    && columns(first).end <= g_start
+                {
+                    matches = rest;
+                }
+                // Of the matches that share a grapheme, the first one shows.
+                let over = matches.iter().copied();
+                let over = over.take_while(|&index| columns(index).start < g_end);
+                if let Some(index) = over.min() {
+                    return if Some(index) == self.current_match {
                         search_current.clone()
                     } else {
                         search_match.clone()
@@ -2328,6 +2341,125 @@ mod tests {
             assert_eq!(view.search_matches(), 18_000);
             assert!(marks.len() >= rows, "a mark on each row: {}", marks.len());
         }
+    }
+
+    /// Return the code cells of `row`, one character for each, and what each
+    /// shows: `c` for the current match, `m` for another match, or `.`. A `<`
+    /// holds the second half of a wide character.
+    fn painted(harness: &Harness, row: u32) -> (String, String) {
+        let [current, other] = [view_search::CURRENT, view_search::MATCH].map(|path| {
+            let style = harness.canopy.style().resolve(path);
+            style.bg.solid_color().expect("a colour")
+        });
+        (3..harness.buf().size().w)
+            .map(|x| {
+                let cell = harness.buf().get(Point { x, y: row }).expect("a cell");
+                let shown = match cell.style.bg {
+                    ground if ground == current => 'c',
+                    ground if ground == other => 'm',
+                    _ => '.',
+                };
+                (if cell.continuation { '<' } else { cell.ch }, shown)
+            })
+            .unzip()
+    }
+
+    #[test]
+    fn matches_paint_the_cells_in_view_at_either_edge() -> Result<()> {
+        let needles = "ab needle cd needle ef";
+        let wide = "漢字漢字abcdefghij";
+        let tabs = "\tab\tcd efghijkl";
+        let marks = "xe\u{301}e\u{301}\u{301}yyyyyyyyy";
+        // The view shows six columns of code from `scroll` on.
+        for (line, query, step, scroll, cells, shown) in [
+            // A match.
+            (needles, "needle", 0, 3, "needle", "cccccc"),
+            // A match cut by the left edge.
+            (needles, "needle", 0, 5, "edle c", "cccc.."),
+            // A match cut by the right edge.
+            (needles, "needle", 0, 10, "cd nee", "...mmm"),
+            // A match past both edges.
+            (needles, "needle cd", 0, 4, "eedle ", "cccccc"),
+            // Two matches.
+            (needles, "e", 1, 3, "needle", ".mc..m"),
+            // A wide character cut by the left edge.
+            (wide, "字", 0, 3, " 漢<字<a", "c..mm."),
+            // A wide character cut by the right edge.
+            (wide, "字", 0, 1, " 字<漢< ", ".cc..."),
+            // A tab across the left edge.
+            (tabs, "\t", 0, 2, "  ab  ", "cc..mm"),
+            // A tab across the right edge.
+            (tabs, "\t", 1, 1, "   ab ", "mmm..c"),
+            // Matches inside characters.
+            (marks, "\u{301}", 0, 0, "xeeyyy", ".cm..."),
+            // The first match of a character.
+            (marks, "\u{301}", 1, 0, "xeeyyy", ".mc..."),
+            // The second match of a character.
+            (marks, "\u{301}", 2, 0, "xeeyyy", ".mm..."),
+        ] {
+            let view = DiffView::new(DiffModel::from_texts(line, line));
+            let mut harness = Harness::builder(view).size(9, 2).build()?;
+            harness.render()?;
+            harness.with_root_widget_context(|view: &mut DiffView, ctx| {
+                view.set_search(ctx, SearchQuery::literal(query), Keep::Nothing)?;
+                view.search_next(ctx, step)
+            })?;
+            harness.render()?;
+            harness.with_root_widget_context(|_: &mut DiffView, ctx| {
+                ctx.scroll(ScrollOp::To(Point { x: scroll, y: 0 }));
+                assert_eq!(ctx.view().scroll.x, scroll);
+                Ok(())
+            })?;
+            harness.render()?;
+            let expected = (cells.into(), shown.into());
+            assert_eq!(painted(&harness, 0), expected, "{line:?} from {scroll}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn matches_in_a_character_that_narrows_paint_in_the_order_of_the_line() -> Result<()> {
+        // Without its variation selector, the watch takes two columns, so the
+        // match of the selector lies a row below that of what follows it.
+        for (line, pattern, shown) in [
+            ("⌚\u{fe0e}ab", "\u{fe0e}|a", "mc."),
+            ("⌚\u{fe0e}\u{301}ab", "\u{fe0e}|\u{301}", "c.."),
+        ] {
+            let view = DiffView::new(DiffModel::from_texts(line, line))
+                .with_layout(DiffLayout::SideBySide);
+            let mut harness = Harness::builder(view).size(9, 3).build()?;
+            harness.render()?;
+            harness.with_root_widget_context(|view: &mut DiffView, ctx| {
+                view.set_search(ctx, SearchQuery::regex(pattern), Keep::Nothing)?;
+                let starts = view.matches.iter().map(|found| found.columns.start);
+                assert_eq!(starts.collect::<Vec<_>>(), [2, 1]);
+                Ok(())
+            })?;
+            harness.render()?;
+            let rows = (0..3).map(|row| painted(&harness, row).1.remove(0));
+            assert_eq!(rows.collect::<String>(), shown);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_line_renders_its_matches_in_one_pass() -> Result<()> {
+        let line = "{\"a\":1,".repeat(18_000);
+        let view = DiffView::new(DiffModel::from_texts("", line));
+        let mut harness = Harness::builder(view).size(40, 4).build()?;
+        harness.render()?;
+        harness.with_root_widget_context(|view: &mut DiffView, ctx| {
+            view.set_search(ctx, SearchQuery::literal("a"), Keep::Nothing)
+        })?;
+        let started = Instant::now();
+        harness.render()?;
+        // A scan of the matches for each character takes many seconds, and one
+        // pass milliseconds.
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let (cells, shown) = painted(&harness, 0);
+        assert!(cells.starts_with("{\"a\":1,{\"a\""), "{cells}");
+        assert!(shown.starts_with("..c......m"), "{shown}");
+        Ok(())
     }
 
     #[test]
