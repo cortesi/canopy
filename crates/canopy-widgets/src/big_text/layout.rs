@@ -502,7 +502,9 @@ fn words_of(lines: &[Vec<(usize, char)>]) -> Vec<Vec<(usize, char)>> {
 
 /// Break each of `lines` at spaces into lines whose ink is at most `room`
 /// pixels wide in `face` and `weight` at scale 1. The spaces at a break go,
-/// and a word wider than `room` breaks between its characters.
+/// and a word wider than `room` breaks between its characters. A glyph wider
+/// than `room` takes a line that passes it, and the spaces between the glyph
+/// and either end of its line go. Other spaces stay.
 pub(super) fn wrap_lines(
     face: BigFace,
     weight: BigWeight,
@@ -522,9 +524,14 @@ pub(super) fn wrap_lines(
             let mut joined = current.clone();
             joined.extend_from_slice(spaces);
             joined.extend_from_slice(word);
-            if current.is_empty() || fits(&joined) {
+            if current.is_empty() {
+                // Spaces before a glyph wider than `room` would take a line of
+                // their own.
+                let alone = joined.get(..=gap).is_some_and(|start| !fits(start));
+                current = if alone { word.to_vec() } else { joined };
+            } else if fits(&joined) {
                 current = joined;
-            } else {
+            } else if !word.is_empty() {
                 wrapped.push(mem::replace(&mut current, word.to_vec()));
             }
             // A word too wide for a line of its own breaks between its

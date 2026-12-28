@@ -977,6 +977,45 @@ fn a_word_wider_than_the_area_breaks_between_its_characters() {
 }
 
 #[test]
+fn spaces_beside_a_glyph_wider_than_the_area_take_no_line() {
+    let area = Size::new(size_of("8").w - 1, 100);
+    let wrapped = |text: &str| compact(text).with_wrap(true).rows_in(area);
+    for text in ["8 ", " 8", " 8 "] {
+        assert_eq!(wrapped(text), rows_of("8"), "{text:?}");
+    }
+    assert_eq!(wrapped(" 8  8 "), rows_of("8\n8"));
+    // A line of blanks alone stays a line.
+    assert_eq!(wrapped("8 \n \n8"), rows_of("8\n\n8"));
+}
+
+#[test]
+fn wrapping_keeps_the_spaces_at_the_ends_of_lines_that_fit() {
+    // Returns the characters of each line, and the pixel column of its ink.
+    let wrapped = |text: &str, columns| -> Vec<(String, i32)> {
+        let text = compact(text).with_wrap(true);
+        let resolved = text.resolve(Some(columns), Some(100), Tier::Blocks);
+        let lines = resolved.laid.lines.iter();
+        lines
+            .map(|line| {
+                (
+                    line.glyphs.iter().map(|placed| placed.ch).collect(),
+                    line.left,
+                )
+            })
+            .collect()
+    };
+    let line = |text: &str, left| (text.to_owned(), left);
+    // A space advances the pen by three pixels.
+    assert_eq!(wrapped("  12 ", 100), [line("  12 ", 6)]);
+    // A word that breaks between its characters keeps them too.
+    let columns = size_of("888").w;
+    assert_eq!(
+        wrapped(" 888888 ", columns),
+        [line(" 888", 3), line("888 ", 0)]
+    );
+}
+
+#[test]
 fn line_rows_cap_each_line_and_the_text_takes_the_rows_of_its_lines() {
     let line = |text: &str| {
         BigText::new(text)
