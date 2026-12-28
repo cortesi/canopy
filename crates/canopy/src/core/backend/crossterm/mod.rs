@@ -204,12 +204,17 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
     let _runtime_context = runtime.enter();
 
     let mut selector = TurnSelector::default();
+    // Whether the terminal is over the render limits. The application then
+    // runs on at the last size that fit, and draws nothing: a frame of that
+    // size can be wider or higher than the terminal is now.
+    let mut oversized = false;
     // The first turn prepares the initial frame.
     let mut work = TurnInput::Prepare;
     loop {
         if let TurnInput::Events(ref batch) = work
             && let [Event::Resize(size)] = batch.as_slice()
         {
+            oversized = !cnpy.fits_render_limits(*size);
             let grid = (
                 u16::try_from(size.w).unwrap_or_default(),
                 u16::try_from(size.h).unwrap_or_default(),
@@ -217,7 +222,15 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
             let control = &mut events.terminal.backend;
             translate_result(control.resize(grid))?;
             events.pitch = control.probe.pitch;
+            // Each resize drops the output baseline, so the first frame that
+            // fits again is drawn in full.
             apply_session(&mut cnpy, &mut be, control)?;
+            if oversized {
+                // A turn that takes this size fails, which ends the run and
+                // the application with it. The event still counts as input.
+                cnpy.count_input();
+                work = TurnInput::Events(Vec::new());
+            }
         }
         let (rest, exit) = intercept_interrupt(&mut events.terminal, &mut cnpy, work, options)?;
         work = rest;
@@ -244,7 +257,7 @@ pub fn runloop(mut cnpy: Canopy, options: RunOptions) -> Result<i32> {
             drop(be.clear_graphics());
             return Ok(code);
         }
-        if outcome.frame.is_some() || outcome.motion {
+        if !oversized && (outcome.frame.is_some() || outcome.motion) {
             // The turn may have changed the painting preference. Keep the
             // input decoder on its actual, independently negotiated unit.
             be.native_frames = cnpy.frame_mode() != FrameMode::Glyphs;

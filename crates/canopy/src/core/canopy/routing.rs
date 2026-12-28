@@ -882,6 +882,11 @@ impl Canopy {
         }
     }
 
+    /// Return whether [`Self::set_screen_size`] accepts `size`.
+    pub(crate) fn fits_render_limits(&self, size: Size) -> bool {
+        self.frame.render_limits.cell_count(size).is_ok()
+    }
+
     /// Set the size on the root node.
     pub fn set_screen_size(&mut self, size: Size) -> Result<()> {
         self.frame.render_limits.cell_count(size)?;
