@@ -32,6 +32,14 @@ pub const DOCX_EXTENSIONS: &[&str] = &["docx"];
 /// Deepest list level that a preview indents; deeper items show at it.
 const LIST_LEVEL_LIMIT: usize = 6;
 
+/// Most bytes of Markdown, with the marks and the indent of list items, which
+/// do not count against [`MARKDOWN_OUTPUT_LIMIT`]. An item of one letter at the
+/// deepest level, below numbers of five digits, has 49 of them. The XML of Word
+/// holds less than 40,000 such items in its 4 MiB, and they take less than
+/// this. Only an item with thousands of blank lines needs more, for the indent
+/// of the text below each.
+const LIST_OUTPUT_LIMIT: usize = 4 * MARKDOWN_OUTPUT_LIMIT;
+
 /// Extracted DOCX preview as clean Markdown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocxDocument {
@@ -455,7 +463,7 @@ impl Lists {
         for (index, line) in text.lines().enumerate() {
             // The preview ends here. Many short lines would multiply the
             // indent.
-            if out.len() - marks > MARKDOWN_OUTPUT_LIMIT {
+            if out.len() - marks > MARKDOWN_OUTPUT_LIMIT || out.len() > LIST_OUTPUT_LIMIT {
                 break;
             }
             if index > 0 {
@@ -523,7 +531,8 @@ fn render_block_children(
     let mut shown = false;
     // Each open container, and whether its last block was a list item.
     let mut open = vec![(container.children(), false)];
-    // The marks of the items do not count, so that they take no text away.
+    // The marks of the items do not count, so that they take no text away, up
+    // to a limit for both.
     let mut limit = MARKDOWN_OUTPUT_LIMIT;
     while let Some((children, in_list)) = open.last_mut() {
         let Some(child) = children.find(Node::is_element) else {
@@ -542,7 +551,7 @@ fn render_block_children(
                     continue;
                 };
                 let list_item = paragraph.is_list;
-                limit += paragraph.marks;
+                limit = (limit + paragraph.marks).min(LIST_OUTPUT_LIMIT);
                 if *in_list && !list_item {
                     *truncated |= !push_within(out, "\n", limit);
                 }
@@ -2772,6 +2781,16 @@ mod tests {
             let most = MARKDOWN_OUTPUT_LIMIT / "xxxxxxxx\n\n".len();
             assert!((most - 100..=most + 100).contains(&count), "{count}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_marks_of_items_have_a_limit() -> anyhow::Result<()> {
+        let levels: String = (0..7).map(|level| item(2, level, "a")).collect();
+        let blank_lines = "x</w:t><w:br/><w:br/><w:t>".repeat(150_000);
+        let text = preview(&(levels + &item(2, 6, &blank_lines)))?;
+        assert!(text.len() <= LIST_OUTPUT_LIMIT + TRUNCATION_NOTICE.len());
+        assert!(text.ends_with(TRUNCATION_NOTICE.trim()));
         Ok(())
     }
 
