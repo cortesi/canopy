@@ -101,13 +101,23 @@ pub fn widest<T: ItemLabel>(items: &[T]) -> u32 {
         .unwrap_or(0)
 }
 
+/// Return the style of the row of `item`: `state`, if the row stands out, or
+/// else `muted` for a muted item, and `text` for the rest.
+pub fn row_style<'a>(state: Option<&'a str>, item: &impl ItemLabel) -> &'a str {
+    match state {
+        Some(state) => state,
+        None if item.muted() => "muted",
+        None => roles::TEXT,
+    }
+}
+
 /// Draw `item` as one row of a list, over the whole of `line`.
 ///
-/// `state` is the style of a row that stands out, such as the selection. Any
-/// other row takes `muted` for a muted item, and `text` for the rest. The row
-/// shows `lead` and then the label, whose spans paint beneath the style of the
-/// row, as [`ItemLabel::spans`] says. A label too wide for the line is cut at
-/// the end that `truncate` names, and leaves `gutter` columns blank after it.
+/// `state` is the style of a row that stands out, such as the selection, and
+/// [`row_style`] gives the style of any row. The row shows `lead` and then the
+/// label, whose spans paint beneath the style of the row, as
+/// [`ItemLabel::spans`] says. A label too wide for the line is cut at the end
+/// that `truncate` names, and leaves `gutter` columns blank after it.
 pub fn paint(
     render: &mut Render,
     line: Line,
@@ -117,12 +127,7 @@ pub fn paint(
     gutter: u32,
     truncate: Truncate,
 ) -> Result<()> {
-    let style = match state {
-        Some(state) => state,
-        None if item.muted() => "muted",
-        None => roles::TEXT,
-    };
-    let lead = SpanLine::from(Span::new(style, lead));
+    let lead = SpanLine::from(Span::new(row_style(state, item), lead));
     paint_with_lead(render, line, state, &lead, item, gutter, truncate)
 }
 
@@ -137,11 +142,7 @@ pub fn paint_with_lead(
     gutter: u32,
     truncate: Truncate,
 ) -> Result<()> {
-    let style = match state {
-        Some(state) => state,
-        None if item.muted() => "muted",
-        None => roles::TEXT,
-    };
+    let style = row_style(state, item);
     let label = item.label();
     let spans = item.spans();
     let joined = spans.iter().flat_map(|span| span.text.chars());

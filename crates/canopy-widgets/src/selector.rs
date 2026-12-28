@@ -296,11 +296,7 @@ where
             } else {
                 chosen.then_some("chosen")
             };
-            let row_style = match state {
-                Some(state) => state,
-                None if self.items[visible.row].muted() => "muted",
-                None => roles::TEXT,
-            };
+            let row_style = label::row_style(state, &self.items[visible.row]);
             let lead_text = if chosen { self.glyphs.1 } else { self.glyphs.0 };
             let lead = if rndr.icons_active() && self.glyphs == CHOICE_GLYPHS {
                 let (icon_name, fallback) = if chosen {
