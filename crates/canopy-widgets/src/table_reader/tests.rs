@@ -432,23 +432,72 @@ fn any_count_of_pages_stops_at_an_end() {
     }
 }
 
+/// A reader of 40 rows of one line, scrolled to row 20, whose current match is
+/// on row 1.
+fn scrolled_past_the_match() -> Harness {
+    let mut h = harness(data(&CUT, 40), 24, 8);
+    h.render().unwrap();
+    search(&mut h, "^Alpha1$");
+    with(&mut h, |reader, ctx| {
+        reader.scroll(ctx, ScrollOp::To(Point::new(0, 20)))
+    });
+    h.render().unwrap();
+    assert_eq!(scroll(&mut h), 20);
+    h
+}
+
+/// More columns than a view 24 cells wide shows.
+const CUT: [&str; 5] = ["Alpha", "Bravo", "Charlie", "Delta", "Echo"];
+
 #[test]
-fn a_new_table_drops_the_row_that_a_sideways_step_kept() {
-    let columns = ["Alpha", "Bravo", "Charlie", "Delta", "Echo"];
-    let mut h = harness(data(&columns, 40), 24, 8);
-    h.render().unwrap();
-    with(&mut h, |reader, ctx| {
-        reader.scroll(ctx, ScrollOp::Lines(ScrollDirection::Down, 20))
-    });
-    h.render().unwrap();
-    // The new table arrives before the frame that shows the step, and it has
-    // no such row.
-    with(&mut h, |reader, ctx| {
-        reader.shift_columns(ctx, 1);
-        reader.set_data(data(&["Key"], 2));
-    });
-    h.render().unwrap();
-    assert!(h.tbuf().contains_text("Key0"), "{:?}", h.tbuf().lines());
+fn a_new_table_without_the_row_that_a_sideways_step_kept_leaves_the_scroll_offset() {
+    let mut rows = TableData::builder("t", 1, ["Key"]);
+    for row in 0..10 {
+        rows = rows.row(row.to_string(), ["one\ntwo\nthree\nfour"]);
+    }
+    // The second table is too short to scroll.
+    for (table, expected) in [
+        (Arc::new(rows.build().unwrap()), 20),
+        (data(&["Key"], 2), 0),
+    ] {
+        let mut h = scrolled_past_the_match();
+        // The new table arrives before the frame that shows the step, and it
+        // has no such row.
+        with(&mut h, |reader, ctx| {
+            reader.shift_columns(ctx, 1);
+            reader.set_data(table);
+        });
+        h.render().unwrap();
+        assert_eq!(scroll(&mut h), expected);
+    }
+}
+
+#[test]
+fn a_reload_that_keeps_the_place_never_scrolls_to_the_match() {
+    for selects in [false, true] {
+        let mut h = scrolled_past_the_match();
+        if selects {
+            with(&mut h, |reader, ctx| reader.interact(ctx));
+            h.render().unwrap();
+        }
+        // The reload arrives before the frame that shows the move.
+        with(&mut h, |reader, ctx| {
+            if selects {
+                reader.move_cursor(ctx, 1, 0);
+            } else {
+                reader.shift_columns(ctx, 1);
+            }
+            let selected = reader.cursor();
+            reader.set_data(data(&CUT, 40));
+            reader
+                .set_search(ctx, SearchQuery::regex("^Alpha1$"), Keep::Place)
+                .unwrap();
+            reader.set_cursor(selected);
+        });
+        h.render().unwrap();
+        assert_eq!(scroll(&mut h), 20, "selects: {selects}");
+        assert_eq!(with(&mut h, |reader, _| reader.search_position()), 1);
+    }
 }
 
 /// A table of three rows, the middle one of `lines` lines, `line 00` and on.

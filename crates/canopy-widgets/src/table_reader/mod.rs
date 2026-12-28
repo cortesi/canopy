@@ -232,9 +232,6 @@ impl TableReader {
         self.matches.clear();
         self.current = None;
         self.cursor = None;
-        // A reveal that waits for the next frame can name a row of the table
-        // before, which this one need not have.
-        self.reveal.set(Reveal::Match);
     }
 
     /// Return the first column shown.
@@ -736,6 +733,11 @@ impl Widget for TableReader {
                 Some(laid.beneath_pinned(laid.row(Some(row)), laid.row_end(row)))
             }
             Reveal::Row(row) => {
+                // A table that arrives before the reveal need not have the
+                // row, and the scroll offset then stays.
+                if row >= self.data.rows().len() {
+                    return None;
+                }
                 let top = laid.row(Some(row));
                 Some(laid.beneath_pinned(top, top + 1))
             }
