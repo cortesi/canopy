@@ -1190,7 +1190,7 @@ fn parse_numbering(xml: &str) -> Numbering {
             let Some(ilvl) = level_index(lvl) else {
                 continue;
             };
-            levels[ilvl] = parse_level(lvl);
+            levels[ilvl] = parse_level(lvl, true);
             if let Some(style) = value(lvl, "pStyle") {
                 result.links.insert((definition, style.to_owned()), ilvl);
             }
@@ -1220,7 +1220,7 @@ fn parse_numbering(xml: &str) -> Numbering {
             };
             let levels = own.get_or_insert_with(|| Box::new(result.definitions[definition]));
             if let Some(lvl) = child(change, "lvl") {
-                levels[ilvl] = parse_level(lvl);
+                levels[ilvl] = parse_level(lvl, levels[ilvl].ordered);
             }
             if let Some(start) = number(change, "startOverride") {
                 levels[ilvl].start = start;
@@ -1295,11 +1295,13 @@ fn level_index(node: Node<'_, '_>) -> Option<usize> {
     (ilvl <= LIST_LEVEL_LIMIT).then_some(ilvl)
 }
 
-/// Return the level that the `w:lvl` `node` describes.
-fn parse_level(node: Node<'_, '_>) -> Level {
+/// Return the level that the `w:lvl` `node` describes. One that names no format
+/// has numbers if `ordered`.
+fn parse_level(node: Node<'_, '_>, ordered: bool) -> Level {
     Level {
-        ordered: value(node, "numFmt")
-            .is_some_and(|fmt| !fmt.eq_ignore_ascii_case("bullet") && fmt != "none"),
+        ordered: value(node, "numFmt").map_or(ordered, |fmt| {
+            !fmt.eq_ignore_ascii_case("bullet") && fmt != "none"
+        }),
         start: number(node, "start").unwrap_or(Level::default().start),
         restart: number(node, "lvlRestart").unwrap_or(Level::default().restart),
         ..Level::default()
@@ -2279,6 +2281,27 @@ mod tests {
         assert_eq!(lists(2)?, "1. a\n   1. x\n2. b\n   1. y");
         assert_eq!(lists(3)?, "1. a\n\n   5. x\n2. b\n\n   5. y");
         assert_eq!(lists(4)?, "1. a\n   - x\n2. b\n   - y");
+        Ok(())
+    }
+
+    #[test]
+    fn a_level_without_a_format_has_numbers() -> anyhow::Result<()> {
+        let list = |format: &str, change: &str| {
+            format!(
+                r#"<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0">{format}</w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0">{change}</w:lvlOverride></w:num>"#
+            )
+        };
+        let level = r#"<w:lvl w:ilvl="0"><w:lvlText w:val="%1/"/></w:lvl>"#;
+        let format = |name: &str| format!(r#"<w:numFmt w:val="{name}"/>"#);
+        let items = item(1, 0, "a") + &item(1, 0, "b");
+        for (format, change, shown) in [
+            (String::new(), "", "1. a\n2. b"),
+            (format("decimal"), level, "1. a\n2. b"),
+            // The list still has the bullets of its definition.
+            (format("bullet"), level, "- a\n- b"),
+        ] {
+            assert_eq!(preview_with(&items, &list(&format, change), "")?, shown);
+        }
         Ok(())
     }
 
