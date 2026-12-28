@@ -98,7 +98,7 @@ where
         let desired: Vec<K> = desired.into_iter().collect();
         let mut seen = HashSet::with_capacity(desired.len());
         for key in &desired {
-            if !seen.insert(key.clone()) {
+            if !seen.insert(key) {
                 return Err(Error::Invalid("duplicate key in reconcile".into()));
             }
         }
@@ -144,7 +144,7 @@ where
             .iter()
             .filter_map(|node_id| {
                 let key = *managed.get(node_id)?;
-                (!seen.contains(key)).then(|| key.clone())
+                (!seen.contains(&key)).then(|| key.clone())
             })
             .collect();
         let (map, ordered) = ctx.edit_structure(|ctx| {
