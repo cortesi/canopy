@@ -826,7 +826,8 @@ impl FileSelect {
         };
         // The view's tab comes first, so the pane's tab is number index + 1.
         self.activate_tab(context, index + 1)?;
-        context.set_focus(pane)?;
+        // An open modal keeps the keys until it closes.
+        context.focus_when_admitted(pane)?;
         Ok(true)
     }
 
@@ -2904,6 +2905,28 @@ mod tests {
             1,
             "the layout keeps the view alone"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_tab_shown_under_a_modal_takes_the_keys_once_it_closes() -> anyhow::Result<()> {
+        let (_root, mut harness) = tab_site()?;
+        let focused = |harness: &Harness| harness.canopy.with_root_view(|view| view.focused_node());
+        let pane = add_tab(&mut harness, "pane", FocusablePane, PaneKeys::Own)?;
+        on_browser(&mut harness, |browser, context| {
+            browser.select_tab(context, 0)
+        })?;
+        on_browser(&mut harness, FileSelect::view_switcher)?;
+        on_browser(&mut harness, |browser, context| {
+            assert!(browser.show_tab_of(context, pane)?, "the pane is a tab");
+            Ok(())
+        })?;
+        assert_eq!(tab_state(&mut harness), (1, Some(pane)));
+        assert_ne!(focused(&harness), Some(pane), "the modal keeps the keys");
+        on_browser(&mut harness, |browser, context| {
+            browser.switcher_session.close(context).map(drop)
+        })?;
+        assert_eq!(focused(&harness), Some(pane), "the tab takes the keys");
         Ok(())
     }
 
