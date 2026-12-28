@@ -705,7 +705,9 @@ fn draw_effect_lines(ctx: &mut EffectLineContext<'_>) {
     }
 }
 
-/// Draw a horizontal line centered on the specified row.
+/// Draw a horizontal line centered on the specified row, or as near to it as
+/// the top of the canvas allows: the overline of the first line is centered on
+/// the top edge, which would cut it to half its thickness.
 fn draw_centered_line(
     buffer: &mut [u8],
     width: u32,
@@ -719,10 +721,10 @@ fn draw_centered_line(
         return;
     }
     let half = thickness / 2;
-    let start_y = center_y - half;
+    let start_y = (center_y - half).max(0);
     let end_y = start_y + thickness;
     for y in start_y..end_y {
-        if y < 0 || y >= height as i32 {
+        if y >= height as i32 {
             continue;
         }
         let row_start = y as usize * width as usize;
@@ -825,6 +827,30 @@ mod tests {
         });
         assert!(top_half);
         assert!(bottom_half);
+    }
+
+    #[test]
+    fn an_overline_on_the_first_line_keeps_its_thickness() {
+        let mut renderer = FontRenderer::new(test_font());
+        let effects = FontEffects {
+            overline: true,
+            ..FontEffects::default()
+        };
+        // Spaces show the line alone, across the whole first cell.
+        let layout = renderer.layout(
+            "    ",
+            Size::new(4, 4),
+            LayoutOptions::default(),
+            effects,
+            Tier::Blocks,
+        );
+        // Ink on the top quarter of the cell: ground on the other three.
+        let quarter = FontCell {
+            ch: '▆',
+            fg_coverage: 0,
+            bg_coverage: 255,
+        };
+        assert_eq!(layout.cells[0][0], quarter);
     }
 
     #[test]
