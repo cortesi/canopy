@@ -10,6 +10,11 @@ requires-nanocode = ">=0.1, <0.2"
 features = "all"
 cargo-release = "canopy"
 tidy-hooks = [["cargo", "xtask", "feature-check"]]
+
+# A remote check builds this checkout beside the siblings that it takes by path.
+[workspace.metadata.ncode-worker]
+layout = ["public/canopy", "public/itty", "public/musq", "public/tmcp", "private/ruau"]
+
 [profile.dev]
 debug = "line-tables-only"
 
