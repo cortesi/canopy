@@ -378,7 +378,7 @@ impl Lists {
             if index > 0 {
                 out.push('\n');
             }
-            // After a blank line, the blanks of a tab would make a code block.
+            // Below a blank line, the blanks of a tab would make a code block.
             let line = line.trim_start_matches([' ', '\t']);
             if line.is_empty() {
                 blank = true;
@@ -558,8 +558,8 @@ fn render_paragraph(
     }
 
     // A paragraph taken out of a list goes on with the text of the item before
-    // it, and so leaves the numbers and the nesting of the later items alone.
-    if unlisted && lists.column() > 0 {
+    // it, if there is one, and so leaves the nesting of the later items alone.
+    if unlisted {
         return Some(RenderedParagraph {
             text: " ".repeat(lists.column()) + &lists.lines(trimmed),
             is_list: false,
@@ -2178,6 +2178,21 @@ mod tests {
         let text = preview(&items.concat())?;
         assert_eq!(text.matches(&line).count(), 520 * 50);
         assert!(!text.contains(TRUNCATION_NOTICE.trim()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_paragraph_taken_out_of_a_list_shows_as_text() -> anyhow::Result<()> {
+        let text = item(
+            0,
+            0,
+            "# a</w:t><w:br/><w:br/><w:tab/><w:t>b</w:t><w:br/><w:t>---",
+        );
+        assert_eq!(preview(&text)?, "\\# a\n\nb\n\\---");
+        assert_eq!(
+            preview(&(item(2, 0, "x") + &text + &item(2, 1, "y")))?,
+            "1. x\n\n   \\# a\n\n   b\n\\---\n\n   1. y"
+        );
         Ok(())
     }
 
