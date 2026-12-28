@@ -5,7 +5,12 @@
 //! converts headings, formatted runs, lists, blockquotes, hyperlinks, and Word
 //! tables into clean Markdown for `canopy-markdown`.
 
-use std::{collections::HashMap, fmt::Write as _, mem, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Write as _,
+    mem,
+    path::Path,
+};
 
 use roxmltree::{Children, Document, Node};
 
@@ -178,9 +183,19 @@ struct Level {
 struct Lists {
     /// The number of the last item of each ordered list at each level.
     counters: HashMap<(String, usize), usize>,
-    /// The level of each item that the next one may nest in, and the column
-    /// where the text of that item starts.
-    open: Vec<(usize, usize)>,
+    /// The lists that something else came after. Their numbers start again,
+    /// which may not be what the document shows.
+    cut: HashSet<String>,
+    /// The items that the next one may nest in, the outer one first.
+    open: Vec<OpenItem>,
+}
+
+struct OpenItem {
+    level: usize,
+    /// The column where the text of the item starts.
+    column: usize,
+    /// The number of the item and the character after it, in an ordered list.
+    number: Option<(usize, char)>,
 }
 
 impl Lists {
@@ -199,23 +214,38 @@ impl Lists {
         });
         let key = (num_id, level);
         let ordered = numbering.get(&key).is_some_and(|l| l.ordered);
-        let items = self.open.len();
-        while self.open.last().is_some_and(|(open, _)| *open >= level) {
-            self.open.pop();
+        let is_cut = self.cut.contains(&key.0);
+        let mut sibling = None;
+        while self.open.last().is_some_and(|open| open.level >= level) {
+            sibling = self.open.pop();
         }
-        // The first item of a nested list follows the text of its parent.
-        let nests = items > 0 && self.open.len() == items;
-        let indent = self.open.last().map_or(0, |(_, column)| *column);
-        let (gap, marker) = if ordered {
+        let indent = self.open.last().map_or(0, |open| open.column);
+        let (mut gap, mut marker, mut number) = ("", "-".to_owned(), None);
+        if ordered {
             let count = self.counters.entry(key).or_insert(0);
             *count += 1;
+            // A reader counts from the first item of a Markdown list on, so an
+            // item with another number than that starts a list of its own, by
+            // the other character after its number.
+            let before = sibling.as_ref().and_then(|item| item.number);
+            let (follows, delimiter) = match before {
+                Some((last, delimiter)) if last + 1 == *count || is_cut => (true, delimiter),
+                Some((_, '.')) => (false, ')'),
+                _ => (false, '.'),
+            };
             // Right below a line of text, Markdown starts a list only at 1.
-            let gap = if nests && *count > 1 { "\n" } else { "" };
-            (gap, format!("{count}."))
-        } else {
-            ("", "-".to_owned())
-        };
-        self.open.push((level, indent + marker.len() + 1));
+            if !follows && *count > 1 && (sibling.is_some() || !self.open.is_empty()) {
+                gap = "\n";
+            }
+            marker = format!("{count}{delimiter}");
+            number = Some((*count, delimiter));
+        }
+        let column = indent + marker.len() + 1;
+        self.open.push(OpenItem {
+            level,
+            column,
+            number,
+        });
         format!("{gap}{}{marker} ", " ".repeat(indent))
     }
 
@@ -227,7 +257,8 @@ impl Lists {
 
     /// End every list, so that the next item starts one.
     fn end(&mut self) {
-        self.counters.clear();
+        self.cut
+            .extend(self.counters.drain().map(|((num_id, _), _)| num_id));
         self.open.clear();
     }
 }
@@ -1159,6 +1190,46 @@ mod tests {
         fs::write(&path, synthetic_test_docx("Report", "", body))?;
         let doc = extract_docx(&path, &CancelToken::new())?;
         assert_eq!(doc.markdown, "# Report\n\nBody");
+        Ok(())
+    }
+
+    #[test]
+    fn an_item_of_another_list_does_not_count_on_from_the_one_before() -> anyhow::Result<()> {
+        // A reader counts from the first item of a Markdown list on, and the
+        // other delimiter starts a list.
+        let items = [
+            item(2, 0, "a"),
+            item(1, 1, "b"),
+            item(4, 0, "c"),
+            item(4, 0, "d"),
+        ];
+        assert_eq!(preview(&items.concat())?, "1. a\n   - b\n1) c\n2) d");
+        let items = [item(2, 0, "a"), item(4, 0, "b"), item(2, 0, "c")];
+        assert_eq!(preview(&items.concat())?, "1. a\n1) b\n2) c");
+        let items = [
+            item(2, 0, "a"),
+            item(2, 0, "b"),
+            item(4, 0, "c"),
+            item(2, 0, "d"),
+        ];
+        assert_eq!(preview(&items.concat())?, "1. a\n2. b\n1) c\n\n3. d");
+        // The numbers of the first list start again after the paragraph.
+        let body = [
+            item(2, 0, "a"),
+            "<w:p><w:r><w:t>p</w:t></w:r></w:p>".to_owned(),
+        ]
+        .concat()
+            + &item(4, 0, "b")
+            + &item(2, 0, "c");
+        assert_eq!(
+            preview(&body)?,
+            "1. a
+
+p
+
+1. b
+1. c"
+        );
         Ok(())
     }
 
