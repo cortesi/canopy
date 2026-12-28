@@ -117,6 +117,20 @@ impl FlatWorker {
         }
     }
 
+    /// Return a worker whose thread has already gone.
+    #[cfg(test)]
+    pub(crate) fn stopped() -> Self {
+        let (requests, _) = canopy::runtime::request_slot();
+        let (_, results) = std::sync::mpsc::channel();
+        Self::with_worker(Worker::from_parts(requests, results), Arc::default())
+    }
+
+    /// Return whether a request or a poll found the thread gone. Only a new
+    /// worker loads another page then.
+    pub(crate) fn gone(&self) -> bool {
+        self.gone
+    }
+
     pub(crate) fn request(&mut self, options: Options, seek: Seek) {
         if self.worker.send(Request { options, seek }).is_err() {
             self.gone = true;

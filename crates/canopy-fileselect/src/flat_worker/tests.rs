@@ -1,7 +1,7 @@
 use std::{
     fs,
     path::Path,
-    sync::{Arc, mpsc},
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
@@ -525,13 +525,7 @@ fn worker_latest_request_wins_and_drop_does_not_join() -> anyhow::Result<()> {
 
 #[test]
 fn a_worker_whose_thread_has_gone_fails_its_page() {
-    let (requests, jobs) = canopy::runtime::request_slot();
-    let (replies, results) = mpsc::channel();
-    drop((jobs, replies));
-    let mut worker = FlatWorker::with_worker(
-        canopy::runtime::Worker::from_parts(requests, results),
-        Arc::default(),
-    );
+    let mut worker = FlatWorker::stopped();
     worker.request(options(Path::new("/")), Seek::First);
     assert_eq!(
         worker.poll().map(Result::err),

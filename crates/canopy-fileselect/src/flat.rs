@@ -93,10 +93,8 @@ impl FileSelect {
         };
         self.cancel_find();
         if active {
-            let worker = FlatWorker::new(context.wake_handle(PollLifetime::Node)?)
-                .map_err(|error| Error::app(format!("flat listing worker: {error}")))?;
             self.flat = Some(Flat {
-                worker,
+                worker: start_worker(context)?,
                 root: self.current_dir.clone(),
                 pager: Paged::new(
                     WINDOW_SIZE,
@@ -246,6 +244,16 @@ impl FileSelect {
         } else if flat.pager.status() != Status::Loading && flat.active.take().is_some() {
             flat.worker.cancel();
         }
+    }
+
+    /// Restart the listing for a refresh, which keeps its selection. A
+    /// worker whose thread has gone gives way to another.
+    pub(crate) fn refresh_flat(&mut self, context: &mut dyn Context) -> Result<()> {
+        if let Some(flat) = self.flat.as_mut().filter(|flat| flat.worker.gone()) {
+            flat.worker = start_worker(context)?;
+        }
+        self.restart_flat(self.flat_selection());
+        Ok(())
     }
 
     pub(crate) fn restart_flat(&mut self, selected: Option<PathBuf>) {
@@ -662,6 +670,12 @@ impl FileSelect {
         self.dispatch_flat();
         Ok(reread)
     }
+}
+
+/// Start the thread that reads the flat listing's pages.
+fn start_worker(context: &mut dyn Context) -> Result<FlatWorker> {
+    FlatWorker::new(context.wake_handle(PollLifetime::Node)?)
+        .map_err(|error| Error::app(format!("flat listing worker: {error}")))
 }
 
 #[cfg(test)]
@@ -1332,6 +1346,35 @@ mod tests {
         assert_eq!(
             harness.with_root_widget(|browser: &mut FileSelect| browser.selected_name()),
             "b.txt"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_refresh_replaces_a_worker_whose_thread_has_gone() -> anyhow::Result<()> {
+        let root = tempdir()?;
+        fs::write(root.path().join("a.txt"), "")?;
+        let mut harness = browser(root.path(), 80, 12)?;
+        let refresh = |harness: &mut Harness| {
+            harness.with_root_widget_context(|browser: &mut FileSelect, context| {
+                browser.refresh(context)
+            })
+        };
+        harness.with_root_widget_context(|browser: &mut FileSelect, context| {
+            browser.set_flat(context, true)?;
+            browser.flat.as_mut().unwrap().worker = FlatWorker::stopped();
+            Ok(())
+        })?;
+        refresh(&mut harness)?;
+        harness.wait_until(WAIT, |harness| {
+            Ok(harness
+                .with_root_widget(|browser: &mut FileSelect| browser.flat_state() == "failed"))
+        })?;
+        refresh(&mut harness)?;
+        complete(&mut harness)?;
+        assert_eq!(
+            harness.with_root_widget(|browser: &mut FileSelect| browser.selected_name()),
+            "a.txt"
         );
         Ok(())
     }

@@ -865,7 +865,7 @@ impl FileSelect {
             if self.check_trail() {
                 self.reload_parent();
             }
-            self.restart_flat(self.flat_selection());
+            self.refresh_flat(context)?;
             self.rerun_find(context)?;
             return context.request_poll();
         }
