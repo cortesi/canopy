@@ -258,6 +258,9 @@ struct Lists {
     started: HashSet<(String, usize)>,
     /// The items that the next one may nest in, the outer one first.
     open: Vec<OpenItem>,
+    /// Whether the text right before the next item has a line such as `1. a`,
+    /// which makes a Markdown list too.
+    typed: bool,
 }
 
 struct OpenItem {
@@ -342,6 +345,7 @@ impl Lists {
             let (follows, delimiter) = match before {
                 Some((last, delimiter)) if last + 1 == number => (true, delimiter),
                 Some((_, '.')) => (false, ')'),
+                None if self.typed => (false, ')'),
                 _ => (false, '.'),
             };
             // Right below a line of text, Markdown starts a list only at 1.
@@ -351,6 +355,7 @@ impl Lists {
             marker = format!("{number}{delimiter}");
             shown = Some((number, delimiter));
         }
+        self.typed = false;
         let column = indent + marker.len() + 1;
         self.open.push(OpenItem {
             level,
@@ -401,9 +406,14 @@ impl Lists {
         out
     }
 
-    /// End every Markdown list, so that the next item starts one.
-    fn end(&mut self) {
+    /// End every Markdown list at a block that shows `text`, so that the next
+    /// item starts one.
+    fn end(&mut self, text: &str) {
         self.open.clear();
+        self.typed = text.lines().any(|line| {
+            let line = line.trim_start();
+            block_marker(line).is_some_and(|marker| line[marker..].starts_with('.'))
+        });
     }
 }
 
@@ -458,7 +468,7 @@ fn render_block_children(
                 lists.count_inside(child, ctx.numbering);
                 let table = render_table(child, ctx);
                 if !table.is_empty() {
-                    lists.end();
+                    lists.end("");
                     if !out.is_empty() && !out.ends_with("\n\n") {
                         *truncated |= !push_bounded(out, "\n");
                     }
@@ -519,7 +529,7 @@ fn render_paragraph(
     // Check heading / quote styles first.
     if let Some(style_name) = style.as_deref() {
         if let Some(level) = heading_level(style_name) {
-            lists.end();
+            lists.end(trimmed);
             let hashes = "#".repeat(level);
             return Some(RenderedParagraph {
                 text: format!("{hashes} {trimmed}"),
@@ -527,7 +537,7 @@ fn render_paragraph(
             });
         }
         if style_name.contains("quote") {
-            lists.end();
+            lists.end(trimmed);
             let quoted: Vec<String> = trimmed.lines().map(|line| format!("> {line}")).collect();
             return Some(RenderedParagraph {
                 text: quoted.join("\n"),
@@ -535,7 +545,7 @@ fn render_paragraph(
             });
         }
         if style_name == "subtitle" {
-            lists.end();
+            lists.end(trimmed);
             return Some(RenderedParagraph {
                 text: format!("*{trimmed}*"),
                 is_list: false,
@@ -566,7 +576,7 @@ fn render_paragraph(
         });
     }
 
-    lists.end();
+    lists.end(trimmed);
     Some(RenderedParagraph {
         text: trimmed.to_owned(),
         is_list: false,
@@ -2193,6 +2203,27 @@ mod tests {
             preview(&(item(2, 0, "x") + &text + &item(2, 1, "y")))?,
             "1. x\n\n   \\# a\n\n   b\n\\---\n\n   1. y"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn an_item_does_not_join_a_list_in_the_text_before_it() -> anyhow::Result<()> {
+        let text = |style: &str, line: &str| {
+            styled(style, &format!("a</w:t><w:br/><w:br/><w:t>{line}")) + "<w:p/>"
+        };
+        let items = item(2, 1, "x") + &item(2, 0, "y");
+        for (line, shown) in [
+            ("1. b", "1) x\n1. y"),
+            ("1) b", "1. x\n1) y"),
+            ("1.b", "1. x\n1) y"),
+        ] {
+            for (style, mark) in [("Normal", ""), ("Heading4", "#### ")] {
+                assert_eq!(
+                    preview(&(text(style, line) + &items))?,
+                    format!("{mark}a\n\n{line}\n\n{shown}")
+                );
+            }
+        }
         Ok(())
     }
 
