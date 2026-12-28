@@ -740,17 +740,12 @@ fn first_paragraph_text(body: Node<'_, '_>) -> Option<String> {
                 .descendants()
                 .filter(|n| n.is_element() && n.tag_name().name() == "t")
                 .filter(|t| {
-                    // These are what `collect_spans` finds text in.
+                    // These are what `render_inline_children` finds text in. It
+                    // draws no field and no text that moved here.
                     t.ancestors().skip(1).take_while(|n| *n != p).all(|n| {
                         matches!(
                             n.tag_name().name(),
-                            "r" | "hyperlink"
-                                | "ins"
-                                | "moveTo"
-                                | "fldSimple"
-                                | "smartTag"
-                                | "sdt"
-                                | "sdtContent"
+                            "r" | "hyperlink" | "ins" | "smartTag" | "sdt" | "sdtContent"
                         )
                     })
                 })
@@ -1303,6 +1298,24 @@ p
         assert_eq!(markdown(&hidden)?, "# Report\n\nBody");
         let shown = format!("<w:p><w:ins>{report}</w:ins></w:p>");
         assert_eq!(markdown(&shown)?, "Report\n\nBody");
+        Ok(())
+    }
+
+    #[test]
+    fn a_title_in_a_field_or_a_move_does_not_hide_the_title_property() -> anyhow::Result<()> {
+        let body = "<w:p><w:r><w:t>Body</w:t></w:r></w:p>";
+        for element in ["fldSimple", "moveTo"] {
+            let first =
+                format!("<w:p/><w:p><w:{element}><w:r><w:t>Report</w:t></w:r></w:{element}></w:p>");
+            let dir = tempdir()?;
+            let path = dir.path().join("report.docx");
+            fs::write(
+                &path,
+                synthetic_test_docx("Report", "", &format!("{first}{body}")),
+            )?;
+            let doc = extract_docx(&path, &CancelToken::new())?;
+            assert_eq!(doc.markdown, "# Report\n\nBody", "{element}");
+        }
         Ok(())
     }
 
