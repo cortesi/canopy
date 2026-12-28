@@ -316,6 +316,8 @@ struct BlockLayout {
     /// The block's content rows, relative to its start: every row but a
     /// heading's blank row above it and the spacing rows below it.
     content: Range<u32>,
+    /// Whether the layout limit cut the rows.
+    cut: bool,
 }
 
 /// What a block paints over its prepared rows.
@@ -741,10 +743,16 @@ impl PresentationSnapshot {
                 missing: &missing,
             };
             let signature = signature(block, unit, object, inputs);
-            let mut layout = if let Some(old) = old_blocks
-                .get(&block.id)
-                .filter(|old| old.signature == signature)
-            {
+            let remaining = MAX_PREPARED_ROWS.saturating_sub(result.height as usize);
+            if remaining == 0 {
+                result.truncated = true;
+                break;
+            }
+            // Rows that the limit cut are reused only where it leaves them the
+            // same room.
+            let mut layout = if let Some(old) = old_blocks.get(&block.id).filter(|old| {
+                old.signature == signature && (!old.cut || old.rows.len() == remaining)
+            }) {
                 result.stats.reused_blocks += 1;
                 BlockLayout::clone(old)
             } else {
@@ -764,11 +772,6 @@ impl PresentationSnapshot {
             };
             layout.signature = signature;
             layout.start = result.height;
-            let remaining = MAX_PREPARED_ROWS.saturating_sub(result.height as usize);
-            if remaining == 0 {
-                result.truncated = true;
-                break;
-            }
             if layout.rows.len() > remaining {
                 let mut rows = layout.rows[..remaining].to_vec();
                 let last = rows.last_mut().expect("positive remaining row count");
@@ -801,9 +804,9 @@ impl PresentationSnapshot {
                 }
                 let rows = layout.rows.len() as u32;
                 layout.content = layout.content.start.min(rows)..layout.content.end.min(rows);
-                result.truncated = true;
+                layout.cut = true;
             }
-            result.truncated |= layout.rows.len() >= MAX_PREPARED_ROWS;
+            result.truncated |= layout.cut || layout.rows.len() >= MAX_PREPARED_ROWS;
             let count = u32::try_from(layout.rows.len()).unwrap_or(u32::MAX);
             result.unit_blocks.insert(unit.id, result.blocks.len());
             result.height += count;
@@ -2044,6 +2047,7 @@ fn prepare_block(
         object,
         source_text_start: None,
         content,
+        cut: false,
     }
 }
 

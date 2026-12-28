@@ -1194,6 +1194,47 @@ fn a_card_prepares_no_rows_past_the_layout_limit() {
 }
 
 #[test]
+fn a_layout_that_continues_from_a_cut_one_is_cut_where_a_new_one_is() {
+    let code = "a\n".repeat(MAX_PREPARED_ROWS);
+    let document = document(&format!("![x](a.png)\n\n```\n{code}```\n"));
+    let prepare = |rows: Option<u32>, previous: Option<&PresentationSnapshot>| {
+        let supplied = Supplied {
+            embeds: rows
+                .map(|rows| {
+                    let size = EmbedInfo::Size {
+                        width: 8,
+                        height: 16 * rows,
+                    };
+                    ("a.png".to_owned(), size)
+                })
+                .into_iter()
+                .collect(),
+            ..Supplied::default()
+        };
+        PresentationSnapshot::prepare(
+            document.clone(),
+            GeometryKey::default(),
+            previous,
+            &supplied,
+        )
+    };
+    // The image gives rows back to the code after it, takes some of them, and
+    // then keeps them.
+    let mut last = prepare(Some(9), None);
+    assert!(last.truncated);
+    for rows in [Some(3), Some(9), Some(9), None] {
+        let next = prepare(rows, Some(&last));
+        let new = prepare(rows, None);
+        assert!(next.truncated, "{rows:?}");
+        assert_eq!(next.height(), new.height(), "{rows:?}");
+        for row in [0, 4, 12, new.height() - 2, new.height() - 1] {
+            assert_eq!(row_text(&next, row), row_text(&new, row), "{rows:?} {row}");
+        }
+        last = next;
+    }
+}
+
+#[test]
 fn a_position_past_the_layout_limit_goes_to_the_last_row_of_text() {
     let code = "a\n".repeat(MAX_PREPARED_ROWS + 1);
     let p = prepared(&format!("```\n{code}```\n"), 40);
