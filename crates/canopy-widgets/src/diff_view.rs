@@ -147,6 +147,19 @@ struct SideLayout {
     offsets: Vec<usize>,
 }
 
+impl SideLayout {
+    /// Return the wrapped source line that holds `found`.
+    fn line(&self, found: &SearchMatch) -> &LineLayout {
+        let (old, new) = &self.lines[found.row];
+        match found.side {
+            Side::Old => old,
+            Side::New => new,
+        }
+        .as_ref()
+        .expect("a match has a source line")
+    }
+}
+
 /// The expensive parts of a diff view, ready to adopt without recomputation.
 ///
 /// A host that computes diffs off the UI thread builds one of these there and
@@ -808,22 +821,17 @@ impl DiffView {
     /// side, so the matches of the two alternate, and the width decides which
     /// of a pair wraps onto the higher row.
     fn order_matches(&mut self, width: u32) {
-        let geometry = self.geometry(width);
+        let rows = self.match_rows(&self.geometry(width));
         let current = self.current_match.take();
         let mut matches = mem::take(&mut self.matches)
             .into_iter()
+            .zip(rows)
             .enumerate()
             .collect::<Vec<_>>();
-        matches.sort_by_cached_key(|(_, found)| {
-            (
-                self.match_area(found, &geometry).tl.y,
-                found.side,
-                found.columns.start,
-            )
-        });
+        matches.sort_by_key(|(_, (found, row))| (*row, found.side, found.columns.start));
         self.current_match =
             current.and_then(|current| matches.iter().position(|(index, _)| *index == current));
-        self.matches = matches.into_iter().map(|(_, found)| found).collect();
+        self.matches = matches.into_iter().map(|(_, (found, _))| found).collect();
         self.match_width = width;
         self.match_lines.clear();
         for (index, found) in self.matches.iter().enumerate() {
@@ -902,10 +910,55 @@ impl DiffView {
         }
     }
 
+    /// Return the display row that each match starts on, as
+    /// [`Self::match_area`] finds it.
+    ///
+    /// The matches of one source line cost one pass over it, however many it
+    /// holds.
+    fn match_rows(&self, geometry: &Geometry) -> Vec<u32> {
+        let body = |found: &SearchMatch| self.body_start(found.section, geometry.view);
+        if self.layout == DiffLayout::Unified {
+            return self
+                .matches
+                .iter()
+                .map(|found| column(body(found) + found.row))
+                .collect();
+        }
+        // The matches of a pair of lines can alternate, so collect those of
+        // each line.
+        let line = |index: usize| {
+            let found = &self.matches[index];
+            (found.section, found.side, found.line)
+        };
+        let start = |index: usize| self.matches[index].columns.start;
+        let mut order = (0..self.matches.len()).collect::<Vec<_>>();
+        order.sort_by_key(|&index| (line(index), start(index)));
+        let mut rows = vec![0; self.matches.len()];
+        for run in order.chunk_by(|&a, &b| line(a) == line(b)) {
+            let found = &self.matches[run[0]];
+            let section = &self.sections[found.section];
+            let model = section.model();
+            let starts = prefix_widths(
+                found.side.line(&model.diff, found.line),
+                run.iter().map(|&index| start(index)),
+                model.tab_stop,
+            );
+            let body = body(found);
+            section.with_side_layout(geometry.pane_code_width(), |layout| {
+                let first = body + layout.offsets[found.row];
+                let line = layout.line(found);
+                for (&index, start) in run.iter().zip(starts) {
+                    rows[index] = column(first + line.segment_for_column(start as usize));
+                }
+            });
+        }
+        rows
+    }
+
     /// Map a source match through the wrapping that `geometry` gives.
     ///
-    /// The geometry of a view reads every section, so a caller that maps many
-    /// matches makes it once.
+    /// This reads the source line up to the match, so a caller that maps many
+    /// matches takes [`Self::match_rows`].
     fn match_area(&self, found: &SearchMatch, geometry: &Geometry) -> Rect {
         let section = &self.sections[found.section];
         let body = self.body_start(found.section, geometry.view);
@@ -924,13 +977,7 @@ impl DiffView {
             );
         }
         section.with_side_layout(geometry.pane_code_width(), |layout| {
-            let lines = &layout.lines[found.row];
-            let line = match found.side {
-                Side::Old => &lines.0,
-                Side::New => &lines.1,
-            }
-            .as_ref()
-            .expect("a match has a source line");
+            let line = layout.line(found);
             let index = line.segment_for_column(start as usize);
             let last = line.segment_for_column(end.saturating_sub(1).max(start) as usize);
             let segment = &line.segments[index];
@@ -1655,12 +1702,8 @@ impl Searchable for DiffView {
         match keep {
             Keep::Nothing => {
                 let geometry = self.geometry(view.w);
-                self.current_match = view_search::first_at_or_below(
-                    self.matches
-                        .iter()
-                        .map(|found| self.match_area(found, &geometry).tl.y),
-                    view.tl.y,
-                );
+                self.current_match =
+                    view_search::first_at_or_below(self.match_rows(&geometry), view.tl.y);
                 self.reveal_match(ctx);
             }
             Keep::Place => {
@@ -1752,11 +1795,7 @@ impl Widget for DiffView {
         let geometry = self.geometry(content.w);
         // Matches sort by the row they wrap onto, and the poll after a layout
         // sorts them again for a new width, so their rows ascend.
-        view_search::marks(
-            self.matches
-                .iter()
-                .map(|found| self.match_area(found, &geometry).tl.y),
-        )
+        view_search::marks(self.match_rows(&geometry))
     }
 
     fn poll(&mut self, ctx: &mut dyn Context) -> Result<Option<Duration>> {
@@ -1866,6 +1905,46 @@ fn widest_line(diff: &Diff, side: Side, tab_stop: usize) -> u32 {
         .unwrap_or(0)
 }
 
+/// Return the cells that the first `count` characters of `line` take, for each
+/// `count` in `counts`, which ascend.
+///
+/// Each is the [`text::width`] of those characters alone with their tabs
+/// expanded, at the cost of one pass over the line for all of them.
+fn prefix_widths(line: &str, counts: impl IntoIterator<Item = usize>, tab_stop: usize) -> Vec<u32> {
+    let mut counts = counts.into_iter().peekable();
+    // The line with its tabs expanded, and the byte in it where each prefix
+    // ends. A tab ends at a tab stop, so the text after it expands as it does
+    // at the start of a line.
+    let mut expanded = String::with_capacity(line.len());
+    let mut ends = Vec::new();
+    let mut before = 0;
+    for piece in line.split_inclusive('\t') {
+        for (at, _) in piece.char_indices() {
+            while counts.next_if_eq(&before).is_some() {
+                ends.push(expanded.len() + at);
+            }
+            before += 1;
+        }
+        expanded.push_str(&text::expand_tabs(piece, tab_stop));
+    }
+    ends.extend(counts.map(|_| expanded.len()));
+
+    let mut graphemes = text::grapheme_indices(&expanded).peekable();
+    let mut cells = 0;
+    ends.into_iter()
+        .map(|end| {
+            while let Some((_, grapheme)) =
+                graphemes.next_if(|(at, grapheme)| at + grapheme.len() <= end)
+            {
+                cells += text::grapheme_width(grapheme);
+            }
+            // A prefix can end inside a grapheme, and then shows a part of it.
+            let part = graphemes.peek().map_or("", |&(at, _)| &expanded[at..end]);
+            column(cells + text::grapheme_width(part))
+        })
+        .collect()
+}
+
 /// Pair unified rows into side-by-side rows.
 fn side_rows(rows: &[DiffRow]) -> Vec<SideRow> {
     let mut out = Vec::new();
@@ -1953,7 +2032,12 @@ fn source_rows(rows: &[SideRow]) -> BTreeMap<(Side, usize), usize> {
 
 #[cfg(test)]
 mod tests {
-    use std::{fmt::Write as _, ptr, sync::Arc, time::Duration};
+    use std::{
+        fmt::Write as _,
+        ptr,
+        sync::Arc,
+        time::{Duration, Instant},
+    };
 
     use canopy::{
         Widget,
@@ -1962,6 +2046,7 @@ mod tests {
         layout::{LayoutOverride, ScrollAxis, ScrollOp},
         testing::{ManualClock, harness::Harness},
     };
+    use proptest::prelude::*;
 
     use super::{
         DiffLayout, DiffModel, DiffRow, DiffSection, DiffView, LOADING_DELAY, Scope, Side, SideRow,
@@ -1969,7 +2054,8 @@ mod tests {
     };
     use crate::{
         Container, Spinner,
-        regex_search::SearchQuery,
+        editor::{TextPosition, TextRange},
+        regex_search::{CompiledQuery, SearchQuery, match_ranges},
         view_search::{self, Keep, Searchable},
     };
 
@@ -2183,6 +2269,65 @@ mod tests {
             assert_eq!(view.matches[1].side, Side::New);
         });
         Ok(())
+    }
+
+    /// Lines of the characters that measure in a way of their own: alone, in a
+    /// cluster that a match can cut, or after a tab.
+    fn lines_strategy() -> impl Strategy<Value = Vec<String>> {
+        let piece = prop::sample::select(vec![
+            "a",
+            "word",
+            " ",
+            "\t",
+            "\r",
+            "漢",
+            "e\u{301}",
+            "\u{301}",
+            "\u{93e}\u{93e}",
+            "👩\u{200d}💻",
+        ]);
+        let line = prop::collection::vec(piece, 0..16).prop_map(|pieces| pieces.concat());
+        prop::collection::vec(line, 1..4)
+    }
+
+    proptest! {
+        #[test]
+        fn the_rows_of_all_matches_agree_with_the_area_of_each(
+            shared in lines_strategy(),
+            old in lines_strategy(),
+            new in lines_strategy(),
+            layout in prop::sample::select(vec![DiffLayout::Unified, DiffLayout::SideBySide]),
+            starts in prop::collection::vec((0usize..10, 0usize..50), 0..40),
+            widths in (0u32..40, 0u32..40),
+        ) {
+            let text = |own: &[String]| [&shared, own].concat().join("\n");
+            let model = DiffModel::from_texts(text(&old), text(&new));
+            let mut view = DiffView::new(model).with_layout(layout);
+            let starts = starts.into_iter().map(|(line, column)| TextPosition::new(line, column));
+            view.place_matches(starts.map(|start| TextRange::new(start, start)).collect(), widths.0);
+            let geometry = view.geometry(widths.1);
+            let areas = view.matches.iter().map(|found| view.match_area(found, &geometry));
+            let each: Vec<_> = areas.map(|area| area.tl.y).collect();
+            prop_assert_eq!(view.match_rows(&geometry), each);
+        }
+    }
+
+    #[test]
+    fn a_search_in_one_long_line_takes_one_pass() {
+        // A minified file holds all of its text on one line.
+        let old = "{\"a\":1,".repeat(9_000);
+        let model = DiffModel::from_texts(old.as_str(), format!("{old}}}"));
+        let query = CompiledQuery::new(&SearchQuery::literal("a")).expect("a literal query");
+        for (layout, rows) in [(DiffLayout::Unified, 2), (DiffLayout::SideBySide, 1_000)] {
+            let mut view = DiffView::new(model.clone()).with_layout(layout);
+            let started = Instant::now();
+            view.place_matches(match_ranges(&query, &view.search_text()), 120);
+            let marks = view.scroll_marks(ScrollAxis::Vertical, Size::new(120, 24));
+            // A pass for each match takes a minute, and one pass milliseconds.
+            assert!(started.elapsed() < Duration::from_secs(2), "{layout:?}");
+            assert_eq!(view.search_matches(), 18_000);
+            assert!(marks.len() >= rows, "a mark on each row: {}", marks.len());
+        }
     }
 
     #[test]
