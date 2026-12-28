@@ -627,14 +627,15 @@ impl FileSelect {
     /// The browser drops the index and the watchers of the roots it had.
     pub fn set_notes_roots(&mut self, roots: Option<NotesRoots>);
 
-    /// Use [`PaneKeys::with_edit_tracking`] when attaching an editor to keep
-    /// its height stable across the first edit and subsequent saves.
     /// Mark `pane`, an attached pane such as a tab or a cover, as holding
     /// unsaved changes, or clear the mark. Its tab's label ends with `●`,
     /// and while it shows, the frame of its column carries `● edited` at
     /// its top right. The mark stays with the pane until the host clears it,
     /// or the pane leaves: a tab removed, a cover taken away, or a provided
     /// view withdrawn. A pane that is not attached takes no mark.
+    ///
+    /// Use [`PaneKeys::with_edit_tracking`] when attaching an editor to keep
+    /// its height stable across the first edit and subsequent saves.
     pub fn set_pane_edited(
         &mut self,
         context: &mut dyn Context,

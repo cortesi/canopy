@@ -1361,14 +1361,15 @@ impl FileSelect {
             .collect()
     }
 
-    /// Use [`PaneKeys::with_edit_tracking`] when attaching an editor to keep
-    /// its height stable across the first edit and subsequent saves.
     /// Mark `pane`, an attached pane such as a tab or a cover, as holding
     /// unsaved changes, or clear the mark. Its tab's label ends with `●`,
     /// and while it shows, the frame of its column carries `● edited` at
     /// its top right. The mark stays with the pane until the host clears it,
     /// or the pane leaves: a tab removed, a cover taken away, or a provided
     /// view withdrawn. A pane that is not attached takes no mark.
+    ///
+    /// Use [`PaneKeys::with_edit_tracking`] when attaching an editor to keep
+    /// its height stable across the first edit and subsequent saves.
     pub fn set_pane_edited(
         &mut self,
         context: &mut dyn Context,
@@ -1407,11 +1408,10 @@ impl FileSelect {
         }
     }
 
-    /// Return the labels that the view region's tab bar shows: those of
-    /// [`Self::current_tab_labels`], marked. The view's tab carries the mark
-    /// of its cover.
     /// Return the labels and optional icons that the tab bar shows above the
-    /// view, or empty while no persistent tab is open.
+    /// view, or none while no persistent tab is open. The labels are those of
+    /// [`Self::current_tab_labels`], marked. The view's tab carries the mark
+    /// of its cover, and no icon.
     pub(crate) fn bar_tabs(&self) -> Vec<(String, Option<canopy::icon::Icon<'static>>)> {
         if self.tabs.panes.is_empty() {
             return Vec::new();
