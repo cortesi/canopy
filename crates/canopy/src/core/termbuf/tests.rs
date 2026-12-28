@@ -949,6 +949,9 @@ fn diff_skips_the_interior_shift_when_a_side_column_varies() {
     prev.emit(&mut backend).unwrap();
     cur.emit_diff(&prev, &mut backend).unwrap();
     backend.model.assert_matches(&cur).unwrap();
+    let mut shifts = RegionShiftBackend::default();
+    cur.emit_diff(&prev, &mut shifts).unwrap();
+    assert_eq!(shifts.shift, None);
 }
 
 #[test]
