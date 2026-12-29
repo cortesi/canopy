@@ -584,7 +584,9 @@ impl Lists {
                 b':' if bytes[at..].starts_with(b"://") => 4,
                 b'.' if at >= 3 && bytes[at - 3..at].eq_ignore_ascii_case(b"www") => 4,
                 b'>' | b'-' | b'+' | b')' | b':' | b'.' => 0,
-                b'@' | b'|' | b'#' | b'^' => 4,
+                // An address in angle brackets is a link with its text, and
+                // text can follow it.
+                b'@' | b'|' | b'#' | b'^' | b'<' => 4,
                 // Two of them together, as around bold text, make one mark.
                 _ if at > 0 && bytes[at - 1] == byte => 1,
                 _ => 2,
@@ -3183,6 +3185,11 @@ mod tests {
         let two_lists = item(2, 0, "x") + &item(4, 0, "x");
         let text = preview(&(table.repeat(60) + &two_lists.repeat(4_500)))?;
         assert!(text.ends_with("\n4500. x\n4500. x"));
+        // An address in angle brackets is a link, and text can follow it.
+        let links = "Tel &lt;tel:1> or &lt;tel:1> or &lt;tel:1> or &lt;tel:1>";
+        let links = styled("Normal", links).repeat(4_500);
+        let text = preview(&(links + &two_lists.repeat(3_000)))?;
+        assert!(text.ends_with("\n3000. x\n3000. x"));
         // The numbers start again below the paragraph, but not in Word.
         let list = item(2, 0, "part 12345").repeat(10);
         let text = preview(&(list + &styled("Normal", "text")).repeat(2_900))?;
