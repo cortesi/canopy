@@ -652,6 +652,13 @@ impl Lists {
     /// backslash, which makes it text. In code it would show, so there no line
     /// gets one.
     fn typed_lines(&mut self, text: &str, keep: bool) -> String {
+        // Most paragraphs are a line of plain text, which has nothing to
+        // change.
+        let is_plain = text.starts_with(char::is_alphabetic) && !text.contains('\n');
+        if is_plain && self.fence.is_none() && !text.contains('%') {
+            self.typed = None;
+            return text.to_owned();
+        }
         let mut out = String::with_capacity(text.len());
         let mut list = self.typed;
         // Whether a line above can hold code that goes on in the next one.
