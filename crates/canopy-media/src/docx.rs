@@ -545,6 +545,23 @@ impl Lists {
     /// in an item, and at each mark the most that one can make.
     fn count_nodes(&mut self, text: &str) {
         self.nodes += 5;
+        self.count_marks(text);
+        // The reader has read the first row of a table as text when it finds
+        // the line below, and it counts what it made of that too.
+        for (at, _) in text.match_indices('\n') {
+            let below = text[at + 1..].lines().next().unwrap_or_default();
+            let row = &text[..at];
+            let row = &row[row.rfind('\n').map_or(0, |start| start + 1)..];
+            let is_rule =
+                below.contains('-') && below.trim_matches(['|', '-', ':', ' ', '\t']).is_empty();
+            if is_rule && row.contains('|') {
+                self.count_marks(row);
+            }
+        }
+    }
+
+    /// Count the most nodes that the marks in `text` can make.
+    fn count_marks(&mut self, text: &str) {
         let bytes = text.as_bytes();
         let marks = bytes.iter().enumerate();
         let marks = marks.filter(|&(_, &byte)| MARKS[usize::from(byte)]);
@@ -3126,6 +3143,12 @@ mod tests {
         let typed = styled("Normal", "- - - a").repeat(10_000);
         let text = preview(&(pair.clone() + &typed))?;
         assert!(text.starts_with("1. part\n  1. part\n\n- - - a\n"));
+        // The reader counts the first row of a table twice.
+        let run = "<w:r><w:rPr><w:b/></w:rPr><w:t>AB</w:t></w:r><w:r><w:t> </w:t></w:r>";
+        let table = table_of(&format!("<w:p>{}</w:p>", run.repeat(100)));
+        let two_lists = item(2, 0, "x") + &item(4, 0, "x");
+        let text = preview(&(table.repeat(60) + &two_lists.repeat(4_500)))?;
+        assert!(text.ends_with("\n4500. x\n4500. x"));
         // The numbers start again below the paragraph, but not in Word.
         let list = item(2, 0, "part 12345").repeat(10);
         let text = preview(&(list + &styled("Normal", "text")).repeat(2_900))?;
