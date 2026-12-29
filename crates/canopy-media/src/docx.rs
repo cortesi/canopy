@@ -545,7 +545,7 @@ impl Lists {
     /// in an item, and at each mark the most that one can make.
     fn count_nodes(&mut self, text: &str) {
         self.nodes += 5;
-        self.count_marks(text);
+        self.count_marks(text, 4);
         // The reader has read the first row of a table as text when it finds
         // the line below, and it counts what it made of that too.
         for (at, _) in text.match_indices('\n') {
@@ -555,13 +555,30 @@ impl Lists {
             let is_rule =
                 below.contains('-') && below.trim_matches(['|', '-', ':', ' ', '\t']).is_empty();
             if is_rule && row.contains('|') {
-                self.count_marks(row);
+                self.count_marks(row, 4);
             }
         }
     }
 
-    /// Count the most nodes that the marks in `text` can make.
-    fn count_marks(&mut self, text: &str) {
+    /// Count the nodes that the drawn `table` can have. A cell has two and one
+    /// for its text, and a row has two, for which its last `|` counts. The
+    /// reader makes none of the line below the first row, but it has read that
+    /// row as text before, in which a `|` makes none.
+    fn count_table(&mut self, table: &str) {
+        self.nodes += 5;
+        for (index, row) in table.lines().enumerate() {
+            if index == 0 {
+                self.count_marks(row, 0);
+            }
+            if index != 1 {
+                self.count_marks(row, 3);
+            }
+        }
+    }
+
+    /// Count the most nodes that the marks in `text` can make, where each `|`
+    /// makes `pipe`.
+    fn count_marks(&mut self, text: &str, pipe: usize) {
         let bytes = text.as_bytes();
         let marks = bytes.iter().enumerate();
         let marks = marks.filter(|&(_, &byte)| MARKS[usize::from(byte)]);
@@ -584,9 +601,10 @@ impl Lists {
                 b':' if bytes[at..].starts_with(b"://") => 4,
                 b'.' if at >= 3 && bytes[at - 3..at].eq_ignore_ascii_case(b"www") => 4,
                 b'>' | b'-' | b'+' | b')' | b':' | b'.' => 0,
+                b'|' => pipe,
                 // An address in angle brackets is a link with its text, and
                 // text can follow it.
-                b'@' | b'|' | b'#' | b'^' | b'<' => 4,
+                b'@' | b'#' | b'^' | b'<' => 4,
                 // Two of them together, as around bold text, make one mark.
                 _ if at > 0 && bytes[at - 1] == byte => 1,
                 _ => 2,
@@ -867,7 +885,7 @@ fn render_block_children(
                 let table = render_table(child, ctx);
                 if !table.is_empty() {
                     lists.end(None);
-                    lists.count_nodes(&table);
+                    lists.count_table(&table);
                     if !out.is_empty() && !out.ends_with("\n\n") {
                         *truncated |= !push_bounded(out, "\n");
                     }
@@ -3195,6 +3213,24 @@ mod tests {
         let text = preview(&(list + &styled("Normal", "text")).repeat(2_900))?;
         assert_eq!(text.matches("part").count(), 29_000);
         assert!(text.ends_with("text"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_list_beside_many_tables_keeps_its_marks() -> anyhow::Result<()> {
+        let table = |rows: usize| {
+            let cell = format!("<w:tc>{}</w:tc>", styled("Normal", "text"));
+            let row = format!("<w:tr>{}</w:tr>", cell.repeat(4));
+            format!("<w:tbl>{}</w:tbl>", row.repeat(rows))
+        };
+        let last = |tables: &str| -> anyhow::Result<String> {
+            let text = preview(&(item(2, 0, "a") + tables + &item(2, 0, "b")))?;
+            Ok(text.lines().last().unwrap_or_default().to_owned())
+        };
+        assert_eq!(last(&table(3).repeat(1_500))?, "2. b");
+        assert_eq!(last(&table(6_000))?, "2. b");
+        // The reader makes 14 nodes of each of these rows, and gives up.
+        assert_eq!(last(&table(7_200))?, "1. b");
         Ok(())
     }
 
