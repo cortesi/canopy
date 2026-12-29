@@ -39,6 +39,18 @@ const LIST_LEVEL_LIMIT: usize = 6;
 /// bounds the indent of the lines in deep items, too.
 const NODE_LIMIT: usize = 100_000;
 
+/// The bytes that can make more nodes than the text around them.
+const MARKS: [bool; 256] = {
+    let marks = b"\n>-+*.):@|#^_`~=$%[]<&\\!";
+    let mut table = [false; 256];
+    let mut at = 0;
+    while at < marks.len() {
+        table[marks[at] as usize] = true;
+        at += 1;
+    }
+    table
+};
+
 /// Extracted DOCX preview as clean Markdown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocxDocument {
@@ -536,37 +548,33 @@ impl Lists {
     fn count_nodes(&mut self, text: &str) {
         self.nodes += 5;
         let bytes = text.as_bytes();
-        // Whether only marks of lists and quotes are before this in the line.
-        let mut starts = true;
-        for (at, &byte) in bytes.iter().enumerate() {
-            let ends = || bytes.get(at + 1).is_none_or(u8::is_ascii_whitespace);
+        let marks = bytes.iter().enumerate();
+        let marks = marks.filter(|&(_, &byte)| MARKS[usize::from(byte)]);
+        // Where the text after the last mark starts, and whether only marks of
+        // lists and quotes are before that in the line.
+        let (mut after, mut starts) = (0, true);
+        for (at, &byte) in marks {
+            let is_blank = |byte: &u8| matches!(byte, b' ' | b'\t' | b'0'..=b'9');
+            starts = starts && bytes[after..at].iter().all(is_blank);
+            after = at + 1;
+            let ends = || bytes.get(after).is_none_or(u8::is_ascii_whitespace);
             self.nodes += match byte {
                 b'\n' => {
                     starts = true;
                     4
                 }
-                b' ' | b'\t' | b'0'..=b'9' => 0,
                 b'>' if starts => 6,
                 b'-' | b'+' | b'*' | b'.' | b')' if starts && ends() => 6,
                 // The address of a bare link.
                 b':' if bytes[at..].starts_with(b"://") => 4,
                 b'.' if at >= 3 && bytes[at - 3..at].eq_ignore_ascii_case(b"www") => 4,
+                b'>' | b'-' | b'+' | b')' | b':' | b'.' => 0,
                 b'@' | b'|' | b'#' | b'^' => 4,
-                b'*' | b'_' | b'`' | b'~' | b'=' | b'$' | b'%' | b'[' | b']' | b'<' | b'&'
-                | b'\\' | b'!' => {
-                    starts = false;
-                    // Two of them together, as around bold text, make one mark.
-                    if at > 0 && bytes[at - 1] == byte {
-                        1
-                    } else {
-                        2
-                    }
-                }
-                _ => {
-                    starts = false;
-                    0
-                }
+                // Two of them together, as around bold text, make one mark.
+                _ if at > 0 && bytes[at - 1] == byte => 1,
+                _ => 2,
             };
+            starts &= matches!(byte, b'\n' | b'>' | b'-' | b'+' | b'*' | b'.' | b')');
         }
     }
 
