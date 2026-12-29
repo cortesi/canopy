@@ -660,8 +660,9 @@ impl Lists {
         // ends, and the column from which a line is in that item too.
         let (mut nested, mut column) = (false, 4);
         // Whether a line can go on with the text of the one before it. In such
-        // text outside an item, only text after a 1 makes a list.
-        let mut in_text = false;
+        // text outside an item, only text after a 1 makes a list. And whether a
+        // line above got a backslash.
+        let (mut in_text, mut changed) = (false, false);
         for (index, line) in text.split('\n').enumerate() {
             if index > 0 {
                 out.push('\n');
@@ -680,13 +681,13 @@ impl Lists {
             self.in_html |= rest.contains("%%") || html.iter().any(|tag| rest.starts_with(tag));
             let indent = column_after(line, 0);
             out.push_str(&line[..line.len() - rest.len()]);
-            // The column of the text after a marker of `len` bytes.
+            // The columns between a marker of `len` bytes and its text.
+            let gap = |len: usize| column_after(&rest[len..], indent + len) - indent - len;
+            // The column of that text.
             let text_after = |len: usize| {
-                let after = indent + len;
-                let text = column_after(&rest[len..], after);
                 // More blanks are a part of the text.
-                let near = rest.trim_end().len() > len && (1..=4).contains(&(text - after));
-                if near { text } else { after + 1 }
+                let near = rest.trim_end().len() > len && (1..=4).contains(&gap(len));
+                indent + len + if near { gap(len) } else { 1 }
             };
             let mut chars = rest.chars();
             let first = chars.next();
@@ -695,6 +696,17 @@ impl Lists {
                 let has_text = || !rest.trim_end().ends_with(delimiter);
                 nested || !in_text || (number == 1 && has_text())
             });
+            // Below a line that the backslash made text, a number so far from
+            // the margin or from its own text can be in that line's item, or
+            // have code. It is text too, unless it is in a block of code.
+            let can_join = in_text || (nested && (column..column + 4).contains(&indent));
+            let can_change = changed && can_join && !in_code && !self.in_html;
+            if let Some(digits) = far_number(rest, indent).filter(|_| can_change) {
+                push_as_text(&mut out, rest, digits);
+                in_text = true;
+                in_code |= rest.contains(['`', '$', '<', '%']);
+                continue;
+            }
             match (first, typed) {
                 (None, _) => in_text = false,
                 _ if indent >= column => in_text |= nested,
@@ -709,9 +721,8 @@ impl Lists {
                     let shown = joined.map_or(number, |(last, _)| last + 1);
                     let digits = rest.find(delimiter).unwrap_or_default();
                     if keep && !in_code && !self.in_html && shown != number {
-                        out.push_str(&rest[..digits]);
-                        out.push('\\');
-                        out.push_str(&rest[digits..]);
+                        push_as_text(&mut out, rest, digits);
+                        changed = true;
                         if !in_text {
                             (list, nested, column) = (None, false, 4);
                         }
@@ -720,7 +731,9 @@ impl Lists {
                         continue;
                     }
                     list = Some((shown, delimiter));
-                    (nested, column, in_text) = (true, text_after(digits + 1), true);
+                    // Far from the marker, code starts and not text.
+                    in_text = gap(digits + 1) <= 4;
+                    (nested, column) = (true, text_after(digits + 1));
                 }
                 (Some('-' | '*' | '+'), _) if is_item => {
                     (list, nested, column, in_text) = (None, true, text_after(1), true);
@@ -984,6 +997,24 @@ fn typed_number(line: &str) -> Option<(usize, char)> {
     let delimiter = rest.next()?;
     let ends = rest.next().is_none_or(|c| matches!(c, ' ' | '\t' | '\n'));
     ends.then_some((line[..digits].parse().ok()?, delimiter))
+}
+
+/// Return the place of the character after the number that `line` starts with,
+/// if the number is so far from the margin or from its text that code can
+/// start. The line has `indent` columns of blanks before it.
+fn far_number(line: &str, indent: usize) -> Option<usize> {
+    let (_, delimiter) = typed_number(line)?;
+    let digits = line.find(delimiter)?;
+    let after = indent + digits + 1;
+    let gap = column_after(&line[digits + 1..], after) - after;
+    (indent >= 4 || gap > 4).then_some(digits)
+}
+
+/// Append `line`, with a backslash at `marker`, so that it starts no item.
+fn push_as_text(out: &mut String, line: &str, marker: usize) {
+    out.push_str(&line[..marker]);
+    out.push('\\');
+    out.push_str(&line[marker..]);
 }
 
 /// Return the column after the blanks that `text`, at `column`, starts with.
@@ -3229,6 +3260,21 @@ mod tests {
             ([x(), typed("2. b"), typed("3. c")], "1. x\n\n2. b\n\n3. c"),
         ] {
             assert_eq!(preview(&body.concat())?, shown);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_typed_number_far_from_its_text_stays_text() -> anyhow::Result<()> {
+        for (text, shown) in [
+            ("1) a\n1986) b\n    1. c", "1) a\n1986\\) b\n    1\\. c"),
+            ("1) a\n5) b\n\n   1.     c", "1) a\n5\\) b\n\n   1\\.     c"),
+            // This one is code.
+            ("1) a\n5) b\n\n        1. c", "1) a\n5\\) b\n\n        1. c"),
+        ] {
+            let lines = text.replace('\n', "</w:t><w:br/><w:t xml:space=\"preserve\">");
+            let text = preview(&(item(2, 0, "x") + &styled("Normal", &lines)))?;
+            assert_eq!(text, format!("1. x\n\n{shown}"));
         }
         Ok(())
     }
