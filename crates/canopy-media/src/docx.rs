@@ -691,10 +691,11 @@ impl Lists {
         // text outside an item, only text after a 1 makes a list. And whether a
         // line above got a backslash.
         let (mut in_text, mut changed) = (false, false);
+        // The column from which a line is code, right below a rule or a
+        // heading.
+        let mut code = usize::MAX;
         for (index, line) in text.split('\n').enumerate() {
-            if index > 0 {
-                out.push('\n');
-            }
+            out.extend((index > 0).then_some('\n'));
             let fenced = self.fence.is_some();
             if fenced || !nested || column_after(line, 0) < column {
                 self.fence = fence_after(self.fence, line);
@@ -705,8 +706,7 @@ impl Lists {
                 continue;
             }
             let rest = line.trim_start_matches([' ', '\t']);
-            let html = ["<!", "<?", "<pre", "<script", "<style", "<textarea"];
-            self.in_html |= rest.contains("%%") || html.iter().any(|tag| rest.starts_with(tag));
+            self.in_html |= starts_html(rest);
             let indent = column_after(line, 0);
             out.push_str(&line[..line.len() - rest.len()]);
             // The columns between a marker of `len` bytes and its text.
@@ -717,18 +717,20 @@ impl Lists {
                 let near = rest.trim_end().len() > len && (1..=4).contains(&gap(len));
                 indent + len + if near { gap(len) } else { 1 }
             };
-            let mut chars = rest.chars();
-            let first = chars.next();
-            let is_item = chars.next().is_none_or(|c| matches!(c, ' ' | '\t'));
+            let first = rest.chars().next();
+            let is_item = rest.chars().nth(1).is_none_or(|c| matches!(c, ' ' | '\t'));
             let typed = typed_number(rest).filter(|&(number, delimiter)| {
-                let has_text = || !rest.trim_end().ends_with(delimiter);
-                nested || !in_text || (number == 1 && has_text())
+                nested || !in_text || (number == 1 && !rest.trim_end().ends_with(delimiter))
             });
+            if !rest.is_empty() && indent < code {
+                let item = (nested && indent >= column).then_some(column);
+                code = code_below(rest, item, in_text && !nested);
+            }
             // Below a line that the backslash made text, a number so far from
             // the margin or from its own text can be in that line's item, or
             // have code. It is text too, unless it is in a block of code.
             let can_join = in_text || (nested && (column..column + 4).contains(&indent));
-            let can_change = changed && can_join && !in_code && !self.in_html;
+            let can_change = changed && can_join && indent < code && !in_code && !self.in_html;
             if let Some(digits) = far_number(rest, indent).filter(|_| can_change) {
                 push_as_text(&mut out, rest, digits);
                 in_text = true;
@@ -1005,6 +1007,38 @@ fn typed_number(line: &str) -> Option<(usize, char)> {
     let delimiter = rest.next()?;
     let ends = rest.next().is_none_or(|c| matches!(c, ' ' | '\t' | '\n'));
     ends.then_some((line[..digits].parse().ok()?, delimiter))
+}
+
+/// Return whether `line` starts a comment or a block of HTML that can go on
+/// past blank lines.
+fn starts_html(line: &str) -> bool {
+    let html = ["<!", "<?", "<pre", "<script", "<style", "<textarea"];
+    line.contains("%%") || html.iter().any(|tag| line.starts_with(tag))
+}
+
+/// Return the column from which the line below `line` is code, if `line` has no
+/// text that goes on there. `item` is the column of the item that `line` is in,
+/// and `in_text` tells whether it is below text outside an item.
+fn code_below(line: &str, item: Option<usize>, in_text: bool) -> usize {
+    // Below text, one dash makes a heading of it.
+    if ends_text(line) || (in_text && line.trim_end() == "-") {
+        item.unwrap_or(0) + 4
+    } else {
+        usize::MAX
+    }
+}
+
+/// Return whether the reader takes `line` for a rule or a heading, so that the
+/// next line does not go on with its text.
+fn ends_text(line: &str) -> bool {
+    let is_rule = |mark: char| {
+        let is_mark = |c| c == mark || c == ' ' || c == '\t';
+        line.starts_with(mark) && line.chars().all(is_mark) && line.matches(mark).count() >= 3
+    };
+    is_rule('-')
+        || is_rule('*')
+        || is_rule('_')
+        || (line.starts_with('#') && block_marker(line).is_some())
 }
 
 /// Return the place of the character after the number that `line` starts with,
@@ -3296,8 +3330,14 @@ mod tests {
         for (text, shown) in [
             ("1) a\n1986) b\n    1. c", "1) a\n1986\\) b\n    1\\. c"),
             ("1) a\n5) b\n\n   1.     c", "1) a\n5\\) b\n\n   1\\.     c"),
-            // This one is code.
+            // These are code.
             ("1) a\n5) b\n\n        1. c", "1) a\n5\\) b\n\n        1. c"),
+            ("7. a\n- - -\n     8) b", "7\\. a\n- - -\n     8) b"),
+            ("7. a\n-\n\n    8) b", "7\\. a\n-\n\n    8) b"),
+            (
+                "7. a\n- b\n  ***\n      8) c",
+                "7\\. a\n- b\n  ***\n      8) c",
+            ),
         ] {
             let lines = text.replace('\n', "</w:t><w:br/><w:t xml:space=\"preserve\">");
             let text = preview(&(item(2, 0, "x") + &styled("Normal", &lines)))?;
