@@ -355,8 +355,11 @@ struct Lists {
     run: HashMap<(String, usize), usize>,
     /// Whether the items get [plain marks](Self::plain_mark).
     plain: bool,
-    /// The most nodes that the text so far can have.
+    /// The most nodes that the text so far can have. An item has two less than
+    /// this counts if its list is tight, which is to say has no blank line.
     nodes: usize,
+    /// How many items the open lists have, unless there is a blank line.
+    tight: Option<usize>,
     /// Whether the text so far has an item. Without one, plain marks change
     /// nothing in it.
     has_items: bool,
@@ -463,6 +466,8 @@ impl Lists {
         }
         let indent = " ".repeat(self.column());
         let (mut gap, mut marker, mut shown) = ("", "-".to_owned(), None);
+        // Whether the item goes on with the list of the one before it.
+        let mut joins = sibling.as_ref().is_some_and(|item| item.number.is_none());
         if let Some(number) = number.filter(|_| self.fence.is_some()) {
             marker = format!("{number}.");
         } else if let Some(number) = number {
@@ -475,16 +480,18 @@ impl Lists {
                 Some((_, '.')) => (false, ')'),
                 _ => (false, '.'),
             };
+            joins = follows && sibling.is_some();
             // Right below a line of text, Markdown starts a list only at 1.
             if !follows && number != 1 && (sibling.is_some() || !self.open.is_empty()) {
                 gap = "\n";
+                self.tight = None;
             }
             marker = format!("{number}{delimiter}");
             shown = Some((number, delimiter));
         }
         self.typed = None;
-        // The most nodes of a list that starts here.
-        self.nodes += 2;
+        self.nodes += if joins { 0 } else { 2 };
+        self.tight = self.tight.map(|items| items + 1);
         self.has_items = true;
         let column = indent.len() + marker.len() + 1;
         self.open.push(OpenItem {
@@ -525,17 +532,49 @@ impl Lists {
     }
 
     /// Count the nodes that a block with `text` can have: those of a paragraph
-    /// in an item, and at each mark or line the most that one can make.
+    /// in an item, and at each mark the most that one can make.
     fn count_nodes(&mut self, text: &str) {
-        let marks =
-            text.matches(|c: char| c == '\n' || c == ':' || "*_`~[]<$=%#^!@&|\\".contains(c));
-        self.nodes += 5 + 4 * (marks.count() + text.matches("www.").count());
+        self.nodes += 5;
+        let bytes = text.as_bytes();
+        // Whether only marks of lists and quotes are before this in the line.
+        let mut starts = true;
+        for (at, &byte) in bytes.iter().enumerate() {
+            let ends = || bytes.get(at + 1).is_none_or(u8::is_ascii_whitespace);
+            self.nodes += match byte {
+                b'\n' => {
+                    starts = true;
+                    4
+                }
+                b' ' | b'\t' | b'0'..=b'9' => 0,
+                b'>' if starts => 6,
+                b'-' | b'+' | b'*' | b'.' | b')' if starts && ends() => 6,
+                // The address of a bare link.
+                b':' if bytes[at..].starts_with(b"://") => 4,
+                b'.' if at >= 3 && bytes[at - 3..at].eq_ignore_ascii_case(b"www") => 4,
+                b'@' | b'|' | b'#' | b'^' => 4,
+                b'*' | b'_' | b'`' | b'~' | b'=' | b'$' | b'%' | b'[' | b']' | b'<' | b'&'
+                | b'\\' | b'!' => {
+                    starts = false;
+                    // Two of them together, as around bold text, make one mark.
+                    if at > 0 && bytes[at - 1] == byte {
+                        1
+                    } else {
+                        2
+                    }
+                }
+                _ => {
+                    starts = false;
+                    0
+                }
+            };
+        }
     }
 
     /// Return whether a document with items can have too many nodes for the
     /// reader, unless its marks are plain.
     fn is_too_long(&self) -> bool {
-        !self.plain && self.nodes > NODE_LIMIT && self.has_items
+        let nodes = self.nodes - 2 * self.tight.unwrap_or(0);
+        !self.plain && nodes > NODE_LIMIT && self.has_items
     }
 
     /// Return `out`, the marks before a paragraph in the last item, and the
@@ -566,6 +605,7 @@ impl Lists {
             let line = line.trim_start_matches([' ', '\t']);
             if line.is_empty() {
                 blank = true;
+                self.tight = None;
                 continue;
             }
             // Only there does a line need an indent to stay in the item.
@@ -601,6 +641,8 @@ impl Lists {
         self.open.clear();
         self.run.clear();
         self.typed = None;
+        self.nodes -= 2 * self.tight.unwrap_or(0);
+        self.tight = Some(0);
     }
 
     /// Return `text`, the lines of a paragraph, and keep the ordered list that
@@ -700,6 +742,8 @@ impl Lists {
             in_code |= rest.contains(['`', '$', '<', '%']);
         }
         self.typed = list;
+        // An item can go on with a list in the text, below a blank line.
+        self.tight = self.tight.filter(|_| !nested);
         out
     }
 }
@@ -719,8 +763,10 @@ fn render_block_children(
 ) -> Result<Option<bool>, PreviewError> {
     let mut lists = Lists {
         plain,
+        tight: Some(0),
         ..Lists::default()
     };
+    lists.count_nodes(out);
     let mut shown = false;
     // Each open container, and whether its last block was a list item.
     let mut open = vec![(container.children(), false)];
@@ -884,6 +930,7 @@ fn render_paragraph(
     // it, if there is one, and so leaves the nesting of the later items alone.
     if unlisted {
         lists.typed = None;
+        lists.tight = None;
         let indent = " ".repeat(lists.column());
         let (text, charge) = lists.lines(indent, trimmed);
         return Some(RenderedParagraph {
@@ -3041,6 +3088,17 @@ mod tests {
         let pair = item(2, 0, "part") + &item(2, 1, "part");
         let text = preview(&pair.repeat(6_000))?;
         assert!(text.starts_with("1. part\n   1. part\n2. part\n   1. part\n"));
+        // Text in bold has nodes of its own too, but few.
+        let bold = |text: &str| {
+            let run = format!("<w:r><w:rPr><w:b/></w:rPr><w:t>{text}</w:t></w:r>");
+            item(2, 1, " text").replace("<w:r>", &(run + "<w:r>"))
+        };
+        let text = preview(&(item(2, 0, "a") + &bold("part").repeat(9_000)))?;
+        assert!(text.ends_with("\n   9000. **part** text"));
+        // Each mark of a list that the text spells out starts a list.
+        let typed = styled("Normal", "- - - a").repeat(10_000);
+        let text = preview(&(pair.clone() + &typed))?;
+        assert!(text.starts_with("1. part\n  1. part\n\n- - - a\n"));
         // The numbers start again below the paragraph, but not in Word.
         let list = item(2, 0, "part 12345").repeat(10);
         let text = preview(&(list + &styled("Normal", "text")).repeat(2_900))?;
@@ -3072,7 +3130,7 @@ mod tests {
             r#"<w:pStyle w:val="Deep"/><w:numPr>"#,
         );
         let body = [
-            item(1, 0, "x").repeat(NODE_LIMIT / 7),
+            item(1, 0, "x@y").repeat(NODE_LIMIT / 7),
             table_of(""),
             item(1, 0, "a"),
             styled,
@@ -3082,7 +3140,7 @@ mod tests {
         ];
         let text = preview_with(&body.concat(), &numbering, &deep)?;
         let end = "\n\n1. a\n2. b\n  - c\n            1. d\n- e";
-        assert!(text.starts_with("1. x\n2. x\n") && text.ends_with(end));
+        assert!(text.starts_with("1. x@y\n2. x@y\n") && text.ends_with(end));
         Ok(())
     }
 
