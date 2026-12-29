@@ -351,6 +351,9 @@ struct Lists {
     plain: bool,
     /// The most nodes that the text so far can have.
     nodes: usize,
+    /// Whether the text so far has an item. Without one, plain marks change
+    /// nothing in it.
+    has_items: bool,
     /// The Markdown list that the text right before the next item leaves open,
     /// by a line such as `1. a`: its last number and the character after that.
     typed: Option<(usize, char)>,
@@ -476,6 +479,7 @@ impl Lists {
         self.typed = None;
         // The most nodes of a list that starts here.
         self.nodes += 2;
+        self.has_items = true;
         let column = indent.len() + marker.len() + 1;
         self.open.push(OpenItem {
             level,
@@ -515,10 +519,10 @@ impl Lists {
         self.nodes += 5 + 4 * (marks.count() + text.matches("www.").count());
     }
 
-    /// Return whether a document with lists can have too many nodes for the
+    /// Return whether a document with items can have too many nodes for the
     /// reader, unless its marks are plain.
     fn is_too_long(&self) -> bool {
-        !self.plain && self.nodes > NODE_LIMIT && !self.counters.is_empty()
+        !self.plain && self.nodes > NODE_LIMIT && self.has_items
     }
 
     /// Return `out`, the marks before a paragraph in the last item, and the
@@ -3013,6 +3017,11 @@ mod tests {
         assert!(text.starts_with("1. part\n  1. part\n2. part\n  2. part\n"));
         assert!(text.ends_with("\n- text"));
         assert_eq!(text.matches("part").count(), 28_000);
+        // So do bullets that no list of the file has.
+        let pair = styled("ListBullet", "part") + &item(0, 0, "part");
+        let text = preview(&pair.repeat(14_000))?;
+        assert_eq!(text.matches("- part\n").count(), 27_999);
+        let pair = item(2, 0, "part") + &item(2, 1, "part");
         let text = preview(&pair.repeat(6_000))?;
         assert!(text.starts_with("1. part\n   1. part\n2. part\n   1. part\n"));
         // The numbers start again below the paragraph, but not in Word.
