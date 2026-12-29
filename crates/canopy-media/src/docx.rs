@@ -221,6 +221,9 @@ struct Numbering {
     lists: Vec<List>,
     /// The place of each list, by its number as [`list_id`] writes it.
     ids: HashMap<String, usize>,
+    /// The definition of each list, by its number as the file writes it. Plain
+    /// marks go by this alone.
+    plain: HashMap<String, usize>,
     /// The level of a definition whose items have a style, by the place of the
     /// definition and the style.
     links: HashMap<(usize, String), usize>,
@@ -308,6 +311,8 @@ type Levels = [Level; LIST_LEVEL_LIMIT + 1];
 struct Level {
     /// Whether the items have numbers, instead of bullets.
     ordered: bool,
+    /// The same for plain marks, where a level without a format has bullets.
+    plain: bool,
     /// The number that the first item of the list gets here, so that it does
     /// not count on from the lists before it.
     own_start: Option<u16>,
@@ -322,6 +327,7 @@ impl Default for Level {
     fn default() -> Self {
         Self {
             ordered: false,
+            plain: false,
             own_start: None,
             // Word leaves out this one, and writes a 1.
             start: 0,
@@ -344,9 +350,9 @@ struct Lists {
     started: HashSet<usize>,
     /// The items that the next one may nest in, the outer one first.
     open: Vec<OpenItem>,
-    /// How many items of each list and level came since the last block that is
-    /// in no list.
-    run: HashMap<(usize, usize), usize>,
+    /// How many items with plain marks each list, by its number as the file
+    /// writes it, has had at each level since the last block that is no item.
+    run: HashMap<(String, usize), usize>,
     /// Whether the items get [plain marks](Self::plain_mark).
     plain: bool,
     /// The most nodes that the text so far can have.
@@ -494,16 +500,23 @@ impl Lists {
         self.open.last().map_or(0, |open| open.column)
     }
 
-    /// Return the marks of an item of `list` at `level` without a place in the
-    /// lists around it: two blanks for each level, and a bullet, or a number
-    /// that counts from 1 after every other block. Every item takes as many
-    /// bytes from [`MARKDOWN_OUTPUT_LIMIT`], so neither the indent below long
-    /// numbers nor the numbers themselves take text away.
-    fn plain_mark(&mut self, list: Option<ListRef>, level: usize, ordered: bool) -> String {
+    /// Return the marks of an item without a place in the lists around it: two
+    /// blanks for each level, and a bullet, or a number that counts from 1
+    /// after every other block. They go by `own`, the `w:numPr` of the item,
+    /// and by the definition of its list, but not by styles or by what a list
+    /// changes. Every item takes as many bytes from [`MARKDOWN_OUTPUT_LIMIT`],
+    /// so neither the indent below long numbers nor the numbers themselves take
+    /// text away.
+    fn plain_mark(&mut self, own: Option<Node<'_, '_>>, numbering: &Numbering) -> String {
+        let level = own
+            .and_then(|own| value(own, "ilvl")?.parse::<usize>().ok())
+            .unwrap_or(0)
+            .min(LIST_LEVEL_LIMIT);
+        let id = own.and_then(|own| value(own, "numId")).unwrap_or("0");
         let indent = "  ".repeat(level);
-        match list {
-            Some(ListRef::At(place)) if ordered => {
-                let count = self.run.entry((place, level)).or_default();
+        match numbering.plain.get(id) {
+            Some(&definition) if numbering.definitions[definition][level].plain => {
+                let count = self.run.entry((id.to_owned(), level)).or_default();
                 *count += 1;
                 format!("{indent}{count}. ")
             }
@@ -757,6 +770,7 @@ fn render_block_children(
                 if !lists.count_inside(child, ctx.numbering) {
                     lists.restart();
                 }
+                lists.run.clear();
                 let table = render_table(child, ctx);
                 if !table.is_empty() {
                     lists.end(None);
@@ -858,11 +872,12 @@ fn render_paragraph(
 
     // Plain marks tell a paragraph taken out of a list by a bullet.
     if own_list.is_some() && (!unlisted || lists.plain) {
-        return Some(render_item(lists, list, level, number, trimmed));
+        let plain = lists.plain_mark(own_list, ctx.numbering);
+        return Some(render_item(lists, &plain, level, number, trimmed));
     }
 
     if !unlisted && style.as_deref().is_some_and(|s| s.contains("listbullet")) {
-        return Some(render_item(lists, None, 0, None, trimmed));
+        return Some(render_item(lists, "- ", 0, None, trimmed));
     }
 
     // A paragraph taken out of a list goes on with the text of the item before
@@ -891,18 +906,18 @@ fn render_paragraph(
     })
 }
 
-/// Draw `text` as an item of `list` at `level`, with `number` if it has one.
+/// Draw `text` as an item at `level`, with `number` if it has one, or with the
+/// marks `plain` if the lists have those.
 fn render_item(
     lists: &mut Lists,
-    list: Option<ListRef>,
+    plain: &str,
     level: usize,
     number: Option<usize>,
     text: &str,
 ) -> RenderedParagraph {
-    let plain = lists.plain_mark(list, level, number.is_some());
     let charge = plain.len();
     let marks = if lists.plain {
-        plain
+        plain.to_owned()
     } else {
         lists.next_item(level, number)
     };
@@ -1562,6 +1577,7 @@ fn parse_numbering(xml: &str) -> Numbering {
         }
         let place = result.lists.len();
         result.ids.insert(list_id(num_id).to_owned(), place);
+        result.plain.insert(num_id.to_owned(), definition);
         result.lists.push(List { definition, own });
     }
     result
@@ -1674,10 +1690,11 @@ fn level_index(node: Node<'_, '_>) -> Option<usize> {
 /// Return the level that the `w:lvl` `node` describes. One that names no format
 /// has numbers if `ordered`.
 fn parse_level(node: Node<'_, '_>, ordered: bool) -> Level {
+    let named = value(node, "numFmt")
+        .map(|format| !format.eq_ignore_ascii_case("bullet") && format != "none");
     Level {
-        ordered: value(node, "numFmt").map_or(ordered, |fmt| {
-            !fmt.eq_ignore_ascii_case("bullet") && fmt != "none"
-        }),
+        ordered: named.unwrap_or(ordered),
+        plain: named.unwrap_or(false),
         start: number(node, "start").unwrap_or(Level::default().start),
         restart: number(node, "lvlRestart").unwrap_or(Level::default().restart),
         ..Level::default()
@@ -3029,6 +3046,43 @@ mod tests {
         let text = preview(&(list + &styled("Normal", "text")).repeat(2_900))?;
         assert_eq!(text.matches("part").count(), 29_000);
         assert!(text.ends_with("text"));
+        Ok(())
+    }
+
+    #[test]
+    fn plain_marks_go_by_the_item_and_the_definition_alone() -> anyhow::Result<()> {
+        let level = |level: usize, more: &str| format!(r#"<w:lvl w:ilvl="{level}">{more}</w:lvl>"#);
+        let decimal = r#"<w:numFmt w:val="decimal"/>"#;
+        let numbering = format!(
+            r#"<w:abstractNum w:abstractNumId="1">{}{}{}</w:abstractNum>
+            <w:num w:numId="1"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0">{}</w:lvlOverride></w:num>"#,
+            level(0, decimal),
+            level(1, ""),
+            level(6, decimal),
+            level(0, r#"<w:numFmt w:val="bullet"/>"#),
+        );
+        let deep = style(
+            "Deep",
+            "Normal",
+            r#"<w:ilvl w:val="2"/><w:numId w:val="1"/>"#,
+        );
+        // This one names a list and no level.
+        let styled = item(1, 0, "b").replace(
+            r#"<w:numPr><w:ilvl w:val="0"/>"#,
+            r#"<w:pStyle w:val="Deep"/><w:numPr>"#,
+        );
+        let body = [
+            item(1, 0, "x").repeat(NODE_LIMIT / 7),
+            table_of(""),
+            item(1, 0, "a"),
+            styled,
+            item(1, 1, "c"),
+            item(1, 9, "d"),
+            item(1, 0, "e").replace(r#"numId w:val="1""#, r#"numId w:val="01""#),
+        ];
+        let text = preview_with(&body.concat(), &numbering, &deep)?;
+        let end = "\n\n1. a\n2. b\n  - c\n            1. d\n- e";
+        assert!(text.starts_with("1. x\n2. x\n") && text.ends_with(end));
         Ok(())
     }
 
