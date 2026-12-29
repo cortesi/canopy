@@ -746,6 +746,10 @@ impl Lists {
                     (list, nested, column, in_text) = (None, true, text_after(1), true);
                 }
                 (Some('>'), _) => (list, nested, column, in_text) = (None, true, 4, true),
+                // The line under a heading.
+                (Some('='), _) if in_text && !nested && block_marker(rest).is_some() => {
+                    in_text = false;
+                }
                 (Some('-' | '*' | '#' | '`' | '~' | '<' | '_'), _)
                     if block_marker(rest).is_some() =>
                 {
@@ -3268,6 +3272,14 @@ mod tests {
         ] {
             assert_eq!(preview(&body.concat())?, shown);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_number_typed_below_a_heading_starts_a_list() -> anyhow::Result<()> {
+        let lines = "a\n===\n7. b".replace('\n', "</w:t><w:br/><w:t>");
+        let text = preview(&(styled("Normal", &lines) + &item(2, 0, "x")))?;
+        assert_eq!(text, "a\n===\n7. b\n\n1) x");
         Ok(())
     }
 
