@@ -1608,7 +1608,7 @@ fn parse_numbering(xml: &str) -> Numbering {
             let Some(ilvl) = level_index(lvl) else {
                 continue;
             };
-            levels[ilvl] = parse_level(lvl, true);
+            levels[ilvl] = parse_level(lvl, true, Level::default().start);
             if let Some(style) = value(lvl, "pStyle") {
                 result.links.insert((definition, style.to_owned()), ilvl);
             }
@@ -1638,7 +1638,8 @@ fn parse_numbering(xml: &str) -> Numbering {
             };
             let levels = own.get_or_insert_with(|| Box::new(result.definitions[definition]));
             if let Some(lvl) = child(change, "lvl") {
-                levels[ilvl] = parse_level(lvl, levels[ilvl].ordered);
+                let Level { ordered, start, .. } = levels[ilvl];
+                levels[ilvl] = parse_level(lvl, ordered, start);
             }
             if let Some(start) = number(change, "startOverride") {
                 levels[ilvl].own_start = Some(start);
@@ -1757,14 +1758,14 @@ fn level_index(node: Node<'_, '_>) -> Option<usize> {
 }
 
 /// Return the level that the `w:lvl` `node` describes. One that names no format
-/// has numbers if `ordered`.
-fn parse_level(node: Node<'_, '_>, ordered: bool) -> Level {
+/// has numbers if `ordered`, and one that names no start has `start`.
+fn parse_level(node: Node<'_, '_>, ordered: bool, start: u16) -> Level {
     let named = value(node, "numFmt")
         .map(|format| !format.eq_ignore_ascii_case("bullet") && format != "none");
     Level {
         ordered: named.unwrap_or(ordered),
         plain: named.unwrap_or(false),
-        start: number(node, "start").unwrap_or(Level::default().start),
+        start: number(node, "start").unwrap_or(start),
         restart: number(node, "lvlRestart").unwrap_or(Level::default().restart),
         ..Level::default()
     }
@@ -2785,6 +2786,8 @@ mod tests {
                 &format!(r#"<w:lvl w:ilvl="1"><w:start w:val="5"/>{decimal}</w:lvl>"#),
             ),
             list(4, r#"<w:lvl w:ilvl="1"><w:numFmt w:val="bullet"/></w:lvl>"#),
+            // This one keeps the start of the definition.
+            list(5, &format!(r#"<w:lvl w:ilvl="1">{decimal}</w:lvl>"#)),
         ]
         .concat();
         let lists = |id: usize| {
@@ -2797,6 +2800,7 @@ mod tests {
         assert_eq!(lists(2)?, "1. a\n   1. x\n2. b\n   1. y");
         assert_eq!(lists(3)?, "1. a\n\n   5. x\n2. b\n\n   5. y");
         assert_eq!(lists(4)?, "1. a\n   - x\n2. b\n   - y");
+        assert_eq!(lists(5)?, "1. a\n   1. x\n2. b\n   1. y");
         Ok(())
     }
 
