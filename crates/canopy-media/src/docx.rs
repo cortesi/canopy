@@ -308,10 +308,10 @@ type Levels = [Level; LIST_LEVEL_LIMIT + 1];
 struct Level {
     /// Whether the items have numbers, instead of bullets.
     ordered: bool,
-    /// Whether `start` is the list's own, and not that of its definition. The
-    /// first item of such a list does not count on from the lists before it.
-    own_start: bool,
-    /// The first number, and the one after a restart.
+    /// The number that the first item of the list gets here, so that it does
+    /// not count on from the lists before it.
+    own_start: Option<u16>,
+    /// The first number otherwise, and the one after a restart.
     start: u16,
     /// The numbers start again after an item whose level is less than this. The
     /// numbers of a level with a 0 here never do.
@@ -322,8 +322,9 @@ impl Default for Level {
     fn default() -> Self {
         Self {
             ordered: false,
-            own_start: false,
-            start: 1,
+            own_start: None,
+            // Word leaves out this one, and writes a 1.
+            start: 0,
             restart: u8::MAX,
         }
     }
@@ -337,8 +338,10 @@ struct Lists {
     /// where the next item is the first. Only an item changes a number: as in
     /// Word, a list goes on counting after a paragraph, a heading or a table.
     counters: HashMap<usize, [Option<usize>; LIST_LEVEL_LIMIT + 1]>,
-    /// The lists that took the start of their own, each at a level.
-    started: HashSet<(usize, usize)>,
+    /// The lists that took a start of their own. Each takes one, although it
+    /// can have one at every level: the later levels start as the definition
+    /// says.
+    started: HashSet<usize>,
     /// The items that the next one may nest in, the outer one first.
     open: Vec<OpenItem>,
     /// How many items of each list and level came since the last block that is
@@ -384,13 +387,13 @@ impl Lists {
         let levels = own.as_deref().unwrap_or(shared);
         let format = levels[level];
         let counters = self.counters.entry(*definition).or_default();
-        let restarts = format.own_start && self.started.insert((place, level));
-        let last = counters[level].filter(|_| !restarts);
+        let own_start = format.own_start.filter(|_| self.started.insert(place));
         // The levels that an item skips count as if they had one.
         for (counter, outer) in counters.iter_mut().zip(levels).take(level) {
             counter.get_or_insert(usize::from(outer.start));
         }
-        let number = last.map_or(usize::from(format.start), |last| last + 1);
+        let next = counters[level].map_or(usize::from(format.start), |last| last + 1);
+        let number = own_start.map_or(next, usize::from);
         counters[level] = Some(number);
         for (counter, deeper) in counters.iter_mut().zip(levels).skip(level + 1) {
             if level < usize::from(deeper.restart) {
@@ -1550,8 +1553,7 @@ fn parse_numbering(xml: &str) -> Numbering {
                 levels[ilvl] = parse_level(lvl, levels[ilvl].ordered);
             }
             if let Some(start) = number(change, "startOverride") {
-                levels[ilvl].start = start;
-                levels[ilvl].own_start = true;
+                levels[ilvl].own_start = Some(start);
             }
         }
         let place = result.lists.len();
@@ -1697,25 +1699,25 @@ pub fn synthetic_test_docx(title: &str, author: &str, body_xml: &str) -> Vec<u8>
     <w:lvl w:ilvl="1"><w:numFmt w:val="bullet"/></w:lvl>
   </w:abstractNum>
   <w:abstractNum w:abstractNumId="2">
-    <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl>
-    <w:lvl w:ilvl="1"><w:numFmt w:val="decimal"/></w:lvl>
+    <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/></w:lvl>
+    <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/></w:lvl>
   </w:abstractNum>
   <w:abstractNum w:abstractNumId="3">
-    <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl>
-    <w:lvl w:ilvl="1"><w:numFmt w:val="decimal"/><w:lvlRestart w:val="0"/></w:lvl>
+    <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/></w:lvl>
+    <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlRestart w:val="0"/></w:lvl>
   </w:abstractNum>
   <w:abstractNum w:abstractNumId="4">
-    <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl>
-    <w:lvl w:ilvl="1"><w:numFmt w:val="decimal"/></w:lvl>
+    <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/></w:lvl>
+    <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/></w:lvl>
   </w:abstractNum>
   <w:abstractNum w:abstractNumId="5">
     <w:lvl w:ilvl="0"><w:start w:val="5"/><w:numFmt w:val="decimal"/></w:lvl>
     <w:lvl w:ilvl="1"><w:start w:val="0"/><w:numFmt w:val="decimal"/></w:lvl>
-    <w:lvl w:ilvl="2"><w:numFmt w:val="decimal"/><w:lvlRestart w:val="1"/></w:lvl>
+    <w:lvl w:ilvl="2"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlRestart w:val="1"/></w:lvl>
   </w:abstractNum>
   <w:abstractNum w:abstractNumId="6">
-    <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:pStyle w:val="Heading2"/></w:lvl>
-    <w:lvl w:ilvl="1"><w:numFmt w:val="decimal"/></w:lvl>
+    <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:pStyle w:val="Heading2"/></w:lvl>
+    <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/></w:lvl>
   </w:abstractNum>
   <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
   <w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num>
@@ -2392,8 +2394,11 @@ mod tests {
         ];
         assert_eq!(
             preview(&body.concat())?,
-            "1. a\n2. b\n\np\n\n1. c\n\n   4. x\n\nq\n\n2. d\n\n   4. y\n\nr\n\n3. e\n4. f"
+            "1. a\n2. b\n\np\n\n1. c\n   1. x\n\nq\n\n2. d\n   1. y\n\nr\n\n3. e\n4. f"
         );
+        // The first item took the start, so the outer level goes on.
+        let body = [item(6, 1, "a"), item(6, 0, "b"), item(6, 1, "c")];
+        assert_eq!(preview(&body.concat())?, "4. a\n\n2) b\n   1. c");
         Ok(())
     }
 
@@ -2412,6 +2417,22 @@ mod tests {
         assert_eq!(
             preview(&body.concat())?,
             "5. a\n\n   0. b\n      1. c\n   1. d\n\n      2. e\n6. f\n\n   0. g\n      1. h"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_level_without_a_start_starts_at_0() -> anyhow::Result<()> {
+        let numbering = numbered(1, "").replace(r#"<w:start w:val="1"/>"#, "");
+        let body = [
+            item(1, 0, "a"),
+            styled("Normal", "p"),
+            item(1, 0, "b"),
+            item(1, 1, "x"),
+        ];
+        assert_eq!(
+            preview_with(&body.concat(), &numbering, "")?,
+            "0. a\n\np\n\n1. b\n\n   0. x"
         );
         Ok(())
     }
@@ -2487,9 +2508,9 @@ mod tests {
     /// Return a definition with two numbered levels, the first with what `more`
     /// says too, and the list `id` of it.
     fn numbered(id: usize, more: &str) -> String {
-        let level = r#"<w:numFmt w:val="decimal"/>"#;
+        let level = r#"<w:start w:val="1"/><w:numFmt w:val="decimal"/>"#;
         format!(
-            r#"<w:abstractNum w:abstractNumId="{id}"><w:lvl w:ilvl="0">{level}{more}</w:lvl>
+            r#"<w:abstractNum w:abstractNumId="{id}"><w:lvl w:ilvl="0">{more}{level}</w:lvl>
             <w:lvl w:ilvl="1">{level}</w:lvl></w:abstractNum>
             <w:num w:numId="{id}"><w:abstractNumId w:val="{id}"/></w:num>"#
         )
@@ -2665,7 +2686,10 @@ mod tests {
         let decimal = r#"<w:numFmt w:val="decimal"/>"#;
         let numbering = [
             numbering,
-            list(2, &format!(r#"<w:lvl w:ilvl="1">{decimal}</w:lvl>"#)),
+            list(
+                2,
+                &format!(r#"<w:lvl w:ilvl="1"><w:start w:val="1"/>{decimal}</w:lvl>"#),
+            ),
             list(
                 3,
                 &format!(r#"<w:lvl w:ilvl="1"><w:start w:val="5"/>{decimal}</w:lvl>"#),
@@ -2716,7 +2740,9 @@ mod tests {
         // `Heading1`.
         let links = |link: usize| {
             let level = |level: usize, style: &str| {
-                format!(r#"<w:lvl w:ilvl="{level}"><w:pStyle w:val="{style}"/></w:lvl>"#)
+                format!(
+                    r#"<w:lvl w:ilvl="{level}"><w:start w:val="1"/><w:pStyle w:val="{style}"/></w:lvl>"#
+                )
             };
             format!(
                 r#"<w:abstractNum w:abstractNumId="1">{}{}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>"#,
@@ -2786,10 +2812,10 @@ mod tests {
     fn a_level_without_a_format_has_numbers() -> anyhow::Result<()> {
         let list = |format: &str, change: &str| {
             format!(
-                r#"<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0">{format}</w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0">{change}</w:lvlOverride></w:num>"#
+                r#"<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/>{format}</w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0">{change}</w:lvlOverride></w:num>"#
             )
         };
-        let level = r#"<w:lvl w:ilvl="0"><w:lvlText w:val="%1/"/></w:lvl>"#;
+        let level = r#"<w:lvl w:ilvl="0"><w:start w:val="1"/><w:lvlText w:val="%1/"/></w:lvl>"#;
         let format = |name: &str| format!(r#"<w:numFmt w:val="{name}"/>"#);
         let items = item(1, 0, "a") + &item(1, 0, "b");
         for (format, change, shown) in [
